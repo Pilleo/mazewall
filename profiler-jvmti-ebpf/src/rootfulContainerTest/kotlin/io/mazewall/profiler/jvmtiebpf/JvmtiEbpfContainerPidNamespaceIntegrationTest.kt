@@ -1,6 +1,7 @@
 package io.mazewall.profiler.jvmtiebpf
 
 import io.mazewall.profiler.jvmtiebpf.testing.EnabledIfTierERootfulAvailable
+import io.mazewall.testing.conformance.CanonicalScenarioCatalog
 import io.mazewall.testing.containers.ContainerEndpoint
 import io.mazewall.testing.containers.ContainerEndpointDiscovery
 import io.mazewall.testing.containers.ContainerEngine
@@ -27,7 +28,6 @@ import java.nio.file.Path
 import java.time.Duration
 import java.util.Locale
 import java.util.concurrent.TimeUnit
-import javax.tools.ToolProvider
 
 /**
  * Verifies real-kernel `bpf_get_ns_current_pid_tgid` (helper 120) loading and syscall
@@ -35,6 +35,7 @@ import javax.tools.ToolProvider
  */
 @EnabledIfTierERootfulAvailable
 @Tag("rootful-container")
+@Tag("conformance:jvmti_ebpf")
 class JvmtiEbpfContainerPidNamespaceIntegrationTest {
     private val image: String
         get() = System.getenv("TIER_E_DOCKER_IMAGE")?.takeIf { it.isNotBlank() } ?: "mazewall-tier-e-rootful:latest"
@@ -66,19 +67,22 @@ class JvmtiEbpfContainerPidNamespaceIntegrationTest {
         val installed = project.resolve("build/install/jvmti-ebpf-daemon")
         assumeTrue(Files.isRegularFile(agent), "Native agent not built: $agent")
         assumeTrue(Files.isExecutable(installed.resolve("bin/jvmti-ebpf-tools")), "jvmti-ebpf-tools not installed: $installed")
-        val classes = compileWorkload()
-        val data = tempDir.resolve("pidns-workload.txt")
+        val workloadJar = resolveWorkloadJar()
+        assumeTrue(workloadJar != null && Files.isRegularFile(workloadJar), "conformanceWorkloadJar not supplied")
+        val resolvedWorkloadJar = checkNotNull(workloadJar)
+        val appDir = Files.createDirectories(tempDir.resolve("app")).toRealPath()
+        val data = Files.writeString(appDir.resolve("pidns-workload.txt"), "pidns").toRealPath()
         val report = tempDir.resolve("container-pidns-report.json")
         val profileArgs = captureProfile?.let { listOf("--capture-profile", it) }.orEmpty()
-        val workloadMode = if (captureProfile == null) "open0" else "openat0"
+        val expectedMethod = if (captureProfile == null) "readAllowed" else "readViaOpenat"
         // `--privileged` only: deliberately NO `--pid=host`, so the tracee runs in a child PID namespace and the
         // collector must attribute through bpf_get_ns_current_pid_tgid (helper 120). Root-owned outputs are
         // re-opened to the host user so JUnit can read and delete them.
         val script =
             "echo NS=\$(readlink /proc/self/ns/pid); " +
                 "/installed/bin/jvmti-ebpf-tools agent-run --agent /agent/libmazewall_jvmti_ebpf_profiler.so " +
-                "\"\$@\" --classpath \"\$CLASSES\" --out \"\$REPORT\" -- " +
-                "java -cp \"\$CLASSES\" PidNsWorkload \"\$DATA\" \"\$MODE\"; rc=\$?; " +
+                "\"\$@\" --classpath \"\$WORKLOAD\" --out \"\$REPORT\" -- " +
+                "java -cp \"\$WORKLOAD\" ${CanonicalScenarioCatalog.WORKLOAD_MAIN_CLASS} core \"\$DATA\" \"\$APP\"; rc=\$?; " +
                 "chmod -R a+rwX \"\$TMP\"; echo RC=\$rc; exit \$rc"
         val run =
             runContainerCommand(
@@ -91,15 +95,17 @@ class JvmtiEbpfContainerPidNamespaceIntegrationTest {
                     "--mount",
                     "type=bind,source=$installed,target=/installed,readonly",
                     "--mount",
+                    "type=bind,source=$resolvedWorkloadJar,target=$resolvedWorkloadJar,readonly",
+                    "--mount",
                     "type=bind,source=$tempDir,target=$tempDir",
                     "--env",
-                    "CLASSES=$classes",
+                    "WORKLOAD=$resolvedWorkloadJar",
                     "--env",
                     "REPORT=$report",
                     "--env",
                     "DATA=$data",
                     "--env",
-                    "MODE=$workloadMode",
+                    "APP=$appDir",
                     "--env",
                     "TMP=$tempDir",
                     "--entrypoint",
@@ -122,7 +128,7 @@ class JvmtiEbpfContainerPidNamespaceIntegrationTest {
                 .getValue("integrity")
                 .jsonObject
         assertFalse(integrity.getValue("complete").jsonPrimitive.boolean, "JVMTI-eBPF observational profile must remain incomplete")
-        assertAttributedOpen(document.getValue("behavior").jsonObject, data, expectResolvedPath = captureProfile == null)
+        assertAttributedOpen(document.getValue("behavior").jsonObject, data, expectedMethod, expectResolvedPath = captureProfile == null)
     }
 
     private fun assertContainerPidNamespaceIsNotInitial(output: String) {
@@ -140,6 +146,7 @@ class JvmtiEbpfContainerPidNamespaceIntegrationTest {
     private fun assertAttributedOpen(
         behavior: JsonObject,
         data: Path,
+        expectedMethod: String,
         expectResolvedPath: Boolean,
     ) {
         assertTrue(behavior.getValue("syscalls").jsonArray.any { it.jsonPrimitive.content == "OPENAT" }, "no OPENAT observed")
@@ -154,23 +161,19 @@ class JvmtiEbpfContainerPidNamespaceIntegrationTest {
                 event.getValue("syscall").jsonPrimitive.content == "OPENAT" &&
                     event.getValue("stackTrace").jsonArray.any { frame ->
                         val fields = frame.jsonObject
-                        fields["className"]?.jsonPrimitive?.content == "PidNsWorkload" &&
-                            fields["methodName"]?.jsonPrimitive?.content == "main" &&
-                            fields["descriptor"]?.jsonPrimitive?.content == "([Ljava/lang/String;)V"
+                        fields["className"]?.jsonPrimitive?.content == CanonicalScenarioCatalog.WORKLOAD_MAIN_CLASS &&
+                            fields["methodName"]?.jsonPrimitive?.content == expectedMethod
                     }
             }
-        assertTrue(attributed.isNotEmpty(), "no OPENAT stack attributed to PidNsWorkload.main across the PID namespace")
+        assertTrue(attributed.isNotEmpty(), "no OPENAT stack attributed to ${CanonicalScenarioCatalog.WORKLOAD_MAIN_CLASS}#$expectedMethod across the PID namespace")
     }
 
-    private fun compileWorkload(): Path {
-        val compiler = ToolProvider.getSystemJavaCompiler()
-        assumeTrue(compiler != null, "A JDK compiler is required to build the file-open workload")
-        val sources = Files.createDirectories(tempDir.resolve("src")).resolve("PidNsWorkload.java")
-        Files.writeString(sources, WORKLOAD_SOURCE)
-        val classes = Files.createDirectories(tempDir.resolve("classes"))
-        assertEquals(0, compiler.run(null, null, null, "-d", classes.toString(), sources.toString()), "workload compilation failed")
-        return classes
-    }
+    private fun resolveWorkloadJar(): Path? =
+        System
+            .getProperty("mazewall.conformance.workloadJar")
+            ?.takeIf { it.isNotBlank() }
+            ?.let(Path::of)
+            ?.takeIf(Files::isRegularFile)
 
     private fun env(
         name: String,
@@ -197,37 +200,5 @@ class JvmtiEbpfContainerPidNamespaceIntegrationTest {
 
     private companion object {
         const val INITIAL_PID_NAMESPACE = "pid:[4026531836]"
-        const val WORKLOAD_SOURCE = """
-            import java.nio.ByteBuffer;
-            import java.nio.file.DirectoryStream;
-            import java.nio.file.Files;
-            import java.nio.file.Path;
-            import java.nio.file.SecureDirectoryStream;
-            import java.nio.file.StandardOpenOption;
-            import java.util.Set;
-
-            public class PidNsWorkload {
-                public static void main(String[] args) throws Exception {
-                    Path data = Path.of(args[0]);
-                    Files.writeString(data, "pidns");
-                    try (var in = Files.newInputStream(data)) {
-                        if (in.read() != 'p') throw new IllegalStateException("unexpected workload data");
-                    }
-                    if ("openat0".equals(args[1])) {
-                        try (DirectoryStream<Path> ds = Files.newDirectoryStream(data.getParent())) {
-                            if (!(ds instanceof SecureDirectoryStream<Path> sds)) {
-                                throw new IllegalStateException("expected SecureDirectoryStream on Linux");
-                            }
-                            try (var ch = sds.newByteChannel(data.getFileName(), Set.of(StandardOpenOption.READ))) {
-                                ByteBuffer buf = ByteBuffer.allocate(1);
-                                if (ch.read(buf) != 1 || buf.get(0) != 'p') {
-                                    throw new IllegalStateException("unexpected openat0 workload data");
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        """
     }
 }

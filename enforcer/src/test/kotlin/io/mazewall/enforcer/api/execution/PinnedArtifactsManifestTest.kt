@@ -68,6 +68,20 @@ class PinnedArtifactsManifestTest {
             PinnedManifestEntry("bad role!", appJar, appSha)
         }
         assertFailsWith<IllegalArgumentException> {
+            PinnedManifestEntry("App", appJar, appSha)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            PinnedManifestEntry("a".repeat(49), appJar, appSha)
+        }
+        for (reserved in listOf("agent", "release", "modules", "corridor_plan")) {
+            assertFailsWith<IllegalArgumentException>("expected reserved role rejection for $reserved") {
+                PinnedManifestEntry(reserved, appJar, appSha)
+            }
+        }
+        val maxRole = "a".repeat(48)
+        assertEquals(maxRole, PinnedManifestEntry(maxRole, appJar, appSha).role)
+        assertEquals("app+v1_2.3-4", PinnedManifestEntry("app+v1_2.3-4", appJar, appSha).role)
+        assertFailsWith<IllegalArgumentException> {
             PinnedManifestEntry("app", Path.of("relative.jar"), appSha)
         }
         assertFailsWith<IllegalArgumentException> {

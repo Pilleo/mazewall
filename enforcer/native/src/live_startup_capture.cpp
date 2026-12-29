@@ -5,6 +5,7 @@
 #include <array>
 #include <cerrno>
 #include <cstdint>
+#include <cstdlib>
 #include <fcntl.h>
 #include <memory>
 #include <set>
@@ -554,8 +555,25 @@ std::string digest(const std::string& input) {
 bool supports_protected_launch(const Manifest& manifest, std::string_view live_dir, bool explicit_live_dir) {
     return supported_launch(manifest, live_dir, explicit_live_dir);
 }
+namespace {
+bool has_forbidden_env_var() noexcept {
+    constexpr std::array<const char*, 5> forbidden{
+        "JAVA_TOOL_OPTIONS",
+        "JDK_JAVA_OPTIONS",
+        "_JAVA_OPTIONS",
+        "LD_PRELOAD",
+        "LD_AUDIT",
+    };
+    for (const char* name : forbidden) {
+        const char* value = std::getenv(name);
+        if (value != nullptr && value[0] != '\0') return true;
+    }
+    return false;
+}
+}
 CaptureResult capture_startup(StartupSnapshot& result, std::string_view live_dir, bool explicit_live_dir) {
     if (!valid_live_dir_path(live_dir)) return {CaptureDisposition::Invalid, EINVAL};
+    if (has_forbidden_env_var()) return {CaptureDisposition::Invalid, EPERM};
     const auto binding_bytes = read_from_live_dir(live_dir, "startup-binding.v1", 16384, explicit_live_dir);
     if (binding_bytes.absent) return {CaptureDisposition::Absent, 0};
     if (binding_bytes.error) return {CaptureDisposition::Invalid, binding_bytes.error};

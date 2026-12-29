@@ -45,19 +45,21 @@ public class PinnedManifestEntry(
 
     private companion object {
         const val MIN_ROLE_LENGTH = 1
-        const val MAX_ROLE_LENGTH = 128
+        const val MAX_ROLE_LENGTH = 48
         const val MIN_PATH_LENGTH = 2
         const val MAX_PATH_LENGTH = 4000
+        val RESERVED_ROLES = setOf("agent", "release", "modules", "corridor_plan")
 
         fun isValidRole(value: String): Boolean =
             value.length in MIN_ROLE_LENGTH..MAX_ROLE_LENGTH &&
+                value !in RESERVED_ROLES &&
                 value.all { ch ->
                     ch in 'a'..'z' ||
-                        ch in 'A'..'Z' ||
                         ch in '0'..'9' ||
                         ch == '.' ||
                         ch == '_' ||
-                        ch == '-'
+                        ch == '-' ||
+                        ch == '+'
                 }
     }
 }

@@ -2,25 +2,21 @@
 
 package io.mazewall.enforcer.api.execution
 
-import io.mazewall.enforcer.api.InstallationEnvironment
 import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyState
 import io.mazewall.enforcer.api.ReviewedOperationArtifact
 import io.mazewall.enforcer.internal.execution.HelperSupportLifetime
+import io.mazewall.enforcer.internal.execution.LiveCorridorRuntimeWarmup
 import io.mazewall.enforcer.internal.execution.ReviewedHelperSupport
 import io.mazewall.ffi.enforcer.internal.LiveCorridorPlanResolver
 import io.mazewall.ffi.enforcer.internal.TrustedHelperSupport
 import io.mazewall.ffi.enforcer.internal.newCheckedRuntimeOwner
 import io.mazewall.ffi.enforcer.internal.prepareOwnedStackScoping
 import io.mazewall.ffi.internal.LiveDeploymentHandle
-import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.LiveSetup
 import org.jetbrains.annotations.ApiStatus
 import java.io.File
-import java.lang.management.ManagementFactory
-import java.net.StandardProtocolFamily
-import java.nio.channels.SocketChannel
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -212,11 +208,7 @@ public object LiveCorridorBootstrap {
     public fun collectRuntimeSupportPaths(agent: Path): List<Path> {
         val canonicalAgent = agent.toRealPath()
         // Warm native libraries mapped by SocketHelperMain so /proc/self/maps captures the full runtime closure.
-        val _ = LinuxNative.snapshot()
-        ProcessHandle.current().pid()
-        ManagementFactory.getRuntimeMXBean().inputArguments
-        SocketChannel.open(StandardProtocolFamily.UNIX).close()
-        val _ = InstallationEnvironment.capture()
+        LiveCorridorRuntimeWarmup.warmAll()
 
         val codePaths =
             buildList {

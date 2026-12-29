@@ -183,7 +183,7 @@ foreach(startup_case only missing loader mismatch annotated)
     add_test(NAME live_stack_agent_${startup_case}
         COMMAND "${Java_JAVA_EXECUTABLE}" -cp "${AGENT_TEST_CLASSES}"
             io.mazewall.ffi.internal.LiveStackContextWorkload ${startup_case}
-            $<TARGET_FILE:mazewall_live_stack> "${AGENT_TEST_CLASSES}"
+            $<TARGET_FILE:mazewall_live_stack_jni_test> "${AGENT_TEST_CLASSES}"
             "${CMAKE_CURRENT_BINARY_DIR}/live-startup-${startup_case}")
     set_tests_properties(live_stack_agent_${startup_case} PROPERTIES TIMEOUT 45)
 endforeach()
@@ -312,7 +312,7 @@ set_tests_properties(live_stack_agent_guard_hiding_only PROPERTIES TIMEOUT 90 LA
 
 add_test(NAME live_stack_agent_deployment_launch_matrix
     COMMAND "${Java_JAVA_EXECUTABLE}" -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
-        deployment_launch_matrix $<TARGET_FILE:mazewall_live_stack>
+        deployment_launch_matrix $<TARGET_FILE:mazewall_live_stack_jni_test>
         "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
 set_tests_properties(live_stack_agent_deployment_launch_matrix PROPERTIES TIMEOUT 90)
 

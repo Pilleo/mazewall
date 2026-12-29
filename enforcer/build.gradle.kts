@@ -1,6 +1,7 @@
 import io.mazewall.build.ConfinedFixtureClasspathArgumentProvider
 import io.mazewall.build.ConfinedLaneFingerprintTask
 import io.mazewall.build.ConfinedLiveStackNativeArgumentProvider
+import io.mazewall.build.ConformanceFixturesArgumentProvider
 import io.mazewall.build.FocusedTestTasks
 import io.mazewall.build.KernelEnvironmentFingerprint
 import io.mazewall.build.MapFilesAccessCheckAction
@@ -325,6 +326,23 @@ tasks.register<StageLiveCorridorNativeTask>("distLiveCorridorNative") {
     outputDir.set(layout.buildDirectory.dir("distributions/live-corridor-native"))
 }
 
+val conformanceWorkloadInput =
+    configurations.create("conformanceWorkloadInput") {
+        isCanBeConsumed = false
+        isCanBeResolved = true
+        resolutionStrategy.deactivateDependencyLocking()
+    }
+val conformanceRetransformAgentInput =
+    configurations.create("conformanceRetransformAgentInput") {
+        isCanBeConsumed = false
+        isCanBeResolved = true
+        resolutionStrategy.deactivateDependencyLocking()
+    }
+
+sourceSets.named("confinedIntegrationTest") {
+    compileClasspath += conformanceWorkloadInput
+}
+
 tasks.register<Test>("confinedIntegrationTest") {
     configureEnforcerSuite("confinedIntegrationTest")
     description = "Confined-helper kernel tests executed inside the dedicated CAP_CHECKPOINT_RESTORE container"
@@ -353,6 +371,12 @@ tasks.register<Test>("confinedIntegrationTest") {
         objects.newInstance(ConfinedLiveStackNativeArgumentProvider::class.java).also { nativeArgs ->
             nativeArgs.liveAgent.set(confinedLiveAgentFile)
             nativeArgs.manifestProbe.set(confinedManifestProbeFile)
+        },
+    )
+    jvmArgumentProviders.add(
+        objects.newInstance(ConformanceFixturesArgumentProvider::class.java).apply {
+            workloadJar.from(conformanceWorkloadInput)
+            retransformAgentJar.from(conformanceRetransformAgentInput)
         },
     )
     mustRunAfter(freshJvmTest)
@@ -389,6 +413,8 @@ dependencies {
     }
     testRuntimeOnly(libs.junit.jupiter.engine)
     testRuntimeOnly(libs.slf4j.nop)
+    conformanceWorkloadInput(project(path = ":test-support:enforcer-fixtures", configuration = "conformanceWorkloadElements"))
+    conformanceRetransformAgentInput(project(path = ":test-support:enforcer-fixtures", configuration = "conformanceRetransformAgentElements"))
 }
 
 publishing {

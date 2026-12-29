@@ -1,0 +1,56 @@
+@file:OptIn(MazewallExperimental::class)
+
+package io.mazewall.enforcer.internal.execution
+
+import io.mazewall.enforcer.api.InstallationEnvironment
+import io.mazewall.enforcer.api.MazewallExperimental
+import io.mazewall.platform.engine.LinuxNative
+import java.lang.management.ManagementFactory
+import java.net.StandardProtocolFamily
+import java.nio.ByteBuffer
+import java.nio.channels.SocketChannel
+import java.nio.file.Files
+import java.nio.file.NoSuchFileException
+import java.nio.file.Path
+import java.nio.file.SecureDirectoryStream
+import java.nio.file.StandardOpenOption
+
+/**
+ * Shared runtime warmup executed by both `LiveCorridorProbeMain` and
+ * `LiveCorridorBootstrap.collectRuntimeSupportPaths` so the probe ELF closure
+ * and lazy PLT slots (`open0`, `openat0`, `__errno_location`, `JNU_NewObjectByName`)
+ * match production bootstrap.
+ */
+internal object LiveCorridorRuntimeWarmup {
+    private val DEV_DIR: Path = Path.of("/dev")
+    private val DEV_NULL: Path = Path.of("/dev/null")
+    private val RELATIVE_NULL: Path = Path.of("null")
+    private val ENOENT_PROBE_PATH: Path = Path.of("/dev/.mazewall-nonexistent-warmup-probe")
+
+    internal fun warmAll() {
+        // Trigger open0 via /dev/null.
+        Files.newInputStream(DEV_NULL).use { input ->
+            input.read()
+        }
+        // Trigger openat0 via SecureDirectoryStream.newByteChannel on /dev/null.
+        Files.newDirectoryStream(DEV_DIR).use { stream ->
+            val secure =
+                stream as? SecureDirectoryStream<Path>
+                    ?: error("Filesystem for /dev does not provide SecureDirectoryStream")
+            secure.newByteChannel(RELATIVE_NULL, setOf(StandardOpenOption.READ)).use { channel ->
+                channel.read(ByteBuffer.allocate(1))
+            }
+        }
+        // Trigger a guaranteed ENOENT open so lazy error-path PLT slots resolve (__errno_location / JNU_NewObjectByName).
+        try {
+            Files.newInputStream(ENOENT_PROBE_PATH).close()
+        } catch (_: NoSuchFileException) {
+            // Expected ENOENT during warmup.
+        }
+        val _ = LinuxNative.snapshot()
+        val _ = InstallationEnvironment.capture()
+        val _ = ProcessHandle.current().pid()
+        val _ = ManagementFactory.getRuntimeMXBean().inputArguments
+        SocketChannel.open(StandardProtocolFamily.UNIX).close()
+    }
+}
