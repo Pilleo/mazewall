@@ -57,6 +57,10 @@ internal class SidecarConfinementWitnessTest {
 
         val REGISTRY: Map<String, EntrypointClassification> =
             mapOf(
+                "io.mazewall.enforcer.api.execution.LiveCorridorProbeMain" to
+                    EntrypointClassification.NonSidecarEntrypoint(
+                        "Operator manifest-probe driver invoked once under libmazewall_manifest_probe.so to emit MAZEWALL-MANIFEST 2",
+                    ),
                 "io.mazewall.enforcer.subprocess.SealedSpawnerMain" to
                     EntrypointClassification.SelfConfinedSidecar(
                         witnessOwnerClass = "io.mazewall.enforcer.subprocess.SealedSpawnerMain",
