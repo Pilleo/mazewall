@@ -11,6 +11,7 @@ import org.snakeyaml.engine.v2.api.LoadSettings
 import org.snakeyaml.engine.v2.exceptions.YamlEngineException
 import java.io.ByteArrayInputStream
 import java.io.IOException
+import java.util.IdentityHashMap
 import java.util.Properties
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
@@ -21,6 +22,9 @@ import java.util.Properties
  * `<include>` or `${...}` class injection.
  */
 internal object LoggingStructuredConfigInspector {
+    private const val UTF8_BOM = "\uFEFF"
+    private const val NODE_COUNT_CAP = BoundedYamlConfigLoader.MAX_EXPANDED_NODES + 1
+
     fun inspectJson(
         content: String,
         path: String,
@@ -44,7 +48,7 @@ internal object LoggingStructuredConfigInspector {
         depth: Int,
     ) {
         if (depth > LoggingConfigAnalyzer.MAX_WALK_DEPTH) {
-            LoggingConfigAnalyzer.throwConfigFailure("Logging JSON nesting exceeds limit ($LoggingConfigAnalyzer.MAX_WALK_DEPTH) in '$path'", null)
+            LoggingConfigAnalyzer.throwConfigFailure("Logging JSON nesting exceeds limit (${LoggingConfigAnalyzer.MAX_WALK_DEPTH}) in '$path'", null)
         }
         when (element) {
             is JsonObject -> walkJsonObject(element, path, findings, depth)
@@ -96,83 +100,197 @@ internal object LoggingStructuredConfigInspector {
         path: String,
         findings: LoggingConfigAnalyzer.MutableFindings,
     ) {
+        val text = content.removePrefix(UTF8_BOM)
         val settings =
             LoadSettings
                 .builder()
                 .setAllowDuplicateKeys(false)
+                .setAllowRecursiveKeys(false)
                 .setCodePointLimit(LoggingConfigAnalyzer.MAX_CONFIG_BYTES)
                 .setMaxAliasesForCollections(LoggingConfigAnalyzer.MAX_YAML_ALIASES)
                 .build()
-        KubescapeCrdDocumentParser.verifyYamlEventDepth(content, settings, LoggingConfigAnalyzer.MAX_WALK_DEPTH) { msg, cause ->
+        BoundedYamlConfigLoader.verifyYamlEvents(
+            text,
+            settings,
+            LoggingConfigAnalyzer.MAX_WALK_DEPTH,
+            maxAliases = LoggingConfigAnalyzer.MAX_YAML_ALIASES,
+        ) { msg, cause ->
             LoggingConfigAnalyzer.throwConfigFailure("Logging YAML '$path': $msg", cause)
         }
         val root =
             try {
-                Load(settings).loadFromString(content)
+                Load(settings).loadFromString(text)
             } catch (ex: YamlEngineException) {
                 LoggingConfigAnalyzer.throwConfigFailure("Malformed logging YAML '$path'", ex)
             } catch (ex: IllegalArgumentException) {
                 LoggingConfigAnalyzer.throwConfigFailure("Malformed logging YAML '$path'", ex)
             }
-        walkYamlValue(root, path, findings, depth = 0)
+        val state = YamlWalkState(path, findings)
+        val _ = walkYamlValue(root, depth = 0, state = state)
+    }
+
+    private data class SubtreeStats(
+        val height: Int,
+        val saturatedNodes: Int,
+    )
+
+    private class YamlWalkState(
+        val path: String,
+        val findings: LoggingConfigAnalyzer.MutableFindings,
+        val activeStack: IdentityHashMap<Any, Boolean> = IdentityHashMap(),
+        val memoSubtree: IdentityHashMap<Any, SubtreeStats> = IdentityHashMap(),
+        val protocolCache: IdentityHashMap<Map<*, *>, String> = IdentityHashMap(),
+        var expandedNodes: Int = 0,
+    )
+
+    private fun saturatedAdd(
+        a: Int,
+        b: Int,
+        cap: Int,
+    ): Int = if (b >= cap - a) cap else a + b
+
+    private fun accountExpandedNodes(
+        delta: Int,
+        state: YamlWalkState,
+    ) {
+        state.expandedNodes = saturatedAdd(state.expandedNodes, delta, NODE_COUNT_CAP)
+        if (state.expandedNodes > BoundedYamlConfigLoader.MAX_EXPANDED_NODES) {
+            LoggingConfigAnalyzer.throwConfigFailure(
+                "Logging YAML node count exceeds limit (${BoundedYamlConfigLoader.MAX_EXPANDED_NODES}) in '${state.path}'",
+                null,
+            )
+        }
+    }
+
+    private fun checkYamlDepth(
+        depth: Int,
+        path: String,
+    ) {
+        if (depth > LoggingConfigAnalyzer.MAX_WALK_DEPTH) {
+            LoggingConfigAnalyzer.throwConfigFailure(
+                "Logging YAML nesting exceeds limit (${LoggingConfigAnalyzer.MAX_WALK_DEPTH}) in '$path'",
+                null,
+            )
+        }
     }
 
     private fun walkYamlValue(
         value: Any?,
-        path: String,
-        findings: LoggingConfigAnalyzer.MutableFindings,
         depth: Int,
-    ) {
-        if (depth > LoggingConfigAnalyzer.MAX_WALK_DEPTH) {
-            LoggingConfigAnalyzer.throwConfigFailure("Logging YAML nesting exceeds limit ($LoggingConfigAnalyzer.MAX_WALK_DEPTH) in '$path'", null)
+        state: YamlWalkState,
+    ): Int {
+        checkYamlDepth(depth, state.path)
+        return when (value) {
+            is Map<*, *> -> walkYamlContainer(value, depth, state) { walkYamlMap(value, depth, state) }
+            is List<*> -> walkYamlContainer(value, depth, state) { walkYamlList(value, depth, state) }
+            is String -> {
+                LoggingConfigAnalyzer.rejectJndiLookup(value, "YAML value", state.path)
+                0
+            }
+            null, is Number, is Boolean -> 0
+            else ->
+                LoggingConfigAnalyzer.throwConfigFailure(
+                    "Unsupported YAML value type '${value::class.java.name}' in '${state.path}'",
+                    null,
+                )
         }
-        when (value) {
-            is Map<*, *> -> walkYamlMap(value, path, findings, depth)
-            is List<*> -> value.forEach { walkYamlValue(it, path, findings, depth + 1) }
-            is String -> LoggingConfigAnalyzer.rejectJndiLookup(value, "YAML value", path)
+    }
+
+    private fun walkYamlContainer(
+        container: Any,
+        depth: Int,
+        state: YamlWalkState,
+        body: () -> Int,
+    ): Int {
+        state.memoSubtree[container]?.let { cached ->
+            checkYamlDepth(depth + cached.height, state.path)
+            accountExpandedNodes(cached.saturatedNodes, state)
+            return cached.height
         }
+        val nodesBefore = state.expandedNodes
+        accountExpandedNodes(1, state)
+        if (state.activeStack.put(container, java.lang.Boolean.TRUE) != null) {
+            LoggingConfigAnalyzer.throwConfigFailure("Logging YAML contains recursive alias cycle in '${state.path}'", null)
+        }
+        return try {
+            val height = body()
+            val subtreeNodes = (state.expandedNodes - nodesBefore).coerceAtMost(NODE_COUNT_CAP)
+            state.memoSubtree[container] = SubtreeStats(height, subtreeNodes)
+            height
+        } finally {
+            state.activeStack.remove(container)
+        }
+    }
+
+    private fun walkYamlList(
+        list: List<*>,
+        depth: Int,
+        state: YamlWalkState,
+    ): Int {
+        var maxChild = 0
+        for (item in list) {
+            val childHeight = walkYamlValue(item, depth + 1, state) + 1
+            if (childHeight > maxChild) maxChild = childHeight
+        }
+        return maxChild
     }
 
     private fun walkYamlMap(
         map: Map<*, *>,
-        path: String,
-        findings: LoggingConfigAnalyzer.MutableFindings,
         depth: Int,
-    ) {
-        val protocol = yamlProtocol(map)
+        state: YamlWalkState,
+    ): Int {
+        val protocol = yamlProtocol(map, state.protocolCache)
+        var maxChild = 0
         for ((k, v) in map) {
-            inspectYamlEntry(k?.toString().orEmpty(), v, protocol, path, findings, depth)
+            val childHeight = inspectYamlEntry(k?.toString().orEmpty(), v, protocol, depth, state) + 1
+            if (childHeight > maxChild) maxChild = childHeight
         }
+        return maxChild
     }
 
     private fun inspectYamlEntry(
         key: String,
         value: Any?,
         protocol: String?,
-        path: String,
-        findings: LoggingConfigAnalyzer.MutableFindings,
         depth: Int,
-    ) {
-        LoggingConfigAnalyzer.rejectJndiLookup(key, "YAML key", path)
-        LoggingConfigAnalyzer.rejectJndiTagOrType(key, path)
+        state: YamlWalkState,
+    ): Int {
+        LoggingConfigAnalyzer.rejectJndiLookup(key, "YAML key", state.path)
+        LoggingConfigAnalyzer.rejectJndiTagOrType(key, state.path)
         when (value) {
-            is List<*> -> value.forEach { item -> findings.recordTagOrType(key, yamlProtocol(item as? Map<*, *>)) }
-            else -> findings.recordTagOrType(key, yamlProtocol(value as? Map<*, *>))
+            is List<*> -> value.forEach { item -> state.findings.recordTagOrType(key, yamlProtocol(item as? Map<*, *>, state.protocolCache)) }
+            else -> state.findings.recordTagOrType(key, yamlProtocol(value as? Map<*, *>, state.protocolCache))
         }
-        if ((key.equals("type", ignoreCase = true) || key.equals("class", ignoreCase = true)) && value is String) {
-            recordTypedValue(key, value, protocol, "YAML", path, findings)
+        return if ((key.equals("type", ignoreCase = true) || key.equals("class", ignoreCase = true)) && value is String) {
+            checkYamlDepth(depth + 1, state.path)
+            recordTypedValue(key, value, protocol, "YAML", state.path, state.findings)
+            0
         } else {
-            walkYamlValue(value, path, findings, depth + 1)
+            walkYamlValue(value, depth + 1, state)
         }
     }
 
-    private fun yamlProtocol(map: Map<*, *>?): String? =
-        map
-            ?.entries
-            ?.firstOrNull { it.key?.toString().equals("protocol", ignoreCase = true) }
-            ?.value
-            ?.toString()
-            ?.trim()
+    private fun yamlProtocol(
+        map: Map<*, *>?,
+        cache: IdentityHashMap<Map<*, *>, String>,
+    ): String? {
+        if (map == null) return null
+        val cached = cache[map]
+        if (cached != null) {
+            return cached.ifEmpty { null }
+        }
+        // Cache absent/blank protocols with "" so repeated aliased list items remain O(1).
+        val computed =
+            map.entries
+                .firstOrNull { it.key?.toString().equals("protocol", ignoreCase = true) }
+                ?.value
+                ?.toString()
+                ?.trim()
+                .orEmpty()
+        cache[map] = computed
+        return computed.ifEmpty { null }
+    }
 
     private fun recordTypedValue(
         key: String,

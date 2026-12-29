@@ -29,6 +29,7 @@ internal object XrayReportRenderer {
                     "(${report.artifacts.size} JVM artifacts analyzed, ${report.unanalyzedArtifactCount} unanalyzed)",
             )
             report.imageContext?.let { appendTextImageContext(this, it) }
+            XrayReadinessRendererSupport.appendTextReadiness(this, report.enforcementReadiness())
             appendTextGuaranteeBanner(this, report.guaranteeGaps)
             appendTextHighSignalFindings(this, report.artifacts)
             appendTextArtifacts(this, report.artifacts)
@@ -108,6 +109,7 @@ internal object XrayReportRenderer {
                     "(${report.artifacts.size} analyzed, ${report.unanalyzedArtifactCount} unanalyzed)",
             )
             report.imageContext?.let { appendMarkdownImageContext(this, it) }
+            XrayReadinessRendererSupport.appendMarkdownReadiness(this, report.enforcementReadiness())
             appendMarkdownGuaranteeBanner(this, report.guaranteeGaps)
             appendMarkdownArtifactsTable(this, report.artifacts)
             appendMarkdownWitnesses(this, report.artifacts)
@@ -211,6 +213,7 @@ internal object XrayReportRenderer {
             put("analyzedArtifactCount", report.artifacts.size)
             put("unanalyzedArtifactCount", report.unanalyzedArtifactCount)
             report.imageContext?.let { put("imageContext", imageContextJson(it)) }
+            put("enforcementReadiness", XrayReadinessRendererSupport.readinessJson(report.enforcementReadiness()))
             put("guaranteeGaps", buildJsonArray { report.guaranteeGaps.forEach { add(guaranteeGapJson(it)) } })
             put("artifacts", buildJsonArray { report.artifacts.forEach { add(artifactJson(it)) } })
         }.toString()

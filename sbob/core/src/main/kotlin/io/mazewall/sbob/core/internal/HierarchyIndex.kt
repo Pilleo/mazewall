@@ -95,6 +95,40 @@ internal class HierarchyIndex(
 
     fun findMethod(sig: MethodSignature): MethodModel? = methodsByClass[sig.owner]?.get("${sig.name}${sig.descriptor}")
 
+    fun resolveDeclaringFieldOwner(
+        owner: String,
+        fieldName: String,
+        fieldDesc: String,
+    ): String = findFieldOwnerDfs(owner, fieldName, fieldDesc, HashSet()) ?: owner
+
+    private fun findFieldOwnerDfs(
+        cur: String,
+        fieldName: String,
+        fieldDesc: String,
+        visited: MutableSet<String>,
+    ): String? {
+        val model = if (visited.add(cur)) parsedModels[cur] else null
+        if (model == null) {
+            return null
+        }
+        val declaresField =
+            model.fields().any {
+                it.fieldName().stringValue() == fieldName && it.fieldTypeSymbol().descriptorString() == fieldDesc
+            }
+        var found: String? = if (declaresField) cur else null
+        val ifaceIter = model.interfaces().iterator()
+        while (found == null && ifaceIter.hasNext()) {
+            found = findFieldOwnerDfs(ifaceIter.next().asInternalName(), fieldName, fieldDesc, visited)
+        }
+        if (found == null) {
+            val supName = model.superclass().map { it.asInternalName() }.orElse(null)
+            if (supName != null) {
+                found = findFieldOwnerDfs(supName, fieldName, fieldDesc, visited)
+            }
+        }
+        return found
+    }
+
     fun methodSignaturesForClass(cls: String): Set<MethodSignature> =
         methodSignaturesCache.getOrPut(cls) {
             methodsByClass[cls]

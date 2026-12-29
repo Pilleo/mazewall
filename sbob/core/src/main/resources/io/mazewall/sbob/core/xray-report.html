@@ -41,6 +41,13 @@
     .pill-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
     .pill { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; font-size: 0.78rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
     .pill-warn { border-color: var(--amber); color: #fcd34d; }
+    .readiness-strip { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 14px; }
+    .readiness-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 0.76rem; font-weight: 700; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; border: 1px solid var(--border); background: var(--panel); color: var(--text); }
+    .readiness-tier-0 { background: #052e16; border-color: #22c55e; color: #86efac; }
+    .readiness-tier-1 { background: var(--blue-bg); border-color: var(--blue); color: #bae6fd; }
+    .readiness-tier-2 { background: #1e293b; border-color: #94a3b8; color: #cbd5e1; }
+    .readiness-tier-3, .readiness-tier-4 { background: var(--amber-bg); border-color: var(--amber); color: #fcd34d; }
+    .readiness-tier-5, .readiness-tier-6 { background: var(--red-bg); border-color: var(--red); color: #fca5a5; }
     .banner { background: var(--amber-bg); border: 1px solid var(--amber); border-radius: 10px; padding: 14px 16px; margin-bottom: 18px; }
     .banner.partial { background: var(--red-bg); border-color: var(--red); }
     .gap-item { background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 8px; padding: 10px 12px; margin-top: 8px; }
@@ -49,6 +56,11 @@
     .gap-sev-INCOMPLETE { color: #fca5a5; }
     .gap-sev-WARNING { color: #fcd34d; }
     .gap-sev-LIMITATION { color: #7dd3fc; }
+    .gap-summary-counts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0 8px; font-size: 0.82rem; font-weight: 600; }
+    .gap-count-pill { display: inline-block; padding: 2px 8px; border-radius: 999px; background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(255, 255, 255, 0.14); }
+    details.gap-disclosure { margin-top: 6px; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 8px; background: rgba(15, 23, 42, 0.35); padding: 6px 10px; }
+    details.gap-disclosure summary { cursor: pointer; font-size: 0.84rem; font-weight: 600; color: #f8fafc; }
+    details.gap-disclosure[open] summary { margin-bottom: 6px; }
     .callout { margin-top: 10px; font-size: 0.84rem; color: #fde68a; }
     .risk-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; margin-bottom: 18px; }
     .risk-card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px; cursor: pointer; text-align: left; color: var(--text); }
@@ -144,9 +156,24 @@
         const banner = el("section", report.completeness === "PARTIAL_UNVERIFIED" ? "banner partial" : "banner");
         banner.appendChild(el("h2", "", "WHAT THIS X-RAY CANNOT GUARANTEE (READ BEFORE TRUSTING)"));
         const gaps = report.guaranteeGaps || [];
+        const counts = { INCOMPLETE: 0, WARNING: 0, LIMITATION: 0 };
+        gaps.forEach(function (g) {
+          if (Object.prototype.hasOwnProperty.call(counts, g.severity)) {
+            counts[g.severity] += 1;
+          }
+        });
+        const countSummaryText = "INCOMPLETE: " + counts.INCOMPLETE + ", WARNING: " + counts.WARNING + ", LIMITATION: " + counts.LIMITATION;
+        const summaryCounts = el("div", "gap-summary-counts");
+        ["INCOMPLETE", "WARNING", "LIMITATION"].forEach(function (sev) {
+          summaryCounts.appendChild(el("span", "gap-count-pill gap-sev-" + sev, sev + ": " + counts[sev]));
+        });
+        banner.appendChild(summaryCounts);
         if (gaps.length === 0) {
           banner.appendChild(el("div", "gap-meta", "No gaps recorded."));
         } else {
+          const disclosure = el("details", "gap-disclosure");
+          disclosure.open = (report.completeness === "PARTIAL_UNVERIFIED" || (report.artifacts || []).length === 0);
+          disclosure.appendChild(el("summary", "", gaps.length + " guarantee gap(s) (" + countSummaryText + ")"));
           gaps.forEach(function (g) {
             const item = el("div", "gap-item");
             const head = el("div", "gap-head");
@@ -158,8 +185,9 @@
             if (g.sampleWitnesses && g.sampleWitnesses.length > 0) {
               item.appendChild(el("div", "gap-meta", "Samples: " + g.sampleWitnesses.join("; ")));
             }
-            banner.appendChild(item);
+            disclosure.appendChild(item);
           });
+          banner.appendChild(disclosure);
         }
         banner.appendChild(el("div", "callout", "To enforce hard OS boundaries regardless of reflection, native code, or cross-JAR calls, constrain the process at the Linux kernel with MazeWall (ProcessLockdown / MazewallProcess / Portals)."));
         return banner;
@@ -305,7 +333,25 @@
         rerender();
       });
 
+      function renderReadinessStrip() {
+        const readiness = report.enforcementReadiness;
+        if (!readiness || !Array.isArray(readiness.controls) || readiness.controls.length === 0) return null;
+        const strip = el("section", "readiness-strip");
+        strip.setAttribute("aria-label", "Enforcement Readiness");
+        readiness.controls.forEach(function (c) {
+          const pill = el("span", "readiness-pill readiness-tier-" + c.rank, c.control + ": R" + c.rank + " " + c.tier);
+          if (c.rationale) pill.title = c.rationale;
+          strip.appendChild(pill);
+        });
+        if (readiness.runsAsRootAdvisory === true) {
+          strip.appendChild(el("span", "pill pill-warn", "ADVISORY: runsAsRoot=true"));
+        }
+        return strip;
+      }
+
       root.appendChild(renderHeader());
+      const readinessStrip = renderReadinessStrip();
+      if (readinessStrip) root.appendChild(readinessStrip);
       const posturePanel = renderImageContextPanel();
       if (posturePanel) root.appendChild(posturePanel);
       root.appendChild(renderBanner());

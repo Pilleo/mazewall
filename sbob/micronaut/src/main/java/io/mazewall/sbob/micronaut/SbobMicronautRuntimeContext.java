@@ -10,16 +10,18 @@ import io.mazewall.sbob.runtime.SbobKernelLockdown;
 import io.mazewall.sbob.runtime.StageK0Receipt;
 import io.mazewall.sbob.runtime.StageK1Receipt;
 import io.mazewall.sbob.schema.SbobJvmProfile;
+import io.micronaut.core.annotation.Nullable;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import java.nio.file.Path;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.Callable;
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
 /**
- * Shared Stage K0 to Stage K1 bridge held as a Micronaut {@link Singleton} bean, delegating to the
+ * Shared Stage K0 to Stage K1 state bridge held as a Micronaut {@link Singleton} bean, delegating to the
  * active {@link SbobAgent} when attached or holding an explicit profile/backend for tests.
  */
 @Singleton
@@ -42,12 +44,12 @@ public class SbobMicronautRuntimeContext {
         if (active != null) {
             this.profile = active.getBundle().getJvmProfile();
             this.bundle = active.getBundle();
-            this.writableOverridePaths = active.getOptions().getWritableOverridePaths();
+            this.writableOverridePaths = Set.copyOf(active.getOptions().getWritableOverridePaths());
             this.procFdInfoDir = null;
             this.haltOnFailure = active.getOptions().getHaltOnFailure();
             this.backend =
                     active.getOptions().getKernelMode() == KernelMode.ENFORCE
-                            ? SbobKernelLockdown.INSTANCE.defaultBackend(Path.of("/proc/self/fdinfo"))
+                            ? SbobKernelLockdown.defaultBackend(Path.of("/proc/self/fdinfo"))
                             : new DryRunMicronautKernelBackend();
             this.stageK0Receipt = active.getStageK0Receipt();
             this.backedByAgent = true;
@@ -65,19 +67,22 @@ public class SbobMicronautRuntimeContext {
 
     /** Creates an explicit context for standalone unit tests or programmatic Micronaut wiring. */
     public SbobMicronautRuntimeContext(
-            SbobJvmProfile profile,
-            VerifiedSealBundle bundle,
+            @Nullable SbobJvmProfile profile,
+            @Nullable VerifiedSealBundle bundle,
             Set<Path> writableOverridePaths,
-            Path procFdInfoDir,
+            @Nullable Path procFdInfoDir,
             boolean haltOnFailure,
-            KernelEnforcementBackend backend,
-            StageK0Receipt stageK0Receipt) {
+            @Nullable KernelEnforcementBackend backend,
+            @Nullable StageK0Receipt stageK0Receipt) {
         this.profile = profile;
         this.bundle = bundle;
         this.writableOverridePaths = Set.copyOf(writableOverridePaths);
         this.procFdInfoDir = procFdInfoDir;
         this.haltOnFailure = haltOnFailure;
-        this.backend = backend;
+        this.backend =
+                profile != null
+                        ? Objects.requireNonNull(backend, "backend must not be null when profile is set")
+                        : backend;
         this.stageK0Receipt = stageK0Receipt;
         this.backedByAgent = false;
     }
@@ -93,11 +98,13 @@ public class SbobMicronautRuntimeContext {
     }
 
     /** Returns the active verified {@link SbobJvmProfile}, or {@code null} when dormant. */
+    @Nullable
     public SbobJvmProfile profile() {
         return profile;
     }
 
     /** Returns the verified seal bundle when present, or {@code null}. */
+    @Nullable
     public VerifiedSealBundle bundle() {
         return bundle;
     }
@@ -108,6 +115,7 @@ public class SbobMicronautRuntimeContext {
     }
 
     /** Returns optional {@code /proc/self/fdinfo} override directory. */
+    @Nullable
     public Path procFdInfoDir() {
         return procFdInfoDir;
     }
@@ -117,17 +125,20 @@ public class SbobMicronautRuntimeContext {
         return haltOnFailure;
     }
 
-    /** Returns the configured kernel enforcement backend. */
+    /** Returns the configured kernel enforcement backend, or {@code null} if dormant without one. */
+    @Nullable
     public KernelEnforcementBackend backend() {
         return backend;
     }
 
     /** Returns the Stage K0 receipt when present, or {@code null}. */
+    @Nullable
     public StageK0Receipt stageK0Receipt() {
         return stageK0Receipt;
     }
 
     /** Returns the completed Stage K1 steady-state receipt, or {@code null} if still in Phase 0. */
+    @Nullable
     public StageK1Receipt stageK1Receipt() {
         return backedByAgent ? SbobAgent.stageK1Receipt() : stageK1ReceiptRef;
     }

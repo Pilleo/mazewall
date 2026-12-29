@@ -140,6 +140,7 @@ pitest {
     targetTests.set(
         setOf(
             "io.mazewall.sbob.agent.SbobAgentUnitTest",
+            "io.mazewall.sbob.agent.SbobAgentLifecycleAndCliTest",
             "io.mazewall.sbob.agent.SbobAgentHardeningTest",
         ),
     )

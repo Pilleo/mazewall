@@ -56,14 +56,25 @@ public object SbobNativeBootstrap {
             )
         } catch (ex: SbobFailureException) {
             handleFailure(ex, haltOnFailure)
+        } catch (
+            // SUPPRESSION-RATIONALE: [host-boundary] Fail-closed Stage K0 bootstrap must halt JVM on unexpected Throwables when haltOnFailure is true and propagate Errors when false.
+            @Suppress("TooGenericExceptionCaught") ex: Throwable,
+        ) {
+            handleUnexpectedFailure(ex, haltOnFailure)
         }
 
-    /** Parses `sbob-jvm.yaml`, engages Stage K0 lockdown, and returns a [SbobRuntimeContext]. */
+    /**
+     * Parses raw `sbob-jvm.yaml`, engages Stage K0 lockdown, and returns a [SbobRuntimeContext].
+     *
+     * **Security note:** This entrypoint does **not** verify an embedded `.note.sbob` section or
+     * detached `.sbob-seal` sidecar (`bundle` is `null`). Prefer [engageFromSelfExecutable] for
+     * production native binaries.
+     */
     public fun engageNativeStageK0(
         profileYaml: String,
         flagInput: StartupFlagCheckInput,
         writableOverridePaths: Set<Path> = emptySet(),
-        haltOnFailure: Boolean = false,
+        haltOnFailure: Boolean = true,
         backend: KernelEnforcementBackend = SbobKernelLockdown.defaultBackend(),
     ): SbobRuntimeContext =
         try {
@@ -93,7 +104,29 @@ public object SbobNativeBootstrap {
             )
         } catch (ex: SbobFailureException) {
             handleFailure(ex, haltOnFailure)
+        } catch (
+            // SUPPRESSION-RATIONALE: [host-boundary] Fail-closed Stage K0 bootstrap must halt JVM on unexpected Throwables when haltOnFailure is true and propagate Errors when false.
+            @Suppress("TooGenericExceptionCaught") ex: Throwable,
+        ) {
+            handleUnexpectedFailure(ex, haltOnFailure)
         }
+
+    private fun handleUnexpectedFailure(
+        ex: Throwable,
+        haltOnFailure: Boolean,
+    ): Nothing {
+        if (!haltOnFailure && ex is Error) {
+            throw ex
+        }
+        handleFailure(
+            SbobFailureException(
+                ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE,
+                "Unexpected Stage K0 native bootstrap failure: ${ex.message ?: ex.javaClass.simpleName}",
+                cause = ex,
+            ),
+            haltOnFailure,
+        )
+    }
 
     private fun handleFailure(
         ex: SbobFailureException,
@@ -143,6 +176,7 @@ public class SbobNativeApplicationContextInitializer(
         val runtimeContext = contextSupplier()
         val beanFactory = applicationContext.beanFactory
         if (!beanFactory.containsBeanDefinition(BEAN_NAME) &&
+            !beanFactory.containsSingleton(BEAN_NAME) &&
             beanFactory.getBeanNamesForType(SbobRuntimeContext::class.java, false, false).isEmpty()
         ) {
             beanFactory.registerSingleton(BEAN_NAME, runtimeContext)

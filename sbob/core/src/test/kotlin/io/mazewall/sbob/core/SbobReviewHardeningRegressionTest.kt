@@ -788,6 +788,41 @@ class SbobReviewHardeningRegressionTest {
         assertTrue(JvmEffect.JVM_EFFECT_PROCESS_EXEC in ifaceManifest.ceilingEffects)
     }
 
+    @Test
+    fun `XrayDiffReport 12-arg binary-compatibility constructor preserves fields and defaults readiness diff`() {
+        val gap = XrayGuaranteeGap(XrayGuaranteeGapCode.UNANALYZED_ARTIFACT, XrayGuaranteeGapSeverity.INCOMPLETE, "a.jar", "bad", "bad")
+        val artDiff = XrayArtifactDiff(id = "com.a:a", status = XrayArtifactDiffStatus.ADDED, location = "a.jar")
+        val report =
+            XrayDiffReport(
+                "base",
+                "cand",
+                XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS,
+                XrayCompleteness.PARTIAL_UNVERIFIED,
+                true,
+                0,
+                1,
+                null,
+                listOf(gap),
+                listOf(gap),
+                listOf(artDiff),
+                3,
+            )
+        assertEquals("base", report.baselineSubject)
+        assertEquals("cand", report.candidateSubject)
+        assertTrue(report.completenessRegressed)
+        assertEquals(0, report.baselineUnanalyzedCount)
+        assertEquals(1, report.candidateUnanalyzedCount)
+        assertNull(report.imagePostureDiff)
+        assertEquals(listOf(gap), report.addedGlobalGaps)
+        assertEquals(listOf(gap), report.candidateGuaranteeGaps)
+        assertEquals(listOf(artDiff), report.artifactDiffs)
+        assertEquals(3, report.unchangedArtifactCount)
+        assertTrue(report.readinessDiffs.isEmpty())
+        assertFalse(report.nonJvmFileCountEscalated)
+        assertFalse(report.hasReadinessRegression)
+        assertTrue(report.hasEscalation)
+    }
+
     private fun jarWithResources(
         target: Path,
         resources: Map<String, String>,

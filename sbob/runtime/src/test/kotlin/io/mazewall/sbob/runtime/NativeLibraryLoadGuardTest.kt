@@ -1,8 +1,15 @@
 package io.mazewall.sbob.runtime
 
+import io.mazewall.enforcer.api.KernelFeatureMatrix
+import io.mazewall.enforcer.api.Policy
+import io.mazewall.enforcer.api.PolicyScope
+import io.mazewall.enforcer.api.Uncompiled
+import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.JvmEffect
+import io.mazewall.sbob.schema.LandlockTsyncPolicy
 import io.mazewall.sbob.schema.PackagingLayout
 import io.mazewall.sbob.schema.RuntimeKind
+import io.mazewall.sbob.schema.SbobFailureException
 import io.mazewall.sbob.schema.SbobJvmProfile
 import io.mazewall.sbob.schema.Sha256
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -16,6 +23,10 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class NativeLibraryLoadGuardTest {
     @Test
@@ -227,10 +238,200 @@ class NativeLibraryLoadGuardTest {
         assertTrue(Files.exists(staged))
         assertNotEquals(validSo, staged)
 
+        verifyGuardStaysInStartupStateOnStageK1Failure(validSo)
+
         NativeLibraryLoadGuard.markSteadyState()
         assertThrows<SecurityException> { NativeLibraryLoadGuard.guardPath(validSo) }
         assertThrows<SecurityException> { NativeLibraryLoadGuard.guardLibraryName("java") }
     }
+
+    @Test
+    fun `stageIfAbsent stages verified bytes concurrently without holding map locks`(
+        @TempDir tempDir: Path,
+    ) {
+        val libBytes = "ELF-concurrent-driver".toByteArray(StandardCharsets.UTF_8)
+        val sha = Sha256.hex(libBytes)
+        val libFile = Files.write(tempDir.resolve("libconcurrent.so"), libBytes)
+        val evaluator =
+            NativeLibraryGuardEvaluator(
+                policy = NativeLibraryGuardPolicy(setOf(sha), denyAtStartup = false, denyAfterStageK1 = true),
+                stagingRootParent = tempDir.resolve("concurrent-stage"),
+            )
+        val threadCount = 8
+        val ready = CountDownLatch(threadCount)
+        val start = CountDownLatch(1)
+        val results = CopyOnWriteArrayList<Path>()
+        val failures = CopyOnWriteArrayList<Throwable>()
+        val workers =
+            List(threadCount) { idx ->
+                Thread.ofPlatform().name("stage-race-$idx").start {
+                    ready.countDown()
+                    start.await()
+                    try {
+                        results.add(evaluator.verifyAndStagePath(libFile))
+                    } catch (ex: Throwable) {
+                        failures.add(ex)
+                    }
+                }
+            }
+        assertTrue(ready.await(5, TimeUnit.SECONDS))
+        start.countDown()
+        workers.forEach { it.join(5_000L) }
+        assertTrue(failures.isEmpty(), "Unexpected staging failures: $failures")
+        assertEquals(threadCount, results.size)
+        val staged = results.first()
+        assertTrue(results.all { it == staged })
+        assertTrue(Files.isRegularFile(staged))
+        assertEquals(libBytes.toList(), Files.readAllBytes(staged).toList())
+        assertEquals("r-x------", PosixFilePermissions.toString(Files.getPosixFilePermissions(staged)))
+    }
+
+    private fun verifyGuardStaysInStartupStateOnStageK1Failure(validSo: Path) {
+        val zeroSha = "0".repeat(SHA_LEN)
+        val baseProfile =
+            SbobJvmProfile(
+                runtimeKind = RuntimeKind.HOTSPOT_AOT,
+                subject =
+                    SbobJvmProfile.Subject(
+                        jarName = "orders.jar",
+                        unsealedArchiveSha256 = zeroSha,
+                        canonicalContentSha256 = zeroSha,
+                        entryClass = "com/acme/App",
+                        analysisJdk = SbobJvmProfile.AnalysisJdk("25.0.5", "linux", "amd64"),
+                    ),
+                runtimeInvariants =
+                    SbobJvmProfile.RuntimeInvariants(
+                        allowedPackagingLayouts = listOf(PackagingLayout.FAT_JAR),
+                        landlockTsyncPolicy = LandlockTsyncPolicy.REQUIRE_TSYNC_FOR_PATH_SCOPED_K1,
+                    ),
+                classUniverse =
+                    SbobJvmProfile.ClassUniverse(
+                        loaderDigestSha256 = zeroSha,
+                        allowlistSha256 = zeroSha,
+                        proxyAllowlistSha256 = zeroSha,
+                    ),
+                jdkModules = SbobJvmProfile.JdkModules(listOf("java.base"), listOf("java.base")),
+                processEffects =
+                    SbobJvmProfile.ProcessEffects(
+                        required = listOf(JvmEffect.JVM_EFFECT_NET_ACCEPT, JvmEffect.JVM_EFFECT_FS_READ),
+                        absentAndDenied = listOf(JvmEffect.JVM_EFFECT_PROCESS_EXEC, JvmEffect.JVM_EFFECT_IO_URING),
+                        steadyStatePostStartupDrop = listOf(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE),
+                    ),
+            )
+        val ioUringProfile =
+            baseProfile.copy(
+                runtimeKind = RuntimeKind.GRAALVM_NATIVE,
+                runtimeInvariants =
+                    baseProfile.runtimeInvariants.copy(
+                        allowedPackagingLayouts = listOf(PackagingLayout.NATIVE_BINARY),
+                    ),
+                processEffects =
+                    baseProfile.processEffects.copy(
+                        required = baseProfile.processEffects.required + JvmEffect.JVM_EFFECT_IO_URING,
+                        absentAndDenied = listOf(JvmEffect.JVM_EFFECT_PROCESS_EXEC),
+                    ),
+            )
+        val sqThreadEx =
+            assertThrows<SbobFailureException> {
+                SbobKernelLockdown.engageStageK1(
+                    StageK1Request(profile = ioUringProfile),
+                    stubBackend(seccompTsync = true, landlockAbi = 8, sqPoll = true),
+                )
+            }
+        assertEquals(ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE, sqThreadEx.exitCode)
+        assertTrue(Files.exists(Path.of(NativeLibraryLoadGuard.guardPath(validSo.toString()))))
+
+        val noSeccompTsyncEx =
+            assertThrows<SbobFailureException> {
+                SbobKernelLockdown.engageStageK1(
+                    StageK1Request(profile = baseProfile),
+                    stubBackend(seccompTsync = false, landlockAbi = 8),
+                )
+            }
+        assertEquals(ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE, noSeccompTsyncEx.exitCode)
+        assertTrue(Files.exists(Path.of(NativeLibraryLoadGuard.guardPath(validSo.toString()))))
+
+        val noLandlockTsyncEx =
+            assertThrows<SbobFailureException> {
+                SbobKernelLockdown.engageStageK1(
+                    StageK1Request(profile = baseProfile, writableOverridePaths = setOf(Path.of("/var/work"))),
+                    stubBackend(seccompTsync = true, landlockAbi = 5),
+                )
+            }
+        assertEquals(ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE, noLandlockTsyncEx.exitCode)
+        assertTrue(Files.exists(Path.of(NativeLibraryLoadGuard.guardPath(validSo.toString()))))
+
+        val landlockFailObservedStartup = AtomicBoolean(false)
+        val landlockEx =
+            assertThrows<SbobFailureException> {
+                SbobKernelLockdown.engageStageK1(
+                    StageK1Request(profile = baseProfile),
+                    stubBackend(
+                        seccompTsync = true,
+                        landlockAbi = 8,
+                        onLandlock = {
+                            landlockFailObservedStartup.set(Files.exists(Path.of(NativeLibraryLoadGuard.guardPath(validSo.toString()))))
+                            throw SbobFailureException(ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE, "simulated landlock failure")
+                        },
+                    ),
+                )
+            }
+        assertEquals(ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE, landlockEx.exitCode)
+        assertTrue(landlockFailObservedStartup.get())
+        assertTrue(Files.exists(Path.of(NativeLibraryLoadGuard.guardPath(validSo.toString()))))
+
+        val seccompObservedSteadyState = AtomicBoolean(false)
+        SbobKernelLockdown.engageStageK1(
+            StageK1Request(profile = baseProfile),
+            stubBackend(
+                seccompTsync = true,
+                landlockAbi = 8,
+                onSeccomp = {
+                    try {
+                        NativeLibraryLoadGuard.guardPath(validSo.toString())
+                    } catch (_: SecurityException) {
+                        seccompObservedSteadyState.set(true)
+                    }
+                },
+            ),
+        )
+        assertTrue(seccompObservedSteadyState.get(), "markSteadyState must run immediately before installProcessSeccomp")
+    }
+
+    private fun stubBackend(
+        seccompTsync: Boolean,
+        landlockAbi: Int,
+        sqPoll: Boolean = false,
+        onLandlock: () -> Unit = {},
+        onSeccomp: () -> Unit = {},
+    ): KernelEnforcementBackend =
+        object : KernelEnforcementBackend {
+            override fun probeCapabilities(): KernelFeatureMatrix =
+                KernelFeatureMatrix(
+                    seccompSupported = true,
+                    seccompTsyncSupported = seccompTsync,
+                    seccompUserNotifSupported = false,
+                    landlockAbiVersion = landlockAbi,
+                )
+
+            override fun installProcessSeccomp(policy: Policy<PolicyScope.ProcessWideSafe, Uncompiled>) = onSeccomp()
+
+            override fun applyProcessLandlockWriteAllowlist(
+                writablePaths: Set<Path>,
+                tsync: Boolean,
+            ) = onLandlock()
+
+            override fun applyProcessLandlockWriteAllowlist(
+                writablePaths: Set<Path>,
+                tsync: Boolean,
+                denyExecute: Boolean,
+                denyTcpBind: Boolean,
+            ) = onLandlock()
+
+            override fun applyPerTaskIoUringRestriction(allowConnect: Boolean) = Unit
+
+            override fun hasActiveIoUringSqPollThread(): Boolean = sqPoll
+        }
 
     @Test
     fun `verifyAndStagePath preserves safe basenames per digest and falls back for unsafe names`(
@@ -259,6 +460,76 @@ class NativeLibraryLoadGuardTest {
         assertEquals("lib-$unsafeSha", stagedUnsafe.parent.fileName.toString())
         assertEquals("rwx------", PosixFilePermissions.toString(Files.getPosixFilePermissions(stagedUnsafe.parent)))
         assertEquals("r-x------", PosixFilePermissions.toString(Files.getPosixFilePermissions(stagedUnsafe)))
+    }
+
+    @Test
+    fun `stageIfAbsent deduplicates concurrent same-digest loads with different basenames`(
+        @TempDir tempDir: Path,
+    ) {
+        val libBytes = "ELF-same-digest-diff-names".toByteArray(StandardCharsets.UTF_8)
+        val sha = Sha256.hex(libBytes)
+        val threadCount = 8
+        val libFiles = List(threadCount) { idx -> Files.write(tempDir.resolve("libalias-$idx.so"), libBytes) }
+        val evaluator =
+            NativeLibraryGuardEvaluator(
+                policy = NativeLibraryGuardPolicy(setOf(sha), denyAtStartup = false, denyAfterStageK1 = true),
+                stagingRootParent = tempDir.resolve("stage-aliases"),
+            )
+        val ready = CountDownLatch(threadCount)
+        val start = CountDownLatch(1)
+        val results = CopyOnWriteArrayList<Path>()
+        val failures = CopyOnWriteArrayList<Throwable>()
+        val workers =
+            List(threadCount) { idx ->
+                Thread.ofPlatform().name("stage-alias-$idx").start {
+                    ready.countDown()
+                    start.await()
+                    try {
+                        results.add(evaluator.verifyAndStagePath(libFiles[idx]))
+                    } catch (ex: Throwable) {
+                        failures.add(ex)
+                    }
+                }
+            }
+        assertTrue(ready.await(5, TimeUnit.SECONDS))
+        start.countDown()
+        workers.forEach { it.join(5_000L) }
+        assertTrue(failures.isEmpty(), "Unexpected alias staging failures: $failures")
+        assertEquals(threadCount, results.size)
+        val staged = results.first()
+        assertTrue(results.all { it == staged })
+        assertTrue(Files.isRegularFile(staged))
+        Files.list(staged.parent).use { entries ->
+            assertEquals(listOf(staged), entries.toList())
+        }
+        assertEquals(libBytes.toList(), Files.readAllBytes(staged).toList())
+        assertEquals("r-x------", PosixFilePermissions.toString(Files.getPosixFilePermissions(staged)))
+    }
+
+    @Test
+    fun `verifyAndStagePath re-stages when cached staged file is deleted`(
+        @TempDir tempDir: Path,
+    ) {
+        val libBytes = "ELF-restage-after-delete".toByteArray(StandardCharsets.UTF_8)
+        val sha = Sha256.hex(libBytes)
+        val libFile = Files.write(tempDir.resolve("librestage.so"), libBytes)
+        val evaluator =
+            NativeLibraryGuardEvaluator(
+                policy = NativeLibraryGuardPolicy(setOf(sha), denyAtStartup = false, denyAfterStageK1 = true),
+                stagingRootParent = tempDir.resolve("stage-restage"),
+            )
+
+        val firstStaged = evaluator.verifyAndStagePath(libFile)
+        assertTrue(Files.isRegularFile(firstStaged))
+        Files.delete(firstStaged)
+        assertFalse(Files.exists(firstStaged))
+
+        val restaged = evaluator.verifyAndStagePath(libFile)
+        assertEquals(firstStaged, restaged)
+        assertTrue(Files.isRegularFile(restaged))
+        assertEquals(libBytes.toList(), Files.readAllBytes(restaged).toList())
+        assertEquals("rwx------", PosixFilePermissions.toString(Files.getPosixFilePermissions(restaged.parent)))
+        assertEquals("r-x------", PosixFilePermissions.toString(Files.getPosixFilePermissions(restaged)))
     }
 
     private companion object {

@@ -52,6 +52,31 @@ class EdgeCasesAndCoverageTest {
     }
 
     @Test
+    fun `handles null or blank java home in JdkRuntimeIndex open without NPE`() {
+        val nullHomeEx =
+            assertThrows(SbobFailureException::class.java) {
+                io.mazewall.sbob.core.internal.JdkRuntimeIndex
+                    .open(null, null)
+            }
+        assertEquals(ExitCode.ERR_INVALID_JDK_IMAGE, nullHomeEx.exitCode)
+
+        val blankHomeEx =
+            assertThrows(SbobFailureException::class.java) {
+                io.mazewall.sbob.core.internal.JdkRuntimeIndex
+                    .open(null, "   ")
+            }
+        assertEquals(ExitCode.ERR_INVALID_JDK_IMAGE, blankHomeEx.exitCode)
+
+        val explicitHome = Path.of(System.getProperty("java.home"))
+        io.mazewall.sbob.core.internal.JdkRuntimeIndex
+            .open(explicitHome, null)
+            .use { jdk ->
+                assertTrue(jdk.classExists("java/lang/String"))
+                assertTrue(jdk.methodExists("java/lang/String", "length", "()I"))
+            }
+    }
+
+    @Test
     fun `handles message listeners TLS jlink module closure and write ByteChannel options`(
         @TempDir tmp: Path,
     ) {

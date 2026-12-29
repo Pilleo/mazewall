@@ -5,6 +5,8 @@ import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.autoconfigure.condition.AnyNestedCondition
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
+import org.springframework.boot.autoconfigure.condition.SearchStrategy
+import org.springframework.context.ApplicationContext
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Condition
 import org.springframework.context.annotation.ConditionContext
@@ -18,11 +20,20 @@ internal class ActiveSbobAgentCondition : Condition {
     override fun matches(
         context: ConditionContext,
         metadata: AnnotatedTypeMetadata,
-    ): Boolean = SbobAgent.activeState() != null
+    ): Boolean {
+        val appContext = context.resourceLoader as? ApplicationContext
+        if (appContext != null && appContext.parent != null) {
+            return false
+        }
+        if (context.beanFactory?.parentBeanFactory != null) {
+            return false
+        }
+        return SbobAgent.activeState() != null
+    }
 }
 
 internal class SbobContextAvailableCondition : AnyNestedCondition(ConfigurationPhase.REGISTER_BEAN) {
-    @ConditionalOnBean(SbobRuntimeContext::class)
+    @ConditionalOnBean(SbobRuntimeContext::class, search = SearchStrategy.CURRENT)
     class ExplicitRuntimeContext
 
     @Conditional(ActiveSbobAgentCondition::class)
@@ -31,7 +42,8 @@ internal class SbobContextAvailableCondition : AnyNestedCondition(ConfigurationP
 
 /**
  * Spring Boot auto-configuration wiring Stage K1 steady-state kernel ratchet and scoped enclave
- * dispatch when a [SbobRuntimeContext] bean or active SBoB `-javaagent` is present.
+ * dispatch when a [SbobRuntimeContext] bean or active SBoB `-javaagent` is present on the root
+ * application context.
  */
 @AutoConfiguration
 public open class SbobStageK1AutoConfiguration {

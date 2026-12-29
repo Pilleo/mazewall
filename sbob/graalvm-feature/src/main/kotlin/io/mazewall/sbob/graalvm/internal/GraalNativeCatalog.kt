@@ -13,6 +13,8 @@ import java.lang.classfile.ClassModel
  * mirroring `:sbob:core`'s `JniLibraryCatalog` and `BytecodeLookupHelpers.walkSupertypesForSink`.
  */
 internal object GraalNativeCatalog {
+    private const val VERSION_SUFFIX = "-[0-9]+(?:\\.[0-9]+)*(?:[.-](?!jar(?:[.-]|$))(?:[0-9]+|[a-z][a-z0-9]*))*\\.jar$"
+
     private val jniEpollEffects: Set<JvmEffect> =
         setOf(
             JvmEffect.JVM_EFFECT_NET_BIND_LISTEN,
@@ -70,14 +72,48 @@ internal object GraalNativeCatalog {
             "org/apache/tomcat/jni/" to jniTomcatAprEffects,
         )
 
-    private val builtinFfiCallers: Set<String> =
-        setOf(
-            "io/netty/util/internal/CleanerJava24Linker\$Holder#<clinit>()V",
+    private val builtinFfiModels: Map<String, BuiltinJarSpec> =
+        mapOf(
+            "io/netty/util/internal/CleanerJava24Linker\$Holder#<clinit>()V" to
+                BuiltinJarSpec(
+                    token = "netty-common",
+                    primaryCoord = "io.netty:netty-common",
+                    allowedShadedCoords = setOf("org.jctools:jctools-core", "org.jctools:jctools-core-jdk11"),
+                ),
         )
 
     fun builtinJniForClass(owner: String): Set<JvmEffect> = builtinJniPrefixes.firstOrNull { (prefix, _) -> owner.startsWith(prefix) }?.second.orEmpty()
 
-    fun isBuiltinFfiCaller(callerSignature: String): Boolean = callerSignature in builtinFfiCallers
+    fun isBuiltinFfiCaller(
+        callerSignature: String,
+        universe: ClasspathUniverse?,
+    ): Boolean {
+        val spec = builtinFfiModels[callerSignature] ?: return false
+        val owner = callerSignature.substringBefore('#')
+        val definingJar =
+            universe
+                ?.takeIf { owner !in it.appClassNames && owner in it.libraryClassNames }
+                ?.findDefiningLibraryJar(owner)
+                ?.takeIf { it.isNotBlank() }
+                ?: return false
+        return isMatchingBuiltinJar(definingJar, spec, universe)
+    }
+
+    private fun isMatchingBuiltinJar(
+        definingJar: String,
+        spec: BuiltinJarSpec,
+        universe: ClasspathUniverse,
+    ): Boolean {
+        val coords = universe.libraryJarMavenCoordinates(definingJar)
+        if (coords.isNotEmpty()) {
+            return spec.primaryCoord in coords && coords.all { it == spec.primaryCoord || it in spec.allowedShadedCoords }
+        }
+        val jarBase = definingJar.lowercase(java.util.Locale.ROOT).substringAfterLast('/')
+        val groupId = spec.primaryCoord.substringBefore(':')
+        val versionedJarRegex = Regex("^${Regex.escape(spec.token)}$VERSION_SUFFIX")
+        val quarkusJarRegex = Regex("^${Regex.escape("$groupId.${spec.token}")}$VERSION_SUFFIX")
+        return jarBase == "${spec.token}.jar" || versionedJarRegex.matches(jarBase) || quarkusJarRegex.matches(jarBase)
+    }
 
     fun isJdkOrSvmOwner(owner: String): Boolean =
         owner.startsWith("java/") ||
@@ -161,4 +197,10 @@ internal object GraalNativeCatalog {
             ClassFile.of().parse(bytes).also { cache[internalName] = it }
         }
     }
+
+    private data class BuiltinJarSpec(
+        val token: String,
+        val primaryCoord: String,
+        val allowedShadedCoords: Set<String> = emptySet(),
+    )
 }

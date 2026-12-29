@@ -174,7 +174,7 @@ public data class AgentOptions(
             if (paths.isEmpty()) {
                 throw invalidConfig("Agent option 'writablePaths' must not be blank")
             }
-            return paths
+            return java.util.Collections.unmodifiableSet(paths)
         }
 
         private fun defaultSystemProperties(): Map<String, String> {

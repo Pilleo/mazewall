@@ -122,4 +122,22 @@ class SchemaEdgeCasesTest {
             .firstOrNull(),
         )
     }
+
+    @Test
+    fun `YamlSupport rejects excessive nesting depth and event count`() {
+        val deeplyNested = "[".repeat(260) + "]".repeat(260)
+        val depthEx = assertThrows(SbobFailureException::class.java) { RuntimeProfileCodec.fromYaml(deeplyNested) }
+        assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, depthEx.exitCode)
+        assertTrue(depthEx.message.orEmpty().contains("nesting depth"))
+
+        val manyEvents =
+            buildString(760_000) {
+                append('[')
+                repeat(250_005) { append("0,\n") }
+                append("0]")
+            }
+        val eventEx = assertThrows(SbobFailureException::class.java) { RuntimeProfileCodec.fromYaml(manyEvents) }
+        assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, eventEx.exitCode)
+        assertTrue(eventEx.message.orEmpty().contains("event count"))
+    }
 }

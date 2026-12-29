@@ -10,9 +10,8 @@ import io.mazewall.sbob.schema.SbobFailureException
 import io.mazewall.sbob.schema.SbobLibraryManifest
 import io.mazewall.sbob.schema.SbobWaivers
 import java.io.PrintWriter
-import java.nio.charset.StandardCharsets
-import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Locale
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
@@ -22,6 +21,10 @@ internal object CliLibraryCommands {
         out: PrintWriter,
         options: GeneratorOptions,
     ) {
+        val rawLayout = parsed.optionalSingle("packaging-layout")?.lowercase(Locale.ROOT)
+        if (rawLayout != null && rawLayout != "classpath-dir" && rawLayout != "classpath_dir") {
+            CliFileIoSupport.failConfig("Conflicting --packaging-layout '$rawLayout' for seal-classpath-dir; expected classpath-dir")
+        }
         val inputDir = Path.of(parsed.requiredSingle("input-dir"))
         val outputDir = parsed.optionalSingle("output-dir")?.let(Path::of) ?: inputDir
         val result =
@@ -39,14 +42,16 @@ internal object CliLibraryCommands {
     ) {
         val inputJar = Path.of(parsed.requiredSingle("input-jar"))
         val outputPath = Path.of(parsed.requiredSingle("output"))
+        val baseline = loadOptionalBaseline(parsed)
         val manifest = LibrarySbobGenerator.analyzeLibraryJar(inputJar, parseLibraryOptions(parsed))
-        outputPath.parent?.let { Files.createDirectories(it) }
-        Files.writeString(outputPath, manifest.toYaml(), StandardCharsets.UTF_8)
+        CliFileIoSupport.writeTextAtomicallyNoSymlink(outputPath, manifest.toYaml(), "library SBoB manifest")
         out.println(
             "Generated library SBoB $outputPath for ${manifest.module} " +
                 "(effects=${manifest.ceilingEffects.size}, canonical=${manifest.canonicalContentSha256})",
         )
-        checkBaselineDiff(parsed, manifest, out)
+        if (baseline != null) {
+            checkBaselineDiff(parsed, baseline, manifest, out)
+        }
     }
 
     fun executeSealLibrary(
@@ -65,11 +70,7 @@ internal object CliLibraryCommands {
     private fun parseLibraryOptions(parsed: ParsedCliArgs): LibraryGeneratorOptions {
         val waivers =
             parsed.optionalSingle("waivers")?.let { pathRaw ->
-                val path = Path.of(pathRaw)
-                if (!Files.isRegularFile(path)) {
-                    throw SbobFailureException(ExitCode.ERR_INVALID_CONFIGURATION, "Missing waivers file: $path")
-                }
-                SbobWaivers.fromYaml(Files.readString(path))
+                SbobWaivers.fromYaml(CliFileIoSupport.readRegularTextFile(Path.of(pathRaw), "waivers file"))
             } ?: SbobWaivers()
         return LibraryGeneratorOptions(
             module = parsed.optionalSingle("module"),
@@ -80,17 +81,17 @@ internal object CliLibraryCommands {
         )
     }
 
+    private fun loadOptionalBaseline(parsed: ParsedCliArgs): SbobLibraryManifest? {
+        val baselineRaw = parsed.optionalSingle("baseline") ?: return null
+        return SbobLibraryManifest.fromYaml(CliFileIoSupport.readRegularTextFile(Path.of(baselineRaw), "baseline library manifest"))
+    }
+
     private fun checkBaselineDiff(
         parsed: ParsedCliArgs,
+        baseline: SbobLibraryManifest,
         candidate: SbobLibraryManifest,
         out: PrintWriter,
     ) {
-        val baselineRaw = parsed.optionalSingle("baseline") ?: return
-        val baselinePath = Path.of(baselineRaw)
-        if (!Files.isRegularFile(baselinePath)) {
-            throw SbobFailureException(ExitCode.ERR_INVALID_CONFIGURATION, "Missing baseline library manifest: $baselinePath")
-        }
-        val baseline = SbobLibraryManifest.fromYaml(Files.readString(baselinePath, StandardCharsets.UTF_8))
         val diff = LibrarySbobGenerator.diff(baseline, candidate)
         out.println(
             "Library diff (${diff.baselineModule} -> ${diff.candidateModule}): " +

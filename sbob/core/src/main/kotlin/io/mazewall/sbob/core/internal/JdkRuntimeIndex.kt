@@ -119,9 +119,18 @@ internal class JdkRuntimeIndex private constructor(
         @Volatile
         private var cachedHostSnapshot: HostImageSnapshot? = null
 
-        fun open(targetJdkHome: Path?): JdkRuntimeIndex {
-            val runningHome = Path.of(System.getProperty("java.home")).toRealPath()
-            val candidateHome = targetJdkHome ?: runningHome
+        fun open(targetJdkHome: Path?): JdkRuntimeIndex = open(targetJdkHome, System.getProperty("java.home"))
+
+        internal fun open(
+            targetJdkHome: Path?,
+            rawJavaHome: String?,
+        ): JdkRuntimeIndex {
+            val runningHome = resolveRunningJavaHome(rawJavaHome)
+            val candidateHome =
+                targetJdkHome ?: runningHome ?: throw SbobFailureException(
+                    ExitCode.ERR_INVALID_JDK_IMAGE,
+                    "Target JDK runtime image could not be resolved because java.home is unset or invalid and no target JDK home was provided",
+                )
             val modulesFile = candidateHome.resolve("lib").resolve("modules")
             if (!Files.isDirectory(candidateHome) || !Files.isRegularFile(modulesFile)) {
                 throw SbobFailureException(
@@ -130,7 +139,7 @@ internal class JdkRuntimeIndex private constructor(
                 )
             }
             val resolvedHome = candidateHome.toRealPath()
-            return if (resolvedHome == runningHome) {
+            return if (runningHome != null && resolvedHome == runningHome) {
                 val fs = FileSystems.getFileSystem(URI.create("jrt:/"))
                 val snap =
                     cachedHostSnapshot
@@ -153,6 +162,17 @@ internal class JdkRuntimeIndex private constructor(
             }
         }
 
+        private fun resolveRunningJavaHome(rawJavaHome: String?): Path? {
+            if (rawJavaHome.isNullOrBlank()) return null
+            return try {
+                Path.of(rawJavaHome).toRealPath()
+            } catch (_: java.nio.file.InvalidPathException) {
+                null
+            } catch (_: java.io.IOException) {
+                null
+            }
+        }
+
         private fun loadHostSnapshot(
             fs: FileSystem,
             resolvedHome: Path,
@@ -165,8 +185,8 @@ internal class JdkRuntimeIndex private constructor(
 
         internal fun openWithJrtOpener(
             resolvedHome: Path,
-            runningHome: Path,
-            openJrt: (Path, Path) -> Pair<FileSystem, Closeable?>,
+            runningHome: Path?,
+            openJrt: (Path, Path?) -> Pair<FileSystem, Closeable?>,
         ): JdkRuntimeIndex {
             val (fs, closable) = openJrt(resolvedHome, runningHome)
             return try {
@@ -191,10 +211,10 @@ internal class JdkRuntimeIndex private constructor(
 
         internal fun openJrtFileSystem(
             resolvedHome: Path,
-            runningHome: Path,
+            runningHome: Path?,
             newFileSystem: (URI, Map<String, Any>, ClassLoader) -> FileSystem = ::newTargetJrtFileSystem,
         ): Pair<FileSystem, Closeable?> {
-            if (resolvedHome == runningHome) {
+            if (runningHome != null && resolvedHome == runningHome) {
                 return FileSystems.getFileSystem(URI.create("jrt:/")) to null
             }
             val jrtJar = resolvedHome.resolve("lib").resolve("jrt-fs.jar")

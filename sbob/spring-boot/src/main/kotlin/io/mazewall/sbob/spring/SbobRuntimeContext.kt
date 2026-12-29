@@ -11,6 +11,8 @@ import io.mazewall.sbob.runtime.StageK1Receipt
 import io.mazewall.sbob.schema.SbobJvmProfile
 import io.mazewall.sbob.spring.internal.DryRunSpringKernelBackend
 import java.nio.file.Path
+import java.util.Collections
+import java.util.LinkedHashSet
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
@@ -21,19 +23,28 @@ import java.nio.file.Path
 public class SbobRuntimeContext(
     public val profile: SbobJvmProfile,
     public val bundle: VerifiedSealBundle? = null,
-    public val writableOverridePaths: Set<Path> = emptySet(),
+    writableOverridePaths: Set<Path> = emptySet(),
     public val procFdInfoDir: Path? = null,
     public val haltOnFailure: Boolean = true,
     public val backend: KernelEnforcementBackend = SbobKernelLockdown.defaultBackend(),
     public val stageK0Receipt: StageK0Receipt? = null,
 ) {
+    /** Immutable defensive copy of Stage K1 writable override paths. */
+    public val writableOverridePaths: Set<Path> =
+        Collections.unmodifiableSet(LinkedHashSet(writableOverridePaths))
+
     private val stageK1Lock = Any()
 
     @Volatile
     private var stageK1ReceiptRef: StageK1Receipt? = null
 
+    @Volatile
+    internal var agentState: AgentRuntimeState? = null
+
     /** Returns the completed Stage K1 ratchet receipt, or `null` if still in Phase 0. */
-    public fun stageK1Receipt(): StageK1Receipt? = stageK1ReceiptRef
+    public fun stageK1Receipt(): StageK1Receipt? = delegatingAgentStateOrNull()?.stageK1Receipt() ?: stageK1ReceiptRef
+
+    internal fun delegatingAgentStateOrNull(): AgentRuntimeState? = agentState?.takeIf { procFdInfoDir == null && it === SbobAgent.activeState() }
 
     internal fun getOrEngageStageK1(engage: () -> StageK1Receipt): StageK1Receipt {
         stageK1ReceiptRef?.let { return it }
@@ -66,7 +77,11 @@ public class SbobRuntimeContext(
                 haltOnFailure = state.options.haltOnFailure,
                 backend = resolvedBackend,
                 stageK0Receipt = state.stageK0Receipt,
-            )
+            ).also { ctx ->
+                if (backendOverride == null && ctx.procFdInfoDir == null) {
+                    ctx.agentState = state
+                }
+            }
         }
 
         /**

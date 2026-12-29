@@ -17,8 +17,6 @@ import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import java.io.File
-import java.nio.charset.StandardCharsets
-import java.nio.file.Files
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
@@ -53,7 +51,10 @@ public abstract class SealLibrarySbobTask : DefaultTask() {
     public fun sealLibrary() {
         val waivers =
             waiversFile.orNull?.asFile?.toPath()?.let { path ->
-                SbobWaivers.fromYaml(Files.readString(path, StandardCharsets.UTF_8))
+                SbobWaivers.fromYaml(
+                    io.mazewall.sbob.gradle.internal.GradleTaskIoSupport
+                        .readRegularTextFile(path, "waivers file"),
+                )
             } ?: SbobWaivers()
         val options =
             LibraryGeneratorOptions(

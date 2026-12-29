@@ -86,9 +86,13 @@ public data class StageK1Receipt(
  */
 public object SbobKernelLockdown {
     /** Returns the default live Linux [KernelEnforcementBackend]. */
+    @JvmStatic
+    @JvmOverloads
     public fun defaultBackend(procFdInfoDir: Path = Path.of("/proc/self/fdinfo")): KernelEnforcementBackend = MazewallKernelEnforcementBackend(procFdInfoDir)
 
     /** Engages Stage K0 fail-closed validation and process lockdown prior to `main()`. */
+    @JvmStatic
+    @JvmOverloads
     public fun engageStageK0(
         request: StageK0Request,
         backend: KernelEnforcementBackend = defaultBackend(),
@@ -137,6 +141,8 @@ public object SbobKernelLockdown {
     }
 
     /** Engages Stage K1 steady-state ratchet strictly after Phase-0 class pre-initialization. */
+    @JvmStatic
+    @JvmOverloads
     public fun engageStageK1(
         request: StageK1Request,
         backend: KernelEnforcementBackend = defaultBackend(request.procFdInfoDir ?: Path.of("/proc/self/fdinfo")),
@@ -156,7 +162,6 @@ public object SbobKernelLockdown {
         for (internalClass in plan.phase0PreInitClasses) {
             request.phase0ClassInitializer(internalClass)
         }
-        NativeLibraryLoadGuard.markSteadyState()
         if (plan.verifyNoIoUringSqThread && detectSqThread(request.procFdInfoDir, backend)) {
             throw SbobFailureException(
                 ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE,
@@ -179,6 +184,7 @@ public object SbobKernelLockdown {
                 denyExecute,
                 denyTcpBind,
             )
+        NativeLibraryLoadGuard.markSteadyState()
         backend.installProcessSeccomp(plan.seccompPolicy)
         return StageK1Receipt(
             plan = plan,

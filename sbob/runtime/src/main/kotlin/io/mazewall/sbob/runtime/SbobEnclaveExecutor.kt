@@ -66,7 +66,11 @@ public class ContainedThreadEnclaveExecutor
         action: Callable<T>,
         landlockInstaller: ((SbobJvmProfile.ScopedEntrypoint) -> Unit)?,
         seccompInstaller: (Policy<PolicyScope.ThreadLocalOnly, Uncompiled>) -> Unit,
+        interruptJoinTimeoutMillis: Long = DEFAULT_INTERRUPT_JOIN_TIMEOUT_MILLIS,
     ): T {
+        require(interruptJoinTimeoutMillis > 0L) {
+            "interruptJoinTimeoutMillis must be positive (got $interruptJoinTimeoutMillis)"
+        }
         val resultBoxRef = AtomicReference<ResultBox<T>?>()
         val failureRef = AtomicReference<Throwable?>()
         val worker =
@@ -91,6 +95,11 @@ public class ContainedThreadEnclaveExecutor
             worker.join()
         } catch (ex: InterruptedException) {
             worker.interrupt()
+            try {
+                worker.join(interruptJoinTimeoutMillis)
+            } catch (_: InterruptedException) {
+                // Caller interrupt status is restored immediately below.
+            }
             Thread.currentThread().interrupt()
             throw SbobFailureException(
                 ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE,
@@ -109,6 +118,8 @@ public class ContainedThreadEnclaveExecutor
     )
 
     private companion object {
+        const val DEFAULT_INTERRUPT_JOIN_TIMEOUT_MILLIS: Long = 5_000L
+
         val DEFAULT_SECCOMP_INSTALLER: (Policy<PolicyScope.ThreadLocalOnly, Uncompiled>) -> Unit = { policy ->
             val _ = ContainedExecutors.installOnCurrentThread(policy).requireInstalled()
         }

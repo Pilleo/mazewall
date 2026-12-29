@@ -6,6 +6,13 @@ import io.mazewall.sbob.schema.RuntimeKind
 import io.mazewall.sbob.schema.SbobFailureException
 import io.mazewall.sbob.schema.SbobJvmProfile
 import io.mazewall.sbob.schema.WriteProfile
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import java.nio.file.Path
 import java.util.Locale
 
@@ -28,17 +35,28 @@ public data class StartupFlagCheckInput(
  * `18`, `22`, and `25` identically across HotSpot AOT agents and GraalVM native runtimes.
  */
 public object JvmRuntimeFlagValidator {
-    private val loggingOverrideKeys =
+    private const val MAX_SPRING_JSON_DEPTH = 32
+    private const val MAX_SPRING_JSON_LENGTH = 1024 * 1024
+    private const val SPRING_APP_JSON_NORMALIZED_KEY = "springapplicationjson"
+    private val normalizedLoggingOverrideKeys =
         setOf(
-            "logging.file.name",
-            "logging.file.path",
-            "LOGGING_FILE_NAME",
-            "LOGGING_FILE_PATH",
+            "loggingfilename",
+            "loggingfilepath",
+            "loggerconfig",
+            "loggingconfig",
+            "logbackconfigurationfile",
+            "log4j2configurationfile",
+            "log4jconfigurationfile",
+            "javautilloggingconfigfile",
         )
 
     private val externalLoaderProperties = setOf("loader.path", "loader.home", "loader.config.location")
     private val implicitJvmEnvOptionsKeys = setOf("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")
     private val safeAotModes = setOf("-XX:AOTMode=off", "-Xshare:off")
+
+    /** Returns true when [key] matches a known file-logging override after stripping `.`, `_`, and `-`. */
+    @JvmStatic
+    public fun isLoggingOverrideKey(key: String): Boolean = normalizePropertyKey(key) in normalizedLoggingOverrideKeys
 
     /** Validates Stage K0 startup JVM arguments, system properties, and sealed archive runtime properties. */
     public fun validateStartup(
@@ -62,6 +80,10 @@ public object JvmRuntimeFlagValidator {
         val writeProfile = profile.processEffects.writeProfile
         if (writeProfile != WriteProfile.W2 && input.writableOverridePaths.isEmpty()) {
             checkNoFileWriterFlags(input.vmArgs, input.diagnosticFlags, writeProfile)
+            if (profile.runtimeInvariants.forbidFileLoggingOverride) {
+                val vmSysProps = parseDashDProperties(input.vmArgs)
+                checkNoLoggingOverrides(writeProfile, input.systemProperties, input.envVars, vmSysProps)
+            }
         }
     }
 
@@ -89,14 +111,35 @@ public object JvmRuntimeFlagValidator {
                 profile.processEffects.writeProfile != WriteProfile.W2 &&
                 writableOverridePaths.isEmpty()
         if (blockFileLogging) {
-            val offendingProp = findLoggingOverride(properties) ?: findLoggingOverride(envVars)
-            if (offendingProp != null) {
-                throw SbobFailureException(
-                    ExitCode.ERR_UNSUPPORTED_JVM_FILE_WRITER_FLAG,
-                    "File logging override '$offendingProp' conflicts with WriteProfile.${profile.processEffects.writeProfile}",
-                )
+            checkNoLoggingOverrides(profile.processEffects.writeProfile, properties, envVars)
+        }
+    }
+
+    private fun checkNoLoggingOverrides(
+        writeProfile: WriteProfile,
+        vararg sources: Map<String, String>,
+    ) {
+        val offendingProp = sources.firstNotNullOfOrNull(::findLoggingOverride)
+        if (offendingProp != null) {
+            throw SbobFailureException(
+                ExitCode.ERR_UNSUPPORTED_JVM_FILE_WRITER_FLAG,
+                "File logging override '$offendingProp' conflicts with WriteProfile.$writeProfile",
+            )
+        }
+    }
+
+    private fun parseDashDProperties(vmArgs: List<String>): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        for (arg in vmArgs) {
+            val trimmed = arg.trim()
+            if (!trimmed.startsWith("-D")) continue
+            val body = trimmed.removePrefix("-D")
+            val eqIdx = body.indexOf('=')
+            if (eqIdx > 0) {
+                out[body.substring(0, eqIdx)] = body.substring(eqIdx + 1)
             }
         }
+        return out
     }
 
     private fun checkNoImplicitJvmEnvOptions(
@@ -202,5 +245,125 @@ public object JvmRuntimeFlagValidator {
         }
     }
 
-    private fun findLoggingOverride(source: Map<String, String>): String? = loggingOverrideKeys.firstOrNull { key -> !source[key].isNullOrBlank() }
+    private fun normalizePropertyKey(raw: String): String {
+        val lowered = raw.trim().lowercase(Locale.ROOT)
+        val out = StringBuilder(lowered.length)
+        for (ch in lowered) {
+            if (ch != '.' && ch != '_' && ch != '-') {
+                out.append(ch)
+            }
+        }
+        return out.toString()
+    }
+
+    private fun findLoggingOverride(source: Map<String, String>): String? {
+        for ((key, value) in source) {
+            if (value.isBlank()) continue
+            val normalized = normalizePropertyKey(key)
+            if (normalized in normalizedLoggingOverrideKeys) {
+                return key
+            }
+            if (normalized == SPRING_APP_JSON_NORMALIZED_KEY) {
+                findLoggingOverrideInJson(key, value)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun findLoggingOverrideInJson(
+        sourceKey: String,
+        rawJson: String,
+    ): String? {
+        validateJsonDepthAndSize(sourceKey, rawJson)
+        val parsed =
+            try {
+                Json.parseToJsonElement(rawJson)
+            } catch (ex: SerializationException) {
+                failConfig("Malformed $sourceKey JSON payload: ${ex.message.orEmpty()}", ex)
+            } catch (ex: IllegalArgumentException) {
+                failConfig("Malformed $sourceKey JSON payload: ${ex.message.orEmpty()}", ex)
+            }
+        val root = parsed as? JsonObject ?: failConfig("$sourceKey payload must be a JSON object")
+        return scanJsonForLoggingKey(root, prefix = "", sourceKey = sourceKey, depth = 0)
+    }
+
+    private fun validateJsonDepthAndSize(
+        sourceKey: String,
+        rawJson: String,
+    ) {
+        if (rawJson.length > MAX_SPRING_JSON_LENGTH) {
+            failConfig("$sourceKey JSON payload exceeds maximum length of $MAX_SPRING_JSON_LENGTH characters")
+        }
+        var inString = false
+        var escaped = false
+        var depth = 0
+        for (ch in rawJson) {
+            if (inString) {
+                when {
+                    escaped -> escaped = false
+                    ch == '\\' -> escaped = true
+                    ch == '"' -> inString = false
+                }
+                continue
+            }
+            when (ch) {
+                '"' -> inString = true
+                '{', '[' -> {
+                    depth++
+                    if (depth > MAX_SPRING_JSON_DEPTH) {
+                        failConfig("$sourceKey JSON nesting exceeds $MAX_SPRING_JSON_DEPTH")
+                    }
+                }
+                '}', ']' -> depth = (depth - 1).coerceAtLeast(0)
+            }
+        }
+    }
+
+    private fun failConfig(
+        message: String,
+        cause: Throwable? = null,
+    ): Nothing = throw SbobFailureException(ExitCode.ERR_INVALID_CONFIGURATION, message, cause = cause)
+
+    private fun scanJsonForLoggingKey(
+        element: JsonElement,
+        prefix: String,
+        sourceKey: String,
+        depth: Int,
+    ): String? {
+        if (depth > MAX_SPRING_JSON_DEPTH) {
+            failConfig("$sourceKey JSON nesting exceeds $MAX_SPRING_JSON_DEPTH")
+        }
+        return when (element) {
+            is JsonObject -> scanJsonObject(element, prefix, sourceKey, depth)
+            is JsonArray ->
+                element.firstNotNullOfOrNull { item ->
+                    scanJsonForLoggingKey(item, prefix, sourceKey, depth + 1)
+                }
+            is JsonPrimitive -> null
+        }
+    }
+
+    private fun scanJsonObject(
+        obj: JsonObject,
+        prefix: String,
+        sourceKey: String,
+        depth: Int,
+    ): String? {
+        for ((key, value) in obj) {
+            val fullKey = if (prefix.isEmpty()) key else "$prefix.$key"
+            if (isLoggingOverrideKey(fullKey) && isNonBlankJsonValue(value)) {
+                return "$sourceKey:$fullKey"
+            }
+            scanJsonForLoggingKey(value, fullKey, sourceKey, depth + 1)?.let { return it }
+        }
+        return null
+    }
+
+    private fun isNonBlankJsonValue(value: JsonElement): Boolean =
+        when (value) {
+            is JsonNull -> false
+            is JsonPrimitive -> value.content.isNotBlank()
+            is JsonArray -> value.isNotEmpty()
+            is JsonObject -> value.isNotEmpty()
+        }
 }

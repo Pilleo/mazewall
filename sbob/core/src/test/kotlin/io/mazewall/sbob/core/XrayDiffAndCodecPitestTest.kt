@@ -293,7 +293,17 @@ class XrayDiffAndCodecPitestTest {
                 base.copy(imageContext = base.imageContext!!.copy(runsAsRoot = true, shellWrappedEntrypoint = true, detectedJvmFlags = listOf("-Xmx1g"))),
             )
         assertNull(nullToImg.imagePostureDiff)
-        assertFalse(nullToImg.hasEscalation)
+        assertTrue(nullToImg.hasReadinessRegression)
+        assertTrue(nullToImg.hasEscalation)
+
+        val nullToRootOnlyImg =
+            XrayReportDiffer.diff(
+                base.copy(imageContext = null),
+                base.copy(imageContext = base.imageContext.copy(runsAsRoot = true, shellWrappedEntrypoint = false, nonJvmFileCount = 0)),
+            )
+        assertNull(nullToRootOnlyImg.imagePostureDiff)
+        assertFalse(nullToRootOnlyImg.hasReadinessRegression)
+        assertFalse(nullToRootOnlyImg.hasEscalation)
     }
 
     @Test
@@ -436,8 +446,9 @@ class XrayDiffAndCodecPitestTest {
         )
         val driver = run["tool"]!!.jsonObject["driver"]!!.jsonObject
         assertEquals("mazewall-sbob-xray-diff", driver["name"]!!.jsonPrimitive.content)
-        assertEquals(12, driver["rules"]!!.jsonArray.size)
+        assertEquals(13, driver["rules"]!!.jsonArray.size)
         val byRule = run["results"]!!.jsonArray.map { it.jsonObject }.groupBy { it["ruleId"]!!.jsonPrimitive.content }
+        assertTrue(byRule["SBOB_XRAY_READINESS_REGRESSION"].orEmpty().isNotEmpty())
 
         fun uri(obj: kotlinx.serialization.json.JsonObject): String =
             obj["locations"]!!

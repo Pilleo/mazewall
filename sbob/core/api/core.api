@@ -71,6 +71,7 @@ public final class io/mazewall/sbob/core/ClasspathDirSealer {
 
 public abstract interface class io/mazewall/sbob/core/ClasspathUniverse {
 	public abstract fun findClassBytes (Ljava/lang/String;)[B
+	public fun findDefiningLibraryJar (Ljava/lang/String;)Ljava/lang/String;
 	public abstract fun getAllClassNames ()Ljava/util/Set;
 	public abstract fun getAppClassNames ()Ljava/util/Set;
 	public abstract fun getCanonicalContentSha256 ()Ljava/lang/String;
@@ -83,10 +84,16 @@ public abstract interface class io/mazewall/sbob/core/ClasspathUniverse {
 	public abstract fun getRuntimeKind ()Lio/mazewall/sbob/schema/RuntimeKind;
 	public abstract fun getUnsealedArchiveSha256 ()Ljava/lang/String;
 	public abstract fun isSignedOuterJar ()Z
+	public fun libraryJarMavenCoordinates (Ljava/lang/String;)Ljava/util/Set;
 	public abstract fun listResources (Ljava/lang/String;)Ljava/util/List;
 	public abstract fun readAllResources (Ljava/lang/String;)Ljava/util/List;
 	public abstract fun readResource (Ljava/lang/String;)[B
 	public abstract fun validateHygiene ()V
+}
+
+public final class io/mazewall/sbob/core/ClasspathUniverse$DefaultImpls {
+	public static fun findDefiningLibraryJar (Lio/mazewall/sbob/core/ClasspathUniverse;Ljava/lang/String;)Ljava/lang/String;
+	public static fun libraryJarMavenCoordinates (Lio/mazewall/sbob/core/ClasspathUniverse;Ljava/lang/String;)Ljava/util/Set;
 }
 
 public final class io/mazewall/sbob/core/ClasspathUniverse$NativeLibraryEntry {
@@ -117,6 +124,44 @@ public final class io/mazewall/sbob/core/ConfigSourceKind : java/lang/Enum {
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/sbob/core/ConfigSourceKind;
 	public static fun values ()[Lio/mazewall/sbob/core/ConfigSourceKind;
+}
+
+public final class io/mazewall/sbob/core/ControlReadinessStatus {
+	public fun <init> (Lio/mazewall/sbob/core/EnforcementControl;Lio/mazewall/sbob/core/ControlReadinessTier;Ljava/util/List;IILjava/util/List;Ljava/lang/String;)V
+	public synthetic fun <init> (Lio/mazewall/sbob/core/EnforcementControl;Lio/mazewall/sbob/core/ControlReadinessTier;Ljava/util/List;IILjava/util/List;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lio/mazewall/sbob/core/EnforcementControl;
+	public final fun component2 ()Lio/mazewall/sbob/core/ControlReadinessTier;
+	public final fun component3 ()Ljava/util/List;
+	public final fun component4 ()I
+	public final fun component5 ()I
+	public final fun component6 ()Ljava/util/List;
+	public final fun component7 ()Ljava/lang/String;
+	public final fun copy (Lio/mazewall/sbob/core/EnforcementControl;Lio/mazewall/sbob/core/ControlReadinessTier;Ljava/util/List;IILjava/util/List;Ljava/lang/String;)Lio/mazewall/sbob/core/ControlReadinessStatus;
+	public static synthetic fun copy$default (Lio/mazewall/sbob/core/ControlReadinessStatus;Lio/mazewall/sbob/core/EnforcementControl;Lio/mazewall/sbob/core/ControlReadinessTier;Ljava/util/List;IILjava/util/List;Ljava/lang/String;ILjava/lang/Object;)Lio/mazewall/sbob/core/ControlReadinessStatus;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBlockingArtifacts ()Ljava/util/List;
+	public final fun getCaveats ()Ljava/util/List;
+	public final fun getClinitBlockerCount ()I
+	public final fun getControl ()Lio/mazewall/sbob/core/EnforcementControl;
+	public final fun getNonClinitBlockerCount ()I
+	public final fun getRationale ()Ljava/lang/String;
+	public final fun getTier ()Lio/mazewall/sbob/core/ControlReadinessTier;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/sbob/core/ControlReadinessTier : java/lang/Enum {
+	public static final field APP_OR_POSTURE_BLOCKED Lio/mazewall/sbob/core/ControlReadinessTier;
+	public static final field CANDIDATE_WITH_STATIC_CAVEATS Lio/mazewall/sbob/core/ControlReadinessTier;
+	public static final field INCOMPLETE_SCAN Lio/mazewall/sbob/core/ControlReadinessTier;
+	public static final field LIBRARY_ONLY_BLOCKED Lio/mazewall/sbob/core/ControlReadinessTier;
+	public static final field OPAQUE_NATIVE_UNVERIFIED Lio/mazewall/sbob/core/ControlReadinessTier;
+	public static final field SHADED_OR_UNATTRIBUTED_BLOCKED Lio/mazewall/sbob/core/ControlReadinessTier;
+	public static final field STATICALLY_CLEAN Lio/mazewall/sbob/core/ControlReadinessTier;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getRank ()I
+	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/sbob/core/ControlReadinessTier;
+	public static fun values ()[Lio/mazewall/sbob/core/ControlReadinessTier;
 }
 
 public final class io/mazewall/sbob/core/CorridorEnforcementAdvice {
@@ -257,6 +302,16 @@ public final class io/mazewall/sbob/core/EffectWitness {
 	public final fun getWitnessChain ()Ljava/util/List;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/sbob/core/EnforcementControl : java/lang/Enum {
+	public static final field NO_EXEC Lio/mazewall/sbob/core/EnforcementControl;
+	public static final field NO_NATIVE_FFI Lio/mazewall/sbob/core/EnforcementControl;
+	public static final field NO_NETWORK Lio/mazewall/sbob/core/EnforcementControl;
+	public static final field READ_ONLY_FS Lio/mazewall/sbob/core/EnforcementControl;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/sbob/core/EnforcementControl;
+	public static fun values ()[Lio/mazewall/sbob/core/EnforcementControl;
 }
 
 public final class io/mazewall/sbob/core/EnforcementPrecondition : java/lang/Enum {
@@ -1548,6 +1603,28 @@ public final class io/mazewall/sbob/core/XrayCompleteness : java/lang/Enum {
 	public static fun values ()[Lio/mazewall/sbob/core/XrayCompleteness;
 }
 
+public final class io/mazewall/sbob/core/XrayControlReadinessDiff {
+	public fun <init> (Lio/mazewall/sbob/core/EnforcementControl;Lio/mazewall/sbob/core/ControlReadinessTier;Lio/mazewall/sbob/core/ControlReadinessTier;Ljava/util/List;Ljava/util/List;Z)V
+	public synthetic fun <init> (Lio/mazewall/sbob/core/EnforcementControl;Lio/mazewall/sbob/core/ControlReadinessTier;Lio/mazewall/sbob/core/ControlReadinessTier;Ljava/util/List;Ljava/util/List;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lio/mazewall/sbob/core/EnforcementControl;
+	public final fun component2 ()Lio/mazewall/sbob/core/ControlReadinessTier;
+	public final fun component3 ()Lio/mazewall/sbob/core/ControlReadinessTier;
+	public final fun component4 ()Ljava/util/List;
+	public final fun component5 ()Ljava/util/List;
+	public final fun component6 ()Z
+	public final fun copy (Lio/mazewall/sbob/core/EnforcementControl;Lio/mazewall/sbob/core/ControlReadinessTier;Lio/mazewall/sbob/core/ControlReadinessTier;Ljava/util/List;Ljava/util/List;Z)Lio/mazewall/sbob/core/XrayControlReadinessDiff;
+	public static synthetic fun copy$default (Lio/mazewall/sbob/core/XrayControlReadinessDiff;Lio/mazewall/sbob/core/EnforcementControl;Lio/mazewall/sbob/core/ControlReadinessTier;Lio/mazewall/sbob/core/ControlReadinessTier;Ljava/util/List;Ljava/util/List;ZILjava/lang/Object;)Lio/mazewall/sbob/core/XrayControlReadinessDiff;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAddedBlockers ()Ljava/util/List;
+	public final fun getBaselineTier ()Lio/mazewall/sbob/core/ControlReadinessTier;
+	public final fun getCandidateTier ()Lio/mazewall/sbob/core/ControlReadinessTier;
+	public final fun getControl ()Lio/mazewall/sbob/core/EnforcementControl;
+	public final fun getRegressed ()Z
+	public final fun getRemovedBlockers ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class io/mazewall/sbob/core/XrayDiffFormat : java/lang/Enum {
 	public static final field JSON Lio/mazewall/sbob/core/XrayDiffFormat;
 	public static final field MARKDOWN Lio/mazewall/sbob/core/XrayDiffFormat;
@@ -1560,11 +1637,14 @@ public final class io/mazewall/sbob/core/XrayDiffFormat : java/lang/Enum {
 
 public final class io/mazewall/sbob/core/XrayDiffReport {
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;Lio/mazewall/sbob/core/XrayCompleteness;Lio/mazewall/sbob/core/XrayCompleteness;ZIILio/mazewall/sbob/core/XrayImagePostureDiff;Ljava/util/List;Ljava/util/List;Ljava/util/List;I)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lio/mazewall/sbob/core/XrayCompleteness;Lio/mazewall/sbob/core/XrayCompleteness;ZIILio/mazewall/sbob/core/XrayImagePostureDiff;Ljava/util/List;Ljava/util/List;Ljava/util/List;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Lio/mazewall/sbob/core/XrayCompleteness;Lio/mazewall/sbob/core/XrayCompleteness;ZIILio/mazewall/sbob/core/XrayImagePostureDiff;Ljava/util/List;Ljava/util/List;Ljava/util/List;ILjava/util/List;Z)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lio/mazewall/sbob/core/XrayCompleteness;Lio/mazewall/sbob/core/XrayCompleteness;ZIILio/mazewall/sbob/core/XrayImagePostureDiff;Ljava/util/List;Ljava/util/List;Ljava/util/List;ILjava/util/List;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component10 ()Ljava/util/List;
 	public final fun component11 ()Ljava/util/List;
 	public final fun component12 ()I
+	public final fun component13 ()Ljava/util/List;
+	public final fun component14 ()Z
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()Lio/mazewall/sbob/core/XrayCompleteness;
 	public final fun component4 ()Lio/mazewall/sbob/core/XrayCompleteness;
@@ -1573,8 +1653,8 @@ public final class io/mazewall/sbob/core/XrayDiffReport {
 	public final fun component7 ()I
 	public final fun component8 ()Lio/mazewall/sbob/core/XrayImagePostureDiff;
 	public final fun component9 ()Ljava/util/List;
-	public final fun copy (Ljava/lang/String;Ljava/lang/String;Lio/mazewall/sbob/core/XrayCompleteness;Lio/mazewall/sbob/core/XrayCompleteness;ZIILio/mazewall/sbob/core/XrayImagePostureDiff;Ljava/util/List;Ljava/util/List;Ljava/util/List;I)Lio/mazewall/sbob/core/XrayDiffReport;
-	public static synthetic fun copy$default (Lio/mazewall/sbob/core/XrayDiffReport;Ljava/lang/String;Ljava/lang/String;Lio/mazewall/sbob/core/XrayCompleteness;Lio/mazewall/sbob/core/XrayCompleteness;ZIILio/mazewall/sbob/core/XrayImagePostureDiff;Ljava/util/List;Ljava/util/List;Ljava/util/List;IILjava/lang/Object;)Lio/mazewall/sbob/core/XrayDiffReport;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Lio/mazewall/sbob/core/XrayCompleteness;Lio/mazewall/sbob/core/XrayCompleteness;ZIILio/mazewall/sbob/core/XrayImagePostureDiff;Ljava/util/List;Ljava/util/List;Ljava/util/List;ILjava/util/List;Z)Lio/mazewall/sbob/core/XrayDiffReport;
+	public static synthetic fun copy$default (Lio/mazewall/sbob/core/XrayDiffReport;Ljava/lang/String;Ljava/lang/String;Lio/mazewall/sbob/core/XrayCompleteness;Lio/mazewall/sbob/core/XrayCompleteness;ZIILio/mazewall/sbob/core/XrayImagePostureDiff;Ljava/util/List;Ljava/util/List;Ljava/util/List;ILjava/util/List;ZILjava/lang/Object;)Lio/mazewall/sbob/core/XrayDiffReport;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAddedGlobalGaps ()Ljava/util/List;
 	public final fun getArtifactDiffs ()Ljava/util/List;
@@ -1588,7 +1668,10 @@ public final class io/mazewall/sbob/core/XrayDiffReport {
 	public final fun getCompletenessRegressed ()Z
 	public final fun getEscalatedArtifactCount ()I
 	public final fun getHasEscalation ()Z
+	public final fun getHasReadinessRegression ()Z
 	public final fun getImagePostureDiff ()Lio/mazewall/sbob/core/XrayImagePostureDiff;
+	public final fun getNonJvmFileCountEscalated ()Z
+	public final fun getReadinessDiffs ()Ljava/util/List;
 	public final fun getUnchangedArtifactCount ()I
 	public fun hashCode ()I
 	public final fun render (Lio/mazewall/sbob/core/XrayDiffFormat;)Ljava/lang/String;
@@ -1597,6 +1680,21 @@ public final class io/mazewall/sbob/core/XrayDiffReport {
 	public final fun toSarif ()Ljava/lang/String;
 	public fun toString ()Ljava/lang/String;
 	public final fun toText ()Ljava/lang/String;
+}
+
+public final class io/mazewall/sbob/core/XrayEnforcementReadiness {
+	public fun <init> (Ljava/util/List;Ljava/lang/Boolean;)V
+	public synthetic fun <init> (Ljava/util/List;Ljava/lang/Boolean;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/lang/Boolean;
+	public final fun copy (Ljava/util/List;Ljava/lang/Boolean;)Lio/mazewall/sbob/core/XrayEnforcementReadiness;
+	public static synthetic fun copy$default (Lio/mazewall/sbob/core/XrayEnforcementReadiness;Ljava/util/List;Ljava/lang/Boolean;ILjava/lang/Object;)Lio/mazewall/sbob/core/XrayEnforcementReadiness;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getControls ()Ljava/util/List;
+	public final fun getRunsAsRootAdvisory ()Ljava/lang/Boolean;
+	public fun hashCode ()I
+	public final fun statusFor (Lio/mazewall/sbob/core/EnforcementControl;)Lio/mazewall/sbob/core/ControlReadinessStatus;
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class io/mazewall/sbob/core/XrayGuaranteeGap {
@@ -1740,6 +1838,7 @@ public final class io/mazewall/sbob/core/XrayReport {
 	public final fun component6 ()Ljava/util/List;
 	public final fun copy (Ljava/lang/String;Lio/mazewall/sbob/core/XrayCompleteness;Lio/mazewall/sbob/core/XrayImageContext;Ljava/util/List;ILjava/util/List;)Lio/mazewall/sbob/core/XrayReport;
 	public static synthetic fun copy$default (Lio/mazewall/sbob/core/XrayReport;Ljava/lang/String;Lio/mazewall/sbob/core/XrayCompleteness;Lio/mazewall/sbob/core/XrayImageContext;Ljava/util/List;ILjava/util/List;ILjava/lang/Object;)Lio/mazewall/sbob/core/XrayReport;
+	public final fun enforcementReadiness ()Lio/mazewall/sbob/core/XrayEnforcementReadiness;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getArtifacts ()Ljava/util/List;
 	public final fun getCompleteness ()Lio/mazewall/sbob/core/XrayCompleteness;

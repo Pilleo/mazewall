@@ -149,7 +149,7 @@ class SharedSinkTableAndWaiverTest {
                 sig = MethodSignature(cleanerOwner, "<clinit>", "()V"),
                 isNative = false,
                 classModelCache = mutableMapOf(),
-                universe = singleClassUniverse(cleanerOwner, cleanerBytes),
+                universe = librarySingleClassUniverse(cleanerOwner, cleanerBytes, "netty-common-4.2.0.jar"),
                 waivers = SbobWaivers(),
             )
         assertTrue(cleanerFx.isEmpty(), "Expected CleanerJava24Linker builtin FFI to require no waiver and emit no effects, got $cleanerFx")
@@ -348,6 +348,38 @@ class SharedSinkTableAndWaiverTest {
             override fun readAllResources(path: String): List<ByteArray> = emptyList()
 
             override fun listResources(prefix: String): List<String> = emptyList()
+
+            override fun validateHygiene() {}
+        }
+
+    private fun librarySingleClassUniverse(
+        internalName: String,
+        bytes: ByteArray,
+        jarFileName: String,
+    ): ClasspathUniverse =
+        object : ClasspathUniverse {
+            override val runtimeKind: RuntimeKind = RuntimeKind.HOTSPOT_AOT
+            override val jarName: String = jarFileName
+            override val unsealedArchiveSha256: String = "0".repeat(64)
+            override val canonicalContentSha256: String = "0".repeat(64)
+            override val packagingLayout: PackagingLayout = PackagingLayout.FAT_JAR
+            override val mainAttributes: Map<String, String> = emptyMap()
+            override val allClassNames: Set<String> = setOf(internalName)
+            override val appClassNames: Set<String> = emptySet()
+            override val libraryClassNames: Set<String> = setOf(internalName)
+            override val loaderClassNames: Set<String> = emptySet()
+            override val nativeLibraryEntries: List<ClasspathUniverse.NativeLibraryEntry> = emptyList()
+            override val isSignedOuterJar: Boolean = false
+
+            override fun findClassBytes(internalName: String): ByteArray? = if (internalName in libraryClassNames) bytes else null
+
+            override fun readResource(path: String): ByteArray? = null
+
+            override fun readAllResources(path: String): List<ByteArray> = emptyList()
+
+            override fun listResources(prefix: String): List<String> = emptyList()
+
+            override fun findDefiningLibraryJar(internalName: String): String? = if (internalName in libraryClassNames) jarFileName else null
 
             override fun validateHygiene() {}
         }

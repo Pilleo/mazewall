@@ -5,6 +5,7 @@ import io.mazewall.sbob.core.FrameworkContribution
 import io.mazewall.sbob.core.GeneratorOptions
 import io.mazewall.sbob.core.SbobFrameworkAdapter
 import io.mazewall.sbob.schema.ExitCode
+import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.SbobFailureException
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
@@ -21,7 +22,7 @@ public class QuarkusFastJarFrameworkAdapter : SbobFrameworkAdapter {
         universe: ClasspathUniverse,
         options: GeneratorOptions,
     ): Boolean {
-        val mainClass = universe.mainAttributes["Main-Class"]
+        val mainClass = universe.mainAttributes["Main-Class"]?.trim()
         return mainClass in QUARKUS_MAIN_CLASSES ||
             universe.findClassBytes(GENERATED_MAIN_INTERNAL) != null ||
             universe.findClassBytes(APPLICATION_IMPL_INTERNAL) != null ||
@@ -39,14 +40,22 @@ public class QuarkusFastJarFrameworkAdapter : SbobFrameworkAdapter {
                 .filterTo(sortedSetOf()) { name ->
                     name.startsWith(RUNNER_PREFIX) || isQuarkusGizmoGenerated(name)
                 }
-        val launcherMain = universe.mainAttributes["Main-Class"]?.takeIf(String::isNotBlank) ?: entryInternal.replace('/', '.')
+        val launcherMain =
+            universe.mainAttributes["Main-Class"]?.trim()?.takeIf(String::isNotEmpty)
+                ?: entryInternal.replace('/', '.')
         val launcherInternal = launcherMain.replace('.', '/')
         val bootstrapRunnerClasses =
-            (universe.appClassNames + universe.libraryClassNames)
+            (universe.appClassNames + universe.libraryClassNames + universe.loaderClassNames)
                 .filterTo(sortedSetOf()) { name ->
                     name.startsWith(BOOTSTRAP_RUNNER_PREFIX) || name == launcherInternal
-                }.filterTo(sortedSetOf()) { universe.findClassBytes(it) != null }
+                }
         val phaseARoots = (generatedRoots + bootstrapRunnerClasses).toSortedSet()
+        val extraEffects =
+            if (QuarkusLoggingConfigAnalyzer.writesLogFile(universe)) {
+                setOf(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE)
+            } else {
+                emptySet()
+            }
         return FrameworkContribution(
             entryClassInternal = entryInternal,
             launcherMainClass = launcherMain,
@@ -58,16 +67,8 @@ public class QuarkusFastJarFrameworkAdapter : SbobFrameworkAdapter {
                 ),
             phaseARootClasses = phaseARoots,
             phaseAInstantiatedClasses = phaseARoots,
-            exemptReflectiveBootstrapOwners =
-                setOf(
-                    APPLICATION_IMPL_INTERNAL,
-                    QUARKUS_ENTRY_POINT_INTERNAL,
-                    AOT_QUARKUS_ENTRY_POINT_INTERNAL,
-                    RUNNER_CLASS_LOADER_INTERNAL,
-                    SERIALIZED_APPLICATION_INTERNAL,
-                    SMALLRYE_CONFIG_BUILDER_INTERNAL,
-                    ARC_CONTAINER_IMPL_INTERNAL,
-                ),
+            additionalEffects = extraEffects,
+            exemptReflectiveBootstrapOwners = EXEMPT_BOOTSTRAP_OWNERS,
             syntheticGlueClasses = generatedRoots,
         )
     }
@@ -85,12 +86,21 @@ public class QuarkusFastJarFrameworkAdapter : SbobFrameworkAdapter {
         universe: ClasspathUniverse,
         options: GeneratorOptions,
     ): String {
-        val explicit = options.entryClass?.takeIf(String::isNotBlank)?.replace('.', '/')
+        val explicit =
+            options.entryClass
+                ?.trim()
+                ?.replace('.', '/')
+                ?.trim('/')
+                ?.takeIf(String::isNotEmpty)
         val candidate =
             when {
                 explicit != null -> explicit
                 universe.findClassBytes(GENERATED_MAIN_INTERNAL) != null -> GENERATED_MAIN_INTERNAL
-                else -> universe.mainAttributes["Main-Class"]?.takeIf(String::isNotBlank)?.replace('.', '/')
+                else ->
+                    universe.mainAttributes["Main-Class"]
+                        ?.trim()
+                        ?.takeIf(String::isNotEmpty)
+                        ?.replace('.', '/')
             }
         if (candidate == null || universe.findClassBytes(candidate) == null) {
             throw SbobFailureException(
@@ -101,9 +111,7 @@ public class QuarkusFastJarFrameworkAdapter : SbobFrameworkAdapter {
         return candidate
     }
 
-    private fun isQuarkusGizmoGenerated(internalName: String): Boolean =
-        GIZMO_SUFFIXES.any { internalName.endsWith(it) } ||
-            GIZMO_MARKERS.any { internalName.contains(it) }
+    private fun isQuarkusGizmoGenerated(internalName: String): Boolean = GIZMO_CLASS_PATTERNS.any { pattern -> pattern.matches(internalName) }
 
     private companion object {
         const val ADAPTER_PRIORITY = 90
@@ -114,33 +122,32 @@ public class QuarkusFastJarFrameworkAdapter : SbobFrameworkAdapter {
         const val QUARKUS_ENTRY_POINT_INTERNAL = "io/quarkus/bootstrap/runner/QuarkusEntryPoint"
         const val AOT_QUARKUS_ENTRY_POINT_INTERNAL = "io/quarkus/bootstrap/runner/AotQuarkusEntryPoint"
         const val RUNNER_CLASS_LOADER_INTERNAL = "io/quarkus/bootstrap/runner/RunnerClassLoader"
-        const val SERIALIZED_APPLICATION_INTERNAL = "io/quarkus/bootstrap/runner/SerializedApplication"
-        const val SMALLRYE_CONFIG_BUILDER_INTERNAL = "io/smallrye/config/SmallRyeConfigBuilder"
-        const val ARC_CONTAINER_IMPL_INTERNAL = "io/quarkus/arc/impl/ArcContainerImpl"
+        const val AOT_RUNNER_CLASS_LOADER_INTERNAL = "io/quarkus/bootstrap/runner/AotRunnerClassLoader"
         const val QUARKUS_APP_DAT = "quarkus/quarkus-application.dat"
         const val QUARKUS_APP_DEPS = "quarkus-app-dependencies.txt"
+
+        // Verified via javap on quarkus-bootstrap-runner-3.40.2.1: SerializedApplication makes zero reflective loader/lookup calls.
+        // SmallRyeConfigBuilder and ArcContainerImpl are omitted so general-purpose config/container lookups are not globally exempted.
+        val EXEMPT_BOOTSTRAP_OWNERS =
+            setOf(
+                APPLICATION_IMPL_INTERNAL,
+                QUARKUS_ENTRY_POINT_INTERNAL,
+                AOT_QUARKUS_ENTRY_POINT_INTERNAL,
+                RUNNER_CLASS_LOADER_INTERNAL,
+                AOT_RUNNER_CLASS_LOADER_INTERNAL,
+            )
         val QUARKUS_MAIN_CLASSES =
             setOf(
                 "io.quarkus.bootstrap.runner.QuarkusEntryPoint",
+                "io.quarkus.bootstrap.runner.AotQuarkusEntryPoint",
                 "io.quarkus.runner.GeneratedMain",
             )
-        val GIZMO_SUFFIXES =
+        val GIZMO_CLASS_PATTERNS =
             listOf(
-                "_Bean",
-                "_ClientProxy",
-                "_SubClass",
-                "_AutoProxy",
-                "_Synthetic_Bean",
-            )
-        val GIZMO_MARKERS =
-            listOf(
-                "_Observer_",
-                "_ProducerMethod_",
-                "_ProducerField_",
-                "\$\$QuarkusImpl",
-                "\$quarkusrest",
-                "_Route_",
-                "_SubResources",
+                Regex("^(?:.*/)?[^/]+_(?:Bean|ClientProxy|SubClass|AutoProxy|Synthetic_Bean|SubResources)$"),
+                Regex("^(?:.*/)?[^/]+_(?:Observer|ProducerMethod|ProducerField|Route)_[^/]+_[0-9a-f]{8,}$"),
+                Regex("^(?:.*/)?[^/]+\\\$\\\$QuarkusImpl$"),
+                Regex("^(?:.*/)?[^/]+\\\$quarkusrest(?:invoker|subresource)?\\\$[^/]+_[0-9a-f]{8,}$"),
             )
     }
 }

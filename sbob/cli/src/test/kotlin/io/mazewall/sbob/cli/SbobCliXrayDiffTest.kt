@@ -68,10 +68,13 @@ class SbobCliXrayDiffTest {
         val (sarifCode, sarifOut, _) = runCli("xray-diff", "--baseline", baseJson.toString(), "--candidate", candJson.toString(), "--format", "sarif")
         assertEquals(0, sarifCode)
         assertTrue(sarifOut.contains("SBOB_XRAY_NEW_OS_EFFECT"))
+        assertTrue(sarifOut.contains("SBOB_XRAY_READINESS_REGRESSION"))
 
         val (jsonCode, jsonOut, _) = runCli("xray-diff", "--baseline", baseJson.toString(), "--candidate", candJson.toString(), "--format", "json")
         assertEquals(0, jsonCode)
         assertTrue(jsonOut.contains("\"hasEscalation\":true"))
+        assertTrue(jsonOut.contains("\"hasReadinessRegression\":true"))
+        assertTrue(jsonOut.contains("\"readinessDiffs\""))
 
         val (cleanCode, cleanOut, _) =
             runCli(

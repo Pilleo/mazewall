@@ -54,7 +54,7 @@ class TaskOptionsMapperTest {
                     assertVendor = true,
                     embedFrameworkProperties = false,
                     strictLibraryClassLoading = true,
-                    referenceDateRaw = "   ",
+                    referenceDateRaw = "",
                     metadataRepos = listOf(metaRepo),
                     entryClass = "com.acme.App",
                     adapterJars = listOf(adapterJar),

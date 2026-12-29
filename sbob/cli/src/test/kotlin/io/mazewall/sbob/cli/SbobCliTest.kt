@@ -102,7 +102,7 @@ class SbobCliTest {
             ),
         )
         assertTrue(jlinkCmd.startsWith("jlink --add-modules "))
-        assertTrue(jlinkCmd.contains("--output /opt/custom-jre"))
+        assertTrue(jlinkCmd.contains("--output '/opt/custom-jre'"))
 
         val tamperedForJlink = tamperAllowlistEntry(sealedJar, tmp.resolve("tampered-jlink.jar"))
         val (tamperedJlinkCode, _, _) = runCli(listOf("print-jlink", "--jar", tamperedForJlink.toString()))

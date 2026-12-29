@@ -226,6 +226,29 @@ class JvmRuntimeFlagValidatorTest {
                 )
             }
         assertEquals(ExitCode.ERR_UNSUPPORTED_JVM_FILE_WRITER_FLAG, logEnvFail.exitCode)
+
+        for (overrideKey in listOf(
+            "logger.config",
+            "LOGGER_CONFIG",
+            "logging.config",
+            "LOGGING_CONFIG",
+            "logging-file-name",
+            "logback.configurationFile",
+            "LOGBACK_CONFIGURATION_FILE",
+            "log4j2.configurationFile",
+            "log4j.configurationFile",
+            "java.util.logging.config.file",
+        )) {
+            val ex =
+                assertThrows<SbobFailureException> {
+                    JvmRuntimeFlagValidator.validateEnvironment(
+                        profile = strictProfile,
+                        activeProfiles = listOf("prod"),
+                        properties = mapOf(overrideKey to "file:///tmp/evil-logging.xml"),
+                    )
+                }
+            assertEquals(ExitCode.ERR_UNSUPPORTED_JVM_FILE_WRITER_FLAG, ex.exitCode)
+        }
     }
 
     @Test
@@ -268,6 +291,134 @@ class JvmRuntimeFlagValidatorTest {
             allowedProfile,
             StartupFlagCheckInput(vmArgs = emptyList(), envVars = mapOf("JAVA_TOOL_OPTIONS" to "-Xmx1g")),
         )
+    }
+
+    @Test
+    fun `normalizes logging override keys across validateStartup and SPRING_APPLICATION_JSON`() {
+        val profileW1 = sampleProfile(writeProfile = WriteProfile.W1)
+        for (overrideKey in listOf(
+            "logging.fileName",
+            "LOGGING_FILENAME",
+            "logging.filePath",
+            "logback.configuration.file",
+            "log4j2.configuration.file",
+            "log4j.configuration.file",
+        )) {
+            assertTrue(JvmRuntimeFlagValidator.isLoggingOverrideKey(overrideKey), "Expected override key: $overrideKey")
+            val propEx =
+                assertThrows<SbobFailureException> {
+                    JvmRuntimeFlagValidator.validateStartup(
+                        profileW1,
+                        StartupFlagCheckInput(
+                            vmArgs = emptyList(),
+                            systemProperties = mapOf(overrideKey to "/tmp/app.log"),
+                            archiveProperties = mapOf("framework.aot.enabled" to "true"),
+                        ),
+                    )
+                }
+            assertEquals(ExitCode.ERR_UNSUPPORTED_JVM_FILE_WRITER_FLAG, propEx.exitCode)
+
+            val envEx =
+                assertThrows<SbobFailureException> {
+                    JvmRuntimeFlagValidator.validateStartup(
+                        profileW1,
+                        StartupFlagCheckInput(
+                            vmArgs = emptyList(),
+                            envVars = mapOf(overrideKey to "/tmp/app.log"),
+                            archiveProperties = mapOf("framework.aot.enabled" to "true"),
+                        ),
+                    )
+                }
+            assertEquals(ExitCode.ERR_UNSUPPORTED_JVM_FILE_WRITER_FLAG, envEx.exitCode)
+
+            val vmArgEx =
+                assertThrows<SbobFailureException> {
+                    JvmRuntimeFlagValidator.validateStartup(
+                        profileW1,
+                        StartupFlagCheckInput(
+                            vmArgs = listOf("-D$overrideKey=/tmp/app.log"),
+                            archiveProperties = mapOf("framework.aot.enabled" to "true"),
+                        ),
+                    )
+                }
+            assertEquals(ExitCode.ERR_UNSUPPORTED_JVM_FILE_WRITER_FLAG, vmArgEx.exitCode)
+        }
+
+        val deepJson = "{\"a\":".repeat(33) + "1" + "}".repeat(33)
+        for ((badJson, expectedExit) in listOf(
+            """{"logging":{"file":{"name":"/tmp/app.log"}}}""" to ExitCode.ERR_UNSUPPORTED_JVM_FILE_WRITER_FLAG,
+            """{"logging.fileName":"/tmp/app.log"}""" to ExitCode.ERR_UNSUPPORTED_JVM_FILE_WRITER_FLAG,
+            """{not-valid-json""" to ExitCode.ERR_INVALID_CONFIGURATION,
+            """["not","an","object"]""" to ExitCode.ERR_INVALID_CONFIGURATION,
+            deepJson to ExitCode.ERR_INVALID_CONFIGURATION,
+        )) {
+            val startupJsonEx =
+                assertThrows<SbobFailureException> {
+                    JvmRuntimeFlagValidator.validateStartup(
+                        profileW1,
+                        StartupFlagCheckInput(
+                            vmArgs = emptyList(),
+                            envVars = mapOf("SPRING_APPLICATION_JSON" to badJson),
+                            archiveProperties = mapOf("framework.aot.enabled" to "true"),
+                        ),
+                    )
+                }
+            assertEquals(expectedExit, startupJsonEx.exitCode, "Startup exit mismatch for $badJson")
+
+            val envJsonEx =
+                assertThrows<SbobFailureException> {
+                    JvmRuntimeFlagValidator.validateEnvironment(
+                        profile = profileW1,
+                        activeProfiles = emptyList(),
+                        properties = mapOf("spring.application.json" to badJson),
+                    )
+                }
+            assertEquals(expectedExit, envJsonEx.exitCode, "Env exit mismatch for $badJson")
+        }
+
+        JvmRuntimeFlagValidator.validateStartup(
+            profileW1,
+            StartupFlagCheckInput(
+                vmArgs = emptyList(),
+                envVars = mapOf("SPRING_APPLICATION_JSON" to """{"server":{"port":8080}}"""),
+                archiveProperties = mapOf("framework.aot.enabled" to "true"),
+            ),
+        )
+        JvmRuntimeFlagValidator.validateStartup(
+            profileW1,
+            StartupFlagCheckInput(
+                vmArgs = emptyList(),
+                envVars = mapOf("SPRING_APPLICATION_JSON" to """{"note":"${"[".repeat(50)}\"quoted${"]".repeat(50)}"}"""),
+                archiveProperties = mapOf("framework.aot.enabled" to "true"),
+            ),
+        )
+
+        val deepArrayJson = "{\"a\":" + "[".repeat(500) + "]".repeat(500) + "}"
+        val oversizedJson = "{\"a\":\"" + "x".repeat(1024 * 1024) + "\"}"
+        for (badJson in listOf(deepArrayJson, oversizedJson)) {
+            val startupEx =
+                assertThrows<SbobFailureException> {
+                    JvmRuntimeFlagValidator.validateStartup(
+                        profileW1,
+                        StartupFlagCheckInput(
+                            vmArgs = emptyList(),
+                            envVars = mapOf("SPRING_APPLICATION_JSON" to badJson),
+                            archiveProperties = mapOf("framework.aot.enabled" to "true"),
+                        ),
+                    )
+                }
+            assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, startupEx.exitCode)
+
+            val envEx =
+                assertThrows<SbobFailureException> {
+                    JvmRuntimeFlagValidator.validateEnvironment(
+                        profile = profileW1,
+                        activeProfiles = emptyList(),
+                        properties = mapOf("spring.application.json" to badJson),
+                    )
+                }
+            assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, envEx.exitCode)
+        }
     }
 
     private fun sampleProfile(

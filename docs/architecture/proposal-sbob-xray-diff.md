@@ -28,12 +28,14 @@ Instead of requiring teams to manually inspect full X-Ray dumps on every Renovat
    - Validates root/nested object structures, exact JSON value types, required fields, and enum values (`XrayCompleteness`, `XrayArtifactRole`, `JvmEffect`, `XrayRiskFlag`, `XrayGuaranteeGapCode`, `XrayGuaranteeGapSeverity`).
    - Fails closed with `SbobFailureException(ExitCode.ERR_INVALID_INPUT, ...)` on missing files, oversized payloads, malformed JSON, unknown enum values, or wrong field types.
    - Guarantees lossless round-trip parity with `XrayReport.toJson()`.
+   - When `"enforcementReadiness"` is present, requires a JSON object (explicitly rejecting both `JsonNull` and non-object values, validating inner `runsAsRootAdvisory` / `controls` fields) while keeping legacy lockfiles that omit `"enforcementReadiness"` valid.
 2. **Diff Models (`io.mazewall.sbob.core.XrayDiffModels.kt`):**
    - `XrayDiffFormat`: `TEXT`, `MARKDOWN`, `JSON`, `SARIF`.
    - `XrayArtifactDiffStatus`: `ADDED`, `REMOVED`, `ESCALATED`, `CHANGED_NO_ESCALATION`.
    - `XrayArtifactDiff`: per-artifact delta across versions, SHA-256 digests, roles, effects, `<clinit>` effects, risk flags, env vars, full/dynamic env flags, system properties, `--enable-native-access`, bundled native libraries, cross-JAR high-impact references, guarantee gap codes, focused witnesses, and `isEscalated`.
    - `XrayImagePostureDiff`: container runtime posture delta (`runsAsRootEscalated`, `shellWrappedEntrypointEscalated`, `addedJvmFlags`, `removedJvmFlags`, `addedEnvVarNames`, `entrypointChanged`, `cmdChanged`, user/JDK changes).
-   - `XrayDiffReport`: completeness regression status, unanalyzed counts, posture diff, added global gaps, candidate guarantee gaps, canonical `artifactDiffs`, `unchangedArtifactCount`, derived `hasEscalation` / `escalatedArtifactCount`, and `render(format)` / `toText()` / `toMarkdown()` / `toJson()` / `toSarif()`.
+   - `XrayControlReadinessDiff`: per-`EnforcementControl` baseline/candidate `ControlReadinessTier`, added/removed blockers, and `regressed` flag (`candidateTier.rank > baselineTier.rank`).
+   - `XrayDiffReport`: completeness regression status, unanalyzed counts, posture diff, `readinessDiffs`, `nonJvmFileCountEscalated`, added global gaps, candidate guarantee gaps, canonical `artifactDiffs`, `unchangedArtifactCount`, derived `hasReadinessRegression` / `hasEscalation` / `escalatedArtifactCount`, and `render(format)` / `toText()` / `toMarkdown()` / `toJson()` / `toSarif()`.
 3. **Diff Engine (`io.mazewall.sbob.core.XrayReportDiffer`):**
    - `diff(baseline, candidate): XrayDiffReport`
    - `diffJsonFiles(baselinePath, candidatePath)`
@@ -46,6 +48,7 @@ Instead of requiring teams to manually inspect full X-Ray dumps on every Renovat
 - **Global / Scan-Level Escalation:**
   - `completenessRegressed`: `COMPLETE_WITH_STATIC_LIMITATIONS` → `PARTIAL_UNVERIFIED`.
   - `candidateUnanalyzedCount > baselineUnanalyzedCount`.
+  - `hasReadinessRegression`: any `EnforcementControl` transitioned to a strictly higher `ControlReadinessTier.rank` (excluding `0 -> 1` solely from adding a second benign JAR introducing `ISOLATED_PER_JAR_ANALYSIS`), or `nonJvmFileCountEscalated` (only when both reports carry `imageContext` and `nonJvmFileCount: 0 -> >0`). Emits SARIF rule `SBOB_XRAY_READINESS_REGRESSION` (`warning` for Rank 1, `error` for Rank >= 2 or `nonJvmFileCountEscalated`). Loaded JSON `enforcementReadiness` payloads are strictly validated (complete unique `controls`, non-null inner fields) and authoritatively recomputed at runtime.
   - `imagePostureDiff.hasEscalation`: `runsAsRoot` flipped `false` → `true`, `shellWrappedEntrypoint` flipped `false` → `true`, or new `detectedJvmFlags` appeared (only compared against `baseline.imageContext` when baseline also has `imageContext`, avoiding false root flags when comparing jar-only vs image scans).
   - Newly added global gaps (`<scan>`, `<image>`, or non-analyzed artifact subjects) whose severity is `WARNING` or `INCOMPLETE`.
 - **Newly Added Artifact (`status = ADDED`):**

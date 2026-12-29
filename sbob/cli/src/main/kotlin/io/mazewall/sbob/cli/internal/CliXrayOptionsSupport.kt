@@ -3,9 +3,6 @@ package io.mazewall.sbob.cli.internal
 import io.mazewall.sbob.core.DependencyXrayOptions
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.SbobFailureException
-import java.io.IOException
-import java.nio.charset.StandardCharsets
-import java.nio.file.Files
 import java.nio.file.Path
 
 // @ref: docs/architecture/proposal-sbob-dependency-xray.md
@@ -39,18 +36,7 @@ internal object CliXrayOptionsSupport {
         dest: Path,
         content: String,
         label: String,
-    ) {
-        try {
-            dest.parent?.let { Files.createDirectories(it) }
-            Files.writeString(dest, content, StandardCharsets.UTF_8)
-        } catch (ex: IOException) {
-            throw SbobFailureException(
-                ExitCode.ERR_INVALID_CONFIGURATION,
-                "Failed to write $label to '$dest': ${ex.message.orEmpty()}",
-                cause = ex,
-            )
-        }
-    }
+    ) = CliFileIoSupport.writeTextAtomicallyNoSymlink(dest, content, label)
 
     private fun parseMaxWitnesses(raw: String?): Int {
         if (raw == null) return DependencyXrayOptions.DEFAULT_MAX_WITNESSES
