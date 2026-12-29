@@ -187,6 +187,7 @@ internal class StackSlotClassFileLineResolver(
         }
     }
 
+    // SUPPRESSION-RATIONALE: [lifecycle] Cached ZipFile handles stay open across lookups and are closed in close().
     @Suppress("MissingUseCall")
     private fun readJarClassBytes(
         jarPath: Path,
