@@ -22,9 +22,12 @@ class PortalElasticScaleToZeroIntegrationTest {
 
     @Test
     fun `scales from zero on demand reclaims idle workers and scales out on concurrent burst`() {
-        val limits = PortalRuntimeLimits(workers = 2)
-            .withMinWorkers(0)
-            .withIdleKeepAlive(Duration.ofMillis(200))
+        val limits = PortalRuntimeLimits
+            .builder()
+            .workers(2)
+            .minWorkers(0)
+            .idleKeepAlive(Duration.ofMillis(200))
+            .build()
         val fixture = validatedReplyBrokerFixture(directory = directory, limits = limits)
         PortalRuntime.open(fixture.config).use { runtime ->
             val service = runtime.get(ValidatedReplyService::class.java, fixture.manifest.serviceId)
@@ -92,9 +95,12 @@ class PortalElasticScaleToZeroIntegrationTest {
                 ),
             ).open()
         spawner.use {
-            val limits = PortalRuntimeLimits(workers = 1)
-                .withMinWorkers(0)
-                .withIdleKeepAlive(Duration.ofMillis(200))
+            val limits = PortalRuntimeLimits
+                .builder()
+                .workers(1)
+                .minWorkers(0)
+                .idleKeepAlive(Duration.ofMillis(200))
+                .build()
             val launchProfile = PortalLaunchProfile().withSealedSpawner(spawner)
             ProcessBroker(
                 limits = limits,
@@ -115,32 +121,65 @@ class PortalElasticScaleToZeroIntegrationTest {
     @Test
     fun `validates minWorkers idleKeepAlive and stateful singleton constraints`() {
         assertFailsWith<IllegalArgumentException> {
-            PortalRuntimeLimits(workers = 2).withMinWorkers(-1)
+            PortalRuntimeLimits
+                .builder()
+                .workers(2)
+                .minWorkers(-1)
+                .build()
         }
         assertFailsWith<IllegalArgumentException> {
-            PortalRuntimeLimits(workers = 2).withMinWorkers(3)
+            PortalRuntimeLimits
+                .builder()
+                .workers(2)
+                .minWorkers(3)
+                .build()
         }
         assertFailsWith<IllegalArgumentException> {
-            PortalRuntimeLimits(workers = 2).withIdleKeepAlive(Duration.ZERO)
+            PortalRuntimeLimits
+                .builder()
+                .workers(2)
+                .idleKeepAlive(Duration.ZERO)
+                .build()
         }
         assertFailsWith<IllegalArgumentException> {
-            PortalRuntimeLimits(workers = 2).withIdleKeepAlive(Duration.ofMillis(-1))
+            PortalRuntimeLimits
+                .builder()
+                .workers(2)
+                .idleKeepAlive(Duration.ofMillis(-1))
+                .build()
         }
-        assertFailsWith<IllegalArgumentException> {
-            PortalRuntimeLimits(workers = 2).withMinWorkers(2).copy(workers = 1)
-        }
-        val shrunk = PortalRuntimeLimits(workers = 2).withMinWorkers(2).withWorkerBounds(workers = 1, minWorkers = 1)
+        val shrunk = PortalRuntimeLimits
+            .builder()
+            .workers(2)
+            .minWorkers(2)
+            .build()
+            .copy(workers = 1)
         assertEquals(1, shrunk.workers)
         assertEquals(1, shrunk.minWorkers)
         assertFailsWith<IllegalArgumentException> {
+            PortalRuntimeLimits
+                .builder()
+                .workers(1)
+                .minWorkers(2)
+                .build()
+        }
+        assertFailsWith<IllegalArgumentException> {
             ProcessBroker(
-                limits = PortalRuntimeLimits(workers = 1).withMinWorkers(0),
+                limits = PortalRuntimeLimits
+                    .builder()
+                    .workers(1)
+                    .minWorkers(0)
+                    .build(),
                 instanceMode = PortalInstanceMode.STATEFUL_SINGLETON,
             )
         }
         assertFailsWith<IllegalArgumentException> {
             ProcessBroker(
-                limits = PortalRuntimeLimits(workers = 2).withMinWorkers(1),
+                limits = PortalRuntimeLimits
+                    .builder()
+                    .workers(2)
+                    .minWorkers(1)
+                    .build(),
                 workerProfile = PortalWorkerProfile(maxConcurrencyPerWorker = 2),
             )
         }

@@ -502,10 +502,25 @@ public class ProcessBroker internal constructor(
         val (obs, pids) = synchronized(registries.lifecycleGate) { observationRef.get() to workerPids }
         val cnt = lifecycleCounters.snapshot()
         return baseline
-            .copy(cgroupUsage = cgroupUsage, lastWorkerLifecycle = obs.workerLifecycle, workerPids = pids, lastInvocation = obs.invocation)
-            .withLifecycleDiagnostics(spawned.get().toLong(), obs.retirementCount, obs.oomKillCount, obs.crashCount, obs.lastCrash)
-            .withLifecycleCounters(cnt.standbyHitCount, cnt.standbyMissCount, cnt.scaleFromZeroSpawnCount, cnt.deterministicRecycleCounts)
-            .withProtocolViolationCount(obs.protocolViolationCount)
+            .copy(
+                cgroupUsage = cgroupUsage,
+                lastWorkerLifecycle = obs.workerLifecycle,
+                workerPids = pids,
+                lastInvocation = obs.invocation,
+            ).withMetrics(
+                PortalHealthMetrics(
+                    spawnCount = spawned.get().toLong(),
+                    retirementCount = obs.retirementCount,
+                    oomKillCount = obs.oomKillCount,
+                    crashCount = obs.crashCount,
+                    lastCrash = obs.lastCrash,
+                    standbyHitCount = cnt.standbyHitCount,
+                    standbyMissCount = cnt.standbyMissCount,
+                    scaleFromZeroSpawnCount = cnt.scaleFromZeroSpawnCount,
+                    deterministicRecycleCounts = cnt.deterministicRecycleCounts,
+                    protocolViolationCount = obs.protocolViolationCount,
+                ),
+            )
     }
 
     internal fun registerDeathListener(listener: java.util.function.Consumer<PortalDeathEvent>): AutoCloseable = deathDispatcher.register(listener)

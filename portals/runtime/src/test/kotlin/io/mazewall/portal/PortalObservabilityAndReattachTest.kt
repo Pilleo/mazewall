@@ -8,7 +8,6 @@ import io.mazewall.portal.internal.WorkerLogRateLimiter
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayInputStream
@@ -54,11 +53,10 @@ class PortalObservabilityAndReattachTest {
     }
 
     @Test
-    fun `PortalWorkerOutput streams broker-stamped entries and skips READY and dev reattach markers`() {
+    fun `PortalWorkerOutput streams broker-stamped entries and skips READY`() {
         val stream =
             listOf(
                 "MAZEWALL_PORTAL_WORKER_READY",
-                "MAZEWALL_PORTAL_DEV_REATTACH=/tmp/dev.sock:0123456789abcdef0123456789abcdef",
                 """{"lvl":"WARN","log":"worker.test","msg":"\u001B[32mhello\u001B[0m"}""",
                 "plain stderr line",
             ).joinToString("\n", postfix = "\n")
@@ -108,38 +106,5 @@ class PortalObservabilityAndReattachTest {
         val observed = batch.records.filterIsInstance<PortalDenialRecord.Observed>().single()
         assertEquals(PortalDenialSource.SECCOMP, observed.denial.source)
         assertEquals(denial.operation, observed.denial.operation)
-    }
-
-    @Test
-    fun `PortalDevReattach is restricted to CrossPlatformDevOnly and refused when kernel containment is required`() {
-        val nonce = "0123456789abcdef0123456789abcdef"
-        val marker = "${PortalDevReattach.MARKER_PREFIX}/tmp/reattach.sock:$nonce"
-
-        val parsed =
-            PortalDevReattach.parseMarker(
-                line = marker,
-                containmentPolicy = PortalContainmentPolicy.CrossPlatformDevOnly,
-                env = { null },
-            )
-        assertNotNull(parsed)
-        assertEquals(Path.of("/tmp/reattach.sock"), parsed!!.socketPath)
-        assertEquals(nonce, parsed.nonce)
-
-        assertThrows(PortalIsolationException::class.java) {
-            PortalDevReattach.parseMarker(
-                line = marker,
-                containmentPolicy = PortalContainmentPolicy.LinuxKernelStrict,
-                env = { null },
-            )
-        }
-        assertThrows(PortalIsolationException::class.java) {
-            PortalDevReattach.parseMarker(
-                line = marker,
-                containmentPolicy = PortalContainmentPolicy.CrossPlatformDevOnly,
-                env = { if (it == PortalContainmentPolicy.REQUIRE_KERNEL_CONTAINMENT_ENV) "true" else null },
-            )
-        }
-        assertEquals(Long.MAX_VALUE, PortalDevReattach.effectiveTimeoutMs(5_000L, devReattachActive = true))
-        assertEquals(5_000L, PortalDevReattach.effectiveTimeoutMs(5_000L, devReattachActive = false))
     }
 }

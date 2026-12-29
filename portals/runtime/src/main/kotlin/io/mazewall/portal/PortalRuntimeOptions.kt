@@ -20,6 +20,10 @@ public data class PortalRuntimeOptions(
         public const val DEFAULT_REPLY_GROUP_BYTES: Long = 256L * BYTES_PER_MIB
         public const val DEFAULT_REPLY_RUNTIME_BYTES: Long = 512L * BYTES_PER_MIB
 
+        /** Returns default runtime options. */
+        @JvmStatic
+        public fun defaults(): PortalRuntimeOptions = PortalRuntimeOptions()
+
         /** Creates a fluent builder for [PortalRuntimeOptions]. */
         @JvmStatic
         public fun builder(): Builder = Builder()

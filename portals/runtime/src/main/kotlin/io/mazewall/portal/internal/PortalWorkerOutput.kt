@@ -1,5 +1,4 @@
 package io.mazewall.portal.internal
-import io.mazewall.portal.PortalDevReattach
 import io.mazewall.portal.PortalWorkerLogEntry
 import io.mazewall.portal.PortalWorkerLogSink
 import java.io.IOException
@@ -88,7 +87,7 @@ internal class PortalWorkerOutput(
             if (truncated) truncatedLines++
         }
         val sink = logSink ?: return
-        if (isReady || sanitized.startsWith(PortalDevReattach.MARKER_PREFIX)) return
+        if (isReady) return
         val byteCost = sanitized.encodeToByteArray().size
         when (val decision = logRateLimiter.tryAcquire(byteCost)) {
             LogRateLimitDecision.Drop -> Unit

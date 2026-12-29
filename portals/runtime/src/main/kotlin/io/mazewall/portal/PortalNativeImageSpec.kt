@@ -14,14 +14,12 @@ import java.util.Locale
  * - Strict W^X Seccomp (`allowMmapExec = false`) forbids post-`TSYNC` `dlopen` / `PROT_EXEC`.
  * - No arbitrary caller CLI arguments are accepted; every supported flag is typed.
  */
-public data class PortalNativeImageSpec
-    @JvmOverloads
-    constructor(
-        public val binaryPath: Path,
-        public val sha256: String,
-        public val isolatePerCall: Boolean = false,
-        public val idleTimeout: Duration = DEFAULT_IDLE_TIMEOUT,
-    ) {
+public data class PortalNativeImageSpec(
+    public val binaryPath: Path,
+    public val sha256: String,
+    public val isolatePerCall: Boolean = false,
+    public val idleTimeout: Duration = DEFAULT_IDLE_TIMEOUT,
+) {
         public val normalizedSha256: String = normalizeSha256Digest(sha256, "PortalNativeImageSpec.sha256")
 
         init {

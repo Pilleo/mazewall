@@ -9,11 +9,9 @@ import io.mazewall.portal.PortalNativeLibraryArtifact
 import io.mazewall.portal.PortalNativeLibrarySpec
 import io.mazewall.portal.spi.ClasspathTrustContext
 import io.mazewall.portal.spi.FileIdentity
-import io.mazewall.portal.spi.PortalClasspathSnapshots
 import io.mazewall.portal.spi.PosixPathTrust
 import io.mazewall.portal.spi.RawPortalClasspathValidation
 import io.mazewall.portal.spi.UserPrivateGroupTrust
-import io.mazewall.portal.spi.VerifiedWorkerCache
 import java.io.IOException
 import java.lang.module.FindException
 import java.lang.module.InvalidModuleDescriptorException
@@ -102,10 +100,10 @@ internal object PortalNativeLibraryBundle {
     ): StagedNativeLibraryBundle {
         val trustedAdapterSource = verifyRegularTrustedFile(spec.adapterModuleJar, "native adapter module JAR", expectedUid, trust)
         val trustedLibraries =
-            spec.immutableLibraries.map { artifact ->
+            spec.libraries.map { artifact ->
                 artifact to verifyRegularTrustedFile(artifact.path, "native library ${artifact.name}", expectedUid, trust)
             }
-        val parent = resolveStagingParent(spec, expectedUid)
+        val parent = PortalCachePaths.defaultNativeStagingParent(spec.stagingParentDirectory, expectedUid)
         val stagingDir = Files.createTempDirectory(parent, STAGING_DIR_PREFIX, PosixPathTrust.privateDirectoryAttributes())
         return ResourceRetirement.runWithFailureRollback(
             action = {
@@ -118,7 +116,7 @@ internal object PortalNativeLibraryBundle {
                             stagingDir = resolved,
                             artifact = artifact,
                             trustedSource = sourcePath,
-                            allowedDependencies = spec.immutableAllowedDependencies,
+                            allowedDependencies = spec.allowedDependencies,
                             expectedUid = expectedUid,
                             expectedMachine = expectedMachine,
                         )
@@ -263,8 +261,8 @@ internal object PortalNativeLibraryBundle {
         val label = "staged native adapter module JAR"
         val identity = readVerifiedSealedFileIdentity(stagedAdapter, expectedUid, MODE_0400, label)
         val actualSha = PortalNativeImageAttestation.computeSha256(stagedAdapter)
-        require(PortalNativeImageAttestation.constantTimeHexEquals(actualSha, spec.normalizedAdapterModuleSha256)) {
-            "Staged native adapter module JAR SHA-256 mismatch for $stagedAdapter: expected ${spec.normalizedAdapterModuleSha256}, got $actualSha"
+        require(PortalNativeImageAttestation.constantTimeHexEquals(actualSha, spec.adapterModuleSha256)) {
+            "Staged native adapter module JAR SHA-256 mismatch for $stagedAdapter: expected ${spec.adapterModuleSha256}, got $actualSha"
         }
         verifyExplicitModuleDescriptor(stagedAdapter, spec.adapterModuleName)
         verifySealedStagedFile(stagedAdapter, expectedUid, MODE_0400, identity, label)
@@ -525,34 +523,10 @@ internal object PortalNativeLibraryBundle {
         spec: PortalNativeLibrarySpec,
         expectedUid: Long,
         tmpDir: Path = Path.of(System.getProperty("java.io.tmpdir")),
-    ): Path {
-        val configured = spec.stagingParentDirectory
-        val base =
-            if (configured != null) {
-                configured.toAbsolutePath()
-            } else {
-                tmpDir.toAbsolutePath().resolve("mazewall-portal-native-$expectedUid")
-            }
-        RawPortalClasspathValidation.requireNoSymlinkChain(base, "nativeLibraryStagingParent")
-        require(base.normalize() == base) {
-            "Native library stagingParentDirectory must not contain relative traversal segments: $base"
-        }
-        val parent =
-            requireNotNull(base.parent) {
-                "Native library stagingParentDirectory must not be filesystem root: $base"
-            }
-        require(VerifiedWorkerCache.isTrustedAncestorChain(parent, expectedUid)) {
-            "Native library stagingParentDirectory parent has an untrusted ancestor chain: $parent"
-        }
-        if (configured == null && !Files.exists(base, NOFOLLOW_LINKS)) {
-            Files.createDirectories(base, PosixPathTrust.privateDirectoryAttributes())
-        }
-        if (configured == null) {
-            PortalClasspathSnapshots.verifyPrivateOwnerDirectory(base, expectedUid, "Native library staging fallback directory")
-        }
-        require(VerifiedWorkerCache.isTrustedAncestorChain(base, expectedUid)) {
-            "Native library stagingParentDirectory has an untrusted ancestor chain: $base"
-        }
-        return base
-    }
+    ): Path =
+        PortalCachePaths.resolveNativeStagingParent(
+            configured = spec.stagingParentDirectory,
+            tmpDir = tmpDir,
+            expectedUid = expectedUid,
+        )
 }

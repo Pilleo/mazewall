@@ -1,12 +1,10 @@
 package io.mazewall.portal
 
 /** Optional admission bounds for all configured worker groups in one [PortalRuntime]. */
-public data class PortalCapacityBudget
-    @JvmOverloads
-    constructor(
-        public val maxWorkerProcesses: Int,
-        public val maxConfiguredWorkerMemoryBytes: Long? = null,
-    ) {
+public data class PortalCapacityBudget(
+    public val maxWorkerProcesses: Int,
+    public val maxConfiguredWorkerMemoryBytes: Long? = null,
+) {
         init {
             require(maxWorkerProcesses > 0) { "Portal worker process budget must be positive" }
             require(maxConfiguredWorkerMemoryBytes == null || maxConfiguredWorkerMemoryBytes > 0) {

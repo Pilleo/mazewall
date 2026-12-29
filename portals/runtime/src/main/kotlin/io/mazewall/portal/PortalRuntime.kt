@@ -343,7 +343,11 @@ public class PortalRuntime private constructor(
     }
 
     public companion object {
-        /** Opens a runtime with composable restart, request, capacity, denial-observation, and reply-byte options. */
+        /** Opens a runtime with default options. */
+        @JvmStatic
+        public fun open(config: PortalRuntimeConfig = PortalRuntimeConfig.load()): PortalRuntime = open(config, PortalRuntimeOptions.defaults())
+
+        /** Opens a runtime with composable restart, request, capacity, denial-observation, log-sink, and reply-byte options. */
         @JvmStatic
         public fun open(
             config: PortalRuntimeConfig,
@@ -352,35 +356,5 @@ public class PortalRuntime private constructor(
             options.capacityBudget?.check(config.capacityPlan())
             return PortalRuntime(config, options)
         }
-
-        @JvmStatic
-        public fun open(
-            config: PortalRuntimeConfig,
-            observation: PortalDenialObservation,
-        ): PortalRuntime = open(config, PortalRuntimeOptions(observation = observation))
-
-        @JvmStatic
-        public fun open(config: PortalRuntimeConfig = PortalRuntimeConfig.load()): PortalRuntime = open(config, PortalRuntimeOptions())
-
-        /** Sets the host request-byte limits used across all groups in this runtime. */
-        @JvmStatic
-        public fun open(
-            config: PortalRuntimeConfig,
-            submissionLimits: PortalSubmissionLimits,
-        ): PortalRuntime = open(config, PortalRuntimeOptions(submissionLimits = submissionLimits))
-
-        /** Validates the configured capacity of every group before acquiring any broker. */
-        @JvmStatic
-        public fun open(
-            config: PortalRuntimeConfig,
-            budget: PortalCapacityBudget,
-        ): PortalRuntime = open(config, PortalRuntimeOptions(capacityBudget = budget))
-
-        /** Gives each stateless isolation group an independent replacement budget. */
-        @JvmStatic
-        public fun open(
-            config: PortalRuntimeConfig,
-            restartBudget: PortalRestartBudget,
-        ): PortalRuntime = open(config, PortalRuntimeOptions(restartBudget = restartBudget))
     }
 }

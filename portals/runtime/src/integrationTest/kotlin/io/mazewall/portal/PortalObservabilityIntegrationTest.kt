@@ -29,9 +29,12 @@ class PortalObservabilityIntegrationTest {
                 validatedReplyBrokerFixture(
                     directory = Files.createTempDirectory(directory, "oneshot-"),
                     limits =
-                        PortalRuntimeLimits(workers = 1)
-                            .withRecyclePolicy(PortalRecyclePolicy.OneShot)
-                            .withStandbyWorkers(1),
+                        PortalRuntimeLimits
+                            .builder()
+                            .workers(1)
+                            .recyclePolicy(PortalRecyclePolicy.OneShot)
+                            .standbyWorkers(1)
+                            .build(),
                 )
             PortalRuntime.open(oneShotFixture.config).use { runtime ->
                 val service = runtime.get(ValidatedReplyService::class.java, oneShotFixture.manifest.serviceId)
@@ -60,9 +63,12 @@ class PortalObservabilityIntegrationTest {
                 validatedReplyBrokerFixture(
                     directory = Files.createTempDirectory(directory, "elastic-"),
                     limits =
-                        PortalRuntimeLimits(workers = 1)
-                            .withMinWorkers(0)
-                            .withIdleKeepAlive(Duration.ofMillis(200)),
+                        PortalRuntimeLimits
+                            .builder()
+                            .workers(1)
+                            .minWorkers(0)
+                            .idleKeepAlive(Duration.ofMillis(200))
+                            .build(),
                 )
             PortalRuntime.open(elasticFixture.config).use { runtime ->
                 val service = runtime.get(ValidatedReplyService::class.java, elasticFixture.manifest.serviceId)

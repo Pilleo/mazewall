@@ -2,6 +2,7 @@ package io.mazewall.portal
 
 import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.platform.lifecycle.Deadline
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.portal.internal.AuxiliaryDispatch
 import io.mazewall.portal.internal.CallAttemptHooks
 import io.mazewall.portal.internal.CallbackExchange
@@ -36,7 +37,7 @@ import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
-@OptIn(MazewallExperimental::class)
+@OptIn(MazewallExperimental::class, MazewallInternal::class)
 internal class PortalHandleAndCallbackTest {
     @PortalHandle
     interface SampleSession : AutoCloseable {

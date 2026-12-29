@@ -48,30 +48,30 @@ public data class PortalNativeLibraryArtifact(
  * - W^X separation is mandatory: `LANDLOCK_ACCESS_FS_EXECUTE` is granted only on the immutable
  *   `0500` pinned directory/files, never on writable `EphemeralDir` scratch directories.
  */
-public data class PortalNativeLibrarySpec(
-    public val libraries: List<PortalNativeLibraryArtifact>,
-    public val allowedDependencies: Set<String>,
+public class PortalNativeLibrarySpec(
+    libraries: List<PortalNativeLibraryArtifact>,
+    allowedDependencies: Set<String>,
     public val adapterModuleName: String,
     public val adapterModuleJar: Path,
-    public val adapterModuleSha256: String,
+    adapterModuleSha256: String,
     public val stagingParentDirectory: Path? = null,
 ) {
-    public val immutableLibraries: List<PortalNativeLibraryArtifact> = java.util.List.copyOf(libraries)
-    public val immutableAllowedDependencies: Set<String> = java.util.Set.copyOf(allowedDependencies)
-    public val normalizedAdapterModuleSha256: String =
+    public val libraries: List<PortalNativeLibraryArtifact> = java.util.List.copyOf(libraries)
+    public val allowedDependencies: Set<String> = java.util.Set.copyOf(allowedDependencies)
+    public val adapterModuleSha256: String =
         normalizeSha256Digest(adapterModuleSha256, "PortalNativeLibrarySpec.adapterModuleSha256")
 
     init {
-        require(immutableLibraries.isNotEmpty()) {
+        require(this.libraries.isNotEmpty()) {
             "PortalNativeLibrarySpec.libraries must not be empty"
         }
-        val names = HashSet<String>(immutableLibraries.size)
-        for (lib in immutableLibraries) {
+        val names = HashSet<String>(this.libraries.size)
+        for (lib in this.libraries) {
             require(names.add(lib.name)) {
                 "Duplicate native library name in PortalNativeLibrarySpec: ${lib.name}"
             }
         }
-        for (dep in immutableAllowedDependencies) {
+        for (dep in this.allowedDependencies) {
             require(dep.isNotBlank() && dep.indexOf('\u0000') < 0 && '/' !in dep && '\\' !in dep) {
                 "Invalid DT_NEEDED allowlist entry in PortalNativeLibrarySpec: '$dep'"
             }
@@ -97,6 +97,50 @@ public data class PortalNativeLibrarySpec(
             }
         }
     }
+
+    public fun copy(
+        libraries: List<PortalNativeLibraryArtifact> = this.libraries,
+        allowedDependencies: Set<String> = this.allowedDependencies,
+        adapterModuleName: String = this.adapterModuleName,
+        adapterModuleJar: Path = this.adapterModuleJar,
+        adapterModuleSha256: String = this.adapterModuleSha256,
+        stagingParentDirectory: Path? = this.stagingParentDirectory,
+    ): PortalNativeLibrarySpec =
+        PortalNativeLibrarySpec(
+            libraries = libraries,
+            allowedDependencies = allowedDependencies,
+            adapterModuleName = adapterModuleName,
+            adapterModuleJar = adapterModuleJar,
+            adapterModuleSha256 = adapterModuleSha256,
+            stagingParentDirectory = stagingParentDirectory,
+        )
+
+    override fun equals(other: Any?): Boolean =
+        this === other ||
+            (
+                other is PortalNativeLibrarySpec &&
+                    libraries == other.libraries &&
+                    allowedDependencies == other.allowedDependencies &&
+                    adapterModuleName == other.adapterModuleName &&
+                    adapterModuleJar == other.adapterModuleJar &&
+                    adapterModuleSha256 == other.adapterModuleSha256 &&
+                    stagingParentDirectory == other.stagingParentDirectory
+            )
+
+    override fun hashCode(): Int {
+        var result = libraries.hashCode()
+        result = 31 * result + allowedDependencies.hashCode()
+        result = 31 * result + adapterModuleName.hashCode()
+        result = 31 * result + adapterModuleJar.hashCode()
+        result = 31 * result + adapterModuleSha256.hashCode()
+        result = 31 * result + (stagingParentDirectory?.hashCode() ?: 0)
+        return result
+    }
+
+    override fun toString(): String =
+        "PortalNativeLibrarySpec(libraries=$libraries, allowedDependencies=$allowedDependencies, " +
+            "adapterModuleName=$adapterModuleName, adapterModuleJar=$adapterModuleJar, " +
+            "adapterModuleSha256=$adapterModuleSha256, stagingParentDirectory=${java.util.Objects.toString(stagingParentDirectory)})"
 
     public companion object {
         private val MODULE_NAME_REGEX = Regex("^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$")

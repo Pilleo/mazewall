@@ -41,11 +41,6 @@ public object PortalWorkerMain {
                 }
                 is WorkerLaunchDecision.Ready -> decision.plan
             }
-        val devSocket = plan.devReattachSocket
-        if (devSocket != null) {
-            runDevReattach(devSocket)
-            return
-        }
         val devUncontainedSocket = plan.devUncontainedSocket
         if (devUncontainedSocket != null) {
             startDevUncontained(plan, devUncontainedSocket)
@@ -139,7 +134,6 @@ public object PortalWorkerMain {
         val inheritedFd: Int? = null,
         val maxOpenFiles: Int? = null,
         val logSeccompDenials: Boolean = false,
-        val devReattachSocket: Path? = null,
         val seccompOnly: Boolean = false,
         val devUncontainedSocket: Path? = null,
     )
@@ -200,14 +194,6 @@ public object PortalWorkerMain {
     internal fun parseMaxConcurrency(args: Array<String>): Int = PortalWorkerArgs.parseMaxConcurrency(args)
 
     internal fun parseAuditCanary(args: Array<String>): Path? = PortalWorkerLaunchArgs.parseAuditCanary(args)
-
-    private fun runDevReattach(devSocket: Path) {
-        io.mazewall.portal.PortalDevReattach
-            .requireAllowed(io.mazewall.portal.PortalContainmentPolicy.CrossPlatformDevOnly)
-        PortalWorkerDevReattach.bindEmitAndAccept(devSocket).use {
-            PortalWorkerBootstrapShell.publishStdoutReady(READY, "portal worker dev reattach")
-        }
-    }
 
     private fun startDevUncontained(
         plan: WorkerLaunchPlan,

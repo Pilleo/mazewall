@@ -145,6 +145,7 @@ public class PortalLoopbackHarness<S : Any> private constructor(
     }
 
     /** Mints a [PortalHandlePin] bound to the current [workerEpoch]. */
+    @MazewallInternal
     public fun createHandlePin(
         slotId: Int,
         onClose: (PortalHandleToken) -> Unit = {},
@@ -423,7 +424,7 @@ public class PortalLoopbackHarness<S : Any> private constructor(
             finish: (D) -> T,
         ): T =
             RuntimePortalSynthesizer.withProtocolViolationFrame(
-                workerEpoch = epoch.get().toLong(),
+                workerEpoch = epoch.get(),
                 onViolation = {
                     protocolViolations.incrementAndGet()
                     epoch.incrementAndGet()

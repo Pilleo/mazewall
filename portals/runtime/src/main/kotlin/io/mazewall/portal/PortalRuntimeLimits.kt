@@ -13,7 +13,7 @@ private data class WorkerLifecycleLimits(
     val idleKeepAlive: Duration = DEFAULT_IDLE_KEEP_ALIVE,
 )
 
-/** Immutable finite host-approved worker, admission, deadline and protocol bounds. */
+/** Immutable finite host-approved worker, admission, deadline, recycle, and protocol bounds. */
 public class PortalRuntimeLimits private constructor(
     public val workers: Int,
     public val maxAdmissions: Int,
@@ -71,18 +71,6 @@ public class PortalRuntimeLimits private constructor(
         require(!idleKeepAlive.isZero && !idleKeepAlive.isNegative) { "idleKeepAlive must be positive: $idleKeepAlive" }
     }
 
-    /** Returns a copy using the supplied deterministic worker [policy]. */
-    public fun withRecyclePolicy(policy: PortalRecyclePolicy): PortalRuntimeLimits = withLifecycle(lifecycle.copy(recyclePolicy = policy))
-
-    /** Returns a copy keeping [count] pre-warmed standby workers ready for replacement. */
-    public fun withStandbyWorkers(count: Int): PortalRuntimeLimits = withLifecycle(lifecycle.copy(standbyWorkers = count))
-
-    /** Returns a copy keeping at least [minWorkers] live workers before reclaiming idle capacity. */
-    public fun withMinWorkers(minWorkers: Int): PortalRuntimeLimits = withLifecycle(lifecycle.copy(minWorkers = minWorkers))
-
-    /** Returns a copy reclaiming idle workers above [minWorkers] after [idleKeepAlive] elapses. */
-    public fun withIdleKeepAlive(idleKeepAlive: Duration): PortalRuntimeLimits = withLifecycle(lifecycle.copy(idleKeepAlive = idleKeepAlive))
-
     /** Atomically updates both [workers] and [minWorkers] so shrinking a fixed pool preserves validity. */
     internal fun withWorkerBounds(
         workers: Int,
@@ -100,35 +88,27 @@ public class PortalRuntimeLimits private constructor(
             lifecycle = lifecycle.copy(minWorkers = minWorkers),
         )
 
-    private fun withLifecycle(next: WorkerLifecycleLimits): PortalRuntimeLimits =
-        PortalRuntimeLimits(
-            workers = workers,
-            maxAdmissions = maxAdmissions,
-            callTimeout = callTimeout,
-            startupTimeout = startupTimeout,
-            closeTimeout = closeTimeout,
-            maxRequestBytes = maxRequestBytes,
-            maxResponseBytes = maxResponseBytes,
-            maxCapabilities = maxCapabilities,
-            lifecycle = next,
-        )
+    /** Returns a mutable builder pre-populated with all fields of this instance. */
+    public fun toBuilder(): Builder =
+        Builder()
+            .workers(workers)
+            .maxAdmissions(maxAdmissions)
+            .callTimeout(callTimeout)
+            .startupTimeout(startupTimeout)
+            .closeTimeout(closeTimeout)
+            .maxRequestBytes(maxRequestBytes)
+            .maxResponseBytes(maxResponseBytes)
+            .maxCapabilities(maxCapabilities)
+            .recyclePolicy(recyclePolicy)
+            .standbyWorkers(standbyWorkers)
+            .minWorkers(minWorkers)
+            .idleKeepAlive(idleKeepAlive)
 
-    public operator fun component1(): Int = workers
-
-    public operator fun component2(): Int = maxAdmissions
-
-    public operator fun component3(): Duration = callTimeout
-
-    public operator fun component4(): Duration = startupTimeout
-
-    public operator fun component5(): Duration = closeTimeout
-
-    public operator fun component6(): Int = maxRequestBytes
-
-    public operator fun component7(): Int = maxResponseBytes
-
-    public operator fun component8(): Int = maxCapabilities
-
+    /**
+     * Returns a modified copy. When [workers] is shrunk below the current [minWorkers],
+     * [minWorkers] clamps to `minOf(this.minWorkers, workers)` so shrinking a pool preserves
+     * the `0..workers` invariant cleanly.
+     */
     public fun copy(
         workers: Int = this.workers,
         maxAdmissions: Int = this.maxAdmissions,
@@ -148,7 +128,7 @@ public class PortalRuntimeLimits private constructor(
             maxRequestBytes = maxRequestBytes,
             maxResponseBytes = maxResponseBytes,
             maxCapabilities = maxCapabilities,
-            lifecycle = this.lifecycle,
+            lifecycle = this.lifecycle.copy(minWorkers = minOf(this.lifecycle.minWorkers, workers)),
         )
 
     override fun equals(other: Any?): Boolean =

@@ -19,11 +19,19 @@ class PortalRecyclePolicyIntegrationTest {
     fun `one-shot recycle with standby cushion serves five calls on five distinct pids without exhausting restart budget`() {
         val fixture = validatedReplyBrokerFixture(
             directory = directory,
-            limits = PortalRuntimeLimits(workers = 1)
-                .withRecyclePolicy(PortalRecyclePolicy.OneShot)
-                .withStandbyWorkers(2),
+            limits =
+                PortalRuntimeLimits
+                    .builder()
+                    .workers(1)
+                    .recyclePolicy(PortalRecyclePolicy.OneShot)
+                    .standbyWorkers(2)
+                    .build(),
         )
-        PortalRuntime.open(fixture.config, PortalRestartBudget(maxRestarts = 1, window = Duration.ofMinutes(1))).use { runtime ->
+        PortalRuntime
+            .open(
+                fixture.config,
+                PortalRuntimeOptions(restartBudget = PortalRestartBudget(maxRestarts = 1, window = Duration.ofMinutes(1))),
+            ).use { runtime ->
             val service = runtime.get(ValidatedReplyService::class.java, fixture.manifest.serviceId)
             runtime.warmUp(listOf(fixture.manifest.serviceId.value))
             val pids = (1..5).map { idx -> parsePid(service.call("oneshot-$idx")) }
@@ -40,8 +48,11 @@ class PortalRecyclePolicyIntegrationTest {
     fun `max-calls recycle serves first two calls on one pid and third on a replacement pid`() {
         val fixture = validatedReplyBrokerFixture(
             directory = directory,
-            limits = PortalRuntimeLimits(workers = 1)
-                .withRecyclePolicy(PortalRecyclePolicy.MaxCalls(2)),
+            limits = PortalRuntimeLimits
+                .builder()
+                .workers(1)
+                .recyclePolicy(PortalRecyclePolicy.MaxCalls(2))
+                .build(),
         )
         PortalRuntime.open(fixture.config).use { runtime ->
             val service = runtime.get(ValidatedReplyService::class.java, fixture.manifest.serviceId)
@@ -57,8 +68,11 @@ class PortalRecyclePolicyIntegrationTest {
     fun `max-uptime recycle replaces worker after uptime elapses`() {
         val fixture = validatedReplyBrokerFixture(
             directory = directory,
-            limits = PortalRuntimeLimits(workers = 1)
-                .withRecyclePolicy(PortalRecyclePolicy.MaxUptime(Duration.ofMillis(150))),
+            limits = PortalRuntimeLimits
+                .builder()
+                .workers(1)
+                .recyclePolicy(PortalRecyclePolicy.MaxUptime(Duration.ofMillis(150)))
+                .build(),
         )
         PortalRuntime.open(fixture.config).use { runtime ->
             val service = runtime.get(ValidatedReplyService::class.java, fixture.manifest.serviceId)
@@ -73,8 +87,11 @@ class PortalRecyclePolicyIntegrationTest {
     fun `tenant-lease isolates distinct tenants and recycles after idle expiry`() {
         val fixture = validatedReplyBrokerFixture(
             directory = directory,
-            limits = PortalRuntimeLimits(workers = 2)
-                .withRecyclePolicy(PortalRecyclePolicy.TenantLease(Duration.ofMillis(300))),
+            limits = PortalRuntimeLimits
+                .builder()
+                .workers(2)
+                .recyclePolicy(PortalRecyclePolicy.TenantLease(Duration.ofMillis(300)))
+                .build(),
         )
         PortalRuntime.open(fixture.config).use { runtime ->
             val service = runtime.get(ValidatedReplyService::class.java, fixture.manifest.serviceId)

@@ -9,7 +9,7 @@ import java.util.concurrent.atomic.AtomicReference
  */
 internal object PortalProtocolViolationScope {
     internal open class Frame(
-        val workerEpoch: Long,
+        val workerEpoch: Int,
         private val quarantineHook: (String) -> Unit,
     ) {
         val reportedReason = AtomicReference<String?>()

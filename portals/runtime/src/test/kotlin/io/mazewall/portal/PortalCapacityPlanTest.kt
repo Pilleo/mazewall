@@ -16,11 +16,11 @@ class PortalCapacityPlanTest {
         assertEquals(listOf(2, 1), plan.groups.map { it.workerProcesses })
         assertEquals(3L, plan.totalWorkerProcesses)
         assertEquals(384L * MIB, (plan.configuredWorkerMemory as PortalWorkerMemoryTotal.Limited).bytes)
-        PortalRuntime.open(config, PortalCapacityBudget(3, 384L * MIB)).use { runtime ->
+        PortalRuntime.open(config, PortalRuntimeOptions(capacityBudget = PortalCapacityBudget(3, 384L * MIB))).use { runtime ->
             assertTrue(runtime.health().all { it.workerPids.isEmpty() })
         }
-        assertFailsWith<IllegalArgumentException> { PortalRuntime.open(config, PortalCapacityBudget(2)) }
-        assertFailsWith<IllegalArgumentException> { PortalRuntime.open(config, PortalCapacityBudget(3, 384L * MIB - 1)) }
+        assertFailsWith<IllegalArgumentException> { PortalRuntime.open(config, PortalRuntimeOptions(capacityBudget = PortalCapacityBudget(2))) }
+        assertFailsWith<IllegalArgumentException> { PortalRuntime.open(config, PortalRuntimeOptions(capacityBudget = PortalCapacityBudget(3, 384L * MIB - 1))) }
     }
 
     @Test
@@ -30,10 +30,10 @@ class PortalCapacityPlanTest {
 
         assertEquals(listOf("pool", "singleton"), memory.groups)
         val failure = assertFailsWith<IllegalArgumentException> {
-            PortalRuntime.open(config, PortalCapacityBudget(3, Long.MAX_VALUE))
+            PortalRuntime.open(config, PortalRuntimeOptions(capacityBudget = PortalCapacityBudget(3, Long.MAX_VALUE)))
         }
         assertTrue(failure.message.orEmpty().contains("singleton"))
-        PortalRuntime.open(config, PortalCapacityBudget(3)).close()
+        PortalRuntime.open(config, PortalRuntimeOptions(capacityBudget = PortalCapacityBudget(3))).close()
     }
 
     @Test

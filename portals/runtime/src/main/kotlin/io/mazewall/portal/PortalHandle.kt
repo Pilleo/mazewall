@@ -1,9 +1,12 @@
 @file:Suppress("ForbiddenImport") // SUPPRESSION-RATIONALE: [reflection-boundary] Pinned remote @PortalHandle proxies require java.lang.reflect.Proxy/Method.
-@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+@file:OptIn(
+    io.mazewall.enforcer.api.MazewallExperimental::class,
+    io.mazewall.platform.lifecycle.MazewallInternal::class,
+)
 
 package io.mazewall.portal
 
-import io.mazewall.enforcer.api.MazewallExperimental
+import io.mazewall.platform.lifecycle.MazewallInternal
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 import java.util.concurrent.atomic.AtomicBoolean
@@ -14,7 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * Annotated contracts must be interfaces extending [AutoCloseable].
  */
-@MazewallExperimental
+@MazewallInternal
 @Target(AnnotationTarget.CLASS)
 @Retention(AnnotationRetention.RUNTIME)
 public annotation class PortalHandle
@@ -24,7 +27,7 @@ public annotation class PortalHandle
  *
  * Both components are strictly non-negative so negative wire sentinels are rejected on decode.
  */
-@MazewallExperimental
+@MazewallInternal
 public class PortalHandleToken(
     public val raw: Long,
 ) {
@@ -47,6 +50,7 @@ public class PortalHandleToken(
 
     override fun toString(): String = "PortalHandleToken(epoch=$workerEpoch, slot=$slotId)"
 
+    @MazewallInternal
     public companion object {
         private const val SLOT_ID_MASK: Long = 0xFFFF_FFFFL
 
@@ -72,7 +76,7 @@ public class PortalHandleToken(
  * remote method runs, and skips remote close calls once the worker has restarted so
  * a stale token can never close an unrelated handle in a newer worker epoch.
  */
-@MazewallExperimental
+@MazewallInternal
 public class PortalHandlePin(
     public val token: PortalHandleToken,
     private val currentEpoch: () -> Int,
@@ -110,7 +114,7 @@ public class PortalHandlePin(
 }
 
 /** Factory helpers for epoch-pinned [@PortalHandle] dynamic proxies. */
-@MazewallExperimental
+@MazewallInternal
 public object PortalHandles {
     @JvmStatic
     public fun <T : AutoCloseable> createProxy(
@@ -171,8 +175,8 @@ public object PortalHandles {
         }
 }
 
-/** Public host-side callback scope for servicing worker `CallbackYield` frames on the caller thread. */
-@MazewallExperimental
+/** Internal host-side callback scope for servicing worker `CallbackYield` frames on the caller thread. */
+@MazewallInternal
 public object PortalCallbacks {
     public fun <T> withHandler(
         maxCallbackHops: Int = io.mazewall.portal.internal.PortalBrokerCallMachine.DEFAULT_MAX_CALLBACK_HOPS,

@@ -1,4 +1,7 @@
-@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+@file:OptIn(
+    io.mazewall.enforcer.api.MazewallExperimental::class,
+    io.mazewall.platform.lifecycle.MazewallInternal::class,
+)
 
 package io.mazewall.portal.testing
 
