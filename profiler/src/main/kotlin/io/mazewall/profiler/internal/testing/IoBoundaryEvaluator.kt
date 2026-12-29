@@ -10,10 +10,8 @@ import io.mazewall.profiler.api.IoBoundarySpec
 import io.mazewall.profiler.api.KernelViolation
 import io.mazewall.profiler.api.MazewallAssertionError
 import io.mazewall.profiler.api.ObservedFdMetadata
-import io.mazewall.profiler.api.SbobEffect
 import io.mazewall.profiler.api.ScopeOptions
 import io.mazewall.profiler.api.ScopedBillOfBehavior
-import io.mazewall.profiler.api.ScopedProfiler
 import io.mazewall.profiler.api.ViolationRule
 import io.mazewall.profiler.api.ViolationThread
 import io.mazewall.profiler.api.ViolationTiming
@@ -29,6 +27,7 @@ internal class IoEventMeta(
     val tid: Int = 0,
     val notifId: Long = 0L,
     val hasPathWriteIntent: Boolean = false,
+    val stackProvider: (() -> List<StackTraceElement>)? = null,
 )
 
 internal class IoSyscallObservation(
@@ -96,6 +95,19 @@ internal class IoBoundaryEvaluator(
             staged.touchedFdKey?.let { touchedFds.add(it) }
             violations.addAll(staged.violations)
         }
+    }
+
+    fun onInspectionExpired(notifId: Long) {
+        val staged = pendingByNotif.remove(notifId)
+        staged?.dbCommit?.let { commit ->
+            if (commit.trackedInFlight) {
+                socketStates[commit.fdKey]?.decrementInFlight()
+            }
+        }
+        addSyntheticViolation(
+            ViolationRule.INSPECTION_TIMEOUT,
+            "Syscall notification $notifId exceeded 5 s daemon deadline, released uninspected, report as Mazewall bug",
+        )
     }
 
     internal fun hasPending(notifId: Long): Boolean = notifId > 0L && pendingByNotif.containsKey(notifId)
@@ -306,7 +318,7 @@ internal class IoBoundaryEvaluator(
                 timing = ViolationTiming(obs.offsetMillis, obs.afterScopeClose),
                 fdMetadata = obs.fdMeta,
                 detail = detail,
-                stackTrace = obs.correlation.stackTrace,
+                stackTrace = obs.eventMeta.stackProvider?.invoke() ?: obs.correlation.stackTrace,
             )
         if (obs.eventMeta.notifId > 0L) {
             pendingState(obs.eventMeta.notifId).violations.add(violation)
@@ -577,23 +589,17 @@ internal class IoBoundaryEvaluator(
             val afterFds: Set<DescriptorKey>,
         )
 
-        internal class TcpScopeAccounting(
-            val bytesDelta: Long,
-            val unmeasurableReasons: List<String> = emptyList(),
-        )
-
         internal fun openLayer1HandleIfNeeded(
             spec: IoBoundarySpec,
             gate: () -> Boolean = { TestProfilerRuntime.checkLayer1ByteBudgetGate(spec.onUnsupportedPlatform) },
             begin: () -> io.mazewall.profiler.api.ScopeHandle = {
-                ScopedProfiler.begin(spec.scopeName, ScopeOptions.builder().excludeInJvmListeningSockets(false).build())
+                io.mazewall.profiler.internal.scoped.ScopedBehaviorRunner.beginScope(
+                    spec.scopeName,
+                    ScopeOptions.builder().excludeInJvmListeningSockets(false).build(),
+                    captureJfrAttribution = false,
+                )
             },
-        ): io.mazewall.profiler.api.ScopeHandle? =
-            if (spec.maxDbBytesTransferred == null || !gate()) {
-                null
-            } else {
-                InternalSnapshotGuard.guarded(begin)
-            }
+        ): io.mazewall.profiler.api.ScopeHandle? = IoBoundaryLayer1Bridge.openHandleIfNeeded(spec, gate, begin)
 
         internal fun createHandler(
             scopeId: Long,
@@ -615,6 +621,10 @@ internal class IoBoundaryEvaluator(
                     valid: Boolean,
                 ) {
                     evaluator.onCommit(notifId, valid)
+                }
+
+                override fun onInspectionExpired(notifId: Long) {
+                    evaluator.onInspectionExpired(notifId)
                 }
             }
 
@@ -662,43 +672,12 @@ internal class IoBoundaryEvaluator(
         internal fun finishTcpScope(
             handle: io.mazewall.profiler.api.ScopeHandle?,
             dbPorts: Set<Int>,
-        ): TcpScopeAccounting =
-            if (handle == null) {
-                TcpScopeAccounting(0L)
-            } else {
-                accountTcpBill(InternalSnapshotGuard.guarded { handle.end() }, dbPorts)
-            }
+        ): TcpScopeAccounting = IoBoundaryLayer1Bridge.finishTcpScope(handle, dbPorts)
 
         internal fun accountTcpBill(
             bill: ScopedBillOfBehavior,
             dbPorts: Set<Int>,
-        ): TcpScopeAccounting {
-            var bytesDelta = 0L
-            val unmeasurable = ArrayList<String>()
-            for (effect in bill.effects) {
-                when (effect) {
-                    is SbobEffect.TcpTransfer ->
-                        if (dbPorts.isEmpty() || effect.remotePort in dbPorts) {
-                            bytesDelta += effect.bytesDelta
-                        }
-                    is SbobEffect.VanishedSocket ->
-                        if (dbPorts.isEmpty() || effect.remotePort in dbPorts) {
-                            val cookieHex = effect.socketKey.soCookie
-                                .toULong()
-                                .toString(HEX_RADIX)
-                            unmeasurable +=
-                                "DB TCP socket ${effect.remoteHost}:${effect.remotePort} " +
-                                "(cookie=0x$cookieHex, ino=${effect.socketKey.inode}) " +
-                                "vanished mid-scope; byte transfer cannot be bounded (fail-closed)"
-                        }
-                    is SbobEffect.IoUringActivity ->
-                        unmeasurable +=
-                            "Observed io_uring descriptor fd=${effect.fd} (${effect.kind}); " +
-                            "Layer 1 TCP_INFO byte transfer cannot be bounded (fail-closed)"
-                }
-            }
-            return TcpScopeAccounting(bytesDelta, unmeasurable)
-        }
+        ): TcpScopeAccounting = IoBoundaryLayer1Bridge.accountTcpBill(bill, dbPorts)
 
         private fun awaitOrphanWindow(millis: Long) {
             try {
@@ -734,13 +713,16 @@ internal class IoBoundaryEvaluator(
                 }
             val fdMeta = inspectFdForNotif(ctx, classifierConfig)
             if (!isAffiliated && !(afterClose && evaluator.isTouchedFd(fdMeta))) return
-            val corr =
+            val lazyStack =
                 if (spec.captureStackTraces) {
-                    ActiveTaskRegistry.resolveAtFreeze(ctx.tid, initialCorr.osThreadName, trappedSyscall = ctx.syscall)
+                    {
+                        ActiveTaskRegistry
+                            .resolveAtFreeze(ctx.tid, initialCorr.osThreadName, trappedSyscall = ctx.syscall)
+                            .stackTrace
+                    }
                 } else {
-                    initialCorr
+                    { emptyList() }
                 }
-            if (InternalSnapshotGuard.isActive(corr.logicalThreadId, ctx.tid)) return
             var path: String? = null
             var pathWriteIntent = false
             if (ctx.syscall in PATH_DISK_SYSCALLS) {
@@ -757,11 +739,17 @@ internal class IoBoundaryEvaluator(
                     syscallNumber = ctx.syscallNumber,
                     fdMeta = fdMeta,
                     pathOperand = path,
-                    correlation = corr,
+                    correlation = initialCorr,
                     offsetMillis = computeOffsetMillis(startNanos, closeNanos, afterClose),
                     afterScopeClose = afterClose,
                     isScopeAffiliated = isAffiliated,
-                    eventMeta = IoEventMeta(tid = ctx.tid, notifId = ctx.notifId, hasPathWriteIntent = pathWriteIntent),
+                    eventMeta =
+                        IoEventMeta(
+                            tid = ctx.tid,
+                            notifId = ctx.notifId,
+                            hasPathWriteIntent = pathWriteIntent,
+                            stackProvider = lazyStack,
+                        ),
                 ),
             )
         }
@@ -794,7 +782,6 @@ internal class IoBoundaryEvaluator(
             return if (anchor > 0L) ((nowNanos - anchor).coerceAtLeast(0L)) / NANOS_PER_MILLI else 0.0
         }
 
-        private const val HEX_RADIX = 16
         private const val NANOS_PER_MILLI = 1_000_000.0
     }
 }

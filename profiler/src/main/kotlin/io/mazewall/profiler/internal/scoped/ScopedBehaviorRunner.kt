@@ -26,7 +26,8 @@ internal object ScopedBehaviorRunner {
     fun beginScope(
         name: String,
         options: ScopeOptions,
-    ): ScopeHandle = defaultEngine.beginScope(name, options)
+        captureJfrAttribution: Boolean = true,
+    ): ScopeHandle = defaultEngine.beginScope(name, options, captureJfrAttribution)
 }
 
 internal class ScopedBehaviorEngine(
@@ -60,10 +61,11 @@ internal class ScopedBehaviorEngine(
     fun beginScope(
         name: String,
         options: ScopeOptions,
+        captureJfrAttribution: Boolean = true,
     ): ScopeHandle {
         requireSupportedFailClosed(options)
         val needsJfr = options.vanishedSocketPolicy == VanishedSocketPolicy.JFR_DISAMBIGUATED || options.detectEphemeralViaJfr
-        val jfrActive = JfrSocketWriteRecorder.ensureStarted()
+        val jfrActive = if (captureJfrAttribution || needsJfr) JfrSocketWriteRecorder.ensureStarted() else false
         if (needsJfr) {
             check(jfrActive) {
                 "Requested JFR option requires JDK module jdk.jfr with Flight Recorder enabled; " +

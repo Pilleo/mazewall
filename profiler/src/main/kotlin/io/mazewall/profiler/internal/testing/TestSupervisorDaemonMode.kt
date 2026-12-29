@@ -205,8 +205,9 @@ internal class TestSupervisorDaemonMode(
             LongArray(TestSupervisorProtocol.SYSCALL_ARGS_COUNT) { idx ->
                 ctx.buffers.notifBuf.readLong(Layouts.SECCOMP_NOTIF_ARGS_OFFSET + idx * Long.SIZE_BYTES)
             }
-        val timeoutNanos = if (nr == futexNr || nr == futexWaitvNr) FUTEX_IN_FLIGHT_MAX_NANOS else IN_FLIGHT_MAX_NANOS
-        ctx.ledger.markInFlight(id, preRead, clockNanos() + timeoutNanos)
+        val isFutex = nr == futexNr || nr == futexWaitvNr
+        val timeoutNanos = if (isFutex) FUTEX_IN_FLIGHT_MAX_NANOS else IN_FLIGHT_MAX_NANOS
+        ctx.ledger.markInFlight(id, preRead, clockNanos() + timeoutNanos, failClosedOnExpiry = !isFutex)
         ctx.io.enqueue(TestSupervisorProtocol.encodeEvent(SupervisorEvent.Notification(id, pid, nr, args)))
         flushWrites(ctx)
     }
@@ -364,7 +365,15 @@ internal class TestSupervisorDaemonMode(
 
     private fun expireDeadlines(ctx: LoopContext) {
         val expired = ctx.ledger.drainExpired(clockNanos())
-        releaseAll(ctx, expired)
+        releaseAll(ctx, expired.failClosedInFlight)
+        releaseAll(ctx, expired.silentInFlight)
+        releaseAll(ctx, expired.heldBarriers)
+        if (expired.failClosedInFlight.isNotEmpty() && ctx.io.socketOpen) {
+            for (id in expired.failClosedInFlight) {
+                ctx.io.enqueue(TestSupervisorProtocol.encodeEvent(SupervisorEvent.InspectionExpired(id)))
+            }
+            flushWrites(ctx)
+        }
     }
 
     private fun releaseAll(
@@ -451,6 +460,13 @@ internal class TestSupervisorDaemonMode(
     private class InFlightEntry(
         val preRead: NotifValidated.PreRead,
         val deadlineNanos: Long,
+        val failClosedOnExpiry: Boolean,
+    )
+
+    private class ExpiredNotifs(
+        val failClosedInFlight: List<Long>,
+        val silentInFlight: List<Long>,
+        val heldBarriers: List<Long>,
     )
 
     private class NotificationLedger(
@@ -489,8 +505,9 @@ internal class TestSupervisorDaemonMode(
             id: Long,
             preRead: NotifValidated.PreRead,
             deadlineNanos: Long,
+            failClosedOnExpiry: Boolean,
         ) {
-            inFlight[id] = InFlightEntry(preRead, deadlineNanos)
+            inFlight[id] = InFlightEntry(preRead, deadlineNanos, failClosedOnExpiry)
         }
 
         fun getInFlight(id: Long): InFlightEntry? = inFlight[id]
@@ -519,11 +536,24 @@ internal class TestSupervisorDaemonMode(
             }
         }
 
-        fun drainExpired(nowNanos: Long): List<Long> {
-            val expired = ArrayList<Long>()
-            collectExpired(inFlight, nowNanos, expired) { it.deadlineNanos }
-            collectExpired(heldBarriers, nowNanos, expired) { it }
-            return expired
+        fun drainExpired(nowNanos: Long): ExpiredNotifs {
+            val failClosed = ArrayList<Long>()
+            val silent = ArrayList<Long>()
+            val expiredHeld = ArrayList<Long>()
+            val iter = inFlight.entries.iterator()
+            while (iter.hasNext()) {
+                val entry = iter.next()
+                if (nowNanos >= entry.value.deadlineNanos) {
+                    if (entry.value.failClosedOnExpiry) {
+                        failClosed += entry.key
+                    } else {
+                        silent += entry.key
+                    }
+                    iter.remove()
+                }
+            }
+            collectExpired(heldBarriers, nowNanos, expiredHeld) { it }
+            return ExpiredNotifs(failClosed, silent, expiredHeld)
         }
 
         fun drainAll(): List<Long> {

@@ -207,9 +207,13 @@ class TestSupervisorSessionTest {
                 SupervisorEvent.CommitOk(11L),
                 SupervisorEvent.CommitStale(12L),
                 SupervisorEvent.FutexCounts(13L, mapOf(101 to 3L, 102 to 0L)),
+                SupervisorEvent.InspectionExpired(14L),
             )
         val allEvents = events.flatMap { TestSupervisorProtocol.encodeEvent(it).toList() }.toByteArray()
-        assertEquals(4, TestSupervisorProtocol.decodeEventsStream(allEvents).size)
+        val decodedEvents = TestSupervisorProtocol.decodeEventsStream(allEvents)
+        assertEquals(5, decodedEvents.size)
+        val expiredEvent = decodedEvents[4] as SupervisorEvent.InspectionExpired
+        assertEquals(14L, expiredEvent.notifId)
 
         org.junit.jupiter.api.assertThrows<IllegalArgumentException> {
             io.mazewall.profiler.internal.testing.CommitDecision

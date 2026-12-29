@@ -19,10 +19,7 @@ import io.mazewall.profiler.api.SyscallMatcher
 import io.mazewall.profiler.api.ViolationRule
 import io.mazewall.profiler.api.WriteOnlySyscallMatcher
 import java.nio.charset.StandardCharsets
-import java.util.concurrent.CancellationException
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 
 // @ref: docs/architecture/proposal-testing-profiler.md
@@ -133,6 +130,13 @@ internal class SyscallBarrierCoordinator(
         releaseStaggered?.let { releaseSink.scheduleStaggered(barrier.staggerDelay.toMillis(), it) }
     }
 
+    fun onInspectionExpired(notifId: Long) {
+        synchronized(lock) {
+            pendingCandidates.remove(notifId)
+            telemetry = telemetry.copy(inspectionTimeouts = telemetry.inspectionTimeouts + 1)
+        }
+    }
+
     private fun commitWaitingArrivalLocked(
         notifId: Long,
         pending: PendingBarrierArrival?,
@@ -203,6 +207,15 @@ internal class SyscallBarrierCoordinator(
         }
     }
 
+    fun inspectionTimeoutExceptionOrNull(): io.mazewall.profiler.api.MazewallAssertionError? =
+        synchronized(lock) {
+            if (telemetry.inspectionTimeouts == 0) {
+                null
+            } else {
+                buildInspectionTimeoutAssertion("withBarrier", telemetry.inspectionTimeouts)
+            }
+        }
+
     fun committedArrivals(): List<BarrierArrival> = synchronized(lock) { telemetry.arrivals }
 
     fun timeoutExceptionOrNull(): BarrierTimeoutException? =
@@ -260,6 +273,7 @@ internal class SyscallBarrierCoordinator(
         val nonMatchingTargetWrites: Int = 0,
         val lastNearMissPreview: String? = null,
         val lastNearMissOrigin: String? = null,
+        val inspectionTimeouts: Int = 0,
     )
 
     private sealed interface BarrierPhase {
@@ -386,6 +400,7 @@ internal class SyscallBarrierCoordinator(
                             joinQuietly(watchdog, WATCHDOG_JOIN_MS)
                         }
                     }
+                coordinator.inspectionTimeoutExceptionOrNull()?.let { throw it }
                 coordinator.timeoutExceptionOrNull()?.let { throw it }
                 return value
             } finally {
@@ -452,6 +467,10 @@ internal class SyscallBarrierCoordinator(
                     valid: Boolean,
                 ) {
                     coordinator.onCommit(notifId, valid)
+                }
+
+                override fun onInspectionExpired(notifId: Long) {
+                    coordinator.onInspectionExpired(notifId)
                 }
             }
 
@@ -660,139 +679,5 @@ internal class SyscallBarrierCoordinator(
         private const val MAX_HOLD_MS = 60_000L
         private const val WATCHDOG_JOIN_MS = 1_000L
         private const val NANOS_PER_MILLI = 1_000_000L
-    }
-
-    internal class RuntimeBarrierReleaseSink(
-        private val releaseFn: (LongArray) -> Unit = TestProfilerRuntime::releaseNotifs,
-    ) : BarrierReleaseSink {
-        private val stateLock = Any()
-        private val staggerSignal = CompletableFuture<Pair<Long, LongArray>>()
-        private var staggerThread: Thread? = null
-        private var pendingIds: LongArray = LongArray(0)
-        private var cancelled: Boolean = false
-
-        override fun release(notifIds: LongArray) = releaseFn(notifIds)
-
-        fun prestartStaggerWorker() {
-            val thread = newStaggerThread { runPrestartedWorker() }
-            val shouldStart =
-                synchronized(stateLock) {
-                    (!cancelled && staggerThread == null).also { if (it) staggerThread = thread }
-                }
-            if (shouldStart) thread.start()
-        }
-
-        override fun scheduleStaggered(
-            delayMillis: Long,
-            notifIds: LongArray,
-        ) {
-            if (notifIds.isEmpty()) return
-            releaseFn(longArrayOf(notifIds[0]))
-            if (notifIds.size == 1) return
-            val rest = notifIds.copyOfRange(1, notifIds.size)
-            var immediateRelease: LongArray? = null
-            var threadToStart: Thread? = null
-            var signalPrestarted = false
-            synchronized(stateLock) {
-                if (cancelled) {
-                    immediateRelease = rest
-                } else {
-                    pendingIds = rest
-                    val existing = staggerThread
-                    if (existing != null) {
-                        signalPrestarted = true
-                    } else {
-                        val thread = newStaggerThread { runStaggeredRelease(delayMillis, rest) }
-                        staggerThread = thread
-                        threadToStart = thread
-                    }
-                }
-            }
-            immediateRelease?.let(releaseFn)
-            if (signalPrestarted) staggerSignal.complete(delayMillis to rest) else threadToStart?.start()
-        }
-
-        private fun newStaggerThread(task: Runnable): Thread =
-            Thread
-                .ofPlatform()
-                .daemon(true)
-                .inheritInheritableThreadLocals(false)
-                .name("mazewall-barrier-stagger")
-                .unstarted(task)
-
-        private fun runPrestartedWorker() {
-            val batch =
-                try {
-                    staggerSignal.get()
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    null
-                } catch (_: CancellationException) {
-                    null
-                } catch (_: ExecutionException) {
-                    null
-                } ?: return
-            runStaggeredRelease(batch.first, batch.second)
-        }
-
-        private fun runStaggeredRelease(
-            delayMillis: Long,
-            rest: LongArray,
-        ) {
-            for (idx in rest.indices) {
-                val isCancelled = synchronized(stateLock) { cancelled }
-                if (delayMillis > 0L && !isCancelled) {
-                    try {
-                        Thread.sleep(delayMillis)
-                    } catch (_: InterruptedException) {
-                        Thread.currentThread().interrupt()
-                        val remaining = synchronized(stateLock) { takePendingLocked(rest, idx) }
-                        if (remaining.isNotEmpty()) releaseFn(remaining)
-                        return
-                    }
-                }
-                val toRelease = synchronized(stateLock) { takeNextLocked(rest, idx) }
-                if (toRelease.isNotEmpty()) releaseFn(toRelease)
-            }
-            synchronized(stateLock) { pendingIds = LongArray(0) }
-        }
-
-        private fun takeNextLocked(
-            rest: LongArray,
-            idx: Int,
-        ): LongArray {
-            if (pendingIds.isEmpty()) return LongArray(0)
-            pendingIds = if (idx + 1 < rest.size) rest.copyOfRange(idx + 1, rest.size) else LongArray(0)
-            return longArrayOf(rest[idx])
-        }
-
-        private fun takePendingLocked(
-            rest: LongArray,
-            idx: Int,
-        ): LongArray {
-            if (pendingIds.isEmpty()) return LongArray(0)
-            pendingIds = LongArray(0)
-            return rest.copyOfRange(idx, rest.size)
-        }
-
-        fun awaitAndDrain() {
-            val threadToJoin: Thread? =
-                synchronized(stateLock) {
-                    cancelled = true
-                    val existing = staggerThread
-                    staggerThread = null
-                    existing?.interrupt()
-                    existing
-                }
-            staggerSignal.cancel(false)
-            if (threadToJoin != null) joinQuietly(threadToJoin, WATCHDOG_JOIN_MS)
-            val leftover =
-                synchronized(stateLock) {
-                    val remaining = pendingIds
-                    pendingIds = LongArray(0)
-                    remaining
-                }
-            if (leftover.isNotEmpty()) releaseFn(leftover)
-        }
     }
 }

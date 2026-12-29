@@ -40,6 +40,7 @@ public enum class ViolationRule {
     BLOCKING_POLL_ON_NONBLOCKING_THREAD,
     CONTENDED_FUTEX_ON_NONBLOCKING_THREAD,
     FUTEX_CONTENTION_BUDGET_EXCEEDED,
+    INSPECTION_TIMEOUT,
 }
 
 /** Classified descriptor kinds derived from kernel `fstat`, socket options, and `/proc/self/fd`. */

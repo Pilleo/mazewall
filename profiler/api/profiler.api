@@ -1206,6 +1206,7 @@ public final class io/mazewall/profiler/api/ViolationRule : java/lang/Enum {
 	public static final field FORBID_DNS_LOOKUP Lio/mazewall/profiler/api/ViolationRule;
 	public static final field FORBID_EXTERNAL_NETWORK Lio/mazewall/profiler/api/ViolationRule;
 	public static final field FUTEX_CONTENTION_BUDGET_EXCEEDED Lio/mazewall/profiler/api/ViolationRule;
+	public static final field INSPECTION_TIMEOUT Lio/mazewall/profiler/api/ViolationRule;
 	public static final field MAX_DB_BYTES_EXCEEDED Lio/mazewall/profiler/api/ViolationRule;
 	public static final field MAX_DB_ROUNDTRIPS_EXCEEDED Lio/mazewall/profiler/api/ViolationRule;
 	public static final field ORPHANED_ASYNC_IO Lio/mazewall/profiler/api/ViolationRule;

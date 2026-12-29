@@ -1,0 +1,423 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
+package io.mazewall.profiler.internal.testing
+
+import io.mazewall.ffi.Layouts
+import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.memory.EpollEventSegment
+import io.mazewall.ffi.memory.ManagedSegment
+import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.writeInt
+import io.mazewall.ffi.memory.writeLong
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.getFdOrThrow
+import io.mazewall.platform.fd.FdOwnership
+import io.mazewall.platform.fd.FdState
+import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.close
+import io.mazewall.platform.lifecycle.Tid
+import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.NativeArg
+import io.mazewall.platform.syscall.Syscall
+import io.mazewall.profiler.api.BarrierArrival
+import io.mazewall.profiler.api.BarrierTimeoutDiagnostics
+import io.mazewall.profiler.api.BarrierTimeoutException
+import io.mazewall.profiler.api.ConnectResolution
+import io.mazewall.profiler.api.FdKind
+import io.mazewall.profiler.api.IoBoundarySpec
+import io.mazewall.profiler.api.KernelViolation
+import io.mazewall.profiler.api.MazewallAssertionError
+import io.mazewall.profiler.api.NetworkEndpoint
+import io.mazewall.profiler.api.NonBlockingSpec
+import io.mazewall.profiler.api.ObservedFdMetadata
+import io.mazewall.profiler.api.SyscallMatchContext
+import io.mazewall.profiler.api.ViolationRule
+import io.mazewall.profiler.api.ViolationThread
+import io.mazewall.profiler.api.ViolationTiming
+import io.mazewall.profiler.internal.SockaddrDecoder
+import io.mazewall.profiler.internal.engine.OpenHowFlagDecoder
+import java.io.File
+import java.io.IOException
+import java.net.URISyntaxException
+import java.nio.ByteBuffer
+import java.nio.charset.StandardCharsets
+import java.time.Instant
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicLong
+import java.util.jar.JarFile
+
+// @ref: docs/architecture/proposal-testing-profiler.md
+
+private const val TLS_PREWARM_BYTES = 5
+private const val PREWARM_PATH_BYTES = 16L
+private const val PREWARM_TIMESPEC_BYTES = 16L
+private const val PREWARM_SOCKADDR_BYTES = 16
+private const val SIN_PORT_HI_OFFSET = 2
+private const val SIN_PORT_LO_OFFSET = 3
+private const val SIN_ADDR_FIRST_OFFSET = 4
+private const val SIN_ADDR_LAST_OFFSET = 7
+private const val LOOPBACK_PORT_HI: Byte = 0x15
+private const val LOOPBACK_PORT_LO: Byte = 0x38
+private const val LOOPBACK_OCTET_127: Byte = 127
+private const val LOOPBACK_OCTET_1: Byte = 1
+private const val PREWARM_DB_PORT = 5432
+private const val PREWARM_EPOLL_EVENT_CAPACITY = 4
+private const val PREWARM_ALIGN_8 = 8L
+private const val ERRNO_EBUSY = 16
+
+private val PRELOAD_PACKAGE_PREFIXES =
+    listOf(
+        "io/mazewall/profiler/internal/testing/",
+        "io/mazewall/profiler/api/",
+    )
+
+internal fun prewarmInspectorRuntime(
+    native: NativeEngine,
+    arch: Arch,
+    fdTable: FdDescriptorTable,
+    payloadReader: PayloadMemoryReader,
+    selfTid: Int,
+) {
+    preloadPackageClasses()
+    val _ = LiveStackCorrelator.readOsThreadComm(selfTid)
+    val _ = ActiveTaskRegistry.resolveAtFreeze(selfTid, captureStack = false)
+    val _ = InternalSnapshotGuard.isActive(0L, -1)
+    val _ = FdDescriptorTable.classifyFilePath("/dev/null")
+    val _ = fdTable.inspect(0, FdClassifierConfig())
+    val _ = PayloadMemoryReader.looksLikeTlsAppData(ByteArray(TLS_PREWARM_BYTES))
+    val _ = LiveStackCorrelator.captureStackTrace(Thread.currentThread())
+    val _ = StandardCharsets.ISO_8859_1
+    val _ =
+        ByteBuffer
+            .allocate(1)
+            .order(java.nio.ByteOrder.nativeOrder())
+    // Instant.now() initializes InstantSource / Clock, which Class.forName(Instant) alone skips.
+    val _ = Instant.now()
+    prewarmProtocolPaths()
+    prewarmSocketAndMemoryPaths(native, arch, fdTable, payloadReader, selfTid)
+    prewarmIoEvaluatorPaths()
+    prewarmNonBlockingEvaluatorPaths(native, arch, fdTable, payloadReader, selfTid)
+    for (cls in PREWARM_CLASSES) {
+        val _ = Class.forName(cls.name, true, cls.classLoader)
+    }
+}
+
+internal fun prewarmPollerFds(
+    native: NativeEngine,
+    epfd: FileDescriptor<FileDescriptorRole.Epoll, FdState.Open, FdOwnership.Owned>,
+    wakeupFd: FileDescriptor<FileDescriptorRole.Generic, FdState.Open, FdOwnership.Owned>,
+) {
+    NativeArena.ofConfined().use { arena ->
+        val events = EpollEventSegment.allocateArray(arena, PREWARM_EPOLL_EVENT_CAPACITY)
+        val wakeupBuf = arena.allocate(Long.SIZE_BYTES.toLong(), PREWARM_ALIGN_8)
+        val _ = native.subprocess.epollWait(epfd, events.managed, PREWARM_EPOLL_EVENT_CAPACITY, 0)
+        if (wakeupFd.isLiveForIo()) {
+            wakeupBuf.writeLong(0L, 1L)
+            val _ = native.memory.write(wakeupFd, wakeupBuf, Long.SIZE_BYTES.toLong())
+            val _ = native.memory.read(wakeupFd, wakeupBuf, Long.SIZE_BYTES.toLong())
+        }
+    }
+}
+
+internal fun prewarmLoomPoller() {
+    // Initialize JDK 25 Loom Poller.<clinit> before TSYNC/beforeFds without calling banned Thread.ofVirtual() APIs.
+    try {
+        val _ = Class.forName("sun.nio.ch.Poller", true, null)
+    } catch (_: ClassNotFoundException) {
+        // Non-JDK-25 or alternative runtime without sun.nio.ch.Poller.
+    } catch (_: LinkageError) {
+        // Module encapsulation or unavailable native poller support.
+    }
+}
+
+internal fun isListenerUnavailableErrno(errno: Int): Boolean =
+    errno == ERRNO_EBUSY ||
+        errno == NativeConstants.EPERM ||
+        errno == NativeConstants.EACCES ||
+        errno == NativeConstants.ENOSYS
+
+internal fun formatListenerUnavailableMessage(errno: Int): String {
+    val name =
+        when (errno) {
+            ERRNO_EBUSY -> "EBUSY"
+            NativeConstants.EPERM -> "EPERM"
+            NativeConstants.EACCES -> "EACCES"
+            NativeConstants.ENOSYS -> "ENOSYS"
+            else -> "errno=$errno"
+        }
+    return "seccomp(SECCOMP_FILTER_FLAG_NEW_LISTENER) failed with $name ($errno)"
+}
+
+internal fun toolRoutingSuffix(isLinux: Boolean): String =
+    if (isLinux) {
+        " Alternative tools: Layer 1 ScopedProfiler, BlockHound, datasource-proxy, JFR."
+    } else {
+        " Alternative tools: BlockHound, datasource-proxy, Lincheck, JFR."
+    }
+
+private fun preloadPackageClasses() {
+    val loader = TestInspectorBridge::class.java.classLoader ?: return
+    val location =
+        TestInspectorBridge::class.java.protectionDomain
+            ?.codeSource
+            ?.location ?: return
+    val file =
+        try {
+            File(location.toURI())
+        } catch (_: URISyntaxException) {
+            return
+        }
+    if (file.isDirectory) {
+        preloadFromDirectory(file, loader)
+    } else if (file.isFile && file.name.endsWith(".jar")) {
+        preloadFromJar(file, loader)
+    }
+}
+
+private fun preloadFromDirectory(
+    root: File,
+    loader: ClassLoader,
+) {
+    for (prefix in PRELOAD_PACKAGE_PREFIXES) {
+        val dir = File(root, prefix)
+        if (!dir.isDirectory) continue
+        dir
+            .walkTopDown()
+            .filter { it.isFile && it.name.endsWith(".class") }
+            .forEach { entry ->
+                val rel = entry.relativeTo(root).path.replace(File.separatorChar, '/')
+                preloadSingleClass(rel, loader)
+            }
+    }
+}
+
+private fun preloadFromJar(
+    jarFile: File,
+    loader: ClassLoader,
+) {
+    try {
+        JarFile(jarFile).use { jar ->
+            val entries = jar.entries()
+            while (entries.hasMoreElements()) {
+                val name = entries.nextElement().name
+                if (name.endsWith(".class") && PRELOAD_PACKAGE_PREFIXES.any { name.startsWith(it) }) {
+                    preloadSingleClass(name, loader)
+                }
+            }
+        }
+    } catch (_: IOException) {
+        // Best-effort preload; runtime classloading remains available.
+    }
+}
+
+private fun preloadSingleClass(
+    resourcePath: String,
+    loader: ClassLoader,
+) {
+    val binaryName = resourcePath.removeSuffix(".class").replace('/', '.')
+    try {
+        val _ = Class.forName(binaryName, false, loader)
+    } catch (_: ClassNotFoundException) {
+        // Optional or stripped class; safe to skip during preload.
+    } catch (_: LinkageError) {
+        // Optional dependency not on classpath; safe to skip during preload.
+    }
+}
+
+private fun prewarmProtocolPaths() {
+    val _ = TestSupervisorProtocol.encodeCommand(SupervisorCommand.ValidateAndCommit(1L, CommitDecision.CONTINUE_NO_ACK, 0))
+    val _ = TestSupervisorProtocol.encodeCommand(SupervisorCommand.ValidateAndCommit(1L, CommitDecision.CONTINUE, 0))
+    val _ = TestSupervisorProtocol.encodeCommand(SupervisorCommand.ValidateAndCommit(1L, CommitDecision.HOLD_BARRIER, 0))
+    val syntheticEvents =
+        listOf(
+            SupervisorEvent.Notification(1L, 0, 0, LongArray(TestSupervisorProtocol.SYSCALL_ARGS_COUNT)),
+            SupervisorEvent.CommitOk(1L),
+            SupervisorEvent.CommitStale(1L),
+            SupervisorEvent.FutexCounts(1L, emptyMap()),
+            SupervisorEvent.InspectionExpired(1L),
+        )
+    for (event in syntheticEvents) {
+        val _ = TestSupervisorProtocol.decodeEventsStream(TestSupervisorProtocol.encodeEvent(event))
+    }
+}
+
+private fun prewarmNonBlockingEvaluatorPaths(
+    native: NativeEngine,
+    arch: Arch,
+    fdTable: FdDescriptorTable,
+    payloadReader: PayloadMemoryReader,
+    selfTid: Int,
+) {
+    val spec =
+        NonBlockingSpec
+            .builder()
+            .threadNameRegex(Regex(".*"))
+            .excludedThreadNameRegex(Regex("^$"))
+            .includeUnboundMatchingThreads(true)
+            .forbidContendedFutex(true)
+            .allowBlockingCallsInside(TestInspectorBridge::class.java, "prewarmNonBlockingEvaluatorPaths")
+            .build()
+    val evaluator = NonBlockingPurityEvaluator(spec)
+    val config = FdClassifierConfig()
+    val startNanos = AtomicLong(System.nanoTime())
+    for (syscall in PREWARM_NONBLOCKING_SYSCALLS) {
+        val args =
+            if (syscall == Syscall.POLL) {
+                longArrayOf(0L, 0L, 1L, 0L, 0L, 0L)
+            } else {
+                LongArray(TestSupervisorProtocol.SYSCALL_ARGS_COUNT)
+            }
+        val ctx =
+            InspectedNotifContext(
+                notifId = 1L,
+                tid = selfTid,
+                syscall = syscall,
+                syscallNumber = syscall.numberFor(arch),
+                args = args,
+                native = native,
+                fdTable = fdTable,
+                payloadReader = payloadReader,
+            )
+        NonBlockingPurityEvaluator.inspectAndEvaluate(ctx, config, evaluator, spec, startNanos)
+    }
+    evaluator.onCommit(1L, valid = true)
+}
+
+private fun prewarmSocketAndMemoryPaths(
+    native: NativeEngine,
+    arch: Arch,
+    fdTable: FdDescriptorTable,
+    payloadReader: PayloadMemoryReader,
+    selfTid: Int,
+) {
+    val warmSock =
+        native.raw
+            .syscall(
+                arch[Syscall.SOCKET].toLong(),
+                NativeArg.LongArg(NativeConstants.AF_UNIX.toLong()),
+                NativeArg.LongArg((NativeConstants.SOCK_DGRAM or NativeConstants.SOCK_CLOEXEC).toLong()),
+                NativeArg.LongArg(0L),
+            ).getFdOrThrow("prewarm inspector socket", FileDescriptorRole.UnixSocket)
+    try {
+        val _ = fdTable.inspectMetadata(warmSock.value, FdClassifierConfig())
+    } finally {
+        warmSock.close(native.fileSystem)
+    }
+    NativeArena.ofConfined().use { arena ->
+        val pathSeg = arena.allocate(PREWARM_PATH_BYTES)
+        val pathBytes = "/dev/null\u0000".toByteArray(StandardCharsets.UTF_8)
+        ManagedSegment.copy(pathBytes, 0, pathSeg, 0L, pathBytes.size)
+        val _ = with(arena) { payloadReader.readPathOperand(Tid(selfTid), Syscall.OPEN, longArrayOf(pathSeg.address())) }
+        val tsSeg = arena.allocate(PREWARM_TIMESPEC_BYTES)
+        tsSeg.writeInt(0L, 0)
+        val _ = with(arena) { payloadReader.readTimespecNonZero(Tid(selfTid), tsSeg.address()) }
+        val pollSeg = arena.allocate(Layouts.POLLFD_SIZE, PREWARM_ALIGN_8)
+        pollSeg.writeInt(Layouts.POLLFD_FD_OFFSET, -1)
+        val _ = with(arena) { payloadReader.readPollFds(Tid(selfTid), pollSeg.address(), 1L) }
+        val _ = with(arena) { payloadReader.hasPathWriteIntent(Tid(selfTid), Syscall.OPENAT, longArrayOf(0L, 0L, 0L), arch) }
+        val _ =
+            with(arena) {
+                payloadReader.hasFailClosedPathWriteIntent(Tid(selfTid), Syscall.OPENAT2, longArrayOf(0L, 0L, 0L, 0L), arch)
+            }
+    }
+    val loopbackSockaddr = ByteArray(PREWARM_SOCKADDR_BYTES)
+    loopbackSockaddr[0] = NativeConstants.AF_INET.toByte()
+    loopbackSockaddr[SIN_PORT_HI_OFFSET] = LOOPBACK_PORT_HI
+    loopbackSockaddr[SIN_PORT_LO_OFFSET] = LOOPBACK_PORT_LO
+    loopbackSockaddr[SIN_ADDR_FIRST_OFFSET] = LOOPBACK_OCTET_127
+    loopbackSockaddr[SIN_ADDR_LAST_OFFSET] = LOOPBACK_OCTET_1
+    val _ = SockaddrDecoder.decode(loopbackSockaddr)
+}
+
+private fun prewarmIoEvaluatorPaths() {
+    val evaluator =
+        IoBoundaryEvaluator(
+            IoBoundarySpec
+                .builder()
+                .dbPorts(PREWARM_DB_PORT)
+                .forbidConcurrentFdSharing(true)
+                .build(),
+        )
+    val corr = TaskCorrelation(0L, -1L, "prewarm", false, false, emptyList(), "prewarm")
+    val dbMeta =
+        ObservedFdMetadata(
+            fd = 0,
+            kind = FdKind.DB_SOCKET,
+            nonBlocking = true,
+            path = null,
+            peer = NetworkEndpoint("127.0.0.1", PREWARM_DB_PORT),
+            soCookie = 1L,
+            device = 1L,
+            inode = 1L,
+        )
+    val obs =
+        IoSyscallObservation(
+            syscall = Syscall.WRITE,
+            syscallNumber = 0,
+            fdMeta = dbMeta,
+            pathOperand = null,
+            correlation = corr,
+            offsetMillis = 0.0,
+            afterScopeClose = false,
+            isScopeAffiliated = true,
+            eventMeta = IoEventMeta(tid = 0, notifId = 1L),
+        )
+    evaluator.evaluateSyscall(obs)
+    evaluator.onCommit(1L, valid = true)
+    val _ = evaluator.totalDbRoundtrips()
+}
+
+private val PREWARM_NONBLOCKING_SYSCALLS: List<Syscall> =
+    listOf(
+        Syscall.PREAD64,
+        Syscall.READ,
+        Syscall.WRITE,
+        Syscall.OPENAT,
+        Syscall.CONNECT,
+        Syscall.POLL,
+        Syscall.NANOSLEEP,
+        Syscall.FUTEX,
+    )
+
+private val PREWARM_CLASSES: List<Class<*>> =
+    listOf(
+        CopyOnWriteArrayList::class.java,
+        Instant::class.java,
+        ObservedFdMetadata::class.java,
+        FdKind::class.java,
+        NetworkEndpoint::class.java,
+        ConnectResolution.Resolved::class.java,
+        SockaddrDecoder::class.java,
+        PayloadSample::class.java,
+        TaskCorrelation::class.java,
+        ViolationRule::class.java,
+        ViolationThread::class.java,
+        ViolationTiming::class.java,
+        KernelViolation::class.java,
+        MazewallAssertionError::class.java,
+        BarrierArrival::class.java,
+        BarrierTimeoutDiagnostics::class.java,
+        BarrierTimeoutException::class.java,
+        SyscallMatchContext::class.java,
+        StackTraceFormatter::class.java,
+        ViolationDiagnostics::class.java,
+        NotifDecision.Continue::class.java,
+        NotifDecision.ContinueUnstaged::class.java,
+        NotifDecision.HoldBarrier::class.java,
+        SupervisorCommand.ValidateAndCommit::class.java,
+        SupervisorEvent.Notification::class.java,
+        SupervisorEvent.CommitOk::class.java,
+        SupervisorEvent.CommitStale::class.java,
+        SupervisorEvent.FutexCounts::class.java,
+        SupervisorEvent.InspectionExpired::class.java,
+        LiveStackCorrelator.ResolvedUnregisteredThread::class.java,
+        IoBoundaryEvaluator::class.java,
+        IoSyscallObservation::class.java,
+        IoEventMeta::class.java,
+        NonBlockingPurityEvaluator::class.java,
+        NonBlockingObservation::class.java,
+        NonBlockingEventMeta::class.java,
+        InternalSnapshotGuard::class.java,
+        OpenHowFlagDecoder::class.java,
+    )

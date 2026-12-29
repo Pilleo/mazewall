@@ -38,7 +38,8 @@ internal object LiveStackCorrelator {
         Regex(
             "^(G1.*|GC Thread.*|ZGC.*|Shenandoah.*|C1 Compiler.*|C2 Compiler.*|VM Thread.*|" +
                 "Service Thread.*|Monitor Deflat.*|JFR.*|Reference Handl.*|Finalizer|Common-Cleaner.*|" +
-                "Signal Dispatch.*|Notification Th.*|Attach Listener.*|mazewall-subpro.*|mazewall-test-d.*)$",
+                "Signal Dispatch.*|Notification Th.*|Attach Listener.*|MasterPoller|Read-Poller|Write-Poller|" +
+                "mazewall-subpro.*|mazewall-test-d.*)$",
         )
 
     @Volatile
@@ -530,6 +531,7 @@ internal object LiveStackCorrelator {
             "io.netty.channel.epoll.Native" to "epollWait",
             "io.netty.channel.epoll.Native" to "epollWait0",
             "io.netty.channel.epoll.Native" to "epollWaitNow",
+            "io.netty.channel.epoll.Native" to "epollBusyWait0",
             "io.netty.channel.kqueue.Native" to "keventWait",
             "io.netty.channel.kqueue.Native" to "kevent",
             "sun.nio.ch.KQueue" to "poll",

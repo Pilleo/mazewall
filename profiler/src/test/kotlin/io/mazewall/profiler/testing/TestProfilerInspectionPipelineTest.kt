@@ -32,6 +32,7 @@ import io.mazewall.profiler.internal.testing.IoBoundaryEvaluator
 import io.mazewall.profiler.internal.testing.NonBlockingPurityEvaluator
 import io.mazewall.profiler.internal.testing.NotifDecision
 import io.mazewall.profiler.internal.testing.PayloadMemoryReader
+import io.mazewall.profiler.internal.testing.RuntimeBarrierReleaseSink
 import io.mazewall.profiler.internal.testing.SyscallBarrierCoordinator
 import io.mazewall.profiler.internal.testing.TestProfilerRuntime
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -214,7 +215,7 @@ class TestProfilerInspectionPipelineTest {
         fds.setSocket(fd = 40, ino = 400L, cookie = 4000L, nonBlocking = false, ip = byteArrayOf(127, 0, 0, 1), port = 5432)
 
         val released = CopyOnWriteArrayList<Long>()
-        val sink = SyscallBarrierCoordinator.RuntimeBarrierReleaseSink { batch -> batch.forEach { released += it } }
+        val sink = RuntimeBarrierReleaseSink { batch -> batch.forEach { released += it } }
         val writeBarrier =
             SyscallBarrier
                 .builder()
@@ -282,7 +283,7 @@ class TestProfilerInspectionPipelineTest {
 
         // Verify RuntimeBarrierReleaseSink staggered FIFO + awaitAndDrain cancellation
         val staggerReleased = CopyOnWriteArrayList<Long>()
-        val staggerSink = SyscallBarrierCoordinator.RuntimeBarrierReleaseSink { batch -> batch.forEach { staggerReleased += it } }
+        val staggerSink = RuntimeBarrierReleaseSink { batch -> batch.forEach { staggerReleased += it } }
         staggerSink.scheduleStaggered(delayMillis = 0L, notifIds = longArrayOf(10L, 11L, 12L))
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2L)
         while (staggerReleased.size < 3 && System.nanoTime() < deadline) {
@@ -291,7 +292,7 @@ class TestProfilerInspectionPipelineTest {
         assertEquals(listOf(10L, 11L, 12L), staggerReleased.toList())
 
         val cancelReleased = CopyOnWriteArrayList<Long>()
-        val cancelSink = SyscallBarrierCoordinator.RuntimeBarrierReleaseSink { batch -> batch.forEach { cancelReleased += it } }
+        val cancelSink = RuntimeBarrierReleaseSink { batch -> batch.forEach { cancelReleased += it } }
         cancelSink.scheduleStaggered(delayMillis = 5_000L, notifIds = longArrayOf(20L, 21L, 22L))
         cancelSink.awaitAndDrain()
         assertEquals(listOf(20L, 21L, 22L), cancelReleased.distinct())

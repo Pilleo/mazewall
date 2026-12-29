@@ -33,37 +33,41 @@ internal object ViolationDiagnostics {
     private const val ASCII_CR = 0x0D
     private const val BYTE_MASK = 0xFF
 
-    fun remediationHint(rule: ViolationRule): String =
-        when (rule) {
-            ViolationRule.FORBID_EXTERNAL_NETWORK ->
-                "Mock or stub external HTTP/TCP clients, or register an expected DB port via IoBoundarySpec.Builder.dbPorts(...)."
-            ViolationRule.FORBID_DNS_LOOKUP ->
-                "Use numeric IP literals (e.g. 127.0.0.1) or pre-resolved endpoints instead of hostname lookups inside this scope."
-            ViolationRule.FORBID_DISK_IO ->
-                "Keep work in memory inside the boundary, or allow classpath JAR reads via ignoreClasspathJars(true)."
-            ViolationRule.MAX_DB_ROUNDTRIPS_EXCEEDED ->
-                "Eliminate N+1 queries by batching statements, joining tables, or eager-fetching associations."
-            ViolationRule.MAX_DB_BYTES_EXCEEDED ->
-                "Select only needed columns/rows (add LIMIT or projection) and keep DB sockets open across the scope."
-            ViolationRule.CONCURRENT_FD_SHARING ->
-                "Acquire a dedicated connection per logical/virtual thread instead of sharing one socket across tasks."
-            ViolationRule.ORPHANED_ASYNC_IO ->
-                "Await and cancel all spawned tasks/futures before returning from the scope so background I/O cannot outlive it."
-            ViolationRule.FD_LEAK_DETECTED ->
-                "Close every opened socket, file, or channel in a try-with-resources or Kotlin use { } block before scope exit."
-            ViolationRule.BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD ->
-                "Offload blocking filesystem I/O off event-loop/carrier threads onto a dedicated blocking executor."
-            ViolationRule.BLOCKING_SOCKET_ON_NONBLOCKING_THREAD ->
-                "Use a non-blocking O_NONBLOCK client or offload blocking socket calls off event-loop/carrier threads."
-            ViolationRule.BLOCKING_SLEEP_ON_NONBLOCKING_THREAD ->
-                "Replace Thread.sleep or native nanosleep with non-blocking timers or scheduled callbacks."
-            ViolationRule.BLOCKING_POLL_ON_NONBLOCKING_THREAD ->
-                "Avoid blocking poll/select on non-selector FDs inside event-loop/carrier threads; use the loop selector or offload."
-            ViolationRule.CONTENDED_FUTEX_ON_NONBLOCKING_THREAD ->
-                "Replace contended synchronized/native monitors with lock-free structures or ReentrantLock on non-blocking threads."
-            ViolationRule.FUTEX_CONTENTION_BUDGET_EXCEEDED ->
-                "Reduce lock contention by sharding state, using LongAdder/ConcurrentHashMap, or shortening critical sections."
-        }
+    private val REMEDIATION_HINTS: Map<ViolationRule, String> =
+        mapOf(
+            ViolationRule.FORBID_EXTERNAL_NETWORK to
+                "Mock or stub external HTTP/TCP clients, or register an expected DB port via IoBoundarySpec.Builder.dbPorts(...).",
+            ViolationRule.FORBID_DNS_LOOKUP to
+                "Use numeric IP literals (e.g. 127.0.0.1) or pre-resolved endpoints instead of hostname lookups inside this scope.",
+            ViolationRule.FORBID_DISK_IO to
+                "Keep work in memory inside the boundary, or allow classpath JAR reads via ignoreClasspathJars(true).",
+            ViolationRule.MAX_DB_ROUNDTRIPS_EXCEEDED to
+                "Eliminate N+1 queries by batching statements, joining tables, or eager-fetching associations.",
+            ViolationRule.MAX_DB_BYTES_EXCEEDED to
+                "Select only needed columns/rows (add LIMIT or projection) and keep DB sockets open across the scope.",
+            ViolationRule.CONCURRENT_FD_SHARING to
+                "Acquire a dedicated connection per logical/virtual thread instead of sharing one socket across tasks.",
+            ViolationRule.ORPHANED_ASYNC_IO to
+                "Await and cancel all spawned tasks/futures before returning from the scope so background I/O cannot outlive it.",
+            ViolationRule.FD_LEAK_DETECTED to
+                "Close every opened socket, file, or channel in a try-with-resources or Kotlin use { } block before scope exit.",
+            ViolationRule.BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD to
+                "Offload blocking filesystem I/O off event-loop/carrier threads onto a dedicated blocking executor.",
+            ViolationRule.BLOCKING_SOCKET_ON_NONBLOCKING_THREAD to
+                "Use a non-blocking O_NONBLOCK client or offload blocking socket calls off event-loop/carrier threads.",
+            ViolationRule.BLOCKING_SLEEP_ON_NONBLOCKING_THREAD to
+                "Replace Thread.sleep or native nanosleep with non-blocking timers or scheduled callbacks.",
+            ViolationRule.BLOCKING_POLL_ON_NONBLOCKING_THREAD to
+                "Avoid blocking poll/select on non-selector FDs inside event-loop/carrier threads; use the loop selector or offload.",
+            ViolationRule.CONTENDED_FUTEX_ON_NONBLOCKING_THREAD to
+                "Replace contended synchronized/native monitors with lock-free structures or ReentrantLock on non-blocking threads.",
+            ViolationRule.FUTEX_CONTENTION_BUDGET_EXCEEDED to
+                "Reduce lock contention by sharding state, using LongAdder/ConcurrentHashMap, or shortening critical sections.",
+            ViolationRule.INSPECTION_TIMEOUT to
+                "Syscall exceeded 5 s daemon deadline and was released uninspected (fail-closed); report as a Mazewall bug.",
+        )
+
+    fun remediationHint(rule: ViolationRule): String = REMEDIATION_HINTS[rule] ?: error("Missing remediation hint for ViolationRule.$rule")
 
     fun formatViolationReport(violation: KernelViolation): String =
         buildString {
