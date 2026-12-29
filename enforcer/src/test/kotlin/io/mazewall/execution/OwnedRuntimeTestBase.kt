@@ -344,4 +344,3 @@ abstract class OwnedRuntimeTestBase {
         nr == Arch.current().seccompSyscallNumber.toLong() ||
             nr == io.mazewall.ffi.NativeConstants.LANDLOCK_RESTRICT_SELF_NR
 }
-

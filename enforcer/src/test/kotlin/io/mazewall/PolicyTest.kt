@@ -545,7 +545,6 @@ class PolicyTest {
         assertFalse(native.argumentRules.allowExecutableMappings)
     }
 
-
     private companion object {
         @JvmStatic
         fun landlockIntersectionCases(): Stream<Arguments> =

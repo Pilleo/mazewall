@@ -34,7 +34,6 @@ import org.junit.jupiter.params.provider.MethodSource
 import java.util.stream.Stream
 import kotlin.test.*
 
-
 internal open class SupportedLandlockMock(
     fileSystem: MockNativeFileSystem = MockNativeFileSystem(),
     networking: MockNativeNetworking = MockNativeNetworking(),
@@ -583,5 +582,4 @@ class LandlockFailureModeTest {
         assertTrue(ex.message!!.contains("Landlock is not supported on this kernel"))
         assertTrue(ex.message!!.contains("Linux kernel 5.13+"))
     }
-
 }

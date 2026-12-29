@@ -468,7 +468,6 @@ class PolicyCombinationTest {
         assertEquals(TcpPortPolicy.allow(8080), base.tcpBindPolicy)
     }
 
-
     private companion object {
         @JvmStatic
         fun ioUringCases(): Stream<Arguments> =
