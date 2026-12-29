@@ -609,6 +609,8 @@ class JvmtiStackSlotReaderTest {
                 SlotBindingKind.RAW_FIS_OPEN0 to SlotBindingKind.FisOpen0,
                 SlotBindingKind.RAW_FOS_OPEN0 to SlotBindingKind.FosOpen0,
                 SlotBindingKind.RAW_RAF_OPEN0 to SlotBindingKind.RafOpen0,
+                SlotBindingKind.RAW_UNIX_DOMAIN_CONNECT0 to SlotBindingKind.UnixDomainConnect0,
+                SlotBindingKind.RAW_UNIX_DOMAIN_BIND0 to SlotBindingKind.UnixDomainBind0,
             )
         for ((raw, expected) in expectedBindings) {
             assertEquals(expected, SlotBindingKind.fromRaw(raw))

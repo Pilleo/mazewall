@@ -2,6 +2,7 @@ package io.mazewall.profiler.jvmtiebpf.agent
 
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.Syscall
+import io.mazewall.profiler.compiler.ObservedTransportProtocol
 import io.mazewall.profiler.jvmtiebpf.attribution.AgentDefinitionFile
 import io.mazewall.profiler.jvmtiebpf.attribution.BoundaryEventFile
 import io.mazewall.profiler.jvmtiebpf.attribution.InvocationId
@@ -14,6 +15,7 @@ import io.mazewall.profiler.jvmtiebpf.attribution.TierECaptureProfile
 import io.mazewall.profiler.jvmtiebpf.ringbuf.CapturedOperand
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -30,6 +32,9 @@ internal object JvmtiOnlyProfiler {
     private const val SESSION_TAG: Int = AgentProfiler.SESSION_TAG
     private const val SESSION_HEX_RADIX: Int = 16
     private const val AT_FDCWD: Long = -100L
+    private const val SOCK_STREAM: Int = 1
+    private const val SOCK_DGRAM: Int = 2
+    private const val TRUNCATED_ARGV_MARKER: String = "[⋯⋯]"
     private const val DEFAULT_CAPTURE_PROFILE: String = "jdk25-unix-openat0"
     private const val TERMINATE_GRACE_SECONDS: Long = 5L
     internal val DEFAULT_RUN_TIMEOUT: Duration = Duration.ofMinutes(5)
@@ -47,6 +52,8 @@ internal object JvmtiOnlyProfiler {
             TierECaptureBinding.UNIX_CHMOD0,
             TierECaptureBinding.NET_CONNECT0,
             TierECaptureBinding.NET_BIND0,
+            TierECaptureBinding.UNIX_DOMAIN_CONNECT0,
+            TierECaptureBinding.UNIX_DOMAIN_BIND0,
             TierECaptureBinding.PROCESS_FORK_AND_EXEC,
         )
 
@@ -276,6 +283,30 @@ internal object JvmtiOnlyProfiler {
                                 )
                             },
                         operand = buildBoundaryOperand(record),
+                        transportProtocol =
+                            when (record.kind) {
+                                BoundaryEventFile.Kind.NET_CONNECT0,
+                                BoundaryEventFile.Kind.NET_BIND0,
+                                -> sockTypeToTransportProtocol(record.sockType)
+                                BoundaryEventFile.Kind.UNLINK0,
+                                BoundaryEventFile.Kind.UNLINKAT0,
+                                BoundaryEventFile.Kind.MKDIR0,
+                                BoundaryEventFile.Kind.RMDIR0,
+                                BoundaryEventFile.Kind.RENAME0,
+                                BoundaryEventFile.Kind.RENAMEAT0,
+                                BoundaryEventFile.Kind.CHMOD0,
+                                BoundaryEventFile.Kind.PROCESS_FORK_AND_EXEC,
+                                BoundaryEventFile.Kind.UNIX_DOMAIN_CONNECT0,
+                                BoundaryEventFile.Kind.UNIX_DOMAIN_BIND0,
+                                -> null
+                            },
+                        execArgv =
+                            if (record.kind == BoundaryEventFile.Kind.PROCESS_FORK_AND_EXEC && record.path1 != null && !record.failures.input) {
+                                val suffix = if (record.execArgsTruncated) listOf(TRUNCATED_ARGV_MARKER) else emptyList()
+                                listOf(record.path1) + record.execArgs + suffix
+                            } else {
+                                null
+                            },
                     )
             }
             val beHeader = boundaryEvents.header
@@ -317,8 +348,12 @@ internal object JvmtiOnlyProfiler {
             BoundaryEventFile.Kind.RENAME0 -> fallbackSyscall(Syscall.RENAME, Syscall.RENAMEAT, arch)
             BoundaryEventFile.Kind.RENAMEAT0 -> Syscall.RENAMEAT.numberFor(arch)
             BoundaryEventFile.Kind.CHMOD0 -> fallbackSyscall(Syscall.CHMOD, Syscall.FCHMODAT, arch)
-            BoundaryEventFile.Kind.NET_CONNECT0 -> Syscall.CONNECT.numberFor(arch)
-            BoundaryEventFile.Kind.NET_BIND0 -> Syscall.BIND.numberFor(arch)
+            BoundaryEventFile.Kind.NET_CONNECT0,
+            BoundaryEventFile.Kind.UNIX_DOMAIN_CONNECT0,
+            -> Syscall.CONNECT.numberFor(arch)
+            BoundaryEventFile.Kind.NET_BIND0,
+            BoundaryEventFile.Kind.UNIX_DOMAIN_BIND0,
+            -> Syscall.BIND.numberFor(arch)
             BoundaryEventFile.Kind.PROCESS_FORK_AND_EXEC -> Syscall.EXECVE.numberFor(arch)
         }
 
@@ -353,6 +388,17 @@ internal object JvmtiOnlyProfiler {
                     }
                 listOf(0L, 0L, len)
             }
+            BoundaryEventFile.Kind.UNIX_DOMAIN_CONNECT0,
+            BoundaryEventFile.Kind.UNIX_DOMAIN_BIND0,
+            -> {
+                val len =
+                    when {
+                        record.failures.input -> 0L
+                        record.path1.isNullOrEmpty() -> 2L
+                        else -> (2 + record.path1.toByteArray(StandardCharsets.UTF_8).size + 1).toLong()
+                    }
+                listOf(0L, 0L, len)
+            }
             BoundaryEventFile.Kind.PROCESS_FORK_AND_EXEC -> listOf(0L, 0L, 0L)
         }
 
@@ -374,6 +420,8 @@ internal object JvmtiOnlyProfiler {
                 )
             BoundaryEventFile.Kind.NET_CONNECT0,
             BoundaryEventFile.Kind.NET_BIND0,
+            BoundaryEventFile.Kind.UNIX_DOMAIN_CONNECT0,
+            BoundaryEventFile.Kind.UNIX_DOMAIN_BIND0,
             -> buildSockAddrOperand(record)
         }
 
@@ -387,11 +435,33 @@ internal object JvmtiOnlyProfiler {
             CapturedOperand.Path(path = null, truncated = false, readFailed = true)
         }
 
-    private fun buildSockAddrOperand(record: BoundaryEventFile.Record): CapturedOperand.SockAddr {
-        val rawAddr = record.addrBytes
-        if (record.failures.input || rawAddr.isEmpty()) {
-            return CapturedOperand.SockAddr(ByteArray(0), 0, truncated = false, readFailed = true)
+    private fun buildSockAddrOperand(record: BoundaryEventFile.Record): CapturedOperand.SockAddr =
+        when {
+            record.failures.input -> failedSockAddr()
+            record.addrFamily == BoundaryEventFile.FAMILY_UNIX -> buildUnixSockAddrOperand(record.path1)
+            else -> buildInetSockAddrOperand(record)
         }
+
+    private fun failedSockAddr(): CapturedOperand.SockAddr = CapturedOperand.SockAddr(ByteArray(0), 0, truncated = false, readFailed = true)
+
+    private fun buildUnixSockAddrOperand(path: String?): CapturedOperand.SockAddr =
+        if (path.isNullOrEmpty()) {
+            val buf = ByteBuffer.allocate(2).order(ByteOrder.LITTLE_ENDIAN)
+            buf.putShort(BoundaryEventFile.FAMILY_UNIX.toShort())
+            CapturedOperand.SockAddr(buf.array(), 2, truncated = false, readFailed = false)
+        } else {
+            val pathBytes = path.toByteArray(StandardCharsets.UTF_8)
+            val totalLen = 2 + pathBytes.size + 1
+            val buf = ByteBuffer.allocate(totalLen).order(ByteOrder.LITTLE_ENDIAN)
+            buf.putShort(BoundaryEventFile.FAMILY_UNIX.toShort())
+            buf.put(pathBytes)
+            buf.put(0)
+            CapturedOperand.SockAddr(buf.array(), totalLen, truncated = false, readFailed = false)
+        }
+
+    private fun buildInetSockAddrOperand(record: BoundaryEventFile.Record): CapturedOperand.SockAddr {
+        val rawAddr = record.addrBytes
+        if (rawAddr.isEmpty()) return failedSockAddr()
         val port = record.arg1 and 0xFFFF
         return when (record.addrFamily) {
             BoundaryEventFile.FAMILY_IPV4 -> {
@@ -410,9 +480,16 @@ internal object JvmtiOnlyProfiler {
                 buf.putInt(0) // scope_id
                 CapturedOperand.SockAddr(buf.array(), 28, truncated = false, readFailed = false)
             }
-            else -> CapturedOperand.SockAddr(ByteArray(0), 0, truncated = false, readFailed = true)
+            else -> failedSockAddr()
         }
     }
+
+    private fun sockTypeToTransportProtocol(sockType: Int): ObservedTransportProtocol? =
+        when (sockType) {
+            SOCK_STREAM -> ObservedTransportProtocol.TCP
+            SOCK_DGRAM -> ObservedTransportProtocol.UDP
+            else -> null
+        }
 
     private fun resolveSyscallNumber(
         binding: OpenBoundaryFile.Binding,
@@ -423,7 +500,11 @@ internal object JvmtiOnlyProfiler {
                 val openNum = Syscall.OPEN.numberFor(arch)
                 if (openNum >= 0) openNum else Syscall.OPENAT.numberFor(arch)
             }
-            OpenBoundaryFile.Binding.OPENAT0 -> Syscall.OPENAT.numberFor(arch)
+            OpenBoundaryFile.Binding.OPENAT0,
+            OpenBoundaryFile.Binding.FIS_OPEN0,
+            OpenBoundaryFile.Binding.FOS_OPEN0,
+            OpenBoundaryFile.Binding.RAF_OPEN0,
+            -> Syscall.OPENAT.numberFor(arch)
         }
 
     private fun buildArgs(record: OpenBoundaryFile.Record): List<Long> =
@@ -434,7 +515,11 @@ internal object JvmtiOnlyProfiler {
                     record.flags.toLong() and 0xFFFF_FFFFL,
                     record.mode.toLong() and 0xFFFF_FFFFL,
                 )
-            OpenBoundaryFile.Binding.OPENAT0 ->
+            OpenBoundaryFile.Binding.OPENAT0,
+            OpenBoundaryFile.Binding.FIS_OPEN0,
+            OpenBoundaryFile.Binding.FOS_OPEN0,
+            OpenBoundaryFile.Binding.RAF_OPEN0,
+            ->
                 listOf(
                     (record.dirfd?.toLong() ?: AT_FDCWD),
                     0L, // path pointer (diagnostic only; resolved path is in CapturedOperand.Path)

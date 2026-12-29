@@ -27,8 +27,8 @@ class TierECaptureProfileDriftTest {
                 .findAll(header)
                 .associate { match -> match.groupValues[1] to match.groupValues[2] }
 
-        assertEquals(26, TierECaptureBinding.entries.size)
-        assertEquals(26, classifyEntries.size, "expected 26 classify entries in binding_manifest.hpp")
+        assertEquals(29, TierECaptureBinding.entries.size)
+        assertEquals(29, classifyEntries.size, "expected 29 classify entries in binding_manifest.hpp")
         val nativeByWireName =
             classifyEntries.associate { (enumName, method, descriptor) ->
                 val wireName = checkNotNull(nameEntries[enumName]) { "missing wire name for $enumName" }
@@ -49,8 +49,10 @@ class TierECaptureProfileDriftTest {
                     "sun.nio.ch.SocketDispatcher",
                     "sun.nio.ch.Net",
                     "sun.nio.ch.DatagramChannelImpl",
+                    "sun.nio.ch.UnixDomainSockets",
                     "java.io.FileInputStream",
                     "java.io.FileOutputStream",
+                    "java.io.RandomAccessFile",
                     "java.lang.ProcessImpl",
                 ).any { owner -> binding.matchesFrame(owner, method, descriptor) }
             assertTrue(matchesOwner, "mismatch for $wireName ($method$descriptor)")
@@ -87,6 +89,9 @@ class TierECaptureProfileDriftTest {
                 "datagram-send0" to "sun/nio/ch/DatagramChannelImpl",
                 "fis-open0" to "java/io/FileInputStream",
                 "fos-open0" to "java/io/FileOutputStream",
+                "raf-open0" to "java/io/RandomAccessFile",
+                "unix-domain-connect0" to "sun/nio/ch/UnixDomainSockets",
+                "unix-domain-bind0" to "sun/nio/ch/UnixDomainSockets",
                 "process-fork-and-exec" to "java/lang/ProcessImpl",
             )
         assertEquals(TierECaptureBinding.entries.map { it.wireName }.toSet(), classOwners.keys)
@@ -116,10 +121,10 @@ class TierECaptureProfileDriftTest {
         val files = TierECaptureProfile.fromProperty("files")
         val network = TierECaptureProfile.fromProperty("network")
         val process = TierECaptureProfile.fromProperty("process")
-        assertEquals(16, files.bindings.size)
+        assertEquals(17, files.bindings.size)
         assertTrue(TierECaptureBinding.FILE_READ0 !in files.bindings)
         assertTrue(TierECaptureBinding.FILE_WRITE0 !in files.bindings)
-        assertEquals(5, network.bindings.size)
+        assertEquals(7, network.bindings.size)
         assertTrue(TierECaptureBinding.SOCKET_READ0 !in network.bindings)
         assertTrue(TierECaptureBinding.SOCKET_WRITE0 !in network.bindings)
         assertEquals(listOf(TierECaptureBinding.PROCESS_FORK_AND_EXEC), process.bindings)

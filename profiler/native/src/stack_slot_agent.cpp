@@ -40,6 +40,8 @@ using ForkAndExecFn = jint(JNICALL*)(
 using FisOpen0Fn = void(JNICALL*)(JNIEnv*, jobject, jstring);
 using FosOpen0Fn = void(JNICALL*)(JNIEnv*, jobject, jstring, jboolean);
 using RafOpen0Fn = void(JNICALL*)(JNIEnv*, jobject, jstring, jint);
+using UnixDomainConnect0Fn = jint(JNICALL*)(JNIEnv*, jclass, jobject, jbyteArray);
+using UnixDomainBind0Fn = void(JNICALL*)(JNIEnv*, jclass, jobject, jbyteArray);
 
 // Immortal file-scope original function pointers (survive AgentState teardown).
 std::atomic<Open0Fn> g_orig_open0{nullptr};
@@ -57,6 +59,8 @@ std::atomic<ForkAndExecFn> g_orig_fork_and_exec{nullptr};
 std::atomic<FisOpen0Fn> g_orig_fis_open0{nullptr};
 std::atomic<FosOpen0Fn> g_orig_fos_open0{nullptr};
 std::atomic<RafOpen0Fn> g_orig_raf_open0{nullptr};
+std::atomic<UnixDomainConnect0Fn> g_orig_unix_domain_connect0{nullptr};
+std::atomic<UnixDomainBind0Fn> g_orig_unix_domain_bind0{nullptr};
 
 enum class ThreadKind : uint8_t {
     Platform = 0u,
@@ -719,6 +723,28 @@ void JNICALL wrap_raf_open0(JNIEnv* env, jobject self, jstring name, jint mode) 
     fn(env, self, name, mode);
 }
 
+jint JNICALL wrap_unix_domain_connect0(JNIEnv* env, jclass cls, jobject fd, jbyteArray sa) {
+    BoundaryScope scope;
+    enter_boundary(env, MW_BINDING_UNIX_DOMAIN_CONNECT0, scope);
+    auto fn = g_orig_unix_domain_connect0.load(std::memory_order_acquire);
+    if (fn == nullptr) {
+        errno = ENOSYS;
+        return -1;
+    }
+    return fn(env, cls, fd, sa);
+}
+
+void JNICALL wrap_unix_domain_bind0(JNIEnv* env, jclass cls, jobject fd, jbyteArray sa) {
+    BoundaryScope scope;
+    enter_boundary(env, MW_BINDING_UNIX_DOMAIN_BIND0, scope);
+    auto fn = g_orig_unix_domain_bind0.load(std::memory_order_acquire);
+    if (fn == nullptr) {
+        errno = ENOSYS;
+        return;
+    }
+    fn(env, cls, fd, sa);
+}
+
 void JNICALL on_native_method_bind(
     jvmtiEnv* jvmti,
     JNIEnv* /*env*/,
@@ -820,6 +846,18 @@ void JNICALL on_native_method_bind(
                 if (address != reinterpret_cast<void*>(&wrap_bind0)) {
                     g_orig_bind0.store(reinterpret_cast<Bind0Fn>(address), std::memory_order_release);
                     *new_address_ptr = reinterpret_cast<void*>(&wrap_bind0);
+                }
+            }
+        } else if (owner == "Lsun/nio/ch/UnixDomainSockets;") {
+            if (name == "connect0" && desc == "(Ljava/io/FileDescriptor;[B)I") {
+                if (address != reinterpret_cast<void*>(&wrap_unix_domain_connect0)) {
+                    g_orig_unix_domain_connect0.store(reinterpret_cast<UnixDomainConnect0Fn>(address), std::memory_order_release);
+                    *new_address_ptr = reinterpret_cast<void*>(&wrap_unix_domain_connect0);
+                }
+            } else if (name == "bind0" && desc == "(Ljava/io/FileDescriptor;[B)V") {
+                if (address != reinterpret_cast<void*>(&wrap_unix_domain_bind0)) {
+                    g_orig_unix_domain_bind0.store(reinterpret_cast<UnixDomainBind0Fn>(address), std::memory_order_release);
+                    *new_address_ptr = reinterpret_cast<void*>(&wrap_unix_domain_bind0);
                 }
             }
         } else if (owner == "Ljava/lang/ProcessImpl;") {

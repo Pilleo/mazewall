@@ -34,6 +34,9 @@ enum class BindingKind {
     fis_open0,
     fos_open0,
     process_fork_and_exec,
+    raf_open0,
+    unix_domain_connect0,
+    unix_domain_bind0,
 };
 
 /**
@@ -42,7 +45,7 @@ enum class BindingKind {
  */
 class BindingManifest final {
 public:
-    static constexpr std::array<BindingKind, 26> supported_bindings{
+    static constexpr std::array<BindingKind, 29> supported_bindings{
         BindingKind::unix_open0,
         BindingKind::unix_openat0,
         BindingKind::unix_close0,
@@ -69,6 +72,9 @@ public:
         BindingKind::fis_open0,
         BindingKind::fos_open0,
         BindingKind::process_fork_and_exec,
+        BindingKind::raf_open0,
+        BindingKind::unix_domain_connect0,
+        BindingKind::unix_domain_bind0,
     };
 
     [[nodiscard]] static constexpr std::string_view name(BindingKind kind) noexcept {
@@ -99,6 +105,9 @@ public:
         case BindingKind::fis_open0: return "fis-open0";
         case BindingKind::fos_open0: return "fos-open0";
         case BindingKind::process_fork_and_exec: return "process-fork-and-exec";
+        case BindingKind::raf_open0: return "raf-open0";
+        case BindingKind::unix_domain_connect0: return "unix-domain-connect0";
+        case BindingKind::unix_domain_bind0: return "unix-domain-bind0";
         case BindingKind::unsupported: return "";
         }
         return "";
@@ -157,6 +166,13 @@ public:
         }
         if (owner == "Ljava/io/FileOutputStream;") {
             if (name == "open0" && descriptor == "(Ljava/lang/String;Z)V") return BindingKind::fos_open0;
+        }
+        if (owner == "Ljava/io/RandomAccessFile;") {
+            if (name == "open0" && descriptor == "(Ljava/lang/String;I)V") return BindingKind::raf_open0;
+        }
+        if (owner == "Lsun/nio/ch/UnixDomainSockets;") {
+            if (name == "connect0" && descriptor == "(Ljava/io/FileDescriptor;[B)I") return BindingKind::unix_domain_connect0;
+            if (name == "bind0" && descriptor == "(Ljava/io/FileDescriptor;[B)V") return BindingKind::unix_domain_bind0;
         }
         if (owner == "Ljava/lang/ProcessImpl;") {
             if (name == "forkAndExec" && descriptor == "(I[B[B[BI[BI[B[IZ)I") return BindingKind::process_fork_and_exec;

@@ -302,15 +302,16 @@ class ProfilerConformanceOracleTest {
         verifyLegacyIo(ProfilerFlavourContract.UserNotifInProcess, allOpens, paths)
         verifyLegacyIo(ProfilerFlavourContract.ArchBStackSlot, allOpens, paths)
         verifyLegacyIo(ProfilerFlavourContract.ArchBStackSlot, fosInWrites, paths)
-        verifyLegacyIo(ProfilerFlavourContract.JvmtiEbpf, fisFosOnly, paths)
-        verifyLegacyIo(ProfilerFlavourContract.JvmtiEbpf, fisFosOnlyWrite, paths)
-        verifyLegacyIo(ProfilerFlavourContract.JvmtiOnly, noOpens, paths)
+        verifyLegacyIo(ProfilerFlavourContract.JvmtiEbpf, allOpens, paths)
+        verifyLegacyIo(ProfilerFlavourContract.JvmtiEbpf, fosInWrites, paths)
+        verifyLegacyIo(ProfilerFlavourContract.JvmtiOnly, allOpens, paths)
+        verifyLegacyIo(ProfilerFlavourContract.JvmtiOnly, fosInWrites, paths)
 
         assertFailsWith<AssertionError> {
-            verifyLegacyIo(ProfilerFlavourContract.JvmtiEbpf, allOpens, paths)
+            verifyLegacyIo(ProfilerFlavourContract.JvmtiEbpf, fisFosOnly, paths)
         }
         assertFailsWith<AssertionError> {
-            verifyLegacyIo(ProfilerFlavourContract.JvmtiOnly, fisFosOnly, paths)
+            verifyLegacyIo(ProfilerFlavourContract.JvmtiOnly, noOpens, paths)
         }
         assertFailsWith<AssertionError> {
             verifyLegacyIo(ProfilerFlavourContract.JvmtiOnly, fosWriteOnlyDoc, paths)

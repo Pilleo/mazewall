@@ -44,6 +44,10 @@ internal sealed interface SlotBindingKind {
 
     data object RafOpen0 : SlotBindingKind
 
+    data object UnixDomainConnect0 : SlotBindingKind
+
+    data object UnixDomainBind0 : SlotBindingKind
+
     data class Unknown(
         val raw: Int,
     ) : SlotBindingKind
@@ -64,6 +68,8 @@ internal sealed interface SlotBindingKind {
         internal const val RAW_FIS_OPEN0: Int = 13
         internal const val RAW_FOS_OPEN0: Int = 14
         internal const val RAW_RAF_OPEN0: Int = 15
+        internal const val RAW_UNIX_DOMAIN_CONNECT0: Int = 16
+        internal const val RAW_UNIX_DOMAIN_BIND0: Int = 17
 
         private val RAW_TO_KIND: Map<Int, SlotBindingKind> =
             mapOf(
@@ -82,6 +88,8 @@ internal sealed interface SlotBindingKind {
                 RAW_FIS_OPEN0 to FisOpen0,
                 RAW_FOS_OPEN0 to FosOpen0,
                 RAW_RAF_OPEN0 to RafOpen0,
+                RAW_UNIX_DOMAIN_CONNECT0 to UnixDomainConnect0,
+                RAW_UNIX_DOMAIN_BIND0 to UnixDomainBind0,
             )
 
         fun fromRaw(raw: Int): SlotBindingKind = RAW_TO_KIND[raw] ?: Unknown(raw)

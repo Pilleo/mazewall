@@ -41,6 +41,8 @@ enum BindingKind : uint32_t {
     MW_BINDING_FIS_OPEN0 = 13u,
     MW_BINDING_FOS_OPEN0 = 14u,
     MW_BINDING_RAF_OPEN0 = 15u,
+    MW_BINDING_UNIX_DOMAIN_CONNECT0 = 16u,
+    MW_BINDING_UNIX_DOMAIN_BIND0 = 17u,
 };
 
 struct mw_stack_slot_frame_v1 {

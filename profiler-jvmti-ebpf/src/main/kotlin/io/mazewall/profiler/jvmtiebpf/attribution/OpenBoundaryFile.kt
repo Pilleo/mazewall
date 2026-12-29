@@ -29,8 +29,8 @@ import java.nio.file.StandardOpenOption
  * (native address, diagnostic only), `72 u32 flags`, `76 u32 mode`, `80 s32 result` (meaningful only when
  * returned), `84 u32 path_length` (including the NUL), `88 u32 original_present`, `92..95` zero padding,
  * `96..351` NUL-terminated path (256 bytes), `352 u64 execution_id`, **`360 u32 binding`**
- * (0 legacy = open0, 1 open0, 2 openat0), **`364 s32 dirfd`** (`-1` for open0; the directory descriptor for openat0),
- * `368..383` zero.
+ * (0 legacy = open0, 1 open0, 2 openat0, 3 fis_open0, 4 fos_open0, 5 raf_open0), **`364 s32 dirfd`**
+ * (`-1`/`-100` for open0/java.io; the directory descriptor for openat0), `368..383` zero.
  * Offsets `0..359` are the original v1 layout; `360..367` were zero padding before `binding`/`dirfd` were added.
  */
 internal object OpenBoundaryFile {
@@ -49,7 +49,11 @@ internal object OpenBoundaryFile {
     private const val BINDING_LEGACY: Int = 0
     private const val BINDING_OPEN0: Int = 1
     private const val BINDING_OPENAT0: Int = 2
+    private const val BINDING_FIS_OPEN0: Int = 3
+    private const val BINDING_FOS_OPEN0: Int = 4
+    private const val BINDING_RAF_OPEN0: Int = 5
     private const val NO_DIRFD: Int = -1
+    private const val AT_FDCWD: Int = -100
     private const val PRODUCER_CLOSED: Long = 1L
 
     private const val H_VERSION = 4
@@ -89,7 +93,7 @@ internal object OpenBoundaryFile {
     private const val R_TAIL_ZERO = 368
 
     /** Native JDK entry that produced a record. */
-    internal enum class Binding { OPEN0, OPENAT0 }
+    internal enum class Binding { OPEN0, OPENAT0, FIS_OPEN0, FOS_OPEN0, RAF_OPEN0 }
 
     /** Publication state of a record at the time the sidecar was written. */
     internal enum class Commit { ENTRY_ONLY, RETURNED }
@@ -280,6 +284,18 @@ internal object OpenBoundaryFile {
                 Binding.OPEN0
             }
             BINDING_OPENAT0 -> Binding.OPENAT0
+            BINDING_FIS_OPEN0 -> {
+                require(dirfd == NO_DIRFD || dirfd == AT_FDCWD) { "fis-open0 record $index carries dirfd $dirfd" }
+                Binding.FIS_OPEN0
+            }
+            BINDING_FOS_OPEN0 -> {
+                require(dirfd == NO_DIRFD || dirfd == AT_FDCWD) { "fos-open0 record $index carries dirfd $dirfd" }
+                Binding.FOS_OPEN0
+            }
+            BINDING_RAF_OPEN0 -> {
+                require(dirfd == NO_DIRFD || dirfd == AT_FDCWD) { "raf-open0 record $index carries dirfd $dirfd" }
+                Binding.RAF_OPEN0
+            }
             else -> throw IllegalArgumentException("unknown open-boundary binding $raw in record $index")
         }
 

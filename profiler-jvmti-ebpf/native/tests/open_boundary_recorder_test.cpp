@@ -228,6 +228,92 @@ void binding_and_dirfd_are_serialized() {
     assert(le(bytes, second, 4) == 3 && le(bytes, second + 4, 4) == 0 && le(bytes, second + 352) == 7);
     assert(std::memcmp(bytes.data() + second + 96, path, std::strlen(path) + 1) == 0);
 }
+
+void utf8_and_java_open_flags() {
+    static_assert(static_cast<std::uint32_t>(OpenBoundaryBinding::fis_open0) == 3);
+    static_assert(static_cast<std::uint32_t>(OpenBoundaryBinding::fos_open0) == 4);
+    static_assert(static_cast<std::uint32_t>(OpenBoundaryBinding::raf_open0) == 5);
+
+    // Flag translations
+    assert(translate_fos_flags(JNI_FALSE) == (O_WRONLY | O_CREAT | O_TRUNC));
+    assert(translate_fos_flags(JNI_TRUE) == (O_WRONLY | O_CREAT | O_APPEND));
+    assert(translate_raf_flags(1) == O_RDONLY);
+    assert(translate_raf_mode(1) == 0);
+    assert(translate_raf_flags(2) == (O_RDWR | O_CREAT));
+    assert(translate_raf_mode(2) == 0666);
+    assert(translate_raf_flags(2 | 4) == (O_RDWR | O_CREAT | O_SYNC));
+    assert(translate_raf_flags(2 | 8) == (O_RDWR | O_CREAT | O_DSYNC));
+    assert(translate_raf_flags(1 | 4 | 8) == (O_RDONLY | O_SYNC | O_DSYNC));
+    assert(translate_raf_mode(1 | 4 | 8) == 0);
+
+    // Embedded NUL & Modified UTF-8 NUL detection
+    const char mutf8_nul[] = {'/', 'a', static_cast<char>(0xC0), static_cast<char>(0x80), 'b'};
+    const char embed_nul[] = {'/', 'a', '\0', 'b'};
+    const char clean_path[] = "/tmp/ok";
+    assert(contains_embedded_or_mutf8_nul(mutf8_nul, sizeof(mutf8_nul)));
+    assert(contains_embedded_or_mutf8_nul(embed_nul, sizeof(embed_nul)));
+    assert(!contains_embedded_or_mutf8_nul(clean_path, std::strlen(clean_path)));
+
+    OpenBoundaryRecorder recorder(8, clock_read, tid_read, path_read);
+    OpenBoundaryBridge bridge;
+
+    // 1. Absolute UTF-8 path
+    errno = EDOM;
+    const char* abs = "/fixture/fis.txt";
+    auto abs_in = recorder.prepare_utf8(
+        bridge, abs, std::strlen(abs), O_RDONLY, 0, OpenBoundaryBinding::fis_open0);
+    assert(errno == EDOM);
+    assert(abs_in.failures == 0);
+    assert(abs_in.binding == OpenBoundaryBinding::fis_open0);
+    assert(abs_in.dirfd == -100);
+    assert(abs_in.path_length == std::strlen(abs) + 1);
+    assert(std::strcmp(abs_in.path.data(), abs) == 0);
+    recorder.finish(recorder.begin(abs_in, 71, 7, true), 0);
+
+    // 2. Relative UTF-8 path resolved against getcwd
+    char cwd_buf[512]{};
+    const char* cwd = ::getcwd(cwd_buf, sizeof(cwd_buf));
+    assert(cwd != nullptr);
+    const char* rel = "rel/file.dat";
+    auto rel_in = recorder.prepare_utf8(
+        bridge, rel, std::strlen(rel), translate_fos_flags(JNI_TRUE), 0666, OpenBoundaryBinding::fos_open0);
+    assert(rel_in.failures == 0);
+    assert(rel_in.binding == OpenBoundaryBinding::fos_open0);
+    if (std::strlen(cwd) + 1 + std::strlen(rel) < 256) {
+        assert(rel_in.path[0] == '/');
+        assert(std::string(rel_in.path.data()).ends_with("/rel/file.dat"));
+    }
+
+    // 3. Relative path where getcwd + "/" + rel >= 256 falls back to keeping relative path with dirfd = -100
+    std::string long_rel(250, 'a');
+    auto long_rel_in = recorder.prepare_utf8(
+        bridge, long_rel.c_str(), long_rel.size(), translate_raf_flags(2), translate_raf_mode(2),
+        OpenBoundaryBinding::raf_open0);
+    assert(long_rel_in.failures == 0);
+    assert(long_rel_in.dirfd == -100);
+    assert(long_rel_in.path_length == long_rel.size() + 1);
+    assert(std::strcmp(long_rel_in.path.data(), long_rel.c_str()) == 0);
+
+    // 4. Invalid inputs set input_failure
+    auto empty_in = recorder.prepare_utf8(bridge, "", 0, O_RDONLY, 0, OpenBoundaryBinding::fis_open0);
+    assert((empty_in.failures & 2U) != 0 && empty_in.path_length == 0);
+
+    auto null_in = recorder.prepare_utf8(bridge, nullptr, 5, O_RDONLY, 0, OpenBoundaryBinding::fis_open0);
+    assert((null_in.failures & 2U) != 0 && null_in.path_length == 0);
+
+    auto nul_in = recorder.prepare_utf8(
+        bridge, embed_nul, sizeof(embed_nul), O_RDONLY, 0, OpenBoundaryBinding::fis_open0);
+    assert((nul_in.failures & 2U) != 0 && nul_in.path_length == 0);
+
+    std::string too_long(256, 'z');
+    auto overflow_in = recorder.prepare_utf8(
+        bridge, too_long.c_str(), too_long.size(), O_RDONLY, 0, OpenBoundaryBinding::raf_open0);
+    assert((overflow_in.failures & 2U) != 0 && overflow_in.path_length == 0);
+
+    auto bytes = snapshot(recorder, "utf8-bindings");
+    assert(le(bytes, 128 + 360, 4) == 3);
+    assert(std::int32_t(le(bytes, 128 + 364, 4)) == -100);
+}
 void bridge_exhaustion_has_no_thread_owners() {
     open_boundary_recorder = std::make_unique<OpenBoundaryRecorder>(1024, clock_read, tid_read, path_read);
     unsigned original_calls = 0;
@@ -336,5 +422,6 @@ int main(int argc, char** argv) {
     serialized_layout_and_maximum();
     bridge_exhaustion_has_no_thread_owners();
     binding_and_dirfd_are_serialized();
-    std::cout << "open_boundary_recorder_test: 9 cases passed\n";
+    utf8_and_java_open_flags();
+    std::cout << "open_boundary_recorder_test: 10 cases passed\n";
 }

@@ -129,6 +129,94 @@ class BoundaryEventFileTest {
     }
 
     @Test
+    fun `decodes exec args block, truncation flag, sockType, and unix domain records`() {
+        val argBlock = "echo\u0000hello\u0000world\u0000".toByteArray(StandardCharsets.UTF_8)
+        val truncatedBlock = ("arg0\u0000" + "x".repeat(251)).toByteArray(StandardCharsets.UTF_8)
+        val bytes =
+            buildFile(session = 0x4d5aL, capacity = 8, reserved = 5L, entered = 5L, returned = 5L) {
+                record(0) {
+                    putInt(0, 3)
+                    putLong(8, 201L)
+                    putLong(48, 10L)
+                    putInt(56, BoundaryEventFile.Kind.PROCESS_FORK_AND_EXEC.wireCode)
+                    putInt(68, 0) // not truncated
+                    putInt(72, 3) // argc
+                    putInt(84, 1)
+                    putPath(112, 88, "/bin/echo")
+                    putInt(92, argBlock.size)
+                    put(368, argBlock)
+                }
+                record(1) {
+                    putInt(0, 3)
+                    putLong(8, 202L)
+                    putLong(48, 10L)
+                    putInt(56, BoundaryEventFile.Kind.PROCESS_FORK_AND_EXEC.wireCode)
+                    putInt(68, 1) // truncated
+                    putInt(72, 2) // argc
+                    putInt(84, 1)
+                    putPath(112, 88, "/bin/long")
+                    putInt(92, truncatedBlock.size)
+                    put(368, truncatedBlock)
+                }
+                record(2) {
+                    putInt(0, 3)
+                    putLong(8, 203L)
+                    putLong(48, 10L)
+                    putInt(56, BoundaryEventFile.Kind.NET_CONNECT0.wireCode)
+                    putInt(68, 2) // SOCK_DGRAM
+                    putInt(72, 5353)
+                    putInt(76, BoundaryEventFile.FAMILY_IPV4)
+                    putInt(80, 4)
+                    putInt(84, 1)
+                    put(96, byteArrayOf(127, 0, 0, 1))
+                }
+                record(3) {
+                    putInt(0, 3)
+                    putLong(8, 204L)
+                    putLong(48, 10L)
+                    putInt(56, BoundaryEventFile.Kind.UNIX_DOMAIN_CONNECT0.wireCode)
+                    putInt(76, BoundaryEventFile.FAMILY_UNIX)
+                    putInt(80, "/tmp/test.sock".length)
+                    putInt(84, 1)
+                    putPath(112, 88, "/tmp/test.sock")
+                }
+                record(4) {
+                    putInt(0, 3)
+                    putLong(8, 205L)
+                    putLong(48, 10L)
+                    putInt(56, BoundaryEventFile.Kind.UNIX_DOMAIN_BIND0.wireCode)
+                    putInt(76, BoundaryEventFile.FAMILY_UNIX)
+                    putInt(80, 0)
+                    putInt(84, 1)
+                }
+            }
+
+        val decoded = BoundaryEventFile.decode(bytes)
+        assertEquals(5, decoded.records.size)
+
+        val execFull = decoded.records[0]
+        assertEquals(listOf("echo", "hello", "world"), execFull.execArgs)
+        assertEquals(false, execFull.execArgsTruncated)
+
+        val execTrunc = decoded.records[1]
+        assertEquals(listOf("arg0"), execTrunc.execArgs)
+        assertEquals(true, execTrunc.execArgsTruncated)
+
+        val udpConnect = decoded.records[2]
+        assertEquals(2, udpConnect.sockType)
+
+        val unixConnect = decoded.records[3]
+        assertEquals(BoundaryEventFile.Kind.UNIX_DOMAIN_CONNECT0, unixConnect.kind)
+        assertEquals(BoundaryEventFile.FAMILY_UNIX, unixConnect.addrFamily)
+        assertEquals("/tmp/test.sock", unixConnect.path1)
+
+        val unixUnnamedBind = decoded.records[4]
+        assertEquals(BoundaryEventFile.Kind.UNIX_DOMAIN_BIND0, unixUnnamedBind.kind)
+        assertEquals(BoundaryEventFile.FAMILY_UNIX, unixUnnamedBind.addrFamily)
+        assertEquals(null, unixUnnamedBind.path1)
+    }
+
+    @Test
     fun `rejects bad magic, unknown kind, and non-NUL-terminated path`() {
         val badMagic = ByteArray(BoundaryEventFile.HEADER_SIZE)
         assertThrows(IllegalArgumentException::class.java) { BoundaryEventFile.decode(badMagic) }

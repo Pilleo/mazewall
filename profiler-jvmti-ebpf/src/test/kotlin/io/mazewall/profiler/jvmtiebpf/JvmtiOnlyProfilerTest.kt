@@ -2,10 +2,12 @@ package io.mazewall.profiler.jvmtiebpf
 
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.Syscall
+import io.mazewall.profiler.compiler.ObservedTransportProtocol
 import io.mazewall.profiler.jvmtiebpf.agent.JvmtiOnlyProfiler
 import io.mazewall.profiler.jvmtiebpf.api.AgentCollectionMode
 import io.mazewall.profiler.jvmtiebpf.api.AgentOptions
 import io.mazewall.profiler.jvmtiebpf.attribution.AgentDefinitionFile
+import io.mazewall.profiler.jvmtiebpf.attribution.BoundaryEventFile
 import io.mazewall.profiler.jvmtiebpf.attribution.ExecutionContext
 import io.mazewall.profiler.jvmtiebpf.attribution.ExecutionId
 import io.mazewall.profiler.jvmtiebpf.attribution.ExecutionKind
@@ -154,6 +156,161 @@ class JvmtiOnlyProfilerTest {
         // agentLosses(3) + overflow(2) + clock(1) + input(1) + identity(1) + unpublished(2) + unmatched(1) = 11
         assertEquals(11L, collection.agentLosses)
         assertEquals(0L, collection.kernelLosses)
+    }
+
+    @Test
+    fun `joinContents maps raf, unix domain sockaddr, transportProtocol, and execArgv`() {
+        val stack =
+            StackDefinition(
+                stackTraceId = StackTraceId(1L),
+                frames =
+                    listOf(
+                        ManagedFrame(
+                            classLoaderIdentity = "app",
+                            className = "com.example.App",
+                            methodName = "run",
+                            descriptor = "()V",
+                            bytecodeLocation = 0L,
+                            kind = ManagedFrameKind.JAVA,
+                        ),
+                    ),
+                captureQuality = StackCaptureQuality.COMPLETE,
+            )
+        val exec = ExecutionContext(ExecutionId(10L), ExecutionKind.PLATFORM)
+        val definitions =
+            AgentDefinitionFile.Contents(
+                stacks = listOf(stack),
+                invocations =
+                    (1L..4L).map { id ->
+                        InvocationDefinition(
+                            invocationId = InvocationId(id),
+                            parentInvocationId = null,
+                            stackTraceId = StackTraceId(1L),
+                            executionContext = exec,
+                        )
+                    },
+                agentLosses = 0L,
+                executions = listOf(exec),
+            )
+        val openBoundary =
+            OpenBoundaryFile.Contents(
+                header = OpenBoundaryFile.Header(0x4d5aL, 16, 1L, 1L, 1L, 1L, 0L, 0L, 0L, 0L, true, 100L),
+                records =
+                    listOf(
+                        OpenBoundaryFile.Record(
+                            commit = OpenBoundaryFile.Commit.RETURNED,
+                            failures = OpenBoundaryFile.Failures(0),
+                            invocationId = InvocationId(1L),
+                            ordinal = 1L,
+                            pid = 100,
+                            tid = 101,
+                            entryNanos = 1L,
+                            returnNanos = 2L,
+                            flags = 0x42,
+                            mode = 0x1b6,
+                            result = 3,
+                            path = "/tmp/raf.dat",
+                            originalPresent = true,
+                            executionId = ExecutionId(10L),
+                            binding = OpenBoundaryFile.Binding.RAF_OPEN0,
+                            dirfd = -100,
+                        ),
+                    ),
+                unpublishedSlots = 0,
+            )
+        val boundaryEvents =
+            BoundaryEventFile.Contents(
+                header = BoundaryEventFile.Header(0x4d5aL, 16, 3L, 3L, 3L, 3L, 0L, 0L, 0L, 0L, true, 100L),
+                records =
+                    listOf(
+                        BoundaryEventFile.Record(
+                            commit = BoundaryEventFile.Commit.RETURNED,
+                            failures = BoundaryEventFile.Failures(0),
+                            invocationId = InvocationId(2L),
+                            ordinal = 2L,
+                            pid = 100,
+                            tid = 101,
+                            entryNanos = 1L,
+                            returnNanos = 2L,
+                            executionId = ExecutionId(10L),
+                            kind = BoundaryEventFile.Kind.UNIX_DOMAIN_CONNECT0,
+                            result = 0,
+                            dirfd1 = -1,
+                            dirfd2 = 0,
+                            arg1 = 0,
+                            addrFamily = BoundaryEventFile.FAMILY_UNIX,
+                            addrBytes = ByteArray(0),
+                            originalPresent = true,
+                            path1 = "/tmp/ipc.sock",
+                            path2 = null,
+                        ),
+                        BoundaryEventFile.Record(
+                            commit = BoundaryEventFile.Commit.RETURNED,
+                            failures = BoundaryEventFile.Failures(0),
+                            invocationId = InvocationId(3L),
+                            ordinal = 3L,
+                            pid = 100,
+                            tid = 101,
+                            entryNanos = 1L,
+                            returnNanos = 2L,
+                            executionId = ExecutionId(10L),
+                            kind = BoundaryEventFile.Kind.NET_CONNECT0,
+                            result = 0,
+                            dirfd1 = -1,
+                            dirfd2 = 2, // SOCK_DGRAM
+                            arg1 = 5353,
+                            addrFamily = BoundaryEventFile.FAMILY_IPV4,
+                            addrBytes = byteArrayOf(127, 0, 0, 1),
+                            originalPresent = true,
+                            path1 = null,
+                            path2 = null,
+                        ),
+                        BoundaryEventFile.Record(
+                            commit = BoundaryEventFile.Commit.RETURNED,
+                            failures = BoundaryEventFile.Failures(0),
+                            invocationId = InvocationId(4L),
+                            ordinal = 4L,
+                            pid = 100,
+                            tid = 101,
+                            entryNanos = 1L,
+                            returnNanos = 2L,
+                            executionId = ExecutionId(10L),
+                            kind = BoundaryEventFile.Kind.PROCESS_FORK_AND_EXEC,
+                            result = 42,
+                            dirfd1 = -1,
+                            dirfd2 = 1, // truncated
+                            arg1 = 2,
+                            addrFamily = BoundaryEventFile.FAMILY_NONE,
+                            addrBytes = ByteArray(0),
+                            originalPresent = true,
+                            path1 = "/bin/echo",
+                            path2 = null,
+                            execArgs = listOf("echo"),
+                            execArgsTruncated = true,
+                        ),
+                    ),
+                unpublishedSlots = 0,
+            )
+
+        val collection = JvmtiOnlyProfiler.joinContents(definitions, openBoundary, Arch.AMD64, boundaryEvents)
+        assertEquals(4, collection.events.size)
+
+        val rafEvent = collection.events[0]
+        assertEquals(Syscall.OPENAT.numberFor(Arch.AMD64), rafEvent.syscallNumber)
+        assertEquals(listOf(-100L, 0L, 0x42L, 0x1b6L), rafEvent.args)
+
+        val unixEvent = collection.events[1]
+        assertEquals(Syscall.CONNECT.numberFor(Arch.AMD64), unixEvent.syscallNumber)
+        val unixSock = unixEvent.operand as CapturedOperand.SockAddr
+        assertEquals(2 + "/tmp/ipc.sock".length + 1, unixSock.originalLength)
+        assertFalse(unixSock.readFailed)
+        assertEquals(1, unixSock.bytes[0].toInt())
+
+        val udpEvent = collection.events[2]
+        assertEquals(ObservedTransportProtocol.UDP, udpEvent.transportProtocol)
+
+        val execEvent = collection.events[3]
+        assertEquals(listOf("/bin/echo", "echo", "[⋯⋯]"), execEvent.execArgv)
     }
 
     @Test

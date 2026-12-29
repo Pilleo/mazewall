@@ -6,10 +6,18 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.StandardProtocolFamily;
+import java.net.UnixDomainSocketAddress;
+import java.nio.ByteBuffer;
+import java.nio.channels.DatagramChannel;
+import java.nio.channels.ServerSocketChannel;
+import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.PosixFilePermission;
 import java.util.EnumSet;
 import java.util.Set;
@@ -26,6 +34,8 @@ public final class StackSlotAgentWorkload {
             exerciseFilesystem(root);
             exerciseClassicFileIo(root);
             exerciseLoopbackNetwork();
+            exerciseUdpDatagram();
+            exerciseUnixDomainSocket(root);
             exerciseSubprocess();
             exerciseMissingFileErrno(root);
             exercisePlatformAndVirtualThreads(root);
@@ -109,6 +119,42 @@ public final class StackSlotAgentWorkload {
                     }
                 }
             }
+        }
+    }
+
+    private static void exerciseUdpDatagram() throws IOException {
+        InetAddress loopback = InetAddress.getLoopbackAddress();
+        try (DatagramChannel rx = DatagramChannel.open();
+             DatagramChannel tx = DatagramChannel.open()) {
+            rx.bind(new InetSocketAddress(loopback, 0));
+            InetSocketAddress dst = (InetSocketAddress) rx.getLocalAddress();
+            tx.send(ByteBuffer.wrap(new byte[] {0x55}), dst); // DatagramChannelImpl.send0
+            ByteBuffer buf = ByteBuffer.allocate(4);
+            rx.receive(buf);
+            buf.flip();
+            if (buf.remaining() != 1 || buf.get() != 0x55) {
+                throw new AssertionError("UDP datagram echo mismatch");
+            }
+        }
+    }
+
+    private static void exerciseUnixDomainSocket(Path root) throws IOException {
+        Path sockPath = root.resolve("mw.sock");
+        UnixDomainSocketAddress addr = UnixDomainSocketAddress.of(sockPath);
+        try (ServerSocketChannel server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
+            server.bind(addr); // UnixDomainSockets.bind0
+            try (SocketChannel client = SocketChannel.open(StandardProtocolFamily.UNIX)) {
+                client.connect(addr); // UnixDomainSockets.connect0
+                try (SocketChannel accepted = server.accept()) { // Net.accept
+                    client.write(ByteBuffer.wrap(new byte[] {0x33}));
+                    ByteBuffer buf = ByteBuffer.allocate(1);
+                    if (accepted.read(buf) != 1 || buf.get(0) != 0x33) {
+                        throw new AssertionError("AF_UNIX echo mismatch");
+                    }
+                }
+            }
+        } finally {
+            Files.deleteIfExists(sockPath);
         }
     }
 

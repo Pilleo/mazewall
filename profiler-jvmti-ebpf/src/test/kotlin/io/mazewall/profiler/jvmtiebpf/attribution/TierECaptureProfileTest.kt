@@ -53,7 +53,7 @@ class TierECaptureProfileTest {
             TierECaptureProfilePreset.FILESYSTEM_METADATA.profile.agentOption,
         )
         assertEquals(
-            "capture-bindings=socket-read0+socket-write0+net-socket0+net-connect0+net-accept",
+            "capture-bindings=socket-read0+socket-write0+net-socket0+net-connect0+net-accept+unix-domain-connect0+unix-domain-bind0",
             TierECaptureProfilePreset.NETWORK_IO.profile.agentOption,
         )
     }
