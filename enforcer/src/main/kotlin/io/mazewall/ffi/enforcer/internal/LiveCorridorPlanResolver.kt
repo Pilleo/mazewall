@@ -5,6 +5,9 @@ package io.mazewall.ffi.enforcer.internal
 import io.mazewall.enforcer.api.execution.LiveCorridorFrame
 import io.mazewall.enforcer.api.execution.PinnedPlanArtifact
 import io.mazewall.enforcer.api.execution.ReviewedLiveCorridorPlan
+import io.mazewall.enforcer.internal.execution.OwnedDomain
+import io.mazewall.enforcer.internal.execution.OwnedDomainLifecycleOps
+import io.mazewall.enforcer.internal.execution.OwnedInvocation
 import java.lang.classfile.ClassFile
 import java.lang.classfile.instruction.InvokeDynamicInstruction
 import java.lang.classfile.instruction.InvokeInstruction
@@ -13,6 +16,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.HexFormat
+import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
+import java.util.concurrent.ThreadPoolExecutor
 
 internal data class ResolvedLiveCorridorEnrollment(
     val owners: List<Class<*>>,
@@ -50,15 +56,15 @@ internal object LiveCorridorPlanResolver {
 
     private val PINNED_WORKER_TAIL_CLASSES =
         listOf(
-            "java.lang.Thread",
-            "java.util.concurrent.ThreadPoolExecutor",
-            "java.util.concurrent.ThreadPoolExecutor\$Worker",
-            "java.util.concurrent.FutureTask",
-            "java.util.concurrent.Executors\$RunnableAdapter",
-            "io.mazewall.enforcer.internal.execution.OwnedDomain",
-            "io.mazewall.enforcer.internal.execution.OwnedDomain\$WorkerRunnable",
-            "io.mazewall.enforcer.internal.execution.OwnedDomainLifecycleOps",
-            "io.mazewall.enforcer.internal.execution.OwnedInvocation",
+            Thread::class.java.name,
+            ThreadPoolExecutor::class.java.name,
+            "${ThreadPoolExecutor::class.java.name}\$Worker",
+            FutureTask::class.java.name,
+            "${Executors::class.java.name}\$RunnableAdapter",
+            OwnedDomain::class.java.name,
+            "${OwnedDomain::class.java.name}\$WorkerRunnable",
+            OwnedDomainLifecycleOps::class.java.name,
+            OwnedInvocation::class.java.name,
         )
 
     private val JAVA_BASE_MODULE: Module = Any::class.java.module

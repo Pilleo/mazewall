@@ -1585,6 +1585,11 @@ public final class io/mazewall/enforcer/api/execution/LiveCorridorPlan$Companion
 	public final fun loadReviewed (Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/enforcer/api/execution/ReviewedLiveCorridorPlan;
 }
 
+public final class io/mazewall/enforcer/api/execution/LiveCorridorProbeMain {
+	public static final field INSTANCE Lio/mazewall/enforcer/api/execution/LiveCorridorProbeMain;
+	public static final fun main ([Ljava/lang/String;)V
+}
+
 public final class io/mazewall/enforcer/api/execution/LiveCorridorProvenance {
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
 	public fun equals (Ljava/lang/Object;)Z

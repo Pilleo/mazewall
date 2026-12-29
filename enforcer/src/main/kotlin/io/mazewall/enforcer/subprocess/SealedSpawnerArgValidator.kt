@@ -230,7 +230,7 @@ internal object SealedSpawnerArgValidator {
         val lastSlash = rawRelative.lastIndexOf('/')
         if (lastSlash < 0) return
         val parentRel = rawRelative.substring(0, lastSlash)
-        val res = openBeneathNoSymlinks(rootFd, parentRel, engine)
+        val res = openBeneathNoSymlinks(rootFd, parentRel, engine, requireDirectory = true)
         when (res) {
             is LinuxNative.SyscallResult.Success ->
                 res.getFdOrThrow("openat2(${slot.name} parent)", FileDescriptorRole.OPath).close(engine.fileSystem)

@@ -2,6 +2,10 @@
 
 package io.mazewall.enforcer.api.execution
 
+import io.mazewall.enforcer.internal.execution.OwnedDomain
+import io.mazewall.enforcer.internal.execution.OwnedDomainHelperOps
+import io.mazewall.enforcer.internal.execution.OwnedDomainLifecycleOps
+import io.mazewall.enforcer.internal.execution.OwnedInvocation
 import io.mazewall.ffi.enforcer.internal.LiveCorridorPlanResolver
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -254,6 +258,17 @@ class LiveCorridorPlanTest {
             assertTrue(resolved.owners.contains(appClass))
             val resolvedOwnerNames = resolved.owners.map { it.name }.toSet()
             assertTrue(resolvedOwnerNames.containsAll(LiveCorridorPlanResolver.workerTailClassNames()))
+            // Worker call-stack classes must be enrolled, while lifecycle-only OwnedDomainHelperOps must NOT be.
+            val expectedWorkerStack =
+                setOf(
+                    OwnedDomain::class.java.name,
+                    "${OwnedDomain::class.java.name}\$WorkerRunnable",
+                    OwnedDomainLifecycleOps::class.java.name,
+                    OwnedInvocation::class.java.name,
+                )
+            assertTrue(resolvedOwnerNames.containsAll(expectedWorkerStack))
+            assertTrue(OwnedDomainHelperOps::class.java.name !in LiveCorridorPlanResolver.workerTailClassNames())
+            assertTrue(OwnedDomainHelperOps::class.java.name !in resolvedOwnerNames)
             // Unenrolled helper method on appClass must NOT be auto-enrolled.
             assertTrue(resolved.methods.none { it.declaringClass === appClass && it.name == "unrelated" })
 

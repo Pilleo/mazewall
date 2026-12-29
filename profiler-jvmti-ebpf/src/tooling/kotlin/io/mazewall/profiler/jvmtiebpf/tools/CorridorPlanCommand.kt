@@ -15,6 +15,8 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+import java.util.HexFormat
 
 internal data class CorridorPlanCliRequest(
     val profilePath: Path,
@@ -32,11 +34,25 @@ internal data class CorridorPlanVerifyCliRequest(
     val pinJars: List<PinnedJarSpec>,
     val artifactsPath: Path? = null,
     val expectedSha256File: Path? = null,
+    val reviewFile: Path? = null,
+    val verifyReview: Boolean = false,
 )
+
+internal sealed interface ReviewReceiptVerification {
+    data class Valid(
+        val reviewSha256: String,
+    ) : ReviewReceiptVerification
+
+    data class Invalid(
+        val reason: String,
+    ) : ReviewReceiptVerification
+}
 
 internal object CorridorPlanCommand {
     private const val MAX_SHA256_FILE_BYTES = 4096
+    private const val MAX_REVIEW_FILE_BYTES = 1_048_576
     private const val SHA256_HEX_LENGTH = 64
+    private const val REVIEW_SHA256_PREFIX = "review_sha256="
 
     fun execute(
         args: List<String>,
@@ -74,14 +90,22 @@ internal object CorridorPlanCommand {
         val stackSlotDiagnostics = formatStackSlotDiagnostics(document)
         return when (val result = LiveCorridorPlanExporter.export(document, options)) {
             is LiveCorridorExportResult.Success -> {
+                val planBytes = result.planJson.toByteArray(StandardCharsets.UTF_8)
+                val reviewBody =
+                    buildString {
+                        append(result.review.formatReviewReport(result.planSha256))
+                        if (stackSlotDiagnostics != null) {
+                            append(stackSlotDiagnostics).append('\n')
+                        }
+                    }
+                val reviewSha256 = computeReviewSha256(planBytes, reviewBody.toByteArray(StandardCharsets.UTF_8))
+                val receiptText = "$reviewBody$REVIEW_SHA256_PREFIX$reviewSha256\n"
                 writePlanExact(request.outputPath, result.planJson)
                 if (request.artifactsPath != null) {
                     writeSha256Sidecar(request.outputPath, result.planSha256)
                 }
-                stdout.print(result.review.formatReviewReport(result.planSha256))
-                if (stackSlotDiagnostics != null) {
-                    stdout.println(stackSlotDiagnostics)
-                }
+                writeReviewReceiptAtomic(request.outputPath, receiptText)
+                stdout.print(receiptText)
                 0
             }
             is LiveCorridorExportResult.NoEligibleCorridors -> {
@@ -90,6 +114,70 @@ internal object CorridorPlanCommand {
                     stderr.println(stackSlotDiagnostics)
                 }
                 2
+            }
+        }
+    }
+
+    internal fun defaultSha256Sidecar(planPath: Path): Path = planPath.resolveSibling("${planPath.fileName}.sha256")
+
+    internal fun defaultReviewSidecar(planPath: Path): Path = planPath.resolveSibling("${planPath.fileName}.review.txt")
+
+    internal fun computeReviewSha256(
+        planBytes: ByteArray,
+        reviewBodyBytes: ByteArray,
+    ): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        digest.update(planBytes)
+        digest.update('\n'.code.toByte())
+        digest.update(reviewBodyBytes)
+        return HexFormat.of().formatHex(digest.digest())
+    }
+
+    internal fun verifyReviewReceipt(
+        planBytes: ByteArray,
+        reviewPath: Path,
+    ): ReviewReceiptVerification {
+        val error =
+            when {
+                !reviewPath.isAbsolute || !Files.isRegularFile(reviewPath) ->
+                    "Review receipt missing or not a regular file: $reviewPath"
+                else -> null
+            }
+        if (error != null) return ReviewReceiptVerification.Invalid(error)
+
+        val rawBytes = Files.newInputStream(reviewPath).use { it.readNBytes(MAX_REVIEW_FILE_BYTES + 1) }
+        if (rawBytes.size > MAX_REVIEW_FILE_BYTES) {
+            return ReviewReceiptVerification.Invalid("Review receipt exceeds $MAX_REVIEW_FILE_BYTES bytes: $reviewPath")
+        }
+        return verifyReviewReceiptBytes(planBytes, rawBytes, reviewPath)
+    }
+
+    private fun verifyReviewReceiptBytes(
+        planBytes: ByteArray,
+        rawBytes: ByteArray,
+        reviewPath: Path,
+    ): ReviewReceiptVerification {
+        val withoutTrailingNewline = String(rawBytes, StandardCharsets.UTF_8).removeSuffix("\n")
+        val lastNewline = withoutTrailingNewline.lastIndexOf('\n')
+        val bodyText = if (lastNewline >= 0) withoutTrailingNewline.substring(0, lastNewline + 1) else ""
+        val lastLine = if (lastNewline >= 0) withoutTrailingNewline.substring(lastNewline + 1) else ""
+        val recordedSha = lastLine.removePrefix(REVIEW_SHA256_PREFIX)
+        return when {
+            lastNewline < 0 ->
+                ReviewReceiptVerification.Invalid("Review receipt missing body or final $REVIEW_SHA256_PREFIX line: $reviewPath")
+            !lastLine.startsWith(REVIEW_SHA256_PREFIX) ->
+                ReviewReceiptVerification.Invalid("Review receipt must end with '$REVIEW_SHA256_PREFIX<64-hex>': $reviewPath")
+            !isLowercaseSha256(recordedSha) ->
+                ReviewReceiptVerification.Invalid("Review receipt digest must be 64 lowercase hex characters: $reviewPath")
+            else -> {
+                val computedSha = computeReviewSha256(planBytes, bodyText.toByteArray(StandardCharsets.UTF_8))
+                if (recordedSha == computedSha) {
+                    ReviewReceiptVerification.Valid(computedSha)
+                } else {
+                    ReviewReceiptVerification.Invalid(
+                        "Review receipt SHA-256 mismatch: recorded=$recordedSha computed=$computedSha",
+                    )
+                }
             }
         }
     }
@@ -123,11 +211,30 @@ internal object CorridorPlanCommand {
             pinJars = request.pinJars
             expectedSha = requireNotNull(request.expectedSha256)
         }
-        val planJson = Files.readString(request.planPath)
+        val planBytes = Files.readAllBytes(request.planPath)
+        val planJson = String(planBytes, StandardCharsets.UTF_8)
         return when (val result = LiveCorridorPlanExporter.verify(planJson, expectedSha, pinJars)) {
             is LiveCorridorVerifyResult.Valid -> {
-                stdout.println("VALID LiveCorridorPlan sha256=${result.documentSha256} corridors=${result.plan.corridors.size}")
-                0
+                val reviewPath = request.reviewFile ?: defaultReviewSidecar(request.planPath)
+                val shouldCheckReview = request.reviewFile != null || request.verifyReview || Files.exists(reviewPath)
+                if (shouldCheckReview) {
+                    when (val receipt = verifyReviewReceipt(planBytes, reviewPath)) {
+                        is ReviewReceiptVerification.Valid -> {
+                            stdout.println(
+                                "VALID LiveCorridorPlan sha256=${result.documentSha256} " +
+                                    "review_sha256=${receipt.reviewSha256} corridors=${result.plan.corridors.size}",
+                            )
+                            0
+                        }
+                        is ReviewReceiptVerification.Invalid -> {
+                            stderr.println("INVALID LiveCorridorPlan review receipt: ${receipt.reason}")
+                            2
+                        }
+                    }
+                } else {
+                    stdout.println("VALID LiveCorridorPlan sha256=${result.documentSha256} corridors=${result.plan.corridors.size}")
+                    0
+                }
             }
             is LiveCorridorVerifyResult.Invalid -> {
                 stderr.println("INVALID LiveCorridorPlan: ${result.reason}")
@@ -139,15 +246,21 @@ internal object CorridorPlanCommand {
     internal fun parseVerifyArgs(args: List<String>): CorridorPlanVerifyCliRequest {
         val singleValues = LinkedHashMap<String, String>()
         val rawPins = ArrayList<String>()
+        var verifyReview = false
         var index = 0
         while (index < args.size) {
             when (val flag = args[index]) {
+                "--verify-review" -> {
+                    require(!verifyReview) { "duplicate corridor-plan option: --verify-review" }
+                    verifyReview = true
+                    index++
+                }
                 "--pin-jar" -> {
                     require(index + 1 < args.size) { "missing value for --pin-jar" }
                     rawPins.add(args[index + 1])
                     index += 2
                 }
-                "--verify", "--sha256", "--sha256-file", "--artifacts" -> {
+                "--verify", "--sha256", "--sha256-file", "--artifacts", "--review-file" -> {
                     require(index + 1 < args.size) { "missing value for $flag" }
                     require(singleValues.put(flag, args[index + 1]) == null) { "duplicate corridor-plan option: $flag" }
                     index += 2
@@ -159,8 +272,12 @@ internal object CorridorPlanCommand {
         val artifactsPath = singleValues["--artifacts"]?.let(Path::of)
         val expectedSha = singleValues["--sha256"]
         val expectedShaFile = singleValues["--sha256-file"]?.let(Path::of)
+        val reviewFile = singleValues["--review-file"]?.let(Path::of)
         require(expectedSha == null || expectedShaFile == null) {
             "corridor-plan --verify cannot combine --sha256 and --sha256-file"
+        }
+        if (reviewFile != null) {
+            require(reviewFile.isAbsolute) { "corridor-plan --review-file path must be absolute: $reviewFile" }
         }
         if (artifactsPath != null) {
             require(rawPins.isEmpty()) { "corridor-plan --verify cannot combine --artifacts with --pin-jar" }
@@ -171,6 +288,8 @@ internal object CorridorPlanCommand {
                 pinJars = emptyList(),
                 artifactsPath = artifactsPath,
                 expectedSha256File = expectedShaFile,
+                reviewFile = reviewFile,
+                verifyReview = verifyReview,
             )
         }
         require(expectedShaFile == null) { "corridor-plan --verify --sha256-file requires --artifacts" }
@@ -180,6 +299,8 @@ internal object CorridorPlanCommand {
             planPath = Path.of(planPath),
             expectedSha256 = expectedSha,
             pinJars = rawPins.map { parsePinJar(it, includeCanonicalPath = true) },
+            reviewFile = reviewFile,
+            verifyReview = verifyReview,
         )
     }
 
@@ -259,9 +380,7 @@ internal object CorridorPlanCommand {
         return PinnedJarSpec(label = label, jarPath = jarPath, includeCanonicalPath = includeCanonicalPath)
     }
 
-    private fun defaultSha256Sidecar(planPath: Path): Path = planPath.resolveSibling("${planPath.fileName}.sha256")
-
-    private fun readExpectedSha256File(path: Path): String {
+    internal fun readExpectedSha256File(path: Path): String {
         require(path.isAbsolute && Files.isRegularFile(path)) {
             "Expected SHA-256 file must be an existing absolute regular file: $path"
         }
@@ -282,10 +401,14 @@ internal object CorridorPlanCommand {
                 }
                 raw.substring(0, SHA256_HEX_LENGTH)
             }
-        require(digest.length == SHA256_HEX_LENGTH && digest.all { ch -> ch in '0'..'9' || ch in 'a'..'f' }) {
+        require(isLowercaseSha256(digest)) {
             "Expected SHA-256 digest must be 64 lowercase hex characters: $path"
         }
         return digest
+    }
+
+    private fun isLowercaseSha256(value: String): Boolean {
+        return value.length == SHA256_HEX_LENGTH && value.all { ch -> ch in '0'..'9' || ch in 'a'..'f' }
     }
 
     private fun writePlanExact(
@@ -320,6 +443,24 @@ internal object CorridorPlanCommand {
         try {
             Files.writeString(temporary, "$planSha256  ${planOutput.fileName}\n")
             Files.move(temporary, sidecar, StandardCopyOption.ATOMIC_MOVE)
+            moved = true
+        } finally {
+            if (!moved) Files.deleteIfExists(temporary)
+        }
+    }
+
+    private fun writeReviewReceiptAtomic(
+        planOutput: Path,
+        receiptText: String,
+    ) {
+        val reviewSidecar = defaultReviewSidecar(planOutput)
+        require(!Files.exists(reviewSidecar)) { "corridor-plan review receipt already exists: $reviewSidecar" }
+        val parent = requireNotNull(reviewSidecar.parent) { "corridor-plan review receipt must have a parent directory" }
+        val temporary = Files.createTempFile(parent, ".live-corridors-review-", ".txt")
+        var moved = false
+        try {
+            Files.writeString(temporary, receiptText)
+            Files.move(temporary, reviewSidecar, StandardCopyOption.ATOMIC_MOVE)
             moved = true
         } finally {
             if (!moved) Files.deleteIfExists(temporary)

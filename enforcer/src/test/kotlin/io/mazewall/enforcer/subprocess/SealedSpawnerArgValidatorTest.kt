@@ -119,6 +119,51 @@ internal class SealedSpawnerArgValidatorTest {
     }
 
     @Test
+    fun `kernel openat2 rejects non-directory writable leaf parent on ENOENT`(
+        @TempDir tempDir: Path,
+    ) {
+        val engine = MockNativeEngine()
+        var nextFd = 35
+        val recordedFlags = mutableMapOf<String, Long>()
+        engine.fileSystem.onOpen = { _, _, _ -> LinuxNative.SyscallResult.Success((nextFd++).toLong()) }
+        engine.fileSystem.onOpenat2 = { _, relSeg, how, _ ->
+            val rel =
+                buildString {
+                    var idx = 0L
+                    while (true) {
+                        val b = relSeg.readByte(idx++)
+                        if (b == 0.toByte()) break
+                        append(b.toInt().toChar())
+                    }
+                }
+            val flags = how.readLong(Layouts.OPEN_HOW_FLAGS_OFFSET)
+            recordedFlags[rel] = flags
+            when (rel) {
+                "file-parent/new.txt" -> LinuxNative.SyscallResult.Error(NativeConstants.ENOENT, -1L)
+                "file-parent" -> {
+                    val requireDir = (flags and NativeConstants.O_DIRECTORY.toLong()) != 0L
+                    if (requireDir) {
+                        LinuxNative.SyscallResult.Error(20, -1L) // ENOTDIR
+                    } else {
+                        LinuxNative.SyscallResult.Success((nextFd++).toLong())
+                    }
+                }
+                else -> LinuxNative.SyscallResult.Success((nextFd++).toLong())
+            }
+        }
+
+        val rwSlot = ArgSlot.ScopedPath("rw", tempDir, writable = true)
+        assertThrows<IllegalArgumentException> {
+            SealedSpawnerArgValidator.resolveScopedPathKernel(rwSlot, "file-parent/new.txt", engine)
+        }
+        val parentFlags = recordedFlags.getValue("file-parent")
+        assertEquals(
+            NativeConstants.O_DIRECTORY.toLong(),
+            parentFlags and NativeConstants.O_DIRECTORY.toLong(),
+        )
+    }
+
+    @Test
     fun `kernel openat2 rejects symlinked slot root ancestors`(
         @TempDir tempDir: Path,
     ) {
