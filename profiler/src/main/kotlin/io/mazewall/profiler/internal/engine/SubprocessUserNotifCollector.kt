@@ -29,6 +29,7 @@ import io.mazewall.platform.seccomp.daemon.ReceiveOutcome
 import io.mazewall.platform.seccomp.daemon.UserNotifReceive
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.Syscall
+import io.mazewall.profiler.api.ConnectResolution
 import io.mazewall.profiler.api.ObservationCorrelation
 import io.mazewall.profiler.api.ObservationSource
 import io.mazewall.profiler.api.ProfileObservation
@@ -37,6 +38,9 @@ import io.mazewall.profiler.api.SubprocessIoUringMode
 import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.internal.ProfilerSyscallCatalog
 import io.mazewall.profiler.internal.stackslot.JvmtiStackSlotReader
+import io.mazewall.profiler.internal.stackslot.SlotBindingKind
+import io.mazewall.profiler.internal.stackslot.StackSlotClassFileLineResolver
+import io.mazewall.profiler.internal.stackslot.StackSlotFrame
 import io.mazewall.profiler.internal.stackslot.StackSlotOriginCounts
 import io.mazewall.profiler.internal.stackslot.StackSlotReadResult
 import java.util.concurrent.CountDownLatch
@@ -93,6 +97,7 @@ internal class SubprocessUserNotifCollector(
     memoryReader: ProfilerMemoryReader = EngineBackedMemoryReader(TraceeMemoryReader.captured(engine)),
     socketKindOverride: ((Tid, Int, Long, FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>) -> SocketKind)? = null,
     private val stackSlotReader: JvmtiStackSlotReader? = null,
+    private val lineResolver: StackSlotClassFileLineResolver? = null,
 ) : Retireable {
     private sealed interface StopState {
         val readySignaled: Boolean
@@ -126,6 +131,7 @@ internal class SubprocessUserNotifCollector(
         val hadUninspectableOpenFlags: Boolean = false,
         val stackOriginCounts: StackSlotOriginCounts = StackSlotOriginCounts(),
         val stackProfile: Map<TraceEvent, List<Array<StackTraceElement>>> = emptyMap(),
+        val lastStackSlotTid: Tid? = null,
     )
 
     private var gateState: SessionGateState = SessionGateState.Uninitialized
@@ -204,11 +210,13 @@ internal class SubprocessUserNotifCollector(
                     startedLatch.countDown()
                     if (claimReady()) onReady()
                     drainComplete = runPollLoop(notifFd)
+                    appendStackSlotDiagnostics()
                 }
             }
         } finally {
-            val cleanup = io.mazewall.platform.fd
-                .ResourceRetirement()
+            val cleanup =
+                io.mazewall.platform.fd
+                    .ResourceRetirement()
             cleanup.attempt { startedLatch.countDown() }
             if (claimReady()) cleanup.attempt(onReady)
             if (notifFd.isLiveForIo()) {
@@ -218,12 +226,6 @@ internal class SubprocessUserNotifCollector(
             cleanup.finish()
         }
         val cleanDrain = drainComplete && !counters.hadUninspectableOpenFlags
-        if (stackSlotReader != null) {
-            warnings.add(counters.stackOriginCounts.formatDiagnostic())
-            warnings.add(
-                "JVMTI TLS stack slot descriptors are untrusted tracee memory; require offline ADR-008 corridor-plan verification before enforcement",
-            )
-        }
         return SubprocessCollectionResult(
             observations = observations.toList(),
             droppedEvents = counters.droppedEvents,
@@ -233,6 +235,22 @@ internal class SubprocessUserNotifCollector(
             warnings = warnings.toList(),
             stackProfile = counters.stackProfile,
             stackOriginCounts = counters.stackOriginCounts,
+        )
+    }
+
+    context(arena: NativeArena)
+    private fun appendStackSlotDiagnostics() {
+        val reader = stackSlotReader ?: return
+        warnings.add(counters.stackOriginCounts.formatDiagnostic())
+        val statsTid = counters.lastStackSlotTid
+        if (statsTid != null) {
+            val stats = reader.readSaturationStats(statsTid)
+            if (stats != null && stats.hasOverflow()) {
+                warnings.add(stats.formatWarning())
+            }
+        }
+        warnings.add(
+            "JVMTI TLS stack slot descriptors are untrusted tracee memory; require offline ADR-008 corridor-plan verification before enforcement",
         )
     }
 
@@ -379,7 +397,9 @@ internal class SubprocessUserNotifCollector(
                 read = {
                     val obs = extractor.extractObservation(notifFd, notif, syscall)
                     if (obs != null && stackSlotReader != null) {
-                        readStackResult = stackSlotReader.read(Tid(notif.pid))
+                        val tid = Tid(notif.pid)
+                        readStackResult = stackSlotReader.read(tid)
+                        counters = counters.copy(lastStackSlotTid = tid)
                     }
                     obs
                 },
@@ -402,12 +422,23 @@ internal class SubprocessUserNotifCollector(
         syscall: Syscall,
         slotResult: StackSlotReadResult,
     ) {
+        if (slotResult !is StackSlotReadResult.Captured) {
+            counters = counters.copy(stackOriginCounts = counters.stackOriginCounts.increment(slotResult))
+            return
+        }
+        if (!isBindingCompatibleWithSyscall(slotResult.bindingKind, syscall, notif) ||
+            !isPrimaryOperandCompatible(slotResult.bindingKind, slotResult.primaryOperand, syscall, notif)
+        ) {
+            val mismatch = StackSlotReadResult.AuxiliaryMismatch(slotResult.bindingKind, syscall.name)
+            counters = counters.copy(stackOriginCounts = counters.stackOriginCounts.increment(mismatch))
+            return
+        }
         counters = counters.copy(stackOriginCounts = counters.stackOriginCounts.increment(slotResult))
-        if (slotResult !is StackSlotReadResult.Captured || slotResult.frames.isEmpty()) return
-        val event = buildTraceEventForStack(observation, notif, syscall)
+        if (slotResult.frames.isEmpty()) return
+        val event = buildTraceEventForStack(observation, notif, syscall, slotResult.frames)
         val elements =
             slotResult.frames
-                .map { frame -> StackTraceElement(frame.owner, frame.name, null, -1) }
+                .map { frame -> buildStackTraceElement(frame) }
                 .toTypedArray()
         event.jvmStackTrace = elements
         event.stackFrameDetails =
@@ -422,36 +453,61 @@ internal class SubprocessUserNotifCollector(
         counters = counters.copy(stackProfile = updated)
     }
 
+    private fun buildStackTraceElement(frame: StackSlotFrame): StackTraceElement {
+        val location =
+            lineResolver?.resolve(
+                className = frame.owner,
+                methodName = frame.name,
+                descriptor = frame.descriptor,
+                bci = frame.bci,
+            )
+        return StackTraceElement(
+            frame.owner,
+            frame.name,
+            location?.fileName,
+            location?.lineNumber ?: UNKNOWN_LINE_NUMBER,
+        )
+    }
+
     private fun buildTraceEventForStack(
         observation: ProfileObservation,
         notif: SeccompNotification,
         syscall: Syscall,
+        frames: List<StackSlotFrame>,
     ): TraceEvent {
         val tid = Tid(notif.pid)
         val syscallName = syscall.name
+        val stackKeys = frames.map { "${it.owner}.${it.name}${it.descriptor}@${it.bci}" }
         val obsSyscall = observation as? ProfileObservation.Syscall
-        return if (obsSyscall != null &&
+        if (obsSyscall != null &&
             (syscall == Syscall.OPEN || syscall == Syscall.OPENAT || syscall == Syscall.OPENAT2) &&
             obsSyscall.paths.isNotEmpty() &&
             obsSyscall.openFlagsEvidence != null
         ) {
             val evidence = obsSyscall.openFlagsEvidence
-            TraceEvent.Open(
+            return TraceEvent.Open(
                 tid = tid,
                 syscallName = syscallName,
                 path = obsSyscall.paths.first(),
                 flags = evidence.value,
                 mode = 0,
+                stackTrace = stackKeys,
                 openFlagsEvidence = evidence,
             )
-        } else {
+        }
+        val event =
             TraceEvent(
                 tidValue = tid.value,
                 syscallName = syscallName,
                 args = notif.args,
                 paths = observation.paths,
+                stackTrace = stackKeys,
             )
+        if (event is TraceEvent.Generic && observation is ProfileObservation.Connect) {
+            event.attachConnectEvidence(ConnectResolution.Resolved(observation.endpoint))
+            event.transportProtocol = observation.transportProtocol
         }
+        return event
     }
 
     private fun handleIoUring(
@@ -508,6 +564,75 @@ internal class SubprocessUserNotifCollector(
     internal companion object {
         private const val POLL_TIMEOUT_MS = 250
         private const val WAKEUP_COUNTER_BYTES = 8L
+        private const val UNKNOWN_LINE_NUMBER = -1
+
+        internal fun isBindingCompatibleWithSyscall(
+            bindingKind: SlotBindingKind,
+            syscall: Syscall,
+            notif: SeccompNotification,
+        ): Boolean =
+            when (bindingKind) {
+                SlotBindingKind.Open0,
+                SlotBindingKind.Openat0,
+                -> isOpenBindingCompatible(bindingKind, syscall, notif)
+                SlotBindingKind.FisOpen0,
+                SlotBindingKind.FosOpen0,
+                SlotBindingKind.RafOpen0,
+                -> syscall == Syscall.OPEN || syscall == Syscall.OPENAT || syscall == Syscall.OPENAT2
+                SlotBindingKind.Unlink0,
+                SlotBindingKind.Unlinkat0,
+                -> syscall == Syscall.UNLINK || syscall == Syscall.UNLINKAT
+                SlotBindingKind.Mkdir0 -> syscall == Syscall.MKDIR || syscall == Syscall.MKDIRAT
+                SlotBindingKind.Rmdir0 -> syscall == Syscall.RMDIR || syscall == Syscall.UNLINKAT
+                SlotBindingKind.Rename0,
+                SlotBindingKind.Renameat0,
+                -> syscall == Syscall.RENAME || syscall == Syscall.RENAMEAT || syscall == Syscall.RENAMEAT2
+                SlotBindingKind.Chmod0 -> syscall == Syscall.CHMOD || syscall == Syscall.FCHMODAT || syscall == Syscall.FCHMODAT2
+                SlotBindingKind.Connect0 -> syscall == Syscall.CONNECT
+                SlotBindingKind.Bind0 -> syscall == Syscall.BIND
+                SlotBindingKind.ForkAndExec -> syscall == Syscall.EXECVE || syscall == Syscall.EXECVEAT
+                is SlotBindingKind.Unknown -> false
+            }
+
+        private fun isOpenBindingCompatible(
+            bindingKind: SlotBindingKind,
+            syscall: Syscall,
+            notif: SeccompNotification,
+        ): Boolean {
+            val pathArgIndex =
+                when (syscall) {
+                    Syscall.OPEN -> 0
+                    Syscall.OPENAT -> 1
+                    else -> return false
+                }
+            if (bindingKind is SlotBindingKind.Openat0 && syscall != Syscall.OPENAT) {
+                return false
+            }
+            val expectedOperand = notif.args.getOrNull(pathArgIndex) ?: return false
+            // Primary operand 0 means agent did not record a path pointer; fail-open only when unset.
+            return expectedOperand >= 0L
+        }
+
+        internal fun isPrimaryOperandCompatible(
+            bindingKind: SlotBindingKind,
+            primaryOperand: Long,
+            syscall: Syscall,
+            notif: SeccompNotification,
+        ): Boolean {
+            val pathArgIndex =
+                when (bindingKind) {
+                    SlotBindingKind.Open0 ->
+                        when (syscall) {
+                            Syscall.OPEN -> 0
+                            Syscall.OPENAT -> 1
+                            else -> return false
+                        }
+                    SlotBindingKind.Openat0 ->
+                        if (syscall == Syscall.OPENAT) 1 else return false
+                    else -> return true
+                }
+            return primaryOperand == 0L || primaryOperand == notif.args.getOrNull(pathArgIndex)
+        }
 
         internal fun evaluateSessionGate(
             state: SessionGateState,

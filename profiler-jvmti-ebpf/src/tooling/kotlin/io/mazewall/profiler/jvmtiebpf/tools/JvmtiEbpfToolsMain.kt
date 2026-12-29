@@ -14,6 +14,7 @@ import io.mazewall.testing.containers.EndpointSelection
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.util.Locale
 import kotlin.system.exitProcess
 
 private const val USAGE: String =
@@ -78,7 +79,7 @@ private fun runFixtureEnv(args: Array<String>) {
         discoverEndpoint(
             ContainerEngine.valueOf(
                 launch.configuration.container.engine
-                    .uppercase(),
+                    .uppercase(Locale.ROOT),
             ),
             launch.configuration.container.uri,
             "JVMTI-eBPF Stack Profiler fixture requires a rootful endpoint",

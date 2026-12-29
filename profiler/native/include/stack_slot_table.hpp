@@ -31,6 +31,7 @@ enum class EnterAction : uint8_t {
 struct SlotSnapshot {
     uint64_t invocation_id{0u};
     uint64_t symbol_generation{0u};
+    uint64_t primary_operand{0u};
     uint32_t flags{0u};
     uint32_t binding_kind{MW_BINDING_UNKNOWN};
     uint32_t depth{0u};
@@ -94,6 +95,7 @@ inline bool write_all_fd(int fd, const void* data, std::size_t len) noexcept {
 
 // Writes bootstrap atomically using O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC (0600),
 // fsync, and renameat2(..., RENAME_NOREPLACE) so existing files are never clobbered.
+// Enforces that the parent directory is owned by geteuid() and not group/world writable.
 [[nodiscard]] inline bool write_bootstrap_file(
     std::string_view path,
     const mw_stack_slot_bootstrap_v1& bootstrap,
@@ -114,6 +116,24 @@ inline bool write_all_fd(int fd, const void* data, std::size_t len) noexcept {
     const int dir_fd = ::open(dir_path.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (dir_fd < 0) {
         if (error_out) *error_out = "failed to open bootstrap parent directory: errno=" + std::to_string(errno);
+        return false;
+    }
+
+    struct stat dir_st{};
+    if (::fstat(dir_fd, &dir_st) != 0) {
+        const int err = errno;
+        ::close(dir_fd);
+        if (error_out) *error_out = "failed to fstat bootstrap parent directory: errno=" + std::to_string(err);
+        return false;
+    }
+    if (dir_st.st_uid != ::geteuid()) {
+        ::close(dir_fd);
+        if (error_out) *error_out = "bootstrap parent directory must be owned by effective uid";
+        return false;
+    }
+    if ((dir_st.st_mode & 0022) != 0) {
+        ::close(dir_fd);
+        if (error_out) *error_out = "bootstrap parent directory must not be group/world writable";
         return false;
     }
 
@@ -178,11 +198,16 @@ public:
             slots_[i].flags = 0u;
             slots_[i].invocation_id = 0u;
             slots_[i].symbol_generation = 0u;
+            slots_[i].primary_operand = 0u;
             slots_[i].binding_kind = MW_BINDING_UNKNOWN;
             slots_[i].depth = 0u;
         }
         dict_.entry_count.store(0u, std::memory_order_relaxed);
         dict_.string_bytes_used.store(0u, std::memory_order_relaxed);
+        dict_.slot_overflow_count.store(0u, std::memory_order_relaxed);
+        dict_.dict_entry_overflow_count.store(0u, std::memory_order_relaxed);
+        dict_.dict_string_overflow_count.store(0u, std::memory_order_relaxed);
+        dict_.truncated_frame_count.store(0u, std::memory_order_relaxed);
     }
 
     StackSlotTable(const StackSlotTable&) = delete;
@@ -192,6 +217,17 @@ public:
     [[nodiscard]] const mw_stack_slot_v1* slots() const noexcept { return slots_; }
     [[nodiscard]] mw_stack_dict_v1* dict() noexcept { return &dict_; }
     [[nodiscard]] const mw_stack_dict_v1* dict() const noexcept { return &dict_; }
+
+    [[nodiscard]] mw_stack_slot_v1* slot_at(uint32_t index) noexcept {
+        return (index < kMaxSlots) ? &slots_[index] : nullptr;
+    }
+
+    [[nodiscard]] uint32_t index_of(const mw_stack_slot_v1* slot) const noexcept {
+        if (slot == nullptr || slot < slots_ || slot >= slots_ + kMaxSlots) {
+            return kMaxSlots;
+        }
+        return static_cast<uint32_t>(slot - slots_);
+    }
 
     [[nodiscard]] uint64_t next_invocation_id() noexcept {
         return invocation_counter_.fetch_add(1u, std::memory_order_relaxed) + 1u;
@@ -203,6 +239,18 @@ public:
 
     uint64_t bump_symbol_generation() noexcept {
         return symbol_generation_.fetch_add(1u, std::memory_order_acq_rel) + 1u;
+    }
+
+    void invalidate_symbol_generation() noexcept {
+        symbol_generation_invalidated_.store(true, std::memory_order_release);
+    }
+
+    [[nodiscard]] bool is_symbol_generation_invalidated() const noexcept {
+        return symbol_generation_invalidated_.load(std::memory_order_acquire);
+    }
+
+    void record_truncated_frame() noexcept {
+        dict_.truncated_frame_count.fetch_add(1u, std::memory_order_relaxed);
     }
 
     [[nodiscard]] mw_stack_slot_bootstrap_v1 make_bootstrap(uint32_t pid) const noexcept {
@@ -221,9 +269,12 @@ public:
         return b;
     }
 
-    [[nodiscard]] mw_stack_slot_v1* find_slot(int32_t tid) noexcept {
+    [[nodiscard]] mw_stack_slot_v1* find_slot(int32_t tid, uint32_t hint = kMaxSlots) noexcept {
         if (tid <= 0) {
             return nullptr;
+        }
+        if (hint < kMaxSlots && slots_[hint].tid.load(std::memory_order_acquire) == tid) {
+            return &slots_[hint];
         }
         for (uint32_t i = 0; i < kMaxSlots; ++i) {
             if (slots_[i].tid.load(std::memory_order_acquire) == tid) {
@@ -244,6 +295,7 @@ public:
         out.flags = slot.flags;
         out.invocation_id = slot.invocation_id;
         out.symbol_generation = slot.symbol_generation;
+        out.primary_operand = slot.primary_operand;
         out.binding_kind = slot.binding_kind;
         const uint32_t clamped_depth = (slot.depth > kMaxFrames) ? kMaxFrames : slot.depth;
         out.depth = clamped_depth;
@@ -255,12 +307,12 @@ public:
         }
     }
 
-    [[nodiscard]] mw_stack_slot_v1* acquire_slot(int32_t tid) noexcept {
+    [[nodiscard]] mw_stack_slot_v1* acquire_slot(int32_t tid, uint32_t hint = kMaxSlots) noexcept {
         if (tid <= 0) {
             return nullptr;
         }
         // Return existing slot if this thread already owns one.
-        if (mw_stack_slot_v1* existing = find_slot(tid); existing != nullptr) {
+        if (mw_stack_slot_v1* existing = find_slot(tid, hint); existing != nullptr) {
             return existing;
         }
         // Claim an unused slot (tid == 0 -> tid).
@@ -276,14 +328,15 @@ public:
                 return &slots_[i];
             }
         }
+        dict_.slot_overflow_count.fetch_add(1u, std::memory_order_relaxed);
         return nullptr;
     }
 
-    void release_slot(int32_t tid) noexcept {
+    void release_slot(int32_t tid, uint32_t hint = kMaxSlots) noexcept {
         if (tid <= 0) {
             return;
         }
-        if (mw_stack_slot_v1* slot = find_slot(tid); slot != nullptr) {
+        if (mw_stack_slot_v1* slot = find_slot(tid, hint); slot != nullptr) {
             if (SlotNestingMeta* meta = meta_for_slot(slot); meta != nullptr) {
                 *meta = {};
             }
@@ -292,11 +345,12 @@ public:
         }
     }
 
-    // Seqlock write protocol:
-    //   1. Advance seq to odd (seq = s + 1)
-    //   2. Release fence so readers on weakly ordered CPUs (aarch64) observe odd before payloads
-    //   3. Write metadata fields and frames[0..depth)
-    //   4. Advance seq to even (seq = odd + 1) with release ordering
+    // Seqlock write protocol (C++20 / ARMv8 & signal-reentrancy safe):
+    //   1. If seq is already odd (interrupted write), return early without advancing to even.
+    //   2. Advance seq to odd (seq = s + 1).
+    //   3. Emit acq_rel thread fence and signal fence so readers observe odd before payloads.
+    //   4. Write metadata fields and frames[0..depth).
+    //   5. Emit release signal fence and advance seq to even (seq = odd + 1) with release ordering.
     static void publish_slot(
         mw_stack_slot_v1& slot,
         uint32_t flags,
@@ -304,17 +358,23 @@ public:
         uint64_t symbol_generation,
         uint32_t binding_kind,
         const mw_stack_slot_frame_v1* frames,
-        uint32_t depth) noexcept {
-        const uint32_t clamped_depth = (depth > kMaxFrames) ? kMaxFrames : depth;
+        uint32_t depth,
+        uint64_t primary_operand = 0u) noexcept {
         const uint64_t s = slot.seq.load(std::memory_order_relaxed);
-        const uint64_t odd = (s & 1u) ? s : (s + 1u);
+        if ((s & 1u) != 0u) {
+            return;
+        }
+        const uint32_t clamped_depth = (depth > kMaxFrames) ? kMaxFrames : depth;
+        const uint64_t odd = s + 1u;
 
         slot.seq.store(odd, std::memory_order_relaxed);
-        std::atomic_thread_fence(std::memory_order_release);
+        std::atomic_thread_fence(std::memory_order_acq_rel);
+        std::atomic_signal_fence(std::memory_order_acq_rel);
 
         slot.flags = flags;
         slot.invocation_id = invocation_id;
         slot.symbol_generation = symbol_generation;
+        slot.primary_operand = primary_operand;
         slot.binding_kind = binding_kind;
         slot.depth = clamped_depth;
         if (clamped_depth > 0u && frames != nullptr) {
@@ -324,11 +384,12 @@ public:
                 static_cast<std::size_t>(clamped_depth) * sizeof(mw_stack_slot_frame_v1));
         }
 
+        std::atomic_signal_fence(std::memory_order_release);
         slot.seq.store(odd + 1u, std::memory_order_release);
     }
 
     static void clear_slot(mw_stack_slot_v1& slot) noexcept {
-        publish_slot(slot, 0u, 0u, 0u, MW_BINDING_UNKNOWN, nullptr, 0u);
+        publish_slot(slot, 0u, 0u, 0u, MW_BINDING_UNKNOWN, nullptr, 0u, 0u);
     }
 
     // Append-only dictionary interning under mutex.
@@ -338,7 +399,11 @@ public:
         std::string_view owner,
         std::string_view name,
         std::string_view desc,
-        uint16_t flags = 0u) noexcept {
+        uint16_t flags = 0u,
+        bool* overflow_out = nullptr) noexcept {
+        if (overflow_out != nullptr) {
+            *overflow_out = false;
+        }
         if (owner.size() > 0xFFFFu || name.size() > 0xFFFFu || desc.size() > 0xFFFFu) {
             return std::nullopt;
         }
@@ -361,12 +426,20 @@ public:
 
             const uint32_t id = dict_.entry_count.load(std::memory_order_relaxed);
             if (id >= kMaxDictEntries) {
+                dict_.dict_entry_overflow_count.fetch_add(1u, std::memory_order_relaxed);
+                if (overflow_out != nullptr) {
+                    *overflow_out = true;
+                }
                 return std::nullopt;
             }
 
             const uint32_t used = dict_.string_bytes_used.load(std::memory_order_relaxed);
             const std::size_t needed = owner.size() + name.size() + desc.size();
             if (needed > kMaxDictStringBytes || used > (kMaxDictStringBytes - static_cast<uint32_t>(needed))) {
+                dict_.dict_string_overflow_count.fetch_add(1u, std::memory_order_relaxed);
+                if (overflow_out != nullptr) {
+                    *overflow_out = true;
+                }
                 return std::nullopt;
             }
 
@@ -529,7 +602,8 @@ public:
                     uint32_t restored_flags = saved_.flags;
                     if ((restored_flags & MW_SLOT_FLAG_VIRTUAL_THREAD) == 0u &&
                         saved_.depth > 0u &&
-                        current_gen != saved_.symbol_generation) {
+                        (current_gen != saved_.symbol_generation ||
+                         (table_ != nullptr && table_->is_symbol_generation_invalidated()))) {
                         restored_flags |= MW_SLOT_FLAG_GENERATION_INVALID;
                     }
                     publish_slot(
@@ -539,7 +613,8 @@ public:
                         current_gen,
                         saved_.binding_kind,
                         saved_.frames,
-                        saved_.depth);
+                        saved_.depth,
+                        saved_.primary_operand);
                 }
             } else if (meta == nullptr || meta->nesting_depth == 0u) {
                 clear_slot(*slot_);
@@ -572,6 +647,7 @@ private:
     mw_stack_dict_v1 dict_{};
     std::atomic<uint64_t> invocation_counter_{0u};
     std::atomic<uint64_t> symbol_generation_{1u};
+    std::atomic<bool> symbol_generation_invalidated_{false};
     std::mutex dict_mutex_;
     std::unordered_map<std::string, uint32_t> dict_index_;
 };

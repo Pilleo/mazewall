@@ -112,6 +112,14 @@ class PathRouterTest {
         assertFalse(modeAOnly.runConfined)
         assertTrue(modeAOnly.runNative)
 
+        val stackSlotNative = PathRouter.classifyPaths(listOf("profiler/native/src/stack_slot_agent.cpp"))
+        assertFalse(stackSlotNative.runConfined)
+        assertTrue(stackSlotNative.runNative)
+
+        val stackSlotKotlin = PathRouter.classifyPaths(listOf("profiler/src/main/kotlin/io/mazewall/profiler/internal/stackslot/JvmtiStackSlotReader.kt"))
+        assertFalse(stackSlotKotlin.runConfined)
+        assertTrue(stackSlotKotlin.runNative)
+
         val enforcerFfi = PathRouter.classifyPaths(listOf("enforcer/src/main/kotlin/io/mazewall/ffi/enforcer/internal/OwnedStackScopingBootstrap.kt"))
         assertTrue(enforcerFfi.runNative)
         assertTrue(enforcerFfi.runConfined)

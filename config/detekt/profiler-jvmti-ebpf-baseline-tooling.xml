@@ -1,0 +1,224 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>CognitiveComplexMethod:TierEContainerRun.kt:TierEContainerRun$public fun stopForRecovery</ID>
+    <ID>CognitiveComplexMethod:TierECpuSamples.kt:TierECollectorCpuSample$public fun sample: Validation</ID>
+    <ID>CognitiveComplexMethod:TierEExecutionProfile.kt:TierEExecutionProfile.Companion$public fun parse: TierEExecutionProfile</ID>
+    <ID>CognitiveComplexMethod:TierEFixtureVerdict.kt:TierEFixtureVerdict$public fun validate: String</ID>
+    <ID>CognitiveComplexMethod:TierENativeFixtureBuild.kt:TierENativeFixtureBuild$public fun prepare: Path</ID>
+    <ID>CognitiveComplexMethod:TierEProfileJson.kt:TierEProfileJson$fun requireUniqueKeys</ID>
+    <ID>CognitiveComplexMethod:TierERealPidReuseProbe.kt:TierERealPidReuseProbe$public fun run: JsonObject</ID>
+    <ID>CognitiveComplexMethod:TierERunConfiguration.kt:TierERunConfiguration$public fun validate: TierERunConfiguration</ID>
+    <ID>CognitiveComplexMethod:TierERunConfiguration.kt:TierERunConfiguration.Companion$public fun load: TierERunConfiguration</ID>
+    <ID>CognitiveComplexMethod:TierESharedOpenatOracleWorkload.kt:TierESharedOpenatOracleWorkload$@JvmStatic fun main</ID>
+    <ID>CognitiveComplexMethod:TierESharedOpenatOracleWorkload.kt:TierESharedOpenatOracleWorkload.Prepared$fun runBatches: List&lt;Batch&gt;</ID>
+    <ID>CognitiveComplexMethod:TierESplitCoverageVerifier.kt:TierESplitCoverageVerifier$public fun verify: JsonObject</ID>
+    <ID>CognitiveComplexMethod:TierESplitFixtureController.kt:TierESplitFixtureController$private fun execute</ID>
+    <ID>CognitiveComplexMethod:TierESplitFixtureController.kt:TierESplitFixtureController$public fun run</ID>
+    <ID>CognitiveComplexMethod:UserNotifOracleSmoke.kt:UserNotifOracleSmoke$@JvmStatic public fun main</ID>
+    <ID>CyclomaticComplexMethod:TierEContainerRun.kt:TierEContainerRun$private fun cleanupSharedDirectory</ID>
+    <ID>CyclomaticComplexMethod:TierEContainerRun.kt:TierEContainerRun$public fun stopForRecovery</ID>
+    <ID>CyclomaticComplexMethod:TierECoveragePaths.kt:TierECoveragePaths$fun invoke: Int</ID>
+    <ID>CyclomaticComplexMethod:TierECpuSamples.kt:TierECollectorCpuSample$public fun sample: Validation</ID>
+    <ID>CyclomaticComplexMethod:TierECpuSamples.kt:TierETargetCpuSample$public fun validate: Validation</ID>
+    <ID>CyclomaticComplexMethod:TierEExecutionProfile.kt:TierEExecutionProfile.Companion$public fun parse: TierEExecutionProfile</ID>
+    <ID>CyclomaticComplexMethod:TierEFixtureVerdict.kt:TierEFixtureVerdict$public fun validate: String</ID>
+    <ID>CyclomaticComplexMethod:TierELegacyFixtureLaunch.kt:TierELegacyFixtureLaunch.Companion$public fun translate: TierELegacyFixtureLaunch</ID>
+    <ID>CyclomaticComplexMethod:TierENativeFixtureBuild.kt:TierENativeFixtureBuild$public fun prepare: Path</ID>
+    <ID>CyclomaticComplexMethod:TierEOperationOracle.kt:TierEOperationOracle$fun evaluate: Report</ID>
+    <ID>CyclomaticComplexMethod:TierEProfileJson.kt:TierEProfileJson$fun requireUniqueKeys</ID>
+    <ID>CyclomaticComplexMethod:TierERealPidReuseProbe.kt:TierERealPidReuseProbe$public fun run: JsonObject</ID>
+    <ID>CyclomaticComplexMethod:TierERunConfiguration.kt:TierERunConfiguration$public fun validate: TierERunConfiguration</ID>
+    <ID>CyclomaticComplexMethod:TierERunConfiguration.kt:TierERunConfiguration.Companion$public fun load: TierERunConfiguration</ID>
+    <ID>CyclomaticComplexMethod:TierESplitCoverageVerifier.kt:TierESplitCoverageVerifier$public fun verify: JsonObject</ID>
+    <ID>CyclomaticComplexMethod:TierESplitFixtureController.kt:TierESplitFixtureController$private fun execute</ID>
+    <ID>CyclomaticComplexMethod:TierESplitFixtureController.kt:TierESplitFixtureController$public fun run</ID>
+    <ID>CyclomaticComplexMethod:TierESplitOperationVerifier.kt:TierESplitOperationVerifier$public fun verify: JsonObject</ID>
+    <ID>CyclomaticComplexMethod:UserNotifOracleSmoke.kt:UserNotifOracleSmoke$@JvmStatic public fun main</ID>
+    <ID>ForbiddenMethodCall:TierECommonFileWorkload.kt:TierECommonFileWorkload$lowercase()</ID>
+    <ID>ForbiddenMethodCall:TierEContainerBuildContext.kt:runCatching { Files.walk(context).use { stream -&gt; stream.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) } }</ID>
+    <ID>ForbiddenMethodCall:TierEContainerRun.kt:TierEContainerRun$lowercase()</ID>
+    <ID>ForbiddenMethodCall:TierENativeFixtureBuild.kt:TierENativeFixtureBuild$runCatching { Path.of(it).toRealPath() }</ID>
+    <ID>ForbiddenMethodCall:TierENativeFixtureBuild.kt:TierENativeFixtureBuild$uppercase()</ID>
+    <ID>ForbiddenMethodCall:TierERunConfiguration.kt:TierERunConfiguration.Companion$lowercase()</ID>
+    <ID>ForbiddenMethodCall:TierESharedOpenatOracleWorkload.kt:TierESharedOpenatOracleWorkload$lowercase()</ID>
+    <ID>ForbiddenMethodCall:TierESharedOpenatOracleWorkload.kt:TierESharedOpenatOracleWorkload.Prepared$lowercase()</ID>
+    <ID>ForbiddenMethodCall:TierESharedOpenatOracleWorkload.kt:TierESharedOpenatOracleWorkload.Prepared$runCatching { UnixDispatcher.close(fd) }</ID>
+    <ID>ForbiddenMethodCall:TierESplitBenchmarkTarget.kt:TierESplitBenchmarkTarget$lowercase()</ID>
+    <ID>ForbiddenMethodCall:TierEWriteOracleWorkload.kt:TierEWriteOracleWorkload$lowercase()</ID>
+    <ID>ForbiddenMethodCall:UserNotifOracleSmoke.kt:UserNotifOracleSmoke$lowercase()</ID>
+    <ID>LargeClass:TierESplitFixtureController.kt:TierESplitFixtureController</ID>
+    <ID>LongMethod:TierELegacyFixtureLaunch.kt:TierELegacyFixtureLaunch.Companion$public fun translate: TierELegacyFixtureLaunch</ID>
+    <ID>LongMethod:TierERunConfiguration.kt:TierERunConfiguration.Companion$public fun load: TierERunConfiguration</ID>
+    <ID>LongMethod:TierESplitFixtureController.kt:TierESplitFixtureController$private fun execute</ID>
+    <ID>LongMethod:TierESplitFixtureController.kt:TierESplitFixtureController$public fun run</ID>
+    <ID>LongMethod:UserNotifOracleSmoke.kt:UserNotifOracleSmoke$@JvmStatic public fun main</ID>
+    <ID>LongParameterList:TierESplitFixtureController.kt:TierESplitFixtureController$private fun execute</ID>
+    <ID>LongParameterList:TierESplitFixtureController.kt:TierESplitFixtureController$public fun run</ID>
+    <ID>MagicNumber:JvmtiEbpfToolsMain.kt:3</ID>
+    <ID>MagicNumber:TierECommonFileWorkload.kt:TierECommonFileWorkload$0x5a</ID>
+    <ID>MagicNumber:TierECommonFileWorkload.kt:TierECommonFileWorkload$0xff</ID>
+    <ID>MagicNumber:TierECommonFileWorkload.kt:TierECommonFileWorkload$3</ID>
+    <ID>MagicNumber:TierECommonFileWorkload.kt:TierECommonFileWorkload$31</ID>
+    <ID>MagicNumber:TierECommonFileWorkload.kt:TierECommonFileWorkload$6</ID>
+    <ID>MagicNumber:TierECoverageOracle.kt:TierECoverageOracle$0x5a5aL</ID>
+    <ID>MagicNumber:TierECoverageOracle.kt:TierECoverageOracle$24</ID>
+    <ID>MagicNumber:TierECoverageOracle.kt:TierECoverageOracle$72</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$10</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$11</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$12</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$13</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$14</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$15</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$16</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$17</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$18</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$19</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$20</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$21</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$22</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$23</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$24</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$25</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$26</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$27</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$28</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$29</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$3</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$30</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$31</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$32</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$33</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$34</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$35</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$36</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$37</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$38</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$39</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$4</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$40</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$41</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$42</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$43</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$44</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$45</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$46</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$47</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$48</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$49</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$5</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$50</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$51</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$52</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$53</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$54</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$55</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$56</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$57</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$58</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$59</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$6</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$60</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$61</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$62</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$63</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$64</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$65</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$66</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$67</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$68</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$69</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$7</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$70</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$71</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$8</ID>
+    <ID>MagicNumber:TierECoveragePaths.kt:TierECoveragePaths$9</ID>
+    <ID>MagicNumber:TierECpuSamples.kt:9_007_199_254_740_991L</ID>
+    <ID>MagicNumber:TierECpuSamples.kt:TierECollectorCpuSample$20</ID>
+    <ID>MagicNumber:TierEExecutionProfile.kt:TierEDeadlines.Companion$10</ID>
+    <ID>MagicNumber:TierEExecutionProfile.kt:TierEDeadlines.Companion$600</ID>
+    <ID>MagicNumber:TierEExecutionProfile.kt:TierEDeadlines.Companion$90</ID>
+    <ID>MagicNumber:TierEFixtureController.kt:TierEFixtureController$30</ID>
+    <ID>MagicNumber:TierEFixtureEnvelope.kt:TierEFixtureEnvelope$0x4d5aL</ID>
+    <ID>MagicNumber:TierEFixtureEnvelope.kt:TierEFixtureEnvelope$0x4d5bL</ID>
+    <ID>MagicNumber:TierEFixtureEnvelope.kt:TierEFixtureEnvelope$40</ID>
+    <ID>MagicNumber:TierEFixtureVerdict.kt:TierEFixtureVerdict$24</ID>
+    <ID>MagicNumber:TierERealPidReuseProbe.kt:TierERealPidReuseProbe$19</ID>
+    <ID>MagicNumber:TierERealPidReuseProbe.kt:TierERealPidReuseProbe$20</ID>
+    <ID>MagicNumber:TierERealPidReuseProbe.kt:TierERealPidReuseProbe$60</ID>
+    <ID>MagicNumber:TierERunConfiguration.kt:TierERunConfiguration$24</ID>
+    <ID>MagicNumber:TierERunConfiguration.kt:TierERunConfiguration$72</ID>
+    <ID>MagicNumber:TierERunConfiguration.kt:TierERunConfiguration.Companion$10</ID>
+    <ID>MagicNumber:TierERunConfiguration.kt:TierERunConfiguration.Companion$23063</ID>
+    <ID>MagicNumber:TierERunConfiguration.kt:TierERunConfiguration.Companion$24</ID>
+    <ID>MagicNumber:TierERunConfiguration.kt:TierERunConfiguration.Companion$3</ID>
+    <ID>MagicNumber:TierERunConfiguration.kt:TierERunConfiguration.Companion$65_536L</ID>
+    <ID>MagicNumber:TierERunConfiguration.kt:TierERunConfiguration.Companion$72</ID>
+    <ID>MagicNumber:TierESharedOpenatOracleWorkload.kt:TierESharedOpenatOracleWorkload$0x1000</ID>
+    <ID>MagicNumber:TierESharedOpenatOracleWorkload.kt:TierESharedOpenatOracleWorkload$1_442_695_040_888_963_407L</ID>
+    <ID>MagicNumber:TierESharedOpenatOracleWorkload.kt:TierESharedOpenatOracleWorkload$3</ID>
+    <ID>MagicNumber:TierESharedOpenatOracleWorkload.kt:TierESharedOpenatOracleWorkload$6</ID>
+    <ID>MagicNumber:TierESharedOpenatOracleWorkload.kt:TierESharedOpenatOracleWorkload$6_364_136_223_846_793_005L</ID>
+    <ID>MagicNumber:TierESharedOpenatOracleWorkload.kt:TierESharedOpenatOracleWorkload.Prepared$31</ID>
+    <ID>MagicNumber:TierESharedOpenatOracleWorkload.kt:TierESharedOpenatOracleWorkload.Profile$16</ID>
+    <ID>MagicNumber:TierESharedOpenatOracleWorkload.kt:TierESharedOpenatOracleWorkload.Profile$1_500_000</ID>
+    <ID>MagicNumber:TierESharedOpenatOracleWorkload.kt:TierESharedOpenatOracleWorkload.Profile$256</ID>
+    <ID>MagicNumber:TierESharedOpenatOracleWorkload.kt:TierESharedOpenatOracleWorkload.Profile$32</ID>
+    <ID>MagicNumber:TierESharedOpenatOracleWorkload.kt:TierESharedOpenatOracleWorkload.Profile$64</ID>
+    <ID>MagicNumber:TierESharedOpenatOracleWorkload.kt:TierESharedOpenatOracleWorkload.Profile$8_000_000</ID>
+    <ID>MagicNumber:TierESharedOpenatOracleWorkload.kt:TierESharedOpenatOracleWorkload.Profile$8_192</ID>
+    <ID>MagicNumber:TierESharedOpenatOracleWorkload.kt:TierESharedOpenatOracleWorkload.RateController.Companion$1_000_000_000L</ID>
+    <ID>MagicNumber:TierESplitBenchmarkTarget.kt:TierESplitBenchmarkTarget.Arguments.Companion$10</ID>
+    <ID>MagicNumber:TierESplitBenchmarkTarget.kt:TierESplitBenchmarkTarget.Arguments.Companion$11</ID>
+    <ID>MagicNumber:TierESplitBenchmarkTarget.kt:TierESplitBenchmarkTarget.Arguments.Companion$3</ID>
+    <ID>MagicNumber:TierESplitBenchmarkTarget.kt:TierESplitBenchmarkTarget.Arguments.Companion$4</ID>
+    <ID>MagicNumber:TierESplitBenchmarkTarget.kt:TierESplitBenchmarkTarget.Arguments.Companion$5</ID>
+    <ID>MagicNumber:TierESplitBenchmarkTarget.kt:TierESplitBenchmarkTarget.Arguments.Companion$6</ID>
+    <ID>MagicNumber:TierESplitBenchmarkTarget.kt:TierESplitBenchmarkTarget.Arguments.Companion$7</ID>
+    <ID>MagicNumber:TierESplitBenchmarkTarget.kt:TierESplitBenchmarkTarget.Arguments.Companion$8</ID>
+    <ID>MagicNumber:TierESplitBenchmarkTarget.kt:TierESplitBenchmarkTarget.Arguments.Companion$9</ID>
+    <ID>MagicNumber:TierESplitFixtureController.kt:TierESplitFixtureController$10</ID>
+    <ID>MagicNumber:TierESplitFixtureController.kt:TierESplitFixtureController$1024</ID>
+    <ID>MagicNumber:TierESplitFixtureController.kt:TierESplitFixtureController$137</ID>
+    <ID>MagicNumber:TierESplitFixtureController.kt:TierESplitFixtureController$15</ID>
+    <ID>MagicNumber:TierESplitFixtureController.kt:TierESplitFixtureController$20</ID>
+    <ID>MagicNumber:TierESplitFixtureController.kt:TierESplitFixtureController$30</ID>
+    <ID>MagicNumber:TierESplitFixtureController.kt:TierESplitFixtureController$35</ID>
+    <ID>MagicNumber:TierESplitFixtureController.kt:TierESplitFixtureController$4096</ID>
+    <ID>MagicNumber:TierESplitFixtureController.kt:TierESplitFixtureController$5</ID>
+    <ID>MagicNumber:TierESplitFixtureController.kt:TierESplitFixtureController$6</ID>
+    <ID>MagicNumber:TierESplitFixtureController.kt:TierESplitFixtureController$75</ID>
+    <ID>MagicNumber:TierESplitFixtureController.kt:TierESplitFixtureController$80</ID>
+    <ID>MagicNumber:TierESplitFixtureController.kt:TierESplitFixtureController$8192</ID>
+    <ID>MagicNumber:TierEWriteOracleWorkload.kt:TierEWriteOracleWorkload$3</ID>
+    <ID>MagicNumber:TierEWriteOracleWorkload.kt:TierEWriteOracleWorkload$31</ID>
+    <ID>MagicNumber:TierEWriteOracleWorkload.kt:TierEWriteOracleWorkload$6</ID>
+    <ID>MagicNumber:UserNotifOracleSmoke.kt:UserNotifOracleSmoke$12</ID>
+    <ID>MagicNumber:UserNotifOracleSmoke.kt:UserNotifOracleSmoke$1_000L</ID>
+    <ID>MagicNumber:UserNotifOracleSmoke.kt:UserNotifOracleSmoke$8</ID>
+    <ID>MaxFileLength:TierESplitFixtureController.kt:io.mazewall.profiler.jvmtiebpf.tools.controller.TierESplitFixtureController.kt</ID>
+    <ID>MaxLineLength:TierESharedOpenatOracleWorkload.kt:TierESharedOpenatOracleWorkload$"tier-e-shared-openat-oracle-batch: phase=${batch.phase.name.lowercase()} index=${batch.index} operations=${batch.result.completedOperations} checksum=${batch.result.checksum} profile=${profile.wireName} verified=true workloadNs=${batch.result.workloadNanos}"</ID>
+    <ID>MaxLineLength:UserNotifOracleSmoke.kt:UserNotifOracleSmoke$"user-notif-oracle-batch: phase=${batch.phase.name.lowercase()} index=${batch.index} operations=${batch.result.completedOperations} checksum=${batch.result.checksum} workloadNs=${batch.result.workloadNanos}"</ID>
+    <ID>MissingUseCall:TierESplitBenchmarkTarget.kt:TierESplitBenchmarkTarget$DataInputStream(Channels.newInputStream(channel))</ID>
+    <ID>MissingUseCall:TierESplitBenchmarkTarget.kt:TierESplitBenchmarkTarget$DataOutputStream(Channels.newOutputStream(channel))</ID>
+    <ID>MissingUseCall:TierESplitFixtureController.kt:TierESplitFixtureController$TierEContainerRun(endpoint, runId, artifacts, ownedShared = shared)</ID>
+    <ID>ReturnCount:TierEContainerRun.kt:TierEContainerRun$private fun stopAndRemoveContainer</ID>
+    <ID>ReturnCount:TierECpuSamples.kt:TierECollectorCpuSample$fun stat: Triple&lt;Long, Long, Long&gt;?</ID>
+    <ID>ReturnCount:TierECpuSamples.kt:TierECollectorCpuSample$public fun sample: Validation</ID>
+    <ID>ReturnCount:TierECpuSamples.kt:TierETargetCpuSample$public fun validate: Validation</ID>
+    <ID>ReturnCount:TierESplitFixtureController.kt:TierESplitFixtureController$private fun execute</ID>
+    <ID>SpreadOperator:TierESplitFixtureController.kt:TierESplitFixtureController$( "run", "-d", "--name", collectorName, "--privileged", "--pid=host", "--userns=host", *collectorCpu.toTypedArray(), "-v", "$shared:/shared", "-v", "$root:$root:ro", "-w", root.toString(), "-e", "TIER_E_SOCKET=/shared/control.sock", *(if (config.scenario.socketAccess == "group") arrayOf("-e", "TIER_E_SOCKET_GID=$gid") else emptyArray()), "-e", "TIER_E_TARGET_REGISTRATION=/shared/target.properties", "-e", "TIER_E_DEFINITION_ROOT=/shared/definitions", "-e", "TIER_E_EVIDENCE_ROOT=/shared/evidence", "-e", "TIER_E_MARKER_VERSION=$markerVersion", "-e", "TIER_E_COVERAGE_RECOVERY_MODE=${config.fixture.recoveryMode}", "-e", "TIER_E_RECOVERY_MAP_CAPACITY=4096", "-e", "TIER_E_SPLIT_NEGATIVE_IDENTITY_CASE=${config.scenario.identityCase ?: ""}", *( if (config.scenario.identityCase == "simulated-reuse") { arrayOf("-e", "TIER_E_BENCHMARK_REUSE_MARKER=/shared/reused") } else { emptyArray() } ), "-e", "TIER_E_SPLIT_BENCHMARK=${if (config.scenario.benchmark || config.scenario.identityCase == "real-reuse") 1 else 0}", "-e", "TIER_E_BENCHMARK_PHASES=${if (benchmarkPhases) 1 else 0}", "-e", "TIER_E_COLLECTOR_RECEIPT_CLOCK=${if (benchmarkPhases) "monotonic" else "disabled"}", "-e", "TIER_E_LIVE_SNAPSHOT_ADMISSION=${if (config.scenario.liveSnapshots) 1 else 0}", *coverageArguments.toTypedArray(), *retentionArguments.toTypedArray(), "-e", "TIER_E_TERMINAL_ARTIFACT_WAIT_MILLIS=${if (negativeArtifact == null) 30000 else 1000}", *faultArguments.toTypedArray(), image, "bash", "-lc", "mountpoint -q /sys/kernel/tracing || mount -t tracefs tracefs /sys/kernel/tracing; " + "if [ \"\$TIER_E_SPLIT_NEGATIVE_IDENTITY_CASE\" = stale ]; then " + "target_pid=\$(sed -n 's/^pid=//p' /shared/target.properties); " + "start=\$(awk '{print \$22}' \"/proc/\${target_pid}/stat\"); " + "sed -i \"s/^process_incarnation=.*/process_incarnation=\$((start + 1))/\" /shared/target.properties; " + "fi; exec profiler-jvmti-ebpf/build/install/jvmti-ebpf-daemon/bin/jvmti-ebpf-daemon", )</ID>
+    <ID>SpreadOperator:TierESplitFixtureController.kt:TierESplitFixtureController$( "run", "-d", "--name", targetName, "--user", "$uid:$gid", "--cap-drop", "ALL", *targetCpu.toTypedArray(), "-v", "$shared:/shared", "-v", "$root:/workspace:ro", "-w", "/shared", "-e", "TIER_E_MARKER_OFFSET=$markerOffset", "-e", "TIER_E_COVERAGE_OPERATIONS=${config.fixture.operations}", "-e", "TIER_E_COVERAGE_SEED=$seed", "-e", "JAVA_TOOL_OPTIONS=-Dmazewall.tier-e.workload-profile=$workloadProfile", "-e", "TIER_E_SPLIT_EMISSION_MODE=${config.fixture.emissionMode}", "-e", "TIER_E_SPLIT_MARKER_BACKEND=${config.scenario.markerBackend}", "-e", "TIER_E_AGENT_OPTIONS=$options", "-e", "TIER_E_SPLIT_COVERAGE_BASELINE=${if (config.scenario.baseline) 1 else 0}", "-e", "TIER_E_TARGET_CPU_OUT=target-cpu.json", *( if (config.scenario.identityCase == "simulated-reuse") { arrayOf("-e", "TIER_E_SPLIT_SIMULATE_PID_REUSE_MARKER=/shared/reused") } else if (config.scenario.identityCase == "real-reuse") { arrayOf("-e", "TIER_E_SPLIT_REAL_REUSE_READY=/shared/real-reuse-ready") } else { emptyArray() } ), image, "java", "--add-opens=java.base/sun.nio.fs=ALL-UNNAMED", "--enable-native-access=ALL-UNNAMED", *agentArgument.toTypedArray(), "-cp", classpath, *targetArguments.toTypedArray(), )</ID>
+    <ID>ThrowsCount:TierERunConfiguration.kt:TierERunConfiguration.Companion$public fun load: TierERunConfiguration</ID>
+    <ID>TooGenericExceptionCaught:TierECpuSamples.kt:TierECollectorCpuSample$_: Exception</ID>
+    <ID>TooGenericExceptionCaught:TierECpuSamples.kt:TierETargetCpuSample$_: Exception</ID>
+    <ID>TooManyFunctions:TierECoveragePaths.kt:TierECoveragePaths</ID>
+    <ID>UseCheckOrError:TierEContainerRun.kt:TierEContainerRun$throw IllegalStateException(failures.joinToString("; "))</ID>
+    <ID>UseIsNullOrEmpty:TierECoverageOracle.kt:TierECoverageOracle$expectedOperations == null || expectedOperations.isEmpty()</ID>
+    <ID>UseOrEmpty:TierESplitFixtureController.kt:TierESplitFixtureController$config.scenario.identityCase ?: ""</ID>
+    <ID>UseRequire:JvmtiEbpfToolsMain.kt:throw IllegalArgumentException( "$EBPF_AGENT_NAME cannot be used with --mode jvmti-usernotif; " + "use $STACK_SLOT_AGENT_NAME for --mode jvmti-usernotif, or pass --mode ebpf / --mode jvmti-only", )</ID>
+    <ID>UseRequire:JvmtiEbpfToolsMain.kt:throw IllegalArgumentException( "$STACK_SLOT_AGENT_NAME requires --mode jvmti-usernotif (got $collectionMode); " + "use $EBPF_AGENT_NAME for --mode ebpf or --mode jvmti-only", )</ID>
+    <ID>UseRequireNotNull:TierESplitOperationVerifier.kt:TierESplitOperationVerifier$require(value != null) { "Missing $field" }</ID>
+  </CurrentIssues>
+</SmellBaseline>

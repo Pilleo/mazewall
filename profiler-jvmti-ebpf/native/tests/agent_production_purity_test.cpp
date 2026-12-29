@@ -6,6 +6,7 @@
 #include <elf.h>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -28,6 +29,28 @@ bool contains_bytes(const std::vector<std::uint8_t>& haystack, std::string_view 
         reinterpret_cast<const std::uint8_t*>(needle.data()),
         reinterpret_cast<const std::uint8_t*>(needle.data() + needle.size()));
     return found != end;
+}
+
+bool is_forbidden_undefined_symbol(std::string_view name) {
+    constexpr std::array<std::string_view, 13> kForbiddenExact = {
+        "execl",
+        "execlp",
+        "execle",
+        "execv",
+        "execvp",
+        "execve",
+        "execvpe",
+        "posix_spawn",
+        "posix_spawnp",
+        "fork",
+        "vfork",
+        "system",
+        "popen",
+    };
+    for (const auto forbidden : kForbiddenExact) {
+        if (name == forbidden) return true;
+    }
+    return false;
 }
 
 } // namespace
@@ -63,8 +86,18 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    const std::set<std::string> kExpectedExports = {
+        "Agent_OnLoad",
+        "Agent_OnUnload",
+        "mazewall_stack_marker",
+        "mazewall_stack_marker_v2",
+        "mazewall_symbolization_replacement_begin",
+        "mazewall_symbolization_replacement_end",
+    };
+
     bool found_dynsym = false;
     bool failed = false;
+    std::set<std::string> actual_exports;
 
     for (std::uint16_t i = 0; i < ehdr.e_shnum; ++i) {
         Elf64_Shdr shdr{};
@@ -104,10 +137,20 @@ int main(int argc, char** argv) {
                 return 1;
             }
             const std::string_view name(name_ptr, static_cast<std::size_t>(nul - name_ptr));
-            if (name == "execv") {
-                std::fprintf(stderr, "FORBIDDEN .dynsym symbol found: %.*s\n",
-                             static_cast<int>(name.size()), name.data());
-                failed = true;
+            if (name.empty()) continue;
+
+            if (sym.st_shndx == SHN_UNDEF) {
+                if (is_forbidden_undefined_symbol(name)) {
+                    std::fprintf(stderr, "FORBIDDEN undefined .dynsym symbol found: %.*s\n",
+                                 static_cast<int>(name.size()), name.data());
+                    failed = true;
+                }
+            } else {
+                const auto bind = ELF64_ST_BIND(sym.st_info);
+                // Check all non-local defined symbols, including STB_GNU_UNIQUE (10).
+                if (bind != STB_LOCAL) {
+                    actual_exports.emplace(name);
+                }
             }
         }
     }
@@ -117,13 +160,30 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    constexpr std::array<std::string_view, 9> kForbiddenStrings = {
+    if (actual_exports != kExpectedExports) {
+        std::fprintf(stderr, "EXPORT SET MISMATCH in %s:\n", argv[1]);
+        for (const auto& exp : actual_exports) {
+            if (!kExpectedExports.contains(exp)) {
+                std::fprintf(stderr, "  unexpected export: %s\n", exp.c_str());
+            }
+        }
+        for (const auto& exp : kExpectedExports) {
+            if (!actual_exports.contains(exp)) {
+                std::fprintf(stderr, "  missing export: %s\n", exp.c_str());
+            }
+        }
+        failed = true;
+    }
+
+    constexpr std::array<std::string_view, 11> kForbiddenStrings = {
         "force-exec-once",
         "fail-alloc=",
+        "fail-alloc=contained",
         "force-capture-failure-once",
         "capture-failure-gate=",
         "callback-suppression-probe",
         "callback-suppression-gate=",
+        "callbackSuppressionProbe",
         "lifecycle-barrier=",
         "lifecycle-gate=",
         "TierESharedOpenatOracleWorkload",

@@ -162,7 +162,15 @@ jobs:
                   if ! command -v clang >/dev/null 2>&1 || ! command -v clang++ >/dev/null 2>&1; then
                       sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends clang
                   fi
+                  cmake -S profiler-jvmti-ebpf/native -B "$RUNNER_TEMP/jvmti-ebpf-native-ci"
+                  cmake --build "$RUNNER_TEMP/jvmti-ebpf-native-ci" \
+                      --target mazewall_jvmti_ebpf_profiler mazewall_jvmti_ebpf_profiler_test_faults agent_workload_test_classes \
+                      -j"$(nproc)"
                   ./gradlew -PincludeJvmtiEbpfProfiler=true \
+                      -Dtier.e.agent="$RUNNER_TEMP/jvmti-ebpf-native-ci/libmazewall_jvmti_ebpf_profiler.so" \
+                      -Dtier.e.testFaultsAgent="$RUNNER_TEMP/jvmti-ebpf-native-ci/libmazewall_jvmti_ebpf_profiler_test_faults.so" \
+                      -Dtier.e.agentTestClasses="$RUNNER_TEMP/jvmti-ebpf-native-ci/agent-test-classes" \
+                      -Dtier.e.nativeTestsRequired=true \
                       :profiler-jvmti-ebpf:compileKotlin \
                       :profiler-jvmti-ebpf:compileToolingKotlin \
                       :profiler-jvmti-ebpf:compileTestKotlin \
@@ -174,9 +182,11 @@ jobs:
                       :profiler-jvmti-ebpf:detektMain \
                       :profiler-jvmti-ebpf:detektTooling \
                       :profiler-jvmti-ebpf:detektTest \
+                      :profiler-jvmti-ebpf:detektIntegrationTest \
                       :profiler-jvmti-ebpf:detektFreshJvmTest \
-                      :profiler-jvmti-ebpf:distStackSlotNative \
-                      :profiler-jvmti-ebpf:stackSlotIntegrationTest \
+                      :profiler-jvmti-ebpf:detektRootfulContainerTest \
+                      :profiler:distStackSlotNative \
+                      :profiler:stackSlotIntegrationTest \
                       --max-workers=2 --build-cache --configuration-cache --console=plain
             - name: Run Demo Checks
               if: github.event_name == 'pull_request' && needs.prepare-ci-tool.outputs.integrations_demos == 'true'
@@ -232,7 +242,7 @@ jobs:
               uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: ${{ runner.temp }}/ccache
-                  key: native-ccache-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('enforcer/native/**', 'profiler-jvmti-ebpf/native/**') }}
+                  key: native-ccache-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('enforcer/native/**', 'profiler/native/**', 'profiler-jvmti-ebpf/native/**') }}
                   restore-keys: |
                       native-ccache-v2-${{ runner.os }}-${{ runner.arch }}-
             - name: Run Native Stack Agent CMake and CTest
@@ -251,6 +261,10 @@ jobs:
                       -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
                   cmake --build "$RUNNER_TEMP/enforcer-native-build" -j"$(nproc)"
                   ctest --test-dir "$RUNNER_TEMP/enforcer-native-build" --output-on-failure -LE host-excluded
+                  cmake -S profiler/native -B "$RUNNER_TEMP/profiler-native-build" \
+                      -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+                  cmake --build "$RUNNER_TEMP/profiler-native-build" -j"$(nproc)"
+                  ctest --test-dir "$RUNNER_TEMP/profiler-native-build" --output-on-failure -LE host-excluded
                   cmake -S profiler-jvmti-ebpf/native -B "$RUNNER_TEMP/jvmti-ebpf-native-build" \
                       -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
                   cmake --build "$RUNNER_TEMP/jvmti-ebpf-native-build" -j"$(nproc)"
@@ -272,6 +286,13 @@ jobs:
                   ASAN_OPTIONS="halt_on_error=1:abort_on_error=1:detect_leaks=1" \
                       UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1" \
                       ctest --test-dir "$RUNNER_TEMP/enforcer-native-asan-build" --output-on-failure -L sanitizer -LE host-excluded
+                  cmake -S profiler/native -B "$RUNNER_TEMP/profiler-native-asan-build" \
+                      -DMAZEWALL_ENABLE_SANITIZERS=ON \
+                      -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+                  cmake --build "$RUNNER_TEMP/profiler-native-asan-build" --target mazewall_sanitizer_tests -j"$(nproc)"
+                  ASAN_OPTIONS="halt_on_error=1:abort_on_error=1:detect_leaks=1" \
+                      UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1" \
+                      ctest --test-dir "$RUNNER_TEMP/profiler-native-asan-build" --output-on-failure -L sanitizer -LE host-excluded
                   cmake -S profiler-jvmti-ebpf/native -B "$RUNNER_TEMP/jvmti-ebpf-native-asan-build" \
                       -DMAZEWALL_ENABLE_SANITIZERS=ON \
                       -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
@@ -284,7 +305,7 @@ jobs:
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: ${{ runner.temp }}/ccache
-                  key: native-ccache-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('enforcer/native/**', 'profiler-jvmti-ebpf/native/**') }}
+                  key: native-ccache-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('enforcer/native/**', 'profiler/native/**', 'profiler-jvmti-ebpf/native/**') }}
             - name: Set up Go
               if: needs.prepare-ci-tool.outputs.go_run == 'true' || needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true' || needs.prepare-ci-tool.outputs.ig_enricher_run == 'true'
               # zizmor: ignore[cache-poisoning] -- native-and-agentless is isolated and publishes no artifacts

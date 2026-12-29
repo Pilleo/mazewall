@@ -334,6 +334,7 @@ public class ProfilingCoverage internal constructor(
             environment: ProfileEnvironment,
             deniedIoUringAttempts: Int = 0,
             extraWarnings: List<String> = emptyList(),
+            stacks: StackAttribution = StackAttribution.SKIPPED,
         ): ProfilingCoverage {
             val collectorKind = ProfileCollectorKind.SUBPROCESS_USER_NOTIF
             val ioUring = inferIoUring(observations, environment, deniedIoUringAttempts)
@@ -370,7 +371,7 @@ public class ProfilingCoverage internal constructor(
                 processWide = true,
                 ioUring = ioUring,
                 pathResolution = pathQuality,
-                stacks = StackAttribution.SKIPPED,
+                stacks = stacks,
                 droppedEvents = droppedEvents,
                 drainComplete = drainComplete,
                 environment = environment,

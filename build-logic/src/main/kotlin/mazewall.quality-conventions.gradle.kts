@@ -33,7 +33,7 @@ configure<DetektExtension> {
     val sharedConfig = file("$rootDir/config/detekt/detekt.yml")
     val zone0Config = file("$rootDir/config/detekt/detekt-zone0.yml")
     if (sharedConfig.isFile) {
-        if (project.path != ":profiler-jvmti-ebpf" && !project.path.startsWith(":demos:") && zone0Config.isFile) {
+        if (!project.path.startsWith(":demos:") && zone0Config.isFile) {
             config.setFrom(files(sharedConfig, zone0Config))
         } else {
             config.setFrom(files(sharedConfig))
@@ -45,7 +45,7 @@ configure<DetektExtension> {
     }
     source.setFrom(files("src/main/kotlin"))
     failOnSeverity =
-        if (project.path == ":profiler-jvmti-ebpf" || project.path.startsWith(":demos:")) {
+        if (project.path.startsWith(":demos:")) {
             FailOnSeverity.Error
         } else {
             FailOnSeverity.Warning

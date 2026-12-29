@@ -42,6 +42,7 @@ import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import java.time.Duration
 import java.util.HexFormat
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.jar.JarEntry
 import java.util.jar.JarFile
@@ -461,7 +462,7 @@ class LiveCorridorSeedToEnforceIntegrationTest {
     ): String = System.getenv(name)?.takeIf { it.isNotBlank() } ?: default
 
     private fun discoverEndpoint(): ContainerEndpoint {
-        val engine = ContainerEngine.valueOf(env("TIER_E_CONTAINER_ENGINE", "docker").uppercase())
+        val engine = ContainerEngine.valueOf(env("TIER_E_CONTAINER_ENGINE", "docker").uppercase(Locale.ROOT))
         val uri =
             if (engine == ContainerEngine.PODMAN) {
                 System.getenv("MAZEWALL_CONTAINER_HOST")?.takeIf { it.isNotBlank() }

@@ -14,6 +14,7 @@ import org.junit.jupiter.api.extension.ParameterContext
 import org.junit.jupiter.api.extension.ParameterResolver
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Locale
 
 @Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION)
 @Retention(AnnotationRetention.RUNTIME)
@@ -33,7 +34,7 @@ public class TierERootfulExtension :
                         val root = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
                             .first { Files.exists(it.resolve("profiler-jvmti-ebpf/config/smoke.json")) }
                         val settings = TierERunConfiguration.load(root.resolve("profiler-jvmti-ebpf/config/smoke.json")).container
-                        ContainerEndpointDiscovery().discover(EndpointConfig(ContainerEngine.valueOf(settings.engine.uppercase()), settings.uri))
+                        ContainerEndpointDiscovery().discover(EndpointConfig(ContainerEngine.valueOf(settings.engine.uppercase(Locale.ROOT)), settings.uri))
                     } catch (error: Exception) {
                         EndpointSelection.Skipped("invalid Tier E profile/endpoint: ${error.message}")
                     }

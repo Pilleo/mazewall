@@ -1,8 +1,12 @@
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -20,6 +24,7 @@ public final class StackSlotAgentWorkload {
         Path root = Files.createTempDirectory("mw-stack-slot-workload-");
         try {
             exerciseFilesystem(root);
+            exerciseClassicFileIo(root);
             exerciseLoopbackNetwork();
             exerciseSubprocess();
             exerciseMissingFileErrno(root);
@@ -57,6 +62,36 @@ public final class StackSlotAgentWorkload {
         // unlink0 & rmdir0
         Files.delete(fileB);
         Files.delete(subDir);
+    }
+
+    private static void exerciseClassicFileIo(Path root) throws IOException {
+        Path classicFile = root.resolve("classic.bin");
+        byte[] payload = "fis-fos-raf".getBytes(StandardCharsets.UTF_8);
+
+        // FileOutputStream.open0
+        try (FileOutputStream fos = new FileOutputStream(classicFile.toFile(), false)) {
+            fos.write(payload);
+        }
+
+        // FileInputStream.open0
+        try (FileInputStream fis = new FileInputStream(classicFile.toFile())) {
+            byte[] read = fis.readAllBytes();
+            if (!new String(read, StandardCharsets.UTF_8).equals("fis-fos-raf")) {
+                throw new AssertionError("FileInputStream mismatch");
+            }
+        }
+
+        // RandomAccessFile.open0
+        try (RandomAccessFile raf = new RandomAccessFile(classicFile.toFile(), "rw")) {
+            raf.seek(0);
+            byte[] buf = new byte[payload.length];
+            raf.readFully(buf);
+            if (!new String(buf, StandardCharsets.UTF_8).equals("fis-fos-raf")) {
+                throw new AssertionError("RandomAccessFile mismatch");
+            }
+        }
+
+        Files.delete(classicFile);
     }
 
     private static void exerciseLoopbackNetwork() throws IOException {

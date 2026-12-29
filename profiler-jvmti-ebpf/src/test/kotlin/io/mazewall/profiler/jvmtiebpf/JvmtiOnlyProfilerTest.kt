@@ -175,9 +175,7 @@ class JvmtiOnlyProfilerTest {
     @OptIn(MazewallExperimental::class)
     @Test
     fun `unprivileged child JVM captures exact frames, paths, and exports LiveCorridorPlan without eBPF`() {
-        val found = agentLibrary()
-        assumeTrue(found != null) { "built libmazewall_jvmti_ebpf_profiler.so is required" }
-        val library = checkNotNull(found)
+        val library = requireOrAssumeAgentLibrary()
 
         val sourceDir = Files.createDirectories(tempDir.resolve("src"))
         val classesDir = Files.createDirectories(tempDir.resolve("classes"))
@@ -277,9 +275,7 @@ class JvmtiOnlyProfilerTest {
 
     @Test
     fun `unprivileged child JVM attributes open, unlink, mkdir, connect, and exec without eBPF`() {
-        val found = agentLibrary()
-        assumeTrue(found != null) { "built libmazewall_jvmti_ebpf_profiler.so is required" }
-        val library = checkNotNull(found)
+        val library = requireOrAssumeAgentLibrary()
 
         val sourceDir = Files.createDirectories(tempDir.resolve("src-full"))
         val classesDir = Files.createDirectories(tempDir.resolve("classes-full"))
@@ -441,7 +437,25 @@ class JvmtiOnlyProfilerTest {
     }
 }
 
+private fun requireOrAssumeAgentLibrary(): Path {
+    val nativeTestsRequired = System.getProperty("tier.e.nativeTestsRequired")?.toBoolean() == true
+    val found = agentLibrary()
+    if (nativeTestsRequired) {
+        assertTrue(
+            found != null,
+            "tier.e.nativeTestsRequired=true but built libmazewall_jvmti_ebpf_profiler.so is missing",
+        )
+    } else {
+        assumeTrue(found != null) { "built libmazewall_jvmti_ebpf_profiler.so is required" }
+    }
+    return checkNotNull(found)
+}
+
 private fun agentLibrary(): Path? {
+    val explicit = System.getProperty("tier.e.agent")?.takeIf { it.isNotBlank() }?.let(Path::of)
+    if (explicit != null) {
+        return explicit.takeIf(Files::isRegularFile)
+    }
     var dir = Path.of("").absolute()
     repeat(4) {
         for (name in listOf("native/build/libmazewall_jvmti_ebpf_profiler.so", "profiler-jvmti-ebpf/native/build/libmazewall_jvmti_ebpf_profiler.so")) {

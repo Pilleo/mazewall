@@ -739,11 +739,18 @@ public class BillOfBehavior internal constructor(
         }
 
         private fun decodeStackEvent(entry: StackProfileEntryDto): TraceEvent {
+            val stackKeys =
+                if (entry.stackTrace.any { it.descriptor != null || it.bci != null }) {
+                    entry.stackTrace.map { "${it.className}.${it.methodName}${it.descriptor.orEmpty()}@${it.bci ?: -1}" }
+                } else {
+                    null
+                }
             val legacy = TraceEvent(
                 tidValue = 0,
                 syscallName = entry.syscall,
                 args = entry.args.toLongArray(),
                 paths = entry.paths,
+                stackTrace = stackKeys,
             )
             val evidenceValue = entry.openFlagsEvidenceValue
             if (legacy is TraceEvent.Open && evidenceValue != null) {
@@ -753,6 +760,7 @@ public class BillOfBehavior internal constructor(
                     path = legacy.path,
                     flags = evidenceValue,
                     mode = legacy.mode,
+                    stackTrace = stackKeys,
                     openFlagsEvidence = if (entry.openFlagsUnknownSymbols.isEmpty()) {
                         OpenFlagsEvidence.Complete(evidenceValue)
                     } else {

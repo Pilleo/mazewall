@@ -1,7 +1,5 @@
-package io.mazewall.profiler.api
+package io.mazewall.profiler.jvmtiebpf
 
-import io.mazewall.profiler.jvmtiebpf.attribution.AgentDefinitionFile
-import io.mazewall.profiler.jvmtiebpf.attribution.SessionEpoch
 import io.mazewall.profiler.jvmtiebpf.testing.TierEInstalledFixtureSafety
 import io.mazewall.profiler.jvmtiebpf.tools.controller.TierEContainerRun
 import io.mazewall.profiler.jvmtiebpf.tools.controller.TierEFixtureController
@@ -122,6 +120,21 @@ class TierEAllTargetDaemonIntegrationTest {
         fun exercise(scenario: String) {
             val group = scenario.startsWith("group")
             val acl = scenario.endsWith("-acl")
+            startCollectorAndPrepareDirs(acl)
+            val beforeAcl = prepareAclProbe(acl)
+            val (pid, start) = startTargetAndInspect()
+            registerAndLaunchDaemon(pid, group)
+            rejectMismatchedWireIdentities(pid, start)
+            runAttributedWorkloadAndVerifyEvidence(group, beforeAcl)
+            // Physical retirement, not inferred from signal delivery or a bounded wait.
+            awaitCondition(Duration.ofSeconds(10), "collector native descriptors retired") {
+                exec("sh", "-ec", "ls -l /proc/$daemonPid/fd").output.let { !it.contains("bpf") && !it.contains("perf_event") }
+            }
+            stopDaemon()
+            assertFalse(Files.exists(Path.of("/proc/$pid")), "target still exists after container wait")
+        }
+
+        private fun startCollectorAndPrepareDirs(acl: Boolean) {
             Files.createDirectory(shared.resolve("evidence"))
             Files.createDirectory(shared.resolve("work"))
             Files.writeString(shared.resolve("work/input"), "example")
@@ -154,6 +167,9 @@ class TierEAllTargetDaemonIntegrationTest {
                 val setup = runContainerCommand(listOf("setfacl", "-m", "d:u:20001:r--,d:m::r--", shared.resolve("evidence").toString()))
                 assertEquals(0, setup.exitCode, setup.output)
             }
+        }
+
+        private fun prepareAclProbe(acl: Boolean): String {
             val beforeAcl = directoryAcl()
             Files.writeString(destination.resolve("directory-acl-before.txt"), beforeAcl)
             if (acl) {
@@ -161,6 +177,10 @@ class TierEAllTargetDaemonIntegrationTest {
                 reader("20001:20004", listOf("/fixture/evidence/acl-probe"), allowed = true, parse = false)
                 exec("rm", "/fixture/evidence/acl-probe")
             }
+            return beforeAcl
+        }
+
+        private fun startTargetAndInspect(): Pair<Long, String> {
             targetId = command(
                 "run",
                 "-d",
@@ -224,6 +244,14 @@ class TierEAllTargetDaemonIntegrationTest {
             assertTrue(registration.contains("process_incarnation=$start\n"), registration)
             assertTrue(registration.startsWith("version=1\n"), registration)
             Files.writeString(destination.resolve("target.reg"), registration)
+            return pid to start
+        }
+
+        private fun registerAndLaunchDaemon(
+            pid: Long,
+            group: Boolean,
+        ) {
+            check(targetPid == pid)
             val environment = mutableListOf(
                 "TIER_E_SOCKET=/fixture/control.sock",
                 "TIER_E_TARGET_REGISTRATION=/fixture/target.reg",
@@ -260,6 +288,13 @@ class TierEAllTargetDaemonIntegrationTest {
                 .toLong()
             assertEquals(collectorCgroup, Files.readString(shared.resolve("daemon.cgroup")).trim(), "exec-preserved collector must belong to owned container cgroup")
             daemonIdentity = TierEInstalledFixtureSafety.DaemonStartupIdentity(requireNotNull(daemonPid), daemonStart, requireNotNull(collectorCgroup))
+        }
+
+        private fun rejectMismatchedWireIdentities(
+            pid: Long,
+            start: String,
+        ) {
+            val registration = Files.readString(destination.resolve("target.reg"))
             // Real installed clients with valid local files but mismatching v1 wire identities.
             for ((name, contents) in listOf(
                 "wrong-session" to registration.replace("session_tag=4d5a", "session_tag=4d5b"),
@@ -273,6 +308,12 @@ class TierEAllTargetDaemonIntegrationTest {
                 assertFalse(Files.exists(shared.resolve("work/first.gate")))
                 assertFalse(Files.exists(shared.resolve("evidence/orders-19802.events.jsonl")))
             }
+        }
+
+        private fun runAttributedWorkloadAndVerifyEvidence(
+            group: Boolean,
+            beforeAcl: String,
+        ) {
             exec("$bin/jvmti-ebpf-target-helper", "attach", "--registration", "/fixture/target.reg", "--socket", "/fixture/control.sock")
             exec("touch", "/fixture/work/first.gate")
             awaitCondition(Duration.ofSeconds(30), "independent first-stage oracle") {
@@ -303,12 +344,6 @@ class TierEAllTargetDaemonIntegrationTest {
             if (group) assertFalse(accessAcl.output.contains("user:20001:"), "selected-group finals must remove named-user access")
             assertEquals(beforeAcl, directoryAcl(), "publication must not mutate directory default ACL")
             Files.writeString(destination.resolve("directory-acl-after.txt"), directoryAcl())
-            // Retirement is physical, not inferred from signal delivery or a bounded wait.
-            awaitCondition(Duration.ofSeconds(10), "collector native descriptors retired") {
-                exec("sh", "-ec", "ls -l /proc/$daemonPid/fd").output.let { !it.contains("bpf") && !it.contains("perf_event") }
-            }
-            stopDaemon()
-            assertFalse(Files.exists(Path.of("/proc/$pid")), "target still exists after container wait")
         }
 
         private fun directoryAcl(): String {

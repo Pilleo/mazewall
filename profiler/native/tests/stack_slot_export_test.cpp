@@ -9,6 +9,8 @@
 
 namespace {
 
+constexpr unsigned char kStbGnuUnique = 10u;
+
 bool read_file(const char* path, std::vector<uint8_t>& out) {
     std::ifstream ifs(path, std::ios::binary | std::ios::ate);
     if (!ifs) {
@@ -25,6 +27,22 @@ bool read_file(const char* path, std::vector<uint8_t>& out) {
 
 bool range_ok(std::size_t total, std::size_t offset, std::size_t size) {
     return offset <= total && size <= (total - offset);
+}
+
+bool is_forbidden_undef_symbol(const std::string& name) {
+    // Forbid exec*/posix_spawn*/fork/vfork/system/popen (strip version suffix if any).
+    const std::size_t at = name.find('@');
+    const std::string base = (at == std::string::npos) ? name : name.substr(0, at);
+    if (base.rfind("exec", 0) == 0 ||
+        base == "fexecve" ||
+        base.rfind("posix_spawn", 0) == 0 ||
+        base == "fork" ||
+        base == "vfork" ||
+        base == "system" ||
+        base == "popen") {
+        return true;
+    }
+    return false;
 }
 
 }  // namespace
@@ -91,7 +109,7 @@ int main(int argc, char** argv) {
     const std::size_t strtab_size = static_cast<std::size_t>(dynstr_shdr.sh_size);
 
     std::set<std::string> exported_defined;
-    bool found_undef_execv = false;
+    std::set<std::string> forbidden_undefs;
 
     for (std::size_t i = 0; i < sym_count; ++i) {
         Elf64_Sym sym{};
@@ -118,19 +136,22 @@ int main(int argc, char** argv) {
 
         const unsigned char bind = ELF64_ST_BIND(sym.st_info);
         if (sym.st_shndx == SHN_UNDEF) {
-            if (name == "execv") {
-                found_undef_execv = true;
+            if (is_forbidden_undef_symbol(name)) {
+                forbidden_undefs.insert(name);
             }
             continue;
         }
 
-        if (bind == STB_GLOBAL || bind == STB_WEAK) {
+        if (bind == STB_GLOBAL || bind == STB_WEAK || bind == kStbGnuUnique) {
             exported_defined.insert(name);
         }
     }
 
-    if (found_undef_execv) {
-        std::fprintf(stderr, "stack_slot_export_test: unexpected undefined execv symbol\n");
+    if (!forbidden_undefs.empty()) {
+        std::fprintf(stderr, "stack_slot_export_test: forbidden undefined symbols (%zu):\n", forbidden_undefs.size());
+        for (const auto& s : forbidden_undefs) {
+            std::fprintf(stderr, "  - %s\n", s.c_str());
+        }
         return 11;
     }
 

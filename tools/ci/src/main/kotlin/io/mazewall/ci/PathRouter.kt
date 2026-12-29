@@ -203,6 +203,8 @@ internal object PathRouter {
 
     private val NATIVE_TRIGGER_PREFIXES = listOf(
         "enforcer/native/",
+        "profiler/native/",
+        "profiler/src/main/kotlin/io/mazewall/profiler/internal/stackslot/",
         "profiler-jvmti-ebpf/native/",
         "enforcer/src/main/kotlin/io/mazewall/ffi/enforcer/internal/",
     )

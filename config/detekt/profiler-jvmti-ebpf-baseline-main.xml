@@ -1,0 +1,237 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>AbstractClassCanBeInterface:TierECaptureProfile.kt:TierECaptureProfile$TierECaptureProfile</ID>
+    <ID>CognitiveComplexMethod:AgentDefinitionFile.kt:AgentDefinitionFile$private fun decode: Contents</ID>
+    <ID>CognitiveComplexMethod:ControlProtocol.kt:internal fun parseControlCommand: Either&lt;ControlCommand, ControlReply&gt;</ID>
+    <ID>CognitiveComplexMethod:JvmtiEbpfProfiler.kt:JvmtiEbpfProfiler$private fun agentResult: ProfilingResult&lt;Int&gt;</ID>
+    <ID>CognitiveComplexMethod:JvmtiOnlyProfiler.kt:JvmtiOnlyProfiler$internal fun joinContents: AgentCollection</ID>
+    <ID>CognitiveComplexMethod:SyscallInvocationEvent.kt:SyscallInvocationEvent.Companion$private fun decodeOperand: CapturedOperand</ID>
+    <ID>CognitiveComplexMethod:TierEBoundaryDiagnostics.kt:internal fun streamBoundaryDiagnostics</ID>
+    <ID>CognitiveComplexMethod:TierEBpfProgramBuilder.kt:TierEBpfProgramBuilder$private fun buildSysEnterProgram: List&lt;Insn&gt;</ID>
+    <ID>CognitiveComplexMethod:TierEBpfProgramLoadFailureEvidence.kt:TierEBpfProgramLoadFailureEvidence$internal fun write</ID>
+    <ID>CognitiveComplexMethod:TierECollectorLoop.kt:TierECollectorLoop$fun pollOnce: List&lt;ResolvedSyscall&gt;</ID>
+    <ID>CognitiveComplexMethod:TierEFrameDecoder.kt:TierEFrameDecoder$fun readFrame: FrameReadResult</ID>
+    <ID>CognitiveComplexMethod:TierEKotlinDaemon.kt:internal fun main</ID>
+    <ID>CognitiveComplexMethod:TierEProfilerSession.kt:TierEProfilerSession$@Suppress("TooGenericExceptionCaught") private fun finishRecoveryScan: List&lt;RecoveryMapEntry&gt;</ID>
+    <ID>CognitiveComplexMethod:TierEProfilerSession.kt:TierEProfilerSession$@Synchronized internal fun pollOutcome: TierECollectorPoll</ID>
+    <ID>CognitiveComplexMethod:TierERingReadinessPoller.kt:TierERingReadinessPoller$fun await: TierEEventReadiness</ID>
+    <ID>CognitiveComplexMethod:TierETargetExitCoordinator.kt:TierETargetExitCoordinator$fun watch: AutoCloseable</ID>
+    <ID>CognitiveComplexMethod:TierEbpfEngine.kt:TierEbpfEngine$@Suppress("TooGenericExceptionCaught") // native acquisition and rollback must retain every failure type public fun install</ID>
+    <ID>CognitiveComplexMethod:TierEbpfEngine.kt:TierEbpfEngine$public fun readContextMetrics: Map&lt;Long, Long&gt;</ID>
+    <ID>CognitiveComplexMethod:TierEbpfEngine.kt:TierEbpfEngine$public fun scanRecoveryBatch: io.mazewall.profiler.jvmtiebpf.attribution.RecoveryScanPage</ID>
+    <ID>ConcurrentMutableStateBudget:AttributionCollector.kt:AttributionCollector</ID>
+    <ID>ConcurrentMutableStateBudget:StackDictionaryStreamEncoder.kt:StackDictionaryStreamEncoder</ID>
+    <ID>ConcurrentMutableStateBudget:TierECollectorLoop.kt:TierECollectorLoop : AutoCloseable</ID>
+    <ID>ConcurrentMutableStateBudget:TierECollectorService.kt:TierECollectorService : AutoCloseable</ID>
+    <ID>ConcurrentMutableStateBudget:TierEKotlinDaemon.kt:TierEDaemonService</ID>
+    <ID>ConcurrentMutableStateBudget:TierEProfilerSession.kt:TierEProfilerSession : AutoCloseable</ID>
+    <ID>ConcurrentMutableStateBudget:TierERecoveryReader.kt:TierERecoveryReader</ID>
+    <ID>CyclomaticComplexMethod:AgentDefinitionFile.kt:AgentDefinitionFile$private fun decode: Contents</ID>
+    <ID>CyclomaticComplexMethod:ClassFileLineResolver.kt:ClassFileLineResolver.Companion$fun extractClasspathEntries: List&lt;Path&gt;</ID>
+    <ID>CyclomaticComplexMethod:ControlProtocol.kt:internal fun parseControlCommand: Either&lt;ControlCommand, ControlReply&gt;</ID>
+    <ID>CyclomaticComplexMethod:JvmtiOnlyProfiler.kt:JvmtiOnlyProfiler$internal fun joinContents: AgentCollection</ID>
+    <ID>CyclomaticComplexMethod:TierEBpfProgramBuilder.kt:TierEBpfProgramBuilder$private fun buildSysEnterProgram: List&lt;Insn&gt;</ID>
+    <ID>CyclomaticComplexMethod:TierEEventJsonl.kt:TierEEventJsonl$private fun encodeOperand: JsonObject</ID>
+    <ID>CyclomaticComplexMethod:TierEKotlinDaemon.kt:internal fun main</ID>
+    <ID>CyclomaticComplexMethod:TierEProfilerSession.kt:TierEProfilerSession$@Synchronized internal fun pollOutcome: TierECollectorPoll</ID>
+    <ID>CyclomaticComplexMethod:TierEbpfEngine.kt:TierEbpfEngine$@Suppress("TooGenericExceptionCaught") // native acquisition and rollback must retain every failure type public fun install</ID>
+    <ID>DataClassShouldBeImmutable:TierEKotlinDaemon.kt:TierEDaemonService.ActiveSession$var boundaryReadinessFailure: Throwable? = null</ID>
+    <ID>DataClassShouldBeImmutable:TierEKotlinDaemon.kt:TierEDaemonService.ActiveSession$var boundaryReporter: (() -&gt; Unit)? = null</ID>
+    <ID>DataClassShouldBeImmutable:TierEKotlinDaemon.kt:TierEDaemonService.ActiveSession$var outcome: FinalizationOutcome = FinalizationOutcome.Collecting</ID>
+    <ID>DataClassShouldBeImmutable:TierEKotlinDaemon.kt:TierEDaemonService.ActiveSession$var reportAttempted: Boolean = false</ID>
+    <ID>DataClassShouldBeImmutable:TierEKotlinDaemon.kt:TierEDaemonService.ActiveSession$var resource: AutoCloseable</ID>
+    <ID>DataClassShouldBeImmutable:TierEKotlinDaemon.kt:TierEDaemonService.ActiveSession$var retired: Boolean = false</ID>
+    <ID>DataClassShouldBeImmutable:TierEKotlinDaemon.kt:TierEDaemonService.ActiveSession$var runtime: TierECollectorRuntime?</ID>
+    <ID>DataClassShouldBeImmutable:TierEKotlinDaemon.kt:TierEDaemonService.ActiveSession$var terminalWatch: AutoCloseable? = null</ID>
+    <ID>EnumStateWithNullablePayload:TierECollectorRuntime.kt:TierECollectorRuntime : AutoCloseable</ID>
+    <ID>EnumStateWithNullablePayload:TierECollectorService.kt:TierECollectorService : AutoCloseable</ID>
+    <ID>EnumStateWithNullablePayload:TierECollectorService.kt:TierECollectorServiceMetrics</ID>
+    <ID>EnumStateWithNullablePayload:TierEProfilerSession.kt:TierEProfilerSession : AutoCloseable</ID>
+    <ID>ForbiddenAmbientNativeAccess:TierEEvidenceFileAccess.kt:TierEEvidenceFileAccess$LinuxNative.fileSystem</ID>
+    <ID>ForbiddenMethodCall:ClassFileLineResolver.kt:ClassFileLineResolver$runCatching { Files.readAllBytes(candidate) }</ID>
+    <ID>ForbiddenMethodCall:ClassFileLineResolver.kt:ClassFileLineResolver$runCatching { val model = classFileParser.parse(bytes) val sourceFile = model.findAttribute(Attributes.sourceFile()).map { it.sourceFile().stringValue() }.orElse(null) val lineTables = mutableMapOf&lt;MethodKey, List&lt;LineEntry&gt;&gt;() for (method in model.methods()) { val code = method.findAttribute(Attributes.code()).orElse(null) ?: continue val table = code.findAttribute(Attributes.lineNumberTable()).orElse(null) ?: continue val entries = table.lineNumbers().map { LineEntry(it.startPc(), it.lineNumber()) } if (entries.isNotEmpty()) { lineTables[MethodKey(method.methodName().stringValue(), method.methodType().stringValue())] = entries } } ParsedClass(sourceFile, lineTables) }</ID>
+    <ID>ForbiddenMethodCall:ClassFileLineResolver.kt:ClassFileLineResolver$runCatching { val zip = openZips.getOrPut(entry) { ZipFile(entry.toFile()) } val zipEntry = zip.getEntry(resourcePath) ?: return@runCatching null zip.getInputStream(zipEntry).use { it.readAllBytes() } }</ID>
+    <ID>ForbiddenMethodCall:ControlProtocol.kt:lowercase()</ID>
+    <ID>ForbiddenMethodCall:ControlProtocol.kt:uppercase()</ID>
+    <ID>ForbiddenMethodCall:MarkerTransportSelection.kt:runCatching(findStackMarkerV1)</ID>
+    <ID>ForbiddenMethodCall:TierEKotlinDaemon.kt:TierEDaemonService$lowercase()</ID>
+    <ID>ForbiddenMethodCall:TierEKotlinDaemon.kt:TierEDaemonService$runCatching { coverageSink.sink.accept( TierECoverageManifest.from( afterResultDelivery, report, coverageSink.expectedOracleSha256, coverageSink.expectedSyscallNumber, ), ) }</ID>
+    <ID>ForbiddenMethodCall:TierEKotlinDaemon.kt:TierEDaemonService$runCatching { operationSink.accept(TierESplitOperationManifest.from(afterCoverageManifest, target)) }</ID>
+    <ID>ForbiddenMethodCall:TierEKotlinDaemon.kt:TierEDaemonService$runCatching { registeredTargetResolver?.resolve(cmd) }</ID>
+    <ID>ForbiddenMethodCall:TierEKotlinDaemon.kt:TierEDaemonService$runCatching { requireNotNull(artifactResolver).readTerminal(artifact) }</ID>
+    <ID>ForbiddenMethodCall:TierEKotlinDaemon.kt:runCatching { daemon.shutdown() }</ID>
+    <ID>ForbiddenMethodCall:TierEKotlinDaemon.kt:runCatching { requireNotNull(resolver).readTerminal(artifact) }</ID>
+    <ID>ForbiddenMethodCall:TierEKotlinDaemon.kt:runCatching { server.accept() }</ID>
+    <ID>LargeClass:TierEBpfProgramBuilder.kt:TierEBpfProgramBuilder</ID>
+    <ID>LargeClass:TierEKotlinDaemon.kt:TierEDaemonService</ID>
+    <ID>LargeClass:TierEProfilerSession.kt:TierEProfilerSession : AutoCloseable</ID>
+    <ID>LargeClass:TierEbpfEngine.kt:TierEbpfEngine : AutoCloseable</ID>
+    <ID>LongMethod:AgentDefinitionFile.kt:AgentDefinitionFile$private fun decode: Contents</ID>
+    <ID>LongMethod:JvmtiEbpfProfiler.kt:JvmtiEbpfProfiler$private fun agentResult: ProfilingResult&lt;Int&gt;</ID>
+    <ID>LongMethod:JvmtiOnlyProfiler.kt:JvmtiOnlyProfiler$internal fun joinContents: AgentCollection</ID>
+    <ID>LongMethod:TierEBpfProgramBuilder.kt:TierEBpfProgramBuilder$private fun buildSysEnterAuditProgram: List&lt;Insn&gt;</ID>
+    <ID>LongMethod:TierEBpfProgramBuilder.kt:TierEBpfProgramBuilder$private fun buildSysEnterProgram: List&lt;Insn&gt;</ID>
+    <ID>LongMethod:TierEKotlinDaemon.kt:internal fun main</ID>
+    <ID>LongMethod:TierEbpfEngine.kt:TierEbpfEngine$@Suppress("TooGenericExceptionCaught") // native acquisition and rollback must retain every failure type public fun install</ID>
+    <ID>LongParameterList:BoundaryEventFile.kt:BoundaryEventFile.Header</ID>
+    <ID>LongParameterList:BoundaryEventFile.kt:BoundaryEventFile.Record</ID>
+    <ID>LongParameterList:OpenBoundaryFile.kt:OpenBoundaryFile.Header</ID>
+    <ID>LongParameterList:OpenBoundaryFile.kt:OpenBoundaryFile.Record</ID>
+    <ID>LongParameterList:TierEKotlinDaemon.kt:TierEDaemonService</ID>
+    <ID>LoopWithTooManyJumpStatements:ClassFileLineResolver.kt:ClassFileLineResolver.Companion$while</ID>
+    <ID>LoopWithTooManyJumpStatements:JvmtiOnlyProfiler.kt:JvmtiOnlyProfiler$for</ID>
+    <ID>MagicNumber:AgentDefinitionFile.kt:AgentDefinitionFile$0xff</ID>
+    <ID>MagicNumber:AgentDefinitionFile.kt:AgentDefinitionFile$16</ID>
+    <ID>MagicNumber:AgentDefinitionFile.kt:AgentDefinitionFile$32</ID>
+    <ID>MagicNumber:AgentDefinitionFile.kt:AgentDefinitionFile$4</ID>
+    <ID>MagicNumber:BoundaryEventFile.kt:BoundaryEventFile$16</ID>
+    <ID>MagicNumber:BoundaryEventFile.kt:BoundaryEventFile$4</ID>
+    <ID>MagicNumber:BpfProgLoadRequestEncoder.kt:BpfProgLoadRequestEncoder$0x7F</ID>
+    <ID>MagicNumber:BpfProgLoadRequestEncoder.kt:BpfProgLoadRequestEncoder$4</ID>
+    <ID>MagicNumber:BpfProgLoadRequestEncoder.kt:BpfProgLoadRequestEncoder$8</ID>
+    <ID>MagicNumber:BpfProgLoadRequestEncoder.kt:BpfProgLoadRequestEncoder$8L</ID>
+    <ID>MagicNumber:BpfRingBufferReader.kt:BpfRingBufferReader.Companion$7</ID>
+    <ID>MagicNumber:BpfRingBufferReader.kt:BpfRingBufferReader.Companion$8L</ID>
+    <ID>MagicNumber:ControlProtocol.kt:3</ID>
+    <ID>MagicNumber:ControlProtocol.kt:6</ID>
+    <ID>MagicNumber:ControlProtocol.kt:7</ID>
+    <ID>MagicNumber:ElfSymbolOffset.kt:ElfSymbolOffset$0x45</ID>
+    <ID>MagicNumber:ElfSymbolOffset.kt:ElfSymbolOffset$0x46</ID>
+    <ID>MagicNumber:ElfSymbolOffset.kt:ElfSymbolOffset$0x4c</ID>
+    <ID>MagicNumber:ElfSymbolOffset.kt:ElfSymbolOffset$0x7f</ID>
+    <ID>MagicNumber:ElfSymbolOffset.kt:ElfSymbolOffset$24</ID>
+    <ID>MagicNumber:ElfSymbolOffset.kt:ElfSymbolOffset$4</ID>
+    <ID>MagicNumber:ElfSymbolOffset.kt:ElfSymbolOffset$5</ID>
+    <ID>MagicNumber:ElfSymbolOffset.kt:ElfSymbolOffset$56</ID>
+    <ID>MagicNumber:ElfSymbolOffset.kt:ElfSymbolOffset$64</ID>
+    <ID>MagicNumber:ElfSymbolOffset.kt:ElfSymbolOffset$8</ID>
+    <ID>MagicNumber:InvocationStateBtf.kt:InvocationStateBtf$0xFFFF</ID>
+    <ID>MagicNumber:InvocationStateBtf.kt:InvocationStateBtf$12</ID>
+    <ID>MagicNumber:InvocationStateBtf.kt:InvocationStateBtf$13</ID>
+    <ID>MagicNumber:InvocationStateBtf.kt:InvocationStateBtf$14</ID>
+    <ID>MagicNumber:InvocationStateBtf.kt:InvocationStateBtf$15</ID>
+    <ID>MagicNumber:InvocationStateBtf.kt:InvocationStateBtf$17</ID>
+    <ID>MagicNumber:InvocationStateBtf.kt:InvocationStateBtf$19</ID>
+    <ID>MagicNumber:InvocationStateBtf.kt:InvocationStateBtf$3</ID>
+    <ID>MagicNumber:InvocationStateBtf.kt:InvocationStateBtf$4</ID>
+    <ID>MagicNumber:InvocationStateBtf.kt:InvocationStateBtf$5</ID>
+    <ID>MagicNumber:InvocationStateBtf.kt:InvocationStateBtf$6</ID>
+    <ID>MagicNumber:InvocationStateBtf.kt:InvocationStateBtf$8</ID>
+    <ID>MagicNumber:JvmtiOnlyProfiler.kt:JvmtiOnlyProfiler$0xFFFF_FFFFL</ID>
+    <ID>MagicNumber:JvmtiOnlyProfiler.kt:JvmtiOnlyProfiler$16</ID>
+    <ID>MagicNumber:JvmtiOnlyProfiler.kt:JvmtiOnlyProfiler$28</ID>
+    <ID>MagicNumber:JvmtiOnlyProfiler.kt:JvmtiOnlyProfiler$4</ID>
+    <ID>MagicNumber:RawSyscallTracepoint.kt:RawSyscallTracepoint.Companion$16</ID>
+    <ID>MagicNumber:RawSyscallTracepoint.kt:RawSyscallTracepoint.Companion$6</ID>
+    <ID>MagicNumber:RawSyscallTracepoint.kt:RawSyscallTracepoint.Companion$8</ID>
+    <ID>MagicNumber:SyscallInvocationEvent.kt:SyscallInvocationEvent.Companion$0xFFu</ID>
+    <ID>MagicNumber:SyscallInvocationEvent.kt:SyscallInvocationEvent.Companion$0xFFuL</ID>
+    <ID>MagicNumber:SyscallInvocationEvent.kt:SyscallInvocationEvent.Companion$8</ID>
+    <ID>MagicNumber:TierEBpfProgramBuilder.kt:TierEBpfProgramBuilder$3</ID>
+    <ID>MagicNumber:TierEBpfProgramBuilder.kt:TierEBpfProgramBuilder$4</ID>
+    <ID>MagicNumber:TierEBpfProgramBuilder.kt:TierEBpfProgramBuilder$5</ID>
+    <ID>MagicNumber:TierEBpfProgramBuilder.kt:TierEBpfProgramBuilder$6</ID>
+    <ID>MagicNumber:TierEChannelStreams.kt:TierEChannelInputStream$0xff</ID>
+    <ID>MagicNumber:TierECollectorClock.kt:TierEReceiptAgeAccumulator$50</ID>
+    <ID>MagicNumber:TierECollectorClock.kt:TierEReceiptAgeAccumulator$95</ID>
+    <ID>MagicNumber:TierECollectorLoop.kt:TierECollectorLoopPolicy$10_000</ID>
+    <ID>MagicNumber:TierECoverageManifest.kt:TierECoverageEdge$71</ID>
+    <ID>MagicNumber:TierEDrainSizeAccumulator.kt:TierEDrainSizeAccumulator$50</ID>
+    <ID>MagicNumber:TierEDrainSizeAccumulator.kt:TierEDrainSizeAccumulator$95</ID>
+    <ID>MagicNumber:TierEDrainSizeAccumulator.kt:TierEDrainSizeAccumulator$99</ID>
+    <ID>MagicNumber:TierEKotlinDaemon.kt:TierEDaemonService$250_000</ID>
+    <ID>MagicNumber:TierEKotlinDaemon.kt:TierEDaemonService$30_000L</ID>
+    <ID>MagicNumber:TierERingReadinessPoller.kt:TierERingReadinessPoller$16</ID>
+    <ID>MagicNumber:TierETargetControlClient.kt:TierETargetControlClient$16</ID>
+    <ID>MagicNumber:TierETargetRegistration.kt:TierEProcessIdentityVerifier.Companion$19</ID>
+    <ID>MagicNumber:TierETargetRegistration.kt:TierETargetLaunchPlan$16</ID>
+    <ID>MagicNumber:TierETargetRegistration.kt:TierETargetRegistrationFile$16</ID>
+    <ID>MagicNumber:TierEbpfEngine.kt:TierEbpfEngine$112</ID>
+    <ID>MagicNumber:TierEbpfEngine.kt:TierEbpfEngine$128</ID>
+    <ID>MagicNumber:TierEbpfEngine.kt:TierEbpfEngine$16</ID>
+    <ID>MagicNumber:TierEbpfEngine.kt:TierEbpfEngine$24</ID>
+    <ID>MagicNumber:TierEbpfEngine.kt:TierEbpfEngine$32</ID>
+    <ID>MagicNumber:TierEbpfEngine.kt:TierEbpfEngine$32768</ID>
+    <ID>MagicNumber:TierEbpfEngine.kt:TierEbpfEngine$4</ID>
+    <ID>MagicNumber:TierEbpfEngine.kt:TierEbpfEngine$4096</ID>
+    <ID>MagicNumber:TierEbpfEngine.kt:TierEbpfEngine$8</ID>
+    <ID>MagicNumber:UsdtProbeNote.kt:UsdtProbeNotes$0x7f</ID>
+    <ID>MagicNumber:UsdtProbeNote.kt:UsdtProbeNotes$0xff</ID>
+    <ID>MagicNumber:UsdtProbeNote.kt:UsdtProbeNotes$0xffff</ID>
+    <ID>MagicNumber:UsdtProbeNote.kt:UsdtProbeNotes$0xffff_ffffL</ID>
+    <ID>MagicNumber:UsdtProbeNote.kt:UsdtProbeNotes$12</ID>
+    <ID>MagicNumber:UsdtProbeNote.kt:UsdtProbeNotes$18</ID>
+    <ID>MagicNumber:UsdtProbeNote.kt:UsdtProbeNotes$24</ID>
+    <ID>MagicNumber:UsdtProbeNote.kt:UsdtProbeNotes$3</ID>
+    <ID>MagicNumber:UsdtProbeNote.kt:UsdtProbeNotes$4</ID>
+    <ID>MagicNumber:UsdtProbeNote.kt:UsdtProbeNotes$5</ID>
+    <ID>MagicNumber:UsdtProbeNote.kt:UsdtProbeNotes$8</ID>
+    <ID>MaxFileLength:TierEBpfProgramBuilder.kt:io.mazewall.profiler.jvmtiebpf.engine.TierEBpfProgramBuilder.kt</ID>
+    <ID>MaxFileLength:TierEKotlinDaemon.kt:io.mazewall.profiler.jvmtiebpf.daemon.TierEKotlinDaemon.kt</ID>
+    <ID>MaxFileLength:TierEProfilerSession.kt:io.mazewall.profiler.jvmtiebpf.attribution.TierEProfilerSession.kt</ID>
+    <ID>MaxFileLength:TierEbpfEngine.kt:io.mazewall.profiler.jvmtiebpf.engine.TierEbpfEngine.kt</ID>
+    <ID>MayBeConstant:AgentDefinitionFile.kt:AgentDefinitionFile$private val MAX_SELECTIVE_RECORD_COUNT = MAX_DECODED_BYTES / RECORD_HEADER_SIZE</ID>
+    <ID>MayBeConstant:ControlProtocol.kt:private val USAGE_ERR = "USAGE: ATTACH &lt;pid&gt; &lt;auto|uprobe|usdt&gt; &lt;agent.so&gt; &lt;marker-offset&gt; &lt;session-tag-hex&gt; [full-stream|unique-stack-syscall] | DETACH | STATUS | SHUTDOWN"</ID>
+    <ID>MissingUseCall:AgentProfiler.kt:AgentProfiler$openLiveCollector(pid, agentLibrary, pidNamespace)</ID>
+    <ID>MissingUseCall:BpfRingBufferReader.kt:BpfRingBufferReader$map(native, fd, pageSize, METADATA_MAPPING_PROTECTION, 0)</ID>
+    <ID>MissingUseCall:BpfRingBufferReader.kt:BpfRingBufferReader$map(native, fd, producerMappingSize, DATA_MAPPING_PROTECTION, pageSize)</ID>
+    <ID>MissingUseCall:ClassFileLineResolver.kt:ClassFileLineResolver$ZipFile(entry.toFile())</ID>
+    <ID>MissingUseCall:TierEKotlinDaemon.kt:TierEDaemonService$TierECollectorRuntime(session, receiptClock = if (receiptClockMode == "monotonic") TierELinuxMonotonicClock() else null)</ID>
+    <ID>MissingUseCall:TierEKotlinDaemon.kt:TierEDaemonService$TierELinuxMonotonicClock()</ID>
+    <ID>MissingUseCall:TierEKotlinDaemon.kt:TierEDaemonService$TierEProfilerSession(engine, incarnation, options, configuredSessionEpoch = epoch)</ID>
+    <ID>MissingUseCall:TierEKotlinDaemon.kt:TierEDaemonService$TierEbpfEngine(RealNativeEngine)</ID>
+    <ID>MissingUseCall:TierEKotlinDaemon.kt:TierEbpfEngine(RealNativeEngine, boundaryDiagnostics)</ID>
+    <ID>MissingUseCall:TierEProfilerSession.kt:TierEProfilerSession$NativeTierEEventSource(engine)</ID>
+    <ID>MissingUseCall:TierEProfilerSession.kt:TierEProfilerSession$TierELinuxMonotonicClock()</ID>
+    <ID>MissingUseCall:TierEbpfEngine.kt:TierEbpfEngine$BpfRingBufferReader( native, installed.requireRingFd().value, ringCapacity.toLong(), allowedRecordSizes(), )</ID>
+    <ID>NestedBlockDepth:TierEClientSession.kt:TierEClientSession$fun run</ID>
+    <ID>NoBlockingOrNestedSynchronized:AttributionCollector.kt:AttributionCollector$usedBytes()</ID>
+    <ID>NoBlockingOrNestedSynchronized:StackDictionaryStreamEncoder.kt:StackDictionaryStreamEncoder$commit(batch)</ID>
+    <ID>NoBlockingOrNestedSynchronized:StackDictionaryStreamEncoder.kt:StackDictionaryStreamEncoder$prepareBatch(maxCount)</ID>
+    <ID>NoBlockingOrNestedSynchronized:StackDictionaryStreamEncoder.kt:StackDictionaryStreamEncoder$release(TierERetainedStateBudget.Category.DICTIONARY_STAGING, encodedSize)</ID>
+    <ID>NoBlockingOrNestedSynchronized:StackDictionaryStreamEncoder.kt:StackDictionaryStreamEncoder$releaseRetained(expected)</ID>
+    <ID>NoBlockingOrNestedSynchronized:StackDictionaryStreamEncoder.kt:StackDictionaryStreamEncoder$releaseRetained(pending.removeFirst())</ID>
+    <ID>NoBlockingOrNestedSynchronized:StackDictionaryStreamEncoder.kt:StackDictionaryStreamEncoder$tryReserve(TierERetainedStateBudget.Category.DICTIONARY_STAGING, encodedSize)</ID>
+    <ID>NoBlockingOrNestedSynchronized:TierECollectorLoop.kt:TierECollectorLoop$close()</ID>
+    <ID>NoBlockingOrNestedSynchronized:TierECollectorLoop.kt:TierECollectorLoop$finish(definitionFile, producerClosed)</ID>
+    <ID>NoBlockingOrNestedSynchronized:TierECollectorLoop.kt:TierECollectorLoop$finish(definitions, producerClosed)</ID>
+    <ID>NoBlockingOrNestedSynchronized:TierECollectorLoop.kt:TierECollectorLoop$pollOutcome(receiptClock)</ID>
+    <ID>NoBlockingOrNestedSynchronized:TierECollectorRuntime.kt:TierECollectorRuntime$isCollectorStartable()</ID>
+    <ID>NoBlockingOrNestedSynchronized:TierEProfilerSession.kt:TierEProfilerSession$poll()</ID>
+    <ID>NoBlockingOrNestedSynchronized:TierEProfilerSession.kt:TierEProfilerSession$pollOutcome()</ID>
+    <ID>NoBlockingOrNestedSynchronized:TierEProfilerSession.kt:TierEProfilerSession$tryReserve(TierERetainedStateBudget.Category.RECOVERY_SCAN_BUFFERS, RECOVERY_QUEUE_BYTES)</ID>
+    <ID>NoNameShadowing:TierEKotlinDaemon.kt:{ it &gt;= 0 }</ID>
+    <ID>ReturnCount:AttributionCollector.kt:AttributionCollector$private fun resolveKnownFullStream: Boolean</ID>
+    <ID>ReturnCount:ControlProtocol.kt:internal fun parseControlCommand: Either&lt;ControlCommand, ControlReply&gt;</ID>
+    <ID>ReturnCount:InvocationDictionaryJoiner.kt:InvocationDictionaryJoiner$fun takeReady: Ready?</ID>
+    <ID>ReturnCount:InvocationDictionaryJoiner.kt:InvocationDictionaryJoiner$private fun allocationDelta: Long</ID>
+    <ID>ReturnCount:TierEAllocationCounter.kt:TierEAllocationCounters$fun currentThreadAllocatedBytes: Long</ID>
+    <ID>ReturnCount:TierEFrameDecoder.kt:TierEFrameDecoder$fun readFrame: FrameReadResult</ID>
+    <ID>SwallowedException:TierEKotlinDaemon.kt:expectedClientDisconnect: Exception</ID>
+    <ID>ThrowsCount:AgentDefinitionFile.kt:AgentDefinitionFile$private fun decode: Contents</ID>
+    <ID>ThrowsCount:TierETargetRegistration.kt:TierETargetRegistrationFile$fun read: TierERegisteredTarget</ID>
+    <ID>TooGenericExceptionCaught:TierEKotlinDaemon.kt:expectedClientDisconnect: Exception</ID>
+    <ID>TooGenericExceptionCaught:TierEProfilerSession.kt:TierEProfilerSession$_: Exception</ID>
+    <ID>TooManyFunctions:AttributionCollector.kt:AttributionCollector</ID>
+    <ID>TooManyFunctions:TierEBpfProgramBuilder.kt:TierEBpfProgramBuilder</ID>
+    <ID>TooManyFunctions:TierEProfilerSession.kt:TierEProfilerSession : AutoCloseable</ID>
+    <ID>TooManyFunctions:TierEbpfEngine.kt:TierEbpfEngine : AutoCloseable</ID>
+    <ID>UnnecessaryChainedSafeCall:TierEKotlinDaemon.kt:TierEDaemonService$requireNotNull(registeredTargetResolver?.resolve(cmd)) { "marker-version mismatch requires a registered target" }</ID>
+    <ID>UnnecessaryChainedSafeCall:TierEMarkerVersionProof.kt:TierEMarkerVersionProof.Companion$requireNotNull(fields.getValue("process_starttime").toLongOrNull()?.takeIf { it &gt; 0 }) { "invalid marker-version proof process incarnation" }</ID>
+    <ID>UnnecessaryChainedSafeCall:TierEMarkerVersionProof.kt:TierEMarkerVersionProof.Companion$requireNotNull(fields.getValue("session_tag").toIntOrNull(16)?.takeIf { it &gt; 0 }) { "invalid marker-version proof session tag" }</ID>
+    <ID>UnnecessaryChainedSafeCall:TierEbpfEngine.kt:TierEbpfEngine$checkNotNull(installed.recoveryEdgeFd?.value) { "recovery map is not installed" }</ID>
+    <ID>UnusedImport:JvmtiEbpfProfiler.kt:import io.mazewall.profiler.api.BillOfBehavior</ID>
+    <ID>UnusedImport:TierEClientSession.kt:import java.nio.channels.Channels</ID>
+    <ID>UnusedPrivateProperty:AttributionCollector.kt:AttributionCollector$val</ID>
+    <ID>UnusedPrivateProperty:TierEProfilerSession.kt:TierEProfilerSession$val</ID>
+    <ID>UnusedPrivateProperty:TierERecoveryReader.kt:TierERecoveryReader$val</ID>
+    <ID>UseCheckOrError:JvmtiUserNotifProfiler.kt:JvmtiUserNotifProfiler$throw IllegalStateException( "JVMTI_USER_NOTIF child timed out" + if (stderrSnippet.isNotEmpty()) "; stderr:\n$stderrSnippet" else "", )</ID>
+    <ID>UseCheckOrError:TierEbpfEngine.kt:TierEbpfEngine$throw IllegalStateException("BPF_PROG_LOAD failed: $result; verifier: $diagnostic")</ID>
+    <ID>UseIfEmptyOrIfBlank:TierEbpfEngine.kt:TierEbpfEngine$isEmpty</ID>
+    <ID>UseOrEmpty:JvmtiEbpfProfiler.kt:JvmtiEbpfProfiler$frame.bytecodeLocation.takeIf { it &gt;= 0L }?.toString() ?: ""</ID>
+    <ID>UseRequireNotNull:AttributionCollector.kt:AttributionCollector$require(entry != null) { "emission token is stale, duplicated, or foreign" }</ID>
+    <ID>VarCouldBeVal:AttributionCollector.kt:AttributionCollector$private var pendingCount: Int = 0</ID>
+  </CurrentIssues>
+</SmellBaseline>

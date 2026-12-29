@@ -26,10 +26,22 @@ import kotlin.io.path.absolute
 class AgentLossFileTest {
     @Test
     fun `a JVM stack drop is the dropped event count`() {
+        val nativeTestsRequired = System.getProperty("tier.e.nativeTestsRequired")?.toBoolean() == true
         val found = agentLibrary()
-        val foundClasses = found?.parent?.resolve("agent-test-classes")
-        assumeTrue(found != null && foundClasses != null && Files.isDirectory(foundClasses)) {
-            "built mazewall_jvmti_ebpf_profiler_test_faults is required"
+        val foundClasses =
+            System.getProperty("tier.e.agentTestClasses")?.takeIf { it.isNotBlank() }?.let(Path::of)
+                ?: found?.parent?.resolve("agent-test-classes")
+        val available = found != null && foundClasses != null && Files.isDirectory(foundClasses)
+        if (nativeTestsRequired) {
+            assertTrue(
+                available,
+                "tier.e.nativeTestsRequired=true but built mazewall_jvmti_ebpf_profiler_test_faults " +
+                    "($found) or agent-test-classes ($foundClasses) is missing",
+            )
+        } else {
+            assumeTrue(available) {
+                "built mazewall_jvmti_ebpf_profiler_test_faults is required"
+            }
         }
         val library = checkNotNull(found)
         val classes = checkNotNull(foundClasses)
@@ -75,6 +87,10 @@ class AgentLossFileTest {
 }
 
 private fun agentLibrary(): Path? {
+    val explicit = System.getProperty("tier.e.testFaultsAgent")?.takeIf { it.isNotBlank() }?.let(Path::of)
+    if (explicit != null) {
+        return explicit.takeIf(Files::isRegularFile)
+    }
     var dir = Path.of("").absolute()
     repeat(4) {
         for (name in listOf("native/build/libmazewall_jvmti_ebpf_profiler_test_faults.so", "profiler-jvmti-ebpf/native/build/libmazewall_jvmti_ebpf_profiler_test_faults.so")) {

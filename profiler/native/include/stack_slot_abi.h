@@ -8,10 +8,10 @@
 namespace mazewall::stack_slot {
 
 inline constexpr uint32_t kBootstrapMagic = 0x4D575353u;  // "MWSS"
-inline constexpr uint32_t kBootstrapVersion = 1u;
+inline constexpr uint32_t kBootstrapVersion = 2u;
 
 inline constexpr uint32_t kMaxSlots = 256u;
-inline constexpr uint32_t kMaxFrames = 64u;
+inline constexpr uint32_t kMaxFrames = 128u;
 inline constexpr uint32_t kMaxDictEntries = 4096u;
 inline constexpr uint32_t kMaxDictStringBytes = 1048576u;  // 1 MiB
 
@@ -21,6 +21,7 @@ inline constexpr uint32_t MW_SLOT_FLAG_VIRTUAL_THREAD = 1u << 1;
 inline constexpr uint32_t MW_SLOT_FLAG_TRUNCATED = 1u << 2;
 inline constexpr uint32_t MW_SLOT_FLAG_CAPTURE_FAILED = 1u << 3;
 inline constexpr uint32_t MW_SLOT_FLAG_GENERATION_INVALID = 1u << 4;
+inline constexpr uint32_t MW_SLOT_FLAG_DICT_OVERFLOW = 1u << 5;
 
 // Binding kind identifiers (mw_stack_slot_v1::binding_kind).
 enum BindingKind : uint32_t {
@@ -37,6 +38,9 @@ enum BindingKind : uint32_t {
     MW_BINDING_CONNECT0 = 10u,
     MW_BINDING_BIND0 = 11u,
     MW_BINDING_FORK_AND_EXEC = 12u,
+    MW_BINDING_FIS_OPEN0 = 13u,
+    MW_BINDING_FOS_OPEN0 = 14u,
+    MW_BINDING_RAF_OPEN0 = 15u,
 };
 
 struct mw_stack_slot_frame_v1 {
@@ -50,6 +54,7 @@ struct alignas(64) mw_stack_slot_v1 {
     uint32_t flags;                   // MW_SLOT_FLAG_*
     uint64_t invocation_id;
     uint64_t symbol_generation;
+    uint64_t primary_operand;         // e.g. path pointer for open0/openat0, else 0
     uint32_t binding_kind;
     uint32_t depth;                   // 0..kMaxFrames
     mw_stack_slot_frame_v1 frames[kMaxFrames];
@@ -67,15 +72,19 @@ struct mw_stack_dict_entry_v1 {
 };
 
 struct mw_stack_dict_v1 {
-    std::atomic<uint32_t> entry_count;        // 0..kMaxDictEntries
-    std::atomic<uint32_t> string_bytes_used;  // 0..kMaxDictStringBytes
+    std::atomic<uint32_t> entry_count;                 // 0..kMaxDictEntries
+    std::atomic<uint32_t> string_bytes_used;           // 0..kMaxDictStringBytes
+    std::atomic<uint32_t> slot_overflow_count;         // acquire_slot returned nullptr
+    std::atomic<uint32_t> dict_entry_overflow_count;   // entry_count >= kMaxDictEntries
+    std::atomic<uint32_t> dict_string_overflow_count;  // string pool exhausted
+    std::atomic<uint32_t> truncated_frame_count;       // stack depth > kMaxFrames
     mw_stack_dict_entry_v1 entries[kMaxDictEntries];
     char strings[kMaxDictStringBytes];
 };
 
 struct mw_stack_slot_bootstrap_v1 {
     uint32_t magic;        // kBootstrapMagic ("MWSS")
-    uint32_t version;      // kBootstrapVersion (1)
+    uint32_t version;      // kBootstrapVersion (2)
     uint32_t pid;          // target JVM PID
     uint32_t max_slots;    // kMaxSlots (256)
     uint64_t slots_addr;   // virtual address of mw_stack_slot_v1[max_slots]
@@ -98,15 +107,16 @@ static_assert(offsetof(mw_stack_slot_frame_v1, bci) == 4);
 
 // Exact layout checks: mw_stack_slot_v1
 static_assert(alignof(mw_stack_slot_v1) == 64, "mw_stack_slot_v1 alignment");
-static_assert(sizeof(mw_stack_slot_v1) == 576, "mw_stack_slot_v1 size");
+static_assert(sizeof(mw_stack_slot_v1) == 1088, "mw_stack_slot_v1 size");
 static_assert(offsetof(mw_stack_slot_v1, seq) == 0);
 static_assert(offsetof(mw_stack_slot_v1, tid) == 8);
 static_assert(offsetof(mw_stack_slot_v1, flags) == 12);
 static_assert(offsetof(mw_stack_slot_v1, invocation_id) == 16);
 static_assert(offsetof(mw_stack_slot_v1, symbol_generation) == 24);
-static_assert(offsetof(mw_stack_slot_v1, binding_kind) == 32);
-static_assert(offsetof(mw_stack_slot_v1, depth) == 36);
-static_assert(offsetof(mw_stack_slot_v1, frames) == 40);
+static_assert(offsetof(mw_stack_slot_v1, primary_operand) == 32);
+static_assert(offsetof(mw_stack_slot_v1, binding_kind) == 40);
+static_assert(offsetof(mw_stack_slot_v1, depth) == 44);
+static_assert(offsetof(mw_stack_slot_v1, frames) == 48);
 
 // Exact layout checks: mw_stack_dict_entry_v1
 static_assert(sizeof(mw_stack_dict_entry_v1) == 24, "mw_stack_dict_entry_v1 size");
@@ -120,11 +130,15 @@ static_assert(offsetof(mw_stack_dict_entry_v1, desc_off) == 16);
 static_assert(offsetof(mw_stack_dict_entry_v1, reserved) == 20);
 
 // Exact layout checks: mw_stack_dict_v1
-static_assert(sizeof(mw_stack_dict_v1) == 1146888, "mw_stack_dict_v1 size");
+static_assert(sizeof(mw_stack_dict_v1) == 1146904, "mw_stack_dict_v1 size");
 static_assert(offsetof(mw_stack_dict_v1, entry_count) == 0);
 static_assert(offsetof(mw_stack_dict_v1, string_bytes_used) == 4);
-static_assert(offsetof(mw_stack_dict_v1, entries) == 8);
-static_assert(offsetof(mw_stack_dict_v1, strings) == 98312);
+static_assert(offsetof(mw_stack_dict_v1, slot_overflow_count) == 8);
+static_assert(offsetof(mw_stack_dict_v1, dict_entry_overflow_count) == 12);
+static_assert(offsetof(mw_stack_dict_v1, dict_string_overflow_count) == 16);
+static_assert(offsetof(mw_stack_dict_v1, truncated_frame_count) == 20);
+static_assert(offsetof(mw_stack_dict_v1, entries) == 24);
+static_assert(offsetof(mw_stack_dict_v1, strings) == 98328);
 
 // Exact layout checks: mw_stack_slot_bootstrap_v1
 static_assert(sizeof(mw_stack_slot_bootstrap_v1) == 64, "mw_stack_slot_bootstrap_v1 size");

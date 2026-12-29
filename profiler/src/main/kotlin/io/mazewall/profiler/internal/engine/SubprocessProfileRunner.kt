@@ -8,6 +8,7 @@ import io.mazewall.enforcer.subprocess.ListenerFdSlot
 import io.mazewall.enforcer.subprocess.SubprocessObservedLauncher
 import io.mazewall.ffi.memory.TraceeMemoryReader
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.subprocess.UninterruptibleWait
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.profiler.api.EbpfCapability
@@ -15,16 +16,21 @@ import io.mazewall.profiler.api.ProfileEnvironment
 import io.mazewall.profiler.api.ProfilingCoverage
 import io.mazewall.profiler.api.ProfilingResult
 import io.mazewall.profiler.api.SandboxedProcessOutcome
+import io.mazewall.profiler.api.StackAttribution
 import io.mazewall.profiler.api.SubprocessIoUringMode
 import io.mazewall.profiler.api.SubprocessProfileOptions
 import io.mazewall.profiler.compiler.BobCompiler
 import io.mazewall.profiler.internal.stackslot.JvmtiStackSlotReader
+import io.mazewall.profiler.internal.stackslot.StackSlotClassFileLineResolver
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.lang.ProcessBuilder.Redirect
+import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
+import java.util.Comparator
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -39,28 +45,66 @@ internal object SubprocessProfileRunner {
     private const val SPAWNER_JOIN_MS = 5000L
     private const val STOP_JOIN_MS = 2000L
     private const val IO_JOIN_MS = 2000L
+    private const val TEMP_DIR_PERMS = "rwx------"
     private val runCounter = AtomicLong(0L)
 
     fun run(
         spec: ProcessSandboxSpec,
         options: SubprocessProfileOptions,
-    ): ProfilingResult<SandboxedProcessOutcome> = runInternal(spec, options, stackSlotReader = null)
-
-    internal fun runWithStackSlot(
-        spec: ProcessSandboxSpec,
-        options: SubprocessProfileOptions,
-        bootstrapPath: Path,
     ): ProfilingResult<SandboxedProcessOutcome> {
+        val agentPath = options.jvmtiStackSlotAgent ?: return runInternal(spec, options, stackSlotSession = null)
         val engine = LinuxNative.snapshot()
-        val reader = JvmtiStackSlotReader(bootstrapPath, EngineBackedMemoryReader(TraceeMemoryReader.captured(engine)))
-        return runInternal(spec, options, stackSlotReader = reader, providedEngine = engine)
+        val tempDir =
+            Files.createTempDirectory(
+                "mazewall-stack-slot-",
+                PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString(TEMP_DIR_PERMS)),
+            )
+        var lineResolver: StackSlotClassFileLineResolver? = null
+        try {
+            val bootstrapPath = tempDir.resolve("bootstrap.mwss")
+            val realAgent = agentPath.toRealPath()
+            val agentArg = "-agentpath:$realAgent=bootstrap=$bootstrapPath"
+            val effectiveSpec = spec.withPrependedArg(agentArg)
+            val reader =
+                JvmtiStackSlotReader(
+                    bootstrapPath = bootstrapPath,
+                    memoryReader = EngineBackedMemoryReader(TraceeMemoryReader.captured(engine)),
+                    nativeEngine = engine,
+                )
+            lineResolver =
+                if (options.jvmtiStackSlotClasspath.isNotEmpty()) {
+                    StackSlotClassFileLineResolver(options.jvmtiStackSlotClasspath)
+                } else {
+                    null
+                }
+            return runInternal(
+                spec = effectiveSpec,
+                options = options,
+                stackSlotSession = StackSlotSession(reader, lineResolver),
+                providedEngine = engine,
+            )
+        } finally {
+            var closeFailure: Throwable? = null
+            try {
+                lineResolver?.close()
+            } catch (ex: IOException) {
+                closeFailure = ex
+            }
+            deleteDirectoryQuietly(tempDir)
+            if (closeFailure != null) throw closeFailure
+        }
     }
+
+    private data class StackSlotSession(
+        val reader: JvmtiStackSlotReader,
+        val lineResolver: StackSlotClassFileLineResolver?,
+    )
 
     private fun runInternal(
         spec: ProcessSandboxSpec,
         options: SubprocessProfileOptions,
-        stackSlotReader: JvmtiStackSlotReader?,
-        providedEngine: io.mazewall.platform.engine.NativeEngine? = null,
+        stackSlotSession: StackSlotSession?,
+        providedEngine: NativeEngine? = null,
     ): ProfilingResult<SandboxedProcessOutcome> {
         val arch = Arch.current()
         val engine = providedEngine ?: LinuxNative.snapshot()
@@ -71,10 +115,12 @@ internal object SubprocessProfileRunner {
                 arch = arch,
                 maxObservations = options.maxObservations,
                 ioUringMode = options.ioUringMode,
-                stackSlotReader = stackSlotReader,
+                stackSlotReader = stackSlotSession?.reader,
+                lineResolver = stackSlotSession?.lineResolver,
             )
         val listenerSlot = ListenerFdSlot()
         val collectionRef = AtomicReference<SubprocessCollectionResult?>()
+        val collectorFailureRef = AtomicReference<Throwable?>()
         var collectorThread: Thread? = null
         var spawnerThread: Thread? = null
         var stdinThread: Thread? = null
@@ -83,6 +129,7 @@ internal object SubprocessProfileRunner {
         var launchedProcess: Process? = null
         val stdoutState = StreamCaptureState()
         val stderrState = StreamCaptureState()
+        var primaryFailure: Throwable? = null
 
         try {
             val runId = runCounter.incrementAndGet()
@@ -104,6 +151,8 @@ internal object SubprocessProfileRunner {
                             )
                         } catch (_: InterruptedException) {
                             Thread.currentThread().interrupt()
+                        } catch (failure: Throwable) {
+                            collectorFailureRef.compareAndSet(null, failure)
                         } finally {
                             listenerSlot.signalCollectorReady()
                         }
@@ -121,6 +170,11 @@ internal object SubprocessProfileRunner {
             val process = launch.process
             spawnerThread = launch.spawnerThread
             launchedProcess = process
+            if (stackSlotSession != null) {
+                val targetPid = process.pid().toInt()
+                val starttime = JvmtiStackSlotReader.readProcStarttimeTicks(targetPid)
+                stackSlotSession.reader.bindTargetProcess(targetPid, starttime)
+            }
             stdinThread = startStdinWriter(spec, options.stdinBytes, process.outputStream, runId)
             stdoutThread = startStreamReader(process.inputStream, options.maxOutputBytes, stdoutState, "stdout", runId)
             stderrThread = startStreamReader(process.errorStream, options.maxOutputBytes, stderrState, "stderr", runId)
@@ -145,6 +199,11 @@ internal object SubprocessProfileRunner {
                 startedCollector.join(STOP_JOIN_MS)
             }
 
+            collectorFailureRef.get()?.let { failure ->
+                primaryFailure = failure
+                throw failure
+            }
+
             val collection = collectionRef.get() ?: SubprocessCollectionResult(emptyList(), 0, false, 0, false, emptyList())
             val exitCode = if (timedOut || process.isAlive) null else process.exitValue()
             val outcome =
@@ -157,13 +216,49 @@ internal object SubprocessProfileRunner {
                     stderrTruncated = stderrState.truncated,
                 )
             return buildResult(outcome, options, collection, timedOut, drainGraceExpired)
+        } catch (failure: Throwable) {
+            primaryFailure = failure
+            throw failure
         } finally {
-            cleanupAfterRun(engine, listenerSlot, collector, collectorThread, spawnerThread, stdinThread, stdoutThread, stderrThread, launchedProcess)
+            var cleanupFailure: Throwable? = null
+            try {
+                cleanupAfterRun(engine, listenerSlot, collector, collectorThread, spawnerThread, stdinThread, stdoutThread, stderrThread, launchedProcess)
+            } catch (ex: Throwable) {
+                cleanupFailure = ex
+            }
+            val collectorFailure = collectorFailureRef.get()
+            if (collectorFailure != null && primaryFailure == null) {
+                if (cleanupFailure != null) collectorFailure.addSuppressed(cleanupFailure)
+                throw collectorFailure
+            }
+            if (cleanupFailure != null) {
+                val active = primaryFailure
+                if (active != null) active.addSuppressed(cleanupFailure) else throw cleanupFailure
+            }
+        }
+    }
+
+    private fun deleteDirectoryQuietly(dir: Path) {
+        try {
+            if (!Files.exists(dir)) return
+            Files.walk(dir).use { stream ->
+                stream
+                    .sorted(Comparator.reverseOrder())
+                    .forEach { path ->
+                        try {
+                            Files.deleteIfExists(path)
+                        } catch (_: IOException) {
+                            // Best-effort cleanup of ephemeral stack-slot directory.
+                        }
+                    }
+            }
+        } catch (_: IOException) {
+            // Best-effort cleanup of ephemeral stack-slot directory.
         }
     }
 
     private fun cleanupAfterRun(
-        engine: io.mazewall.platform.engine.NativeEngine,
+        engine: NativeEngine,
         listenerSlot: ListenerFdSlot,
         collector: SubprocessUserNotifCollector,
         collectorThread: Thread?,
@@ -295,13 +390,15 @@ internal object SubprocessProfileRunner {
                 .withStackProfile(collection.stackProfile)
         val environment =
             ProfileEnvironment(
-                kernelRelease = io.mazewall.profiler.internal
-                    .readKernelRelease(),
+                kernelRelease =
+                    io.mazewall.profiler.internal
+                        .readKernelRelease(),
                 ebpfLoad = EbpfCapability.probe(),
                 landlockAbi = if (Platform.isLinux) Platform.featureSnapshot.matrix.landlockAbiVersion else null,
                 ioUringDisabled = options.ioUringMode == SubprocessIoUringMode.DENY,
             )
         val drainComplete = collection.drainComplete && !timedOut && !drainGraceExpired && !collection.truncatedByLimit
+        val stacks = if (collection.stackProfile.isNotEmpty()) StackAttribution.CAPTURED else StackAttribution.SKIPPED
         val coverage =
             ProfilingCoverage.inferSubprocess(
                 strategyReason = "explicit SUBPROCESS_USER_NOTIF (${options.ioUringMode} io_uring)",
@@ -311,6 +408,7 @@ internal object SubprocessProfileRunner {
                 environment = environment,
                 deniedIoUringAttempts = collection.deniedIoUringAttempts,
                 extraWarnings = extraWarnings,
+                stacks = stacks,
             )
         return ProfilingResult(
             value = outcome,
