@@ -17,7 +17,9 @@ import org.junit.platform.launcher.LauncherSession
 import org.junit.platform.launcher.TestExecutionListener
 import org.junit.platform.launcher.TestIdentifier
 import org.junit.platform.launcher.TestPlan
-import java.lang.reflect.Proxy
+import java.nio.file.Path
+import java.util.Optional
+import java.util.function.Function
 
 class ConformanceCompletenessListenerTest {
     @Test
@@ -140,15 +142,24 @@ class ConformanceCompletenessListenerTest {
                 }
             containerDesc.addChild(childDesc)
             val config =
-                Proxy.newProxyInstance(
-                    ConfigurationParameters::class.java.classLoader,
-                    arrayOf(ConfigurationParameters::class.java),
-                ) { _, _, _ -> null } as ConfigurationParameters
+                object : ConfigurationParameters {
+                    override fun get(key: String): Optional<String> = Optional.empty()
+
+                    override fun getBoolean(key: String): Optional<Boolean> = Optional.empty()
+
+                    override fun <T : Any> get(
+                        key: String,
+                        transformer: Function<in String, out T?>,
+                    ): Optional<T> = Optional.empty()
+
+                    override fun keySet(): Set<String> = emptySet()
+                }
             val outputDir =
-                Proxy.newProxyInstance(
-                    OutputDirectoryCreator::class.java.classLoader,
-                    arrayOf(OutputDirectoryCreator::class.java),
-                ) { _, _, _ -> null } as OutputDirectoryCreator
+                object : OutputDirectoryCreator {
+                    override fun getRootDirectory(): Path = throw UnsupportedOperationException("unused in test")
+
+                    override fun createOutputDirectory(testDescriptor: TestDescriptor): Path = throw UnsupportedOperationException("unused in test")
+                }
             val testPlan = TestPlan.from(true, listOf(containerDesc), config, outputDir)
 
             tracking.testPlanExecutionStarted(testPlan)
@@ -189,24 +200,38 @@ class ConformanceCompletenessListenerTest {
     private fun fakeSession(): Pair<LauncherSession, MutableList<TestExecutionListener>> {
         val registered = mutableListOf<TestExecutionListener>()
         val launcher =
-            Proxy.newProxyInstance(
-                Launcher::class.java.classLoader,
-                arrayOf(Launcher::class.java),
-            ) { _, method, args ->
-                if (method.name == "registerTestExecutionListeners" && args != null) {
-                    @Suppress("UNCHECKED_CAST")
-                    val incoming = args[0] as Array<out TestExecutionListener>
-                    registered.addAll(incoming)
+            object : Launcher {
+                override fun registerLauncherDiscoveryListeners(vararg listeners: org.junit.platform.launcher.LauncherDiscoveryListener) = throw UnsupportedOperationException("unused in test")
+
+                override fun registerTestExecutionListeners(vararg listeners: TestExecutionListener) {
+                    registered.addAll(listeners)
                 }
-                null
-            } as Launcher
+
+                override fun discover(discoveryRequest: org.junit.platform.launcher.LauncherDiscoveryRequest): TestPlan = throw UnsupportedOperationException("unused in test")
+
+                override fun execute(
+                    discoveryRequest: org.junit.platform.launcher.LauncherDiscoveryRequest,
+                    vararg listeners: TestExecutionListener,
+                ) = throw UnsupportedOperationException("unused in test")
+
+                override fun execute(
+                    testPlan: TestPlan,
+                    vararg listeners: TestExecutionListener,
+                ) = throw UnsupportedOperationException("unused in test")
+
+                override fun execute(executionRequest: org.junit.platform.launcher.LauncherExecutionRequest) = throw UnsupportedOperationException("unused in test")
+            }
         val session =
-            Proxy.newProxyInstance(
-                LauncherSession::class.java.classLoader,
-                arrayOf(LauncherSession::class.java),
-            ) { _, method, _ ->
-                if (method.name == "getLauncher") launcher else null
-            } as LauncherSession
+            object : LauncherSession {
+                override fun getLauncher(): Launcher = launcher
+
+                override fun getStore(): org.junit.platform.engine.support.store.NamespacedHierarchicalStore<
+                    org.junit.platform.engine.support.store.Namespace,
+                > =
+                    throw UnsupportedOperationException("unused in test")
+
+                override fun close() = Unit
+            }
         return session to registered
     }
 
