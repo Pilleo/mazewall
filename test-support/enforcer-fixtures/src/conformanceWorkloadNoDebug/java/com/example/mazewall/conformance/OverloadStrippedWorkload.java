@@ -14,6 +14,11 @@ import java.nio.file.StandardOpenOption;
 public final class OverloadStrippedWorkload {
     private OverloadStrippedWorkload() {}
 
+    public static void runStripped(Path p) throws IOException {
+        openStripped(p);
+        openStripped(p, 1);
+    }
+
     public static String openStripped(Path p) throws IOException {
         return readChannel(p);
     }

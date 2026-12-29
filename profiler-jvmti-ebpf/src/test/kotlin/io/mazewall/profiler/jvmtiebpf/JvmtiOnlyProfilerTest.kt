@@ -1,16 +1,10 @@
 package io.mazewall.profiler.jvmtiebpf
 
-import io.mazewall.enforcer.api.MazewallExperimental
-import io.mazewall.enforcer.api.execution.LiveCorridorFrame
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.Syscall
-import io.mazewall.profiler.api.ConnectResolution
-import io.mazewall.profiler.api.IncompleteProfileException
-import io.mazewall.profiler.api.ProfileDocument
 import io.mazewall.profiler.jvmtiebpf.agent.JvmtiOnlyProfiler
 import io.mazewall.profiler.jvmtiebpf.api.AgentCollectionMode
 import io.mazewall.profiler.jvmtiebpf.api.AgentOptions
-import io.mazewall.profiler.jvmtiebpf.api.JvmtiEbpfProfiler
 import io.mazewall.profiler.jvmtiebpf.attribution.AgentDefinitionFile
 import io.mazewall.profiler.jvmtiebpf.attribution.ExecutionContext
 import io.mazewall.profiler.jvmtiebpf.attribution.ExecutionId
@@ -28,25 +22,15 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.io.TempDir
-import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
-import java.util.jar.JarEntry
-import java.util.jar.JarOutputStream
-import javax.tools.ToolProvider
-import kotlin.io.path.absolute
 
 class JvmtiOnlyProfilerTest {
-    @TempDir
-    lateinit var tempDir: Path
-
     @Test
     fun `agentPathArgument emits unprivileged MZOB and MZSE options without ready-gate`() {
         val argument =
@@ -172,94 +156,6 @@ class JvmtiOnlyProfilerTest {
         assertEquals(0L, collection.kernelLosses)
     }
 
-    @OptIn(MazewallExperimental::class)
-    @Test
-    fun `unprivileged child JVM captures exact frames, paths, and exports LiveCorridorPlan without eBPF`() {
-        val library = requireOrAssumeAgentLibrary()
-
-        val sourceDir = Files.createDirectories(tempDir.resolve("src"))
-        val classesDir = Files.createDirectories(tempDir.resolve("classes"))
-        val dataRoot = Files.createDirectories(tempDir.resolve("data"))
-        val targetFile = dataRoot.resolve("hello.txt")
-        Files.writeString(targetFile, "hello-jvmti-only")
-
-        val sourceFile = sourceDir.resolve("ReaderApp.java")
-        Files.writeString(
-            sourceFile,
-            """
-            import java.nio.file.Files;
-            import java.nio.file.Path;
-
-            public final class ReaderApp {
-                public static String readTarget(String path) throws Exception {
-                    return Files.readString(Path.of(path));
-                }
-
-                public static void main(String[] args) throws Exception {
-                    String content = readTarget(args[0]);
-                    if (!"hello-jvmti-only".equals(content)) {
-                        throw new AssertionError("unexpected content: " + content);
-                    }
-                }
-            }
-            """.trimIndent(),
-        )
-        val javac = checkNotNull(ToolProvider.getSystemJavaCompiler()) { "JDK compiler required" }
-        assertEquals(0, javac.run(null, null, null, "-d", classesDir.toString(), sourceFile.toString()))
-
-        val appJar = tempDir.resolve("reader-app.jar")
-        val classBytes = Files.readAllBytes(classesDir.resolve("ReaderApp.class"))
-        JarOutputStream(Files.newOutputStream(appJar)).use { jar ->
-            jar.putNextEntry(JarEntry("ReaderApp.class"))
-            jar.write(classBytes)
-            jar.closeEntry()
-        }
-
-        val definitions = tempDir.resolve("session.mzse")
-        val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
-        val options =
-            AgentOptions(
-                agentLibrary = library,
-                definitions = definitions,
-                classpathEntries = listOf(appJar),
-                captureProfile = "full",
-                collectionMode = AgentCollectionMode.JVMTI_ONLY,
-            )
-        val result =
-            JvmtiEbpfProfiler.open(options).use { profiler ->
-                profiler.profileCommand(listOf(java, "-cp", appJar.toString(), "ReaderApp", targetFile.toString()))
-            }
-
-        assertEquals(0, result.value)
-        assertFalse(result.coverage.integrity.complete)
-        assertFalse(result.coverage.complete)
-        assertTrue(result.coverage.strategyReason.contains("JVMTI-only"))
-        assertThrows(IncompleteProfileException::class.java) { result.toPolicy() }
-
-        val matchedFrames =
-            result.stackProfile.entries.firstOrNull { (trace, _) ->
-                trace.paths.any { it == targetFile.toString() } &&
-                    trace.jvmStackTrace?.any { it.className == "ReaderApp" && it.methodName == "readTarget" } == true
-            }
-        assertTrue(matchedFrames != null, "expected open event for $targetFile with ReaderApp.readTarget frame; got ${result.stackProfile.keys}")
-        val trace = checkNotNull(matchedFrames).key
-        val stack = checkNotNull(trace.jvmStackTrace)
-        val frameIndex = stack.indexOfFirst { it.className == "ReaderApp" && it.methodName == "readTarget" }
-        val detail = checkNotNull(trace.stackFrameDetails)[frameIndex]
-        assertEquals("(Ljava/lang/String;)Ljava/lang/String;", detail.descriptor)
-        assertTrue((detail.bci ?: -1L) >= 0L)
-
-        val document = ProfileDocument.fromJson(result.toProfileDocumentJson())
-        val planJson =
-            document.toLiveCorridorPlanJson(
-                entry = LiveCorridorFrame("ReaderApp", "readTarget", "(Ljava/lang/String;)Ljava/lang/String;"),
-                pinnedJars = mapOf("app" to appJar),
-                readRoot = dataRoot,
-            )
-        assertTrue(planJson.contains("ReaderApp"))
-        assertTrue(planJson.contains("readTarget"))
-    }
-
     @Test
     fun `agentPathArgument includes boundary-events when requested`() {
         val argument =
@@ -271,123 +167,6 @@ class JvmtiOnlyProfilerTest {
             )
         assertTrue(argument.contains("boundary-events=/tmp/run/definitions.mzse.mzbe"))
         assertTrue(argument.contains("open-boundary=/tmp/run/definitions.mzse.mzob"))
-    }
-
-    @Test
-    fun `unprivileged child JVM attributes open, unlink, mkdir, connect, and exec without eBPF`() {
-        val library = requireOrAssumeAgentLibrary()
-
-        val sourceDir = Files.createDirectories(tempDir.resolve("src-full"))
-        val classesDir = Files.createDirectories(tempDir.resolve("classes-full"))
-        val workDir = Files.createDirectories(tempDir.resolve("work-full"))
-        val createdDir = workDir.resolve("sub")
-        val targetFile = workDir.resolve("item.txt")
-
-        val sourceFile = sourceDir.resolve("MultiBoundaryApp.java")
-        Files.writeString(
-            sourceFile,
-            """
-            import java.net.InetAddress;
-            import java.net.InetSocketAddress;
-            import java.net.ServerSocket;
-            import java.net.Socket;
-            import java.nio.file.Files;
-            import java.nio.file.Path;
-
-            public final class MultiBoundaryApp {
-                public static void doMkdir(Path dir) throws Exception {
-                    Files.createDirectory(dir);
-                }
-
-                public static void doOpenAndUnlink(Path file) throws Exception {
-                    Files.writeString(file, "payload");
-                    Files.readString(file);
-                    Files.delete(file);
-                }
-
-                public static void doConnect() throws Exception {
-                    try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
-                        int port = server.getLocalPort();
-                        Thread acceptThread = new Thread(() -> {
-                            try (Socket ignored = server.accept()) {
-                            } catch (Exception ignored) {
-                            }
-                        });
-                        acceptThread.start();
-                        try (Socket client = new Socket()) {
-                            client.connect(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 2000);
-                        }
-                        acceptThread.join(2000);
-                    }
-                }
-
-                public static void doExec() throws Exception {
-                    int rc = new ProcessBuilder("/bin/true").start().waitFor();
-                    if (rc != 0) throw new AssertionError("exec failed: " + rc);
-                }
-
-                public static void main(String[] args) throws Exception {
-                    Path dir = Path.of(args[0]);
-                    Path file = Path.of(args[1]);
-                    doMkdir(dir);
-                    doOpenAndUnlink(file);
-                    doConnect();
-                    doExec();
-                }
-            }
-            """.trimIndent(),
-        )
-        val javac = checkNotNull(ToolProvider.getSystemJavaCompiler()) { "JDK compiler required" }
-        assertEquals(0, javac.run(null, null, null, "-d", classesDir.toString(), sourceFile.toString()))
-
-        val definitions = tempDir.resolve("multi.mzse")
-        val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
-        val options =
-            AgentOptions(
-                agentLibrary = library,
-                definitions = definitions,
-                classpathEntries = listOf(classesDir),
-                captureProfile = "full",
-                collectionMode = AgentCollectionMode.JVMTI_ONLY,
-            )
-        val result =
-            JvmtiEbpfProfiler.open(options).use { profiler ->
-                profiler.profileCommand(listOf(java, "-cp", classesDir.toString(), "MultiBoundaryApp", createdDir.toString(), targetFile.toString()))
-            }
-
-        assertEquals(0, result.value)
-        assertFalse(result.coverage.complete)
-        assertThrows(IncompleteProfileException::class.java) { result.toPolicy() }
-
-        val traces = result.stackProfile.keys
-        assertTrue(
-            traces.any { trace ->
-                trace.paths.any { it == targetFile.toString() } &&
-                    trace.jvmStackTrace?.any { it.className == "MultiBoundaryApp" && it.methodName == "doOpenAndUnlink" } == true
-            },
-            "expected open/unlink event for $targetFile",
-        )
-        assertTrue(
-            traces.any { trace ->
-                trace.paths.any { it == createdDir.toString() } &&
-                    trace.jvmStackTrace?.any { it.className == "MultiBoundaryApp" && it.methodName == "doMkdir" } == true
-            },
-            "expected mkdir event for $createdDir",
-        )
-        assertTrue(
-            traces.any { trace ->
-                trace.connectResolution is ConnectResolution.Resolved &&
-                    trace.jvmStackTrace?.any { it.className == "MultiBoundaryApp" && it.methodName == "doConnect" } == true
-            },
-            "expected connect event with MultiBoundaryApp.doConnect",
-        )
-        assertTrue(
-            traces.any { trace ->
-                trace.paths.any { it == "/bin/true" } &&
-                    trace.jvmStackTrace?.any { it.className == "MultiBoundaryApp" && it.methodName == "doExec" } == true
-            },
-            "expected exec event for /bin/true with MultiBoundaryApp.doExec",
-        )
     }
 
     @Test
@@ -435,34 +214,4 @@ class JvmtiOnlyProfilerTest {
             if (process.isAlive) process.destroyForcibly()
         }
     }
-}
-
-private fun requireOrAssumeAgentLibrary(): Path {
-    val nativeTestsRequired = System.getProperty("tier.e.nativeTestsRequired")?.toBoolean() == true
-    val found = agentLibrary()
-    if (nativeTestsRequired) {
-        assertTrue(
-            found != null,
-            "tier.e.nativeTestsRequired=true but built libmazewall_jvmti_ebpf_profiler.so is missing",
-        )
-    } else {
-        assumeTrue(found != null) { "built libmazewall_jvmti_ebpf_profiler.so is required" }
-    }
-    return checkNotNull(found)
-}
-
-private fun agentLibrary(): Path? {
-    val explicit = System.getProperty("tier.e.agent")?.takeIf { it.isNotBlank() }?.let(Path::of)
-    if (explicit != null) {
-        return explicit.takeIf(Files::isRegularFile)
-    }
-    var dir = Path.of("").absolute()
-    repeat(4) {
-        for (name in listOf("native/build/libmazewall_jvmti_ebpf_profiler.so", "profiler-jvmti-ebpf/native/build/libmazewall_jvmti_ebpf_profiler.so")) {
-            val candidate = dir.resolve(name)
-            if (Files.isRegularFile(candidate)) return candidate
-        }
-        dir = dir.parent ?: return null
-    }
-    return null
 }

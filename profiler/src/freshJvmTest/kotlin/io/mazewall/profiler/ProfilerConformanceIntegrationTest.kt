@@ -4,8 +4,8 @@ package io.mazewall.profiler
 
 import io.mazewall.enforcer.api.MazewallProcess
 import io.mazewall.enforcer.api.execution.LiveCorridorFrame
-import io.mazewall.enforcer.api.execution.LiveCorridorPlan
 import io.mazewall.enforcer.api.execution.LiveCorridorRoute
+import io.mazewall.profiler.api.ConnectResolution
 import io.mazewall.profiler.api.MazewallProfiler
 import io.mazewall.profiler.api.ProfileDocument
 import io.mazewall.profiler.api.ProfileOptions
@@ -16,12 +16,19 @@ import io.mazewall.profiler.compiler.LiveCorridorExportOptions
 import io.mazewall.profiler.compiler.LiveCorridorExportResult
 import io.mazewall.profiler.compiler.LiveCorridorPlanExporter
 import io.mazewall.profiler.compiler.PinnedJarSpec
+import io.mazewall.profiler.conformance.ConformanceMatrixRecord
+import io.mazewall.profiler.conformance.CoreScenarioPaths
 import io.mazewall.profiler.conformance.ProfilerFlavourContract
+import io.mazewall.profiler.conformance.appendMatrixRecord
 import io.mazewall.profiler.conformance.assertProvenanceTruthful
 import io.mazewall.profiler.conformance.assertStructuralParity
+import io.mazewall.profiler.conformance.authorizationSha256
 import io.mazewall.profiler.conformance.parseOriginCounts
 import io.mazewall.profiler.conformance.verifyCoverage
+import io.mazewall.profiler.conformance.verifyLegacyIo
+import io.mazewall.profiler.conformance.verifyOverloadNoDebug
 import io.mazewall.profiler.conformance.verifyRawFfm
+import io.mazewall.profiler.conformance.verifyRetransform
 import io.mazewall.profiler.conformance.verifyVirtualThread
 import io.mazewall.testing.conformance.CanonicalScenarioCatalog
 import org.junit.jupiter.api.AfterAll
@@ -29,6 +36,7 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.io.File
 import java.net.URLClassLoader
 import java.nio.file.Files
 import java.nio.file.Path
@@ -43,9 +51,10 @@ class ProfilerConformanceIntegrationTest {
 
     @Test
     @Tag("conformance:arch_b_stack_slot")
-    fun `arch B stack slot satisfies conformance contract across core, raw FFM, vthread, legacy IO, and overloads`() {
+    fun `arch B stack slot satisfies conformance contract across S1-S4, S6-S10`() {
         val agentSo = requireOrAssumeAgent()
         val workloadJar = requireWorkloadJar()
+        val retransformAgentJar = requireRetransformAgentJar()
         val dataDir = Files.createDirectories(tempDir.resolve("arch-b")).toRealPath()
         val allowedFile = Files.writeString(dataDir.resolve("allowed.txt"), "allowed-ok")
         val legacyReadFile = Files.writeString(dataDir.resolve("legacy-read.txt"), "legacy-read-ok")
@@ -54,7 +63,14 @@ class ProfilerConformanceIntegrationTest {
         val vthreadFile = Files.writeString(dataDir.resolve("vthread.txt"), "vthread-ok")
         val overloadFile = Files.writeString(dataDir.resolve("overload.txt"), "overload-ok")
         val overloadNoDebugFile = Files.writeString(dataDir.resolve("overload-nodebug.txt"), "overload-nodebug-ok")
+        val beforeFile = Files.writeString(dataDir.resolve("retransform-before.txt"), "before-ok")
+        val afterFile = Files.writeString(dataDir.resolve("retransform-after.txt"), "after-ok")
+        val multiScratchDir = Files.createDirectories(dataDir.resolve("multi-scratch"))
+        val contentionPlatformFile = Files.writeString(dataDir.resolve("contention-platform.txt"), "platform-ok")
+        val contentionVthreadFile = Files.writeString(dataDir.resolve("contention-vthread.txt"), "vthread-ok")
+        val missingFile = dataDir.resolve("does-not-exist.txt")
 
+        // S1/S2: core (OPEN0 + OPENAT0)
         val coreDoc =
             runArchBMode(
                 agentSo = agentSo,
@@ -64,7 +80,10 @@ class ProfilerConformanceIntegrationTest {
             )
         verifyCoverage(ProfilerFlavourContract.ArchBStackSlot, coreDoc)
         assertTrue(allowedFile.toString() in coreDoc.behavior.opens, "expected allowedFile in core opens")
+        assertReadAllowedArchBDetails(coreDoc, allowedFile.toString())
+        recordMatrix("S1-S2", ProfilerFlavourContract.ArchBStackSlot, evidence = "core OPEN0+OPENAT0 verified")
 
+        // S6: raw FFM
         val rawDoc =
             runArchBMode(
                 agentSo = agentSo,
@@ -72,10 +91,11 @@ class ProfilerConformanceIntegrationTest {
                 workingDir = dataDir,
                 modeArgs = listOf(CanonicalScenarioCatalog.MODE_RAW_FFM, rawFile.toString()),
             )
-        val rawOrigins = parseOriginCounts(rawDoc.coverage.warnings)
         verifyCoverage(ProfilerFlavourContract.ArchBStackSlot, rawDoc)
-        verifyRawFfm(ProfilerFlavourContract.ArchBStackSlot, rawDoc, rawFile.toString(), rawOrigins)
+        verifyRawFfm(ProfilerFlavourContract.ArchBStackSlot, rawDoc, rawFile.toString())
+        recordMatrix("S6", ProfilerFlavourContract.ArchBStackSlot, evidence = "raw-ffm unknown zero stale stack")
 
+        // S7: virtual thread isolation
         val vthreadDoc =
             runArchBMode(
                 agentSo = agentSo,
@@ -83,10 +103,11 @@ class ProfilerConformanceIntegrationTest {
                 workingDir = dataDir,
                 modeArgs = listOf(CanonicalScenarioCatalog.MODE_VTHREAD, vthreadFile.toString()),
             )
-        val vthreadOrigins = parseOriginCounts(vthreadDoc.coverage.warnings)
         verifyCoverage(ProfilerFlavourContract.ArchBStackSlot, vthreadDoc)
-        verifyVirtualThread(ProfilerFlavourContract.ArchBStackSlot, vthreadDoc, vthreadFile.toString(), vthreadOrigins)
+        verifyVirtualThread(ProfilerFlavourContract.ArchBStackSlot, vthreadDoc, vthreadFile.toString())
+        recordMatrix("S7", ProfilerFlavourContract.ArchBStackSlot, evidence = "vthread tagged unsupported zero carrier leak")
 
+        // S3: legacy IO (FIS/FOS/RAF)
         val legacyDoc =
             runArchBMode(
                 agentSo = agentSo,
@@ -95,12 +116,23 @@ class ProfilerConformanceIntegrationTest {
                 modeArgs = listOf(CanonicalScenarioCatalog.MODE_LEGACY_IO, legacyReadFile.toString(), legacyWriteFile.toString()),
             )
         verifyCoverage(ProfilerFlavourContract.ArchBStackSlot, legacyDoc)
-        assertTrue(legacyReadFile.toString() in legacyDoc.behavior.opens, "expected legacyReadFile in opens")
+        verifyLegacyIo(
+            ProfilerFlavourContract.ArchBStackSlot,
+            legacyDoc,
+            CoreScenarioPaths(
+                allowedFile = allowedFile.toString(),
+                fisFile = legacyReadFile.toString(),
+                fosFile = legacyWriteFile.toString(),
+                rafFile = legacyReadFile.toString(),
+            ),
+        )
         assertTrue(legacyWriteFile.toString() in legacyDoc.behavior.fsWritePaths, "expected legacyWriteFile in fsWritePaths")
         assertLegacyMethodCaptured(legacyDoc, legacyReadFile.toString(), "readViaFis")
         assertLegacyMethodCaptured(legacyDoc, legacyWriteFile.toString(), "writeViaFos")
         assertLegacyMethodCaptured(legacyDoc, legacyReadFile.toString(), "readViaRaf")
+        recordMatrix("S3", ProfilerFlavourContract.ArchBStackSlot, evidence = "FIS/FOS/RAF captured")
 
+        // S4a: overload-distinct across JSON roundtrip
         val distinctDoc =
             runArchBMode(
                 agentSo = agentSo,
@@ -109,16 +141,19 @@ class ProfilerConformanceIntegrationTest {
                 modeArgs = listOf(CanonicalScenarioCatalog.MODE_OVERLOAD_DISTINCT, overloadFile.toString()),
             )
         verifyCoverage(ProfilerFlavourContract.ArchBStackSlot, distinctDoc)
+        val roundTrippedDistinct = ProfileDocument.fromJson(distinctDoc.toJson())
         val distinctDescriptors =
             collectDescriptorsForMethod(
-                document = distinctDoc,
+                document = roundTrippedDistinct,
                 targetPath = overloadFile.toString(),
                 className = CanonicalScenarioCatalog.WORKLOAD_MAIN_CLASS,
                 methodName = "openShared",
             )
         assertTrue("(Ljava/nio/file/Path;)Ljava/lang/String;" in distinctDescriptors, "missing 1-arg openShared: $distinctDescriptors")
         assertTrue("(Ljava/nio/file/Path;I)Ljava/lang/String;" in distinctDescriptors, "missing 2-arg openShared: $distinctDescriptors")
+        recordMatrix("S4a", ProfilerFlavourContract.ArchBStackSlot, evidence = "overload-distinct JSON roundtrip descriptors=$distinctDescriptors")
 
+        // S4b: overload-nodebug (-g:none) disambiguated descriptors
         val noDebugDoc =
             runArchBMode(
                 agentSo = agentSo,
@@ -136,6 +171,164 @@ class ProfilerConformanceIntegrationTest {
             )
         assertTrue("(Ljava/nio/file/Path;)Ljava/lang/String;" in strippedDescriptors, "missing 1-arg openStripped: $strippedDescriptors")
         assertTrue("(Ljava/nio/file/Path;I)Ljava/lang/String;" in strippedDescriptors, "missing 2-arg openStripped: $strippedDescriptors")
+        verifyOverloadNoDebug(ProfilerFlavourContract.ArchBStackSlot, noDebugDoc) {
+            assertIs<LiveCorridorExportResult.Success>(
+                LiveCorridorPlanExporter.export(
+                    noDebugDoc,
+                    LiveCorridorExportOptions(
+                        entry = LiveCorridorFrame.parse(CanonicalScenarioCatalog.OPEN_STRIPPED_1_ENTRY_SPEC),
+                        pinnedJars = listOf(PinnedJarSpec("app", workloadJar, includeCanonicalPath = false)),
+                        readRoot = dataDir,
+                    ),
+                ),
+            )
+        }
+        recordMatrix("S4b", ProfilerFlavourContract.ArchBStackSlot, evidence = "overload-nodebug disambiguated descriptors=$strippedDescriptors")
+
+        // S8-S10: retransform, multi-primitive, contention, enoent
+        verifyArchBAdvancedScenarios(
+            agentSo = agentSo,
+            workloadJar = workloadJar,
+            retransformAgentJar = retransformAgentJar,
+            dataDir = dataDir,
+            beforeFile = beforeFile,
+            afterFile = afterFile,
+            multiScratchDir = multiScratchDir,
+            contentionPlatformFile = contentionPlatformFile,
+            contentionVthreadFile = contentionVthreadFile,
+            missingFile = missingFile,
+        )
+    }
+
+    private fun verifyArchBAdvancedScenarios(
+        agentSo: Path,
+        workloadJar: Path,
+        retransformAgentJar: Path,
+        dataDir: Path,
+        beforeFile: Path,
+        afterFile: Path,
+        multiScratchDir: Path,
+        contentionPlatformFile: Path,
+        contentionVthreadFile: Path,
+        missingFile: Path,
+    ) {
+        // S8: class retransformation invalidation
+        val retransformDoc =
+            runArchBMode(
+                agentSo = agentSo,
+                workloadJar = workloadJar,
+                workingDir = dataDir,
+                modeArgs = listOf(CanonicalScenarioCatalog.MODE_RETRANSFORM, beforeFile.toString(), afterFile.toString()),
+                extraClasspath = listOf(retransformAgentJar),
+                extraJvmArgs = listOf("-javaagent:$retransformAgentJar"),
+            )
+        verifyCoverage(ProfilerFlavourContract.ArchBStackSlot, retransformDoc)
+        assertTrue(beforeFile.toString() in retransformDoc.behavior.opens, "expected beforeFile in retransform opens")
+        verifyRetransform(ProfilerFlavourContract.ArchBStackSlot, afterFile.toString(), retransformDoc)
+        recordMatrix("S8", ProfilerFlavourContract.ArchBStackSlot, evidence = "retransform torn_or_unavailable verified")
+
+        // S9: multi-primitive
+        val multiDoc =
+            runArchBMode(
+                agentSo = agentSo,
+                workloadJar = workloadJar,
+                workingDir = dataDir,
+                modeArgs = listOf(CanonicalScenarioCatalog.MODE_MULTI_PRIMITIVE, multiScratchDir.toString()),
+            )
+        verifyCoverage(ProfilerFlavourContract.ArchBStackSlot, multiDoc)
+        assertTrue(
+            multiDoc.behavior.stackProfile.keys.any { event ->
+                event.paths.any { it.contains("multi-scratch") }
+            },
+            "expected multi-primitive filesystem events in stackProfile",
+        )
+        assertTrue(
+            multiDoc.behavior.stackProfile.keys
+                .any { it.connectResolution is ConnectResolution.Resolved },
+            "expected loopback connect event in multi-primitive",
+        )
+        assertTrue(
+            "/bin/true" in multiDoc.behavior.execs ||
+                multiDoc.behavior.stackProfile.keys
+                    .any { "/bin/true" in it.paths },
+            "expected /bin/true exec event in multi-primitive (execs=${multiDoc.behavior.execs})",
+        )
+        recordMatrix("S9", ProfilerFlavourContract.ArchBStackSlot, evidence = "multi-primitive fs+connect+exec verified")
+
+        // S10: contention (platform + virtual threads, loopback connect, /bin/true)
+        val contentionDoc =
+            runArchBMode(
+                agentSo = agentSo,
+                workloadJar = workloadJar,
+                workingDir = dataDir,
+                modeArgs =
+                    listOf(
+                        CanonicalScenarioCatalog.MODE_CONTENTION,
+                        contentionPlatformFile.toString(),
+                        contentionVthreadFile.toString(),
+                    ),
+            )
+        verifyCoverage(ProfilerFlavourContract.ArchBStackSlot, contentionDoc)
+        val contentionCounts = parseOriginCounts(contentionDoc.coverage.warnings)
+        assertTrue((contentionCounts["captured"] ?: 0) > 0, "expected captured > 0 in contention: $contentionCounts")
+        verifyVirtualThread(ProfilerFlavourContract.ArchBStackSlot, contentionDoc, contentionVthreadFile.toString(), contentionCounts)
+        assertTrue(
+            contentionDoc.behavior.stackProfile.entries.any { (event, traces) ->
+                contentionPlatformFile.toString() in event.paths &&
+                    traces.any { frames ->
+                        frames.any {
+                            it.className == CanonicalScenarioCatalog.WORKLOAD_MAIN_CLASS &&
+                                it.methodName == "readAllowed"
+                        }
+                    }
+            },
+            "expected platform thread frame for $contentionPlatformFile",
+        )
+        recordMatrix("S10-contention", ProfilerFlavourContract.ArchBStackSlot, evidence = "contention platform+vthread+connect+exec verified")
+
+        // S10: enoent
+        val enoentDoc =
+            runArchBMode(
+                agentSo = agentSo,
+                workloadJar = workloadJar,
+                workingDir = dataDir,
+                modeArgs = listOf(CanonicalScenarioCatalog.MODE_ENOENT, missingFile.toString()),
+            )
+        verifyCoverage(ProfilerFlavourContract.ArchBStackSlot, enoentDoc)
+        recordMatrix("S10-enoent", ProfilerFlavourContract.ArchBStackSlot, evidence = "enoent handled cleanly")
+    }
+
+    private fun assertReadAllowedArchBDetails(
+        coreDoc: ProfileDocument,
+        allowedPath: String,
+    ) {
+        val allowedEntry =
+            coreDoc.behavior.stackProfile.entries
+                .firstOrNull { (event, traces) ->
+                    allowedPath in event.paths &&
+                        traces.any { frames ->
+                            frames.any {
+                                it.className == CanonicalScenarioCatalog.WORKLOAD_MAIN_CLASS &&
+                                    it.methodName == "readAllowed"
+                            }
+                        }
+                } ?: error("expected exact CanonicalCorridorWorkload.readAllowed frame for allowedFile")
+        val allowedTrace = allowedEntry.value.first()
+        val readAllowedIdx =
+            allowedTrace.indexOfFirst {
+                it.className == CanonicalScenarioCatalog.WORKLOAD_MAIN_CLASS &&
+                    it.methodName == "readAllowed"
+            }
+        assertTrue(readAllowedIdx >= 0, "expected readAllowed frame index >= 0")
+        val allowedDetails = allowedEntry.key.stackFrameDetails?.getOrNull(readAllowedIdx)
+        assertEquals("(Ljava/nio/file/Path;)Ljava/lang/String;", allowedDetails?.descriptor)
+        assertTrue((allowedDetails?.bci ?: -1L) >= 0L, "expected bci >= 0, got $allowedDetails")
+        assertEquals("CanonicalCorridorWorkload.java", allowedTrace[readAllowedIdx].fileName)
+        assertTrue(allowedTrace[readAllowedIdx].lineNumber > 0, "expected resolved lineNumber > 0, got ${allowedTrace[readAllowedIdx]}")
+        assertTrue(
+            coreDoc.coverage.warnings.any { it.contains("untrusted tracee memory") },
+            "expected 'untrusted tracee memory' warning in ${coreDoc.coverage.warnings}",
+        )
     }
 
     @Test
@@ -154,6 +347,7 @@ class ProfilerConformanceIntegrationTest {
             )
         verifyCoverage(ProfilerFlavourContract.SubprocessUserNotifPlain, coreDoc)
         assertTrue(allowedFile.toString() in coreDoc.behavior.opens, "expected allowedFile in plain subprocess opens")
+        recordMatrix("S1-S2", ProfilerFlavourContract.SubprocessUserNotifPlain, evidence = "core opens verified")
 
         val rawDoc =
             runPlainSubprocessMode(
@@ -163,16 +357,18 @@ class ProfilerConformanceIntegrationTest {
             )
         verifyCoverage(ProfilerFlavourContract.SubprocessUserNotifPlain, rawDoc)
         verifyRawFfm(ProfilerFlavourContract.SubprocessUserNotifPlain, rawDoc, rawFile.toString())
+        recordMatrix("S6", ProfilerFlavourContract.SubprocessUserNotifPlain, evidence = "raw-ffm kernel captured")
     }
 
     @Test
     @Tag("conformance:user_notif_in_process")
     @Tag("conformance:arch_b_stack_slot")
-    fun `in-process USER_NOTIF and Arch B export structurally identical LiveCorridorPlan`() {
+    fun `in-process USER_NOTIF and Arch B export structurally identical 4-corridor LiveCorridorPlan and USER_NOTIF fails closed on S4b`() {
         val agentSo = requireOrAssumeAgent()
         val workloadJar = requireWorkloadJar()
         val dataDir = Files.createDirectories(tempDir.resolve("plan-parity")).toRealPath()
         val allowedFile = Files.writeString(dataDir.resolve("allowed.txt"), "allowed-ok")
+        val noDebugFile = Files.writeString(dataDir.resolve("overload-nodebug.txt"), "overload-nodebug-ok")
 
         val userNotifResult =
             MazewallProfiler
@@ -204,34 +400,66 @@ class ProfilerConformanceIntegrationTest {
                 pinnedJars = listOf(PinnedJarSpec("app", workloadJar, includeCanonicalPath = false)),
                 readRoot = dataDir,
             )
-        val userNotifExport =
+        val userNotifPlan =
             assertIs<LiveCorridorExportResult.Success>(
                 LiveCorridorPlanExporter.export(userNotifDoc, exportOptions),
-            )
-        val archBExport =
+            ).plan
+        val archBPlan =
             assertIs<LiveCorridorExportResult.Success>(
                 LiveCorridorPlanExporter.export(archBDoc, exportOptions),
-            )
-        val userNotifPlan = userNotifExport.plan
-        val archBPlan = archBExport.plan
+            ).plan
 
-        // In-process USER_NOTIF resolves OPEN0 (AT_FDCWD) corridors identically to Arch B.
-        // Arch B (and JVMTI_ONLY) additionally capture relative-dirfd OPENAT0 (SecureDirectoryStream.newByteChannel),
-        // which in-process USER_NOTIF currently omits from stackProfile.
-        val open0ArchBPlan =
-            LiveCorridorPlan(
-                provenance = archBPlan.provenance,
-                entry = archBPlan.entry,
-                pinnedArtifacts = archBPlan.pinnedArtifacts,
-                corridors = archBPlan.corridors.filter { it.route == LiveCorridorRoute.OPEN0 },
-            )
+        assertTrue(
+            userNotifPlan.corridors.any { it.route == LiveCorridorRoute.OPEN0 },
+            "USER_NOTIF must capture OPEN0 corridor",
+        )
+        assertTrue(
+            userNotifPlan.corridors.any { it.route == LiveCorridorRoute.OPENAT0 },
+            "USER_NOTIF must capture OPENAT0 corridor from SecureDirectoryStream.newByteChannel",
+        )
         assertTrue(
             archBPlan.corridors.any { it.route == LiveCorridorRoute.OPENAT0 },
             "Arch B must capture OPENAT0 corridor from SecureDirectoryStream.newByteChannel",
         )
-        assertStructuralParity("USER_NOTIF", userNotifPlan, "ArchB-OPEN0", open0ArchBPlan)
+        assertStructuralParity("USER_NOTIF", userNotifPlan, "ArchB", archBPlan)
         assertProvenanceTruthful(ProfilerFlavourContract.UserNotifInProcess, userNotifPlan)
         assertProvenanceTruthful(ProfilerFlavourContract.ArchBStackSlot, archBPlan)
+        val authSha = authorizationSha256(userNotifPlan)
+        recordMatrix("S1-S2-parity", ProfilerFlavourContract.UserNotifInProcess, authSha, "4-corridor OPEN0+OPENAT0 parity with Arch B")
+        recordMatrix("S1-S2-parity", ProfilerFlavourContract.ArchBStackSlot, authSha, "4-corridor OPEN0+OPENAT0 parity with USER_NOTIF")
+
+        // S4b: USER_NOTIF must fail closed on -g:none overload export using non-reflective runStripped
+        val noDebugUserNotifResult =
+            MazewallProfiler
+                .open(ProfileOptions(strategy = ProfileStrategy.USER_NOTIF, captureStacks = true))
+                .use { profiler ->
+                    profiler.profile {
+                        URLClassLoader(arrayOf(workloadJar.toUri().toURL()), javaClass.classLoader).use { loader ->
+                            val strippedClass = loader.loadClass(CanonicalScenarioCatalog.OVERLOAD_STRIPPED_CLASS)
+                            val runStripped = strippedClass.getMethod("runStripped", Path::class.java)
+                            runStripped.invoke(null, noDebugFile)
+                        }
+                    }
+                }
+        val noDebugUserNotifDoc = ProfileDocument.from(noDebugUserNotifResult)
+        verifyCoverage(ProfilerFlavourContract.UserNotifInProcess, noDebugUserNotifDoc)
+        verifyOverloadNoDebug(ProfilerFlavourContract.UserNotifInProcess, noDebugUserNotifDoc) {
+            val export =
+                LiveCorridorPlanExporter.export(
+                    noDebugUserNotifDoc,
+                    LiveCorridorExportOptions(
+                        entry = LiveCorridorFrame.parse(CanonicalScenarioCatalog.RUN_STRIPPED_ENTRY_SPEC),
+                        pinnedJars = listOf(PinnedJarSpec("app", workloadJar, includeCanonicalPath = false)),
+                        readRoot = dataDir,
+                    ),
+                )
+            when (export) {
+                is LiveCorridorExportResult.Success -> export.plan
+                is LiveCorridorExportResult.NoEligibleCorridors ->
+                    throw IllegalStateException("fail-closed: ${export.review.formatReviewReport(null)}")
+            }
+        }
+        recordMatrix("S4b", ProfilerFlavourContract.UserNotifInProcess, evidence = "overload-nodebug failed closed on export")
     }
 
     private fun runArchBMode(
@@ -239,23 +467,36 @@ class ProfilerConformanceIntegrationTest {
         workloadJar: Path,
         workingDir: Path,
         modeArgs: List<String>,
+        extraClasspath: List<Path> = emptyList(),
+        extraJvmArgs: List<String> = emptyList(),
     ): ProfileDocument {
+        val allClasspath = extraClasspath + listOf(workloadJar)
+        val classpathArg = allClasspath.joinToString(File.pathSeparator)
         val result =
             MazewallProfiler.profileProcess(
                 spec =
                     MazewallProcess
-                        .builder(Path.of(javaBinary()), listOf("--enable-native-access=ALL-UNNAMED", "-cp", workloadJar.toString(), CanonicalScenarioCatalog.WORKLOAD_MAIN_CLASS) + modeArgs)
-                        .workingDir(workingDir)
+                        .builder(
+                            Path.of(javaBinary()),
+                            listOf("--enable-native-access=ALL-UNNAMED") +
+                                extraJvmArgs +
+                                listOf("-cp", classpathArg, CanonicalScenarioCatalog.WORKLOAD_MAIN_CLASS) +
+                                modeArgs,
+                        ).workingDir(workingDir)
                         .buildSpec(),
                 options =
                     SubprocessProfileOptions
                         .builder()
                         .timeout(Duration.ofSeconds(60))
                         .jvmtiStackSlotAgent(agentSo)
-                        .jvmtiStackSlotClasspath(listOf(workloadJar))
+                        .jvmtiStackSlotClasspath(allClasspath)
                         .build(),
             )
-        assertEquals(0, result.value.exitCode, "Arch B workload mode=${modeArgs.firstOrNull()} failed: ${result.value.stderr.decodeToString()}")
+        assertEquals(
+            0,
+            result.value.exitCode,
+            "Arch B workload mode=${modeArgs.firstOrNull()} cp=$classpathArg agent=$agentSo failed: ${result.value.stderr.decodeToString()}",
+        )
         return ProfileDocument.from(result)
     }
 
@@ -317,11 +558,36 @@ class ProfilerConformanceIntegrationTest {
                 }
             }.toSet()
 
+    private fun recordMatrix(
+        scenarioId: String,
+        contract: ProfilerFlavourContract,
+        authSha: String? = null,
+        evidence: String,
+    ) {
+        appendMatrixRecord(
+            ConformanceMatrixRecord(
+                scenarioId = scenarioId,
+                flavourId = contract.flavourId,
+                verdict = "PASS",
+                planAuthorizationSha256 = authSha,
+                evidence = evidence,
+            ),
+        )
+    }
+
     private fun requireWorkloadJar(): Path {
         val path = System.getProperty("mazewall.conformance.workloadJar")
         check(!path.isNullOrBlank()) { "Missing -Dmazewall.conformance.workloadJar" }
         val resolved = Path.of(path).toAbsolutePath().normalize()
         assertTrue(Files.isRegularFile(resolved), "Conformance workload JAR not found at $resolved")
+        return resolved
+    }
+
+    private fun requireRetransformAgentJar(): Path {
+        val path = System.getProperty("mazewall.conformance.retransformAgentJar")
+        check(!path.isNullOrBlank()) { "Missing -Dmazewall.conformance.retransformAgentJar" }
+        val resolved = Path.of(path).toAbsolutePath().normalize()
+        assertTrue(Files.isRegularFile(resolved), "Conformance retransform agent JAR not found at $resolved")
         return resolved
     }
 

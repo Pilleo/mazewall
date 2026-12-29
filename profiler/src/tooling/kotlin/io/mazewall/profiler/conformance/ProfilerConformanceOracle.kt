@@ -6,15 +6,30 @@ import io.mazewall.profiler.api.StackAttribution
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.util.Locale
 
 private const val ORIGIN_COUNTS_PREFIX = "stack_origin_counts="
 private const val MATRIX_OUT_PROPERTY = "mazewall.conformance.matrixOut"
 
 private val CARRIER_FRAME_OWNERS =
     setOf(
-        "jdk.internal.vm.Continuation",
         "java.util.concurrent.ForkJoinWorkerThread",
         "java.util.concurrent.ForkJoinPool",
+        "jdk.internal.vm.Continuation",
+    )
+
+private val FAIL_CLOSED_OVERLOAD_REASON_KEYWORDS =
+    listOf(
+        "ambiguous",
+        "descriptor",
+        "no eligible",
+        "no-eligible",
+        "noeligible",
+        "overload",
+        "stripped",
+        "debug",
+        "fail-closed",
+        "fail closed",
     )
 
 /** Scenario file paths shared across differential conformance runs. */
@@ -106,6 +121,7 @@ public fun verifyRawFfm(
     rawFfmFile: String,
     originCounts: Map<String, Int>? = null,
 ) {
+    val resolvedCounts = originCounts ?: parseOriginCounts(document.coverage.warnings)
     val opens = document.behavior.opens
     when (contract.rawFfmContract) {
         RawFfmContract.KERNEL_CAPTURED -> {
@@ -122,11 +138,9 @@ public fun verifyRawFfm(
                 "Flavour ${contract.flavourId} must not attach stale stacks to raw FFM path '$rawFfmFile', " +
                     "found ${matchingStacks.size} entry/entries"
             }
-            if (originCounts != null) {
-                val unknownCount = originCounts["unknown"] ?: 0
-                requireInvariant(unknownCount > 0) {
-                    "Flavour ${contract.flavourId} expected originCounts['unknown'] > 0, got $originCounts"
-                }
+            val unknownCount = resolvedCounts["unknown"] ?: 0
+            requireInvariant(unknownCount > 0) {
+                "Flavour ${contract.flavourId} expected originCounts['unknown'] > 0, got $resolvedCounts"
             }
         }
         RawFfmContract.BLIND_ABSENT -> {
@@ -144,6 +158,65 @@ public fun verifyRawFfm(
     }
 }
 
+/** Verifies legacy `java.io` file I/O visibility promised by [contract]. */
+public fun verifyLegacyIo(
+    contract: ProfilerFlavourContract,
+    document: ProfileDocument,
+    paths: CoreScenarioPaths,
+) {
+    val checkedPaths = listOfNotNull(paths.fisFile, paths.fosFile, paths.rafFile)
+    requireInvariant(checkedPaths.isNotEmpty()) {
+        "verifyLegacyIo requires at least one of fisFile, fosFile, or rafFile for flavour ${contract.flavourId}"
+    }
+    val opens = document.behavior.opens
+    val writes = document.behavior.fsWritePaths
+    when (contract.legacyIoContract) {
+        LegacyIoContract.ALL_KERNEL,
+        LegacyIoContract.FIS_FOS_RAF,
+        -> verifyLegacyIoPresent(contract, paths, opens, writes, expectRaf = true)
+        LegacyIoContract.FIS_FOS_ONLY -> verifyLegacyIoPresent(contract, paths, opens, writes, expectRaf = false)
+        LegacyIoContract.BLIND_ABSENT -> verifyLegacyIoAbsent(contract, paths, opens, writes)
+    }
+}
+
+private fun verifyLegacyIoPresent(
+    contract: ProfilerFlavourContract,
+    paths: CoreScenarioPaths,
+    opens: Set<String>,
+    writes: Set<String>,
+    expectRaf: Boolean,
+) {
+    paths.fisFile?.let { assertPathIn(contract, it, opens, "FIS", "opens") }
+    paths.fosFile?.let { fosPath ->
+        requireInvariant(fosPath in opens || fosPath in writes) {
+            "Flavour ${contract.flavourId} expected FOS path '$fosPath' in opens=$opens or fsWritePaths=$writes"
+        }
+    }
+    paths.rafFile?.let { rafPath ->
+        if (expectRaf) {
+            assertPathIn(contract, rafPath, opens, "RAF", "opens")
+        } else {
+            assertPathAbsent(contract, rafPath, opens, "RAF", "opens")
+        }
+    }
+}
+
+private fun verifyLegacyIoAbsent(
+    contract: ProfilerFlavourContract,
+    paths: CoreScenarioPaths,
+    opens: Set<String>,
+    writes: Set<String>,
+) {
+    paths.fisFile?.let { assertPathAbsent(contract, it, opens, "FIS", "opens") }
+    paths.fosFile?.let { fosPath ->
+        requireInvariant(fosPath !in opens && fosPath !in writes) {
+            "Flavour ${contract.flavourId} must be honestly blind to FOS path '$fosPath', " +
+                "but found it in opens or fsWritePaths"
+        }
+    }
+    paths.rafFile?.let { assertPathAbsent(contract, it, opens, "RAF", "opens") }
+}
+
 /** Verifies virtual-thread stack attribution invariants promised by [contract]. */
 public fun verifyVirtualThread(
     contract: ProfilerFlavourContract,
@@ -151,29 +224,43 @@ public fun verifyVirtualThread(
     vthreadFile: String,
     originCounts: Map<String, Int>? = null,
 ) {
+    val resolvedCounts = originCounts ?: parseOriginCounts(document.coverage.warnings)
     val matchingEntries = stackEntriesForPath(document, vthreadFile)
     when (contract.virtualThreadContract) {
         VirtualThreadContract.NO_CARRIER_LEAK -> {
+            requireInvariant(vthreadFile in document.behavior.opens) {
+                "Flavour ${contract.flavourId} expected virtual-thread path '$vthreadFile' in opens=${document.behavior.opens}"
+            }
+            requireInvariant(matchingEntries.isNotEmpty()) {
+                "Flavour ${contract.flavourId} expected non-empty stack entries for virtual-thread path '$vthreadFile'"
+            }
+            val forbiddenOwners =
+                if (contract == ProfilerFlavourContract.JvmtiOnly) {
+                    CARRIER_FRAME_OWNERS - "jdk.internal.vm.Continuation"
+                } else {
+                    CARRIER_FRAME_OWNERS
+                }
             val leakedCarrierFrames =
                 matchingEntries
                     .flatMap { it.value }
                     .flatMap { it.asList() }
-                    .filter { frame -> frame.className in CARRIER_FRAME_OWNERS }
+                    .filter { frame -> frame.className in forbiddenOwners }
             requireInvariant(leakedCarrierFrames.isEmpty()) {
                 "Flavour ${contract.flavourId} leaked carrier-thread frames for '$vthreadFile': $leakedCarrierFrames"
             }
         }
         VirtualThreadContract.TAGGED_UNSUPPORTED_ZERO_CARRIER_LEAK -> {
+            requireInvariant(vthreadFile in document.behavior.opens) {
+                "Flavour ${contract.flavourId} expected virtual-thread path '$vthreadFile' in opens=${document.behavior.opens}"
+            }
             requireInvariant(matchingEntries.isEmpty()) {
                 "Flavour ${contract.flavourId} must not attach carrier-thread stacks to virtual-thread path " +
                     "'$vthreadFile', found ${matchingEntries.size} entry/entries"
             }
-            if (originCounts != null) {
-                val unsupportedCount = originCounts["virtual_thread_unsupported"] ?: 0
-                requireInvariant(unsupportedCount > 0) {
-                    "Flavour ${contract.flavourId} expected originCounts['virtual_thread_unsupported'] > 0, " +
-                        "got $originCounts"
-                }
+            val unsupportedCount = resolvedCounts["virtual_thread_unsupported"] ?: 0
+            requireInvariant(unsupportedCount > 0) {
+                "Flavour ${contract.flavourId} expected originCounts['virtual_thread_unsupported'] > 0, " +
+                    "got $resolvedCounts"
             }
         }
     }
@@ -186,12 +273,16 @@ public fun verifyRetransform(
     document: ProfileDocument,
     originCounts: Map<String, Int>? = null,
 ) {
+    val resolvedCounts = originCounts ?: parseOriginCounts(document.coverage.warnings)
     when (contract.retransformContract) {
         RetransformContract.GENERATION_INVALIDATED_TORN_POSITIVE -> {
-            val tornCount = originCounts?.get("torn_or_unavailable") ?: 0
+            requireInvariant(afterFile in document.behavior.opens) {
+                "Flavour ${contract.flavourId} expected post-retransform path '$afterFile' in opens=${document.behavior.opens}"
+            }
+            val tornCount = resolvedCounts["torn_or_unavailable"] ?: 0
             requireInvariant(tornCount > 0) {
                 "Flavour ${contract.flavourId} expected originCounts['torn_or_unavailable'] > 0 after retransform, " +
-                    "got ${originCounts?.toString() ?: "absent"}"
+                    "got $resolvedCounts"
             }
             val staleEntries = stackEntriesForPath(document, afterFile)
             requireInvariant(staleEntries.isEmpty()) {
@@ -199,9 +290,57 @@ public fun verifyRetransform(
                     "found ${staleEntries.size} entry/entries"
             }
         }
-        RetransformContract.NO_AGENT_CACHE,
-        RetransformContract.CACHE_INVALIDATED_RESYMBOLIZED,
-        -> Unit
+        RetransformContract.CACHE_INVALIDATED_RESYMBOLIZED -> {
+            requireInvariant(afterFile in document.behavior.opens) {
+                "Flavour ${contract.flavourId} expected post-retransform path '$afterFile' in opens=${document.behavior.opens}"
+            }
+            val matchingEntries = stackEntriesForPath(document, afterFile)
+            requireInvariant(matchingEntries.isNotEmpty()) {
+                "Flavour ${contract.flavourId} expected re-symbolized stack entries for post-retransform path '$afterFile'"
+            }
+        }
+        RetransformContract.NO_AGENT_CACHE -> Unit
+    }
+}
+
+/** Verifies `-g:none` overload export semantics promised by [contract]. */
+public fun verifyOverloadNoDebug(
+    contract: ProfilerFlavourContract,
+    document: ProfileDocument,
+    exportAttempt: () -> Any?,
+) {
+    when (contract.overloadNoDebug) {
+        OverloadNoDebugContract.NOT_APPLICABLE -> Unit
+        OverloadNoDebugContract.FAIL_CLOSED_EXPORT -> {
+            requireInvariant(document.behavior.stackProfile.isNotEmpty() || document.behavior.opens.isNotEmpty()) {
+                "Flavour ${contract.flavourId} expected recorded behavior before fail-closed overload export check"
+            }
+            val failure =
+                try {
+                    exportAttempt()
+                    null
+                } catch (e: IllegalStateException) {
+                    e
+                } catch (e: IllegalArgumentException) {
+                    e
+                }
+            if (failure == null) {
+                throw AssertionError(
+                    "Flavour ${contract.flavourId} must fail closed on -g:none overload export",
+                )
+            }
+            val rawMsg = failure.message.orEmpty()
+            val msg = rawMsg.lowercase(Locale.ROOT)
+            requireInvariant(FAIL_CLOSED_OVERLOAD_REASON_KEYWORDS.any { it in msg }) {
+                "Flavour ${contract.flavourId} failed on -g:none overload export with unexpected message: '$rawMsg'"
+            }
+        }
+        OverloadNoDebugContract.DISAMBIGUATED -> {
+            val result = exportAttempt()
+            requireInvariant(result != null) {
+                "Flavour ${contract.flavourId} expected non-null disambiguated export result for -g:none overload"
+            }
+        }
     }
 }
 
@@ -228,6 +367,30 @@ public fun verifyPolicyRefusal(
             }
         }
         PolicyEligibility.KERNEL_COMPLETE_PROCESS_SPEC_ONLY -> Unit
+    }
+}
+
+private fun assertPathIn(
+    contract: ProfilerFlavourContract,
+    path: String,
+    set: Set<String>,
+    kind: String,
+    field: String,
+) {
+    requireInvariant(path in set) {
+        "Flavour ${contract.flavourId} expected $kind path '$path' in $field=$set"
+    }
+}
+
+private fun assertPathAbsent(
+    contract: ProfilerFlavourContract,
+    path: String,
+    set: Set<String>,
+    kind: String,
+    field: String,
+) {
+    requireInvariant(path !in set) {
+        "Flavour ${contract.flavourId} expected $kind path '$path' absent from $field"
     }
 }
 

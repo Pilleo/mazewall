@@ -1,5 +1,7 @@
+import io.mazewall.build.ConformanceFixturesArgumentProvider
 import io.mazewall.build.FocusedTestTasks
 import io.mazewall.build.GenerateInvocationStateBtf
+import io.mazewall.build.StackSlotNativeArgumentProvider
 import io.mazewall.build.grantFriendAccess
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.language.jvm.tasks.ProcessResources
@@ -135,40 +137,18 @@ dependencies {
     stackSlotAgentInput(project(path = ":profiler", configuration = "stackSlotNativeElements"))
 }
 
-abstract class ConformanceFixturesArgumentProvider : CommandLineArgumentProvider {
-    @get:InputFiles
-    @get:PathSensitive(PathSensitivity.NAME_ONLY)
-    abstract val workloadJar: ConfigurableFileCollection
-
-    @get:InputFiles
-    @get:PathSensitive(PathSensitivity.NAME_ONLY)
-    abstract val retransformAgentJar: ConfigurableFileCollection
-
-    override fun asArguments(): Iterable<String> =
-        listOf(
-            "-Dmazewall.conformance.workloadJar=${workloadJar.singleFile.absolutePath}",
-            "-Dmazewall.conformance.retransformAgentJar=${retransformAgentJar.singleFile.absolutePath}",
-        )
-}
-
-abstract class StackSlotAgentArgumentProvider : CommandLineArgumentProvider {
-    @get:InputFiles
-    @get:PathSensitive(PathSensitivity.NAME_ONLY)
-    abstract val stackSlotAgent: ConfigurableFileCollection
-
-    override fun asArguments(): Iterable<String> = listOf("-Dtier.e.stackSlotAgent=${stackSlotAgent.singleFile.absolutePath}")
-}
-
-fun Test.attachConformanceFixtures() {
+fun Test.attachConformanceFixtures(requiredFlavoursValue: String? = null) {
     jvmArgumentProviders.add(
         objects.newInstance(ConformanceFixturesArgumentProvider::class.java).apply {
             workloadJar.from(conformanceWorkloadInput)
             retransformAgentJar.from(conformanceRetransformAgentInput)
+            requiredFlavoursValue?.let { requiredFlavours.set(it) }
+            providers.systemProperty("mazewall.conformance.matrixOut").orNull?.let { matrixOut.set(it) }
         },
     )
     jvmArgumentProviders.add(
-        objects.newInstance(StackSlotAgentArgumentProvider::class.java).apply {
-            stackSlotAgent.from(stackSlotAgentInput)
+        objects.newInstance(StackSlotNativeArgumentProvider::class.java).apply {
+            stackSlotAgent.set(layout.file(stackSlotAgentInput.elements.map { it.single().asFile }))
         },
     )
 }
@@ -369,6 +349,21 @@ tasks.test {
     attachConformanceFixtures()
     filter {
         installedDistributionTestClasses.forEach { excludeTestsMatching(it) }
+    }
+}
+
+tasks.register<Test>("conformanceDifferentialTest") {
+    description = "Runs ProfilerFlavourDifferentialTest in a single JVM with requiredFlavours enforcement."
+    group = "verification"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    forkEvery = 0
+    maxParallelForks = 1
+    outputs.cacheIf { false }
+    useJUnitPlatform()
+    attachConformanceFixtures(requiredFlavoursValue = "jvmti_only,arch_b_stack_slot")
+    filter {
+        includeTestsMatching("io.mazewall.profiler.jvmtiebpf.ProfilerFlavourDifferentialTest")
     }
 }
 

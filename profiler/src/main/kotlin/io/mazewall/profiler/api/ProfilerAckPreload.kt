@@ -223,6 +223,7 @@ internal object ProfilerAckPreload {
         check(queue.takeOrNull() === warmup)
         check(queue.takeOrNull() == null)
         val openWarmup = TraceEvent.Open(Tid(1), "OPENAT", "/warmup", 0L, 0)
+        openWarmup.jvmStackTrace = arrayOf(StackTraceElement("io.mazewall.profiler.Warmup", "run", "Warmup.kt", 1))
         val _ = shouldDeduplicateTraceEvent(
             event = openWarmup,
             pathCache = LinkedHashMap(),

@@ -11,6 +11,7 @@ dependencies {
     api(platform(libs.junit.bom))
     api(libs.junit.jupiter.api)
     implementation(libs.junit.platform.launcher)
+    testRuntimeOnly(libs.junit.jupiter.engine)
 }
 
 val conformanceWorkload =
@@ -26,6 +27,8 @@ val conformanceWorkloadNoDebug =
         compileClasspath = files()
         runtimeClasspath = files()
     }
+
+conformanceWorkload.compileClasspath = conformanceWorkloadNoDebug.output
 
 val conformanceRetransformAgent =
     sourceSets.create("conformanceRetransformAgent") {

@@ -69,6 +69,8 @@ public object CanonicalScenarioCatalog {
         "$WORKLOAD_MAIN_CLASS#openShared(Ljava/nio/file/Path;)Ljava/lang/String;"
     public const val OPEN_SHARED_2_ENTRY_SPEC: String =
         "$WORKLOAD_MAIN_CLASS#openShared(Ljava/nio/file/Path;I)Ljava/lang/String;"
+    public const val RUN_STRIPPED_ENTRY_SPEC: String =
+        "$OVERLOAD_STRIPPED_CLASS#runStripped(Ljava/nio/file/Path;)V"
     public const val OPEN_STRIPPED_1_ENTRY_SPEC: String =
         "$OVERLOAD_STRIPPED_CLASS#openStripped(Ljava/nio/file/Path;)Ljava/lang/String;"
     public const val OPEN_STRIPPED_2_ENTRY_SPEC: String =
