@@ -66,11 +66,97 @@ class PortalNativeBundlesUnitTest {
                 limits = PortalRuntimeLimits(),
                 landlockCanary = tempDir.resolve("canary"),
                 allowScratchWrites = true,
+                auditCanary = tempDir.resolve("audit-canary"),
+                logSeccompDenials = true,
+                maxOpenFiles = 128,
             )
         assertEquals(bin.toString(), cmd[0])
         assertTrue(cmd.containsAll(listOf("--inherited-fd", "3", "--allow-scratch-writes", "--isolate-per-call")))
         assertTrue(cmd.containsAll(listOf("--idle-timeout-ms", "15000")))
         assertTrue(cmd.contains("--landlock-canary"))
+        assertTrue(cmd.containsAll(listOf("--audit-canary", tempDir.resolve("audit-canary").toString())))
+        assertTrue(cmd.contains("--log-seccomp-denials"))
+        assertTrue(cmd.containsAll(listOf("--max-open-files", "128")))
+
+        assertFailsWith<IllegalArgumentException> {
+            PortalNativeImageAttestation.buildCommand(
+                binaryPath = bin,
+                spec = spec,
+                limits = PortalRuntimeLimits(),
+                landlockCanary = null,
+                allowScratchWrites = false,
+                maxOpenFiles = 0,
+            )
+        }
+    }
+
+    @Test
+    fun `PortalNativeImageAttestation verifyBinary enforces standard PT_INTERP and baseline DT_NEEDED`(
+        @TempDir tempDir: Path,
+    ) {
+        Files.setPosixFilePermissions(tempDir, PosixPathTrust.PRIVATE_DIR_PERMISSIONS)
+        val hostMachine = ElfDynamicDependencyParser.hostMachine()
+        val rxPerms = EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_EXECUTE)
+
+        fun writeElf(
+            name: String,
+            needed: List<String>,
+            interpreter: String?,
+        ): PortalNativeImageSpec {
+            val path = tempDir.resolve(name)
+            Files.write(
+                path,
+                buildSyntheticElf64Dyn(
+                    machine = hostMachine,
+                    needed = needed,
+                    elfType = ElfDynamicDependencyParser.ET_EXEC,
+                    interpreter = interpreter,
+                ),
+            )
+            Files.setPosixFilePermissions(path, rxPerms)
+            return PortalNativeImageSpec(path, PortalNativeImageAttestation.computeSha256(path))
+        }
+
+        val staticSpec = writeElf("static-worker", needed = emptyList(), interpreter = null)
+        PortalNativeImageAttestation.verifyBinary(staticSpec, expectedMachine = hostMachine)
+
+        val baselineSpec =
+            writeElf(
+                "glibc-worker",
+                needed = listOf("libc.so.6", "libm.so.6", "libpthread.so.0", "libz.so.1"),
+                interpreter = "/lib64/ld-linux-x86-64.so.2",
+            )
+        PortalNativeImageAttestation.verifyBinary(baselineSpec, expectedMachine = hostMachine)
+
+        val badInterpSpec =
+            writeElf(
+                "evil-interp-worker",
+                needed = listOf("libc.so.6"),
+                interpreter = "/tmp/evil-ld.so",
+            )
+        val interpErr =
+            assertFailsWith<IllegalArgumentException> {
+                PortalNativeImageAttestation.verifyBinary(badInterpSpec, expectedMachine = hostMachine)
+            }
+        assertTrue(interpErr.message.orEmpty().contains("PT_INTERP"), interpErr.message)
+
+        val extraDepSpec =
+            writeElf(
+                "extra-dep-worker",
+                needed = listOf("libc.so.6", "libssl.so.3"),
+                interpreter = "/lib64/ld-linux-x86-64.so.2",
+            )
+        val depErr =
+            assertFailsWith<IllegalArgumentException> {
+                PortalNativeImageAttestation.verifyBinary(extraDepSpec, expectedMachine = hostMachine)
+            }
+        assertTrue(depErr.message.orEmpty().contains("libssl.so.3"), depErr.message)
+
+        PortalNativeImageAttestation.verifyBinary(
+            extraDepSpec,
+            expectedMachine = hostMachine,
+            allowedDependencies = PortalNativeImageAttestation.BASELINE_NATIVE_IMAGE_DEPENDENCIES + "libssl.so.3",
+        )
     }
 
     @Test
@@ -633,6 +719,8 @@ class PortalNativeBundlesUnitTest {
     private fun buildSyntheticElf64Dyn(
         machine: Int,
         needed: List<String>,
+        elfType: Int = ElfDynamicDependencyParser.ET_DYN,
+        interpreter: String? = null,
     ): ByteArray {
         val strtabStream = ArrayList<Byte>().apply { add(0) }
         val neededOffsets =
@@ -650,13 +738,16 @@ class PortalNativeBundlesUnitTest {
                 add(10L to strtabBytes.size.toLong()) // DT_STRSZ
                 add(0L to 0L) // DT_NULL
             }
+        val interpBytes =
+            interpreter?.let { it.toByteArray(Charsets.US_ASCII) + byteArrayOf(0) } ?: ByteArray(0)
         val ehdrSize = 64
         val phdrSize = 56
-        val phnum = 2
+        val phnum = if (interpreter != null) 4 else 3
         val dynOffset = (ehdrSize + phdrSize * phnum).toLong()
         val dynSize = (dynEntries.size * 16).toLong()
         val strtabOffset = dynOffset + dynSize
-        val buf = ByteBuffer.allocate((strtabOffset + strtabBytes.size).toInt()).order(ByteOrder.LITTLE_ENDIAN)
+        val interpOffset = strtabOffset + strtabBytes.size
+        val buf = ByteBuffer.allocate((interpOffset + interpBytes.size).toInt()).order(ByteOrder.LITTLE_ENDIAN)
         buf.put(0, 0x7F.toByte())
         buf.put(1, 'E'.code.toByte())
         buf.put(2, 'L'.code.toByte())
@@ -664,7 +755,7 @@ class PortalNativeBundlesUnitTest {
         buf.put(4, 2.toByte())
         buf.put(5, 1.toByte())
         buf.put(6, 1.toByte())
-        buf.putShort(16, ElfDynamicDependencyParser.ET_DYN.toShort())
+        buf.putShort(16, elfType.toShort())
         buf.putShort(18, machine.toShort())
         buf.putInt(20, 1)
         buf.putLong(32, ehdrSize.toLong())
@@ -672,20 +763,30 @@ class PortalNativeBundlesUnitTest {
         buf.putShort(54, phdrSize.toShort())
         buf.putShort(56, phnum.toShort())
 
-        buf.putInt(ehdrSize + 0, 1) // PT_LOAD
-        buf.putLong(ehdrSize + 8, strtabOffset)
-        buf.putLong(ehdrSize + 16, 0x2000L)
-        buf.putLong(ehdrSize + 24, 0x2000L)
-        buf.putLong(ehdrSize + 32, strtabBytes.size.toLong())
-        buf.putLong(ehdrSize + 40, strtabBytes.size.toLong())
+        var phdrIdx = 0
 
-        val dynPhdrBase = ehdrSize + phdrSize
-        buf.putInt(dynPhdrBase + 0, 2) // PT_DYNAMIC
-        buf.putLong(dynPhdrBase + 8, dynOffset)
-        buf.putLong(dynPhdrBase + 16, 0x1000L)
-        buf.putLong(dynPhdrBase + 24, 0x1000L)
-        buf.putLong(dynPhdrBase + 32, dynSize)
-        buf.putLong(dynPhdrBase + 40, dynSize)
+        fun writePhdr(
+            type: Int,
+            offset: Long,
+            vaddr: Long,
+            size: Long,
+        ) {
+            val base = ehdrSize + phdrIdx * phdrSize
+            phdrIdx++
+            buf.putInt(base + 0, type)
+            buf.putLong(base + 8, offset)
+            buf.putLong(base + 16, vaddr)
+            buf.putLong(base + 24, vaddr)
+            buf.putLong(base + 32, size)
+            buf.putLong(base + 40, size)
+        }
+
+        writePhdr(1, strtabOffset, 0x2000L, strtabBytes.size.toLong()) // PT_LOAD for DT_STRTAB
+        writePhdr(1, dynOffset, 0x1000L, dynSize) // PT_LOAD for PT_DYNAMIC
+        writePhdr(2, dynOffset, 0x1000L, dynSize) // PT_DYNAMIC
+        if (interpreter != null) {
+            writePhdr(3, interpOffset, 0x3000L, interpBytes.size.toLong()) // PT_INTERP
+        }
 
         var pos = dynOffset.toInt()
         for ((tag, value) in dynEntries) {
@@ -695,6 +796,10 @@ class PortalNativeBundlesUnitTest {
         }
         buf.position(strtabOffset.toInt())
         buf.put(strtabBytes)
+        if (interpBytes.isNotEmpty()) {
+            buf.position(interpOffset.toInt())
+            buf.put(interpBytes)
+        }
         return buf.array()
     }
 }

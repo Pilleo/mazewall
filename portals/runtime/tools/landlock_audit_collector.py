@@ -178,7 +178,12 @@ class Collector:
             ip_match[1],
         )
         for watch in self.watches.values():
-            if watch.identity.pid == pid and watch.subscriber is not None and self.alive(watch.identity):
+            if (
+                watch.domain is not None
+                and watch.identity.pid == pid
+                and watch.subscriber is not None
+                and self.alive(watch.identity)
+            ):
                 self.emit(watch, record)
 
     def bind(self, domain: bytes, path: bytes) -> bool:

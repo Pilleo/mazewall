@@ -13,6 +13,8 @@ import io.mazewall.portal.spi.PortalChannel
 import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalRequestWriter
+import java.nio.file.AccessDeniedException
+import java.nio.file.Files
 import java.nio.file.Path
 
 /**
@@ -39,6 +41,9 @@ public object PortalNativeWorkerMain {
         val allowScratchWrites: Boolean = false,
         val isolatePerCall: Boolean = false,
         val landlockCanary: Path? = null,
+        val auditCanary: Path? = null,
+        val logSeccompDenials: Boolean = false,
+        val maxOpenFiles: Int? = null,
     )
 
     /** Hook for test-only native worker entrypoints to handle negative probe wire IDs outside production ELFs. */
@@ -65,8 +70,24 @@ public object PortalNativeWorkerMain {
         }
     }
 
-    internal fun hardenProcessStartup(engine: NativeEngine) {
+    internal fun hardenProcessStartup(
+        engine: NativeEngine,
+        maxOpenFiles: Int? = null,
+    ) {
         PortalWorkerOpenFiles.disableCoreDumps(engine)
+        val _ = PortalWorkerOpenFiles.applyLimit(maxOpenFiles, engine)
+    }
+
+    internal fun verifyAuditCanary(
+        path: Path,
+        readProbe: (Path) -> Unit = { target -> Files.newInputStream(target).use { it.read() } },
+    ) {
+        try {
+            readProbe(path)
+        } catch (_: AccessDeniedException) {
+            return
+        }
+        error("Portal audit canary unexpectedly readable")
     }
 
     private fun runWorker(
@@ -77,7 +98,7 @@ public object PortalNativeWorkerMain {
         val config = parseArgs(args)
         val isolateDispatch = validateConfig(config)
         val engine = LinuxNative.snapshot()
-        hardenProcessStartup(engine)
+        hardenProcessStartup(engine, config.maxOpenFiles)
         val sockets = RealSocketManager
         // Adopt FD 3 and configure O_NONBLOCK before installing TSYNC Seccomp (which denies fcntl(F_SETFL)).
         val connected = SeqpacketSocket.adoptInheritedStream(engine, config.inheritedFd, MIN_DUP_FD)
@@ -93,8 +114,10 @@ public object PortalNativeWorkerMain {
                 probeCanary = config.landlockCanary,
                 allowScratchFsWrites = config.allowScratchWrites,
                 allowMmapExec = false,
+                logSeccompDenials = config.logSeccompDenials,
             )
         verifyContainmentReceipt(receipt, receiptLifetime, config.allowScratchWrites)
+        config.auditCanary?.let(::verifyAuditCanary)
         val dispatcher = createDispatcher(config.maxResponseBytes, engine, isolateDispatch, extraBuiltinDispatch)
         val driver = PortalWorkerDriver(ChannelWorkerTransport(channel, config.idleTimeoutMs), dispatcher, maxConcurrency = 1)
         PortalWorkerBootstrapShell.withWatchdog(channel) {
@@ -197,6 +220,9 @@ public object PortalNativeWorkerMain {
         var allowScratchWrites = false
         var isolatePerCall = false
         var landlockCanary: Path? = null
+        var auditCanary: Path? = null
+        var logSeccompDenials = false
+        var maxOpenFiles: Int? = null
         val seenFlags = mutableSetOf<String>()
 
         var index = 0
@@ -229,9 +255,19 @@ public object PortalNativeWorkerMain {
                     index += 2
                 }
                 "--landlock-canary" -> {
-                    val raw = requireFlagValue(args, index, flag)
-                    require(raw.isNotEmpty() && !raw.startsWith("--")) { "invalid --landlock-canary path: '$raw'" }
-                    landlockCanary = Path.of(raw)
+                    landlockCanary = parseCanaryPath(requireFlagValue(args, index, flag), flag)
+                    index += 2
+                }
+                "--audit-canary" -> {
+                    auditCanary = parseCanaryPath(requireFlagValue(args, index, flag), flag)
+                    index += 2
+                }
+                "--log-seccomp-denials" -> {
+                    logSeccompDenials = true
+                    index += 1
+                }
+                "--max-open-files" -> {
+                    maxOpenFiles = parseBoundedInt(requireFlagValue(args, index, flag), flag, 1, Int.MAX_VALUE)
                     index += 2
                 }
                 "--allow-scratch-writes" -> {
@@ -255,7 +291,18 @@ public object PortalNativeWorkerMain {
             allowScratchWrites = allowScratchWrites,
             isolatePerCall = isolatePerCall,
             landlockCanary = landlockCanary,
+            auditCanary = auditCanary,
+            logSeccompDenials = logSeccompDenials,
+            maxOpenFiles = maxOpenFiles,
         )
+    }
+
+    private fun parseCanaryPath(
+        raw: String,
+        flag: String,
+    ): Path {
+        require(raw.isNotEmpty() && !raw.startsWith("--")) { "invalid $flag path: '$raw'" }
+        return Path.of(raw)
     }
 
     internal fun dispatchBuiltin(

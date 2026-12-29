@@ -13,6 +13,7 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.close
+import io.mazewall.platform.subprocess.ElfDynamicDependencies
 import io.mazewall.platform.subprocess.ElfDynamicDependencyParser
 import io.mazewall.portal.PortalNativeImageSpec
 import io.mazewall.portal.PortalRuntimeLimits
@@ -56,10 +57,30 @@ internal object PortalNativeImageAttestation {
     private const val OCTAL_RADIX = 8
     private const val FORBIDDEN_MODE_BITS = MODE_GROUP_WRITE or MODE_OTHER_WRITE or MODE_SETUID or MODE_SETGID
 
+    internal val ALLOWED_STANDARD_INTERPRETERS: Set<String> =
+        setOf(
+            "/lib64/ld-linux-x86-64.so.2",
+            "/lib/ld-linux-aarch64.so.1",
+        )
+
+    internal val BASELINE_NATIVE_IMAGE_DEPENDENCIES: Set<String> =
+        setOf(
+            "libc.so.6",
+            "libm.so.6",
+            "libpthread.so.0",
+            "libdl.so.2",
+            "librt.so.1",
+            "libz.so.1",
+            "libgcc_s.so.1",
+            "ld-linux-x86-64.so.2",
+            "ld-linux-aarch64.so.1",
+        )
+
     fun verifyBinary(
         spec: PortalNativeImageSpec,
         expectedUid: Long = PosixPathTrust.currentUid(),
         expectedMachine: Int = ElfDynamicDependencyParser.hostMachine(),
+        allowedDependencies: Set<String> = BASELINE_NATIVE_IMAGE_DEPENDENCIES,
     ): VerifiedNativeImage {
         val rawAbsolute = spec.binaryPath.toAbsolutePath()
         RawPortalClasspathValidation.requireNoSymlinkChain(rawAbsolute, "native image binary")
@@ -83,15 +104,34 @@ internal object PortalNativeImageAttestation {
         }
         val before = readIdentity(realPath)
         val actualSha = computeSha256(realPath)
-        val after = readIdentity(realPath)
-        require(before == after) {
+        val afterSha = readIdentity(realPath)
+        require(before == afterSha) {
             "Native image binary changed during SHA-256 verification (TOCTOU): $realPath"
         }
         require(constantTimeHexEquals(actualSha, spec.normalizedSha256)) {
             "Native image binary SHA-256 mismatch for $realPath: expected ${spec.normalizedSha256}, got $actualSha"
         }
-        val _ = ElfDynamicDependencyParser.parse(realPath, expectedMachine = expectedMachine)
+        val elf = ElfDynamicDependencyParser.parse(realPath, expectedMachine = expectedMachine)
+        val afterElf = readIdentity(realPath)
+        require(before == afterElf) {
+            "Native image binary changed during ELF verification (TOCTOU): $realPath"
+        }
+        verifyElfRuntimeSurface(realPath, elf, allowedDependencies)
         return VerifiedNativeImage(realPath, actualSha, before.dev, before.ino)
+    }
+
+    internal fun verifyElfRuntimeSurface(
+        elfFile: Path,
+        elf: ElfDynamicDependencies,
+        allowedDependencies: Set<String> = BASELINE_NATIVE_IMAGE_DEPENDENCIES,
+    ) {
+        val interpreter = elf.interpreter
+        if (interpreter != null) {
+            require(interpreter in ALLOWED_STANDARD_INTERPRETERS) {
+                "Native image binary $elfFile declares disallowed PT_INTERP interpreter: $interpreter"
+            }
+        }
+        ElfDynamicDependencyParser.verifyAllowedDependencies(elfFile, elf, allowedDependencies)
     }
 
     fun buildCommand(
@@ -100,6 +140,9 @@ internal object PortalNativeImageAttestation {
         limits: PortalRuntimeLimits,
         landlockCanary: Path?,
         allowScratchWrites: Boolean,
+        auditCanary: Path? = null,
+        logSeccompDenials: Boolean = false,
+        maxOpenFiles: Int? = null,
     ): List<String> =
         buildList {
             add(binaryPath.toString())
@@ -117,6 +160,18 @@ internal object PortalNativeImageAttestation {
                 add("--landlock-canary")
                 add(landlockCanary.toString())
             }
+            if (auditCanary != null) {
+                add("--audit-canary")
+                add(auditCanary.toString())
+            }
+            if (logSeccompDenials) {
+                add("--log-seccomp-denials")
+            }
+            if (maxOpenFiles != null) {
+                require(maxOpenFiles > 0) { "maxOpenFiles must be positive: $maxOpenFiles" }
+                add("--max-open-files")
+                add(maxOpenFiles.toString())
+            }
             if (allowScratchWrites) {
                 add("--allow-scratch-writes")
             }
@@ -132,6 +187,9 @@ internal object PortalNativeImageAttestation {
         landlockCanary: Path?,
         scratchDir: Path?,
         logNewExec: Boolean,
+        auditCanary: Path? = null,
+        logSeccompDenials: Boolean = false,
+        maxOpenFiles: Int? = null,
     ): NativeImageLaunchResult {
         val verified = verifyBinary(spec)
         val command =
@@ -141,6 +199,9 @@ internal object PortalNativeImageAttestation {
                 limits = limits,
                 landlockCanary = landlockCanary,
                 allowScratchWrites = scratchDir != null,
+                auditCanary = auditCanary,
+                logSeccompDenials = logSeccompDenials,
+                maxOpenFiles = maxOpenFiles,
             )
         val engine = LinuxNative.snapshot()
         val pair = SeqpacketSocket.createStreamPair(engine)
@@ -222,6 +283,7 @@ internal object PortalNativeImageAttestation {
         canaries: WorkerCanaries,
         deadline: io.mazewall.platform.lifecycle.Deadline,
         active: () -> Boolean,
+        maxOpenFiles: Int? = null,
     ): PreparedWorkerLaunch {
         val actualEndpoint = checkNotNull(endpoint) { "native image worker requires a broker-owned canary endpoint" }
         val audit = canaries.audit?.let { canary -> AuditRegistration("native-image", canary) }
@@ -238,6 +300,9 @@ internal object PortalNativeImageAttestation {
                     landlockCanary = canaries.landlock,
                     scratchDir = canaries.scratchDir,
                     logNewExec = audit != null,
+                    auditCanary = canaries.audit,
+                    logSeccompDenials = audit != null,
+                    maxOpenFiles = maxOpenFiles,
                 ).also { nativeLaunch = it }
                     .launch
                     .process

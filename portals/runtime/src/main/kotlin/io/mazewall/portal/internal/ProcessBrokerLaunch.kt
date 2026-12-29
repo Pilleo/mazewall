@@ -388,7 +388,7 @@ internal class WorkerLaunchPreparer(
         val nativeLibBundle = canaries.nativeLibBundle
         val nativeSpec = nativeImage
         if (nativeSpec != null) {
-            return PortalNativeImageAttestation.prepareLaunch(nativeSpec, limits, endpoint, instanceId, parentSession, canaries, deadline, active)
+            return PortalNativeImageAttestation.prepareLaunch(nativeSpec, limits, endpoint, instanceId, parentSession, canaries, deadline, active, workerProfile.resources.maxOpenFiles)
         }
         val classpath = requireWorkerClasspath(workerClasspath)
         val moduleSplit = if (canaries.landlock != null || sealedSpawner != null) PortalWorkerModulePath.requireModuleSplit(classpath) else null

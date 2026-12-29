@@ -27,10 +27,13 @@ class PortalNativeWorkerMainTest {
         assertFalse(config.allowScratchWrites)
         assertFalse(config.isolatePerCall)
         assertNull(config.landlockCanary)
+        assertNull(config.auditCanary)
+        assertFalse(config.logSeccompDenials)
+        assertNull(config.maxOpenFiles)
     }
 
     @Test
-    fun `parseArgs parses all optional flags including isolate-per-call and allow-scratch-writes`() {
+    fun `parseArgs parses all optional flags including audit-canary, log-seccomp-denials, and max-open-files`() {
         val config =
             PortalNativeWorkerMain.parseArgs(
                 arrayOf(
@@ -46,6 +49,11 @@ class PortalNativeWorkerMainTest {
                     "1500",
                     "--landlock-canary",
                     "/tmp/canary",
+                    "--audit-canary",
+                    "/tmp/audit-canary",
+                    "--log-seccomp-denials",
+                    "--max-open-files",
+                    "128",
                     "--allow-scratch-writes",
                     "--isolate-per-call",
                 ),
@@ -56,6 +64,9 @@ class PortalNativeWorkerMainTest {
         assertEquals(2, config.maxCapabilities)
         assertEquals(1500L, config.idleTimeoutMs)
         assertEquals(Path.of("/tmp/canary"), config.landlockCanary)
+        assertEquals(Path.of("/tmp/audit-canary"), config.auditCanary)
+        assertTrue(config.logSeccompDenials)
+        assertEquals(128, config.maxOpenFiles)
         assertTrue(config.allowScratchWrites)
         assertTrue(config.isolatePerCall)
     }
@@ -80,6 +91,16 @@ class PortalNativeWorkerMainTest {
                 arrayOf("--inherited-fd", "3", "--idle-timeout-ms", "not-a-number"),
                 arrayOf("--inherited-fd", "3", "--landlock-canary", ""),
                 arrayOf("--inherited-fd", "3", "--landlock-canary", "--allow-scratch-writes"),
+                arrayOf("--inherited-fd", "3", "--audit-canary"),
+                arrayOf("--inherited-fd", "3", "--audit-canary", ""),
+                arrayOf("--inherited-fd", "3", "--audit-canary", "--log-seccomp-denials"),
+                arrayOf("--inherited-fd", "3", "--audit-canary", "/tmp/a", "--audit-canary", "/tmp/b"),
+                arrayOf("--inherited-fd", "3", "--log-seccomp-denials", "--log-seccomp-denials"),
+                arrayOf("--inherited-fd", "3", "--max-open-files"),
+                arrayOf("--inherited-fd", "3", "--max-open-files", "0"),
+                arrayOf("--inherited-fd", "3", "--max-open-files", "-5"),
+                arrayOf("--inherited-fd", "3", "--max-open-files", "abc"),
+                arrayOf("--inherited-fd", "3", "--max-open-files", "64", "--max-open-files", "64"),
                 arrayOf("--inherited-fd", "3", "--allow-scratch-writes", "--allow-scratch-writes"),
                 arrayOf("--inherited-fd", "3", "--isolate-per-call", "--isolate-per-call"),
             )
@@ -226,17 +247,31 @@ class PortalNativeWorkerMainTest {
     }
 
     @Test
-    fun `hardenProcessStartup disables core dumps and fails closed on native error`() {
-        var calls = 0
-        var shouldFail = false
+    fun `hardenProcessStartup disables core dumps, applies maxOpenFiles, and fails closed on native error`() {
+        var coreDumpCalls = 0
+        var shouldFailCoreDumps = false
+        var shouldFailOpenFiles = false
+        val appliedLimits = mutableListOf<Pair<Long, Long>>()
         val real = LinuxNative.snapshot()
         val engine =
             object : io.mazewall.platform.engine.NativeEngine by real {
                 override val process: io.mazewall.platform.engine.NativeProcess =
                     object : io.mazewall.platform.engine.NativeProcess by real.process {
                         override fun disableCoreDumps(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                            calls++
-                            return if (shouldFail) {
+                            coreDumpCalls++
+                            return if (shouldFailCoreDumps) {
+                                LinuxNative.SyscallResult.Error(io.mazewall.ffi.NativeConstants.EPERM, -1L)
+                            } else {
+                                LinuxNative.SyscallResult.Success(0L)
+                            }
+                        }
+
+                        override fun setOpenFileLimit(
+                            soft: Long,
+                            hard: Long,
+                        ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                            appliedLimits += soft to hard
+                            return if (shouldFailOpenFiles) {
                                 LinuxNative.SyscallResult.Error(io.mazewall.ffi.NativeConstants.EPERM, -1L)
                             } else {
                                 LinuxNative.SyscallResult.Success(0L)
@@ -245,11 +280,37 @@ class PortalNativeWorkerMainTest {
                     }
             }
         PortalNativeWorkerMain.hardenProcessStartup(engine)
-        assertEquals(1, calls)
-        shouldFail = true
+        assertEquals(1, coreDumpCalls)
+        assertTrue(appliedLimits.isEmpty())
+
+        PortalNativeWorkerMain.hardenProcessStartup(engine, maxOpenFiles = 64)
+        assertEquals(2, coreDumpCalls)
+        assertEquals(1, appliedLimits.size)
+        assertTrue(appliedLimits.single().first <= 64L && appliedLimits.single().second <= 64L)
+
+        shouldFailOpenFiles = true
+        assertFailsWith<io.mazewall.platform.engine.NativeSyscallException> {
+            PortalNativeWorkerMain.hardenProcessStartup(engine, maxOpenFiles = 64)
+        }
+        shouldFailOpenFiles = false
+
+        shouldFailCoreDumps = true
         assertFailsWith<io.mazewall.platform.engine.NativeSyscallException> {
             PortalNativeWorkerMain.hardenProcessStartup(engine)
         }
-        assertEquals(2, calls)
+        assertEquals(4, coreDumpCalls)
+    }
+
+    @Test
+    fun `verifyAuditCanary passes on AccessDeniedException and fails closed if readable`() {
+        val dummyPath = Path.of("/tmp/fake-audit-canary")
+        PortalNativeWorkerMain.verifyAuditCanary(dummyPath) {
+            throw java.nio.file.AccessDeniedException(dummyPath.toString())
+        }
+        assertFailsWith<IllegalStateException> {
+            PortalNativeWorkerMain.verifyAuditCanary(dummyPath) {
+                // Simulates an unexpectedly readable audit canary.
+            }
+        }
     }
 }

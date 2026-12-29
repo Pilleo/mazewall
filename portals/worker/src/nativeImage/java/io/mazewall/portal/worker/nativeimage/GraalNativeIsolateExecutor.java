@@ -124,9 +124,9 @@ public final class GraalNativeIsolateExecutor implements NativeIsolateExecutor {
                     fdPtr.write(i, rawFds[i]);
                 }
             }
-            responsePtr = UnmanagedMemory.malloc(maxResponseBytes);
+            responsePtr = UnmanagedMemory.calloc(maxResponseBytes);
             responseLenOut = UnmanagedMemory.calloc(Integer.BYTES);
-            errorPtr = UnmanagedMemory.malloc(MAX_ERROR_BYTES);
+            errorPtr = UnmanagedMemory.calloc(MAX_ERROR_BYTES);
             errorLenOut = UnmanagedMemory.calloc(Integer.BYTES);
             if (responsePtr.isNull()
                     || responseLenOut.isNull()
@@ -166,14 +166,6 @@ public final class GraalNativeIsolateExecutor implements NativeIsolateExecutor {
                     Isolates.tearDownIsolate(child);
                 }
             } finally {
-                int writtenResponseLen =
-                        responseLenOut.isNonNull()
-                                ? Math.max(0, Math.min(responseLenOut.read(), maxResponseBytes))
-                                : 0;
-                int writtenErrorLen =
-                        errorLenOut.isNonNull()
-                                ? Math.max(0, Math.min(errorLenOut.read(), MAX_ERROR_BYTES))
-                                : 0;
                 zeroAndFree(requestPtr, payload.length);
                 if (fdPtr.isNonNull()) {
                     for (int i = 0; i < rawFds.length; i++) {
@@ -181,12 +173,14 @@ public final class GraalNativeIsolateExecutor implements NativeIsolateExecutor {
                     }
                     UnmanagedMemory.free(fdPtr);
                 }
-                zeroAndFree(responsePtr, writtenResponseLen);
+                zeroAndFree(responsePtr, maxResponseBytes);
                 if (responseLenOut.isNonNull()) {
+                    responseLenOut.write(0);
                     UnmanagedMemory.free(responseLenOut);
                 }
-                zeroAndFree(errorPtr, writtenErrorLen);
+                zeroAndFree(errorPtr, MAX_ERROR_BYTES);
                 if (errorLenOut.isNonNull()) {
+                    errorLenOut.write(0);
                     UnmanagedMemory.free(errorLenOut);
                 }
             }
@@ -295,7 +289,7 @@ public final class GraalNativeIsolateExecutor implements NativeIsolateExecutor {
     }
 
     private static byte[] computeChecksum(int rawFd) {
-        CCharPointer buf = UnmanagedMemory.malloc(CHECKSUM_CHUNK_BYTES);
+        CCharPointer buf = UnmanagedMemory.calloc(CHECKSUM_CHUNK_BYTES);
         if (buf.isNull()) {
             throw new OutOfMemoryError("failed to allocate checksum buffer");
         }
@@ -324,7 +318,7 @@ public final class GraalNativeIsolateExecutor implements NativeIsolateExecutor {
                 adler.update(chunk, 0, count);
             }
         } finally {
-            UnmanagedMemory.free(buf);
+            zeroAndFree(buf, CHECKSUM_CHUNK_BYTES);
         }
         return ByteBuffer.allocate(Integer.BYTES)
                 .order(ByteOrder.BIG_ENDIAN)

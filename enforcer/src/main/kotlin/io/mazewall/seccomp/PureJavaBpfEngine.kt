@@ -92,7 +92,13 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
         onApplied: () -> Unit = {},
         isSubstrateVm: () -> Boolean = WxRuntimeGuard::isSubstrateVm,
     ) {
-        val useTsync = mode is SeccompInstallMode.ProcessWideTsync || mode is SeccompInstallMode.ProcessWideTsyncWithLog
+        val useTsync =
+            when (mode) {
+                SeccompInstallMode.ThreadLocal -> false
+                SeccompInstallMode.ProcessWideTsync, SeccompInstallMode.ProcessWideTsyncWithLog -> true
+                SeccompInstallMode.ThreadLocalWithListener ->
+                    throw IllegalArgumentException("Listener installation must use SupervisorSeccompNotifInstaller")
+            }
         io.mazewall.enforcer.diagnostics.requirePlatformThread()
         WxRuntimeGuard.requireSupported(policy.definition.allowMmapExec, "PureJavaBpfEngine.install", isSubstrateVm)
         // Pre-charge classloading of engine states to prevent deadlocks/failures under active filters
@@ -129,7 +135,7 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
                     updateState(built, useTsync)
                     val locked = built.lockPrivileges(native, isLinux)
                     updateState(locked, useTsync)
-                    val applied = locked.applyFilter(arch, useTsync, native)
+                    val applied = locked.applyFilter(arch, mode, native)
                     onApplied()
                     updateState(applied, useTsync)
                     val verified = applied.verify(policy.definition, native)
