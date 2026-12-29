@@ -1,10 +1,8 @@
 package io.mazewall.enforcer.internal.supervisor
 
-import io.mazewall.enforcer.api.ContainmentViolationException
 import io.mazewall.enforcer.api.StacktraceScopingPolicy
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.enforcer.networking.SupervisorValidationChannel
-import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.MazewallException
 import io.mazewall.platform.daemon.DiagnosticLevel
 import io.mazewall.platform.daemon.DiagnosticSink
@@ -13,16 +11,13 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
-import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.SyscallNumber
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.seccomp.SupervisedKind
 import io.mazewall.platform.seccomp.SupervisedSyscall
 import io.mazewall.platform.syscall.Arch
-import io.mazewall.platform.syscall.Syscall
 import java.io.BufferedInputStream
 import java.io.DataInputStream
-import java.io.File
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
@@ -46,7 +41,6 @@ internal class JVMValidationListener(
         private const val SLOW_INSPECT_THRESHOLD_MS = 500L
         private const val SLOW_AUTH_THRESHOLD_MS = 500L
         private const val SLOW_TOTAL_THRESHOLD_MS = 1000L
-        private const val MAX_EXEC_PATH_BYTES = 4096
         private const val DIAGNOSTIC_TAG = "JVM-VALIDATION"
     }
 
@@ -163,12 +157,11 @@ internal class JVMValidationListener(
         val syscallResolution = SupervisorSyscallResolver.resolve(request.syscall, traceeArch)
         val startMs = System.currentTimeMillis()
         val targetThread = runtime.resolve(Tid(request.pid))
-        val inspection = inspectWithSpawnAuthorization(request.syscall, request.arguments, targetThread, request.parentPid, traceeArch)
+        val validationState = JvmStackInspector.inspect(request.syscall, request.arguments, targetThread)
         logSlowInspection(startMs, request)
-        val isAllowed = inspection.spawnContextAccepted &&
-            authorizeValidation(inspection.state, syscallResolution, request.pid, request.syscall, traceeArch)
+        val isAllowed = authorizeValidation(validationState, syscallResolution, request.pid)
         logSlowValidation(startMs, request.syscall)
-        sendValidationResponse(channel, request.id, request.syscall, request.arguments, request.pid, traceeArch, syscallResolution, isAllowed)
+        sendValidationResponse(channel, request.id, request.syscall, traceeArch, syscallResolution, isAllowed)
     }
 
     private fun logSlowInspection(
@@ -211,46 +204,10 @@ internal class JVMValidationListener(
         return true
     }
 
-    private data class ValidationInspection(
-        val state: ScopingValidationState,
-        val spawnContextAccepted: Boolean,
-    )
-
-    private fun inspectWithSpawnAuthorization(
-        nr: Int,
-        argsList: List<Any>,
-        targetThread: Thread?,
-        ppidVal: Int,
-        traceeArch: Arch,
-    ): ValidationInspection {
-        var validationState = JvmStackInspector.inspect(nr, argsList, targetThread)
-        var spawnContextAccepted = true
-
-        // --- STACKTRACE PROPAGATION LOGIC ---
-        if (nr == traceeArch[Syscall.EXECVE] || nr == traceeArch[Syscall.EXECVEAT]) {
-            if (validationState is ScopingValidationState.SafeToValidate && validationState.rawStack.isEmpty()) {
-                // Empty stack trace on execve suggests a child process.
-                // Consume this session's authorization for the parent's exact process lifetime.
-                when (val authorization = runtime.consumeSpawn(Pid(ppidVal))) {
-                    is SpawnAuthorizationResult.Authorized -> {
-                        validationState = ScopingValidationState.SafeToValidate.create(authorization.stack.toTypedArray(), nr, argsList)
-                    }
-                    is SpawnAuthorizationResult.Rejected -> {
-                        logger.warning("Child exec authorization rejected for parent pid=$ppidVal: ${authorization.reason}")
-                        spawnContextAccepted = false
-                    }
-                }
-            }
-        }
-        return ValidationInspection(validationState, spawnContextAccepted)
-    }
-
     private fun authorizeValidation(
         validationState: ScopingValidationState,
         syscallResolution: SupervisorSyscallResolution,
         pidVal: Int,
-        nr: Int,
-        traceeArch: Arch,
     ): Boolean =
         when (validationState) {
             is ScopingValidationState.SafeToValidate -> {
@@ -264,14 +221,7 @@ internal class JVMValidationListener(
                         if (authMs > SLOW_AUTH_THRESHOLD_MS) {
                             logger.warning("[SUPERVISOR-DIAGNOSTIC] scopingPolicy.authorize took ${authMs}ms for syscall ${syscallResolution.syscall}")
                         }
-                        if (res && (nr == traceeArch[Syscall.FORK] || nr == traceeArch[Syscall.VFORK] || nr == traceeArch[Syscall.CLONE])) {
-                            val tgid = getTgid(pidVal)
-                            stackTrace.isNotEmpty() &&
-                                tgid != null &&
-                                runtime.registerSpawn(Pid(tgid), stackTrace) == SpawnRegistrationResult.REGISTERED
-                        } else {
-                            res
-                        }
+                        res
                     }
                     is SupervisorSyscallResolution.Unknown -> {
                         logger.warning(
@@ -288,8 +238,6 @@ internal class JVMValidationListener(
         channel: SupervisorValidationChannel,
         id: Long,
         nr: Int,
-        argsList: List<Any>,
-        pidVal: Int,
         traceeArch: Arch,
         syscallResolution: SupervisorSyscallResolution,
         isAllowed: Boolean,
@@ -314,117 +262,6 @@ internal class JVMValidationListener(
                 }
             }
 
-        val execPath = if (isAllowed && kind is SupervisedKind.Exec) {
-            resolveExecTargetPath(nr, argsList, pidVal, traceeArch)
-        } else {
-            null
-        }
-        if (execPath != null) {
-            diagnostics.emit(DiagnosticLevel.INFO, DIAGNOSTIC_TAG, "sending exec path to daemon: $execPath")
-        }
-        channel.sendResponse(id, verdict, execPath)
+        channel.sendResponse(id, verdict, path = null)
     }
-
-    private fun resolveExecTargetPath(
-        nr: Int,
-        argsList: List<Any>,
-        pidVal: Int,
-        traceeArch: Arch,
-    ): String? {
-        val fromDaemon = argsList.filterIsInstance<String>().firstOrNull()
-        val raw = if (!fromDaemon.isNullOrEmpty()) {
-            fromDaemon
-        } else {
-            readExecPathFromTracee(nr, argsList, pidVal, traceeArch)
-        }
-        return raw?.let(::canonicalizeExecPath)
-    }
-
-    private fun logExecPathFailure(
-        pidVal: Int,
-        failure: Exception,
-    ): String? {
-        logger.warning("JVM could not read exec path from pid=$pidVal: ${failure.message ?: failure.javaClass.simpleName}")
-        return null
-    }
-
-    private fun execPathPointer(
-        nr: Int,
-        argsList: List<Any>,
-        traceeArch: Arch,
-    ): Long =
-        when {
-            nr == traceeArch[Syscall.EXECVE] && argsList.isNotEmpty() && argsList[0] is Long -> argsList[0] as Long
-            nr == traceeArch[Syscall.EXECVEAT] && argsList.size > 1 && argsList[1] is Long -> argsList[1] as Long
-            else -> 0L
-        }
-
-    private fun readExecPathFromTracee(
-        nr: Int,
-        argsList: List<Any>,
-        pidVal: Int,
-        traceeArch: Arch,
-    ): String? {
-        val pathPtr = execPathPointer(nr, argsList, traceeArch)
-        return if (pathPtr == 0L) {
-            null
-        } else {
-            try {
-                NativeArena.ofConfined().use { arena ->
-                    with(arena) {
-                        SupervisorProcessMemoryReader.readString(Tid(pidVal), pathPtr, MAX_EXEC_PATH_BYTES)
-                    }
-                }
-            } catch (expectedTraceeReadFailure: ContainmentViolationException) {
-                logExecPathFailure(pidVal, expectedTraceeReadFailure)
-            } catch (expectedTraceeReadFailure: MazewallException) {
-                logExecPathFailure(pidVal, expectedTraceeReadFailure)
-            } catch (expectedTraceeReadFailure: IllegalArgumentException) {
-                logExecPathFailure(pidVal, expectedTraceeReadFailure)
-            } catch (expectedTraceeReadFailure: IllegalStateException) {
-                logExecPathFailure(pidVal, expectedTraceeReadFailure)
-            } catch (expectedTraceeReadFailure: java.io.IOException) {
-                logExecPathFailure(pidVal, expectedTraceeReadFailure)
-            }
-        }
-    }
-
-    private fun canonicalizeExecPath(path: String): String? =
-        when {
-            path.startsWith("/proc/self/fd/") || path.startsWith("/proc/thread-self/fd/") -> null
-            path.startsWith("/") -> path
-            else -> resolveRelativeExecPath(path)
-        }
-
-    private fun resolveRelativeExecPath(path: String): String {
-        val search = ArrayList<String>()
-        System
-            .getenv("PATH")
-            ?.split(':')
-            ?.filter { it.isNotEmpty() }
-            ?.let { search.addAll(it) }
-        search.add("/usr/bin")
-        search.add("/bin")
-        return search
-            .map { dir -> File(dir, path) }
-            .firstOrNull { candidate -> candidate.isFile }
-            ?.absolutePath
-            ?: path
-    }
-
-    private fun getTgid(tid: Int): Int? =
-        try {
-            File("/proc/$tid/status").useLines { lines ->
-                lines
-                    .firstOrNull { it.startsWith("Tgid:") }
-                    ?.substringAfter("Tgid:")
-                    ?.trim()
-                    ?.toIntOrNull()
-                    ?.takeIf { it > 0 }
-            }
-        } catch (_: IOException) {
-            null
-        } catch (_: SecurityException) {
-            null
-        }
 }

@@ -56,9 +56,6 @@ internal class TraceeAuthorityExecution(
         val resolved = if (kind is SupervisedKind.Open && arguments.pathStr != null) resolve(checkNotNull(arguments.pathStr)) else null
         resolvedOpen = resolved
         val resolvedPath = resolved?.target
-        if (kind is SupervisedKind.Exec && !arguments.pathStr.isNullOrEmpty()) {
-            val _ = authority.directory(arguments.dirfd, checkNotNull(arguments.pathStr).startsWith('/'))
-        }
         val route = when (kind) {
             is SupervisedKind.Open -> {
                 val openFlags = SupervisorNotificationRouter.extractOpenFlags(notification.nr, notification.args, arguments.openHow, arch)

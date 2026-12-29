@@ -51,8 +51,8 @@ public class RuntimeAcquisitionUnknownException(
 ) : MazewallException("Runtime acquisition installation outcome is unknown", status.history)
 
 /**
- * Thin compatibility facade owning a single HotSpot process baseline and its [ManagedRuntime].
- * Retained until open PR #922 merges so `LiveCorridorBootstrap.kt` stays conflict-free.
+ * Owns a single HotSpot process baseline and its [ManagedRuntime].
+ * Backs `ProtectedLiveOwner` (`LiveCorridorBootstrap.kt`), Spring `DomainLifecycle`, and `PreparedOperation`.
  */
 public class ManagedRuntimeAcquisitionOwner private constructor(
     private val checkedRequest: CheckedBootstrapRequest?,
@@ -69,6 +69,8 @@ public class ManagedRuntimeAcquisitionOwner private constructor(
         val physicalComplete: Boolean = false,
         val installOutcomeUnknown: Boolean = false,
         val enteredInstallBoundary: Boolean = false,
+        val helperSpawnInFlight: Boolean = false,
+        val helperStopped: Boolean = false,
         val retiring: Boolean = false,
         val deliveredFatal: Boolean = false,
     )
@@ -76,6 +78,7 @@ public class ManagedRuntimeAcquisitionOwner private constructor(
     private val gate = Any()
     private var snapshot: OwnerSnapshot = OwnerSnapshot()
     internal var helperProcessLauncherForTest: ProcessLauncher = RealProcessLauncher
+    internal var helperSpawnForTest: ((InstallationEnvironment) -> Pair<SupervisorDaemonManager, SupervisorContext?>)? = null
 
     internal fun helperManagerForTest(): SupervisorDaemonManager? = synchronized(gate) { snapshot.helperManager }
 
@@ -156,13 +159,81 @@ public class ManagedRuntimeAcquisitionOwner private constructor(
         environment: InstallationEnvironment,
         association: CheckedBootstrapAssociation?,
     ) {
-        if (checkedRequest?.helperSupport == null) return
-        val manager = SupervisorDaemonManager(engine = environment.native, processLauncher = helperProcessLauncherForTest)
-        val context = manager.prepareConfinedReadBootstrap()
-        synchronized(gate) {
-            snapshot = snapshot.copy(helperManager = manager, helperContext = context)
+        val testSpawner = helperSpawnForTest
+        if (testSpawner == null && checkedRequest?.helperSupport == null) return
+        check(reserveHelperSpawnSlot()) { "Runtime acquisition retired before helper startup" }
+        val (manager, context) = spawnHelperOrRecordFailure(environment, testSpawner)
+        if (recordHelperAndCheckRetired(manager, context)) {
+            val stopFailure = stopAndMarkHelper(manager)
+            val retiredErr = IllegalStateException("Runtime acquisition retired during helper startup")
+            if (stopFailure != null) retiredErr.addSuppressed(stopFailure)
+            throw retiredErr
         }
-        association?.bindHelperContext(context)
+        if (context != null) association?.bindHelperContext(context)
+    }
+
+    private fun reserveHelperSpawnSlot(): Boolean =
+        synchronized(gate) {
+            if (snapshot.retiring || snapshot.state !is ManagedRuntimeAcquisitionStatus.Starting) {
+                false
+            } else {
+                snapshot = snapshot.copy(helperSpawnInFlight = true)
+                true
+            }
+        }
+
+    private fun spawnHelperOrRecordFailure(
+        environment: InstallationEnvironment,
+        testSpawner: ((InstallationEnvironment) -> Pair<SupervisorDaemonManager, SupervisorContext?>)?,
+    ): Pair<SupervisorDaemonManager, SupervisorContext?> {
+        var createdManager: SupervisorDaemonManager? = null
+        return FailureBoundary.runCatchingAll(
+            action = {
+                if (testSpawner != null) {
+                    testSpawner(environment).also { createdManager = it.first }
+                } else {
+                    val manager = SupervisorDaemonManager(engine = environment.native, processLauncher = helperProcessLauncherForTest)
+                    createdManager = manager
+                    manager to manager.prepareConfinedReadBootstrap()
+                }
+            },
+            onFailure = { failure ->
+                synchronized(gate) {
+                    snapshot = snapshot.copy(
+                        helperManager = createdManager ?: snapshot.helperManager,
+                        helperStopped = if (createdManager != null) false else snapshot.helperStopped,
+                        helperSpawnInFlight = false,
+                    )
+                }
+                throw failure
+            },
+        )
+    }
+
+    private fun recordHelperAndCheckRetired(
+        manager: SupervisorDaemonManager,
+        context: SupervisorContext?,
+    ): Boolean =
+        synchronized(gate) {
+            snapshot = snapshot.copy(
+                helperManager = manager,
+                helperContext = context,
+                helperStopped = false,
+                helperSpawnInFlight = false,
+            )
+            snapshot.retiring || snapshot.state !is ManagedRuntimeAcquisitionStatus.Starting
+        }
+
+    private fun stopAndMarkHelper(manager: SupervisorDaemonManager): Throwable? {
+        val stopFailure = FailureBoundary.captureThrowable { manager.stop() }
+        if (stopFailure == null) {
+            synchronized(gate) {
+                if (snapshot.helperManager === manager) {
+                    snapshot = snapshot.copy(helperStopped = true)
+                }
+            }
+        }
+        return stopFailure
     }
 
     private fun attachCreatedRuntime(created: ManagedRuntime) {
@@ -184,17 +255,30 @@ public class ManagedRuntimeAcquisitionOwner private constructor(
     }
 
     private fun handleStartFailure(failure: Throwable): Nothing {
-        val budget = synchronized(gate) {
+        val (budget, helperToStop) = synchronized(gate) {
             val merged = CleanupFailures.merge(snapshot.primaryFailure, failure)
             val unknown = snapshot.installOutcomeUnknown || (snapshot.enteredInstallBoundary && failure !is TimeoutException)
             val nextState = if (unknown) ManagedRuntimeAcquisitionStatus.Unknown(merged) else ManagedRuntimeAcquisitionStatus.Pending(merged)
+            val unstoppedHelper = snapshot.helperManager?.takeUnless { snapshot.helperStopped }
             snapshot = snapshot.copy(
                 primaryFailure = merged,
                 installOutcomeUnknown = unknown,
                 deliveredFatal = snapshot.deliveredFatal || failure is Error,
                 state = nextState,
             )
-            snapshot.closeBudget
+            snapshot.closeBudget to unstoppedHelper
+        }
+        if (helperToStop != null) {
+            val helperStopFailure = FailureBoundary.captureThrowable { helperToStop.stop() }
+            synchronized(gate) {
+                if (helperStopFailure == null) {
+                    if (snapshot.helperManager === helperToStop) {
+                        snapshot = snapshot.copy(helperStopped = true)
+                    }
+                } else {
+                    snapshot = snapshot.copy(primaryFailure = CleanupFailures.merge(snapshot.primaryFailure, helperStopFailure))
+                }
+            }
         }
         FailureBoundary.captureThrowable { retire(budget) }?.let { retireFailure ->
             synchronized(gate) {
@@ -225,6 +309,8 @@ public class ManagedRuntimeAcquisitionOwner private constructor(
         val fatalDuringClose = runtimeOutcome.fatal ?: helperOutcome.fatal
         return commitRetirementOutcome(
             complete = runtimeOutcome.complete && helperOutcome.complete,
+            helper = helper,
+            helperComplete = helperOutcome.complete,
             failure = helperOutcome.failure,
             fatalDuringClose = fatalDuringClose,
         )
@@ -240,25 +326,32 @@ public class ManagedRuntimeAcquisitionOwner private constructor(
         synchronized(gate) {
             val current = snapshot
             if (current.retiring) return null
+            val hasUnstoppedHelper = current.helperManager != null && !current.helperStopped
             when (current.state) {
                 ManagedRuntimeAcquisitionStatus.NotStarted -> {
                     snapshot = current.copy(physicalComplete = true, state = ManagedRuntimeAcquisitionStatus.Complete(null))
                     null
                 }
-                is ManagedRuntimeAcquisitionStatus.Complete -> null
+                is ManagedRuntimeAcquisitionStatus.Complete ->
+                    if (hasUnstoppedHelper || current.helperSpawnInFlight) {
+                        snapshot = current.copy(retiring = true, physicalComplete = false)
+                        Triple(current.runtime, current.helperManager.takeUnless { current.helperStopped }, current.primaryFailure)
+                    } else {
+                        null
+                    }
                 is ManagedRuntimeAcquisitionStatus.Unknown ->
-                    if (current.physicalComplete) {
+                    if (current.physicalComplete && !hasUnstoppedHelper && !current.helperSpawnInFlight) {
                         null
                     } else {
-                        snapshot = current.copy(retiring = true)
-                        Triple(current.runtime, current.helperManager, current.primaryFailure)
+                        snapshot = current.copy(retiring = true, physicalComplete = false)
+                        Triple(current.runtime, current.helperManager.takeUnless { current.helperStopped }, current.primaryFailure)
                     }
                 ManagedRuntimeAcquisitionStatus.Starting,
                 ManagedRuntimeAcquisitionStatus.Active,
                 is ManagedRuntimeAcquisitionStatus.Pending,
                 -> {
                     snapshot = current.copy(retiring = true, state = ManagedRuntimeAcquisitionStatus.Pending(current.primaryFailure))
-                    Triple(current.runtime, current.helperManager, current.primaryFailure)
+                    Triple(current.runtime, current.helperManager.takeUnless { current.helperStopped }, current.primaryFailure)
                 }
             }
         }
@@ -307,39 +400,54 @@ public class ManagedRuntimeAcquisitionOwner private constructor(
 
     private fun commitRetirementOutcome(
         complete: Boolean,
+        helper: SupervisorDaemonManager?,
+        helperComplete: Boolean,
         failure: Throwable?,
         fatalDuringClose: Error?,
     ): ManagedRuntimeAcquisitionStatus =
         synchronized(gate) {
-            val currentPrimary = snapshot.primaryFailure
-            val merged =
-                when {
-                    fatalDuringClose != null && currentPrimary !is Error ->
-                        if (currentPrimary != null && currentPrimary !== fatalDuringClose) {
-                            CleanupFailures.merge(fatalDuringClose, currentPrimary)
-                        } else {
-                            fatalDuringClose
-                        }
-                    failure != null -> CleanupFailures.merge(currentPrimary, failure)
-                    else -> currentPrimary
-                }
-            val nextState =
-                when {
-                    fatalDuringClose != null -> ManagedRuntimeAcquisitionStatus.Unknown(merged ?: fatalDuringClose)
-                    !complete -> ManagedRuntimeAcquisitionStatus.Pending(merged)
-                    snapshot.installOutcomeUnknown && merged != null -> ManagedRuntimeAcquisitionStatus.Unknown(merged)
-                    else -> ManagedRuntimeAcquisitionStatus.Complete(merged)
-                }
-            val terminal = complete || fatalDuringClose != null
-            val nextUnknown = snapshot.installOutcomeUnknown || fatalDuringClose != null
+            val nextHelperStopped = snapshot.helperStopped || (helper != null && helperComplete && snapshot.helperManager === helper)
+            val physicallyComplete = complete && !snapshot.helperSpawnInFlight && (snapshot.helperManager == null || nextHelperStopped)
+            val merged = mergeRetirementFailure(snapshot.primaryFailure, failure, fatalDuringClose)
+            val nextState = computeNextRetirementState(physicallyComplete, snapshot.installOutcomeUnknown, merged, fatalDuringClose)
             snapshot = snapshot.copy(
                 primaryFailure = merged,
-                physicalComplete = terminal,
-                installOutcomeUnknown = nextUnknown,
+                physicalComplete = physicallyComplete || fatalDuringClose != null,
+                helperStopped = nextHelperStopped,
+                installOutcomeUnknown = snapshot.installOutcomeUnknown || fatalDuringClose != null,
                 retiring = false,
                 state = nextState,
             )
             nextState
+        }
+
+    private fun mergeRetirementFailure(
+        currentPrimary: Throwable?,
+        failure: Throwable?,
+        fatalDuringClose: Error?,
+    ): Throwable? =
+        when {
+            fatalDuringClose != null && currentPrimary !is Error ->
+                if (currentPrimary != null && currentPrimary !== fatalDuringClose) {
+                    CleanupFailures.merge(fatalDuringClose, currentPrimary)
+                } else {
+                    fatalDuringClose
+                }
+            failure != null -> CleanupFailures.merge(currentPrimary, failure)
+            else -> currentPrimary
+        }
+
+    private fun computeNextRetirementState(
+        physicallyComplete: Boolean,
+        installOutcomeUnknown: Boolean,
+        merged: Throwable?,
+        fatalDuringClose: Error?,
+    ): ManagedRuntimeAcquisitionStatus =
+        when {
+            fatalDuringClose != null -> ManagedRuntimeAcquisitionStatus.Unknown(merged ?: fatalDuringClose)
+            !physicallyComplete -> ManagedRuntimeAcquisitionStatus.Pending(merged)
+            installOutcomeUnknown && merged != null -> ManagedRuntimeAcquisitionStatus.Unknown(merged)
+            else -> ManagedRuntimeAcquisitionStatus.Complete(merged)
         }
 
     override fun close() {
