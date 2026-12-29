@@ -2,6 +2,7 @@ package io.mazewall.portal.worker
 
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.portal.PortalMalformedPayloadException
+import io.mazewall.portal.PortalTypeAdapter
 import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.spi.PortalServiceManifestCatalog
 import io.mazewall.portal.spi.PortalWorkerArgs
@@ -19,6 +20,7 @@ internal data class RuntimePortalWorkerConfig(
     val implementationClassName: String,
     val schemaFingerprint: String,
     val guestClasspath: List<Path>,
+    val typeAdapterClassNames: List<String> = emptyList(),
 )
 
 /**
@@ -38,7 +40,8 @@ internal object RuntimePortalWorkerBootstrap {
         val contractCount = args.count { it == RuntimePortalProtocol.RUNTIME_CONTRACT_ARG }
         val implCount = args.count { it == RuntimePortalProtocol.RUNTIME_IMPL_ARG }
         val fingerprintCount = args.count { it == RuntimePortalProtocol.RUNTIME_SCHEMA_FINGERPRINT_ARG }
-        if (contractCount == 0 && implCount == 0 && fingerprintCount == 0) return null
+        val typeAdapterClassNames = PortalWorkerLaunchArgs.parseRuntimeTypeAdapters(args)
+        if (contractCount == 0 && implCount == 0 && fingerprintCount == 0 && typeAdapterClassNames.isEmpty()) return null
         require(contractCount == 1 && implCount == 1 && fingerprintCount == 1) {
             "runtime portal worker requires ${RuntimePortalProtocol.RUNTIME_CONTRACT_ARG}, " +
                 "${RuntimePortalProtocol.RUNTIME_IMPL_ARG}, and ${RuntimePortalProtocol.RUNTIME_SCHEMA_FINGERPRINT_ARG}"
@@ -61,6 +64,7 @@ internal object RuntimePortalWorkerBootstrap {
                 contractClassName,
                 implementationClassName,
                 schemaFingerprint,
+                typeAdapterClassNames,
             )
         require(guestClasspath.isNotEmpty()) {
             "runtime portal worker requires non-empty ${PortalWorkerArgs.GUEST_CLASSPATH}"
@@ -71,6 +75,7 @@ internal object RuntimePortalWorkerBootstrap {
             implementationClassName = implementationClassName,
             schemaFingerprint = schemaFingerprint,
             guestClasspath = validatedGuests,
+            typeAdapterClassNames = typeAdapterClassNames,
         )
     }
 
@@ -88,6 +93,7 @@ internal object RuntimePortalWorkerBootstrap {
             implementationClassName = config.implementationClassName,
             schemaFingerprint = config.schemaFingerprint,
             guestClasspath = config.guestClasspath,
+            typeAdapterClassNames = config.typeAdapterClassNames,
         )
     }
 
@@ -116,8 +122,9 @@ internal object RuntimePortalWorkerBootstrap {
         return ResourceRetirement.runWithRollback(
             action = {
                 val contractClass = loadContractClass(config.contractClassName, loader)
+                val typeAdapters = loadAndInstantiateTypeAdapters(config.typeAdapterClassNames, loader)
                 val synthesized =
-                    RuntimePortalSynthesizer.synthesizeDispatcher(contractClass, config.schemaFingerprint)
+                    RuntimePortalSynthesizer.synthesizeDispatcher(contractClass, config.schemaFingerprint, typeAdapters)
                 val methodIds = synthesized.methodIds.toSet()
                 val implementation = loadAndInstantiateImplementation(config.implementationClassName, contractClass, loader)
                 val dispatcher =
@@ -211,5 +218,58 @@ internal object RuntimePortalWorkerBootstrap {
             "runtime portal implementation must be a public concrete top-level or static class: $className"
         }
         return loaded.getConstructor().newInstance()
+    }
+
+    private fun loadAndInstantiateTypeAdapters(
+        classNames: List<String>,
+        loader: URLClassLoader,
+    ): List<PortalTypeAdapter<*, *>> =
+        classNames.map { className ->
+            val loaded = Class.forName(className, false, loader)
+            require(loaded.classLoader === loader) {
+                "runtime portal type adapter must load from guestClasspath: $className"
+            }
+            require(PortalTypeAdapter::class.java.isAssignableFrom(loaded)) {
+                "runtime portal type adapter $className does not implement ${PortalTypeAdapter::class.java.name}"
+            }
+            val modifiers = loaded.modifiers
+            require(
+                !loaded.isInterface &&
+                    !loaded.isArray &&
+                    !loaded.isPrimitive &&
+                    !loaded.isEnum &&
+                    !loaded.isAnnotation &&
+                    !loaded.isAnonymousClass &&
+                    !loaded.isLocalClass &&
+                    (modifiers and MOD_PUBLIC) != 0 &&
+                    (modifiers and MOD_ABSTRACT) == 0 &&
+                    hasPublicStaticEnclosingChain(loaded),
+            ) {
+                "runtime portal type adapter must be a public concrete top-level or static class: $className"
+            }
+            val ctor =
+                try {
+                    loaded.getConstructor()
+                } catch (missing: NoSuchMethodException) {
+                    throw IllegalArgumentException(
+                        "runtime portal type adapter must declare a public no-arg constructor: $className",
+                        missing,
+                    )
+                }
+            require((ctor.modifiers and MOD_PUBLIC) != 0) {
+                "runtime portal type adapter no-arg constructor must be public: $className"
+            }
+            ctor.newInstance() as PortalTypeAdapter<*, *>
+        }
+
+    private fun hasPublicStaticEnclosingChain(cls: Class<*>): Boolean {
+        var current: Class<*>? = cls
+        while (current != null) {
+            val mods = current.modifiers
+            if ((mods and MOD_PUBLIC) == 0) return false
+            if (current.enclosingClass != null && (mods and MOD_STATIC) == 0) return false
+            current = current.enclosingClass
+        }
+        return true
     }
 }

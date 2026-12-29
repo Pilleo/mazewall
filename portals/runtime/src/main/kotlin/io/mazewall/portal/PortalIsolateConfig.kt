@@ -27,6 +27,7 @@ public data class PortalIsolateConfig
         public val guestJarAllowlist: Set<String> = emptySet(),
         public val nativeImage: PortalNativeImageSpec? = null,
         public val nativeLibrary: PortalNativeLibrarySpec? = null,
+        public val instanceMode: PortalInstanceMode = PortalInstanceMode.STATELESS,
     ) {
         init {
             require(launchProfile.contract().preparationMode == PortalLaunchPreparationMode.STRICT) {
@@ -66,6 +67,7 @@ public data class PortalIsolateConfig
             private var guestJarAllowlist: Set<String> = emptySet()
             private var nativeImage: PortalNativeImageSpec? = null
             private var nativeLibrary: PortalNativeLibrarySpec? = null
+            private var instanceMode: PortalInstanceMode = PortalInstanceMode.STATELESS
 
             public fun workerClasspath(workerClasspath: List<Path>): Builder = apply { this.workerClasspath = java.util.List.copyOf(workerClasspath) }
 
@@ -95,6 +97,8 @@ public data class PortalIsolateConfig
 
             public fun nativeLibrary(nativeLibrary: PortalNativeLibrarySpec?): Builder = apply { this.nativeLibrary = nativeLibrary }
 
+            public fun instanceMode(instanceMode: PortalInstanceMode): Builder = apply { this.instanceMode = instanceMode }
+
             public fun build(): PortalIsolateConfig =
                 PortalIsolateConfig(
                     workerClasspath = workerClasspath,
@@ -111,6 +115,7 @@ public data class PortalIsolateConfig
                     guestJarAllowlist = guestJarAllowlist,
                     nativeImage = nativeImage,
                     nativeLibrary = nativeLibrary,
+                    instanceMode = instanceMode,
                 )
         }
     }

@@ -1,12 +1,23 @@
 // @ref: docs/architecture/portals.md
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
 package io.mazewall.portal
 
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.lifecycle.Deadline
+import io.mazewall.portal.internal.PortalAuditMonitor
+import io.mazewall.portal.internal.PortalBrokerOwnership
 import io.mazewall.portal.internal.PortalBrokerPolicy
+import io.mazewall.portal.internal.PortalCallDeadline
+import io.mazewall.portal.internal.PortalInvocationRetirement
 import io.mazewall.portal.internal.PortalRequestByteBudget
+import io.mazewall.portal.internal.PortalStatefulInvocationGate
 import io.mazewall.portal.spi.PortalGrantIssuer
+import io.mazewall.portal.spi.PortalGrantProvenance
+import io.mazewall.portal.spi.PortalGrantTransfer
 import io.mazewall.portal.spi.RuntimePortalLaunchSpec
 import io.mazewall.portal.spi.RuntimePortalProtocol
+import io.mazewall.portal.spi.schema.BoundaryTypes
 import io.mazewall.portal.spi.schema.RuntimeCodecClassGenerator
 import io.mazewall.portal.spi.schema.RuntimeSchemaCompiler
 import io.mazewall.portal.wire.PortalMethod
@@ -14,7 +25,11 @@ import io.mazewall.portal.wire.PortalReplyBudget
 import io.mazewall.portal.wire.PortalRequestWriter
 import io.mazewall.portal.wire.PortalWireBroker
 import java.io.File
-import java.util.concurrent.atomic.AtomicBoolean
+import java.nio.file.Path
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.function.Consumer
 
 /**
  * Owns a single isolated service instance synthesized at runtime via JDK 25 `java.lang.classfile`
@@ -22,16 +37,22 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 public class IsolatedPortal<S : Any> internal constructor(
     public val service: S,
-    private val broker: ProcessBroker,
+    private val owner: IsolatedBrokerOwner,
     private val limits: PortalRuntimeLimits,
     private val workerProfile: PortalWorkerProfile,
+    private val instanceMode: PortalInstanceMode,
     private val contractName: String,
-    private val closed: AtomicBoolean,
+    private val grantRoots: PortalGrantRoots,
+    private val grantIssuer: PortalGrantIssuer,
+    public val denials: PortalDenialReader,
 ) : AutoCloseable {
     /** Verifies configured workers are ready and returns local health diagnostics. */
     public fun warmUp(): PortalServiceHealth {
-        if (closed.get()) throw PortalRuntimeClosedException()
-        val health = health()
+        owner.assertOpen()
+        val health = owner.withBroker(::currentHealth)
+        if (health.state == PortalServiceHealthState.STATE_LOST) {
+            throw PortalStateLostException(contractName)
+        }
         if (health.workerPids.size < limits.minWorkers) {
             throw PortalIsolationException("isolated portal $contractName does not have its configured ready workers")
         }
@@ -39,28 +60,137 @@ public class IsolatedPortal<S : Any> internal constructor(
     }
 
     /** Returns local worker health diagnostics without contacting or controlling a worker. */
-    public fun health(): PortalServiceHealth =
-        broker.health(
-            PortalServiceHealth(
-                isolationGroup = contractName,
-                instanceMode = PortalInstanceMode.STATELESS,
-                state = PortalServiceHealthState.AVAILABLE,
-                policyProfile = "runtime",
-                workerProfile = workerProfile,
-            ),
-        )
+    public fun health(): PortalServiceHealth = owner.withReadyBroker(::currentHealth)
+
+    /**
+     * Opens a read-only regular file beneath one of this portal's configured `grantRoots`,
+     * failing closed if `grantRoots` is empty or [path] lies outside the configured roots.
+     */
+    public fun openReadOnly(path: Path): Capability.ReadFd {
+        owner.assertOpen()
+        val (rootId, relative) = grantRoots.resolveUnderRoot(path)
+        return owner.withBroker { broker ->
+            broker.openReadOnly(rootId, relative, PortalGrantProvenance(grantIssuer, rootId, recipient = null))
+        }
+    }
+
+    /**
+     * Retires the worker broker for a [PortalInstanceMode.STATEFUL_SINGLETON] isolated portal and
+     * resets its stateful gate so the next call or [warmUp] starts a fresh worker process.
+     */
+    public fun resetStatefulGroup() {
+        owner.assertOpen()
+        require(instanceMode == PortalInstanceMode.STATEFUL_SINGLETON) {
+            "isolated portal is not stateful: $contractName"
+        }
+        owner.resetStatefulGroup()
+    }
 
     /**
      * Registers a push listener notified asynchronously whenever a worker process dies or is
      * retired. Closing the returned handle unregisters it.
      */
     @io.mazewall.enforcer.api.MazewallExperimental
-    public fun registerDeathListener(listener: java.util.function.Consumer<PortalDeathEvent>): AutoCloseable = broker.registerDeathListener(listener)
+    public fun registerDeathListener(listener: Consumer<PortalDeathEvent>): AutoCloseable = owner.registerDeathListener(listener)
 
-    /** Retires the worker process pool and closes the underlying IPC broker. */
+    /** Retires the worker process pool, stops denial observation, and closes the underlying IPC broker. */
     public override fun close() {
-        closed.set(true)
-        broker.close()
+        owner.close()
+    }
+
+    private fun currentHealth(broker: ProcessBroker?): PortalServiceHealth {
+        val configured =
+            owner
+                .statefulHealth(contractName, instanceMode)
+                .copy(policyProfile = "runtime", workerProfile = workerProfile)
+        return broker?.health(configured) ?: configured
+    }
+}
+
+internal class IsolatedBrokerOwner(
+    private val groupKey: String,
+    closeTimeoutMs: Long,
+    private val audit: PortalAuditMonitor?,
+    private val brokerFactory: () -> ProcessBroker,
+) : AutoCloseable {
+    private val brokers = PortalBrokerOwnership<ProcessBroker>(closeTimeoutMs)
+    internal val statefulGate = PortalStatefulInvocationGate()
+    private val deathListeners = CopyOnWriteArrayList<Consumer<PortalDeathEvent>>()
+    private val brokerDeathRegistrations = ConcurrentHashMap<ProcessBroker, MutableList<AutoCloseable>>()
+
+    fun assertOpen() {
+        brokers.assertOpen()
+    }
+
+    fun start() {
+        val started = withBroker { broker -> broker.health(statefulGate.health(groupKey, PortalInstanceMode.STATELESS)) }
+        check(started.workerPids.size >= 0)
+    }
+
+    fun <T> withReadyBroker(action: (ProcessBroker?) -> T): T {
+        @Suppress("MissingUseCall") // SUPPRESSION-RATIONALE: [ownership-transfer] Borrowed ProcessBroker is owned by PortalBrokerOwnership and closed on IsolatedPortal.close().
+        val broker = brokers.ready(groupKey)
+        return action(broker)
+    }
+
+    fun <T> withBroker(action: (ProcessBroker) -> T): T {
+        @Suppress("MissingUseCall") // SUPPRESSION-RATIONALE: [ownership-transfer] Borrowed ProcessBroker is owned by PortalBrokerOwnership and closed on IsolatedPortal.close().
+        val broker = acquireBroker()
+        return action(broker)
+    }
+
+    fun statefulHealth(
+        isolationGroup: String,
+        instanceMode: PortalInstanceMode,
+    ): PortalServiceHealth = statefulGate.health(isolationGroup, instanceMode)
+
+    private fun acquireBroker(): ProcessBroker =
+        brokers.acquire(groupKey, brokerFactory) { broker ->
+            deathListeners.forEach { listener ->
+                val reg = broker.registerDeathListener(listener)
+                brokerDeathRegistrations
+                    .computeIfAbsent(broker) { Collections.synchronizedList(ArrayList()) }
+                    .add(reg)
+            }
+            broker.start()
+        }
+
+    fun resetStatefulGroup() {
+        statefulGate.reset(groupKey) {
+            val previous = brokers.ready(groupKey)
+            brokers.retireGroup(groupKey)
+            previous?.let { broker ->
+                brokerDeathRegistrations.remove(broker)?.forEach(AutoCloseable::close)
+            }
+        }
+    }
+
+    fun registerDeathListener(listener: Consumer<PortalDeathEvent>): AutoCloseable {
+        deathListeners.add(listener)
+        val reg =
+            brokers.ready(groupKey)?.let { broker ->
+                broker.registerDeathListener(listener).also { registration ->
+                    brokerDeathRegistrations
+                        .computeIfAbsent(broker) { Collections.synchronizedList(ArrayList()) }
+                        .add(registration)
+                }
+            }
+        return AutoCloseable {
+            deathListeners.remove(listener)
+            reg?.close()
+        }
+    }
+
+    override fun close() {
+        val retirement = ResourceRetirement()
+        retirement.attempt { audit?.closed() }
+        retirement.attempt {
+            deathListeners.clear()
+            brokerDeathRegistrations.values.forEach { regs -> regs.forEach(AutoCloseable::close) }
+            brokerDeathRegistrations.clear()
+        }
+        retirement.attempt { brokers.retire() }
+        retirement.finish()
     }
 }
 
@@ -79,122 +209,226 @@ public object Portals {
         config: PortalIsolateConfig = PortalIsolateConfig(),
     ): IsolatedPortal<S> {
         PortalContainmentPolicy.requireAllowed(config.containmentPolicy)
+        val typeAdapterClassNames = PortalTypeAdapterRegistry.validateLaunchableAdapterClasses(config.typeAdapters)
+        config.options.capacityBudget?.check(
+            PortalCapacityPlan.singleGroup(
+                isolationGroup = contract.name,
+                instanceMode = config.instanceMode,
+                policyProfile = "runtime",
+                workerProcesses = config.limits.workers,
+                memoryMaxBytesPerWorker = config.workerProfile.memoryMaxBytes,
+            ),
+        )
         val schema = RuntimeSchemaCompiler.compile(contract, config.typeAdapters)
         RuntimePortalProtocol.validateImplementationClassName(implementationClassName)
         require(implementationClassName != contract.name) {
             "Portals.isolate implementationClassName must differ from contract ${contract.name}"
         }
-        val nativeImageSpec = config.nativeImage
-        val resolved =
-            if (nativeImageSpec == null) {
-                PortalClasspath.resolve(
-                    contract = contract,
-                    configured = config.workerClasspath,
-                    containmentPolicy = config.containmentPolicy,
-                    cacheDirectory = config.cacheDirectory,
-                    guestJarAllowlist = config.guestJarAllowlist,
-                )
-            } else {
-                null
-            }
-        val modulePath = resolved?.modulePath.orEmpty()
-        val guestClasspath = resolved?.guestClasspath.orEmpty()
+        val resolved = resolveWorkerClasspath(contract, config)
         val stubConstructor = RuntimeCodecClassGenerator.synthesizeStubConstructor(schema)
         val runtimeLaunch =
-            if (nativeImageSpec == null) {
+            if (config.nativeImage == null) {
                 RuntimePortalLaunchSpec(
                     contractClassName = contract.name,
                     implementationClassName = implementationClassName,
                     schemaFingerprint = schema.fingerprint,
-                    guestClasspath = guestClasspath,
+                    guestClasspath = resolved?.guestClasspath.orEmpty(),
                     pinnedReadOnlyPaths = resolved?.pinnedReadOnlyPaths.orEmpty(),
+                    typeAdapterClassNames = typeAdapterClassNames,
                 )
             } else {
                 null
             }
+        val effectiveLimits = resolveEffectiveLimits(schema, config)
+        val issuer = PortalGrantIssuer()
+        val denials = PortalDenialReader(config.options.observation != null)
+        val owner = buildIsolatedOwner(contract, config, resolved, runtimeLaunch, effectiveLimits, issuer, denials)
+        val wireBroker =
+            IsolatedPortalWireBroker(
+                owner = owner,
+                limits = effectiveLimits,
+                instanceMode = config.instanceMode,
+                contractName = contract.name,
+                grantIssuer = issuer,
+                scopedSlotsByMethodId = scopedSlotsByMethodId(schema),
+            )
+        val stub = RuntimeCodecClassGenerator.instantiateStub(contract, stubConstructor, wireBroker)
+        ResourceRetirement.runWithRollback(
+            action = { owner.start() },
+            rollback = { owner.close() },
+        )
+        return IsolatedPortal(
+            service = stub,
+            owner = owner,
+            limits = effectiveLimits,
+            workerProfile = config.workerProfile,
+            instanceMode = config.instanceMode,
+            contractName = contract.name,
+            grantRoots = config.grantRoots,
+            grantIssuer = issuer,
+            denials = denials,
+        )
+    }
+
+    private fun resolveWorkerClasspath(
+        contract: Class<*>,
+        config: PortalIsolateConfig,
+    ): ResolvedPortalClasspath? =
+        if (config.nativeImage == null) {
+            PortalClasspath.resolve(
+                contract = contract,
+                configured = config.workerClasspath,
+                containmentPolicy = config.containmentPolicy,
+                cacheDirectory = config.cacheDirectory,
+                guestJarAllowlist = config.guestJarAllowlist,
+            )
+        } else {
+            null
+        }
+
+    private fun resolveEffectiveLimits(
+        schema: io.mazewall.portal.spi.schema.RuntimeServiceSchema,
+        config: PortalIsolateConfig,
+    ): PortalRuntimeLimits {
         val hasAuxiliaryParams =
             schema.methods.any { method ->
                 method.parameters.any {
-                    it.kind is io.mazewall.portal.spi.schema.BoundaryTypes.Kind.Blob ||
-                        it.kind is io.mazewall.portal.spi.schema.BoundaryTypes.Kind.InputSnapshot
+                    it.kind is BoundaryTypes.Kind.Blob ||
+                        it.kind is BoundaryTypes.Kind.InputSnapshot
                 }
             }
-        val effectiveLimits =
-            if (config.grantRoots.isEmpty && !hasAuxiliaryParams) {
-                config.limits.copy(maxCapabilities = 0)
-            } else {
-                config.limits
-            }
-        val issuer = PortalGrantIssuer()
+        return if (config.grantRoots.isEmpty && !hasAuxiliaryParams) {
+            config.limits.copy(maxCapabilities = 0)
+        } else {
+            config.limits
+        }
+    }
+
+    private fun scopedSlotsByMethodId(schema: io.mazewall.portal.spi.schema.RuntimeServiceSchema): Map<Int, List<PortalGrantRootId?>> =
+        schema.methods.associate { method ->
+            val roots =
+                method.parameters
+                    .filter { it.kind is BoundaryTypes.Kind.ReadFd }
+                    .map { it.grantRoot?.let(::PortalGrantRootId) }
+            method.id to if (roots.all { it == null }) emptyList() else roots
+        }
+
+    @OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+    private fun buildIsolatedOwner(
+        contract: Class<*>,
+        config: PortalIsolateConfig,
+        resolved: ResolvedPortalClasspath?,
+        runtimeLaunch: RuntimePortalLaunchSpec?,
+        effectiveLimits: PortalRuntimeLimits,
+        issuer: PortalGrantIssuer,
+        denials: PortalDenialReader,
+    ): IsolatedBrokerOwner {
+        val audit = config.options.observation?.let { PortalAuditMonitor(it, denials) }
         val policy =
             PortalBrokerPolicy(
-                instanceMode = PortalInstanceMode.STATELESS,
+                instanceMode = config.instanceMode,
                 restartBudget = config.options.restartBudget,
                 requestBytes = PortalRequestByteBudget(config.options.submissionLimits).group(),
+                audit = audit,
                 grantIssuer = issuer,
                 replyBytes = PortalReplyBudget(config.options.replyGroupBytes, config.options.replyRuntimeBytes).group(),
                 runtimeLaunch = runtimeLaunch,
                 scratchPolicy = config.scratch,
-                nativeImage = nativeImageSpec,
+                logSink = config.options.logSink,
+                nativeImage = config.nativeImage,
                 nativeLibrary = config.nativeLibrary,
             )
-
-        @Suppress("MissingUseCall") // SUPPRESSION-RATIONALE: [ownership-transfer] Broker is rolled back on startup failure and otherwise owned by IsolatedPortal.
-        val broker =
-            ProcessBroker(
-                limits = effectiveLimits,
-                workerClasspath = modulePath.joinToString(File.pathSeparator) { it.toString() },
-                workerProfile = config.workerProfile,
-                cgroupRoot = config.cgroupRoot,
-                grantRoots = config.grantRoots,
-                policy = policy,
-                launchProfile = config.launchProfile,
-            )
-        val closed = AtomicBoolean(false)
-        val wireBroker = ClosedGuardingWireBroker(broker, closed)
-        val stub = RuntimeCodecClassGenerator.instantiateStub(contract, stubConstructor, wireBroker)
-        ResourceRetirement.runWithRollback(
-            action = { broker.start() },
-            rollback = { broker.close() },
+        val modulePathString = resolved?.modulePath.orEmpty().joinToString(File.pathSeparator) { it.toString() }
+        return IsolatedBrokerOwner(
+            groupKey = contract.name,
+            closeTimeoutMs = effectiveLimits.closeTimeoutMs,
+            audit = audit,
+            brokerFactory = {
+                @Suppress("MissingUseCall") // SUPPRESSION-RATIONALE: [ownership-transfer] Broker ownership transfers to PortalBrokerOwnership and closes on IsolatedPortal.close().
+                ProcessBroker(
+                    limits = effectiveLimits,
+                    workerClasspath = modulePathString,
+                    workerProfile = config.workerProfile,
+                    cgroupRoot = config.cgroupRoot,
+                    grantRoots = config.grantRoots,
+                    policy = policy,
+                    launchProfile = config.launchProfile,
+                )
+            },
         )
-        return IsolatedPortal(stub, broker, effectiveLimits, config.workerProfile, contract.name, closed)
     }
 
     @OptIn(io.mazewall.platform.lifecycle.MazewallInternal::class)
-    private class ClosedGuardingWireBroker(
-        private val delegate: PortalWireBroker,
-        private val closed: AtomicBoolean,
+    private class IsolatedPortalWireBroker(
+        private val owner: IsolatedBrokerOwner,
+        private val limits: PortalRuntimeLimits,
+        private val instanceMode: PortalInstanceMode,
+        private val contractName: String,
+        private val grantIssuer: PortalGrantIssuer,
+        private val scopedSlotsByMethodId: Map<Int, List<PortalGrantRootId?>>,
     ) : PortalWireBroker {
+        private val transfers = ConcurrentHashMap<Int, PortalGrantTransfer>()
+
         override fun <T> invokeValidated(
             method: PortalMethod,
             payload: ByteArray,
             vararg granted: Capability.ReadFd,
             decodeReply: (ByteArray) -> T,
-        ): T {
-            if (closed.get()) throw PortalRuntimeClosedException()
-            return delegate.invokeValidated(method, payload, *granted, decodeReply = decodeReply)
-        }
+        ): T =
+            withCallScope(method) { broker ->
+                broker.invokeValidated(method, payload, *granted, decodeReply = decodeReply)
+            }
 
         override fun <T> invokeEncoded(
             method: PortalMethod,
             vararg granted: Capability.ReadFd,
             encode: (PortalRequestWriter) -> Unit,
             decodeReply: (ByteArray) -> T,
-        ): T {
-            if (closed.get()) throw PortalRuntimeClosedException()
-            return delegate.invokeEncoded(method, *granted, encode = encode, decodeReply = decodeReply)
-        }
+        ): T =
+            withCallScope(method) { broker ->
+                broker.invokeEncoded(method, *granted, encode = encode, decodeReply = decodeReply)
+            }
 
         override fun <T> invokeReconstructed(
             method: PortalMethod,
             vararg granted: Capability.ReadFd,
             encode: ((PortalRequestWriter) -> Unit)?,
             decodeReply: (ByteArray) -> (() -> T),
+        ): T =
+            withCallScope(method) { broker ->
+                broker.invokeReconstructed(method, *granted, encode = encode, decodeReply = decodeReply)
+            }
+
+        private inline fun <T> withCallScope(
+            method: PortalMethod,
+            crossinline action: (ProcessBroker) -> T,
         ): T {
-            if (closed.get()) throw PortalRuntimeClosedException()
-            return delegate.invokeReconstructed(method, *granted, encode = encode, decodeReply = decodeReply)
+            owner.assertOpen()
+            val deadline = PortalInvocationRetirement.activeDeadlineOrNull() ?: Deadline.afterMillis(limits.callTimeoutMs)
+            val transfer =
+                (method as? PortalMethod.Generated)?.let { generated ->
+                    transfers.computeIfAbsent(generated.wire) {
+                        PortalGrantTransfer.forIsolatedMethod(
+                            issuer = grantIssuer,
+                            method = generated,
+                            scopedSlots = scopedSlotsByMethodId[generated.wire].orEmpty(),
+                        )
+                    }
+                }
+            return PortalCallDeadline.withDeadline(deadline) {
+                owner.statefulGate.invoke(contractName, instanceMode, deadline) {
+                    owner.assertOpen()
+                    owner.withBroker { broker ->
+                        if (transfer != null) {
+                            transfer.run { action(broker) }
+                        } else {
+                            action(broker)
+                        }
+                    }
+                }
+            }
         }
     }
 
-    internal fun discoverValidatedRuntimeModules(policy: PortalContainmentPolicy = PortalContainmentPolicy.LinuxKernelStrict): List<java.nio.file.Path> = PortalClasspath.discoverRuntimeModules(policy)
+    internal fun discoverValidatedRuntimeModules(policy: PortalContainmentPolicy = PortalContainmentPolicy.LinuxKernelStrict): List<Path> = PortalClasspath.discoverRuntimeModules(policy)
 }

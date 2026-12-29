@@ -13,26 +13,71 @@ import java.nio.file.Path
  * then resolves its immutable, digest-verified artifact from generated metadata
  * (or an explicit application-provided override).
  */
-public class PortalRuntimeConfig(
-    manifests: List<PortalServiceManifest>,
-    workerArtifacts: Map<String, PortalWorkerArtifact> = emptyMap(),
-    public val workerBundleCache: Path = defaultCacheDirectory(),
-    workerProfiles: Map<String, PortalWorkerProfile> = emptyMap(),
-    public val cgroupRoot: Path? = null,
-    public val grantRoots: PortalGrantRoots = PortalGrantRoots.empty(),
-    public val limits: PortalRuntimeLimits = PortalRuntimeLimits(),
-    launchProfiles: Map<String, PortalLaunchProfile> = emptyMap(),
-    requiredLaunchProfiles: Set<String> = emptySet(),
-    public val nativeLibrary: PortalNativeLibrarySpec? = null,
+public class PortalRuntimeConfig private constructor(
+    builder: Builder,
 ) {
-    public val manifests: List<PortalServiceManifest> = java.util.List.copyOf(manifests)
-    public val workerArtifacts: Map<String, PortalWorkerArtifact> = java.util.Map.copyOf(workerArtifacts)
-    public val workerProfiles: Map<String, PortalWorkerProfile> = java.util.Map.copyOf(workerProfiles)
-    public val launchProfiles: Map<String, PortalLaunchProfile> = java.util.Map.copyOf(launchProfiles)
-    public val requiredLaunchProfiles: Set<String> = java.util.Set.copyOf(requiredLaunchProfiles)
+    public val manifests: List<PortalServiceManifest> = java.util.List.copyOf(builder.manifestsValue)
+    public val workerArtifacts: Map<String, PortalWorkerArtifact> = java.util.Map.copyOf(builder.workerArtifactsValue)
+    public val workerBundleCache: Path = builder.workerBundleCacheValue
+    public val workerProfiles: Map<String, PortalWorkerProfile> = java.util.Map.copyOf(builder.workerProfilesValue)
+    public val cgroupRoot: Path? = builder.cgroupRootValue
+    public val grantRoots: PortalGrantRoots = builder.grantRootsValue
+    public val limits: PortalRuntimeLimits = builder.limitsValue
+    public val launchProfiles: Map<String, PortalLaunchProfile> = java.util.Map.copyOf(builder.launchProfilesValue)
+    public val requiredLaunchProfiles: Set<String> = java.util.Set.copyOf(builder.requiredLaunchProfilesValue)
+    public val nativeLibrary: PortalNativeLibrarySpec? = builder.nativeLibraryValue
+    public val nativeLibraries: Map<String, PortalNativeLibrarySpec> = java.util.Map.copyOf(builder.nativeLibrariesValue)
+
+    public constructor(
+        manifests: List<PortalServiceManifest>,
+        workerArtifacts: Map<String, PortalWorkerArtifact> = emptyMap(),
+        workerBundleCache: Path = defaultCacheDirectory(),
+        workerProfiles: Map<String, PortalWorkerProfile> = emptyMap(),
+        cgroupRoot: Path? = null,
+        grantRoots: PortalGrantRoots = PortalGrantRoots.empty(),
+        limits: PortalRuntimeLimits = PortalRuntimeLimits(),
+        launchProfiles: Map<String, PortalLaunchProfile> = emptyMap(),
+        requiredLaunchProfiles: Set<String> = emptySet(),
+        nativeLibrary: PortalNativeLibrarySpec? = null,
+    ) : this(
+        Builder()
+            .manifests(manifests)
+            .workerArtifacts(workerArtifacts)
+            .workerBundleCache(workerBundleCache)
+            .workerProfiles(workerProfiles)
+            .cgroupRoot(cgroupRoot)
+            .grantRoots(grantRoots)
+            .limits(limits)
+            .launchProfiles(launchProfiles)
+            .requiredLaunchProfiles(requiredLaunchProfiles)
+            .nativeLibrary(nativeLibrary),
+    )
+
+    init {
+        this.nativeLibraries.keys.forEach { group ->
+            require(group.isNotBlank()) { "portal nativeLibraries isolation group must not be blank" }
+        }
+    }
+
+    /** Creates a mutable builder pre-populated with all settings from this configuration. */
+    public fun toBuilder(): Builder =
+        Builder()
+            .manifests(manifests)
+            .workerArtifacts(workerArtifacts)
+            .workerBundleCache(workerBundleCache)
+            .workerProfiles(workerProfiles)
+            .cgroupRoot(cgroupRoot)
+            .grantRoots(grantRoots)
+            .limits(limits)
+            .launchProfiles(launchProfiles)
+            .requiredLaunchProfiles(requiredLaunchProfiles)
+            .nativeLibrary(nativeLibrary)
+            .nativeLibraries(nativeLibraries)
 
     /** Computes configured capacity without resolving artifacts or opening workers. */
     public fun capacityPlan(): PortalCapacityPlan = PortalCapacityPlan.from(this)
+
+    internal fun nativeLibrary(manifest: PortalServiceManifest): PortalNativeLibrarySpec? = nativeLibraries[manifest.isolationGroup] ?: nativeLibrary
 
     internal fun workerProcesses(manifest: PortalServiceManifest): Int = if (manifest.instanceMode == PortalInstanceMode.STATEFUL_SINGLETON) 1 else limits.workers
 
@@ -187,49 +232,49 @@ public class PortalRuntimeConfig(
 
     /** Fluent Java/Kotlin builder for [PortalRuntimeConfig]. */
     public class Builder internal constructor() {
-        private var manifests: List<PortalServiceManifest> = emptyList()
-        private var workerArtifacts: Map<String, PortalWorkerArtifact> = emptyMap()
-        private var workerBundleCache: Path = defaultCacheDirectory()
-        private var workerProfiles: Map<String, PortalWorkerProfile> = emptyMap()
-        private var cgroupRoot: Path? = null
-        private var grantRoots: PortalGrantRoots = PortalGrantRoots.empty()
-        private var limits: PortalRuntimeLimits = PortalRuntimeLimits()
-        private var launchProfiles: Map<String, PortalLaunchProfile> = emptyMap()
-        private var requiredLaunchProfiles: Set<String> = emptySet()
-        private var nativeLibrary: PortalNativeLibrarySpec? = null
+        internal var manifestsValue: List<PortalServiceManifest> = emptyList()
+        internal var workerArtifactsValue: Map<String, PortalWorkerArtifact> = emptyMap()
+        internal var workerBundleCacheValue: Path = defaultCacheDirectory()
+        internal var workerProfilesValue: Map<String, PortalWorkerProfile> = emptyMap()
+        internal var cgroupRootValue: Path? = null
+        internal var grantRootsValue: PortalGrantRoots = PortalGrantRoots.empty()
+        internal var limitsValue: PortalRuntimeLimits = PortalRuntimeLimits()
+        internal var launchProfilesValue: Map<String, PortalLaunchProfile> = emptyMap()
+        internal var requiredLaunchProfilesValue: Set<String> = emptySet()
+        internal var nativeLibraryValue: PortalNativeLibrarySpec? = null
+        internal var nativeLibrariesValue: Map<String, PortalNativeLibrarySpec> = emptyMap()
 
-        public fun manifests(manifests: List<PortalServiceManifest>): Builder = apply { this.manifests = java.util.List.copyOf(manifests) }
+        public fun manifests(manifests: List<PortalServiceManifest>): Builder = apply { this.manifestsValue = java.util.List.copyOf(manifests) }
 
-        public fun workerArtifacts(workerArtifacts: Map<String, PortalWorkerArtifact>): Builder = apply { this.workerArtifacts = java.util.Map.copyOf(workerArtifacts) }
+        public fun workerArtifacts(workerArtifacts: Map<String, PortalWorkerArtifact>): Builder = apply { this.workerArtifactsValue = java.util.Map.copyOf(workerArtifacts) }
 
-        public fun workerBundleCache(workerBundleCache: Path): Builder = apply { this.workerBundleCache = workerBundleCache }
+        public fun workerBundleCache(workerBundleCache: Path): Builder = apply { this.workerBundleCacheValue = workerBundleCache }
 
-        public fun workerProfiles(workerProfiles: Map<String, PortalWorkerProfile>): Builder = apply { this.workerProfiles = java.util.Map.copyOf(workerProfiles) }
+        public fun workerProfiles(workerProfiles: Map<String, PortalWorkerProfile>): Builder = apply { this.workerProfilesValue = java.util.Map.copyOf(workerProfiles) }
 
-        public fun cgroupRoot(cgroupRoot: Path?): Builder = apply { this.cgroupRoot = cgroupRoot }
+        public fun cgroupRoot(cgroupRoot: Path?): Builder = apply { this.cgroupRootValue = cgroupRoot }
 
-        public fun grantRoots(grantRoots: PortalGrantRoots): Builder = apply { this.grantRoots = grantRoots }
+        public fun grantRoots(grantRoots: PortalGrantRoots): Builder = apply { this.grantRootsValue = grantRoots }
 
-        public fun limits(limits: PortalRuntimeLimits): Builder = apply { this.limits = limits }
+        public fun limits(limits: PortalRuntimeLimits): Builder = apply { this.limitsValue = limits }
 
-        public fun launchProfiles(launchProfiles: Map<String, PortalLaunchProfile>): Builder = apply { this.launchProfiles = java.util.Map.copyOf(launchProfiles) }
+        public fun launchProfiles(launchProfiles: Map<String, PortalLaunchProfile>): Builder = apply { this.launchProfilesValue = java.util.Map.copyOf(launchProfiles) }
 
-        public fun requiredLaunchProfiles(requiredLaunchProfiles: Set<String>): Builder = apply { this.requiredLaunchProfiles = java.util.Set.copyOf(requiredLaunchProfiles) }
+        public fun requiredLaunchProfiles(requiredLaunchProfiles: Set<String>): Builder = apply { this.requiredLaunchProfilesValue = java.util.Set.copyOf(requiredLaunchProfiles) }
 
-        public fun nativeLibrary(nativeLibrary: PortalNativeLibrarySpec?): Builder = apply { this.nativeLibrary = nativeLibrary }
+        public fun nativeLibrary(nativeLibrary: PortalNativeLibrarySpec?): Builder = apply { this.nativeLibraryValue = nativeLibrary }
 
-        public fun build(): PortalRuntimeConfig =
-            PortalRuntimeConfig(
-                manifests = manifests,
-                workerArtifacts = workerArtifacts,
-                workerBundleCache = workerBundleCache,
-                workerProfiles = workerProfiles,
-                cgroupRoot = cgroupRoot,
-                grantRoots = grantRoots,
-                limits = limits,
-                launchProfiles = launchProfiles,
-                requiredLaunchProfiles = requiredLaunchProfiles,
-                nativeLibrary = nativeLibrary,
-            )
+        public fun nativeLibraries(nativeLibraries: Map<String, PortalNativeLibrarySpec>): Builder = apply { this.nativeLibrariesValue = java.util.Map.copyOf(nativeLibraries) }
+
+        public fun nativeLibrary(
+            isolationGroup: String,
+            nativeLibrary: PortalNativeLibrarySpec,
+        ): Builder =
+            apply {
+                require(isolationGroup.isNotBlank()) { "portal nativeLibraries isolation group must not be blank" }
+                this.nativeLibrariesValue = java.util.Map.copyOf(this.nativeLibrariesValue + (isolationGroup to nativeLibrary))
+            }
+
+        public fun build(): PortalRuntimeConfig = PortalRuntimeConfig(this)
     }
 }

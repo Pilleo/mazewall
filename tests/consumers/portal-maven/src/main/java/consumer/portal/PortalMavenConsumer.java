@@ -5,11 +5,8 @@ import io.mazewall.portal.PortalBlob;
 import io.mazewall.portal.PortalIsolateConfig;
 import io.mazewall.portal.PortalServiceHealth;
 import io.mazewall.portal.Portals;
-import java.io.File;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
 import java.security.MessageDigest;
-import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 
@@ -17,15 +14,6 @@ public final class PortalMavenConsumer {
     private PortalMavenConsumer() {}
 
     public static void main(String[] args) throws Exception {
-        String rawClasspath = System.getProperty("portal.maven.workerClasspath", "");
-        if (rawClasspath.isBlank()) {
-            throw new IllegalStateException("Missing -Dportal.maven.workerClasspath");
-        }
-        List<Path> workerClasspath =
-                Arrays.stream(rawClasspath.split(File.pathSeparator))
-                        .filter(entry -> !entry.isBlank())
-                        .map(Path::of)
-                        .toList();
         byte[] bytes = "mazewall-portal-maven-smoke".getBytes(StandardCharsets.UTF_8);
         String expected =
                 "smoke:" + HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
@@ -34,7 +22,7 @@ public final class PortalMavenConsumer {
                 Portals.isolate(
                         DigestContract.class,
                         "consumer.portal.DigestWorkerImpl",
-                        new PortalIsolateConfig(workerClasspath))) {
+                        PortalIsolateConfig.defaults())) {
             PortalServiceHealth warmed = portal.warmUp();
             workerPids = warmed.getWorkerPids();
             if (workerPids.isEmpty()) {

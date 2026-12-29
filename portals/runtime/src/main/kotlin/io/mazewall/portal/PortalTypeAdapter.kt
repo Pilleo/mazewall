@@ -1,5 +1,6 @@
 package io.mazewall.portal
 
+import io.mazewall.portal.spi.RuntimePortalProtocol
 import io.mazewall.portal.spi.schema.BoundaryTypes
 
 /**
@@ -34,6 +35,66 @@ internal data class ValidatedTypeAdapter(
 
 @OptIn(io.mazewall.platform.lifecycle.MazewallInternal::class)
 internal object PortalTypeAdapterRegistry {
+    private const val MOD_PUBLIC = 0x0001
+    private const val MOD_STATIC = 0x0008
+    private const val MOD_ABSTRACT = 0x0400
+
+    fun validateLaunchableAdapterClasses(adapters: List<PortalTypeAdapter<*, *>>): List<String> {
+        if (adapters.isEmpty()) return emptyList()
+        val sorted = validateAndSort(adapters)
+        val seenClassNames = LinkedHashSet<String>(sorted.size)
+        return sorted.map { entry ->
+            val adapter = entry.adapter
+            val cls = adapter.javaClass
+            val name = cls.name
+            require(!cls.isAnonymousClass && !cls.isLocalClass) {
+                "PortalTypeAdapter '${adapter.id}' ($name) must be a public concrete top-level or static class " +
+                    "with a public no-arg constructor (anonymous/local adapters cannot be instantiated in worker processes)"
+            }
+            val modifiers = cls.modifiers
+            require(
+                !cls.isInterface &&
+                    !cls.isArray &&
+                    !cls.isPrimitive &&
+                    !cls.isEnum &&
+                    !cls.isAnnotation &&
+                    (modifiers and MOD_PUBLIC) != 0 &&
+                    (modifiers and MOD_ABSTRACT) == 0 &&
+                    hasPublicStaticEnclosingChain(cls),
+            ) {
+                "PortalTypeAdapter '${adapter.id}' ($name) must be a public concrete top-level or static class with a public no-arg constructor"
+            }
+            val ctor =
+                try {
+                    cls.getConstructor()
+                } catch (missing: NoSuchMethodException) {
+                    throw IllegalArgumentException(
+                        "PortalTypeAdapter '${adapter.id}' ($name) must declare a public no-arg constructor for worker instantiation",
+                        missing,
+                    )
+                }
+            require((ctor.modifiers and MOD_PUBLIC) != 0) {
+                "PortalTypeAdapter '${adapter.id}' ($name) no-arg constructor must be public"
+            }
+            RuntimePortalProtocol.validateTypeAdapterClassName(name)
+            require(seenClassNames.add(name)) {
+                "duplicate PortalTypeAdapter class for Portals.isolate: $name"
+            }
+            name
+        }
+    }
+
+    private fun hasPublicStaticEnclosingChain(cls: Class<*>): Boolean {
+        var current: Class<*>? = cls
+        while (current != null) {
+            val mods = current.modifiers
+            if ((mods and MOD_PUBLIC) == 0) return false
+            if (current.enclosingClass != null && (mods and MOD_STATIC) == 0) return false
+            current = current.enclosingClass
+        }
+        return true
+    }
+
     fun validateAndSort(adapters: List<PortalTypeAdapter<*, *>>): List<ValidatedTypeAdapter> {
         if (adapters.isEmpty()) return emptyList()
         val seenIds = LinkedHashSet<String>()

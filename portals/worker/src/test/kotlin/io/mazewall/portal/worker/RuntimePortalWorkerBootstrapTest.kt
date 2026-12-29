@@ -1,6 +1,7 @@
 package io.mazewall.portal.worker
 
 import io.mazewall.portal.PortalMalformedPayloadException
+import io.mazewall.portal.PortalTypeAdapter
 import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.spi.PortalWorkerGeneration
 import io.mazewall.portal.spi.schema.BoundaryTypes
@@ -9,6 +10,7 @@ import io.mazewall.portal.spi.schema.PortalWireParameterDescriptor
 import io.mazewall.portal.spi.schema.PortalWireReplyDescriptor
 import io.mazewall.portal.spi.schema.PortalWireSchema
 import io.mazewall.portal.spi.schema.PortalWireServiceDescriptor
+import io.mazewall.portal.spi.schema.RuntimePortalSynthesizer
 import io.mazewall.portal.wire.PortalCodec
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalRequestWriter
@@ -217,10 +219,194 @@ internal class RuntimePortalWorkerBootstrapTest {
         }
     }
 
+    @Test
+    fun `parses repeatable runtime type adapters and attests generation`(
+        @TempDir tempDir: Path,
+    ) {
+        val jar = compileAdapterFixtureJar(tempDir)
+        val validArgs =
+            arrayOf(
+                "/tmp/portal.sock",
+                "--runtime-contract",
+                "test.rt.AdaptedSvc",
+                "--runtime-impl",
+                "test.rt.AdaptedSvcImpl",
+                "--runtime-schema-fingerprint",
+                validFingerprint,
+                "--runtime-type-adapter",
+                "test.rt.CustomTokenAdapter",
+                "--runtime-type-adapter",
+                "test.rt.OtherAdapter",
+            )
+        val parsed = RuntimePortalWorkerBootstrap.parse(validArgs, guestClasspath = listOf(jar))
+        assertNotNull(parsed)
+        assertEquals(listOf("test.rt.CustomTokenAdapter", "test.rt.OtherAdapter"), parsed?.typeAdapterClassNames)
+
+        val badAdapterArgCases =
+            listOf(
+                arrayOf("/tmp/portal.sock", "--runtime-type-adapter", "test.rt.CustomTokenAdapter"),
+                validArgs + arrayOf("--runtime-type-adapter"),
+                validArgs + arrayOf("--runtime-type-adapter", "--flag"),
+                validArgs + arrayOf("--runtime-type-adapter", "test.rt.CustomTokenAdapter"),
+                arrayOf(
+                    "/tmp/portal.sock",
+                    "--runtime-contract",
+                    "test.rt.AdaptedSvc",
+                    "--runtime-impl",
+                    "test.rt.AdaptedSvcImpl",
+                    "--runtime-schema-fingerprint",
+                    validFingerprint,
+                    "--runtime-type-adapter",
+                    "bad/name",
+                ),
+            )
+        for (badArgs in badAdapterArgCases) {
+            assertThrows(IllegalArgumentException::class.java) {
+                RuntimePortalWorkerBootstrap.parse(badArgs, guestClasspath = listOf(jar))
+            }
+        }
+
+        // Generation attestation includes typeAdapterClassNames.
+        val runtimeJar = writeJar(tempDir.resolve("rt-mod.jar"), emptyMap())
+        val cfgWithAdapter = RuntimePortalWorkerConfig("test.rt.AdaptedSvc", "test.rt.AdaptedSvcImpl", validFingerprint, listOf(jar), listOf("test.rt.CustomTokenAdapter"))
+        val genActual = RuntimePortalWorkerBootstrap.captureGeneration(runtimeJar.toString(), cfgWithAdapter, PortalWorkerMain::class.java.classLoader)
+        val genExpected =
+            PortalWorkerGeneration.captureRuntime(
+                runtimeJar.toString(),
+                "test.rt.AdaptedSvc",
+                "test.rt.AdaptedSvcImpl",
+                validFingerprint,
+                listOf(jar),
+                typeAdapterClassNames = listOf("test.rt.CustomTokenAdapter"),
+            )
+        assertEquals(genExpected, genActual)
+    }
+
+    @Test
+    fun `instantiates valid runtime type adapters from guestClasspath and rejects invalid adapters`(
+        @TempDir tempDir: Path,
+    ) {
+        val jar = compileAdapterFixtureJar(tempDir)
+        val (fingerprint, methodId) =
+            URLClassLoader(arrayOf(jar.toUri().toURL()), PortalWorkerMain::class.java.classLoader).use { loader ->
+                val svc = loader.loadClass("test.rt.AdaptedSvc")
+                val adapter = loader.loadClass("test.rt.CustomTokenAdapter").getConstructor().newInstance() as PortalTypeAdapter<*, *>
+                val loopback = RuntimePortalSynthesizer.synthesizeLoopback(svc, listOf(adapter))
+                loopback.fingerprint to loopback.dispatcher.methodIds.single()
+            }
+
+        val config =
+            RuntimePortalWorkerConfig(
+                contractClassName = "test.rt.AdaptedSvc",
+                implementationClassName = "test.rt.AdaptedSvcImpl",
+                schemaFingerprint = fingerprint,
+                guestClasspath = listOf(jar),
+                typeAdapterClassNames = listOf("test.rt.CustomTokenAdapter"),
+            )
+        val handle = RuntimePortalWorkerBootstrap.createDispatcher(config, PortalWorkerMain::class.java.classLoader)
+        handle.closeable.use {
+            val req = PortalRequestWriter().apply { string("alpha") }.toByteArray()
+            val reply = handle.dispatcher.dispatch(PortalMethod.Generated(methodId), req, emptyList())
+            assertEquals("worker:alpha", PortalCodec.Reader(reply).string())
+        }
+
+        // Invalid adapter classes fail closed during worker bootstrap.
+        for (badAdapter in listOf("test.rt.NoDefaultCtorAdapter", "test.rt.NonPublicAdapter", "test.rt.NotAnAdapter")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                RuntimePortalWorkerBootstrap.createDispatcher(
+                    config.copy(typeAdapterClassNames = listOf(badAdapter)),
+                    PortalWorkerMain::class.java.classLoader,
+                )
+            }
+        }
+    }
+
+    private fun compileAdapterFixtureJar(tempDir: Path): Path =
+        compileJar(
+            tempDir,
+            "runtime-adapted.jar",
+            mapOf(
+                "test.rt.CustomToken" to
+                    """
+                    package test.rt;
+                    public final class CustomToken {
+                        private final String value;
+                        private CustomToken(String value) { this.value = value; }
+                        public static CustomToken of(String value) { return new CustomToken(value); }
+                        public String value() { return value; }
+                    }
+                    """.trimIndent(),
+                "test.rt.CustomTokenAdapter" to
+                    """
+                    package test.rt;
+                    import io.mazewall.portal.PortalTypeAdapter;
+                    public final class CustomTokenAdapter implements PortalTypeAdapter<CustomToken, String> {
+                        public CustomTokenAdapter() {}
+                        @Override public String getId() { return "rt-custom-token-v1"; }
+                        @Override public Class<CustomToken> getExternalType() { return CustomToken.class; }
+                        @Override public Class<String> getWireType() { return String.class; }
+                        @Override public String toWire(CustomToken value) { return value.value(); }
+                        @Override public CustomToken fromWire(String wire) { return CustomToken.of(wire); }
+                    }
+                    """.trimIndent(),
+                "test.rt.NoDefaultCtorAdapter" to
+                    """
+                    package test.rt;
+                    import io.mazewall.portal.PortalTypeAdapter;
+                    public final class NoDefaultCtorAdapter implements PortalTypeAdapter<CustomToken, String> {
+                        public NoDefaultCtorAdapter(String unused) {}
+                        @Override public String getId() { return "no-ctor"; }
+                        @Override public Class<CustomToken> getExternalType() { return CustomToken.class; }
+                        @Override public Class<String> getWireType() { return String.class; }
+                        @Override public String toWire(CustomToken value) { return value.value(); }
+                        @Override public CustomToken fromWire(String wire) { return CustomToken.of(wire); }
+                    }
+                    """.trimIndent(),
+                "test.rt.NonPublicAdapter" to
+                    """
+                    package test.rt;
+                    import io.mazewall.portal.PortalTypeAdapter;
+                    class NonPublicAdapter implements PortalTypeAdapter<CustomToken, String> {
+                        NonPublicAdapter() {}
+                        @Override public String getId() { return "non-public"; }
+                        @Override public Class<CustomToken> getExternalType() { return CustomToken.class; }
+                        @Override public Class<String> getWireType() { return String.class; }
+                        @Override public String toWire(CustomToken value) { return value.value(); }
+                        @Override public CustomToken fromWire(String wire) { return CustomToken.of(wire); }
+                    }
+                    """.trimIndent(),
+                "test.rt.NotAnAdapter" to
+                    """
+                    package test.rt;
+                    public final class NotAnAdapter {
+                        public NotAnAdapter() {}
+                    }
+                    """.trimIndent(),
+                "test.rt.AdaptedSvc" to
+                    """
+                    package test.rt;
+                    public interface AdaptedSvc {
+                        CustomToken echoToken(CustomToken token);
+                    }
+                    """.trimIndent(),
+                "test.rt.AdaptedSvcImpl" to
+                    """
+                    package test.rt;
+                    public final class AdaptedSvcImpl implements AdaptedSvc {
+                        @Override public CustomToken echoToken(CustomToken token) {
+                            return CustomToken.of("worker:" + token.value());
+                        }
+                    }
+                    """.trimIndent(),
+            ),
+            classpath = System.getProperty("java.class.path"),
+        )
+
     private fun compileJar(
         tempDir: Path,
         jarName: String,
         sources: Map<String, String>,
+        classpath: String = "",
     ): Path {
         val work = Files.createTempDirectory(tempDir, "rt-worker-compile-")
         val srcDir = Files.createDirectory(work.resolve("src"))
@@ -233,7 +419,17 @@ internal class RuntimePortalWorkerBootstrapTest {
             }
         val compiler = requireNotNull(ToolProvider.getSystemJavaCompiler())
         compiler.getStandardFileManager(null, null, null).use { fm ->
-            val ok = compiler.getTask(null, fm, null, listOf("-d", outDir.toString(), "-parameters"), null, fm.getJavaFileObjectsFromPaths(files)).call()
+            val options =
+                buildList {
+                    add("-d")
+                    add(outDir.toString())
+                    add("-parameters")
+                    if (classpath.isNotEmpty()) {
+                        add("-classpath")
+                        add(classpath)
+                    }
+                }
+            val ok = compiler.getTask(null, fm, null, options, null, fm.getJavaFileObjectsFromPaths(files)).call()
             assertTrue(ok, "javac failed")
         }
         val entries = LinkedHashMap<String, ByteArray>()

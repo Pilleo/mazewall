@@ -17,4 +17,4 @@ With a staged local repository (`-Dmazewall.version=<version>`), compile the con
 mvn -f tests/consumers/portal-maven/pom.xml -Dmazewall.version=0.1.0-ci compile
 ```
 
-(The `src/worker/java` source set is packaged separately by `build.gradle` inside `consumerCheck` to keep worker implementations off the host classpath.)
+`PortalClasspath` automatically resolves the 5 trusted Mazewall worker runtime modules from `io.mazewall:worker` (`runtime` scope) and snapshots/pins the contract code source without any `-D*.workerClasspath` plumbing.

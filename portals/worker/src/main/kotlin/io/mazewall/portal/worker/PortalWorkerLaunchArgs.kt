@@ -1,6 +1,7 @@
 package io.mazewall.portal.worker
 
 import io.mazewall.portal.spi.PortalWorkerArgs
+import io.mazewall.portal.spi.RuntimePortalProtocol
 import java.nio.file.Path
 
 internal object PortalWorkerLaunchArgs {
@@ -225,4 +226,29 @@ internal object PortalWorkerLaunchArgs {
             require(raw.isNotEmpty() && !raw.startsWith("--")) { "invalid --audit-canary path" }
             Path.of(raw)
         }
+
+    fun parseRuntimeTypeAdapters(args: Array<String>): List<String> {
+        val adapters = ArrayList<String>()
+        val seen = HashSet<String>()
+        var index = 0
+        while (index < args.size) {
+            if (args[index] == RuntimePortalProtocol.RUNTIME_TYPE_ADAPTER_ARG) {
+                val value =
+                    args.getOrNull(index + 1)?.takeIf { it.isNotEmpty() && !it.startsWith("--") }
+                        ?: throw IllegalArgumentException("missing or invalid value for ${RuntimePortalProtocol.RUNTIME_TYPE_ADAPTER_ARG}")
+                RuntimePortalProtocol.validateTypeAdapterClassName(value)
+                require(adapters.size < RuntimePortalProtocol.MAX_TYPE_ADAPTERS) {
+                    "runtime portal type adapter count exceeds ${RuntimePortalProtocol.MAX_TYPE_ADAPTERS}"
+                }
+                require(seen.add(value)) {
+                    "duplicate ${RuntimePortalProtocol.RUNTIME_TYPE_ADAPTER_ARG} class: $value"
+                }
+                adapters.add(value)
+                index += 2
+            } else {
+                index++
+            }
+        }
+        return java.util.List.copyOf(adapters)
+    }
 }

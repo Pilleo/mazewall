@@ -30,50 +30,57 @@ internal class PortalStatefulInvocationGate {
         manifest: PortalServiceManifest,
         deadline: Deadline? = null,
         call: () -> T,
+    ): T = invoke(manifest.isolationGroup, manifest.instanceMode, deadline, call)
+
+    fun <T> invoke(
+        isolationGroup: String,
+        instanceMode: PortalInstanceMode,
+        deadline: Deadline? = null,
+        call: () -> T,
     ): T {
-        if (manifest.instanceMode == PortalInstanceMode.STATELESS) return call()
+        if (instanceMode == PortalInstanceMode.STATELESS) return call()
         val effectiveDeadline = deadline ?: Deadline.afterMillis(DEFAULT_WAIT_TIMEOUT_MS)
-        val group = acquire(manifest, effectiveDeadline)
+        val group = acquire(isolationGroup, effectiveDeadline)
         return try {
-            admitAndRun(manifest, group, call)
+            admitAndRun(isolationGroup, group, call)
         } finally {
             group.lock.unlock()
         }
     }
 
     private fun acquire(
-        manifest: PortalServiceManifest,
+        isolationGroup: String,
         deadline: Deadline,
     ): Group {
-        val group = groups.computeIfAbsent(manifest.isolationGroup) { Group() }
-        if (group.phase == StatefulGroupPhase.STATE_LOST) throw PortalStateLostException(manifest.isolationGroup)
+        val group = groups.computeIfAbsent(isolationGroup) { Group() }
+        if (group.phase == StatefulGroupPhase.STATE_LOST) throw PortalStateLostException(isolationGroup)
         if (group.lock.isHeldByCurrentThread) {
             rejectNotStarted("Stateful isolation group already has an active invocation on the current thread")
         }
         val remainingMs = deadline.remainingMillis().toLong()
         if (remainingMs <= 0L) {
-            rejectNotStarted("Timed out waiting for stateful isolation group ${manifest.isolationGroup}")
+            rejectNotStarted("Timed out waiting for stateful isolation group $isolationGroup")
         }
         val locked =
             try {
                 group.lock.tryLock(remainingMs, TimeUnit.MILLISECONDS)
             } catch (interrupted: InterruptedException) {
                 Thread.currentThread().interrupt()
-                rejectNotStarted("Interrupted while waiting for stateful isolation group ${manifest.isolationGroup}", interrupted)
+                rejectNotStarted("Interrupted while waiting for stateful isolation group $isolationGroup", interrupted)
             }
         if (!locked) {
-            rejectNotStarted("Timed out waiting for stateful isolation group ${manifest.isolationGroup}")
+            rejectNotStarted("Timed out waiting for stateful isolation group $isolationGroup")
         }
         return group
     }
 
     @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [state-boundary] Fatal Errors terminally mark stateful group STATE_LOST while business Exceptions keep it AVAILABLE.
     private fun <T> admitAndRun(
-        manifest: PortalServiceManifest,
+        isolationGroup: String,
         group: Group,
         call: () -> T,
     ): T {
-        ensureAdmitted(manifest, group)
+        ensureAdmitted(isolationGroup, group)
         return try {
             call()
         } catch (failure: PortalCallException) {
@@ -88,11 +95,11 @@ internal class PortalStatefulInvocationGate {
     }
 
     private fun ensureAdmitted(
-        manifest: PortalServiceManifest,
+        isolationGroup: String,
         group: Group,
     ) {
         when (group.phase) {
-            StatefulGroupPhase.STATE_LOST -> throw PortalStateLostException(manifest.isolationGroup)
+            StatefulGroupPhase.STATE_LOST -> throw PortalStateLostException(isolationGroup)
             StatefulGroupPhase.ACTIVE -> rejectNotStarted("Stateful isolation group already has an active invocation")
             StatefulGroupPhase.AVAILABLE -> group.transition(StatefulGroupEvent.ADMIT)
         }
@@ -122,13 +129,18 @@ internal class PortalStatefulInvocationGate {
         }
     }
 
-    fun health(manifest: PortalServiceManifest): PortalServiceHealth =
+    fun health(manifest: PortalServiceManifest): PortalServiceHealth = health(manifest.isolationGroup, manifest.instanceMode)
+
+    fun health(
+        isolationGroup: String,
+        instanceMode: PortalInstanceMode,
+    ): PortalServiceHealth =
         PortalServiceHealth(
-            isolationGroup = manifest.isolationGroup,
-            instanceMode = manifest.instanceMode,
+            isolationGroup = isolationGroup,
+            instanceMode = instanceMode,
             state =
-                if (manifest.instanceMode == PortalInstanceMode.STATEFUL_SINGLETON &&
-                    groups[manifest.isolationGroup]?.phase == StatefulGroupPhase.STATE_LOST
+                if (instanceMode == PortalInstanceMode.STATEFUL_SINGLETON &&
+                    groups[isolationGroup]?.phase == StatefulGroupPhase.STATE_LOST
                 ) {
                     PortalServiceHealthState.STATE_LOST
                 } else {

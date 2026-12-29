@@ -284,9 +284,10 @@ internal object PortalNativeImageAttestation {
         deadline: io.mazewall.platform.lifecycle.Deadline,
         active: () -> Boolean,
         maxOpenFiles: Int? = null,
+        auditGroup: String = "native-image",
     ): PreparedWorkerLaunch {
         val actualEndpoint = checkNotNull(endpoint) { "native image worker requires a broker-owned canary endpoint" }
-        val audit = canaries.audit?.let { canary -> AuditRegistration("native-image", canary) }
+        val audit = canaries.audit?.let { canary -> AuditRegistration(auditGroup, canary) }
         var nativeLaunch: NativeImageLaunchResult? = null
         val launchedProcess =
             io.mazewall.enforcer.api.ContainmentChildLaunch.startUnfiltered("Portal worker") {

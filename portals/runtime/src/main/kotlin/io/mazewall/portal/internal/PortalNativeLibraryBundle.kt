@@ -7,10 +7,12 @@ import io.mazewall.platform.subprocess.ElfDynamicDependencyParser
 import io.mazewall.platform.subprocess.NoFollowTreeDelete
 import io.mazewall.portal.PortalNativeLibraryArtifact
 import io.mazewall.portal.PortalNativeLibrarySpec
+import io.mazewall.portal.spi.ClasspathTrustContext
 import io.mazewall.portal.spi.FileIdentity
 import io.mazewall.portal.spi.PortalClasspathSnapshots
 import io.mazewall.portal.spi.PosixPathTrust
 import io.mazewall.portal.spi.RawPortalClasspathValidation
+import io.mazewall.portal.spi.UserPrivateGroupTrust
 import io.mazewall.portal.spi.VerifiedWorkerCache
 import java.io.IOException
 import java.lang.module.FindException
@@ -65,11 +67,6 @@ internal object PortalNativeLibraryBundle {
     private const val OCTAL_RADIX = 8
     private const val MODE_0400 = 0b100_000_000
     private const val MODE_0500 = 0b101_000_000
-    private const val MODE_GROUP_WRITE = 0x010
-    private const val MODE_OTHER_WRITE = 0x002
-    private const val MODE_SETUID = 0x800
-    private const val MODE_SETGID = 0x400
-    private const val FORBIDDEN_FILE_MODE_BITS = MODE_GROUP_WRITE or MODE_OTHER_WRITE or MODE_SETUID or MODE_SETGID
     private val CANONICAL_VERSIONED_MODULE_INFO = Regex("^META-INF/versions/([1-9][0-9]*)/module-info\\.class$")
 
     private val OWNER_RX_PERMS: Set<PosixFilePermission> =
@@ -101,11 +98,12 @@ internal object PortalNativeLibraryBundle {
         spec: PortalNativeLibrarySpec,
         expectedUid: Long = PosixPathTrust.currentUid(),
         expectedMachine: Int = ElfDynamicDependencyParser.hostMachine(),
+        trust: ClasspathTrustContext = defaultTrustContext(expectedUid),
     ): StagedNativeLibraryBundle {
-        val trustedAdapterSource = verifyRegularTrustedFile(spec.adapterModuleJar, "native adapter module JAR", expectedUid)
+        val trustedAdapterSource = verifyRegularTrustedFile(spec.adapterModuleJar, "native adapter module JAR", expectedUid, trust)
         val trustedLibraries =
             spec.immutableLibraries.map { artifact ->
-                artifact to verifyRegularTrustedFile(artifact.path, "native library ${artifact.name}", expectedUid)
+                artifact to verifyRegularTrustedFile(artifact.path, "native library ${artifact.name}", expectedUid, trust)
             }
         val parent = resolveStagingParent(spec, expectedUid)
         val stagingDir = Files.createTempDirectory(parent, STAGING_DIR_PREFIX, PosixPathTrust.privateDirectoryAttributes())
@@ -189,8 +187,9 @@ internal object PortalNativeLibraryBundle {
         allowedDependencies: Set<String>,
         expectedUid: Long = PosixPathTrust.currentUid(),
         expectedMachine: Int = ElfDynamicDependencyParser.hostMachine(),
+        trust: ClasspathTrustContext = defaultTrustContext(expectedUid),
     ): Pair<Path, PathPin.Pinned> {
-        val trustedSource = verifyRegularTrustedFile(artifact.path, "native library ${artifact.name}", expectedUid)
+        val trustedSource = verifyRegularTrustedFile(artifact.path, "native library ${artifact.name}", expectedUid, trust)
         return stageTrustedLibrary(stagingDir, artifact, trustedSource, allowedDependencies, expectedUid, expectedMachine)
     }
 
@@ -198,8 +197,9 @@ internal object PortalNativeLibraryBundle {
         stagingDir: Path,
         spec: PortalNativeLibrarySpec,
         expectedUid: Long = PosixPathTrust.currentUid(),
+        trust: ClasspathTrustContext = defaultTrustContext(expectedUid),
     ): VerifiedAdapterModule {
-        val trustedSource = verifyRegularTrustedFile(spec.adapterModuleJar, "native adapter module JAR", expectedUid)
+        val trustedSource = verifyRegularTrustedFile(spec.adapterModuleJar, "native adapter module JAR", expectedUid, trust)
         return stageTrustedAdapterModule(stagingDir, spec, trustedSource, expectedUid)
     }
 
@@ -471,10 +471,23 @@ internal object PortalNativeLibraryBundle {
         }
     }
 
+    private fun defaultTrustContext(expectedUid: Long): ClasspathTrustContext =
+        if (expectedUid == PosixPathTrust.currentUid()) {
+            ClasspathTrustContext.currentProcess()
+        } else {
+            ClasspathTrustContext(
+                currentUid = expectedUid,
+                currentGid = -1L,
+                isSingleMemberUpg = false,
+                hasNoPosixAccessAcl = { false },
+            )
+        }
+
     private fun verifyRegularTrustedFile(
         path: Path,
         label: String,
         expectedUid: Long,
+        trust: ClasspathTrustContext,
     ): Path {
         val rawAbsolute = path.toAbsolutePath()
         RawPortalClasspathValidation.requireNoSymlinkChain(rawAbsolute, label)
@@ -487,13 +500,22 @@ internal object PortalNativeLibraryBundle {
         require(!snapshot.isSymbolicLink && Files.isRegularFile(realPath, NOFOLLOW_LINKS)) {
             "$label must be a regular non-symlink file: $realPath"
         }
+        val permissions = snapshot.mode and PosixPathTrust.PERMISSION_MASK
+        require((permissions and PosixPathTrust.OTHERS_WRITE_BIT) == 0) {
+            "$label must not be world-writable (0${(snapshot.mode and MODE_MASK).toString(OCTAL_RADIX)}): $realPath"
+        }
+        require((snapshot.mode and PosixPathTrust.SETUID_OR_SETGID_MASK) == 0) {
+            "$label must not have setuid or setgid bits set (0${(snapshot.mode and MODE_MASK).toString(OCTAL_RADIX)}): $realPath"
+        }
         require(snapshot.uid == expectedUid || snapshot.uid == 0L) {
             "$label owner (${snapshot.uid}) is neither current UID ($expectedUid) nor root: $realPath"
         }
-        require((snapshot.mode and FORBIDDEN_FILE_MODE_BITS) == 0) {
-            "$label has forbidden writable or setuid/setgid mode bits (0${(snapshot.mode and MODE_MASK).toString(OCTAL_RADIX)}): $realPath"
+        if ((permissions and PosixPathTrust.GROUP_WRITE_BIT) != 0) {
+            require(UserPrivateGroupTrust.isTrustedUpgGroupWritable(realPath, snapshot, trust)) {
+                "$label has forbidden group-writable mode bits outside a single-member UPG (0${(snapshot.mode and MODE_MASK).toString(OCTAL_RADIX)}): $realPath"
+            }
         }
-        require(VerifiedWorkerCache.isTrustedAncestorChain(realPath.parent, expectedUid)) {
+        require(UserPrivateGroupTrust.isTrustedClasspathAncestorChain(realPath.parent, trust)) {
             "$label has an untrusted ancestor directory chain: ${realPath.parent}"
         }
         return realPath

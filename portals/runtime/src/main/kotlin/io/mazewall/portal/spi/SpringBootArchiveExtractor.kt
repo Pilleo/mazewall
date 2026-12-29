@@ -15,6 +15,8 @@ import java.nio.file.StandardOpenOption
 import java.security.DigestOutputStream
 import java.security.MessageDigest
 import java.util.HexFormat
+import java.util.jar.JarEntry
+import java.util.jar.JarOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
@@ -23,8 +25,10 @@ internal object SpringBootArchiveExtractor {
     internal const val MAX_NESTED_SCAN_BYTES: Long = 16L * 1024L * 1024L
     internal const val MAX_TOTAL_EXTRACTED_BYTES: Long = 512L * 1024L * 1024L
     private const val BOOT_INF_LIB_PREFIX: String = "BOOT-INF/lib/"
-    private const val BOOT_INF_CLASSES_WORKER_DEPS: String = "BOOT-INF/classes/${PortalClasspathSnapshots.WORKER_DEPS_RESOURCE}"
-    private const val MAX_FAT_JAR_ENTRIES: Int = 4_096
+    private const val BOOT_INF_CLASSES_PREFIX: String = "BOOT-INF/classes/"
+    private const val BOOT_INF_CLASSES_WORKER_DEPS: String = "$BOOT_INF_CLASSES_PREFIX${PortalClasspathSnapshots.WORKER_DEPS_RESOURCE}"
+    private const val MANIFEST_ENTRY_NAME: String = "META-INF/MANIFEST.MF"
+    private const val MAX_FAT_JAR_ENTRIES: Int = 16_384
     private const val MAX_SNAPSHOT_ENTRIES: Int = 16_384
     private const val MAX_EXTRACTED_JAR_BYTES: Long = 64L * 1024L * 1024L
     private const val MIN_JPMS_RELEASE: Int = 9
@@ -97,6 +101,11 @@ internal object SpringBootArchiveExtractor {
         var extractedBytes: Long = 0L
     }
 
+    private class ValidatedBootInfEntries(
+        val libJars: List<Pair<String, ZipEntry>>,
+        val classFiles: List<Pair<String, ZipEntry>>,
+    )
+
     fun isSpringBootArchive(jarPath: Path): Boolean {
         if (!Files.isRegularFile(jarPath, NOFOLLOW_LINKS) || !PortalClasspathSnapshots.isJarFileName(jarPath)) return false
         return try {
@@ -105,7 +114,10 @@ internal object SpringBootArchiveExtractor {
                     .entries()
                     .asSequence()
                     .take(MAX_FAT_JAR_ENTRIES)
-                    .any { it.name.startsWith(BOOT_INF_LIB_PREFIX) && it.name.endsWith(".jar", ignoreCase = true) }
+                    .any {
+                        (it.name.startsWith(BOOT_INF_LIB_PREFIX) && it.name.endsWith(".jar", ignoreCase = true)) ||
+                            it.name.startsWith(BOOT_INF_CLASSES_PREFIX)
+                    }
             }
         } catch (_: IOException) {
             false
@@ -120,6 +132,10 @@ internal object SpringBootArchiveExtractor {
         maxTotalExtractedBytes: Long = MAX_TOTAL_EXTRACTED_BYTES,
     ) {
         val normalized = validateArchiveFile(archivePath, state.strictMode, state.trust)
+        val priorIncludedGuests = state.processedSpringBootArchives[normalized]
+        if (priorIncludedGuests != null && (priorIncludedGuests || !includeGuests)) {
+            return
+        }
         val archiveIdentityBefore =
             requireNotNull(FileIdentity.read(normalized)) {
                 "Spring Boot archive disappeared during resolution: $normalized"
@@ -128,8 +144,9 @@ internal object SpringBootArchiveExtractor {
             val allowlist = readEffectiveAllowlist(zip, state, includeGuests)
             val bootInfEntries = collectValidatedBootInfEntries(zip, normalized)
             val bootInfDir by lazy { VerifiedWorkerCache.directory(state.cache.requireDir().resolve("boot-inf")) }
+            val bootInfClassesDir by lazy { VerifiedWorkerCache.directory(state.cache.requireDir().resolve("boot-inf-classes")) }
             val budget = CumulativeExtractionBudget(maxTotalExtractedBytes, normalized)
-            for ((fileName, entry) in bootInfEntries) {
+            for ((fileName, entry) in bootInfEntries.libJars) {
                 processBootInfJarEntry(
                     zip = zip,
                     fileName = fileName,
@@ -142,10 +159,28 @@ internal object SpringBootArchiveExtractor {
                     bootInfDirProvider = { bootInfDir },
                 )
             }
+            if (includeGuests && bootInfEntries.classFiles.isNotEmpty()) {
+                val snapshot =
+                    snapshotBootInfClasses(
+                        zip = zip,
+                        entries = bootInfEntries.classFiles,
+                        targetDir = bootInfClassesDir,
+                        currentUid = state.currentUid,
+                        budget = budget,
+                    )
+                if (snapshot != null) {
+                    PortalClasspathSnapshots.rejectIfMergedUberJar(snapshot.path)
+                    if (state.guestEntries.none { it == snapshot.path }) {
+                        state.guestEntries.add(snapshot.path)
+                    }
+                    state.pinned[snapshot.path] = snapshot.identity
+                }
+            }
         }
         require(FileIdentity.read(normalized) == archiveIdentityBefore) {
             "Spring Boot archive changed during extraction (TOCTOU): $normalized"
         }
+        state.processedSpringBootArchives[normalized] = includeGuests
     }
 
     internal fun readTrustedModuleNameInStream(
@@ -168,9 +203,11 @@ internal object SpringBootArchiveExtractor {
     private fun collectValidatedBootInfEntries(
         zip: ZipFile,
         normalized: Path,
-    ): List<Pair<String, ZipEntry>> {
-        val seenNames = HashSet<String>()
-        val collected = ArrayList<Pair<String, ZipEntry>>()
+    ): ValidatedBootInfEntries {
+        val seenLibNames = HashSet<String>()
+        val seenClassNames = HashSet<String>()
+        val libJars = ArrayList<Pair<String, ZipEntry>>()
+        val classFiles = ArrayList<Pair<String, ZipEntry>>()
         var scannedEntries = 0
         val entries = zip.entries()
         while (entries.hasMoreElements()) {
@@ -178,15 +215,109 @@ internal object SpringBootArchiveExtractor {
                 "Spring Boot archive exceeds $MAX_FAT_JAR_ENTRIES entries: $normalized"
             }
             val entry = entries.nextElement()
-            if (!isBootInfJarEntry(entry)) continue
-            val fileName = validateBootInfJarEntryName(entry.name)
-            require(seenNames.add(fileName)) {
-                "duplicate Spring Boot BOOT-INF/lib entry name: ${entry.name}"
+            when {
+                isBootInfJarEntry(entry) -> {
+                    val fileName = validateBootInfJarEntryName(entry.name)
+                    require(seenLibNames.add(fileName)) {
+                        "duplicate Spring Boot BOOT-INF/lib entry name: ${entry.name}"
+                    }
+                    libJars.add(fileName to entry)
+                }
+                isBootInfClassEntry(entry) -> {
+                    val relative = validateBootInfClassEntryName(entry.name)
+                    require(seenClassNames.add(relative)) {
+                        "duplicate Spring Boot BOOT-INF/classes entry name: ${entry.name}"
+                    }
+                    classFiles.add(relative to entry)
+                }
             }
-            collected.add(fileName to entry)
         }
-        return collected
+        classFiles.sortBy { it.first }
+        return ValidatedBootInfEntries(libJars = libJars, classFiles = classFiles)
     }
+
+    private fun snapshotBootInfClasses(
+        zip: ZipFile,
+        entries: List<Pair<String, ZipEntry>>,
+        targetDir: Path,
+        currentUid: Long,
+        budget: CumulativeExtractionBudget,
+    ): PinnedClasspathSnapshot? {
+        val filtered = entries.filterNot { it.first == MANIFEST_ENTRY_NAME }
+        if (filtered.isEmpty()) return null
+        val staging = Files.createTempFile(targetDir, ".boot-classes-", ".jar", PosixPathTrust.privateFileAttributes())
+        var committed = false
+        try {
+            val hexDigest = writeBootInfClassesJar(zip, filtered, staging, budget)
+            val destination = targetDir.resolve("$hexDigest.jar")
+            return PortalClasspathSnapshots
+                .publishReadOnlyJar(staging, destination, hexDigest, currentUid)
+                .also { committed = true }
+        } finally {
+            if (!committed) Files.deleteIfExists(staging)
+        }
+    }
+
+    private fun writeBootInfClassesJar(
+        zip: ZipFile,
+        entries: List<Pair<String, ZipEntry>>,
+        staging: Path,
+        budget: CumulativeExtractionBudget,
+    ): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        var snapshotBytes = 0L
+        Files.newOutputStream(staging, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING, NOFOLLOW_LINKS).use { fileOut ->
+            DigestOutputStream(fileOut, digest).use { digestOut ->
+                JarOutputStream(digestOut).use { jarOut ->
+                    PortalClasspathSnapshots.writeDeterministicManifest(jarOut)
+                    for ((relative, zipEntry) in entries) {
+                        val written = writeBootInfClassEntry(zip, relative, zipEntry, jarOut, budget, snapshotBytes)
+                        snapshotBytes += written
+                        budget.extractedBytes += written
+                    }
+                }
+            }
+        }
+        return HexFormat.of().formatHex(digest.digest())
+    }
+
+    private fun writeBootInfClassEntry(
+        zip: ZipFile,
+        relative: String,
+        zipEntry: ZipEntry,
+        jarOut: JarOutputStream,
+        budget: CumulativeExtractionBudget,
+        snapshotBytes: Long,
+    ): Long {
+        val remainingTotal = (budget.maxTotalBytes - budget.extractedBytes).coerceAtLeast(0L)
+        val remainingSnapshot = (MAX_EXTRACTED_JAR_BYTES - snapshotBytes).coerceAtLeast(0L)
+        val hitTotalCap = remainingTotal < remainingSnapshot
+        val effectiveLimit = if (hitTotalCap) remainingTotal else remainingSnapshot
+        val outEntry =
+            JarEntry(relative).apply {
+                timeLocal = PortalClasspathSnapshots.DETERMINISTIC_LOCAL_TIME
+                lastModifiedTime = PortalClasspathSnapshots.DETERMINISTIC_FILE_TIME
+            }
+        jarOut.putNextEntry(outEntry)
+        val written =
+            zip.getInputStream(zipEntry).use { input ->
+                PortalClasspathSnapshots.copyBounded(input, jarOut, 0L, effectiveLimit) {
+                    bootInfClassesCapMessage(hitTotalCap, budget)
+                }
+            }
+        jarOut.closeEntry()
+        return written
+    }
+
+    private fun bootInfClassesCapMessage(
+        hitTotalCap: Boolean,
+        budget: CumulativeExtractionBudget,
+    ): String =
+        if (hitTotalCap) {
+            "Spring Boot extracted entries exceed ${budget.maxTotalBytes} bytes: ${budget.archivePath}"
+        } else {
+            "Spring Boot BOOT-INF/classes snapshot exceeds $MAX_EXTRACTED_JAR_BYTES bytes: ${budget.archivePath}"
+        }
 
     private fun validateArchiveFile(
         archivePath: Path,
@@ -233,6 +364,8 @@ internal object SpringBootArchiveExtractor {
             entry.name.startsWith(BOOT_INF_LIB_PREFIX) &&
             entry.name.endsWith(".jar", ignoreCase = true)
 
+    private fun isBootInfClassEntry(entry: ZipEntry): Boolean = !entry.isDirectory && entry.name.startsWith(BOOT_INF_CLASSES_PREFIX)
+
     private fun processBootInfJarEntry(
         zip: ZipFile,
         fileName: String,
@@ -244,13 +377,10 @@ internal object SpringBootArchiveExtractor {
         budget: CumulativeExtractionBudget,
         bootInfDirProvider: () -> Path,
     ) {
-        if (includeGuests && fileName in allowlist) {
+        if (includeGuests && PortalClasspathSnapshots.matchesAllowlist(fileName, allowlist)) {
             val extracted = extractZipEntry(zip, entry, bootInfDirProvider(), state.currentUid, requireModule = false, budget = budget)
             if (extracted != null) {
-                if (state.guestEntries.none { it == extracted.second.path }) {
-                    state.guestEntries.add(extracted.second.path)
-                }
-                state.pinned[extracted.second.path] = extracted.second.identity
+                recordAllowlistedEntry(extracted.second, state)
             }
         } else if (state.trustedByModule.keys != PortalClasspathSnapshots.REQUIRED_MODULES &&
             readTrustedModuleNameInStream(zip, entry, maxNestedScanBytes) != null
@@ -259,6 +389,22 @@ internal object SpringBootArchiveExtractor {
             if (extracted != null) {
                 state.addTrustedModule(extracted.first, extracted.second.path, extracted.second.identity, allowDuplicate = true)
             }
+        }
+    }
+
+    private fun recordAllowlistedEntry(
+        snapshot: PinnedClasspathSnapshot,
+        state: PortalClasspathResolutionState,
+    ) {
+        val trustedModule = PortalClasspathSnapshots.readTrustedModuleName(snapshot.path)
+        if (trustedModule != null) {
+            state.addTrustedModule(trustedModule, snapshot.path, snapshot.identity, allowDuplicate = true)
+        } else {
+            PortalClasspathSnapshots.rejectIfMergedUberJar(snapshot.path)
+            if (state.guestEntries.none { it == snapshot.path }) {
+                state.guestEntries.add(snapshot.path)
+            }
+            state.pinned[snapshot.path] = snapshot.identity
         }
     }
 
@@ -353,6 +499,25 @@ internal object SpringBootArchiveExtractor {
         val relative = entryName.removePrefix(BOOT_INF_LIB_PREFIX)
         require(relative.isNotEmpty() && '/' !in relative && relative.endsWith(".jar", ignoreCase = true)) {
             "unsafe Spring Boot BOOT-INF/lib entry name: $entryName"
+        }
+        return relative
+    }
+
+    private fun validateBootInfClassEntryName(entryName: String): String {
+        require(
+            '\\' !in entryName &&
+                File.pathSeparatorChar !in entryName &&
+                entryName.none { it == '\u0000' || it == '\r' || it == '\n' || it.isISOControl() },
+        ) {
+            "unsafe Spring Boot BOOT-INF/classes entry name: $entryName"
+        }
+        val relative = entryName.removePrefix(BOOT_INF_CLASSES_PREFIX)
+        require(relative.isNotEmpty() && !relative.startsWith('/') && !relative.endsWith('/')) {
+            "unsafe Spring Boot BOOT-INF/classes entry name: $entryName"
+        }
+        val segments = relative.split('/')
+        require(segments.none { it.isEmpty() || it == "." || it == ".." }) {
+            "unsafe Spring Boot BOOT-INF/classes entry name: $entryName"
         }
         return relative
     }

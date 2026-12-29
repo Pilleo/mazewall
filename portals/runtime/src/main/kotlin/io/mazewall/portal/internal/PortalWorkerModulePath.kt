@@ -101,14 +101,18 @@ internal object PortalWorkerModulePath {
                     rawLaunch.handlerClasspath.joinToString(File.pathSeparator) { it.toString() },
                 )
             runtimeLaunch != null ->
-                listOf(
-                    RuntimePortalProtocol.RUNTIME_CONTRACT_ARG,
-                    runtimeLaunch.contractClassName,
-                    RuntimePortalProtocol.RUNTIME_IMPL_ARG,
-                    runtimeLaunch.implementationClassName,
-                    RuntimePortalProtocol.RUNTIME_SCHEMA_FINGERPRINT_ARG,
-                    runtimeLaunch.schemaFingerprint,
-                )
+                buildList {
+                    add(RuntimePortalProtocol.RUNTIME_CONTRACT_ARG)
+                    add(runtimeLaunch.contractClassName)
+                    add(RuntimePortalProtocol.RUNTIME_IMPL_ARG)
+                    add(runtimeLaunch.implementationClassName)
+                    add(RuntimePortalProtocol.RUNTIME_SCHEMA_FINGERPRINT_ARG)
+                    add(runtimeLaunch.schemaFingerprint)
+                    for (adapterClass in runtimeLaunch.typeAdapterClassNames) {
+                        add(RuntimePortalProtocol.RUNTIME_TYPE_ADAPTER_ARG)
+                        add(adapterClass)
+                    }
+                }
             else -> emptyList()
         }
 
@@ -148,6 +152,7 @@ internal object PortalWorkerModulePath {
                     runtimeLaunch.schemaFingerprint,
                     runtimeLaunch.guestClasspath,
                     budget,
+                    runtimeLaunch.typeAdapterClassNames,
                 )
             }
             moduleSplit != null && (workerLaunch == null || workerLaunch.measurement === PortalGenerationMeasurement.Actual) -> {

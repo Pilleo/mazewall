@@ -38,6 +38,29 @@ public class PortalCapacityPlan private constructor(
                 val manifest = members.first()
                 Group(group, manifest.instanceMode, manifest.policyProfile, config.workerProcesses(manifest), config.profile(manifest).memoryMaxBytes)
             }
+            return fromGroups(groups)
+        }
+
+        fun singleGroup(
+            isolationGroup: String,
+            instanceMode: PortalInstanceMode,
+            policyProfile: String,
+            workerProcesses: Int,
+            memoryMaxBytesPerWorker: Long?,
+        ): PortalCapacityPlan =
+            fromGroups(
+                listOf(
+                    Group(
+                        isolationGroup = isolationGroup,
+                        instanceMode = instanceMode,
+                        policyProfile = policyProfile,
+                        workerProcesses = workerProcesses,
+                        memoryMaxBytesPerWorker = memoryMaxBytesPerWorker,
+                    ),
+                ),
+            )
+
+        private fun fromGroups(groups: List<Group>): PortalCapacityPlan {
             var processes = 0L
             var configuredBytes = 0L
             val unbounded = mutableListOf<String>()
