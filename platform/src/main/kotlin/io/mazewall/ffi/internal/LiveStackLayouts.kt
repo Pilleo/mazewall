@@ -48,6 +48,21 @@ public const val OPENAT0_BINDING: Int = 2
 @MazewallInternal
 public const val ALL_BINDINGS: Int = 3
 
+internal fun resolveRouteBindingMask(routeSubset: List<Int>): Int =
+    routeSubset.fold(0) { bits, route ->
+        when (route) {
+            OPEN_ROUTE -> bits or OPEN0_BINDING
+            OPENAT_ROUTE -> bits or OPENAT0_BINDING
+            else ->
+                throw NativeRefusal(
+                    LiveFailure(
+                        io.mazewall.platform.engine.LiveFailureStatus.Unsupported,
+                        io.mazewall.platform.engine.LiveFailureReason.RuntimeMismatch,
+                    ),
+                )
+        }
+    }
+
 @MazewallInternal
 public const val PROCESS_TUPLE_SIZE: Int = 3
 

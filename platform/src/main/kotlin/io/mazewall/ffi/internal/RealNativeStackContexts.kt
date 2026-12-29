@@ -668,16 +668,7 @@ public class RealNativeStackContexts private constructor(
             return RealNativeStackContexts(binding, runtime, process, JniBridge, mask)
         }
 
-        internal fun routeBindingMask(routeSubset: List<Int>): Int =
-            routeSubset.fold(0) { bits, route ->
-                val bindingBit =
-                    when (route) {
-                        OPEN_ROUTE -> OPEN0_BINDING
-                        OPENAT_ROUTE -> OPENAT0_BINDING
-                        else -> throw NativeRefusal(LiveFailure(LiveFailureStatus.Unsupported, LiveFailureReason.RuntimeMismatch))
-                    }
-                bits or bindingBit
-            }
+        internal fun routeBindingMask(routeSubset: List<Int>): Int = resolveRouteBindingMask(routeSubset)
 
         private object JniBridge : LiveStackBridge {
             override fun enroll(
