@@ -360,7 +360,9 @@ tasks.register('portalWave4Comparison', JavaExec) {
     classpath = files(tasks.jar) + configurations.runtimeClasspath
     systemProperty 'io.mazewall.bench.worker.modules', ''
     jvmArgs '--enable-native-access=ALL-UNNAMED', '-Xmx256m'
-    args evidence.absolutePath, version, providers.gradleProperty('portalNativeWorkerBinary').orElse('').get()
+    args evidence.absolutePath, version,
+        providers.gradleProperty('portalNativeWorkerBinary').orElse('').get(),
+        providers.gradleProperty('portalPthreadEntryC').orElse('').get()
     doFirst {
         createPrivateDir(evidence)
         systemProperty 'io.mazewall.bench.worker.modules', wave4WorkerRuntime.asPath

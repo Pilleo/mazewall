@@ -14,6 +14,7 @@ import io.mazewall.platform.process.JvmChildSpec
 import io.mazewall.platform.process.JvmLaunchPreparation
 import io.mazewall.portal.PortalClasspath
 import io.mazewall.portal.spi.FileIdentity
+import io.mazewall.portal.spi.PortalWorkerLaunchSecurity
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -35,10 +36,12 @@ internal object PortalPreExecLauncher {
         workerBundle: Path? = null,
         extraReadOnlyPaths: Collection<Path> = emptyList(),
         verifiedAotCache: VerifiedAotCache? = null,
+        javaHomeOverride: Path? = null,
     ): Set<Path> {
         val paths = LinkedHashSet<Path>()
-        val javaHome = Path.of(System.getProperty("java.home")).toRealPath()
+        val javaHome = (javaHomeOverride ?: Path.of(System.getProperty("java.home"))).toRealPath()
         paths.add(javaHome)
+        paths.addAll(PortalWorkerLaunchSecurity.resolveJavaHomeRuntimeConfigTargets(javaHome))
         for (entry in workerClasspath.split(File.pathSeparatorChar)) {
             if (entry.isEmpty()) continue
             val candidate = Path.of(entry)

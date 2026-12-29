@@ -36,6 +36,19 @@ internal class PortalPreExecLauncherTest {
         assertTrue(bundle.toRealPath() in resolved)
         assertTrue(extraJar.toRealPath() in resolved)
         assertFalse(missing in resolved)
+
+        val fakeJavaHome = Files.createDirectory(tempDir.resolve("fake-jdk"))
+        val fakeEtc = Files.createDirectory(tempDir.resolve("fake-etc"))
+        val javaSecurityTarget = Files.writeString(fakeEtc.resolve("java.security"), "security.provider.1=SUN\n")
+        val confSec = Files.createDirectories(fakeJavaHome.resolve("conf/security"))
+        Files.createSymbolicLink(confSec.resolve("java.security"), javaSecurityTarget)
+        val distroResolved =
+            PortalPreExecLauncher.resolvePreExecReadOnlyPaths(
+                workerClasspath = "",
+                javaHomeOverride = fakeJavaHome,
+            )
+        assertTrue(javaSecurityTarget.toRealPath() in distroResolved)
+        assertFalse(fakeEtc.toRealPath() in distroResolved, "must grant only the exact symlinked config file, never /etc dir")
     }
 
     @Test

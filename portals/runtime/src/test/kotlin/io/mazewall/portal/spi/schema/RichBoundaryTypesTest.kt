@@ -10,6 +10,7 @@ import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalReplyBudget
 import io.mazewall.portal.wire.PortalRequestWriter
 import io.mazewall.portal.wire.PortalWireBroker
+import io.mazewall.portal.wire.ReplyBudgetProfile
 import io.mazewall.portal.wire.bigInteger
 import io.mazewall.portal.wire.doubleArray
 import io.mazewall.portal.wire.duration
@@ -354,7 +355,7 @@ internal class RichBoundaryTypesTest {
         val budgetPayload = PortalCodec.concat(listOf(byteArrayOf(0), PortalCodec.encodeBytes(ByteArray(1_024) { 0x11 })))
         val budget = PortalReplyBudget(groupLimit = 100L * 1024L, runtimeLimit = 100L * 1024L)
         assertThrows(PortalMalformedPayloadException::class.java) {
-            budget.group().withReservation(maxResponseBytes = 16, raw = true) {
+            budget.group().withReservation(maxResponseBytes = 16, profile = ReplyBudgetProfile.RAW) {
                 val r = PortalCodec.Reader(budgetPayload)
                 assertEquals(0, r.varint())
                 r.bigInteger()

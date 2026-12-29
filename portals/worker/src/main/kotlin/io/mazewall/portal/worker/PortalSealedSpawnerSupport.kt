@@ -8,6 +8,7 @@ import io.mazewall.portal.spi.PortalOpenFileLimit
 import io.mazewall.portal.spi.PortalSealedGroupEntry
 import io.mazewall.portal.spi.PortalSealedSpawnerRequest
 import io.mazewall.portal.spi.PortalWorkerArgs
+import io.mazewall.portal.spi.PortalWorkerLaunchSecurity
 import io.mazewall.portal.spi.RawPortalProtocol
 import io.mazewall.portal.spi.RuntimePortalProtocol
 import java.io.File
@@ -171,7 +172,9 @@ internal object PortalSealedSpawnerSupport {
         group: PortalSealedGroupEntry,
     ): Set<Path> =
         buildSet {
-            add(Path.of(javaHome).toRealPath())
+            val realJavaHome = Path.of(javaHome).toRealPath()
+            add(realJavaHome)
+            addAll(PortalWorkerLaunchSecurity.resolveJavaHomeRuntimeConfigTargets(realJavaHome))
             group.modulePath.forEach { add(Path.of(it).toRealPath()) }
             group.guestClasspath.forEach { add(Path.of(it).toRealPath()) }
             group.workerBundle?.let { add(Path.of(it).toRealPath()) }

@@ -26,6 +26,7 @@ import com.squareup.kotlinpoet.UNIT
 import com.squareup.kotlinpoet.asClassName
 import com.squareup.kotlinpoet.asTypeName
 import io.mazewall.portal.spi.PortalGeneratedNames
+import io.mazewall.portal.spi.schema.BoundaryTypes
 import io.mazewall.portal.spi.schema.BoundaryTypes.Kind
 import java.io.File
 import java.lang.reflect.Method
@@ -46,6 +47,7 @@ internal data class PortalGeneratedSources(
 @OptIn(DelicateKotlinPoetApi::class)
 internal object PortalStubGenerator {
     private val portalWireBroker = ClassName("io.mazewall.portal.wire", "PortalWireBroker")
+    private val replyBudgetProfile = ClassName("io.mazewall.portal.wire", "ReplyBudgetProfile")
     private val portalMethod = ClassName("io.mazewall.portal.wire", "PortalMethod")
     private val generatedPortalMethod = portalMethod.nestedClass("Generated")
     private val portalCodec = ClassName("io.mazewall.portal.wire", "PortalCodec")
@@ -165,6 +167,10 @@ internal object PortalStubGenerator {
         invocation.add("this.%N.%L(%T.Generated(%T.%N)", brokerName, entry.methodName, portalMethod, companionClass, constantName)
         if (entry == HostEntryPoint.VALIDATED) invocation.add(", ByteArray(0)")
         granted.forEach { invocation.add(", %L", it) }
+        if (entry != HostEntryPoint.RECONSTRUCTED) {
+            val profile = BoundaryTypes.replyBudgetProfileFor(method.reply.kind)
+            invocation.add(", replyProfile = %T.%L", replyBudgetProfile, profile.name)
+        }
         appendEncodeLambda(invocation, method, encodedParameters, parameterNames, names)
         val invocationHeader = invocation.add(") { %N ->\n", resultName).build()
         addHostInvocationBody(

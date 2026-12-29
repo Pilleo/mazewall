@@ -13,6 +13,7 @@ import io.mazewall.portal.wire.PortalAuxiliaryDescriptors
 import io.mazewall.portal.wire.PortalAuxiliaryEntry
 import io.mazewall.portal.wire.PortalReplyBudget
 import io.mazewall.portal.wire.PortalRequestWriter
+import io.mazewall.portal.wire.ReplyBudgetProfile
 import io.mazewall.portal.wire.drainAuxiliaryDescriptors
 import io.mazewall.portal.wire.reserveBlobSlots
 import io.mazewall.portal.wire.withAuxiliaryFdBudget
@@ -36,6 +37,7 @@ internal fun <D, T> invokeEncodedWithAuxiliary(
     ownedDeadline: Deadline?,
     encode: (PortalRequestWriter) -> Unit,
     callAdmitted: (ByteArray, List<Capability.ReadFd>, List<PortalBlob>, Deadline, PortalReplyBudget.ReplyLease) -> D,
+    replyProfile: ReplyBudgetProfile = ReplyBudgetProfile.STRUCTURED,
     finish: (D) -> T,
 ): T =
     env.admission.withAdmission(0, granted.size + env.extraReservedFds, ownedDeadline) { deadline ->
@@ -66,7 +68,7 @@ internal fun <D, T> invokeEncodedWithAuxiliary(
                     isBrokerRunning = env.isBrokerRunning,
                     encode = encode,
                 )
-            dispatchWithTemporaryAuxiliary(writer, auxiliary, reservation, env.ownedWireCopies, env.admission, granted, deadline, callAdmitted, finish)
+            dispatchWithTemporaryAuxiliary(writer, auxiliary, reservation, env.ownedWireCopies, env.admission, granted, deadline, replyProfile, callAdmitted, finish)
         }
     }
 
@@ -112,6 +114,7 @@ private fun <D, T> dispatchWithTemporaryAuxiliary(
     admission: PortalCallAdmission,
     granted: Array<out Capability.ReadFd>,
     deadline: Deadline,
+    replyProfile: ReplyBudgetProfile,
     callAdmitted: (ByteArray, List<Capability.ReadFd>, List<PortalBlob>, Deadline, PortalReplyBudget.ReplyLease) -> D,
     finish: (D) -> T,
 ): T {
@@ -120,7 +123,7 @@ private fun <D, T> dispatchWithTemporaryAuxiliary(
         val payload = writer.toByteArray()
         reservation.shrinkTo(ownedWireCopies * payload.size.toLong())
         val blobs = if (auxiliary.isEmpty()) emptyList() else auxiliary.map { it.blob }
-        admission.withReplyLease(raw = false, deadline = deadline) { lease ->
+        admission.withReplyLease(profile = replyProfile, deadline = deadline) { lease ->
             val decoded = callAdmitted(payload, granted.toList(), blobs, deadline, lease)
             lease.runWithMeter { finish(decoded) }
         }

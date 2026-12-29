@@ -21,6 +21,7 @@ import io.mazewall.portal.wire.PortalCodec
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalReplyBudget
 import io.mazewall.portal.wire.PortalRequestWriter
+import io.mazewall.portal.wire.ReplyBudgetProfile
 import jdk.jfr.Recording
 import jdk.jfr.consumer.RecordingFile
 import org.junit.jupiter.api.Test
@@ -52,7 +53,7 @@ class PortalConcurrencyAndLoomPinningTest {
                 (0 until 4).map { index ->
                     executor.submit {
                         val deadline = Deadline.afterMillis(5_000L)
-                        admission.withReplyLease(raw = false, deadline = deadline) { lease ->
+                        admission.withReplyLease(profile = ReplyBudgetProfile.STRUCTURED, deadline = deadline) { lease ->
                             lease.acquire(payloadBytes = 128)
                             allEntered.countDown()
                             check(release.await(5, TimeUnit.SECONDS)) { "barrier timed out for call $index" }
@@ -82,7 +83,7 @@ class PortalConcurrencyAndLoomPinningTest {
         Executors.newVirtualThreadPerTaskExecutor().use { executor ->
             val first =
                 executor.submit {
-                    rawBudget.withReservation(maxResponseBytes = 80, raw = true, deadline = Deadline.afterMillis(5_000L)) {
+                    rawBudget.withReservation(maxResponseBytes = 80, profile = ReplyBudgetProfile.RAW, deadline = Deadline.afterMillis(5_000L)) {
                         entered.countDown()
                         check(release.await(5, TimeUnit.SECONDS))
                     }
@@ -91,7 +92,7 @@ class PortalConcurrencyAndLoomPinningTest {
             val second =
                 executor.submit<String> {
                     waited.countDown()
-                    rawBudget.withReservation(maxResponseBytes = 80, raw = true, deadline = Deadline.afterMillis(5_000L)) {
+                    rawBudget.withReservation(maxResponseBytes = 80, profile = ReplyBudgetProfile.RAW, deadline = Deadline.afterMillis(5_000L)) {
                         "acquired-after-release"
                     }
                 }
@@ -105,12 +106,12 @@ class PortalConcurrencyAndLoomPinningTest {
         // Decoded formula: 4 * 100 + (8 * 100 + 256 KiB) = 263_344 bytes.
         val decodedExact = 4L * 100L + (8L * 100L + 256L * 1024L)
         val exactBudget = PortalReplyBudget(groupLimit = decodedExact, runtimeLimit = decodedExact).group()
-        exactBudget.withReservation(maxResponseBytes = 100, raw = false) {
+        exactBudget.withReservation(maxResponseBytes = 100, profile = ReplyBudgetProfile.STRUCTURED) {
             assertTrue(PortalReplyBudget.current() != null)
         }
         val tooSmall = PortalReplyBudget(groupLimit = decodedExact - 1L, runtimeLimit = decodedExact).group()
         assertFailsWith<PortalCallException> {
-            tooSmall.withReservation(maxResponseBytes = 100, raw = false, deadline = Deadline.afterMillis(50L)) {
+            tooSmall.withReservation(maxResponseBytes = 100, profile = ReplyBudgetProfile.STRUCTURED, deadline = Deadline.afterMillis(50L)) {
                 error("must reject oversized decoded reply")
             }
         }
@@ -119,7 +120,7 @@ class PortalConcurrencyAndLoomPinningTest {
     @Test
     fun `sequential runWithMeter calls on the same ReplyLease share one cumulative Meter allowance`() {
         val group = PortalReplyBudget(groupLimit = 1024L, runtimeLimit = 1024L).group()
-        val lease = group.newLease(raw = true, deadline = Deadline.afterMillis(5_000L))
+        val lease = group.newLease(profile = ReplyBudgetProfile.RAW, deadline = Deadline.afterMillis(5_000L))
         try {
             lease.acquire(payloadBytes = 100)
             val firstMeter =

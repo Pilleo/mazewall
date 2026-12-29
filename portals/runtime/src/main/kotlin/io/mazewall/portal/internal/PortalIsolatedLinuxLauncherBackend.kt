@@ -14,6 +14,7 @@ import io.mazewall.platform.process.destroyForciblyWithDescendants
 import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.portal.spi.PortalWorkerGeneration
+import io.mazewall.portal.spi.PortalWorkerLaunchSecurity
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -167,6 +168,7 @@ internal class PortalIsolatedLinuxLauncherBackend(
         val readOnlyPaths =
             buildSet {
                 add(targetJavaHome)
+                addAll(PortalWorkerLaunchSecurity.resolveJavaHomeRuntimeConfigTargets(targetJavaHome))
                 add(javaReal)
                 add(unshareReal)
                 add(setprivReal)

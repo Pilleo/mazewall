@@ -5,6 +5,7 @@ package io.mazewall.portal
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalRequestWriter
+import io.mazewall.portal.wire.ReplyBudgetProfile
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 
@@ -20,6 +21,7 @@ public class PortalOperation<S : Any, A, R>
         internal val decode: (ByteArray) -> (() -> R),
         internal val rethrow: (PortalRemoteCallException) -> Nothing = { throw it },
         internal val grants: ((A) -> List<Capability.ReadFd>)?,
+        internal val replyProfile: ReplyBudgetProfile,
     ) {
         @MazewallInternal
         public constructor(
@@ -30,7 +32,19 @@ public class PortalOperation<S : Any, A, R>
             encode: (PortalRequestWriter, A) -> Unit,
             decode: (ByteArray) -> (() -> R),
             rethrow: (PortalRemoteCallException) -> Nothing = { throw it },
-        ) : this(contract, signature, schemaId, method, encode, decode, rethrow, null)
+            grants: ((A) -> List<Capability.ReadFd>)?,
+        ) : this(contract, signature, schemaId, method, encode, decode, rethrow, grants, ReplyBudgetProfile.STRUCTURED)
+
+        @MazewallInternal
+        public constructor(
+            contract: Class<S>,
+            signature: String,
+            schemaId: String,
+            method: PortalMethod.Generated,
+            encode: (PortalRequestWriter, A) -> Unit,
+            decode: (ByteArray) -> (() -> R),
+            rethrow: (PortalRemoteCallException) -> Nothing = { throw it },
+        ) : this(contract, signature, schemaId, method, encode, decode, rethrow, null, ReplyBudgetProfile.STRUCTURED)
 
         internal fun validate(manifest: PortalServiceManifest): Method {
             require(manifest.schemaId == schemaId) { "Portal operation schema does not match ${manifest.serviceId.value}" }

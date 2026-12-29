@@ -17,6 +17,7 @@ import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_OBJECT
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_READER
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_READ_FD
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_REMOTE_CALL_EX
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_REPLY_BUDGET_PROFILE
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_STRING
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_SUSPEND_BRIDGE
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_UNIT
@@ -506,6 +507,10 @@ internal object RuntimeCodecClassGenerator {
             cb.newarray(TypeKind.BYTE)
         }
         emitGrantedArray(cb, spec.grantedIndices, loadParam)
+        if (!spec.reconstruct) {
+            val profile = BoundaryTypes.replyBudgetProfileFor(spec.method.replyKind)
+            cb.getstatic(CD_REPLY_BUDGET_PROFILE, profile.name, CD_REPLY_BUDGET_PROFILE)
+        }
         if (spec.reconstruct || hasEncoded) {
             emitOptionalEncodeArg(cb, spec, hasEncoded, loadAdapters, loadParam)
         }

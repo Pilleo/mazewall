@@ -20,6 +20,7 @@ import io.mazewall.portal.spi.PortalProtocolViolationScope
 import io.mazewall.portal.wire.PortalCodec
 import io.mazewall.portal.wire.PortalReplyBudget
 import io.mazewall.portal.wire.PortalWireBroker
+import io.mazewall.portal.wire.ReplyBudgetProfile
 import java.lang.invoke.MethodHandle
 
 /**
@@ -86,9 +87,19 @@ public object RuntimePortalSynthesizer {
         deadline: Deadline,
         aborted: () -> Boolean,
         decode: () -> T,
+    ): T = withReplyBudget(groupLimit, runtimeLimit, payloadBytes, ReplyBudgetProfile.STRUCTURED, deadline, aborted, decode)
+
+    public fun <T> withReplyBudget(
+        groupLimit: Long,
+        runtimeLimit: Long,
+        payloadBytes: Int,
+        replyProfile: ReplyBudgetProfile,
+        deadline: Deadline,
+        aborted: () -> Boolean,
+        decode: () -> T,
     ): T {
         val budget = PortalReplyBudget(groupLimit, runtimeLimit).group()
-        val lease = budget.newLease(raw = false, deadline = deadline)
+        val lease = budget.newLease(profile = replyProfile, deadline = deadline)
         return try {
             lease.acquire(payloadBytes, aborted)
             lease.runWithMeter(decode)

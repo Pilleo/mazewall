@@ -25,6 +25,7 @@ import io.mazewall.portal.spi.PortalParentAuthorization
 import io.mazewall.portal.spi.PortalParentResources
 import io.mazewall.portal.spi.PortalWorkerArgs
 import io.mazewall.portal.spi.PortalWorkerGeneration
+import io.mazewall.portal.spi.PortalWorkerLaunchSecurity
 import io.mazewall.portal.spi.PortalWorkerReady
 import io.mazewall.portal.spi.RawPortalProtocol
 import org.junit.jupiter.api.Assertions.assertArrayEquals
@@ -394,10 +395,14 @@ internal class PortalOutboundMemfdAndPipeIntegrationTest {
         var process: Process? = null
         var channel: PortalChannel? = null
         try {
+            val realJavaHome = Path.of(System.getProperty("java.home")).toRealPath()
             val readOnlyPaths =
-                (runtimeCp + listOf(handlerJar, Path.of(System.getProperty("java.home"))))
-                    .map { it.toRealPath() }
-                    .toSet()
+                buildSet {
+                    add(realJavaHome)
+                    addAll(PortalWorkerLaunchSecurity.resolveJavaHomeRuntimeConfigTargets(realJavaHome))
+                    add(handlerJar.toRealPath())
+                    runtimeCp.forEach { add(it.toRealPath()) }
+                }
             val launched =
                 PreExecLandlockLauncher.start(
                     PreExecLandlockLaunchRequest(

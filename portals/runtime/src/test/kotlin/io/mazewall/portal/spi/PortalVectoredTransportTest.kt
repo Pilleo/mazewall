@@ -738,6 +738,71 @@ class PortalVectoredTransportTest {
         assertEquals("Base.outer.inner", failure.context)
     }
 
+    @Test
+    fun `receiveReply completes coalesced writev frame in a single read syscall and reuses shared native staging buffers`(
+        @TempDir dir: Path,
+    ) {
+        val socketPath = dir.resolve("buffered-single-read.sock").toString()
+        val server = RealSocketManager.createUnixServer(socketPath)
+        val base = LinuxNative.snapshot()
+        val readCalls = AtomicInteger()
+        val writevIovAddresses = java.util.Collections.synchronizedList(mutableListOf<Long>())
+        val readBufAddresses = java.util.Collections.synchronizedList(mutableListOf<Long>())
+        val workerFd = RealSocketManager.connect(socketPath)
+        val brokerFd = RealSocketManager.accept(server)
+        try {
+            LinuxNative.setEngine(object : NativeEngine by base {
+                override val memory = object : NativeMemory by base.memory {
+                    override fun writev(
+                        fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                        iov: ManagedSegment,
+                        iovcnt: Int,
+                    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                        if (fd.value == workerFd.value) writevIovAddresses += iov.address()
+                        return base.memory.writev(fd, iov, iovcnt)
+                    }
+
+                    override fun read(
+                        fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                        buf: ManagedSegment,
+                        count: Long,
+                    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                        if (fd.value == brokerFd.value) {
+                            readCalls.incrementAndGet()
+                            readBufAddresses += buf.address()
+                        }
+                        return base.memory.read(fd, buf, count)
+                    }
+                }
+            })
+            PortalChannel(workerFd, useEpollWait = false).retireAfter { worker ->
+                PortalChannel(brokerFd).retireAfter { broker ->
+                    val payload1 = ByteArray(4_096) { (it * 13).toByte() }
+                    val reply1 = PortalFrame(PortalKind.Response, 1, PortalMethod.Echo, PortalPayload.wrapOwned(payload1), 0)
+                    worker.send(reply1, Deadline.afterMillis(5_000))
+                    val received1 = broker.receiveReply(Deadline.afterMillis(5_000))
+                    assertEquals(reply1, received1)
+                    assertEquals(1, readCalls.get(), "coalesced header+payload must complete in 1 read syscall when fdLimit == 0")
+
+                    val payload2 = ByteArray(1_024) { (it * 7 + 1).toByte() }
+                    val payload3 = ByteArray(512) { (it * 5 + 2).toByte() }
+                    val reply2 = PortalFrame(PortalKind.Response, 2, PortalMethod.Echo, PortalPayload.wrapOwned(payload2), 0)
+                    val reply3 = PortalFrame(PortalKind.Response, 3, PortalMethod.Echo, PortalPayload.wrapOwned(payload3), 0)
+                    worker.send(reply2, Deadline.afterMillis(5_000))
+                    worker.send(reply3, Deadline.afterMillis(5_000))
+                    assertEquals(reply2, broker.receiveReply(Deadline.afterMillis(5_000)))
+                    assertEquals(reply3, broker.receiveReply(Deadline.afterMillis(5_000)))
+                    assertTrue(readCalls.get() <= 3, "buffered read must serve pipelined frames without splitting header/payload reads")
+                    assertEquals(1, writevIovAddresses.toSet().size, "small writes must reuse shared writeIov buffer")
+                    assertEquals(1, readBufAddresses.toSet().size, "small reads must reuse shared 64 KiB readBuffer")
+                }
+            }
+        } finally {
+            LinuxNative.resetToDefault()
+            RealSocketManager.close(server)
+        }
+    }
+
     private fun readSingleByte(owner: Capability.ReadFd): Byte =
         owner.borrow { fd ->
             NativeArena.ofConfined().use { arena ->

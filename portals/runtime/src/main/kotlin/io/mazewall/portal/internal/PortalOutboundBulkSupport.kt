@@ -31,6 +31,7 @@ import io.mazewall.portal.wire.PortalCodec
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalReplyBudget
 import io.mazewall.portal.wire.PortalRequestWriter
+import io.mazewall.portal.wire.ReplyBudgetProfile
 import java.io.OutputStream
 import java.util.concurrent.atomic.AtomicReference
 
@@ -173,6 +174,7 @@ internal fun invokeOutboundBlobFlow(
                 )
             }
         },
+        replyProfile = if (useLinuxMemfd) ReplyBudgetProfile.FLAT_SCALAR else ReplyBudgetProfile.RAW,
         finish = { it },
     )
 }
