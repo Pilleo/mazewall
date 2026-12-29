@@ -122,7 +122,8 @@ private fun verifyFullBobParityDocument(
 
     val observedProtocols =
         buildSet {
-            behavior.sbobEvidence.connectProtocols.values.forEach(::addAll)
+            behavior.sbobEvidence.connectProtocols.values
+                .forEach(::addAll)
             stackKeys.mapNotNullTo(this) { it.transportProtocol }
         }
     requireInvariant(ObservedTransportProtocol.TCP in observedProtocols) {
@@ -167,7 +168,9 @@ private fun verifyFullBobParityDocument(
         if (expectations.execArgs.isNotEmpty()) {
             val observedArgvs =
                 matchingExecs.flatMap { execKey ->
-                    behavior.sbobEvidence.execDetails[execKey]?.resolvedArgvs.orEmpty()
+                    behavior.sbobEvidence.execDetails[execKey]
+                        ?.resolvedArgvs
+                        .orEmpty()
                 }
             val hasExpectedArgs =
                 observedArgvs.any { argv ->
