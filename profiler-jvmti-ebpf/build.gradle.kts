@@ -88,6 +88,25 @@ for (suite in listOf("integrationTest", "freshJvmTest", "rootfulContainerTest"))
     }
 }
 
+val conformanceWorkloadInput =
+    configurations.create("conformanceWorkloadInput") {
+        isCanBeConsumed = false
+        isCanBeResolved = true
+        resolutionStrategy.deactivateDependencyLocking()
+    }
+val conformanceRetransformAgentInput =
+    configurations.create("conformanceRetransformAgentInput") {
+        isCanBeConsumed = false
+        isCanBeResolved = true
+        resolutionStrategy.deactivateDependencyLocking()
+    }
+val stackSlotAgentInput =
+    configurations.create("stackSlotAgentInput") {
+        isCanBeConsumed = false
+        isCanBeResolved = true
+        resolutionStrategy.deactivateDependencyLocking()
+    }
+
 dependencies {
     implementation(project(":platform"))
     implementation(project(":enforcer"))
@@ -98,6 +117,7 @@ dependencies {
 
     "toolingImplementation"(project(":test-support:containers"))
 
+    testImplementation(project(path = ":profiler", configuration = "toolingRuntimeElements"))
     testImplementation(project(":test-support:shared"))
     testImplementation(project(":test-support:native-fixtures"))
     testImplementation(project(":test-support:enforcer-fixtures"))
@@ -109,6 +129,48 @@ dependencies {
     testRuntimeOnly(kotlin("reflect"))
     testRuntimeOnly(libs.junit.jupiter.engine)
     testRuntimeOnly(libs.slf4j.nop)
+
+    conformanceWorkloadInput(project(path = ":test-support:enforcer-fixtures", configuration = "conformanceWorkloadElements"))
+    conformanceRetransformAgentInput(project(path = ":test-support:enforcer-fixtures", configuration = "conformanceRetransformAgentElements"))
+    stackSlotAgentInput(project(path = ":profiler", configuration = "stackSlotNativeElements"))
+}
+
+abstract class ConformanceFixturesArgumentProvider : CommandLineArgumentProvider {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val workloadJar: ConfigurableFileCollection
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val retransformAgentJar: ConfigurableFileCollection
+
+    override fun asArguments(): Iterable<String> =
+        listOf(
+            "-Dmazewall.conformance.workloadJar=${workloadJar.singleFile.absolutePath}",
+            "-Dmazewall.conformance.retransformAgentJar=${retransformAgentJar.singleFile.absolutePath}",
+        )
+}
+
+abstract class StackSlotAgentArgumentProvider : CommandLineArgumentProvider {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val stackSlotAgent: ConfigurableFileCollection
+
+    override fun asArguments(): Iterable<String> = listOf("-Dtier.e.stackSlotAgent=${stackSlotAgent.singleFile.absolutePath}")
+}
+
+fun Test.attachConformanceFixtures() {
+    jvmArgumentProviders.add(
+        objects.newInstance(ConformanceFixturesArgumentProvider::class.java).apply {
+            workloadJar.from(conformanceWorkloadInput)
+            retransformAgentJar.from(conformanceRetransformAgentInput)
+        },
+    )
+    jvmArgumentProviders.add(
+        objects.newInstance(StackSlotAgentArgumentProvider::class.java).apply {
+            stackSlotAgent.from(stackSlotAgentInput)
+        },
+    )
 }
 
 configurations.named("toolingImplementation") {
@@ -254,6 +316,7 @@ val rootfulContainerTest =
         outputs.cacheIf { false }
         forkEvery = 1
         maxParallelForks = 1
+        attachConformanceFixtures()
     }
 
 fun Test.configureJvmtiEbpfFreshJvmLane() {
@@ -261,6 +324,7 @@ fun Test.configureJvmtiEbpfFreshJvmLane() {
     description = "JVMTI-eBPF Stack Profiler kernel tests that install seccomp/USER_NOTIF on the worker JVM"
     forkEvery = 1
     outputs.cacheIf { false }
+    attachConformanceFixtures()
 }
 
 val freshJvmTest =
@@ -286,6 +350,9 @@ tasks.withType<Test>().configureEach {
     providers.systemProperty("tier.e.agentTestClasses").orNull?.let { systemProperty("tier.e.agentTestClasses", it) }
     providers.systemProperty("tier.e.nativeTestsRequired").orNull?.let { systemProperty("tier.e.nativeTestsRequired", it) }
     providers.systemProperty("tier.e.workloadClasspath").orNull?.let { systemProperty("tier.e.workloadClasspath", it) }
+    providers.systemProperty("tier.e.stackSlotAgent").orNull?.let { systemProperty("tier.e.stackSlotAgent", it) }
+    providers.systemProperty("tier.e.stackSlotAgentRequired").orNull?.let { systemProperty("tier.e.stackSlotAgentRequired", it) }
+    providers.systemProperty("tier.e.rootfulRequired").orNull?.let { systemProperty("tier.e.rootfulRequired", it) }
 }
 
 tasks.check {
@@ -299,6 +366,7 @@ val installedDistributionTestClasses =
     )
 
 tasks.test {
+    attachConformanceFixtures()
     filter {
         installedDistributionTestClasses.forEach { excludeTestsMatching(it) }
     }

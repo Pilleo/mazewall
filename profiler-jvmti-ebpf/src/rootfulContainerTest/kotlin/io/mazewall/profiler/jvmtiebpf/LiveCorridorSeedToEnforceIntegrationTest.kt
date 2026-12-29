@@ -7,6 +7,7 @@ import io.mazewall.enforcer.api.execution.LiveCorridorBootstrap
 import io.mazewall.enforcer.api.execution.LiveCorridorFrame
 import io.mazewall.enforcer.api.execution.PinnedArtifactsManifest
 import io.mazewall.enforcer.api.execution.PinnedManifestEntry
+import io.mazewall.platform.subprocess.NoFollowTreeDelete
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.profiler.api.IncompleteProfileException
 import io.mazewall.profiler.api.ProfileDocument
@@ -67,21 +68,22 @@ class LiveCorridorSeedToEnforceIntegrationTest {
         val jvmtiAgent = Path.of("").toAbsolutePath().resolve("native/build/libmazewall_jvmti_ebpf_profiler.so")
         val liveAgentSource = repoRoot.resolve("enforcer/build/confined-native/libmazewall_live_stack.so")
         val liveProbeSource = repoRoot.resolve("enforcer/build/confined-native/libmazewall_manifest_probe.so")
-        val fixtureJarSource = repoRoot.resolve("enforcer/build/libs/enforcer-0.1.0-SNAPSHOT-confined-child-effects-fixture.jar")
+        val fixtureJarSource = resolveConfinedFixtureJar(repoRoot)
         val seccompProfile = repoRoot.resolve("infra/dev/confined-helper-seccomp.json")
-        assumeTrue(Files.isRegularFile(jvmtiAgent), "JVMTI profiler agent not built: $jvmtiAgent")
-        assumeTrue(Files.isRegularFile(liveAgentSource), "Live Corridor agent not built: $liveAgentSource")
-        assumeTrue(Files.isRegularFile(liveProbeSource), "Manifest probe not built: $liveProbeSource")
-        assumeTrue(Files.isRegularFile(fixtureJarSource), "Confined fixture JAR not built: $fixtureJarSource")
-        assumeTrue(Files.isRegularFile(seccompProfile), "Confined seccomp profile missing: $seccompProfile")
+        requireOrAssume(Files.isRegularFile(jvmtiAgent), "JVMTI profiler agent not built: $jvmtiAgent")
+        requireOrAssume(Files.isRegularFile(liveAgentSource), "Live Corridor agent not built: $liveAgentSource")
+        requireOrAssume(Files.isRegularFile(liveProbeSource), "Manifest probe not built: $liveProbeSource")
+        requireOrAssume(fixtureJarSource != null && Files.isRegularFile(fixtureJarSource), "Confined fixture JAR not built under ${repoRoot.resolve("enforcer/build/libs")}")
+        requireOrAssume(Files.isRegularFile(seccompProfile), "Confined seccomp profile missing: $seccompProfile")
+        val resolvedFixtureJar = checkNotNull(fixtureJarSource)
         assertEquals(CONFINED_SECCOMP_SHA256, sha256Hex(seccompProfile), "Unexpected confined-helper-seccomp.json SHA-256")
         val image = discoverConfinedImage(endpoint)
 
         val work = Files.createTempDirectory(Files.createDirectories(repoRoot.resolve("build/scratch")), "seed-e2e-").toRealPath()
         try {
-            runSeedToEnforce(endpoint, image, jvmtiAgent, liveAgentSource, liveProbeSource, fixtureJarSource, seccompProfile, work)
+            runSeedToEnforce(endpoint, image, jvmtiAgent, liveAgentSource, liveProbeSource, resolvedFixtureJar, seccompProfile, work)
         } finally {
-            work.toFile().deleteRecursively()
+            NoFollowTreeDelete.deleteRecursively(work)
         }
     }
 
@@ -343,7 +345,7 @@ class LiveCorridorSeedToEnforceIntegrationTest {
         appJar: Path,
     ): Path {
         val compiler = ToolProvider.getSystemJavaCompiler()
-        assumeTrue(compiler != null, "A JDK compiler is required to build SeedRunner")
+        requireOrAssume(compiler != null, "A JDK compiler is required to build SeedRunner")
         val source = Files.createDirectories(work.resolve("seed-src")).resolve("SeedRunner.java")
         Files.writeString(source, SEED_RUNNER_SOURCE)
         val classes = Files.createDirectories(work.resolve("seed-classes"))
@@ -439,7 +441,7 @@ class LiveCorridorSeedToEnforceIntegrationTest {
     private fun discoverConfinedImage(endpoint: ContainerEndpoint): String {
         val explicit = System.getenv("TIER_E_CONFINED_IMAGE")?.takeIf { it.isNotBlank() }
         if (explicit != null) {
-            assumeTrue(runContainerCommand(endpoint.command("image", "inspect", explicit)).exitCode == 0, "Confined image not present: $explicit")
+            requireOrAssume(runContainerCommand(endpoint.command("image", "inspect", explicit)).exitCode == 0, "Confined image not present: $explicit")
             return explicit
         }
         val listed =
@@ -452,7 +454,7 @@ class LiveCorridorSeedToEnforceIntegrationTest {
                 .lineSequence()
                 .map(String::trim)
                 .firstOrNull { it.startsWith("mazewall-confined-ci:") }
-        assumeTrue(listed.exitCode == 0 && discovered != null, "Local mazewall-confined-ci image not present")
+        requireOrAssume(listed.exitCode == 0 && discovered != null, "Local mazewall-confined-ci image not present")
         return checkNotNull(discovered)
     }
 
@@ -472,9 +474,40 @@ class LiveCorridorSeedToEnforceIntegrationTest {
         return when (val selected = ContainerEndpointDiscovery().discover(EndpointConfig(engine, uri))) {
             is EndpointSelection.Ready -> selected.endpoint
             is EndpointSelection.Skipped -> {
-                assumeTrue(false, "Rootful container endpoint unavailable: ${selected.reason}")
+                requireOrAssume(false, "Rootful container endpoint unavailable: ${selected.reason}")
                 error("unreachable")
             }
+        }
+    }
+
+    private fun resolveConfinedFixtureJar(repoRoot: Path): Path? {
+        val explicit = System.getProperty("enforcer.confinedFixtureJar")?.takeIf { it.isNotBlank() }?.let(Path::of)
+        if (explicit != null) {
+            return explicit.takeIf(Files::isRegularFile)
+        }
+        val libsDir = repoRoot.resolve("enforcer/build/libs")
+        if (!Files.isDirectory(libsDir)) return null
+        return Files.list(libsDir).use { entries ->
+            entries
+                .filter { path ->
+                    val name = path.fileName.toString()
+                    Files.isRegularFile(path) &&
+                        name.startsWith("enforcer-") &&
+                        name.endsWith("-confined-child-effects-fixture.jar")
+                }.sorted()
+                .findFirst()
+                .orElse(null)
+        }
+    }
+
+    private fun requireOrAssume(
+        condition: Boolean,
+        message: String,
+    ) {
+        if (System.getProperty("tier.e.rootfulRequired") == "true") {
+            if (!condition) throw AssertionError(message)
+        } else {
+            assumeTrue(condition, message)
         }
     }
 

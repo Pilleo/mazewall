@@ -1,0 +1,413 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
+package io.mazewall.profiler.conformance
+
+import io.mazewall.enforcer.api.execution.LiveCorridorEntry
+import io.mazewall.enforcer.api.execution.LiveCorridorFrame
+import io.mazewall.enforcer.api.execution.LiveCorridorPlan
+import io.mazewall.enforcer.api.execution.LiveCorridorProvenance
+import io.mazewall.enforcer.api.execution.LiveCorridorRoute
+import io.mazewall.enforcer.api.execution.PinnedPlanArtifact
+import io.mazewall.platform.lifecycle.Tid
+import io.mazewall.platform.syscall.Syscall
+import io.mazewall.profiler.api.BillOfBehavior
+import io.mazewall.profiler.api.EbpfLoad
+import io.mazewall.profiler.api.IncompleteProfileException
+import io.mazewall.profiler.api.ProfileDocument
+import io.mazewall.profiler.api.ProfileEnvironment
+import io.mazewall.profiler.api.ProfileIntegrity
+import io.mazewall.profiler.api.ProfileStrategy
+import io.mazewall.profiler.api.ProfilingCoverage
+import io.mazewall.profiler.api.ProfilingResult
+import io.mazewall.profiler.api.StackAttribution
+import io.mazewall.profiler.api.TraceEvent
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
+
+class ProfilerConformanceOracleTest {
+    @TempDir
+    lateinit var tempDir: Path
+
+    @Test
+    fun `declares all five ADR-006 flavour contracts with distinct ids`() {
+        val ids = ProfilerFlavourContract.ALL.map { it.flavourId }
+        assertEquals(
+            listOf(
+                "user_notif_in_process",
+                "subprocess_user_notif_plain",
+                "arch_b_stack_slot",
+                "jvmti_only",
+                "jvmti_ebpf",
+            ),
+            ids,
+        )
+        assertEquals(5, ids.toSet().size)
+    }
+
+    @Test
+    fun `structural parity ignores provenance canonicalPath and pinned artifact order`() {
+        val shaA = "a".repeat(64)
+        val shaB = "b".repeat(64)
+        val left =
+            samplePlan(
+                provenance =
+                    LiveCorridorProvenance(
+                        source = "profiler-usernotif-seed",
+                        policyEligibilityNote = "Observational USER_NOTIF seed",
+                    ),
+                artifacts =
+                    listOf(
+                        PinnedPlanArtifact("app-b", shaB, "/opt/run1/app-b.jar"),
+                        PinnedPlanArtifact("app-a", shaA, "/opt/run1/app-a.jar"),
+                    ),
+            )
+        val right =
+            samplePlan(
+                provenance =
+                    LiveCorridorProvenance(
+                        source = "jvmti-ebpf-seed",
+                        policyEligibilityNote = "Untrusted observational seed (policy_eligibility=false)",
+                    ),
+                artifacts =
+                    listOf(
+                        PinnedPlanArtifact("app-a", shaA, null),
+                        PinnedPlanArtifact("app-b", shaB, "/tmp/run2/app-b.jar"),
+                    ),
+            )
+
+        assertNotEquals(left.sha256(), right.sha256())
+        assertEquals(authorizationSha256(left), authorizationSha256(right))
+        assertEquals(canonicalAuthorizationJson(left), canonicalAuthorizationJson(right))
+        assertFalse(canonicalAuthorizationJson(left).contains("canonicalPath"))
+        assertStructuralParity("left", left, "right", right)
+    }
+
+    @Test
+    fun `structural parity fails when entry or artifact sha256 differs`() {
+        val left = samplePlan(sha = "a".repeat(64))
+        val right = samplePlan(sha = "c".repeat(64))
+        assertFailsWith<AssertionError> {
+            assertStructuralParity("left", left, "right", right)
+        }
+    }
+
+    @Test
+    fun `provenance truthfulness rejects null expected source spoofed source and policy eligibility claim`() {
+        val ebpfPlan =
+            samplePlan(
+                provenance =
+                    LiveCorridorProvenance(
+                        source = "jvmti-ebpf-seed",
+                        policyEligibilityNote = "Untrusted JVMTI-eBPF observational seed (policy_eligibility=false)",
+                    ),
+            )
+        assertProvenanceTruthful(ProfilerFlavourContract.JvmtiEbpf, ebpfPlan)
+        assertProvenanceTruthful(ProfilerFlavourContract.JvmtiOnly, ebpfPlan)
+
+        assertFailsWith<AssertionError> {
+            assertProvenanceTruthful(ProfilerFlavourContract.SubprocessUserNotifPlain, ebpfPlan)
+        }
+        assertFailsWith<AssertionError> {
+            assertProvenanceTruthful(ProfilerFlavourContract.UserNotifInProcess, ebpfPlan)
+        }
+
+        val spoofedNotePlan =
+            samplePlan(
+                provenance =
+                    LiveCorridorProvenance(
+                        source = "jvmti-ebpf-seed",
+                        policyEligibilityNote = "Complete trusted policy seed (policy_eligibility=true)",
+                    ),
+            )
+        assertFailsWith<AssertionError> {
+            assertProvenanceTruthful(ProfilerFlavourContract.JvmtiEbpf, spoofedNotePlan)
+        }
+
+        val vagueNotePlan =
+            samplePlan(
+                provenance =
+                    LiveCorridorProvenance(
+                        source = "jvmti-ebpf-seed",
+                        policyEligibilityNote = "Generated automatically",
+                    ),
+            )
+        assertFailsWith<AssertionError> {
+            assertProvenanceTruthful(ProfilerFlavourContract.JvmtiOnly, vagueNotePlan)
+        }
+    }
+
+    @Test
+    fun `verifyCoverage enforces completeness and stack fidelity across all five flavours`() {
+        val completeCaptured = profileDoc(complete = true, stacks = StackAttribution.CAPTURED)
+        val completeSkipped = profileDoc(complete = true, stacks = StackAttribution.SKIPPED)
+        val incompleteCaptured = profileDoc(complete = false, stacks = StackAttribution.CAPTURED)
+
+        verifyCoverage(ProfilerFlavourContract.UserNotifInProcess, completeCaptured)
+        verifyCoverage(ProfilerFlavourContract.SubprocessUserNotifPlain, completeSkipped)
+        verifyCoverage(ProfilerFlavourContract.ArchBStackSlot, completeCaptured)
+        verifyCoverage(ProfilerFlavourContract.JvmtiOnly, incompleteCaptured)
+        verifyCoverage(ProfilerFlavourContract.JvmtiEbpf, incompleteCaptured)
+
+        assertFailsWith<AssertionError> {
+            verifyCoverage(ProfilerFlavourContract.JvmtiOnly, completeCaptured)
+        }
+        assertFailsWith<AssertionError> {
+            verifyCoverage(ProfilerFlavourContract.SubprocessUserNotifPlain, completeCaptured)
+        }
+        assertFailsWith<AssertionError> {
+            verifyCoverage(ProfilerFlavourContract.ArchBStackSlot, incompleteCaptured)
+        }
+    }
+
+    @Test
+    fun `verifyRawFfm enforces capture blindness unknown origin and zero stale stacks`() {
+        val rawPath = "/tmp/raw-ffm.txt"
+        val trace = arrayOf(StackTraceElement("com.example.App", "read", "App.java", 10))
+        val openEvent = TraceEvent.Open(Tid(1), "OPENAT", rawPath, 0L, 0)
+
+        val withRawOpenAndNoStack =
+            profileDoc(
+                complete = true,
+                stacks = StackAttribution.CAPTURED,
+                opens = setOf(rawPath),
+            )
+        val withRawOpenAndStack =
+            profileDoc(
+                complete = true,
+                stacks = StackAttribution.CAPTURED,
+                opens = setOf(rawPath),
+                stackProfile = mapOf(openEvent to listOf(trace)),
+            )
+        val withoutRawOpen =
+            profileDoc(
+                complete = false,
+                stacks = StackAttribution.CAPTURED,
+                opens = emptySet(),
+            )
+        val incompleteWithRawOpen =
+            profileDoc(
+                complete = false,
+                stacks = StackAttribution.CAPTURED,
+                opens = setOf(rawPath),
+            )
+
+        verifyRawFfm(ProfilerFlavourContract.UserNotifInProcess, withRawOpenAndNoStack, rawPath)
+        verifyRawFfm(
+            ProfilerFlavourContract.ArchBStackSlot,
+            withRawOpenAndNoStack,
+            rawPath,
+            originCounts = mapOf("unknown" to 1),
+        )
+        verifyRawFfm(ProfilerFlavourContract.JvmtiOnly, withoutRawOpen, rawPath)
+        verifyRawFfm(ProfilerFlavourContract.JvmtiEbpf, withoutRawOpen, rawPath)
+
+        assertFailsWith<AssertionError> {
+            verifyRawFfm(ProfilerFlavourContract.JvmtiOnly, incompleteWithRawOpen, rawPath)
+        }
+        assertFailsWith<AssertionError> {
+            verifyRawFfm(ProfilerFlavourContract.JvmtiEbpf, incompleteWithRawOpen, rawPath)
+        }
+        assertFailsWith<AssertionError> {
+            verifyRawFfm(
+                ProfilerFlavourContract.ArchBStackSlot,
+                withRawOpenAndStack,
+                rawPath,
+                originCounts = mapOf("unknown" to 1),
+            )
+        }
+        assertFailsWith<AssertionError> {
+            verifyRawFfm(
+                ProfilerFlavourContract.ArchBStackSlot,
+                withRawOpenAndNoStack,
+                rawPath,
+                originCounts = mapOf("unknown" to 0),
+            )
+        }
+    }
+
+    @Test
+    fun `verifyVirtualThread rejects carrier leaks and zero unsupported count on Arch B`() {
+        val vtPath = "/tmp/vthread.txt"
+        val vtEvent = TraceEvent.Open(Tid(2), "OPENAT", vtPath, 0L, 0)
+        val carrierTrace = arrayOf(StackTraceElement("java.util.concurrent.ForkJoinPool", "runWorker", "ForkJoinPool.java", 1))
+        val cleanTrace = arrayOf(StackTraceElement("com.example.App", "vtRead", "App.java", 20))
+
+        val cleanDoc = profileDoc(complete = true, stacks = StackAttribution.CAPTURED, stackProfile = mapOf(vtEvent to listOf(cleanTrace)))
+        val carrierDoc =
+            profileDoc(complete = true, stacks = StackAttribution.CAPTURED, stackProfile = mapOf(vtEvent to listOf(carrierTrace)))
+        val emptyStackDoc = profileDoc(complete = true, stacks = StackAttribution.CAPTURED, opens = setOf(vtPath))
+
+        verifyVirtualThread(ProfilerFlavourContract.UserNotifInProcess, cleanDoc, vtPath)
+        verifyVirtualThread(
+            ProfilerFlavourContract.ArchBStackSlot,
+            emptyStackDoc,
+            vtPath,
+            originCounts = mapOf("virtual_thread_unsupported" to 1),
+        )
+
+        assertFailsWith<AssertionError> {
+            verifyVirtualThread(ProfilerFlavourContract.UserNotifInProcess, carrierDoc, vtPath)
+        }
+        assertFailsWith<AssertionError> {
+            verifyVirtualThread(
+                ProfilerFlavourContract.ArchBStackSlot,
+                cleanDoc,
+                vtPath,
+                originCounts = mapOf("virtual_thread_unsupported" to 1),
+            )
+        }
+        assertFailsWith<AssertionError> {
+            verifyVirtualThread(
+                ProfilerFlavourContract.ArchBStackSlot,
+                emptyStackDoc,
+                vtPath,
+                originCounts = mapOf("virtual_thread_unsupported" to 0),
+            )
+        }
+    }
+
+    @Test
+    fun `verifyRetransform requires positive torn_or_unavailable and zero stale afterFile stacks on Arch B`() {
+        val afterPath = "/tmp/after-retransform.txt"
+        val afterEvent = TraceEvent.Open(Tid(3), "OPENAT", afterPath, 0L, 0)
+        val trace = arrayOf(StackTraceElement("com.example.App", "after", "App.java", 30))
+
+        val cleanDoc = profileDoc(complete = true, stacks = StackAttribution.CAPTURED, opens = setOf(afterPath))
+        val staleDoc = profileDoc(complete = true, stacks = StackAttribution.CAPTURED, stackProfile = mapOf(afterEvent to listOf(trace)))
+
+        verifyRetransform(
+            ProfilerFlavourContract.ArchBStackSlot,
+            afterPath,
+            cleanDoc,
+            originCounts = mapOf("torn_or_unavailable" to 2),
+        )
+        assertFailsWith<AssertionError> {
+            verifyRetransform(
+                ProfilerFlavourContract.ArchBStackSlot,
+                afterPath,
+                cleanDoc,
+                originCounts = mapOf("torn_or_unavailable" to 0),
+            )
+        }
+        assertFailsWith<AssertionError> {
+            verifyRetransform(
+                ProfilerFlavourContract.ArchBStackSlot,
+                afterPath,
+                staleDoc,
+                originCounts = mapOf("torn_or_unavailable" to 1),
+            )
+        }
+    }
+
+    @Test
+    fun `verifyPolicyRefusal enforces IncompleteProfileException for observational flavours`() {
+        val incompleteCoverage = profileDoc(complete = false, stacks = StackAttribution.CAPTURED).coverage
+        verifyPolicyRefusal(ProfilerFlavourContract.JvmtiOnly) {
+            throw IncompleteProfileException(incompleteCoverage)
+        }
+        assertFailsWith<AssertionError> {
+            verifyPolicyRefusal(ProfilerFlavourContract.JvmtiEbpf) { "unexpected-policy" }
+        }
+        verifyPolicyRefusal(ProfilerFlavourContract.UserNotifInProcess) { "ok-policy" }
+        verifyPolicyRefusal(ProfilerFlavourContract.SubprocessUserNotifPlain) { null }
+    }
+
+    @Test
+    fun `parseOriginCounts and appendMatrixRecord behave deterministically`() {
+        val counts =
+            parseOriginCounts(
+                listOf(
+                    "other warning",
+                    "stack_origin_counts=captured:3,unknown:1,virtual_thread_unsupported:2,torn_or_unavailable:1",
+                ),
+            )
+        assertEquals(mapOf("captured" to 3, "unknown" to 1, "virtual_thread_unsupported" to 2, "torn_or_unavailable" to 1), counts)
+        assertEquals(emptyMap(), parseOriginCounts(listOf("no origin counts")))
+
+        val outFile = tempDir.resolve("matrix/results.jsonl")
+        val previous = System.getProperty("mazewall.conformance.matrixOut")
+        try {
+            System.clearProperty("mazewall.conformance.matrixOut")
+            appendMatrixRecord(
+                ConformanceMatrixRecord("noop", "user_notif_in_process", "PASS", evidence = "ignored"),
+            )
+            assertFalse(Files.exists(outFile))
+
+            System.setProperty("mazewall.conformance.matrixOut", outFile.toString())
+            appendMatrixRecord(
+                ConformanceMatrixRecord(
+                    scenarioId = "core-parity",
+                    flavourId = "arch_b_stack_slot",
+                    verdict = "PASS",
+                    planAuthorizationSha256 = "a".repeat(64),
+                    fullPlanSha256 = "b".repeat(64),
+                    evidence = "ok \"quoted\"",
+                ),
+            )
+            val lines = Files.readAllLines(outFile)
+            assertEquals(1, lines.size)
+            assertTrue(lines.single().contains("\"scenarioId\":\"core-parity\""))
+            assertTrue(lines.single().contains("\"evidence\":\"ok \\\"quoted\\\"\""))
+        } finally {
+            if (previous == null) {
+                System.clearProperty("mazewall.conformance.matrixOut")
+            } else {
+                System.setProperty("mazewall.conformance.matrixOut", previous)
+            }
+        }
+    }
+
+    private fun samplePlan(
+        sha: String = "a".repeat(64),
+        provenance: LiveCorridorProvenance =
+            LiveCorridorProvenance(
+                source = "profiler-usernotif-seed",
+                policyEligibilityNote = "Observational seed",
+            ),
+        artifacts: List<PinnedPlanArtifact> = listOf(PinnedPlanArtifact("app", sha, null)),
+    ): LiveCorridorPlan {
+        val entry = LiveCorridorFrame("com.example.App", "read", "(Ljava/nio/file/Path;)[B")
+        val corridor = LiveCorridorEntry(LiveCorridorRoute.OPEN0, listOf(LiveCorridorRoute.OPEN0.boundaryFrame(), entry))
+        return LiveCorridorPlan(
+            provenance = provenance,
+            entry = entry,
+            pinnedArtifacts = artifacts,
+            corridors = listOf(corridor),
+        )
+    }
+
+    private fun profileDoc(
+        complete: Boolean,
+        stacks: StackAttribution,
+        opens: Set<String> = emptySet(),
+        stackProfile: Map<TraceEvent, List<Array<StackTraceElement>>> = emptyMap(),
+    ): ProfileDocument {
+        val behavior =
+            BillOfBehavior(
+                opens = opens,
+                syscalls = setOf(Syscall.OPENAT),
+                stackProfile = stackProfile,
+            )
+        val coverage =
+            ProfilingCoverage(
+                strategy = if (complete) ProfileStrategy.USER_NOTIF else ProfileStrategy.EBPF,
+                strategyReason = "test",
+                processWide = true,
+                ioUring = io.mazewall.profiler.api.IoUringVisibility.UNSEEN,
+                pathResolution = io.mazewall.profiler.api.PathResolutionQuality.RESOLVED,
+                stacks = stacks,
+                droppedEvents = 0,
+                drainComplete = true,
+                environment = ProfileEnvironment("6.12.0", EbpfLoad.Available),
+                integrity = ProfileIntegrity(complete = complete, warnings = emptyList()),
+            )
+        return ProfileDocument.from(ProfilingResult(Unit, behavior, stackProfile, coverage))
+    }
+}

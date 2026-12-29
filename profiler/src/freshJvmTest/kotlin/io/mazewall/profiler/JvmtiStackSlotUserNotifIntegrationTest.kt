@@ -234,8 +234,16 @@ class JvmtiStackSlotUserNotifIntegrationTest {
         val counts = parseOriginCounts(requireOriginCountsLine(result.coverage.warnings))
         assertTrue((counts["captured"] ?: 0) > 0, "expected captured > 0 in $counts")
         assertTrue(
-            (counts["torn_or_unavailable"] ?: 0) >= 0,
-            "expected non-negative torn_or_unavailable count in $counts",
+            (counts["torn_or_unavailable"] ?: 0) > 0,
+            "expected torn_or_unavailable > 0 after class retransformation in $counts",
+        )
+        val document = ProfileDocument.from(result)
+        val afterStacks =
+            document.behavior.stackProfile.entries
+                .filter { (event, _) -> afterFile.toString() in event.paths }
+        assertTrue(
+            afterStacks.isEmpty(),
+            "post-retransform afterFile must not carry captured stackProfile entries: $afterStacks",
         )
     }
 
