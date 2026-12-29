@@ -351,6 +351,8 @@ class TestProfilerRuntimeStateTest {
     private fun noopHandler(): InspectedNotifHandler =
         object : InspectedNotifHandler {
             override fun handle(ctx: InspectedNotifContext): NotifDecision = NotifDecision.Continue
+
+            override fun onInspectionExpired(notifId: Long) = Unit
         }
 
     private fun recordingHandler(
@@ -370,6 +372,8 @@ class TestProfilerRuntimeStateTest {
             ) {
                 events.add("commit:$name:$notifId:$valid")
             }
+
+            override fun onInspectionExpired(notifId: Long) = Unit
         }
 
     private fun dummyContext(): InspectedNotifContext {

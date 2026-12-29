@@ -357,6 +357,9 @@ fun Test.configureProfilerFreshJvmLane() {
             stackSlotAgent.set(compileStackSlotNative.flatMap { it.outputLibrary })
         },
     )
+    providers.systemProperty("mazewall.vtStressIterations").orNull?.let {
+        systemProperty("mazewall.vtStressIterations", it)
+    }
 }
 
 val freshJvmTest =

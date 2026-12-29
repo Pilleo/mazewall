@@ -187,7 +187,7 @@ internal object ActiveTaskRegistry {
             val state = scopes[scopeId] ?: return
             state.active = false
             state.closed = true
-            if (!hasLiveAncestorLocked(state.parentScopeId)) {
+            if (!hasLiveAncestor(scopes, state.parentScopeId, { it.closed }, { it.parentScopeId })) {
                 var top = scopeId
                 while (true) {
                     val parentId = scopes[top]?.parentScopeId ?: NO_SCOPE_ID
@@ -288,22 +288,44 @@ internal object ActiveTaskRegistry {
         localStack.get().clear()
     }
 
+    /**
+     * Exercises VT carrier-migration scoring types with synthetic candidates and frames so no first-time
+     * `<clinit>` or `invokedynamic` runs on `mazewall-test-inspector` under `seccomp_unotify` (issue-174).
+     */
+    internal fun prewarmCarrierMigrationScoring() {
+        val dir = CarrierDirectory()
+        dir.record(1, "ForkJoinPool-1-worker-prewarm")
+        val _ = dir.validatedNameFor(1, "ForkJoinPool-1-")
+        val _ = dir.carrierNamesForOtherTids(2)
+        dir.evictIfMatches(1, "ForkJoinPool-1-worker-prewarm")
+        dir.evictTid(1)
+        dir.clear()
+        val binding = ActiveTaskBinding(NO_SCOPE_ID, -1L, "prewarm-vt", isVirtual = true)
+        val entry = ThreadEntry(WeakReference(Thread.currentThread()), binding, null)
+        val candidate = VirtualCandidate("ForkJoinPool-1-worker-prewarm", entry)
+        val _ = MatchedThread(entry, null)
+        val _ = VirtualCandidatePicker.matchesUnmappedCarrier(candidate, 1, "ForkJoinPool-1-", dir)
+        val _ = VirtualCandidatePicker.selectMostActiveCandidate(listOf(candidate))
+        val syntheticFrames =
+            listOf(
+                StackTraceElement("jdk.internal.vm.Continuation", "yield", "Continuation.java", -2),
+                StackTraceElement("java.lang.VirtualThread", "park", "VirtualThread.java", 1),
+                StackTraceElement("java.util.concurrent.locks.LockSupport", "parkNanos", "LockSupport.java", 1),
+                StackTraceElement("jdk.internal.misc.Unsafe", "park", "Unsafe.java", -2),
+                StackTraceElement("sun.nio.ch.Net", "poll", "Net.java", -2),
+                StackTraceElement("com.example.App", "query", "App.kt", 1),
+            )
+        for (frame in syntheticFrames) {
+            val _ = VirtualStackScoring.stackActivityScore(listOf(frame))
+        }
+        val _ = VirtualStackScoring.stackActivityScore(emptyList())
+    }
+
     private fun currentThreadEnclosingScopeId(): Long? =
         ThreadEntry.pruneAndPeekHead(localStack.get())?.binding?.scopeId
             ?: if (CURRENT_SCOPE_ID.isBound) CURRENT_SCOPE_ID.get() else null
 
     private fun latestActiveScopeId(): Long = synchronized(scopeStackLock) { activeScopeStack.peekLast() ?: NO_SCOPE_ID }
-
-    private fun hasLiveAncestorLocked(startParentId: Long): Boolean {
-        var cur = startParentId
-        var live = false
-        while (!live && cur != NO_SCOPE_ID) {
-            val state = scopes[cur] ?: break
-            live = !state.closed
-            cur = if (state.parentScopeId == cur) NO_SCOPE_ID else state.parentScopeId
-        }
-        return live
-    }
 
     private fun pruneClosedSubtreeLocked(rootId: Long): Boolean {
         val state = scopes[rootId] ?: return true
@@ -717,4 +739,20 @@ internal object ActiveTaskRegistry {
         @Volatile
         var closed: Boolean = false
     }
+}
+
+private fun <S> hasLiveAncestor(
+    scopes: Map<Long, S>,
+    startParentId: Long,
+    isClosed: (S) -> Boolean,
+    parentOf: (S) -> Long,
+): Boolean {
+    var cur = startParentId
+    while (cur != 0L) {
+        val ancestor = scopes[cur] ?: return false
+        if (!isClosed(ancestor)) return true
+        val next = parentOf(ancestor)
+        cur = if (next == cur) 0L else next
+    }
+    return false
 }

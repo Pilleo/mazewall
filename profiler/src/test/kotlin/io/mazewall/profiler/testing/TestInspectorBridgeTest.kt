@@ -65,6 +65,8 @@ class TestInspectorBridgeTest {
                 ) {
                     seenCommits += notifId to valid
                 }
+
+                override fun onInspectionExpired(notifId: Long) = Unit
             },
         )
 
@@ -104,6 +106,8 @@ class TestInspectorBridgeTest {
                     seenNotifs += ctx.notifId
                     return NotifDecision.Continue
                 }
+
+                override fun onInspectionExpired(notifId: Long) = Unit
             },
         )
         harness.use { h ->
@@ -173,6 +177,8 @@ class TestInspectorBridgeTest {
                 override fun handle(ctx: InspectedNotifContext): NotifDecision {
                     throw IllegalStateException("handler-crash")
                 }
+
+                override fun onInspectionExpired(notifId: Long) = Unit
             },
         )
 

@@ -251,4 +251,4 @@ public interface ScopeHandle : AutoCloseable {
 @ApiStatus.Experimental
 public class SbobAssertionError(
     message: String,
-) : AssertionError(message)
+) : ProfilerAssertionError(message)

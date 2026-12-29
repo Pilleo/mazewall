@@ -37,6 +37,8 @@ internal class NonBlockingObservation(
     val pollHasNonZeroTimeout: Boolean,
     val correlation: TaskCorrelation,
     val eventMeta: NonBlockingEventMeta = NonBlockingEventMeta(),
+    val secondaryPathOperand: String? = null,
+    val zeroCopyFds: ZeroCopyFdMetadata? = null,
 ) {
     fun withCorrelation(updated: TaskCorrelation): NonBlockingObservation =
         NonBlockingObservation(
@@ -47,6 +49,8 @@ internal class NonBlockingObservation(
             pollHasNonZeroTimeout = pollHasNonZeroTimeout,
             correlation = updated,
             eventMeta = eventMeta,
+            secondaryPathOperand = secondaryPathOperand,
+            zeroCopyFds = zeroCopyFds,
         )
 }
 
@@ -182,48 +186,80 @@ internal class NonBlockingPurityEvaluator(
         }
     }
 
-    private fun classifyDiskIo(obs: NonBlockingObservation): Pair<ViolationRule, String>? {
-        val kind =
-            when {
-                obs.syscall in PATH_DISK_SYSCALLS -> FdDescriptorTable.classifyFilePath(obs.pathOperand)
-                obs.syscall in FD_DISK_SYSCALLS -> obs.fdMeta?.kind
-                else -> null
-            }
-        val forbidden =
-            when (kind) {
-                FdKind.REGULAR_FILE_APP, FdKind.REGULAR_FILE_TEMP, FdKind.REGULAR_FILE_ETC_RESOLVER -> true
-                FdKind.REGULAR_FILE_CLASSPATH ->
-                    !spec.ignoreClasspathJars || obs.eventMeta.hasPathWriteIntent || obs.syscall in DISK_WRITE_SYSCALLS
-                FdKind.DB_SOCKET, FdKind.DNS_SOCKET, FdKind.EXTERNAL_NETWORK_SOCKET, FdKind.EVENT_LOOP_SELECTOR, FdKind.OTHER, null -> false
-            }
-        return if (forbidden) {
-            val target = obs.pathOperand ?: obs.fdMeta?.path ?: "<unreadable-path>"
-            ViolationRule.BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD to "Blocking file I/O on $target"
-        } else {
-            null
+    internal fun recordPreExistingIoUringFds(fds: List<Int>) {
+        for (fd in fds) {
+            violations.add(ZeroCopySyscallInspector.preExistingIoUringViolation(fd))
         }
     }
 
-    private fun classifySocketIo(obs: NonBlockingObservation): Pair<ViolationRule, String>? {
-        if (obs.syscall !in SOCKET_IO_SYSCALLS) return null
-        val meta = obs.fdMeta ?: return null
-        val isSocket =
-            when (meta.kind) {
-                FdKind.DB_SOCKET, FdKind.DNS_SOCKET, FdKind.EXTERNAL_NETWORK_SOCKET -> true
-                FdKind.REGULAR_FILE_CLASSPATH,
-                FdKind.REGULAR_FILE_TEMP,
-                FdKind.REGULAR_FILE_ETC_RESOLVER,
-                FdKind.REGULAR_FILE_APP,
-                FdKind.EVENT_LOOP_SELECTOR,
-                FdKind.OTHER,
-                -> false
-            }
-        return if (isSocket && !meta.nonBlocking) {
-            val peer = meta.peer?.toString() ?: "unconnected"
-            ViolationRule.BLOCKING_SOCKET_ON_NONBLOCKING_THREAD to "Blocking socket I/O (O_NONBLOCK=false) on $peer"
-        } else {
-            null
+    private fun classifyDiskIo(obs: NonBlockingObservation): Pair<ViolationRule, String>? {
+        val forbiddenPath = findForbiddenDiskPath(obs)
+        if (forbiddenPath != null) {
+            return ViolationRule.BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD to "Blocking file I/O on $forbiddenPath"
         }
+        return null
+    }
+
+    private fun findForbiddenDiskPath(obs: NonBlockingObservation): String? =
+        when {
+            obs.syscall in ZeroCopySyscallInspector.PATH_DISK_SYSCALLS -> findForbiddenPathOperand(obs)
+            obs.syscall !in ZeroCopySyscallInspector.FD_DISK_SYSCALLS -> null
+            obs.zeroCopyFds != null ->
+                obs.zeroCopyFds
+                    .toRoles()
+                    .firstOrNull { role ->
+                        isForbiddenDiskKind(ZeroCopySyscallInspector.classifyDiskFdKind(obs.syscall, role.meta), role.isWriteRole)
+                    }?.let { it.meta.path ?: obs.pathOperand ?: "<unreadable-path>" }
+            isForbiddenDiskKind(ZeroCopySyscallInspector.classifyDiskFdKind(obs.syscall, obs.fdMeta), isObsDiskWriteLike(obs)) ->
+                obs.pathOperand ?: obs.fdMeta?.path ?: "<unreadable-path>"
+            else -> null
+        }
+
+    private fun findForbiddenPathOperand(obs: NonBlockingObservation): String? {
+        val writeLike = isObsDiskWriteLike(obs)
+        return when {
+            isForbiddenDiskKind(FdDescriptorTable.classifyFilePath(obs.pathOperand), writeLike) ->
+                obs.pathOperand ?: "<unreadable-path>"
+            obs.secondaryPathOperand != null &&
+                isForbiddenDiskKind(FdDescriptorTable.classifyFilePath(obs.secondaryPathOperand), writeLike) ->
+                obs.secondaryPathOperand
+            else -> null
+        }
+    }
+
+    private fun isObsDiskWriteLike(obs: NonBlockingObservation): Boolean = obs.eventMeta.hasPathWriteIntent || obs.syscall in ZeroCopySyscallInspector.DISK_WRITE_SYSCALLS
+
+    private fun isForbiddenDiskKind(
+        kind: FdKind?,
+        isWriteLike: Boolean,
+    ): Boolean =
+        when (kind) {
+            FdKind.REGULAR_FILE_APP, FdKind.REGULAR_FILE_TEMP, FdKind.REGULAR_FILE_ETC_RESOLVER -> true
+            FdKind.REGULAR_FILE_CLASSPATH -> !spec.ignoreClasspathJars || isWriteLike
+            FdKind.DB_SOCKET, FdKind.DNS_SOCKET, FdKind.EXTERNAL_NETWORK_SOCKET, FdKind.EVENT_LOOP_SELECTOR, FdKind.OTHER, null -> false
+        }
+
+    private fun classifySocketIo(obs: NonBlockingObservation): Pair<ViolationRule, String>? {
+        if (obs.syscall !in ZeroCopySyscallInspector.BASE_NETWORK_IO_SYSCALLS) return null
+        val candidates = obs.zeroCopyFds?.toUniqueList() ?: listOfNotNull(obs.fdMeta)
+        for (meta in candidates) {
+            val isSocket =
+                when (meta.kind) {
+                    FdKind.DB_SOCKET, FdKind.DNS_SOCKET, FdKind.EXTERNAL_NETWORK_SOCKET -> true
+                    FdKind.REGULAR_FILE_CLASSPATH,
+                    FdKind.REGULAR_FILE_TEMP,
+                    FdKind.REGULAR_FILE_ETC_RESOLVER,
+                    FdKind.REGULAR_FILE_APP,
+                    FdKind.EVENT_LOOP_SELECTOR,
+                    FdKind.OTHER,
+                    -> false
+                }
+            if (isSocket && !meta.nonBlocking) {
+                val peer = meta.peer?.toString() ?: "unconnected"
+                return ViolationRule.BLOCKING_SOCKET_ON_NONBLOCKING_THREAD to "Blocking socket I/O (O_NONBLOCK=false) on $peer"
+            }
+        }
+        return null
     }
 
     private fun recordViolation(
@@ -271,69 +307,11 @@ internal class NonBlockingPurityEvaluator(
                 Syscall.PSELECT6,
             )
 
-        private val SOCKET_IO_SYSCALLS =
-            setOf(
-                Syscall.CONNECT,
-                Syscall.ACCEPT,
-                Syscall.ACCEPT4,
-                Syscall.SENDTO,
-                Syscall.RECVFROM,
-                Syscall.SENDMSG,
-                Syscall.RECVMSG,
-                Syscall.SENDMMSG,
-                Syscall.RECVMMSG,
-                Syscall.READ,
-                Syscall.WRITE,
-                Syscall.READV,
-                Syscall.WRITEV,
-            )
-
-        private val PATH_DISK_SYSCALLS =
-            setOf(
-                Syscall.OPEN,
-                Syscall.OPENAT,
-                Syscall.OPENAT2,
-                Syscall.CREAT,
-                Syscall.STATX,
-                Syscall.FSTATAT,
-                Syscall.UNLINK,
-                Syscall.UNLINKAT,
-            )
-
-        private val DISK_WRITE_SYSCALLS =
-            setOf(
-                Syscall.WRITE,
-                Syscall.WRITEV,
-                Syscall.PWRITE64,
-                Syscall.PWRITEV,
-                Syscall.PWRITEV2,
-                Syscall.FSYNC,
-                Syscall.FDATASYNC,
-                Syscall.CREAT,
-                Syscall.UNLINK,
-                Syscall.UNLINKAT,
-            )
-
-        private val FD_DISK_SYSCALLS =
-            setOf(
-                Syscall.READ,
-                Syscall.WRITE,
-                Syscall.READV,
-                Syscall.WRITEV,
-                Syscall.PREAD64,
-                Syscall.PWRITE64,
-                Syscall.PREADV,
-                Syscall.PWRITEV,
-                Syscall.PREADV2,
-                Syscall.PWRITEV2,
-                Syscall.FSYNC,
-                Syscall.FDATASYNC,
-            )
-
         private const val ANY_SCOPE_ID = 0L
         private const val LINUX_COMM_MAX_LEN = 15
 
-        private val FD_ARG_SYSCALLS = SOCKET_IO_SYSCALLS + FD_DISK_SYSCALLS
+        private val FD_ARG_SYSCALLS =
+            ZeroCopySyscallInspector.BASE_NETWORK_IO_SYSCALLS + ZeroCopySyscallInspector.FD_DISK_SYSCALLS
 
         private class Phase1Candidate(
             val correlation: TaskCorrelation,
@@ -346,6 +324,9 @@ internal class NonBlockingPurityEvaluator(
         ): T =
             ActiveTaskRegistry.runInScope { scopeId ->
                 val evaluator = NonBlockingPurityEvaluator(spec, scopeId = scopeId)
+                if (!spec.allowIoUring) {
+                    evaluator.recordPreExistingIoUringFds(ZeroCopySyscallInspector.scanPreExistingIoUringFds())
+                }
                 val startNanos = AtomicLong(0L)
                 val config = FdClassifierConfig()
                 val handler =
@@ -502,13 +483,21 @@ internal class NonBlockingPurityEvaluator(
             corr: TaskCorrelation,
         ): NonBlockingObservation {
             val pollNonZero = hasNonZeroPollTimeout(ctx)
-            val fdMeta = resolveObservationFdMetadata(ctx, config, pollNonZero)
+            val zeroCopyFds =
+                if (ZeroCopySyscallInspector.isZeroCopySyscall(ctx.syscall)) {
+                    ZeroCopySyscallInspector.inspectDualFds(ctx.syscall, ctx.args, ctx.fdTable, config)
+                } else {
+                    null
+                }
+            val fdMeta = if (zeroCopyFds != null) zeroCopyFds.primaryMeta() else resolveObservationFdMetadata(ctx, config, pollNonZero)
             var path: String? = null
+            var secondaryPath: String? = null
             var pathWriteIntent = false
-            if (ctx.syscall in PATH_DISK_SYSCALLS) {
+            if (ctx.syscall in ZeroCopySyscallInspector.PATH_DISK_SYSCALLS) {
                 NativeArena.ofConfined().use { arena ->
                     with(arena) {
                         path = ctx.payloadReader.readPathOperand(Tid(ctx.tid), ctx.syscall, ctx.args)
+                        secondaryPath = ctx.payloadReader.readSecondaryPathOperand(Tid(ctx.tid), ctx.syscall, ctx.args)
                         pathWriteIntent = ctx.payloadReader.hasFailClosedPathWriteIntent(Tid(ctx.tid), ctx.syscall, ctx.args)
                     }
                 }
@@ -533,6 +522,8 @@ internal class NonBlockingPurityEvaluator(
                         mmapFlags = if (isMmap) BlindSpotRules.mmapFlags(ctx.args) else 0,
                         mmapProt = if (isMmap) BlindSpotRules.mmapProt(ctx.args) else 0,
                     ),
+                secondaryPathOperand = secondaryPath,
+                zeroCopyFds = zeroCopyFds,
             )
         }
 

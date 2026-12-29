@@ -181,8 +181,8 @@ public class KernelViolation internal constructor(
 public class MazewallAssertionError internal constructor(
     public val scopeName: String,
     violations: List<KernelViolation>,
-    message: String = formatMessage(scopeName, violations),
-) : AssertionError(message) {
+    message: String? = formatMessage(scopeName, violations),
+) : ProfilerAssertionError(message) {
     /** Immutable list of all violations recorded before failing the assertion. */
     public val violations: List<KernelViolation> = java.util.List.copyOf(violations)
 
@@ -295,7 +295,7 @@ public class BarrierTimeoutException internal constructor(
             tlsDetected = observedTlsCiphertext,
             diagnostics = diagnostics,
         ),
-) : AssertionError(message) {
+) : ProfilerAssertionError(message) {
     internal constructor(
         arrivedParties: Int,
         expectedParties: Int,

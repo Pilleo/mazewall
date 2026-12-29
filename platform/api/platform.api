@@ -264,6 +264,7 @@ public final class io/mazewall/platform/syscall/Syscall : java/lang/Enum {
 	public static final field CLONE3 Lio/mazewall/platform/syscall/Syscall;
 	public static final field CLOSE Lio/mazewall/platform/syscall/Syscall;
 	public static final field CONNECT Lio/mazewall/platform/syscall/Syscall;
+	public static final field COPY_FILE_RANGE Lio/mazewall/platform/syscall/Syscall;
 	public static final field CREAT Lio/mazewall/platform/syscall/Syscall;
 	public static final field Companion Lio/mazewall/platform/syscall/Syscall$Companion;
 	public static final field DELETE_MODULE Lio/mazewall/platform/syscall/Syscall;
@@ -274,6 +275,7 @@ public final class io/mazewall/platform/syscall/Syscall : java/lang/Enum {
 	public static final field EXECVEAT Lio/mazewall/platform/syscall/Syscall;
 	public static final field EXIT Lio/mazewall/platform/syscall/Syscall;
 	public static final field EXIT_GROUP Lio/mazewall/platform/syscall/Syscall;
+	public static final field FALLOCATE Lio/mazewall/platform/syscall/Syscall;
 	public static final field FCHMOD Lio/mazewall/platform/syscall/Syscall;
 	public static final field FCHMODAT Lio/mazewall/platform/syscall/Syscall;
 	public static final field FCHMODAT2 Lio/mazewall/platform/syscall/Syscall;
@@ -299,6 +301,7 @@ public final class io/mazewall/platform/syscall/Syscall : java/lang/Enum {
 	public static final field FUTEX Lio/mazewall/platform/syscall/Syscall;
 	public static final field FUTEX_WAITV Lio/mazewall/platform/syscall/Syscall;
 	public static final field GETCWD Lio/mazewall/platform/syscall/Syscall;
+	public static final field GETDENTS64 Lio/mazewall/platform/syscall/Syscall;
 	public static final field GETEGID Lio/mazewall/platform/syscall/Syscall;
 	public static final field GETEUID Lio/mazewall/platform/syscall/Syscall;
 	public static final field GETGID Lio/mazewall/platform/syscall/Syscall;
@@ -416,6 +419,7 @@ public final class io/mazewall/platform/syscall/Syscall : java/lang/Enum {
 	public static final field SEMGET Lio/mazewall/platform/syscall/Syscall;
 	public static final field SEMOP Lio/mazewall/platform/syscall/Syscall;
 	public static final field SEMTIMEDOP Lio/mazewall/platform/syscall/Syscall;
+	public static final field SENDFILE Lio/mazewall/platform/syscall/Syscall;
 	public static final field SENDMMSG Lio/mazewall/platform/syscall/Syscall;
 	public static final field SENDMSG Lio/mazewall/platform/syscall/Syscall;
 	public static final field SENDTO Lio/mazewall/platform/syscall/Syscall;

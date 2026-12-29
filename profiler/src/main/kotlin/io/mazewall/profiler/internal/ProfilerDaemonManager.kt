@@ -95,14 +95,26 @@ internal class ProfilerDaemonManager(
     }
 
     private fun cleanupDaemonLocked(context: DaemonContext) {
+        val resources = ownedResources
+        if (resources != null) {
+            require(resources.process === context.daemonProcess) { "Cannot retire a daemon not owned by this manager" }
+        }
+        if (resources == null) {
+            try {
+                DaemonPtracer.retire(engine, context.daemonProcess)
+            } finally {
+                if (sharedDaemonContext === context) sharedDaemonContext = null
+            }
+            return
+        }
         DaemonPtracer.retire(engine, context.daemonProcess)
-        val resources = ownedResources ?: return
-        require(resources.process === context.daemonProcess) { "Cannot retire a daemon not owned by this manager" }
+        // Retain sharedDaemonContext/ownedResources if retireAfter throws so retry finishes incomplete cleanup
+        // (see DaemonStartupRollbackTest.`failed dead-profiler retirement remains owned until retry succeeds`).
         resources.retireAfter {
             if (context.daemonProcess.isAlive) triggerDaemonShutdown(context.socketPath, context.daemonProcess, resources.endpoint)
         }
-        sharedDaemonContext = null
-        ownedResources = null
+        if (sharedDaemonContext === context) sharedDaemonContext = null
+        if (ownedResources === resources) ownedResources = null
     }
 
     private fun retirePendingStartup() {
