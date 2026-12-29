@@ -519,7 +519,7 @@ internal object LiveCorridorPlanExporter {
             invoke.descriptor == callee.descriptor &&
             index.isSameOrSupertype(invoke.owner, callee.owner)
 
-    private fun validateEntry(
+    fun validateEntry(
         entry: LiveCorridorFrame,
         index: LiveCorridorClassIndex,
     ) {

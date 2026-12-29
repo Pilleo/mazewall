@@ -13,7 +13,7 @@ Auto-generated L1 boundary atlas (structural topology only). Regenerate with `./
 | Metric | Count | Details |
 |---|---|---|
 | Published modules | 19 | Listed in the module table below |
-| Production `main()` entrypoints | 12 | Listed in the entrypoint table below |
+| Production `main()` entrypoints | 13 | Listed in the entrypoint table below |
 | Seccomp BPF composers | 2 | `BpfFilter.kt`, `BpfRuleCompiler.kt` |
 | Landlock appliers | 8 | `ProcessLockdown.kt`, `ConfinedHelperConfinement.kt`, `SocketHelperMain.kt`, `SupervisorDaemon.kt`, `Landlock.kt`, `DaemonSecurityAttestation.kt`, `DaemonRunner.kt`, `ProfilerPreparationMain.kt` |
 | `*Machine.kt` state machines | 10 | `ConfinedHelperMachine.kt`, `SupervisorSessionMachine.kt`, `SeccompConnectionMachine.kt`, `UnixListenDaemonMachine.kt`, `PortalBrokerCallMachine.kt`, `PortalIsolatedLauncherSessionMachine.kt`, `PortalWorkerMachine.kt`, `TraceListenerMachine.kt`, `ProfilerSessionMachine.kt`, `HotSpotSessionMachine.kt` |
@@ -116,6 +116,7 @@ flowchart LR
 | `:portals:worker` | `PortalNativeWorkerMain` | `portals/worker/src/main/kotlin/io/mazewall/portal/worker/PortalNativeWorkerMain.kt` |
 | `:portals:worker` | `PortalSealedSpawnerMain` | `portals/worker/src/main/kotlin/io/mazewall/portal/worker/PortalSealedSpawnerMain.kt` |
 | `:portals:worker` | `PortalWorkerMain` | `portals/worker/src/main/kotlin/io/mazewall/portal/worker/PortalWorkerMain.kt` |
+| `:profiler` | `LiveCorridorCli` | `profiler/src/main/kotlin/io/mazewall/profiler/api/LiveCorridorCli.kt` |
 | `:profiler` | `ProfilerDaemon` | `profiler/src/main/kotlin/io/mazewall/profiler/internal/engine/ProfilerDaemon.kt` |
 | `:profiler` | `ProfilerPreparationMain` | `profiler/src/main/kotlin/io/mazewall/profiler/internal/engine/ProfilerPreparationMain.kt` |
 | `:sbob:cli` | `SbobCli` | `sbob/cli/src/main/kotlin/io/mazewall/sbob/cli/SbobCli.kt` |
