@@ -60,6 +60,9 @@ public interface SbobExtension {
 
     @get:Nested
     public val libraryCapabilities: LibraryCapabilitiesSpec
+
+    @get:Nested
+    public val xray: XraySpec
     public val inputNativeBinary: RegularFileProperty
     public val sealedNativeBinary: RegularFileProperty
     public val detachedNativeSeal: RegularFileProperty
@@ -69,5 +72,10 @@ public interface SbobExtension {
     /** Configures built-in, custom, and overridden library capability summaries. */
     public fun libraryCapabilities(action: Action<in LibraryCapabilitiesSpec>) {
         action.execute(libraryCapabilities)
+    }
+
+    /** Configures offline Dependency X-Ray scanning and lockfile diffing. */
+    public fun xray(action: Action<in XraySpec>) {
+        action.execute(xray)
     }
 }

@@ -116,15 +116,149 @@ internal object XrayArtifactLoader {
         val ctx = LoadContext(hostJdkFeature, pinnedJdkFeature, launchJarLocation = null, budgets = budgets)
         val archives = mutableListOf<Pair<String, Path>>()
         val looseClasses = mutableListOf<Pair<String, Path>>()
+        walkDirectoryInto(rootAbs, locationPrefix = null, seenCanonicalFiles = null, archives = archives, looseClasses = looseClasses, ctx = ctx)
+        archives.sortedBy { it.first }.forEach { (rel, file) ->
+            readRegularFileBounded(file, rel, ctx)?.let { loadArchiveBytes(it, rel, isLaunchJar = false, ctx = ctx, depth = 0) }
+        }
+        XrayArtifactIdentityLoader.loadLooseClassTrees(looseClasses.sortedBy { it.first }, ctx)
+        return XrayArtifactIdentityLoader.finalizeUnits(ctx)
+    }
+
+    fun loadFromPaths(
+        files: Collection<Path>,
+        subjectName: String,
+        hostJdkFeature: Int,
+        pinnedJdkFeature: Int? = null,
+        budgets: LoaderBudgets = LoaderBudgets(),
+    ): LoadResult {
+        val ctx = LoadContext(hostJdkFeature, pinnedJdkFeature, launchJarLocation = null, budgets = budgets)
+        val normalizedUnique = deduplicatePaths(files, subjectName, ctx)
+        val nameCounts = normalizedUnique.groupingBy { pathDisplayName(it.second, subjectName) }.eachCount()
+        val archives = mutableListOf<Pair<String, Path>>()
+        val looseClasses = mutableListOf<Pair<String, Path>>()
+        val seenCanonicalFiles = HashSet<Path>()
+        for ((canonical, path) in normalizedUnique) {
+            classifyExplicitPath(canonical, path, nameCounts, subjectName, seenCanonicalFiles, archives, looseClasses, ctx)
+        }
+        archives.sortedBy { it.first }.forEach { (label, file) ->
+            readRegularFileBounded(file, label, ctx)?.let { loadArchiveBytes(it, label, isLaunchJar = false, ctx = ctx, depth = 0) }
+        }
+        XrayArtifactIdentityLoader.loadLooseClassTrees(looseClasses.sortedBy { it.first }, ctx)
+        return XrayArtifactIdentityLoader.finalizeUnits(ctx)
+    }
+
+    private fun deduplicatePaths(
+        files: Collection<Path>,
+        subjectName: String,
+        ctx: LoadContext,
+    ): List<Pair<Path, Path>> {
+        val byCanonical = TreeMap<String, Pair<Path, Path>>()
+        val seenMissing = HashSet<Path>()
+        for (raw in files) {
+            val normalized = raw.toAbsolutePath().normalize()
+            val canonical = canonicalPathOrSelf(normalized)
+            val key = canonical.toString().replace('\\', '/')
+            val existing = byCanonical[key]
+            if (existing == null) {
+                if (Files.exists(normalized)) {
+                    byCanonical[key] = canonical to normalized
+                } else if (seenMissing.add(normalized)) {
+                    val label = pathDisplayName(normalized, subjectName)
+                    val reason =
+                        if (Files.isSymbolicLink(normalized)) {
+                            "Broken or non-regular symlink in scan path list"
+                        } else {
+                            "Scan path does not exist"
+                        }
+                    ctx.globalGaps.add(unanalyzedArtifactGap(label, reason))
+                }
+            } else if (!hasRecognizedExtension(existing.second) && hasRecognizedExtension(normalized)) {
+                byCanonical[key] = canonical to normalized
+            }
+        }
+        return byCanonical.values.toList()
+    }
+
+    private fun classifyExplicitPath(
+        canonical: Path,
+        path: Path,
+        nameCounts: Map<String, Int>,
+        subjectName: String,
+        seenCanonicalFiles: MutableSet<Path>,
+        archives: MutableList<Pair<String, Path>>,
+        looseClasses: MutableList<Pair<String, Path>>,
+        ctx: LoadContext,
+    ) {
+        if (Files.isDirectory(path)) {
+            val dirPrefix =
+                canonical
+                    .toString()
+                    .replace('\\', '/')
+                    .trimEnd('/')
+                    .ifEmpty { "/" }
+            walkDirectoryInto(canonical, dirPrefix, seenCanonicalFiles, archives, looseClasses, ctx)
+            return
+        }
+        if (!Files.isRegularFile(path)) {
+            reportNonRegularExplicitPath(path, subjectName, ctx)
+            return
+        }
+        val displayName = pathDisplayName(path, subjectName)
+        val label = if ((nameCounts[displayName] ?: 0) > 1) canonical.toString().replace('\\', '/') else displayName
+        enqueueExplicitFile(canonical, path, label, seenCanonicalFiles, archives, looseClasses)
+    }
+
+    private fun reportNonRegularExplicitPath(
+        path: Path,
+        subjectName: String,
+        ctx: LoadContext,
+    ) {
+        val reason =
+            if (Files.isSymbolicLink(path)) {
+                "Broken or non-regular symlink in scan path list"
+            } else {
+                "Non-regular path in scan path list"
+            }
+        ctx.globalGaps.add(unanalyzedArtifactGap(pathDisplayName(path, subjectName), reason))
+    }
+
+    private fun enqueueExplicitFile(
+        canonical: Path,
+        path: Path,
+        label: String,
+        seenCanonicalFiles: MutableSet<Path>,
+        archives: MutableList<Pair<String, Path>>,
+        looseClasses: MutableList<Pair<String, Path>>,
+    ) {
+        val canonicalName = canonical.fileName?.toString().orEmpty()
+        val isArchive = hasArchiveExtension(label) || hasArchiveExtension(canonicalName)
+        val isClass = !isArchive && (hasClassExtension(label) || hasClassExtension(canonicalName))
+        if ((isArchive || isClass) && seenCanonicalFiles.add(canonical)) {
+            if (isArchive) archives.add(label to path) else looseClasses.add(label to path)
+        }
+    }
+
+    private fun walkDirectoryInto(
+        dirAbs: Path,
+        locationPrefix: String?,
+        seenCanonicalFiles: MutableSet<Path>?,
+        archives: MutableList<Pair<String, Path>>,
+        looseClasses: MutableList<Pair<String, Path>>,
+        ctx: LoadContext,
+    ) {
         Files.walkFileTree(
-            rootAbs,
+            dirAbs,
             object : SimpleFileVisitor<Path>() {
                 override fun visitFile(
                     file: Path,
                     attrs: BasicFileAttributes,
                 ): FileVisitResult {
-                    val rel = rootAbs.relativize(file).toString().replace('\\', '/')
-                    recordDirectoryEntry(rel, file, attrs, archives, looseClasses, ctx)
+                    val rel = dirAbs.relativize(file).toString().replace('\\', '/')
+                    if (!hasArchiveExtension(rel) && !hasClassExtension(rel)) return FileVisitResult.CONTINUE
+                    val label = if (locationPrefix != null) "$locationPrefix/$rel" else rel
+                    if (seenCanonicalFiles == null || seenCanonicalFiles.add(canonicalPathOrSelf(file))) {
+                        recordDirectoryEntry(label, file, attrs, archives, looseClasses, ctx)
+                    }
                     return FileVisitResult.CONTINUE
                 }
 
@@ -132,18 +266,35 @@ internal object XrayArtifactLoader {
                     file: Path,
                     exc: IOException,
                 ): FileVisitResult {
-                    val rel = rootAbs.relativize(file).toString().replace('\\', '/')
-                    ctx.globalGaps.add(unanalyzedArtifactGap(rel, "Unreadable path during directory scan: ${exc.javaClass.simpleName}"))
+                    val rel = dirAbs.relativize(file).toString().replace('\\', '/')
+                    val label = if (locationPrefix != null) "$locationPrefix/$rel" else rel
+                    ctx.globalGaps.add(unanalyzedArtifactGap(label, "Unreadable path during directory scan: ${exc.javaClass.simpleName}"))
                     return FileVisitResult.CONTINUE
                 }
             },
         )
-        archives.sortedBy { it.first }.forEach { (rel, file) ->
-            readRegularFileBounded(file, rel, ctx)?.let { loadArchiveBytes(it, rel, isLaunchJar = false, ctx = ctx, depth = 0) }
-        }
-        XrayArtifactIdentityLoader.loadLooseClassTrees(looseClasses.sortedBy { it.first }, ctx)
-        return XrayArtifactIdentityLoader.finalizeUnits(ctx)
     }
+
+    private fun hasArchiveExtension(name: String): Boolean = name.endsWith(".jar", ignoreCase = true) || name.endsWith(".war", ignoreCase = true)
+
+    private fun hasClassExtension(name: String): Boolean = name.endsWith(".class", ignoreCase = true)
+
+    private fun hasRecognizedExtension(path: Path): Boolean {
+        val name = path.fileName?.toString() ?: return false
+        return hasArchiveExtension(name) || hasClassExtension(name)
+    }
+
+    private fun canonicalPathOrSelf(path: Path): Path =
+        try {
+            path.toRealPath()
+        } catch (_: IOException) {
+            path
+        }
+
+    private fun pathDisplayName(
+        path: Path,
+        subjectName: String,
+    ): String = path.fileName?.toString()?.takeIf { it.isNotEmpty() } ?: path.toString().ifEmpty { subjectName }
 
     private fun recordDirectoryEntry(
         rel: String,
@@ -153,8 +304,8 @@ internal object XrayArtifactLoader {
         looseClasses: MutableList<Pair<String, Path>>,
         ctx: LoadContext,
     ) {
-        val isArchive = rel.endsWith(".jar", ignoreCase = true) || rel.endsWith(".war", ignoreCase = true)
-        val isClass = rel.endsWith(".class", ignoreCase = true)
+        val isArchive = hasArchiveExtension(rel)
+        val isClass = hasClassExtension(rel)
         if (!isArchive && !isClass) return
         when {
             attrs.isRegularFile -> {

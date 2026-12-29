@@ -10,23 +10,38 @@ internal object MarkdownSanitizer {
     private const val C0_END = 0x1F
     private const val DEL_CHAR = 0x7F
     private const val C1_END = 0x9F
+    private const val BIDI_ALM = 0x061C
+    private const val BIDI_LRM = 0x200E
+    private const val BIDI_RLM = 0x200F
+    private const val BIDI_EMBED_START = 0x202A
+    private const val BIDI_EMBED_END = 0x202E
+    private const val BIDI_ISOLATE_START = 0x2066
+    private const val BIDI_ISOLATE_END = 0x2069
 
     // Strip ANSI OSC (ESC ] ... BEL/ST) and CSI (ESC [ ... final, or 8-bit 0x9B ... final) sequences.
     private val ansiOscRegex = Regex("""(?:\u001B\]|\u009D)[^\u0007\u001B\u009C]*(?:\u0007|\u001B\\|\u009C)?""")
     private val ansiCsiRegex = Regex("""(?:\u001B\[|\u009B)[0-?]*[ -/]*[@-~]""")
     private val ansiTwoCharEscapeRegex = Regex("""\u001B[@-Z\\-_]""")
 
-    fun sanitizeInlineText(raw: String): String =
-        buildString(raw.length) {
-            for (ch in raw) {
-                append(if (isControlChar(ch)) ' ' else ch)
+    fun sanitizeInlineText(raw: String): String {
+        val stripped = stripAnsi(raw)
+        return buildString(stripped.length) {
+            for (ch in stripped) {
+                when {
+                    isBidiControlChar(ch) -> Unit
+                    isControlChar(ch) -> append(' ')
+                    else -> append(ch)
+                }
             }
         }
+    }
 
-    fun sanitizeMd(raw: String): String =
-        buildString(raw.length) {
-            for (ch in raw) {
+    fun sanitizeMd(raw: String): String {
+        val stripped = stripAnsi(raw)
+        return buildString(stripped.length) {
+            for (ch in stripped) {
                 when {
+                    isBidiControlChar(ch) -> Unit
                     isControlChar(ch) -> append(' ')
                     ch == '&' -> append("&amp;")
                     ch == '<' -> append("&lt;")
@@ -39,6 +54,7 @@ internal object MarkdownSanitizer {
                 }
             }
         }
+    }
 
     fun mdCode(
         raw: String,
@@ -83,15 +99,26 @@ internal object MarkdownSanitizer {
             repeat(pendingBackslashes) { append('\\') }
         }
 
-    fun sanitizeTerminal(raw: String): String {
+    fun sanitizeTerminal(raw: String): String = sanitizeInlineText(raw)
+
+    fun isControlOrBidiChar(ch: Char): Boolean = isControlChar(ch) || isBidiControlChar(ch)
+
+    private fun stripAnsi(raw: String): String {
         val withoutOsc = ansiOscRegex.replace(raw, "")
         val withoutCsi = ansiCsiRegex.replace(withoutOsc, "")
-        val withoutEsc = ansiTwoCharEscapeRegex.replace(withoutCsi, "")
-        return sanitizeInlineText(withoutEsc)
+        return ansiTwoCharEscapeRegex.replace(withoutCsi, "")
     }
 
     private fun isControlChar(ch: Char): Boolean {
         val code = ch.code
         return code <= C0_END || code in DEL_CHAR..C1_END
+    }
+
+    private fun isBidiControlChar(ch: Char): Boolean {
+        val code = ch.code
+        return code == BIDI_ALM ||
+            code in BIDI_LRM..BIDI_RLM ||
+            code in BIDI_EMBED_START..BIDI_EMBED_END ||
+            code in BIDI_ISOLATE_START..BIDI_ISOLATE_END
     }
 }

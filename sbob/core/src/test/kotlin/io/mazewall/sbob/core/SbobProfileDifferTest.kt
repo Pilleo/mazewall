@@ -313,4 +313,56 @@ class SbobProfileDifferTest {
                     ),
                 ),
         )
+
+    @Test
+    fun `strips ANSI CSI OSC and BiDi characters from SARIF message text`() {
+        val nasty = "\u001B[31mRED\u001B]8;;https://evil\u0007\u202E\u2066\u061C\u200E"
+        val base = baseProfile()
+        val cand =
+            base.copy(
+                subject = base.subject.copy(frameworkMetadata = mapOf("profileName" to "cand$nasty")),
+                runtimeInvariants = base.runtimeInvariants.copy(requiresNativeAccess = true),
+                jdkModules = base.jdkModules.copy(jlinkModules = listOf("java.base", "mod$nasty")),
+                nativeLibraries =
+                    SbobJvmProfile.NativeLibraries(
+                        bundledLoadAllowed =
+                            listOf(
+                                SbobJvmProfile.BundledLibrary("lib/n$nasty.so", Sha256.hexUtf8("n"), "c"),
+                            ),
+                    ),
+                environmentContract =
+                    SbobJvmProfile.EnvironmentContract(
+                        appEnvVars = listOf("ENV$nasty"),
+                        hasUnresolvedSystemPropertyLookup = true,
+                    ),
+                scopedEntrypoints =
+                    listOf(
+                        base.scopedEntrypoints.first().copy(id = "ep$nasty", envelopeEffects = listOf(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP)),
+                    ),
+                audit =
+                    SbobJvmProfile.Audit(
+                        appliedWaivers = listOf(SbobJvmProfile.AppliedWaiver("W$nasty", Sha256.hexUtf8("w"))),
+                    ),
+            )
+        val sarif = Json.parseToJsonElement(SbobProfileDiffer.diff(base, cand).render(SbobDiffFormat.SARIF)).jsonObject
+        val results =
+            sarif["runs"]!!
+                .jsonArray
+                .single()
+                .jsonObject["results"]!!
+                .jsonArray
+        assertTrue(results.isNotEmpty())
+        results.forEach { el ->
+            val msg =
+                el
+                    .jsonObject["message"]!!
+                    .jsonObject["text"]!!
+                    .jsonPrimitive.content
+            assertFalse('\u001B' in msg, "ANSI leaked: $msg")
+            assertFalse('\u202E' in msg, "BiDi leaked: $msg")
+            assertFalse('\u2066' in msg, "BiDi isolate leaked: $msg")
+            assertFalse('\u061C' in msg, "ALM leaked: $msg")
+            assertFalse('\u200E' in msg, "LRM leaked: $msg")
+        }
+    }
 }

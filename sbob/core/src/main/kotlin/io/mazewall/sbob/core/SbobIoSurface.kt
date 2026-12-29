@@ -1,5 +1,6 @@
 package io.mazewall.sbob.core
 
+import io.mazewall.sbob.core.internal.MarkdownSanitizer
 import io.mazewall.sbob.schema.JvmEffect
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -85,6 +86,8 @@ public data class SbobIoSurface(
             runtimeSummary?.let { put("runtimeSummary", runtimeSummaryJson(it)) }
         }
 
+    private fun term(value: String): String = MarkdownSanitizer.sanitizeTerminal(value)
+
     private fun appendRuntimeSummary(
         sb: StringBuilder,
         rt: SbobRuntimeSummary,
@@ -108,7 +111,7 @@ public data class SbobIoSurface(
         label: String,
         values: List<String>,
     ) {
-        val rendered = if (values.isEmpty()) "(none)" else values.joinToString(", ")
+        val rendered = if (values.isEmpty()) "(none)" else values.joinToString(", ") { term(it) }
         sb.appendLine("$label: $rendered")
     }
 
@@ -123,8 +126,9 @@ public data class SbobIoSurface(
         }
         sb.appendLine("$label:")
         for (read in reads) {
-            val keyPart = read.key ?: read.resolution.name
-            sb.appendLine("    - $keyPart [${read.resolution.name}, ${read.tier.name}] callers=${read.callerMethods.joinToString(", ")}")
+            val keyPart = read.key?.let(::term) ?: read.resolution.name
+            val callers = read.callerMethods.joinToString(", ") { term(it) }
+            sb.appendLine("    - $keyPart [${read.resolution.name}, ${read.tier.name}] callers=$callers")
         }
     }
 
@@ -139,10 +143,11 @@ public data class SbobIoSurface(
         }
         sb.appendLine("$label:")
         for (channel in channels) {
-            val targets = if (channel.literalTargets.isEmpty()) "(dynamic)" else channel.literalTargets.joinToString(", ")
+            val targets = if (channel.literalTargets.isEmpty()) "(dynamic)" else channel.literalTargets.joinToString(", ") { term(it) }
+            val callers = channel.sampleCallers.joinToString(", ") { term(it) }
             sb.appendLine(
                 "    - ${channel.effect.name}: targets=$targets unresolved=${channel.unresolvedCallsiteCount} " +
-                    "callers=${channel.sampleCallers.joinToString(", ")}",
+                    "callers=$callers",
             )
         }
     }

@@ -366,7 +366,7 @@ internal class RtaPassRunner(
         currentCursor = cursor
         for (index in elements.indices) {
             val el = elements[index]
-            if (el is LineNumber) cursor.lineNumber = el.line()
+            if (el is LineNumber) cursor.lineNumber = el.line().takeIf { it > 0 }
             inspectElement(sig, elements, index)
             if (el is Instruction) cursor.bytecodeIndex += el.sizeInBytes()
             drainClassWorklists()

@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
 import java.lang.classfile.ClassFile
+import java.lang.classfile.attribute.SourceFileAttribute
 import java.lang.constant.ClassDesc
 import java.lang.constant.ConstantDescs
 import java.lang.constant.DirectMethodHandleDesc
@@ -837,5 +838,143 @@ class DependencyXrayScannerTest {
             }
         }
         return out.toByteArray()
+    }
+
+    @Test
+    fun `extracts sourceFile lineNumber analyzerVersion and catalogSha256 and supports scanFiles`() {
+        val jar = tempDir.resolve("src-line.jar")
+        val clsBytes =
+            ClassFile.of().build(ClassDesc.ofInternalName("com/src/Runner")) { cb ->
+                cb.withFlags(ClassFile.ACC_PUBLIC)
+                cb.with(SourceFileAttribute.of("Runner.java"))
+                cb.withMethodBody("go", ConstantDescs.MTD_void, ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC) { code ->
+                    code.lineNumber(77)
+                    code.new_(ClassDesc.ofInternalName("java/lang/ProcessBuilder"))
+                    code.dup()
+                    code.iconst_0()
+                    code.anewarray(ConstantDescs.CD_String)
+                    code.invokespecial(
+                        ClassDesc.ofInternalName("java/lang/ProcessBuilder"),
+                        "<init>",
+                        MethodTypeDesc.ofDescriptor("([Ljava/lang/String;)V"),
+                    )
+                    code.invokevirtual(
+                        ClassDesc.ofInternalName("java/lang/ProcessBuilder"),
+                        "start",
+                        MethodTypeDesc.ofDescriptor("()Ljava/lang/Process;"),
+                    )
+                    code.pop()
+                    code.return_()
+                }
+            }
+        writeJar(
+            jar,
+            mapOf(
+                "META-INF/maven/com.src/runner/pom.properties" to "groupId=com.src\nartifactId=runner\nversion=1.0\n".toByteArray(),
+                "com/src/Runner.class" to clsBytes,
+            ),
+        )
+        val classesDir = Files.createDirectories(tempDir.resolve("loose-dir/com/loose"))
+        Files.write(classesDir.resolve("Helper.class"), buildBenignClass("com/loose/Helper"))
+        val report =
+            DependencyXrayScanner.scanFiles(
+                files = listOf(jar, jar, tempDir.resolve("loose-dir")),
+                subjectName = "files-scan",
+            )
+        assertEquals("files-scan", report.subjectName)
+        assertFalse(report.analyzerVersion.isNullOrBlank())
+        assertTrue(report.analyzerVersion != "unspecified")
+        assertEquals(64, report.catalogSha256?.length)
+        assertEquals(2, report.artifacts.size)
+        val runner = report.artifacts.first { it.id == "com.src:runner" }
+        val execWitness = runner.witnesses.first { it.category == JvmEffect.JVM_EFFECT_PROCESS_EXEC.name }
+        assertEquals("Runner.java", execWitness.sourceFile)
+        assertEquals(77, execWitness.lineNumber)
+        assertTrue(report.toText().contains("com/src/Runner#go()V (Runner.java:77)"))
+        assertTrue(report.toMarkdown().contains("(`Runner.java:77`)"))
+        assertEquals(report, XrayReport.fromJson(report.toJson()))
+    }
+
+    @Test
+    fun `detects DUPLICATE_CLASS_BYTECODE_DIVERGENCE accurately across identical MR and shaded copies`() {
+        val benignA = buildBenignClass("com/dup/Shared")
+        val divergentA = buildExecClass("com/dup/Shared", "ping", ClassFile.ACC_PUBLIC)
+        val identical1 = tempDir.resolve("id1.jar")
+        val identical2 = tempDir.resolve("id2.jar")
+        writeJar(
+            identical1,
+            mapOf(
+                "META-INF/maven/com.id/one/pom.properties" to "groupId=com.id\nartifactId=one\nversion=1.0\n".toByteArray(),
+                "com/dup/Shared.class" to benignA,
+            ),
+        )
+        writeJar(
+            identical2,
+            mapOf(
+                "META-INF/maven/com.id/two/pom.properties" to "groupId=com.id\nartifactId=two\nversion=1.0\n".toByteArray(),
+                "com/dup/Shared.class" to benignA,
+            ),
+        )
+        val identicalReport = DependencyXrayScanner.scanFiles(listOf(identical1, identical2), "identical")
+        assertFalse(identicalReport.guaranteeGaps.any { it.code == XrayGuaranteeGapCode.DUPLICATE_CLASS_BYTECODE_DIVERGENCE })
+
+        val mrOnly = tempDir.resolve("mr-only.jar")
+        writeJar(
+            mrOnly,
+            mapOf(
+                "META-INF/MANIFEST.MF" to "Manifest-Version: 1.0\nMulti-Release: true\n".toByteArray(),
+                "META-INF/maven/com.mr/one/pom.properties" to "groupId=com.mr\nartifactId=one\nversion=1.0\n".toByteArray(),
+                "com/dup/Shared.class" to benignA,
+                "META-INF/versions/17/com/dup/Shared.class" to divergentA,
+            ),
+        )
+        val mrOnlyReport = DependencyXrayScanner.scanJar(mrOnly)
+        assertFalse(mrOnlyReport.guaranteeGaps.any { it.code == XrayGuaranteeGapCode.DUPLICATE_CLASS_BYTECODE_DIVERGENCE })
+
+        // Same-target divergent non-MR JAR shadowing MR base/overlay with multiple embedded coordinates triggers shading note.
+        val shadedDivergent = tempDir.resolve("shaded-div.jar")
+        writeJar(
+            shadedDivergent,
+            mapOf(
+                "META-INF/maven/com.sh/a/pom.properties" to "groupId=com.sh\nartifactId=a\nversion=1.0\n".toByteArray(),
+                "META-INF/maven/com.sh/b/pom.properties" to "groupId=com.sh\nartifactId=b\nversion=1.0\n".toByteArray(),
+                "com/dup/Shared.class" to divergentA,
+            ),
+        )
+        val divReport = DependencyXrayScanner.scanFiles(listOf(identical1, shadedDivergent), "divergent")
+        val divGap = divReport.guaranteeGaps.single { it.code == XrayGuaranteeGapCode.DUPLICATE_CLASS_BYTECODE_DIVERGENCE }
+        assertEquals(XrayGuaranteeGapSeverity.WARNING, divGap.severity)
+        assertEquals("<scan>", divGap.subject)
+        assertTrue(divGap.why.contains("embedded Maven coordinates"))
+        assertTrue(divGap.sampleWitnesses.any { it.startsWith("com/dup/Shared:") && "!=" in it })
+        assertTrue(divReport.artifacts.all { XrayGuaranteeGapCode.DUPLICATE_CLASS_BYTECODE_DIVERGENCE in it.guaranteeGapCodes })
+
+        val mrShadowReport = DependencyXrayScanner.scanFiles(listOf(mrOnly, shadedDivergent), "mr-shadow")
+        assertTrue(mrShadowReport.guaranteeGaps.any { it.code == XrayGuaranteeGapCode.DUPLICATE_CLASS_BYTECODE_DIVERGENCE })
+    }
+
+    @Test
+    fun `strips ANSI CSI OSC and BiDi control characters in MarkdownSanitizer`() {
+        val nasty = "ok\u001B[31mRED\u001B[0m\u001B]8;;https://evil.example\u0007LINK\u001B]8;;\u001B\\\u009B32mX\u061C\u200E\u200F\u202A\u202E\u2066\u2069end"
+        assertEquals("okREDLINKXend", MarkdownSanitizer.sanitizeTerminal(nasty))
+        assertEquals("okREDLINKXend", MarkdownSanitizer.sanitizeInlineText(nasty))
+        assertEquals("okREDLINKXend", MarkdownSanitizer.sanitizeMd(nasty))
+        assertEquals("`okREDLINKXend`", MarkdownSanitizer.mdCode(nasty))
+        assertTrue(MarkdownSanitizer.isControlOrBidiChar('\u001B'))
+        assertTrue(MarkdownSanitizer.isControlOrBidiChar('\u061C'))
+        assertTrue(MarkdownSanitizer.isControlOrBidiChar('\u200E'))
+        assertTrue(MarkdownSanitizer.isControlOrBidiChar('\u202E'))
+        assertTrue(MarkdownSanitizer.isControlOrBidiChar('\u2066'))
+        assertTrue(MarkdownSanitizer.isControlOrBidiChar('\u2069'))
+        assertFalse(MarkdownSanitizer.isControlOrBidiChar('A'))
+
+        assertEquals("a", MarkdownSanitizer.sanitizeTerminal("a\u001B]8;;https://evil"))
+        assertEquals("a", MarkdownSanitizer.sanitizeInlineText("a\u009D0;title\u009C"))
+        assertEquals("a", MarkdownSanitizer.sanitizeMd("a\u009D0;title\u009C"))
+        val unterminatedCsi = MarkdownSanitizer.sanitizeTerminal("a\u001B[31")
+        assertFalse('\u001B' in unterminatedCsi)
+        assertEquals("a [31", unterminatedCsi)
+        assertTrue(MarkdownSanitizer.isControlOrBidiChar('\u009D'))
+        assertTrue(MarkdownSanitizer.isControlOrBidiChar('\u009C'))
     }
 }

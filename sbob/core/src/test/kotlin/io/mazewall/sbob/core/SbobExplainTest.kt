@@ -4,6 +4,7 @@ import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.SbobFailureException
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -12,6 +13,7 @@ import java.io.ByteArrayOutputStream
 import java.lang.classfile.ClassFile
 import java.lang.classfile.CodeBuilder
 import java.lang.classfile.attribute.RuntimeVisibleAnnotationsAttribute
+import java.lang.classfile.attribute.SourceFileAttribute
 import java.lang.constant.ClassDesc
 import java.lang.constant.ConstantDescs
 import java.lang.constant.MethodTypeDesc
@@ -362,5 +364,131 @@ class SbobExplainTest {
 
     private companion object {
         const val CLASSFILE_MAJOR_25 = 69
+    }
+
+    @Test
+    fun `emits sourceFile and lineNumber in explain witnesses and SinkSite manifest and strips ANSI and BiDi`(
+        @TempDir tmp: Path,
+    ) {
+        val cf = ClassFile.of()
+        val jarWithCaller =
+            buildFatJar(
+                dest = tmp.resolve("sbob-explain-src.jar"),
+                mainBody = { code ->
+                    code.invokestatic(ClassDesc.ofInternalName("com/acme/SrcCaller"), "go", ConstantDescs.MTD_void)
+                    code.return_()
+                },
+                extraAppClasses =
+                    mapOf(
+                        "com/acme/SrcCaller" to
+                            cf.build(ClassDesc.ofInternalName("com/acme/SrcCaller")) { cb ->
+                                cb.withVersion(CLASSFILE_MAJOR_25, 0)
+                                cb.withFlags(ClassFile.ACC_PUBLIC)
+                                cb.withSuperclass(ConstantDescs.CD_Object)
+                                cb.with(SourceFileAttribute.of("SrcCaller.java"))
+                                cb.withMethodBody("go", ConstantDescs.MTD_void, ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC) { code ->
+                                    code.lineNumber(88)
+                                    emitProcessStart(code)
+                                    code.return_()
+                                }
+                            },
+                    ),
+            )
+        val report = SbobGenerator.explain(FatJarUniverse.open(jarWithCaller))
+        val execWitness = report.effectWitnesses.first { it.effect == JvmEffect.JVM_EFFECT_PROCESS_EXEC }
+        assertEquals("SrcCaller.java", execWitness.sourceFile)
+        assertEquals(88, execWitness.lineNumber)
+        assertTrue(report.toText().contains("SrcCaller.java:88"))
+        assertTrue(report.toJson().contains("\"sourceFile\": \"SrcCaller.java\""))
+        assertTrue(report.toJson().contains("\"lineNumber\": 88"))
+
+        val manifest = SbobGenerator.sinkSites(FatJarUniverse.open(jarWithCaller))
+        val sinkSite = manifest.sinkSites.first { it.callerMethod.contains("SrcCaller#go") }
+        assertEquals("SrcCaller.java", sinkSite.sourceFile)
+        assertEquals(88, sinkSite.lineNumber)
+        assertTrue(manifest.toText().contains("line=88, source=SrcCaller.java"))
+        assertEquals(manifest, SinkSiteManifest.fromJson(manifest.toJson()))
+
+        val nastyReport =
+            report.copy(
+                jarName = "evil\u001B[31m\u001B]8;;http://bad\u0007\u202E.jar",
+                profileName = "prof\u2066\u061C",
+                ioSurface =
+                    SbobIoSurface(
+                        inboundEndpoints = listOf("/ep\u001B[31m\u202E"),
+                        environmentReads =
+                            listOf(
+                                DiscoveredConfigAccess(
+                                    source = ConfigSourceKind.ENV_VAR,
+                                    resolution = ConfigResolutionKind.LITERAL,
+                                    key = "TOK\u001B]8;;http://x\u0007\u200E",
+                                    tier = SinkSiteTier.APPLICATION,
+                                    callerMethods = listOf("C#m\u202E()V"),
+                                ),
+                            ),
+                    ),
+            )
+        val sanitizedText = nastyReport.toText()
+        assertFalse('\u001B' in sanitizedText)
+        assertFalse('\u202E' in sanitizedText)
+        assertFalse('\u2066' in sanitizedText)
+        assertFalse('\u061C' in sanitizedText)
+        assertFalse('\u200E' in sanitizedText)
+        val ioSb = StringBuilder()
+        nastyReport.ioSurface.appendText(ioSb)
+        assertFalse('\u001B' in ioSb.toString())
+        assertFalse('\u202E' in ioSb.toString())
+    }
+
+    @Test
+    fun `normalizes LineNumber(0) to null across explain sinkSites and X-Ray JSON and rejects unsafe SinkSiteManifest sourceFile`(
+        @TempDir tmp: Path,
+    ) {
+        val cf = ClassFile.of()
+        val appDesc = ClassDesc.ofInternalName("com/example/ZeroLine")
+        val appBytes =
+            cf.build(appDesc) { cb ->
+                cb.withFlags(ClassFile.ACC_PUBLIC)
+                cb.with(SourceFileAttribute.of("ZeroLine.java"))
+                cb.withMethodBody("main", MethodTypeDesc.ofDescriptor("([Ljava/lang/String;)V"), ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC) { code ->
+                    code
+                        .lineNumber(0)
+                        .invokestatic(ClassDesc.ofInternalName("java/lang/Runtime"), "getRuntime", MethodTypeDesc.ofDescriptor("()Ljava/lang/Runtime;"))
+                        .ldc(code.constantPool().stringEntry("/bin/echo"))
+                        .invokevirtual(
+                            ClassDesc.ofInternalName("java/lang/Runtime"),
+                            "exec",
+                            MethodTypeDesc.ofDescriptor("(Ljava/lang/String;)Ljava/lang/Process;"),
+                        ).pop()
+                        .return_()
+                }
+            }
+        val jar = tmp.resolve("zero-line.jar")
+        JarOutputStream(Files.newOutputStream(jar)).use { jos ->
+            jos.putNextEntry(JarEntry("META-INF/MANIFEST.MF"))
+            jos.write("Manifest-Version: 1.0\r\nMain-Class: com.example.ZeroLine\r\n\r\n".toByteArray(StandardCharsets.UTF_8))
+            jos.closeEntry()
+            jos.putNextEntry(JarEntry("com/example/ZeroLine.class"))
+            jos.write(appBytes)
+            jos.closeEntry()
+        }
+
+        val explain = SbobGenerator.explain(FatJarUniverse.open(jar))
+        assertTrue(explain.effectWitnesses.filter { it.emitterMethod.contains("ZeroLine#main") }.all { it.lineNumber == null })
+
+        val manifest = SbobGenerator.sinkSites(FatJarUniverse.open(jar))
+        val zeroSite = manifest.sinkSites.first { it.callerMethod.contains("ZeroLine#main") }
+        assertEquals(null, zeroSite.lineNumber)
+        val badManifestJson = manifest.toJson().replace("\"ZeroLine.java\"", "\"../Evil.java\"")
+        assertThrows<IllegalArgumentException> { SinkSiteManifest.fromJson(badManifestJson) }
+
+        val xray = DependencyXrayScanner.scanJar(jar)
+        assertTrue(
+            xray.artifacts
+                .single()
+                .witnesses
+                .all { it.lineNumber == null },
+        )
+        assertEquals(xray, XrayReport.fromJson(xray.toJson()))
     }
 }

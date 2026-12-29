@@ -37,6 +37,7 @@ public object XrayReportDiffer {
             XrayGuaranteeGapCode.ZIP_HYGIENE_FALLBACK,
             XrayGuaranteeGapCode.SHADED_OR_UNIDENTIFIED_ARTIFACT,
             XrayGuaranteeGapCode.DUPLICATE_COORDINATE_IN_SCAN,
+            XrayGuaranteeGapCode.DUPLICATE_CLASS_BYTECODE_DIVERGENCE,
             XrayGuaranteeGapCode.UNRESOLVED_IMAGE_JVM_PATH,
         )
 
@@ -81,6 +82,7 @@ public object XrayReportDiffer {
         val (readinessDiffs, nonJvmFileCountEscalated) =
             io.mazewall.sbob.core.internal.XrayReadinessRendererSupport
                 .diffReadiness(baseline, candidate)
+        val provenanceDiff = computeProvenanceDiff(baseline, candidate)
         return XrayDiffReport(
             baselineSubject = baseline.subjectName,
             candidateSubject = candidate.subjectName,
@@ -96,6 +98,7 @@ public object XrayReportDiffer {
             unchangedArtifactCount = unchanged,
             readinessDiffs = readinessDiffs,
             nonJvmFileCountEscalated = nonJvmFileCountEscalated,
+            provenanceDiff = provenanceDiff,
         )
     }
 
@@ -118,6 +121,14 @@ public object XrayReportDiffer {
         dirPath: Path,
         options: DependencyXrayOptions = DependencyXrayOptions(),
     ): Pair<XrayReport, XrayDiffReport> = scanAndDiff(baselinePath) { DependencyXrayScanner.scanDirectory(dirPath, options) }
+
+    /** Scans an explicit collection of JAR/WAR files and class directories against a baseline JSON lockfile. */
+    public fun diffAgainstFiles(
+        baselinePath: Path,
+        files: Collection<Path>,
+        subjectName: String,
+        options: DependencyXrayOptions = DependencyXrayOptions(),
+    ): Pair<XrayReport, XrayDiffReport> = scanAndDiff(baselinePath) { DependencyXrayScanner.scanFiles(files, subjectName, options) }
 
     /** Scans an OCI/Docker image archive or layout dir against a baseline JSON lockfile. */
     public fun diffAgainstImage(
@@ -238,10 +249,10 @@ public object XrayReportDiffer {
         val isEscalated = hasMatchedEscalation(provisional, shaChanged)
         if (!isEscalated && !hasBenignChange(provisional, shaChanged)) return null
         val witnessCategories = buildWitnessCategories(addedEffects, addedClinit, addedRisks)
-        val baseWitnesses = base.witnesses.toSet()
+        val baseWitnessKeys = base.witnesses.mapTo(HashSet()) { Triple(it.category, it.caller, it.detail) }
         return provisional.copy(
             status = if (isEscalated) XrayArtifactDiffStatus.ESCALATED else XrayArtifactDiffStatus.CHANGED_NO_ESCALATION,
-            newWitnesses = cand.witnesses.filter { it.category in witnessCategories && it !in baseWitnesses },
+            newWitnesses = cand.witnesses.filter { it.category in witnessCategories && Triple(it.category, it.caller, it.detail) !in baseWitnessKeys },
             isEscalated = isEscalated,
         )
     }
@@ -345,6 +356,23 @@ public object XrayReportDiffer {
             isGlobal && (baseSeverity == null || gap.severity.ordinal > baseSeverity)
         }
     }
+
+    private fun computeProvenanceDiff(
+        baseline: XrayReport,
+        candidate: XrayReport,
+    ): XrayProvenanceDiff? =
+        if (baseline.analyzerVersion != candidate.analyzerVersion ||
+            baseline.catalogSha256 != candidate.catalogSha256
+        ) {
+            XrayProvenanceDiff(
+                baselineAnalyzerVersion = baseline.analyzerVersion,
+                candidateAnalyzerVersion = candidate.analyzerVersion,
+                baselineCatalogSha256 = baseline.catalogSha256,
+                candidateCatalogSha256 = candidate.catalogSha256,
+            )
+        } else {
+            null
+        }
 
     private fun <T> addedDistinct(
         base: List<T>,

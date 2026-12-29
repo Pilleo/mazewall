@@ -4,6 +4,7 @@ import io.mazewall.sbob.core.ClasspathUniverse
 import io.mazewall.sbob.core.MethodSignature
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.SbobFailureException
+import java.lang.classfile.Attributes
 import java.lang.classfile.ClassFile
 import java.lang.classfile.ClassModel
 import java.lang.classfile.MethodModel
@@ -26,6 +27,7 @@ internal class HierarchyIndex(
     private val supertypesCache = HashMap<String, Set<String>>()
     private val methodResolutionCache = HashMap<MethodSignature, MethodSignature?>()
     private val methodSignaturesCache = HashMap<String, Set<MethodSignature>>()
+    private val sourceFileCache = HashMap<String, String?>()
     private val sinkSubtypesCache: Set<String> by lazy(LazyThreadSafetyMode.NONE) {
         SinkCatalog.knownSinkOwners
             .flatMapTo(HashSet()) { owner -> subtypesOf(owner) }
@@ -92,6 +94,24 @@ internal class HierarchyIndex(
     }
 
     fun modelOf(cls: String): ClassModel? = parsedModels[cls]
+
+    /**
+     * Returns the validated `SourceFile` basename attribute for [internalName], or `null` if absent
+     * or unsafe (blank, path separators, `..`, `.`, control chars, or BiDi controls).
+     */
+    fun sourceFileOf(internalName: String): String? {
+        if (sourceFileCache.containsKey(internalName)) {
+            return sourceFileCache[internalName]
+        }
+        val raw =
+            parsedModels[internalName]
+                ?.findAttribute(Attributes.sourceFile())
+                ?.map { it.sourceFile().stringValue() }
+                ?.orElse(null)
+        val validated = raw?.takeIf(XrayReportRenderer::isSafeSourceFileName)
+        sourceFileCache[internalName] = validated
+        return validated
+    }
 
     fun findMethod(sig: MethodSignature): MethodModel? = methodsByClass[sig.owner]?.get("${sig.name}${sig.descriptor}")
 

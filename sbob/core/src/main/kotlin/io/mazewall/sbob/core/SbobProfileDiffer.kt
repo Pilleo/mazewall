@@ -243,38 +243,55 @@ public data class SbobProfileDiff(
 
     private fun buildSarifFindings(): List<SarifFinding> {
         val findings = mutableListOf<SarifFinding>()
+        val cand = MarkdownSanitizer.sanitizeTerminal(candidateProfileName)
         addedSteadyStateEffects.forEach { fx ->
-            findings.add(SarifFinding("SBOB-DIFF-STEADY-EFFECT", "Added steady-state effect ${fx.name} in $candidateProfileName", candidateProfileName))
+            findings.add(SarifFinding("SBOB-DIFF-STEADY-EFFECT", "Added steady-state effect ${fx.name} in $cand", candidateProfileName))
         }
         addedStartupEffects.forEach { fx ->
-            findings.add(SarifFinding("SBOB-DIFF-STARTUP-EFFECT", "Added startup effect ${fx.name} in $candidateProfileName", candidateProfileName))
+            findings.add(SarifFinding("SBOB-DIFF-STARTUP-EFFECT", "Added startup effect ${fx.name} in $cand", candidateProfileName))
         }
         addedEnvVars.forEach { env ->
-            findings.add(SarifFinding("SBOB-DIFF-ENV-VAR", "Added environment variable read '$env' in $candidateProfileName", candidateProfileName))
+            findings.add(
+                SarifFinding("SBOB-DIFF-ENV-VAR", "Added environment variable read '${MarkdownSanitizer.sanitizeTerminal(env)}' in $cand", candidateProfileName),
+            )
         }
         addedSystemProperties
             .filter { it == UNRESOLVED_SYSPROP_MARKER || it == FULL_SYSPROPS_MARKER }
             .forEach { prop ->
-                findings.add(SarifFinding("SBOB-DIFF-SYSPROP", "Added wildcard system property read '$prop' in $candidateProfileName", candidateProfileName))
+                findings.add(
+                    SarifFinding("SBOB-DIFF-SYSPROP", "Added wildcard system property read '${MarkdownSanitizer.sanitizeTerminal(prop)}' in $cand", candidateProfileName),
+                )
             }
         addedBundledNativeLibraries.forEach { lib ->
-            findings.add(SarifFinding("SBOB-DIFF-NATIVE-LIB", "Added or changed bundled native library '$lib' in $candidateProfileName", lib.substringBefore(" (sha256:")))
+            findings.add(
+                SarifFinding(
+                    "SBOB-DIFF-NATIVE-LIB",
+                    "Added or changed bundled native library '${MarkdownSanitizer.sanitizeTerminal(lib)}' in $cand",
+                    lib.substringBefore(" (sha256:"),
+                ),
+            )
         }
         addedJdkModules.forEach { mod ->
-            findings.add(SarifFinding("SBOB-DIFF-JDK-MODULE", "Added JDK module '$mod' in $candidateProfileName", candidateProfileName))
+            findings.add(
+                SarifFinding("SBOB-DIFF-JDK-MODULE", "Added JDK module '${MarkdownSanitizer.sanitizeTerminal(mod)}' in $cand", candidateProfileName),
+            )
         }
         if (requiresNativeAccessEscalated) {
-            findings.add(SarifFinding("SBOB-DIFF-NATIVE-ACCESS", "requiresNativeAccess escalated from false to true in $candidateProfileName", candidateProfileName))
+            findings.add(SarifFinding("SBOB-DIFF-NATIVE-ACCESS", "requiresNativeAccess escalated from false to true in $cand", candidateProfileName))
         }
         addedWaiverIds.forEach { id ->
-            findings.add(SarifFinding("SBOB-DIFF-WAIVER", "Added or widened waiver/exception '$id' in $candidateProfileName", candidateProfileName))
+            findings.add(
+                SarifFinding("SBOB-DIFF-WAIVER", "Added or widened waiver/exception '${MarkdownSanitizer.sanitizeTerminal(id)}' in $cand", candidateProfileName),
+            )
         }
         scopedEntrypointEscalations.forEach { esc ->
             val msg =
                 if (esc.id.endsWith(REMOVED_SCOPE_SUFFIX)) {
-                    "Scoped entrypoint '${esc.id.removeSuffix(REMOVED_SCOPE_SUFFIX)}' was removed in $candidateProfileName"
+                    val safeId = MarkdownSanitizer.sanitizeTerminal(esc.id.removeSuffix(REMOVED_SCOPE_SUFFIX))
+                    "Scoped entrypoint '$safeId' was removed in $cand"
                 } else {
-                    "Scoped entrypoint '${esc.id}' added effects: ${esc.addedEffects.joinToString(", ") { it.name }}"
+                    val safeId = MarkdownSanitizer.sanitizeTerminal(esc.id)
+                    "Scoped entrypoint '$safeId' added effects: ${esc.addedEffects.joinToString(", ") { it.name }}"
                 }
             findings.add(SarifFinding("SBOB-DIFF-SCOPED-ENTRYPOINT", msg, candidateProfileName))
         }

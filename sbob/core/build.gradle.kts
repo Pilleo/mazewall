@@ -74,6 +74,26 @@ tasks.register<JavaExec>("generateJdkSinkCatalog") {
     )
 }
 
+val coreVersion = project.version.toString()
+val generatedVersionResourceDir = layout.buildDirectory.dir("generated/sbob-core-version")
+val generateSbobCoreVersionProperties =
+    tasks.register("generateSbobCoreVersionProperties") {
+        val outputDir = generatedVersionResourceDir
+        val versionValue = coreVersion
+        inputs.property("version", versionValue)
+        outputs.dir(outputDir)
+        doLast {
+            val target = outputDir.get().file("io/mazewall/sbob/core/sbob-core-version.properties").asFile
+            target.parentFile.mkdirs()
+            target.writeText("version=$versionValue\n", Charsets.UTF_8)
+        }
+    }
+
+tasks.named<org.gradle.language.jvm.tasks.ProcessResources>("processResources") {
+    dependsOn(generateSbobCoreVersionProperties)
+    from(generatedVersionResourceDir)
+}
+
 pitest {
     targetClasses.set(
         setOf(
@@ -127,6 +147,7 @@ pitest {
             "io.mazewall.sbob.core.PosixTarAndOciImageReaderTest",
             "io.mazewall.sbob.core.XrayLoaderAndRendererPitestTest",
             "io.mazewall.sbob.core.XrayDiffAndCodecPitestTest",
+            "io.mazewall.sbob.core.XrayProvenanceAndSarifPitestTest",
             "io.mazewall.sbob.core.DependencyXrayUrlSinkRegressionTest",
             "io.mazewall.sbob.core.DependencyXrayUrlSinkRound3Test",
             "io.mazewall.sbob.core.EnforcementReadinessAnalyzerTest",

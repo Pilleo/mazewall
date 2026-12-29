@@ -1,5 +1,6 @@
 package io.mazewall.sbob.core
 
+import io.mazewall.sbob.core.internal.MarkdownSanitizer
 import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.SbobJvmProfile
 import kotlinx.serialization.json.Json
@@ -27,7 +28,28 @@ public data class EffectWitness(
     public val origin: String,
     public val matchedSummaryId: String?,
     public val witnessChain: List<String>,
-)
+    public val sourceFile: String? = null,
+    public val lineNumber: Int? = null,
+) {
+    /** Binary-compatible 6-argument constructor omitting source provenance fields. */
+    public constructor(
+        effect: JvmEffect,
+        phase: ExplanationWindow,
+        emitterMethod: String,
+        origin: String,
+        matchedSummaryId: String?,
+        witnessChain: List<String>,
+    ) : this(
+        effect = effect,
+        phase = phase,
+        emitterMethod = emitterMethod,
+        origin = origin,
+        matchedSummaryId = matchedSummaryId,
+        witnessChain = witnessChain,
+        sourceFile = null,
+        lineNumber = null,
+    )
+}
 
 /** Summary report for an unsummarized library JAR that emitted one or more OS effects. */
 public data class UnsummarizedLibraryReport(
@@ -107,8 +129,8 @@ public data class SbobExplainReport(
 
     private fun appendHeader(sb: StringBuilder) {
         sb.appendLine("SBoB Explain Report")
-        sb.appendLine("  jarName: $jarName")
-        sb.appendLine("  profileName: $profileName")
+        sb.appendLine("  jarName: ${term(jarName)}")
+        sb.appendLine("  profileName: ${term(profileName)}")
         sb.appendLine("  canonicalContentSha256: $canonicalContentSha256")
         sb.appendLine("  appliedWaivers: ${formatNames(appliedWaiverIds)}")
         sb.appendLine("  boundedLibraryEscapeCount: $boundedLibraryEscapeCount")
@@ -135,10 +157,11 @@ public data class SbobExplainReport(
             sb.appendLine("  (none)")
         } else {
             for (witness in filtered) {
-                val summarySuffix = witness.matchedSummaryId?.let { " summary=$it" }.orEmpty()
-                sb.appendLine("  - ${witness.effect.name} origin=${witness.origin}$summarySuffix")
-                sb.appendLine("    emitter: ${witness.emitterMethod}")
-                sb.appendLine("    chain: ${witness.witnessChain.joinToString(" -> ")}")
+                val summarySuffix = witness.matchedSummaryId?.let { " summary=${term(it)}" }.orEmpty()
+                val sourceSuffix = formatSourceSuffix(witness.sourceFile, witness.lineNumber)
+                sb.appendLine("  - ${witness.effect.name} origin=${term(witness.origin)}$summarySuffix")
+                sb.appendLine("    emitter: ${term(witness.emitterMethod)}$sourceSuffix")
+                sb.appendLine("    chain: ${witness.witnessChain.joinToString(" -> ") { term(it) }}")
             }
         }
         sb.appendLine()
@@ -150,8 +173,8 @@ public data class SbobExplainReport(
             sb.appendLine("  (none)")
         } else {
             for (summary in appliedLibrarySummaries) {
-                val version = summary.matchedVersion ?: "unknown"
-                sb.appendLine("  - ${summary.id} jar=${summary.matchedJar} version=$version")
+                val version = term(summary.matchedVersion ?: "unknown")
+                sb.appendLine("  - ${term(summary.id)} jar=${term(summary.matchedJar)} version=$version")
                 sb.appendLine("    cappedEffects: ${formatEffects(summary.cappedEffects)}")
             }
         }
@@ -165,10 +188,12 @@ public data class SbobExplainReport(
             return
         }
         for (lib in unsummarizedLibraries) {
-            sb.appendLine("  - ${lib.jarName} suggestedModule=${lib.suggestedModule}")
+            val safeJar = term(lib.jarName)
+            val safeModule = term(lib.suggestedModule)
+            sb.appendLine("  - $safeJar suggestedModule=$safeModule")
             sb.appendLine("    startupEffects: ${formatEffects(lib.emittedStartupEffects)}")
             sb.appendLine("    steadyStateEffects: ${formatEffects(lib.emittedSteadyStateEffects)}")
-            sb.appendLine("    hint: add a capability-summary.json entry or sbob.libraryCapabilities override for '${lib.suggestedModule}'")
+            sb.appendLine("    hint: add a capability-summary.json entry or sbob.libraryCapabilities override for '$safeModule'")
         }
     }
 
@@ -199,6 +224,8 @@ public data class SbobExplainReport(
                         put("origin", witness.origin)
                         witness.matchedSummaryId?.let { put("matchedSummaryId", it) }
                         put("witnessChain", stringListJsonArray(witness.witnessChain))
+                        witness.sourceFile?.let { put("sourceFile", it) }
+                        witness.lineNumber?.let { put("lineNumber", it) }
                     },
                 )
             }
@@ -244,7 +271,20 @@ public data class SbobExplainReport(
 
     private fun formatEffects(effects: List<JvmEffect>): String = if (effects.isEmpty()) "(none)" else effects.joinToString(", ") { it.name }
 
-    private fun formatNames(values: List<String>): String = if (values.isEmpty()) "(none)" else values.joinToString(", ")
+    private fun formatNames(values: List<String>): String = if (values.isEmpty()) "(none)" else values.joinToString(", ") { term(it) }
+
+    private fun formatSourceSuffix(
+        sourceFile: String?,
+        lineNumber: Int?,
+    ): String =
+        when {
+            sourceFile != null && lineNumber != null -> " (${term(sourceFile)}:$lineNumber)"
+            sourceFile != null -> " (${term(sourceFile)})"
+            lineNumber != null -> " (:$lineNumber)"
+            else -> ""
+        }
+
+    private fun term(value: String): String = MarkdownSanitizer.sanitizeTerminal(value)
 
     private companion object {
         val PRETTY_JSON: Json = Json { prettyPrint = true }

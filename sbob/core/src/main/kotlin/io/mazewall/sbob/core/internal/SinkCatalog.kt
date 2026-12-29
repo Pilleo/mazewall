@@ -4,6 +4,7 @@ import io.mazewall.sbob.core.MethodSignature
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.SbobFailureException
+import io.mazewall.sbob.schema.Sha256
 import java.nio.charset.StandardCharsets
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
@@ -33,9 +34,12 @@ internal object SinkCatalog {
         val exact: List<CatalogEntry>,
         val openOptions: Set<MethodSignature>,
         val randomAccessModes: Set<MethodSignature>,
+        val catalogSha256: String,
     )
 
     private val parsed: ParsedCatalog = loadCatalog()
+
+    val catalogSha256: String = parsed.catalogSha256
 
     val allEntries: List<CatalogEntry> = parsed.exact
 
@@ -75,7 +79,9 @@ internal object SinkCatalog {
         val stream =
             SinkCatalog::class.java.getResourceAsStream(RESOURCE_PATH)
                 ?: throw SbobFailureException(ExitCode.ERR_INVALID_CONFIGURATION, "Missing sink catalog resource $RESOURCE_PATH")
-        val lines = stream.use { String(it.readAllBytes(), StandardCharsets.UTF_8) }.lines()
+        val rawBytes = stream.use { it.readAllBytes() }
+        val catalogSha256 = Sha256.hex(rawBytes)
+        val lines = String(rawBytes, StandardCharsets.UTF_8).lines()
         val exact = mutableListOf<CatalogEntry>()
         val openOptions = linkedSetOf<MethodSignature>()
         val randomAccess = linkedSetOf<MethodSignature>()
@@ -86,7 +92,7 @@ internal object SinkCatalog {
                 parseCatalogLine(line, exact, openOptions, randomAccess, seenSignatures)
             }
         }
-        return ParsedCatalog(exact, openOptions, randomAccess)
+        return ParsedCatalog(exact, openOptions, randomAccess, catalogSha256)
     }
 
     private fun parseCatalogLine(

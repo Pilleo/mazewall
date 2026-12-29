@@ -180,6 +180,7 @@ internal object EnforcementReadinessAnalyzer {
             XrayGuaranteeGapCode.ZIP_HYGIENE_FALLBACK,
             XrayGuaranteeGapCode.SHADED_OR_UNIDENTIFIED_ARTIFACT,
             XrayGuaranteeGapCode.DUPLICATE_COORDINATE_IN_SCAN,
+            XrayGuaranteeGapCode.DUPLICATE_CLASS_BYTECODE_DIVERGENCE,
             -> {
                 acc.caveats.add(gap.code.name)
                 acc.raiseTier(ControlReadinessTier.CANDIDATE_WITH_STATIC_CAVEATS)

@@ -125,6 +125,26 @@ internal object CliFileIoSupport {
         return outAbs
     }
 
+    fun validateReadableNoSymlink(
+        path: Path,
+        label: String,
+    ): Path {
+        val abs = path.toAbsolutePath()
+        val norm = abs.normalize()
+        if (Files.isSymbolicLink(path) || Files.isSymbolicLink(norm)) {
+            failConfig("Refusing to read symlinked $label: $path")
+        }
+        validateNoSymlinkBeforeDotDot(abs, path, label)
+        if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS) || Files.isDirectory(norm, LinkOption.NOFOLLOW_LINKS)) {
+            failConfig("Expected regular file for $label, got directory: $path")
+        }
+        val parent = norm.parent ?: failConfig("No parent directory for $label: $path")
+        if (Files.isSymbolicLink(parent)) {
+            failConfig("Refusing to read $label inside symlinked directory: $parent")
+        }
+        return norm
+    }
+
     private fun validateNoSymlinkBeforeDotDot(
         abs: Path,
         displayPath: Path,

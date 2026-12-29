@@ -98,7 +98,7 @@ internal object GradleTaskIoSupport {
         }
     }
 
-    private fun validateOutputTarget(dest: Path): Path {
+    fun validateOutputTarget(dest: Path): Path {
         val abs = dest.toAbsolutePath()
         val outAbs = abs.normalize()
         if (Files.isSymbolicLink(dest) || Files.isSymbolicLink(outAbs)) {

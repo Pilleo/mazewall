@@ -86,6 +86,21 @@ public object DependencyXrayScanner {
         }
     }
 
+    /** Scans an explicit collection of JAR/WAR files and loose class directories (e.g., a Gradle classpath). */
+    public fun scanFiles(
+        files: Collection<Path>,
+        subjectName: String,
+        options: DependencyXrayOptions = DependencyXrayOptions(),
+    ): XrayReport {
+        requirePositiveWitnessLimit(options)
+        return JdkRuntimeIndex.open(options.targetJdkHome).use { jdkIndex ->
+            val hostFeature = Runtime.version().feature()
+            val pinnedFeature = options.targetJdkHome?.let { jdkIndex.featureVersion }
+            val loadResult = XrayArtifactLoader.loadFromPaths(files, subjectName, hostFeature, pinnedFeature)
+            XrayArtifactAnalyzer.analyze(subjectName, loadResult, imageContext = null, options = options, jdkIndex = jdkIndex)
+        }
+    }
+
     private fun requirePositiveWitnessLimit(options: DependencyXrayOptions) {
         if (options.maxWitnessesPerCategory < 1) {
             throw SbobFailureException(

@@ -92,6 +92,20 @@ public data class XrayControlReadinessDiff(
     public val regressed: Boolean = false,
 )
 
+/** Provenance delta comparing analyzer version and sink catalog digest across two [XrayReport] snapshots. */
+public data class XrayProvenanceDiff(
+    public val baselineAnalyzerVersion: String?,
+    public val candidateAnalyzerVersion: String?,
+    public val baselineCatalogSha256: String?,
+    public val candidateCatalogSha256: String?,
+) {
+    /** True when either analyzer version or sink catalog SHA-256 differs between baseline and candidate. */
+    public val hasDrift: Boolean
+        get() =
+            baselineAnalyzerVersion != candidateAnalyzerVersion ||
+                baselineCatalogSha256 != candidateCatalogSha256
+}
+
 /** Complete capability lockfile diff between a baseline and candidate [XrayReport]. */
 public data class XrayDiffReport(
     public val baselineSubject: String,
@@ -108,8 +122,9 @@ public data class XrayDiffReport(
     public val unchangedArtifactCount: Int = 0,
     public val readinessDiffs: List<XrayControlReadinessDiff> = emptyList(),
     public val nonJvmFileCountEscalated: Boolean = false,
+    public val provenanceDiff: XrayProvenanceDiff? = null,
 ) {
-    /** Binary-compatible 12-argument constructor omitting derived enforcement readiness diff fields. */
+    /** Binary-compatible 12-argument constructor omitting derived enforcement readiness and provenance diff fields. */
     public constructor(
         baselineSubject: String,
         candidateSubject: String,
@@ -138,6 +153,41 @@ public data class XrayDiffReport(
         unchangedArtifactCount = unchangedArtifactCount,
         readinessDiffs = emptyList(),
         nonJvmFileCountEscalated = false,
+        provenanceDiff = null,
+    )
+
+    /** Binary-compatible 14-argument constructor omitting [provenanceDiff]. */
+    public constructor(
+        baselineSubject: String,
+        candidateSubject: String,
+        baselineCompleteness: XrayCompleteness,
+        candidateCompleteness: XrayCompleteness,
+        completenessRegressed: Boolean,
+        baselineUnanalyzedCount: Int,
+        candidateUnanalyzedCount: Int,
+        imagePostureDiff: XrayImagePostureDiff?,
+        addedGlobalGaps: List<XrayGuaranteeGap>,
+        candidateGuaranteeGaps: List<XrayGuaranteeGap>,
+        artifactDiffs: List<XrayArtifactDiff>,
+        unchangedArtifactCount: Int,
+        readinessDiffs: List<XrayControlReadinessDiff>,
+        nonJvmFileCountEscalated: Boolean,
+    ) : this(
+        baselineSubject = baselineSubject,
+        candidateSubject = candidateSubject,
+        baselineCompleteness = baselineCompleteness,
+        candidateCompleteness = candidateCompleteness,
+        completenessRegressed = completenessRegressed,
+        baselineUnanalyzedCount = baselineUnanalyzedCount,
+        candidateUnanalyzedCount = candidateUnanalyzedCount,
+        imagePostureDiff = imagePostureDiff,
+        addedGlobalGaps = addedGlobalGaps,
+        candidateGuaranteeGaps = candidateGuaranteeGaps,
+        artifactDiffs = artifactDiffs,
+        unchangedArtifactCount = unchangedArtifactCount,
+        readinessDiffs = readinessDiffs,
+        nonJvmFileCountEscalated = nonJvmFileCountEscalated,
+        provenanceDiff = null,
     )
 
     /** True when any enforcement control regressed to a higher risk rank or non-JVM image content crossed `0 -> >0`. */

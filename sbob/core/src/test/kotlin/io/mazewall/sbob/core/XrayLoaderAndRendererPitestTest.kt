@@ -791,4 +791,130 @@ class XrayLoaderAndRendererPitestTest {
         }
         return out.toByteArray()
     }
+
+    @Test
+    fun `renders analyzer provenance witness source locations and sanitized markdown call chains`() {
+        val sha = "abcdef0123456789".repeat(4)
+        val report =
+            XrayReport(
+                subjectName = "prov-app",
+                completeness = XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS,
+                analyzerVersion = "1.2.3\u001B[31m\u202E",
+                catalogSha256 = sha,
+                artifacts =
+                    listOf(
+                        XrayArtifactReport(
+                            id = "com.acme:prov",
+                            sha256 = "a".repeat(64),
+                            location = "prov.jar",
+                            roles = listOf(XrayArtifactRole.LIBRARY),
+                            witnesses =
+                                listOf(
+                                    XrayWitness(
+                                        category = "JVM_EFFECT_PROCESS_EXEC",
+                                        caller = "com/acme/A#run()V",
+                                        detail = "ProcessBuilder#start",
+                                        callChain = listOf("com/acme/Entry#main()V", "com/acme/A#run`tick|pipe\u001B[31m\u202E()V"),
+                                        sourceFile = "A.java",
+                                        lineNumber = 42,
+                                    ),
+                                    XrayWitness("INFO", "com/acme/B#f()V", "source only", emptyList(), sourceFile = "B.java", lineNumber = null),
+                                    XrayWitness("INFO", "com/acme/C#g()V", "line only", emptyList(), sourceFile = null, lineNumber = 7),
+                                    XrayWitness("INFO", "com/acme/D#h()V", "none", emptyList(), sourceFile = null, lineNumber = null),
+                                ),
+                        ),
+                    ),
+            )
+        val text = report.toText()
+        assertTrue(text.contains("Analyzer: version=1.2.3 | catalogSha256=abcdef012345"))
+        assertFalse(text.contains("abcdef0123456789"))
+        assertFalse(text.contains("\u001B"))
+        assertFalse(text.contains("\u202E"))
+        assertTrue(text.contains("witness [JVM_EFFECT_PROCESS_EXEC] com/acme/A#run()V (A.java:42) — ProcessBuilder#start"))
+        assertTrue(text.contains("witness [INFO] com/acme/B#f()V (B.java) — source only"))
+        assertTrue(text.contains("witness [INFO] com/acme/C#g()V (:7) — line only"))
+        assertTrue(text.contains("witness [INFO] com/acme/D#h()V — none"))
+
+        val md = report.toMarkdown()
+        assertTrue(md.contains("**Analyzer:** version=`1.2.3` | catalogSha256=`abcdef012345`"))
+        assertFalse(md.contains("\u001B"))
+        assertFalse(md.contains("\u202E"))
+        assertTrue(md.contains("`com/acme/A#run()V` (`A.java:42`)"))
+        assertTrue(md.contains("`com/acme/B#f()V` (`B.java`)"))
+        assertTrue(md.contains("`com/acme/C#g()V` (:7)"))
+        assertTrue(md.contains("`com/acme/D#h()V` — none"))
+        assertTrue(md.contains("[chain: `com/acme/Entry#main()V` -> ``com/acme/A#run`tick|pipe()V``]"))
+
+        val json = report.toJson()
+        val parsed = XrayReport.fromJson(json)
+        assertEquals(report, parsed)
+        assertTrue(json.contains("\"catalogSha256\":\"$sha\""))
+        assertTrue(json.contains("\"sourceFile\":\"A.java\""))
+        assertTrue(json.contains("\"lineNumber\":42"))
+
+        val html = report.toHtml()
+        assertFalse(html.contains("innerHTML"))
+        assertTrue(html.contains("report.analyzerVersion"))
+        assertTrue(html.contains("report.catalogSha256"))
+        assertTrue(html.contains("formatWitnessLocation(w)"))
+        assertTrue(html.contains("String(report.catalogSha256).slice(0, 12)"))
+
+        val verOnly = report.copy(catalogSha256 = null)
+        assertTrue(verOnly.toText().contains("Analyzer: version=1.2.3\n"))
+        assertTrue(verOnly.toMarkdown().contains("**Analyzer:** version=`1.2.3`\n"))
+        val catOnly = report.copy(analyzerVersion = null)
+        assertTrue(catOnly.toText().contains("Analyzer: catalogSha256=abcdef012345\n"))
+        assertTrue(catOnly.toMarkdown().contains("**Analyzer:** catalogSha256=`abcdef012345`\n"))
+        val noProv = report.copy(analyzerVersion = null, catalogSha256 = null)
+        assertFalse(noProv.toText().contains("Analyzer:"))
+        assertFalse(noProv.toMarkdown().contains("**Analyzer:**"))
+
+        assertTrue(XrayReportRenderer.isSafeSourceFileName("Foo\$Bar.java"))
+        for (bad in listOf("", "   ", ".", "a/b.java", "a\\b.java", "../Evil.java", "a..b.java", "Evil\n.java", "Evil\u202E.java", "Evil\u061C.java")) {
+            assertFalse(XrayReportRenderer.isSafeSourceFileName(bad), "Expected rejected sourceFile: $bad")
+        }
+    }
+
+    @Test
+    fun `loadFromPaths deduplicates canonical inputs handles class dirs missing paths and symlinks`() {
+        val hostFeature = Runtime.version().feature()
+        val jarA = tempDir.resolve("a.jar")
+        writeJar(
+            jarA,
+            mapOf(
+                "META-INF/maven/com.p/a/pom.properties" to "groupId=com.p\nartifactId=a\nversion=1.0\n".toByteArray(),
+                "com/p/A.class" to buildBenignClass("com/p/A"),
+            ),
+        )
+        val classesDir = Files.createDirectories(tempDir.resolve("classes/com/p"))
+        Files.write(classesDir.resolve("B.class"), buildBenignClass("com/p/B"))
+        val linkToJarA = tempDir.resolve("link-a.jar")
+        Files.createSymbolicLink(linkToJarA, jarA)
+        val brokenLink = tempDir.resolve("dangling.jar")
+        Files.createSymbolicLink(brokenLink, tempDir.resolve("nope.jar"))
+        val missingFile = tempDir.resolve("missing.jar")
+
+        val aliasNoExt = tempDir.resolve("alias_no_ext")
+        Files.createSymbolicLink(aliasNoExt, jarA)
+        val loaded =
+            XrayArtifactLoader.loadFromPaths(
+                files = listOf(aliasNoExt, jarA, linkToJarA, tempDir.resolve("classes"), missingFile, missingFile, brokenLink),
+                subjectName = "multi",
+                hostJdkFeature = hostFeature,
+            )
+        assertEquals(2, loaded.units.size)
+        assertTrue(loaded.units.any { it.id == "com.p:a" && it.location == "a.jar" })
+        assertTrue(loaded.units.any { "com/p/B" in it.universe.allClassNames })
+        assertEquals(1, loaded.globalGaps.count { it.code == XrayGuaranteeGapCode.UNANALYZED_ARTIFACT && it.subject.contains("missing.jar") })
+        assertTrue(loaded.globalGaps.any { it.code == XrayGuaranteeGapCode.UNANALYZED_ARTIFACT && it.subject.contains("dangling.jar") })
+
+        val loadedAliasOnly =
+            XrayArtifactLoader.loadFromPaths(
+                files = listOf(aliasNoExt),
+                subjectName = "alias-only",
+                hostJdkFeature = hostFeature,
+            )
+        assertEquals(1, loadedAliasOnly.units.size)
+        assertEquals("com.p:a", loadedAliasOnly.units.single().id)
+    }
 }

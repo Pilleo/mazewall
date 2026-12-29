@@ -1,6 +1,7 @@
 package io.mazewall.sbob.core
 
 import io.mazewall.sbob.core.internal.MarkdownSanitizer
+import io.mazewall.sbob.core.internal.XrayReportRenderer
 import io.mazewall.sbob.schema.JvmEffect
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -87,7 +88,44 @@ public data class SinkSite(
     public val reachableFromRoots: List<String> = emptyList(),
     public val witnessChain: List<String> = emptyList(),
     public val argumentHint: StaticHoleArgument = StaticHoleArgument.Unresolved,
-)
+    public val sourceFile: String? = null,
+) {
+    /** Binary-compatible 15-argument constructor omitting [sourceFile]. */
+    public constructor(
+        id: String,
+        tier: SinkSiteTier,
+        callerMethod: String,
+        sinkCallee: String,
+        bytecodeIndex: Int,
+        lineNumber: Int?,
+        occurrenceOrdinal: Int,
+        originKind: SinkOriginKind,
+        originLabel: String,
+        matchedSummaryId: String?,
+        phase: SinkReachabilityWindow,
+        effects: List<JvmEffect>,
+        reachableFromRoots: List<String>,
+        witnessChain: List<String>,
+        argumentHint: StaticHoleArgument,
+    ) : this(
+        id = id,
+        tier = tier,
+        callerMethod = callerMethod,
+        sinkCallee = sinkCallee,
+        bytecodeIndex = bytecodeIndex,
+        lineNumber = lineNumber,
+        occurrenceOrdinal = occurrenceOrdinal,
+        originKind = originKind,
+        originLabel = originLabel,
+        matchedSummaryId = matchedSummaryId,
+        phase = phase,
+        effects = effects,
+        reachableFromRoots = reachableFromRoots,
+        witnessChain = witnessChain,
+        argumentHint = argumentHint,
+        sourceFile = null,
+    )
+}
 
 /** Attribution root (enforced scope or `@Scheduled` task) with O(V) spanning-tree witness chains. */
 public data class AttributionRoot(
@@ -187,7 +225,8 @@ public data class SinkSiteManifest(
             sb.appendLine("  (none)")
         } else {
             for (site in sites) {
-                val loc = site.lineNumber?.let { "bci=${site.bytecodeIndex}, line=$it" } ?: "bci=${site.bytecodeIndex}"
+                val baseLoc = site.lineNumber?.let { "bci=${site.bytecodeIndex}, line=$it" } ?: "bci=${site.bytecodeIndex}"
+                val loc = site.sourceFile?.let { "$baseLoc, source=${term(it)}" } ?: baseLoc
                 val lit = (site.argumentHint as? StaticHoleArgument.StaticLiteral)?.let { " literal=${term(it.value)}" }.orEmpty()
                 sb.appendLine("  - [${term(site.id)}] ${site.phase.name} ($loc)$lit ${site.effects.joinToString(",") { it.name }}")
                 sb.appendLine("    ${term(site.callerMethod)} -> ${term(site.sinkCallee)}")
@@ -288,6 +327,7 @@ public data class SinkSiteManifest(
                 put("sinkCallee", site.sinkCallee)
                 put("bytecodeIndex", site.bytecodeIndex)
                 site.lineNumber?.let { put("lineNumber", it) }
+                site.sourceFile?.let { put("sourceFile", it) }
                 put("occurrenceOrdinal", site.occurrenceOrdinal)
                 put("originKind", site.originKind.name)
                 put("originLabel", site.originLabel)
@@ -325,6 +365,12 @@ public data class SinkSiteManifest(
                 reachableFromRoots = obj.strList("reachableFromRoots"),
                 witnessChain = obj.strList("witnessChain"),
                 argumentHint = decodeArgumentHint(obj.optObject("argumentHint")),
+                sourceFile =
+                    obj.optString("sourceFile")?.also { raw ->
+                        require(XrayReportRenderer.isSafeSourceFileName(raw)) {
+                            "Invalid sourceFile '$raw' in SinkSiteManifest JSON"
+                        }
+                    },
             )
 
         private fun decodeArgumentHint(obj: JsonObject?): StaticHoleArgument =

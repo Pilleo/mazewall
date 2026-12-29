@@ -18,9 +18,15 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
 
 // @ref: docs/architecture/proposal-sbob-xray-diff.md
 
@@ -33,22 +39,43 @@ internal object XrayReportJsonCodec {
     private const val UTF8_4BYTE_LEN = 4L
 
     fun readPath(path: Path): XrayReport {
-        if (!Files.isRegularFile(path)) {
-            invalidInput("Missing X-Ray JSON file: $path")
-        }
-        val size =
+        val attrs =
             try {
-                Files.size(path)
+                Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+            } catch (_: NoSuchFileException) {
+                invalidInput("Missing X-Ray JSON file: $path")
             } catch (ex: IOException) {
                 invalidInput("Failed to stat X-Ray JSON file '$path': ${ex.message.orEmpty()}", ex)
             }
-        if (size > MAX_JSON_BYTES) {
-            invalidInput("X-Ray JSON file '$path' ($size bytes) exceeds limit ($MAX_JSON_BYTES bytes)")
+        if (attrs.isSymbolicLink) {
+            invalidInput("Refusing symlink X-Ray JSON file: $path")
+        }
+        if (!attrs.isRegularFile) {
+            invalidInput("Missing X-Ray JSON file: $path")
+        }
+        if (attrs.size() > MAX_JSON_BYTES) {
+            invalidInput("X-Ray JSON file '$path' (${attrs.size()} bytes) exceeds limit ($MAX_JSON_BYTES bytes)")
+        }
+        val bytes =
+            try {
+                Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use { input ->
+                    input.readNBytes((MAX_JSON_BYTES + 1L).toInt())
+                }
+            } catch (ex: IOException) {
+                invalidInput("Failed to read X-Ray JSON file '$path': ${ex.message.orEmpty()}", ex)
+            }
+        if (bytes.size.toLong() > MAX_JSON_BYTES) {
+            invalidInput("X-Ray JSON file '$path' exceeds limit ($MAX_JSON_BYTES bytes)")
         }
         val text =
             try {
-                Files.readString(path, StandardCharsets.UTF_8)
-            } catch (ex: IOException) {
+                StandardCharsets.UTF_8
+                    .newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(bytes))
+                    .toString()
+            } catch (ex: CharacterCodingException) {
                 invalidInput("Failed to read X-Ray JSON file '$path': ${ex.message.orEmpty()}", ex)
             }
         return parse(text)
@@ -74,6 +101,8 @@ internal object XrayReportJsonCodec {
     private fun decodeReport(obj: JsonObject): XrayReport {
         val subjectName = reqString(obj, "subjectName", "report")
         val completeness = reqEnum<XrayCompleteness>(obj, "completeness", "report")
+        val analyzerVersion = optString(obj, "analyzerVersion", "report")
+        val catalogSha256 = optString(obj, "catalogSha256", "report")
         val unanalyzedCount = optNonNegativeIntOrDefault(obj, "unanalyzedArtifactCount", "report", 0)
         val imageContext = optObject(obj, "imageContext", "report")?.let(::decodeImageContext)
         val gaps = reqArray(obj, "guaranteeGaps", "report").mapIndexed { idx, el -> decodeGap(asObj(el, "guaranteeGaps[$idx]"), "guaranteeGaps[$idx]") }
@@ -92,6 +121,8 @@ internal object XrayReportJsonCodec {
             artifacts = artifacts,
             unanalyzedArtifactCount = unanalyzedCount,
             guaranteeGaps = gaps,
+            analyzerVersion = analyzerVersion,
+            catalogSha256 = catalogSha256,
         )
     }
 
@@ -249,13 +280,23 @@ internal object XrayReportJsonCodec {
     private fun decodeWitness(
         obj: JsonObject,
         ctx: String,
-    ): XrayWitness =
-        XrayWitness(
+    ): XrayWitness {
+        val sourceFile =
+            optString(obj, "sourceFile", ctx)?.also { raw ->
+                if (!XrayReportRenderer.isSafeSourceFileName(raw)) {
+                    invalidInput("Invalid sourceFile '$raw' at '$ctx.sourceFile'")
+                }
+            }
+        val lineNumber = optPositiveInt(obj, "lineNumber", ctx)
+        return XrayWitness(
             category = reqString(obj, "category", ctx),
             caller = reqString(obj, "caller", ctx),
             detail = reqString(obj, "detail", ctx),
             callChain = optStringList(obj, "callChain", ctx),
+            sourceFile = sourceFile,
+            lineNumber = lineNumber,
         )
+    }
 
     private fun asObj(
         el: JsonElement,
