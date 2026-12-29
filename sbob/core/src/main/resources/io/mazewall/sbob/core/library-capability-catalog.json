@@ -615,6 +615,13 @@
     "rationale": "SQLite JDBC unpacks its native library at startup and mutates local database files"
   },
   {
+    "id": "builtin:org.duckdb:duckdb_jdbc",
+    "module": "org.duckdb:duckdb_jdbc",
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_FS_WRITE_MUTATE", "JVM_EFFECT_NATIVE_LIB_LOAD", "JVM_EFFECT_NET_CONNECT_TCP"],
+    "steadyStateEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_FS_WRITE_MUTATE"],
+    "rationale": "DuckDB JDBC unpacks and invokes native libduckdb via JNI (ACC_NATIVE); steady-state access touches local files while optional extensions/external access can open network sockets. SQL-level getenv() requires process isolation rather than in-process SBoB alone."
+  },
+  {
     "id": "builtin:com.zaxxer:HikariCP",
     "module": "com.zaxxer:HikariCP",
     "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_JVM_ATTACH_JMX"],
