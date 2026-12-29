@@ -20,8 +20,10 @@ import io.mazewall.profiler.compiler.LiveCorridorPlanExporter
 import io.mazewall.profiler.compiler.PinnedJarSpec
 import io.mazewall.profiler.conformance.ConformanceMatrixRecord
 import io.mazewall.profiler.conformance.CoreScenarioPaths
+import io.mazewall.profiler.conformance.FullBobParityExpectations
 import io.mazewall.profiler.conformance.ProfilerFlavourContract
 import io.mazewall.profiler.conformance.appendMatrixRecord
+import io.mazewall.profiler.conformance.assertFourWayJavaWorkloadParity
 import io.mazewall.profiler.conformance.assertProvenanceTruthful
 import io.mazewall.profiler.conformance.assertStructuralParity
 import io.mazewall.profiler.conformance.authorizationSha256
@@ -417,6 +419,10 @@ class ProfilerConformanceIntegrationTest {
                     }
                 }
         val userNotifDoc = ProfileDocument.from(userNotifResult)
+        assertTrue(
+            userNotifDoc.coverage.complete,
+            "USER_NOTIF S11 incomplete: warnings=${userNotifDoc.coverage.warnings}, dropped=${userNotifDoc.coverage.droppedEvents}",
+        )
         verifyCoverage(ProfilerFlavourContract.UserNotifInProcess, userNotifDoc)
 
         val archBDoc =
@@ -494,6 +500,133 @@ class ProfilerConformanceIntegrationTest {
             }
         }
         recordMatrix("S4b", ProfilerFlavourContract.UserNotifInProcess, evidence = "overload-nodebug failed closed on export")
+    }
+
+    @Test
+    @Tag("conformance:user_notif_in_process")
+    @Tag("conformance:arch_b_stack_slot")
+    fun `in-process USER_NOTIF and Arch B achieve S11 full-bob-parity with AF_UNIX stack capture`() {
+        val agentSo = requireOrAssumeAgent()
+        val workloadJar = requireWorkloadJar()
+        val scratchDir = Files.createDirectories(tempDir.resolve("s11-parity")).toRealPath()
+        val nioRead = Files.writeString(scratchDir.resolve("nio-read.txt"), "nio-read-ok").toRealPath()
+        val fisRead = Files.writeString(scratchDir.resolve("fis-read.txt"), "fis-read-ok").toRealPath()
+        val rafRead = Files.writeString(scratchDir.resolve("raf-read.txt"), "raf-read-ok").toRealPath()
+        val nioWrite = scratchDir.resolve("nio-write.txt").toAbsolutePath().normalize()
+        val fosWrite = scratchDir.resolve("fos-write.txt").toAbsolutePath().normalize()
+        val rafWrite = scratchDir.resolve("raf-write.txt").toAbsolutePath().normalize()
+        val unixSocket = scratchDir.resolve("s11.sock").toAbsolutePath().normalize()
+
+        val userNotifResult =
+            MazewallProfiler
+                .open(ProfileOptions(strategy = ProfileStrategy.USER_NOTIF, captureStacks = true))
+                .use { profiler ->
+                    profiler.profile {
+                        URLClassLoader(arrayOf(workloadJar.toUri().toURL()), javaClass.classLoader).use { loader ->
+                            val workloadClass = loader.loadClass(CanonicalScenarioCatalog.WORKLOAD_MAIN_CLASS)
+                            val mainMethod = workloadClass.getMethod("main", Array<String>::class.java)
+                            mainMethod.invoke(null, arrayOf(CanonicalScenarioCatalog.MODE_FULL_BOB_PARITY, scratchDir.toString()))
+                        }
+                    }
+                }
+        val userNotifDoc = ProfileDocument.from(userNotifResult)
+        val yamaScope =
+            runCatching { Files.readString(Path.of("/proc/sys/kernel/yama/ptrace_scope")).trim().toInt() }.getOrNull() ?: 0
+        val hasCapSysPtrace =
+            runCatching {
+                val capEffLine =
+                    Files
+                        .readAllLines(Path.of("/proc/self/status"))
+                        .firstOrNull { it.startsWith("CapEff:") }
+                        ?.removePrefix("CapEff:")
+                        ?.trim()
+                capEffLine != null && (java.lang.Long.parseUnsignedLong(capEffLine, 16) and (1L shl 19)) != 0L
+            }.getOrDefault(false)
+        val canReadChildExecUnderYama = yamaScope == 0 || hasCapSysPtrace
+        if (canReadChildExecUnderYama) {
+            assertTrue(
+                userNotifDoc.coverage.complete,
+                "USER_NOTIF S11 incomplete: warnings=${userNotifDoc.coverage.warnings}, dropped=${userNotifDoc.coverage.droppedEvents}",
+            )
+            verifyCoverage(ProfilerFlavourContract.UserNotifInProcess, userNotifDoc)
+        } else {
+            assertEquals(
+                io.mazewall.profiler.api.StackAttribution.CAPTURED,
+                userNotifDoc.coverage.stacks,
+                "USER_NOTIF S11 expected stacks captured even under Yama ptrace_scope=$yamaScope",
+            )
+            assertEquals(0, userNotifDoc.coverage.droppedEvents, "USER_NOTIF S11 dropped events")
+            assertTrue(
+                userNotifDoc.coverage.warnings.any { "VmReadDenied" in it },
+                "Expected Yama VmReadDenied warning on child execve under ptrace_scope=$yamaScope: ${userNotifDoc.coverage.warnings}",
+            )
+        }
+
+        Files.deleteIfExists(unixSocket)
+        val archBDoc =
+            runArchBMode(
+                agentSo = agentSo,
+                workloadJar = workloadJar,
+                workingDir = scratchDir,
+                modeArgs = listOf(CanonicalScenarioCatalog.MODE_FULL_BOB_PARITY, scratchDir.toString()),
+            )
+        verifyCoverage(ProfilerFlavourContract.ArchBStackSlot, archBDoc)
+
+        val fullExpectations =
+            FullBobParityExpectations(
+                readFiles = setOf(nioRead.toString(), fisRead.toString(), rafRead.toString()),
+                writeFiles = setOf(nioWrite.toString(), fosWrite.toString(), rafWrite.toString()),
+                unixSocketPath = unixSocket.toString(),
+                execPath = "/bin/true",
+                execArgs = listOf("mw-arg-alpha", "mw-arg-beta"),
+                expectExactDescriptors = false,
+            )
+        if (canReadChildExecUnderYama) {
+            assertFourWayJavaWorkloadParity(
+                referenceContract = ProfilerFlavourContract.UserNotifInProcess,
+                referenceDoc = userNotifDoc,
+                candidateContract = ProfilerFlavourContract.ArchBStackSlot,
+                candidateDoc = archBDoc,
+                expectations = fullExpectations,
+            )
+        } else {
+            assertFourWayJavaWorkloadParity(
+                referenceContract = ProfilerFlavourContract.ArchBStackSlot,
+                referenceDoc = archBDoc,
+                candidateContract = ProfilerFlavourContract.ArchBStackSlot,
+                candidateDoc = archBDoc,
+                expectations = fullExpectations,
+            )
+            assertFourWayJavaWorkloadParity(
+                referenceContract = ProfilerFlavourContract.UserNotifInProcess,
+                referenceDoc = userNotifDoc,
+                candidateContract = ProfilerFlavourContract.ArchBStackSlot,
+                candidateDoc = archBDoc,
+                expectations = fullExpectations.copy(execPath = "", execArgs = emptyList()),
+            )
+        }
+        assertTrue(
+            archBDoc.behavior.stackProfile.entries.any { (event, traces) ->
+                val isUnixEvent =
+                    event.syscallName.equals("CONNECT", ignoreCase = true) ||
+                        event.syscallName.equals("BIND", ignoreCase = true)
+                val endpoint = (event.connectResolution as? ConnectResolution.Resolved)?.endpoint
+                val matchesSocket =
+                    unixSocket.toString() in event.paths ||
+                        endpoint?.host == unixSocket.toString() ||
+                        endpoint?.toString() == "unix:$unixSocket"
+                isUnixEvent &&
+                    matchesSocket &&
+                    traces.any { frames ->
+                        frames.isNotEmpty() &&
+                            frames.none { it.className == "unknown" || it.methodName == "unknown" }
+                    }
+            },
+            "expected AF_UNIX event for $unixSocket to have captured stacks in Arch B " +
+                "(got ${archBDoc.behavior.stackProfile.keys.filter { unixSocket.toString() in it.paths }})",
+        )
+        recordMatrix("S11-full-bob-parity", ProfilerFlavourContract.UserNotifInProcess, evidence = "full-bob-parity vs Arch B")
+        recordMatrix("S11-full-bob-parity", ProfilerFlavourContract.ArchBStackSlot, evidence = "full-bob-parity + AF_UNIX stacks vs USER_NOTIF")
     }
 
     @Test

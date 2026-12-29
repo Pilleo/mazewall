@@ -15,7 +15,9 @@ import io.mazewall.profiler.compiler.LiveCorridorExportOptions
 import io.mazewall.profiler.compiler.LiveCorridorExportResult
 import io.mazewall.profiler.compiler.LiveCorridorPlanExporter
 import io.mazewall.profiler.compiler.PinnedJarSpec
+import io.mazewall.profiler.conformance.FullBobParityExpectations
 import io.mazewall.profiler.conformance.ProfilerFlavourContract
+import io.mazewall.profiler.conformance.assertFourWayJavaWorkloadParity
 import io.mazewall.profiler.conformance.assertProvenanceTruthful
 import io.mazewall.profiler.conformance.assertStructuralParity
 import io.mazewall.profiler.conformance.verifyCoverage
@@ -180,6 +182,14 @@ class LiveCorridorSeedToEnforceIntegrationTest {
             outsideFile = outsideFile,
             seedCommand = seedCommand,
             jvmtiOnlyDoc = jvmtiOnlyDoc,
+            work = work,
+        )
+
+        // 1c. S11 full-bob-parity differential check (JVMTI_EBPF vs JVMTI_ONLY / Arch B).
+        verifyFullBobParity(
+            endpoint = endpoint,
+            jvmtiAgent = jvmtiAgent,
+            workloadJar = staged.workloadJar,
             work = work,
         )
 
@@ -401,6 +411,10 @@ class LiveCorridorSeedToEnforceIntegrationTest {
 
         // Arch B (JVMTI_USER_NOTIF) parity
         val stackSlotAgent = resolveStackSlotAgent()
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+            stackSlotAgent != null,
+            "libmazewall_stack_slot.so not available for Arch B S11 parity",
+        )
         if (stackSlotAgent != null) {
             val archBDoc =
                 JvmtiEbpfProfiler
@@ -487,6 +501,142 @@ class LiveCorridorSeedToEnforceIntegrationTest {
             "jvmti_only" in ranFlavours && "user_notif_in_process" in ranFlavours,
             "Expected at least jvmti_only and user_notif_in_process to run; ran=$ranFlavours skipped=$skippedFlavours",
         )
+    }
+
+    private fun verifyFullBobParity(
+        endpoint: ContainerEndpoint,
+        jvmtiAgent: Path,
+        workloadJar: Path,
+        work: Path,
+    ) {
+        val rootfulImage = System.getenv("TIER_E_DOCKER_IMAGE")?.takeIf { it.isNotBlank() } ?: "mazewall-tier-e-rootful:latest"
+        val installed = Path.of("").toAbsolutePath().resolve("build/install/jvmti-ebpf-daemon")
+        val hasRootfulImage = runContainerCommand(endpoint.command("image", "inspect", rootfulImage)).exitCode == 0
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+            hasRootfulImage && Files.isExecutable(installed.resolve("bin/jvmti-ebpf-tools")),
+            "rootful image $rootfulImage or jvmti-ebpf-tools not available for S11 parity",
+        )
+
+        val scratchDir = Files.createDirectories(work.resolve("s11-parity")).toRealPath()
+        Files.setPosixFilePermissions(scratchDir, PosixFilePermissions.fromString("rwxr-xr-x"))
+        val nioRead = Files.writeString(scratchDir.resolve("nio-read.txt"), "nio-read-ok").toRealPath()
+        val fisRead = Files.writeString(scratchDir.resolve("fis-read.txt"), "fis-read-ok").toRealPath()
+        val rafRead = Files.writeString(scratchDir.resolve("raf-read.txt"), "raf-read-ok").toRealPath()
+        val nioWrite = scratchDir.resolve("nio-write.txt").toAbsolutePath().normalize()
+        val fosWrite = scratchDir.resolve("fos-write.txt").toAbsolutePath().normalize()
+        val rafWrite = scratchDir.resolve("raf-write.txt").toAbsolutePath().normalize()
+        val unixSocket = scratchDir.resolve("s11.sock").toAbsolutePath().normalize()
+        val expectations =
+            FullBobParityExpectations(
+                readFiles = setOf(nioRead.toString(), fisRead.toString(), rafRead.toString()),
+                writeFiles = setOf(nioWrite.toString(), fosWrite.toString(), rafWrite.toString()),
+                unixSocketPath = unixSocket.toString(),
+                execPath = "/bin/true",
+                execArgs = listOf("mw-arg-alpha", "mw-arg-beta"),
+                expectExactDescriptors = true,
+            )
+
+        val javaBin = Path.of(System.getProperty("java.home"), "bin/java").toString()
+        val command =
+            listOf(
+                javaBin,
+                "-cp",
+                workloadJar.toString(),
+                CanonicalScenarioCatalog.WORKLOAD_MAIN_CLASS,
+                CanonicalScenarioCatalog.MODE_FULL_BOB_PARITY,
+                scratchDir.toString(),
+            )
+        val jvmtiOnlyDoc =
+            JvmtiEbpfProfiler
+                .open(
+                    AgentOptions(
+                        agentLibrary = jvmtiAgent,
+                        classpathEntries = listOf(workloadJar),
+                        captureProfile = "full",
+                        collectionMode = AgentCollectionMode.JVMTI_ONLY,
+                    ),
+                ).use { profiler ->
+                    val result = profiler.profileCommand(command)
+                    assertEquals(0, result.value, "JVMTI_ONLY S11 full-bob-parity workload failed")
+                    ProfileDocument.fromJson(result.toProfileDocumentJson())
+                }
+        verifyCoverage(ProfilerFlavourContract.JvmtiOnly, jvmtiOnlyDoc)
+
+        Files.deleteIfExists(unixSocket)
+        val ebpfReport = work.resolve("ebpf-s11-profile.json")
+        val script =
+            "/installed/bin/jvmti-ebpf-tools agent-run --agent /agent/libmazewall_jvmti_ebpf_profiler.so " +
+                "--mode ebpf --capture-profile full --classpath \"\$WORKLOAD\" --out \"\$REPORT\" -- " +
+                "java -cp \"\$WORKLOAD\" ${CanonicalScenarioCatalog.WORKLOAD_MAIN_CLASS} " +
+                "${CanonicalScenarioCatalog.MODE_FULL_BOB_PARITY} \"\$SCRATCH\"; " +
+                "rc=\$?; chmod a+rw \"\$REPORT\" 2>/dev/null || true; exit \$rc"
+        val ebpfRun =
+            runContainerCommand(
+                endpoint.command(
+                    "run",
+                    "--rm",
+                    "--privileged",
+                    "--pid=host",
+                    "--mount",
+                    "type=bind,source=$jvmtiAgent,target=/agent/libmazewall_jvmti_ebpf_profiler.so,readonly",
+                    "--mount",
+                    "type=bind,source=$installed,target=/installed,readonly",
+                    "--mount",
+                    "type=bind,source=$work,target=$work",
+                    "--env",
+                    "WORKLOAD=$workloadJar",
+                    "--env",
+                    "REPORT=$ebpfReport",
+                    "--env",
+                    "SCRATCH=$scratchDir",
+                    "--entrypoint",
+                    "sh",
+                    rootfulImage,
+                    "-c",
+                    script,
+                ),
+                Duration.ofMinutes(2),
+            )
+        assertEquals(0, ebpfRun.exitCode, "JVMTI_EBPF S11 full-bob-parity workload failed:\n${ebpfRun.output}")
+        val ebpfDoc = ProfileDocument.fromJson(Files.readString(ebpfReport))
+        verifyCoverage(ProfilerFlavourContract.JvmtiEbpf, ebpfDoc)
+        assertFourWayJavaWorkloadParity(
+            referenceContract = ProfilerFlavourContract.JvmtiOnly,
+            referenceDoc = jvmtiOnlyDoc,
+            candidateContract = ProfilerFlavourContract.JvmtiEbpf,
+            candidateDoc = ebpfDoc,
+            expectations = expectations,
+        )
+
+        val stackSlotAgent = resolveStackSlotAgent()
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+            stackSlotAgent != null,
+            "libmazewall_stack_slot.so not available for Arch B S11 parity",
+        )
+        if (stackSlotAgent != null) {
+            Files.deleteIfExists(unixSocket)
+            val archBDoc =
+                JvmtiEbpfProfiler
+                    .open(
+                        AgentOptions(
+                            agentLibrary = stackSlotAgent,
+                            classpathEntries = listOf(workloadJar),
+                            collectionMode = AgentCollectionMode.JVMTI_USER_NOTIF,
+                        ),
+                    ).use { profiler ->
+                        val result = profiler.profileCommand(command)
+                        assertEquals(0, result.value, "Arch B JVMTI_USER_NOTIF S11 full-bob-parity workload failed")
+                        ProfileDocument.fromJson(result.toProfileDocumentJson())
+                    }
+            verifyCoverage(ProfilerFlavourContract.ArchBStackSlot, archBDoc)
+            assertFourWayJavaWorkloadParity(
+                referenceContract = ProfilerFlavourContract.ArchBStackSlot,
+                referenceDoc = archBDoc,
+                candidateContract = ProfilerFlavourContract.JvmtiEbpf,
+                candidateDoc = ebpfDoc,
+                expectations = expectations,
+            )
+        }
     }
 
     private fun runInProcessUserNotifSeed(

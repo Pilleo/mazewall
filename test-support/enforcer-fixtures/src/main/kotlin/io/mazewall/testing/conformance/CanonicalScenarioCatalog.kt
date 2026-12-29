@@ -19,6 +19,7 @@ public enum class ConformanceScenario(
     S8_RETRANSFORM("S8", "Class retransformation via CanonicalRetransformAgent"),
     S9_MULTI_PRIMITIVE("S9", "mkdir, create+unlink, chmod, loopback TCP bind/connect, and /bin/true exec"),
     S10_ENOENT_AND_CONTENTION("S10", "Missing-file ENOENT semantics and 4-platform/2-virtual contention"),
+    S11_FULL_BOB_PARITY("S11", "Full Java-surface BillOfBehavior parity: NIO R/W, FIS/FOS/RAF r+rw, FS mutations, TCP/UDP/AF_UNIX connect+bind, ProcessBuilder argv"),
 }
 
 public object CanonicalScenarioCatalog {
@@ -49,6 +50,7 @@ public object CanonicalScenarioCatalog {
     public const val MODE_CONTENTION: String = "contention"
     public const val MODE_ENOENT: String = "enoent"
     public const val MODE_HIGH_THREAD_SCALE: String = "high-thread-scale"
+    public const val MODE_FULL_BOB_PARITY: String = "full-bob-parity"
 
     public const val CORE_ENTRY_SPEC: String =
         "$WORKLOAD_MAIN_CLASS#runCore(Ljava/nio/file/Path;Ljava/nio/file/Path;)V"
@@ -92,4 +94,6 @@ public object CanonicalScenarioCatalog {
         "$WORKLOAD_MAIN_CLASS#readMissingEnoent(Ljava/nio/file/Path;)V"
     public const val CONTENTION_ENTRY_SPEC: String =
         "$WORKLOAD_MAIN_CLASS#runContention(Ljava/nio/file/Path;Ljava/nio/file/Path;)V"
+    public const val FULL_BOB_PARITY_ENTRY_SPEC: String =
+        "$WORKLOAD_MAIN_CLASS#runFullBobParity(Ljava/nio/file/Path;)V"
 }

@@ -16,9 +16,14 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.StandardProtocolFamily;
+import java.net.UnixDomainSocketAddress;
 import java.nio.ByteBuffer;
+import java.nio.channels.DatagramChannel;
 import java.nio.channels.FileChannel;
 import java.nio.channels.SeekableByteChannel;
+import java.nio.channels.ServerSocketChannel;
+import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
@@ -26,6 +31,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.SecureDirectoryStream;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
@@ -197,6 +203,7 @@ public final class CanonicalCorridorWorkload {
                 readViaFis(readFile);
                 writeViaFos(writeFile, "legacy-io");
                 readViaRaf(readFile);
+                writeViaRaf(writeFile, "legacy-io-raf");
             }
             case "negative" -> {
                 requireArgs(args, 4, mode);
@@ -235,6 +242,10 @@ public final class CanonicalCorridorWorkload {
             case "high-thread-scale" -> {
                 requireArgs(args, 3, mode);
                 runHighThreadScale(Path.of(args[1]), Integer.parseInt(args[2]));
+            }
+            case "full-bob-parity" -> {
+                requireArgs(args, 2, mode);
+                runFullBobParity(Path.of(args[1]));
             }
             default -> throw new IllegalArgumentException("Unknown scenario mode: " + mode);
         }
@@ -294,6 +305,112 @@ public final class CanonicalCorridorWorkload {
                 return "";
             }
             return new String(buf, 0, read, StandardCharsets.UTF_8);
+        }
+    }
+
+    public static void writeViaRaf(Path file, String payload) throws IOException {
+        try (RandomAccessFile raf = new RandomAccessFile(file.toFile(), "rw")) {
+            byte[] bytes = payload.getBytes(StandardCharsets.UTF_8);
+            raf.setLength(0L);
+            raf.write(bytes);
+        }
+    }
+
+    public static void runFullBobParity(Path scratchDir) throws IOException {
+        Files.createDirectories(scratchDir);
+        Files.deleteIfExists(scratchDir.resolve("nio-write.txt"));
+        Files.deleteIfExists(scratchDir.resolve("fos-write.txt"));
+        Files.deleteIfExists(scratchDir.resolve("raf-write.txt"));
+        Files.deleteIfExists(scratchDir.resolve("mut-src.txt"));
+        Files.deleteIfExists(scratchDir.resolve("mut-dst.txt"));
+        Files.deleteIfExists(scratchDir.resolve("mut-dir"));
+
+        // NIO read/write (caller pre-creates read-only fixtures for unambiguous classification)
+        Files.writeString(scratchDir.resolve("nio-write.txt"), "nio-write", StandardCharsets.UTF_8);
+        Files.readString(scratchDir.resolve("nio-read.txt"), StandardCharsets.UTF_8);
+
+        // Legacy java.io FIS/FOS/RAF
+        readViaFis(scratchDir.resolve("fis-read.txt"));
+        writeViaFos(scratchDir.resolve("fos-write.txt"), "fos-write");
+        readViaRaf(scratchDir.resolve("raf-read.txt"));
+        writeViaRaf(scratchDir.resolve("raf-write.txt"), "raf-write");
+
+        // Filesystem mutations
+        Files.createDirectories(scratchDir.resolve("mut-dir"));
+        Path mutSrc = scratchDir.resolve("mut-src.txt");
+        Path mutDst = scratchDir.resolve("mut-dst.txt");
+        Files.writeString(mutSrc, "mut", StandardCharsets.UTF_8);
+        Files.move(mutSrc, mutDst, StandardCopyOption.REPLACE_EXISTING);
+        Files.setPosixFilePermissions(mutDst, PosixFilePermissions.fromString("rw-------"));
+        Files.deleteIfExists(mutDst);
+
+        // Loopback TCP bind + connect
+        try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            int port = server.getLocalPort();
+            CountDownLatch accepted = new CountDownLatch(1);
+            Thread acceptor =
+                    Thread.ofPlatform()
+                            .daemon(true)
+                            .start(
+                                    () -> {
+                                        try (Socket ignored = server.accept()) {
+                                            accepted.countDown();
+                                        } catch (IOException ignored) {
+                                            accepted.countDown();
+                                        }
+                                    });
+            connectLoopback(port);
+            awaitLatch(accepted);
+            joinThread(acceptor);
+        }
+
+        // Loopback UDP bind + connect + send
+        InetSocketAddress loopbackAny = new InetSocketAddress(InetAddress.getLoopbackAddress(), 0);
+        try (DatagramChannel server = DatagramChannel.open();
+                DatagramChannel client = DatagramChannel.open()) {
+            server.bind(loopbackAny);
+            client.bind(loopbackAny);
+            client.connect(server.getLocalAddress());
+            client.write(ByteBuffer.wrap("udp-parity".getBytes(StandardCharsets.UTF_8)));
+        }
+
+        // AF_UNIX bind + connect
+        Path unixSocket = scratchDir.resolve("s11.sock");
+        Files.deleteIfExists(unixSocket);
+        UnixDomainSocketAddress unixAddr = UnixDomainSocketAddress.of(unixSocket);
+        try (ServerSocketChannel server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
+            server.bind(unixAddr);
+            CountDownLatch accepted = new CountDownLatch(1);
+            Thread acceptor =
+                    Thread.ofPlatform()
+                            .daemon(true)
+                            .start(
+                                    () -> {
+                                        try (SocketChannel ignored = server.accept()) {
+                                            accepted.countDown();
+                                        } catch (IOException ignored) {
+                                            accepted.countDown();
+                                        }
+                                    });
+            try (SocketChannel client = SocketChannel.open(StandardProtocolFamily.UNIX)) {
+                client.connect(unixAddr);
+            }
+            awaitLatch(accepted);
+            joinThread(acceptor);
+        } finally {
+            Files.deleteIfExists(unixSocket);
+        }
+
+        // Subprocess exec with deterministic argv
+        try {
+            Process proc = new ProcessBuilder("/bin/true", "mw-arg-alpha", "mw-arg-beta").start();
+            int exit = proc.waitFor();
+            if (exit != 0) {
+                throw new IllegalStateException("/bin/true exited with " + exit);
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Interrupted waiting for /bin/true", ex);
         }
     }
 
@@ -618,6 +735,26 @@ public final class CanonicalCorridorWorkload {
                                 }
                             }
                         });
+    }
+
+    private static void awaitLatch(CountDownLatch latch) throws IOException {
+        try {
+            if (!latch.await(2000L, TimeUnit.MILLISECONDS)) {
+                throw new IOException("Timed out waiting for loopback acceptor");
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Interrupted waiting for loopback acceptor", ex);
+        }
+    }
+
+    private static void joinThread(Thread thread) throws IOException {
+        try {
+            thread.join(2000L);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Interrupted joining loopback acceptor thread", ex);
+        }
     }
 
     private static String readAllUtf8(SeekableByteChannel ch) throws IOException {

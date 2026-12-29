@@ -1,9 +1,12 @@
 package io.mazewall.profiler.conformance
 
+import io.mazewall.profiler.api.ConnectResolution
 import io.mazewall.profiler.api.IncompleteProfileException
 import io.mazewall.profiler.api.ProfileDocument
 import io.mazewall.profiler.api.StackAttribution
+import io.mazewall.profiler.compiler.ObservedTransportProtocol
 import java.nio.file.Files
+import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.util.Locale
@@ -42,6 +45,203 @@ public data class CoreScenarioPaths(
     val vthreadFile: String? = null,
     val missingFile: String? = null,
 )
+
+/** Expected observations shared across four-way Java-surface BillOfBehavior parity checks. */
+public data class FullBobParityExpectations(
+    val readFiles: Set<String>,
+    val writeFiles: Set<String>,
+    val unixSocketPath: String,
+    val execPath: String,
+    val execArgs: List<String>,
+    val expectExactDescriptors: Boolean = false,
+)
+
+/**
+ * Verifies four-way Java-surface [io.mazewall.profiler.api.BillOfBehavior] parity between a
+ * [referenceDoc] and a [candidateDoc] produced by [referenceContract] and [candidateContract].
+ */
+public fun assertFourWayJavaWorkloadParity(
+    referenceContract: ProfilerFlavourContract,
+    referenceDoc: ProfileDocument,
+    candidateContract: ProfilerFlavourContract,
+    candidateDoc: ProfileDocument,
+    expectations: FullBobParityExpectations,
+) {
+    val checkRefDescriptors =
+        expectations.expectExactDescriptors &&
+            referenceContract.stackFidelity == StackFidelity.EXACT_JVMTI_DESCRIPTOR_AND_BCI
+    val checkCandDescriptors =
+        expectations.expectExactDescriptors &&
+            candidateContract.stackFidelity == StackFidelity.EXACT_JVMTI_DESCRIPTOR_AND_BCI
+    val checkBothFallback = expectations.expectExactDescriptors && !checkRefDescriptors && !checkCandDescriptors
+
+    verifyFullBobParityDocument(
+        contract = referenceContract,
+        document = referenceDoc,
+        expectations = expectations,
+        requireExactDescriptors = checkRefDescriptors || checkBothFallback,
+    )
+    verifyFullBobParityDocument(
+        contract = candidateContract,
+        document = candidateDoc,
+        expectations = expectations,
+        requireExactDescriptors = checkCandDescriptors || checkBothFallback,
+    )
+}
+
+private fun verifyFullBobParityDocument(
+    contract: ProfilerFlavourContract,
+    document: ProfileDocument,
+    expectations: FullBobParityExpectations,
+    requireExactDescriptors: Boolean,
+) {
+    val behavior = document.behavior
+    val stackKeys = behavior.stackProfile.keys
+
+    for (readPath in expectations.readFiles) {
+        val observed =
+            pathMatchesExact(behavior.opens, readPath) ||
+                stackKeys.any { event -> readPath in event.paths }
+        requireInvariant(observed) {
+            "Flavour ${contract.flavourId} missing read path '$readPath' in opens=${behavior.opens} or stackProfile keys"
+        }
+    }
+
+    for (writePath in expectations.writeFiles) {
+        val exactInWrites = pathMatchesExact(behavior.fsWritePaths, writePath)
+        val parentDir = parsePathOrNull(writePath)?.normalize()?.parent?.toString()
+        val rolledUpWithEventWitness =
+            parentDir != null &&
+                parentDir != "/" &&
+                pathMatchesExact(behavior.fsWritePaths, parentDir) &&
+                stackKeys.any { event -> writePath in event.paths }
+        requireInvariant(exactInWrites || rolledUpWithEventWitness) {
+            "Flavour ${contract.flavourId} missing write path '$writePath' in fsWritePaths=${behavior.fsWritePaths}"
+        }
+    }
+
+    val observedProtocols =
+        buildSet {
+            behavior.sbobEvidence.connectProtocols.values.forEach(::addAll)
+            stackKeys.mapNotNullTo(this) { it.transportProtocol }
+        }
+    requireInvariant(ObservedTransportProtocol.TCP in observedProtocols) {
+        "Flavour ${contract.flavourId} missing TCP transport protocol evidence; observed=$observedProtocols"
+    }
+    requireInvariant(ObservedTransportProtocol.UDP in observedProtocols) {
+        "Flavour ${contract.flavourId} missing UDP transport protocol evidence; observed=$observedProtocols"
+    }
+
+    val expectedUnixEndpoint = "unix:${expectations.unixSocketPath}"
+    val unixObserved =
+        behavior.connects.any { ep ->
+            ep.host == expectations.unixSocketPath ||
+                ep.host == expectedUnixEndpoint ||
+                ep.toString() == expectations.unixSocketPath ||
+                ep.toString() == expectedUnixEndpoint
+        } ||
+            stackKeys.any { event ->
+                val isSocketEvent =
+                    event.syscallName.equals("CONNECT", ignoreCase = true) ||
+                        event.syscallName.equals("BIND", ignoreCase = true)
+                val resolvedEndpoint = (event.connectResolution as? ConnectResolution.Resolved)?.endpoint
+                isSocketEvent &&
+                    (
+                        resolvedEndpoint?.host == expectations.unixSocketPath ||
+                            resolvedEndpoint?.host == expectedUnixEndpoint ||
+                            resolvedEndpoint?.toString() == expectations.unixSocketPath ||
+                            resolvedEndpoint?.toString() == expectedUnixEndpoint ||
+                            expectations.unixSocketPath in event.paths
+                    )
+            }
+    requireInvariant(unixObserved) {
+        "Flavour ${contract.flavourId} missing AF_UNIX socket path '${expectations.unixSocketPath}' " +
+            "in connects=${behavior.connects} or stackProfile events"
+    }
+
+    if (expectations.execPath.isNotEmpty()) {
+        val matchingExecs = matchingExecPaths(behavior.execs, expectations.execPath)
+        requireInvariant(matchingExecs.isNotEmpty()) {
+            "Flavour ${contract.flavourId} missing exec path '${expectations.execPath}' in execs=${behavior.execs}"
+        }
+        if (expectations.execArgs.isNotEmpty()) {
+            val observedArgvs =
+                matchingExecs.flatMap { execKey ->
+                    behavior.sbobEvidence.execDetails[execKey]?.resolvedArgvs.orEmpty()
+                }
+            val hasExpectedArgs =
+                observedArgvs.any { argv ->
+                    expectations.execArgs.all { expectedArg -> expectedArg in argv }
+                }
+            requireInvariant(hasExpectedArgs) {
+                "Flavour ${contract.flavourId} missing exec args ${expectations.execArgs} for '${expectations.execPath}'; " +
+                    "observedArgvs=$observedArgvs"
+            }
+        }
+    }
+
+    val parityEntries =
+        behavior.stackProfile.entries.filter { (_, traces) ->
+            traces.any { frames ->
+                frames.any { frame ->
+                    "${frame.className}.${frame.methodName}".contains("CanonicalCorridorWorkload.runFullBobParity")
+                }
+            }
+        }
+    requireInvariant(parityEntries.isNotEmpty()) {
+        "Flavour ${contract.flavourId} missing non-empty stack trace containing CanonicalCorridorWorkload.runFullBobParity"
+    }
+
+    if (requireExactDescriptors) {
+        val hasExactDescriptor =
+            parityEntries.any { (event, traces) ->
+                val details = event.stackFrameDetails.orEmpty()
+                traces.any { frames ->
+                    frames.indices.any { idx ->
+                        val frame = frames[idx]
+                        "${frame.className}.${frame.methodName}" == "com.example.mazewall.conformance.CanonicalCorridorWorkload.runFullBobParity" &&
+                            !details.getOrNull(idx)?.descriptor.isNullOrBlank()
+                    }
+                }
+            }
+        requireInvariant(hasExactDescriptor) {
+            "Flavour ${contract.flavourId} expected non-null JVM method descriptors on " +
+                "CanonicalCorridorWorkload.runFullBobParity stack frames"
+        }
+    }
+}
+
+private fun pathMatchesExact(
+    candidates: Set<String>,
+    target: String,
+): Boolean {
+    val targetNormalized = parsePathOrNull(target)?.normalize()?.toString() ?: target
+    return candidates.any { raw ->
+        if (raw == target) return@any true
+        val normalized = parsePathOrNull(raw)?.normalize()?.toString()
+        normalized != null && normalized == targetNormalized
+    }
+}
+
+private fun parsePathOrNull(raw: String): Path? =
+    try {
+        Path.of(raw)
+    } catch (_: InvalidPathException) {
+        null
+    }
+
+private fun matchingExecPaths(
+    observedExecs: Set<String>,
+    expectedExecPath: String,
+): Set<String> {
+    val expectedReal = runCatching { Path.of(expectedExecPath).toRealPath().toString() }.getOrNull()
+    return observedExecs.filterTo(linkedSetOf()) { candidate ->
+        if (candidate == expectedExecPath) return@filterTo true
+        if (expectedReal != null && candidate == expectedReal) return@filterTo true
+        val candidateReal = runCatching { Path.of(candidate).toRealPath().toString() }.getOrNull()
+        expectedReal != null && candidateReal == expectedReal
+    }
+}
 
 /** Single JSONL record describing one conformance scenario outcome for one flavour. */
 public data class ConformanceMatrixRecord(
