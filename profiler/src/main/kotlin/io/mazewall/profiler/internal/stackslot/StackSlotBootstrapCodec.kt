@@ -51,8 +51,6 @@ internal object StackSlotBootstrapCodec {
     private const val OCTAL_RADIX = 8
     private const val ASCII_PRINTABLE_MIN = 0x20
     private const val ASCII_DEL = 0x7F
-    private const val STAT_UID_OFFSET_AMD64 = 28L
-    private const val STAT_UID_OFFSET_AARCH64 = 24L
     private const val PROC_STAT_STARTTIME_INDEX = 19
 
     private const val BS_MAGIC_OFFSET = 0
@@ -79,7 +77,11 @@ internal object StackSlotBootstrapCodec {
                         .open(arena.allocateFrom(bootstrapPath.toString()), OpenFlags(flags), 0)
                         .getFdOrThrow("open(bootstrap.mwss)", FileDescriptorRole.Generic)
                 } catch (ex: NativeSyscallException) {
-                    return@use JvmtiStackSlotReader.BootstrapReadOutcome.Rejected("bootstrap_open_failed:errno=${ex.errno}")
+                    return@use if (ex.errno == NativeConstants.ENOENT) {
+                        JvmtiStackSlotReader.BootstrapReadOutcome.Pending
+                    } else {
+                        JvmtiStackSlotReader.BootstrapReadOutcome.Rejected("bootstrap_open_failed:errno=${ex.errno}")
+                    }
                 }
             try {
                 readAndValidateFd(engine, arch, fd, arena)
@@ -112,8 +114,7 @@ internal object StackSlotBootstrapCodec {
         statBuf: ManagedSegment,
     ): String? {
         val stMode = statBuf.readInt(Layouts.STAT_MODE_OFFSET)
-        val uidOffset = if (arch == Arch.AMD64) STAT_UID_OFFSET_AMD64 else STAT_UID_OFFSET_AARCH64
-        val stUid = statBuf.readInt(uidOffset).toLong() and UINT32_MASK
+        val stUid = statBuf.readInt(Layouts.STAT_UID_OFFSET).toLong() and UINT32_MASK
         val stSize = statBuf.readLong(Layouts.STAT_SIZE_OFFSET)
         val euidRes = engine.raw.syscall(arch[Syscall.GETEUID].toLong())
         if (euidRes !is LinuxNative.SyscallResult.Success) return "bootstrap_geteuid_failed"
@@ -126,7 +127,7 @@ internal object StackSlotBootstrapCodec {
         }
     }
 
-    private fun readExactBytes(
+    internal fun readExactBytes(
         engine: NativeEngine,
         fd: GenericOwnedFd,
         arena: NativeArena,
@@ -134,6 +135,17 @@ internal object StackSlotBootstrapCodec {
         val size = JvmtiStackSlotReader.BOOTSTRAP_BYTES
         val buf = ByteArray(size)
         val scratch = arena.allocate(size.toLong() + 1L, Long.SIZE_BYTES.toLong())
+        val fillError = fillBuffer(engine, fd, scratch, buf, size)
+        return fillError ?: verifyEofWithEintrRetry(engine, fd, scratch, buf)
+    }
+
+    private fun fillBuffer(
+        engine: NativeEngine,
+        fd: GenericOwnedFd,
+        scratch: ManagedSegment,
+        buf: ByteArray,
+        size: Int,
+    ): JvmtiStackSlotReader.BootstrapReadOutcome.Rejected? {
         var offset = 0
         while (offset < size) {
             when (val res = engine.memory.read(fd, scratch, (size - offset).toLong())) {
@@ -149,15 +161,28 @@ internal object StackSlotBootstrapCodec {
                 }
             }
         }
-        return when (val extra = engine.memory.read(fd, scratch, 1L)) {
-            is LinuxNative.SyscallResult.Success ->
-                if (extra.value == 0L) {
-                    JvmtiStackSlotReader.BootstrapReadOutcome.Bytes(buf)
-                } else {
-                    JvmtiStackSlotReader.BootstrapReadOutcome.Rejected("bootstrap_trailing_bytes")
-                }
-            is LinuxNative.SyscallResult.Error ->
-                JvmtiStackSlotReader.BootstrapReadOutcome.Rejected("bootstrap_eof_check_failed:errno=${extra.errno}")
+        return null
+    }
+
+    private fun verifyEofWithEintrRetry(
+        engine: NativeEngine,
+        fd: GenericOwnedFd,
+        scratch: ManagedSegment,
+        buf: ByteArray,
+    ): JvmtiStackSlotReader.BootstrapReadOutcome {
+        while (true) {
+            when (val extra = engine.memory.read(fd, scratch, 1L)) {
+                is LinuxNative.SyscallResult.Success ->
+                    return if (extra.value == 0L) {
+                        JvmtiStackSlotReader.BootstrapReadOutcome.Bytes(buf)
+                    } else {
+                        JvmtiStackSlotReader.BootstrapReadOutcome.Rejected("bootstrap_trailing_bytes")
+                    }
+                is LinuxNative.SyscallResult.Error ->
+                    if (extra.errno != NativeConstants.EINTR) {
+                        return JvmtiStackSlotReader.BootstrapReadOutcome.Rejected("bootstrap_eof_check_failed:errno=${extra.errno}")
+                    }
+            }
         }
     }
 

@@ -11,6 +11,7 @@ import io.mazewall.platform.syscall.*
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.lang.foreign.MemoryLayout
 import kotlin.io.path.Path
 import kotlin.io.path.exists
 
@@ -239,7 +240,16 @@ class CAbiLayoutOracleTest {
         assertEquals(Layouts.STAT_DEV_OFFSET, actual.getValue("offset.stat.st_dev"))
         assertEquals(Layouts.STAT_INO_OFFSET, actual.getValue("offset.stat.st_ino"))
         assertEquals(Layouts.STAT_MODE_OFFSET, actual.getValue("offset.stat.st_mode"))
+        assertEquals(Layouts.STAT_UID_OFFSET, actual.getValue("offset.stat.st_uid"))
         assertEquals(Layouts.STAT_SIZE_OFFSET, actual.getValue("offset.stat.st_size"))
+        assertEquals(
+            28L,
+            Layouts.statLayoutFor(Arch.AMD64).byteOffset(MemoryLayout.PathElement.groupElement("st_uid")),
+        )
+        assertEquals(
+            24L,
+            Layouts.statLayoutFor(Arch.AARCH64).byteOffset(MemoryLayout.PathElement.groupElement("st_uid")),
+        )
         assertEquals(NativeConstants.PROT_READ.toLong(), actual.getValue("const.PROT_READ"))
         assertEquals(NativeConstants.PROT_WRITE.toLong(), actual.getValue("const.PROT_WRITE"))
         assertEquals(NativeConstants.MAP_PRIVATE.toLong(), actual.getValue("const.MAP_PRIVATE"))

@@ -85,10 +85,33 @@ internal object SubprocessProfileRunner {
         }
     }
 
-    private data class StackSlotSession(
+    private data class BoundProcess(
+        val pid: Int,
+        val starttimeTicks: Long?,
+    )
+
+    internal class StackSlotSession(
         val reader: JvmtiStackSlotReader,
         val lineResolver: StackSlotClassFileLineResolver?,
-    )
+    ) {
+        private val bindLock = Any()
+        private var boundProcess: BoundProcess? = null
+
+        fun bindByPid(
+            targetPid: Int,
+            starttimeProvider: (Int) -> Long? = JvmtiStackSlotReader::readProcStarttimeTicks,
+        ) {
+            if (targetPid <= 0) return
+            synchronized(bindLock) {
+                if (boundProcess?.starttimeTicks != null) return
+                val starttime = starttimeProvider(targetPid)
+                if (boundProcess != null && starttime == null) return
+                val binding = BoundProcess(targetPid, starttime)
+                boundProcess = binding
+                reader.bindTargetProcess(binding.pid, binding.starttimeTicks)
+            }
+        }
+    }
 
     private data class LaunchHandles(
         val collectorThread: Thread? = null,
@@ -105,6 +128,7 @@ internal object SubprocessProfileRunner {
         val listenerSlot: ListenerFdSlot,
         val collectionRef: AtomicReference<SubprocessCollectionResult?> = AtomicReference(),
         val collectorFailureRef: AtomicReference<Throwable?> = AtomicReference(),
+        val launchedProcessRef: AtomicReference<Process?> = AtomicReference(),
         val stdoutState: StreamCaptureState = StreamCaptureState(),
         val stderrState: StreamCaptureState = StreamCaptureState(),
     ) {
@@ -128,6 +152,7 @@ internal object SubprocessProfileRunner {
                 ioUringMode = options.ioUringMode,
                 stackSlotReader = stackSlotSession?.reader,
                 lineResolver = stackSlotSession?.lineResolver,
+                onInitialChildExec = { tid -> bindStackSlotProcessByPid(stackSlotSession, tid.value) },
             )
         val ctx = RunContext(engine, collector, ListenerFdSlot())
         val result =
@@ -160,7 +185,11 @@ internal object SubprocessProfileRunner {
                 arch = arch,
             )
         val process = launch.process
+        ctx.launchedProcessRef.set(process)
         ctx.handles = ctx.handles.copy(spawnerThread = launch.spawnerThread, launchedProcess = process)
+        if (ctx.collectorFailureRef.get() != null) {
+            process.destroyForcibly()
+        }
         bindStackSlotProcess(stackSlotSession, process)
         ctx.handles =
             ctx.handles.copy(
@@ -174,7 +203,7 @@ internal object SubprocessProfileRunner {
         val drainGraceExpired = awaitCollectorDrain(ctx, startedCollector, options)
         ctx.collectorFailureRef.get()?.let { throw it }
 
-        val collection = ctx.collectionRef.get() ?: SubprocessCollectionResult(emptyList(), 0, false, 0, false, emptyList())
+        val collection = resolveCollectionResult(ctx.collectionRef, ctx.collector, drainGraceExpired)
         val exitCode = if (timedOut || process.isAlive) null else process.exitValue()
         val stdoutSnapshot = ctx.stdoutState.snapshot()
         val stderrSnapshot = ctx.stderrState.snapshot()
@@ -190,6 +219,8 @@ internal object SubprocessProfileRunner {
         return buildResult(outcome, options, collection, timedOut, drainGraceExpired)
     }
 
+    // SUPPRESSION-RATIONALE: [collector-crash-teardown] Collector thread must forcibly terminate the child process on any abnormal failure before signaling ready.
+    @Suppress("TooGenericExceptionCaught")
     private fun startCollectorThread(
         ctx: RunContext,
         runId: Long,
@@ -199,7 +230,7 @@ internal object SubprocessProfileRunner {
             .name("mazewall-profile-notif-$runId")
             .daemon(true)
             .uncaughtExceptionHandler { _, failure ->
-                ctx.collectorFailureRef.compareAndSet(null, failure)
+                onCollectorFailure(ctx.collectorFailureRef, ctx.launchedProcessRef, failure)
             }.start {
                 try {
                     val claimed = ctx.listenerSlot.awaitAndClaim() ?: return@start
@@ -213,19 +244,47 @@ internal object SubprocessProfileRunner {
                     )
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
+                } catch (failure: Throwable) {
+                    onCollectorFailure(ctx.collectorFailureRef, ctx.launchedProcessRef, failure)
+                    throw failure
                 } finally {
                     ctx.listenerSlot.signalCollectorReady()
                 }
             }
 
+    internal fun onCollectorFailure(
+        failureRef: AtomicReference<Throwable?>,
+        launchedProcessRef: AtomicReference<Process?>,
+        failure: Throwable,
+    ) {
+        failureRef.compareAndSet(null, failure)
+        launchedProcessRef.get()?.destroyForcibly()
+    }
+
+    internal fun resolveCollectionResult(
+        collectionRef: AtomicReference<SubprocessCollectionResult?>,
+        collector: SubprocessUserNotifCollector,
+        drainGraceExpired: Boolean,
+    ): SubprocessCollectionResult {
+        val finished = collectionRef.get()
+        if (finished != null) return finished
+        return collector.snapshotPartialResult(drainComplete = false).let { partial ->
+            if (drainGraceExpired) partial.copy(drainComplete = false) else partial
+        }
+    }
+
     private fun bindStackSlotProcess(
         stackSlotSession: StackSlotSession?,
         process: Process,
     ) {
-        if (stackSlotSession == null) return
-        val targetPid = process.pid().toInt()
-        val starttime = JvmtiStackSlotReader.readProcStarttimeTicks(targetPid)
-        stackSlotSession.reader.bindTargetProcess(targetPid, starttime)
+        bindStackSlotProcessByPid(stackSlotSession, process.pid().toInt())
+    }
+
+    private fun bindStackSlotProcessByPid(
+        stackSlotSession: StackSlotSession?,
+        targetPid: Int,
+    ) {
+        stackSlotSession?.bindByPid(targetPid)
     }
 
     private fun awaitProcessExit(

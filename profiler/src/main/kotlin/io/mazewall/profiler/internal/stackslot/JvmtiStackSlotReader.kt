@@ -9,6 +9,7 @@ import io.mazewall.profiler.internal.engine.ProfilerMemoryReader
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Unprivileged, read-only reader for the Architecture B JVMTI seqlock TLS slot table (ABI v2). */
 internal class JvmtiStackSlotReader internal constructor(
@@ -24,6 +25,8 @@ internal class JvmtiStackSlotReader internal constructor(
         data class Bytes(
             val data: ByteArray,
         ) : BootstrapReadOutcome
+
+        data object Pending : BootstrapReadOutcome
 
         data class Rejected(
             val reason: String,
@@ -76,6 +79,8 @@ internal class JvmtiStackSlotReader internal constructor(
             val header: BootstrapHeader,
         ) : BootstrapLoadOutcome
 
+        data object Pending : BootstrapLoadOutcome
+
         data class Rejected(
             val reason: String,
         ) : BootstrapLoadOutcome
@@ -97,7 +102,9 @@ internal class JvmtiStackSlotReader internal constructor(
     @Volatile
     private var boundStarttimeTicks: Long? = null
 
+    @Volatile
     private var bootstrap: BootstrapHeader? = null
+    private val pendingBootstrapReads = AtomicInteger(0)
     private val slotIndexByTid = HashMap<Int, Int>()
     private val dictCache = HashMap<Int, DictEntry>()
 
@@ -106,6 +113,10 @@ internal class JvmtiStackSlotReader internal constructor(
         memoryReader: ProfilerMemoryReader,
         nativeEngine: NativeEngine,
     ) : this(bootstrapPath, memoryReader, nativeEngine, Arch.current())
+
+    fun wasBootstrapLoaded(): Boolean = bootstrap != null
+
+    fun bootstrapPendingCount(): Int = pendingBootstrapReads.get()
 
     fun bindTargetProcess(
         targetPid: Int,
@@ -133,6 +144,7 @@ internal class JvmtiStackSlotReader internal constructor(
             bootstrap
                 ?: when (val loaded = loadBootstrap()) {
                     is BootstrapLoadOutcome.Loaded -> loaded.header
+                    BootstrapLoadOutcome.Pending -> return StackSlotReadResult.Unknown
                     is BootstrapLoadOutcome.Rejected -> return StackSlotReadResult.TornOrUnavailable(loaded.reason)
                 }
         return when (val lookup = findSlotForTid(tid, header)) {
@@ -175,6 +187,10 @@ internal class JvmtiStackSlotReader internal constructor(
                     BootstrapReadOutcome.Rejected("bootstrap_engine_unavailable")
                 }
         return when (readOutcome) {
+            BootstrapReadOutcome.Pending -> {
+                pendingBootstrapReads.incrementAndGet()
+                BootstrapLoadOutcome.Pending
+            }
             is BootstrapReadOutcome.Rejected -> BootstrapLoadOutcome.Rejected(readOutcome.reason)
             is BootstrapReadOutcome.Bytes -> validateAndStoreBootstrap(readOutcome.data)
         }

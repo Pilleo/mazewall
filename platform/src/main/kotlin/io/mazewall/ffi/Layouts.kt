@@ -360,13 +360,14 @@ public object Layouts {
     public val TCP_INFO_BYTES_SENT_OFFSET: Long = TCP_INFO_PREFIX.byteOffset(MemoryLayout.PathElement.groupElement("tcpi_bytes_sent"))
     public val TCP_INFO_BYTES_RETRANS_OFFSET: Long = TCP_INFO_PREFIX.byteOffset(MemoryLayout.PathElement.groupElement("tcpi_bytes_retrans"))
 
-    /** Architecture-specific `struct stat` (`st_dev`, `st_ino`, `st_mode`, `st_size` prefix). */
+    /** Architecture-specific `struct stat` (`st_dev`, `st_ino`, `st_mode`, `st_uid`, `st_size` prefix). */
     public val STAT_X86_64: StructLayout = MemoryLayout.structLayout(
         NATIVE_LONG.withName("st_dev"),
         NATIVE_LONG.withName("st_ino"),
         NATIVE_LONG.withName("st_nlink"),
         NATIVE_INT.withName("st_mode"),
-        MemoryLayout.paddingLayout(20),
+        NATIVE_INT.withName("st_uid"),
+        MemoryLayout.paddingLayout(16),
         NATIVE_LONG.withName("st_size"),
         MemoryLayout.paddingLayout(88),
     )
@@ -374,7 +375,9 @@ public object Layouts {
         NATIVE_LONG.withName("st_dev"),
         NATIVE_LONG.withName("st_ino"),
         NATIVE_INT.withName("st_mode"),
-        MemoryLayout.paddingLayout(28),
+        MemoryLayout.paddingLayout(4),
+        NATIVE_INT.withName("st_uid"),
+        MemoryLayout.paddingLayout(20),
         NATIVE_LONG.withName("st_size"),
         MemoryLayout.paddingLayout(72),
     )
@@ -390,6 +393,7 @@ public object Layouts {
     public val STAT_DEV_OFFSET: Long by lazy { STAT.byteOffset(MemoryLayout.PathElement.groupElement("st_dev")) }
     public val STAT_INO_OFFSET: Long by lazy { STAT.byteOffset(MemoryLayout.PathElement.groupElement("st_ino")) }
     public val STAT_MODE_OFFSET: Long by lazy { STAT.byteOffset(MemoryLayout.PathElement.groupElement("st_mode")) }
+    public val STAT_UID_OFFSET: Long by lazy { STAT.byteOffset(MemoryLayout.PathElement.groupElement("st_uid")) }
     public val STAT_SIZE_OFFSET: Long by lazy { STAT.byteOffset(MemoryLayout.PathElement.groupElement("st_size")) }
 
     // Oversized opaque buffer bounds for libc structs (verified <= in layout_oracle.c).
