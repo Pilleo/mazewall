@@ -128,7 +128,7 @@ class SbobEnclaveExecutorTest {
         val interrupter =
             Thread.ofPlatform().daemon(true).name("sbob-test-interrupter").start {
                 if (workerStarted.await(5, TimeUnit.SECONDS)) {
-                    Thread.sleep(25L)
+                    releaseWorker.await(25L, TimeUnit.MILLISECONDS)
                     caller.interrupt()
                 }
             }
