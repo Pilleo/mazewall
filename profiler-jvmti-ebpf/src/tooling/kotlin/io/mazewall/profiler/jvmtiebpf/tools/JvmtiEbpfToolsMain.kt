@@ -3,6 +3,7 @@
 package io.mazewall.profiler.jvmtiebpf.tools
 
 import io.mazewall.enforcer.api.execution.PinnedArtifactsManifest
+import io.mazewall.profiler.api.CorridorSeedCommand
 import io.mazewall.profiler.jvmtiebpf.api.AgentCollectionMode
 import io.mazewall.profiler.jvmtiebpf.api.AgentOptions
 import io.mazewall.profiler.jvmtiebpf.api.JvmtiEbpfProfiler
@@ -29,6 +30,9 @@ private const val USAGE: String =
         "[--module-jar <role=abs-path>]... --class-jar <role=abs-path>... --out <pinned-artifacts.json>" +
         " | agent-run --agent <so> [--artifacts <pinned-artifacts.json>] [--mode <ebpf|jvmti-only|jvmti-usernotif>] " +
         "[--definitions <file>] [--capture-profile <profile>] [--classpath <entry>]... --out <report.json> -- <java> [args]" +
+        " | corridor-seed --agent <abs-libmazewall_stack_slot.so> [--artifacts <pinned-artifacts.json>] " +
+        "[--classpath <abs-entry>]... [--working-dir <abs-dir>] [--timeout-seconds <1..3600>] " +
+        "--out <abs-profile.json> -- <abs-executable> [args...]" +
         " | corridor-plan --profile <doc.json> " +
         "(--artifacts <pinned-artifacts.json> | --entry <owner#name(desc)ret> --pin-jar <[label=]jar>... [--read-root <dir>]) " +
         "[--no-canonical-path] --out <plan.json>" +
@@ -47,6 +51,7 @@ public fun main(args: Array<String>) {
     when (args.firstOrNull()) {
         "artifacts-lock" -> runArtifactsLockCommand(args.drop(1))
         "agent-run" -> runAgentCommand(args.drop(1))
+        "corridor-seed" -> runCorridorSeedCommand(args.drop(1))
         "corridor-plan" -> runCorridorPlanCommand(args.drop(1))
         "corridor-seal" -> runCorridorSealCommand(args.drop(1))
         "version" -> {
@@ -97,6 +102,8 @@ private fun runAgentCommand(args: List<String>) =
         writeAgentDocument(request.output, result.toProfileDocumentJson())
         result.value
     }
+
+private fun runCorridorSeedCommand(args: List<String>) = runCliAction { CorridorSeedCommand.execute(args) }
 
 private fun runCorridorPlanCommand(args: List<String>) = runCliAction { CorridorPlanCommand.execute(args) }
 
