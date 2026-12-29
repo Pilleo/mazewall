@@ -10,7 +10,7 @@ For design specs, liveness proofs, and runnable tour sources, see [proposal-test
 
 | Dimension | Layer 1: `ScopedProfiler` | Layer 2: `TestProfiler` |
 | --- | --- | --- |
-| **Mechanism** | `/proc/self/fd` + `SO_COOKIE` + 216-byte `TCP_INFO` byte conservation (optional `jdk.jfr` on transfer) | Install-once Two-Step `TSYNC` `seccomp_unotify` + out-of-process `--test-supervisor` daemon |
+| **Mechanism** | `/proc/self/fd` + `SO_COOKIE` + 216-byte `TCP_INFO` byte conservation (optional `jdk.jfr` on transfer) | Install-once Two-Step `TSYNC` `seccomp_unotify` + out-of-process `--test-supervisor --fd3` daemon (pre-exec read-only Landlock ABI v1+ over inherited FD 3) |
 | **Docker/K8s `RuntimeDefault`** | **Compatible** (zero `seccomp(2)` / `ptrace(2)`) | **Blocked by `RuntimeDefault`** (works on host Linux CI like `ubuntu-latest` or custom seccomp / privileged containers) |
 | **Overhead** | Microseconds per window; zero JFR temp dumps on clean zero-delta scopes | One-time daemon + filter install per JVM fork; idle notifications fast-path `CONTINUE` |
 | **Bug classes caught** | Mid-TX HTTP/gRPC leaks, cache-miss TCP regressions, `REQUIRES_NEW` 2nd-socket checkouts, pre-existing `io_uring` FDs | External network/DNS/disk leaks, DB roundtrip/byte budgets, FD leaks, cross-thread FD sharing, orphaned async I/O, JNI/FFM carrier/event-loop blocking, deterministic I/O races, native `futex` contention |
@@ -23,7 +23,7 @@ Mazewall inspects Linux syscalls and kernel socket state, complementing pure-JVM
 | Tool | Mechanism | Where It Wins | Blind Spots / Limits |
 | --- | --- | --- | --- |
 | **Mazewall Layer 1 (`ScopedProfiler`)** | Kernel `TCP_INFO` + `SO_COOKIE` | Container-safe (`RuntimeDefault`) TCP egress & 2nd-socket proofs across JDK and JNI/FFM clients | Linux only; no UDP, `AF_UNIX`, disk, or post-scope async |
-| **Mazewall Layer 2 (`TestProfiler`)** | `seccomp_unotify` + BPF `futex` filter | Catches JNI/FFM disk/sleep/socket blocking, C/C++ `std::mutex` futex storms, live I/O races, FD sharing/leaks | Linux `x86_64` + JDK 25+; requires `SECCOMP_RET_USER_NOTIF` |
+| **Mazewall Layer 2 (`TestProfiler`)** | `seccomp_unotify` + BPF `futex` filter | Catches JNI/FFM disk/sleep/socket blocking, C/C++ `std::mutex` futex storms, live I/O races, FD sharing/leaks | Linux 5.13+ `x86_64` + JDK 25+; requires `SECCOMP_RET_USER_NOTIF`, `SECCOMP_FILTER_FLAG_TSYNC`, Landlock ABI v1+, and glibc `addchdir_np` |
 | **BlockHound** | Bytecode hooks on JDK blocking APIs | Cross-platform (macOS/Windows/Linux); fast pure-Java non-blocking unit checks | Blind to native JNI/FFM syscalls (`RocksDB`, `sqlite-jdbc`, `usleep`) and C/C++ mutex waits |
 | **Lincheck** | JVM concurrency model checker | Cross-platform; exhaustive in-memory interleaving search and linearizability proofs | Targets in-memory shared-state structures, not live kernel socket/DB I/O race windows |
 | **datasource-proxy** | JDBC `DataSource` wrapper | Cross-platform; full SQL text, bind parameters, and JDBC API telemetry | Blind to non-JDBC sockets, HTTP/DNS/disk egress, native libraries, and FD leaks |
@@ -229,6 +229,15 @@ TestProfiler.assertNonBlockingThreads(spec, () -> {
 
 `NonBlockingSpec.DEFAULT_THREAD_NAME_REGEX` matches `reactor-http-.*`, `epollEventLoopGroup-.*`/`epollEventLoopG`, `nioEventLoopGroup-.*`/`nioEventLoopGro`, `vert.x-eventloop.*`/`vert.x-eventloo`, `ForkJoinPool-\d+-worker-\d+`/`ForkJoinPool-\d+-`, and `DefaultDispatcher-worker-\d+`/`DefaultDispatch` while excluding JDK `Poller`, GC, and JIT threads. On unbound event-loop threads whose Linux `comm` truncates to 15 chars (`reactor-http-ep`), Mazewall recovers the full thread name and live JNI/Java stack automatically.
 
+Use `.allowBlockingCallsInside(className, methodName)` (or the `Class<?>` overload) to exempt known intentional non-futex blocking call sites, matching BlockHound's API shape:
+
+- Matches against `StackTraceElement.getClassName()` (binary dot-separated name, e.g. `com.example.Outer$Inner`) and all overloads of `methodName` (including `<init>` and `<clinit>`), transitively across blocking file, socket, sleep, and poll syscalls issued beneath that frame.
+- Never exempts `CONTENDED_FUTEX_ON_NONBLOCKING_THREAD` (futex checks omit stack capture to avoid safepoint deadlocks).
+- **Unbound virtual threads fail closed:** When `includeUnboundMatchingThreads()` observes a virtual thread without `enterTask()`/`wrap()`, only the `ForkJoinPool` carrier stack is visible (ending at `Continuation.run`), so `.allowBlockingCallsInside(...)` fails closed and still reports the violation. Bind virtual threads via `wrapThreadFactory(...)` / `enterTask()` when using allowlists.
+- When `captureStackTraces(false)` is combined with `.allowBlockingCallsInside(...)`, stacks are captured transiently only on candidate violations to evaluate the allowlist and stripped before reporting.
+
+**BlockHound & JFR coexistence:** `BlockHound` and `TestProfiler` run together in the same JVM without conflict (install `BlockHound` before arming `TestProfiler`; the `--test-supervisor` daemon runs with no Java agents and internal `mazewall-*` threads are plain platform threads). For pure-Java `LockSupport.park` pinning inside FFM upcalls, compose JDK Flight Recorder (`jdk.VirtualThreadPinned`) around `TestProfiler.assertNonBlockingThreads`.
+
 ### Capability 4 — Deterministic I/O Race-Window Stretching (`withBarrier` / `SyscallBarrier`)
 
 Mazewall deliberately does **not** ship database wire-protocol parsers; all matchers are strictly protocol-agnostic:
@@ -321,6 +330,8 @@ Verified on Linux `6.18.65 x86_64` with OpenJDK `25.0.5.1` against unmodified up
 - **`IllegalStateException` after `TestProfiler.shutdown()`:** Call `TestProfiler.shutdown()` once in `@AfterAll` per JVM fork, never per `@Test` method.
 - **Mixing `TestProfiler` and `ProcessLockdown.install(...)`:** Isolate them in separate JVM forks so process-wide seccomp filters do not collide.
 - **Spring MVC `MockServletContext` disk probes:** `forbidDiskIo(true, true)` exempts read-only classpath JARs and exploded `java.class.path` roots (`0` violations on service/repository/REST calls), while full MockMvc Thymeleaf renders still emit relative `src/main/webapp/*` `stat` probes outside `java.class.path`.
+- **Fail-closed blind-spot defaults (`io_uring`, file-backed `mmap`):** Both `IoBoundarySpec` and `NonBlockingSpec` now default to `allowIoUring(false)` (`UNOBSERVABLE_IO_URING_BYPASS`) and `allowFileBackedMmap(false)` (`UNOBSERVABLE_FILE_BACKED_MMAP`) because `seccomp_unotify` cannot inspect SQE/CQE ring buffers or page-fault I/O. Opt in explicitly when testing `io_uring` or mmap-backed engines; read-only JDK/shared-library/locale/zoneinfo and `/tmp/hsperfdata_*` mappings are exempted automatically.
+- **Pool reuse, `maxActiveDbSockets`, and `INSPECTION_TIMEOUT`:** `forbidConcurrentFdSharing` allows sequential pool handoff only when the prior task exited, `phase == READ_PHASE`, and `observedInFlight <= 1` (rollback-safe on stale commits). `maxActiveDbSockets(n)` caps distinct committed `DB_SOCKET` identities touched within a scope. `INSPECTION_TIMEOUT` fires fail-closed only when a non-futex notification exceeds the 5 s daemon deadline. See [testing-profiler-target-strategy.md](../internals/research/testing-profiler-target-strategy.md) for peer tool routing.
 
 ### Runnable Repository Demos
 

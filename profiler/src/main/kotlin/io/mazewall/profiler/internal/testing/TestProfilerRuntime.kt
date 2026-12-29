@@ -2,6 +2,7 @@
 
 package io.mazewall.profiler.internal.testing
 
+import io.mazewall.enforcer.api.PreExecLandlockLaunchRequest
 import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import io.mazewall.enforcer.api.UnsupportedPlatformException
 import io.mazewall.ffi.Layouts
@@ -20,23 +21,17 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.close
 import io.mazewall.platform.lifecycle.Deadline
-import io.mazewall.platform.process.ChildProcessResources
-import io.mazewall.platform.process.ChildStartupTransaction
-import io.mazewall.platform.process.JavaAgentSelection
-import io.mazewall.platform.process.JvmChildProcess
-import io.mazewall.platform.process.JvmChildSpec
-import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.platform.socket.SocketIo
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.platform.syscall.PrctlCommand
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.OnUnsupportedPlatform
-import io.mazewall.profiler.internal.engine.DAEMON_READY_SENTINEL
-import io.mazewall.profiler.internal.engine.ProfilerDaemon
-import java.util.Locale
+import io.mazewall.seccomp.BpfProgram
+import io.mazewall.seccomp.BpfStatus
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -47,6 +42,8 @@ import java.util.concurrent.atomic.AtomicReference
 
 internal sealed interface NotifDecision {
     data object Continue : NotifDecision
+
+    data object ContinueUnstaged : NotifDecision
 
     class HoldBarrier(
         val timeoutMs: Int,
@@ -71,6 +68,8 @@ internal interface InspectedNotifHandler {
         notifId: Long,
         valid: Boolean,
     ) {}
+
+    fun onInspectionExpired(notifId: Long) {}
 }
 
 internal object InternalSnapshotGuard {
@@ -120,50 +119,126 @@ internal object TestProfilerRuntime {
     const val RULE_CONTENTION: Int = 1 shl 3
     const val RULE_BARRIER_OPEN: Int = 1 shl 4
 
-    private const val STARTUP_READY_TIMEOUT_SEC = 30L
-    private const val HANDSHAKE_TIMEOUT_MS = 10_000L
-    private const val STEP1_FAST_SPIN_MS = 50L
-    private const val COMMAND_SYNC_TIMEOUT_SEC = 10L
-    private const val ALIGN_8 = 8L
+    internal sealed interface SupportProbeResult {
+        data object Supported : SupportProbeResult
+
+        data class Unsupported(
+            val featureMessage: String,
+        ) : SupportProbeResult
+    }
+
+    internal fun probeSupport(
+        isLinux: Boolean,
+        userNotifSupported: Boolean,
+        tsyncSupported: Boolean,
+        landlockAbi: Int,
+        hasAddChdirNp: Boolean,
+    ): SupportProbeResult =
+        when {
+            !isLinux -> SupportProbeResult.Unsupported("Linux with SECCOMP_RET_USER_NOTIF and Landlock ABI v1+")
+            !userNotifSupported -> SupportProbeResult.Unsupported("SECCOMP_RET_USER_NOTIF")
+            !tsyncSupported -> SupportProbeResult.Unsupported("SECCOMP_FILTER_FLAG_TSYNC")
+            landlockAbi < 1 -> SupportProbeResult.Unsupported("Landlock ABI v1+ (Linux 5.13+)")
+            !hasAddChdirNp -> SupportProbeResult.Unsupported("glibc posix_spawn_file_actions_addchdir_np")
+            else -> SupportProbeResult.Supported
+        }
+
+    private fun probeCurrentSupport(): SupportProbeResult {
+        val isLinux = TestSupervisorLauncher.isLinuxOs()
+        if (!isLinux) {
+            return probeSupport(
+                isLinux = false,
+                userNotifSupported = false,
+                tsyncSupported = false,
+                landlockAbi = 0,
+                hasAddChdirNp = false,
+            )
+        }
+        val arch =
+            try {
+                Arch.current()
+            } catch (_: UnsupportedOperationException) {
+                return SupportProbeResult.Unsupported("supported CPU architecture (x86_64/aarch64)")
+            }
+        val native = LinuxNative.snapshot()
+        val seccompNr = arch.seccompSyscallNumber.toLong()
+        val modeArg = NativeArg.LongArg(NativeConstants.SECCOMP_SET_MODE_FILTER.toLong())
+        val userNotifRes =
+            native.raw.syscall(
+                seccompNr,
+                modeArg,
+                NativeArg.LongArg(NativeConstants.SECCOMP_FILTER_FLAG_NEW_LISTENER),
+                NativeArg.NullArg,
+            )
+        val tsyncRes =
+            native.raw.syscall(
+                seccompNr,
+                modeArg,
+                NativeArg.LongArg(NativeConstants.SECCOMP_FILTER_FLAG_TSYNC.toLong()),
+                NativeArg.NullArg,
+            )
+        // Direct syscall avoids Platform.featureSnapshot reading /proc/cpuinfo inside forbidDiskIo scopes.
+        val landlockRes =
+            native.raw.syscall(
+                NativeConstants.LANDLOCK_CREATE_RULESET_NR,
+                NativeArg.NullArg,
+                NativeArg.LongArg(0L),
+                NativeArg.LongArg(NativeConstants.LANDLOCK_CREATE_RULESET_VERSION),
+            )
+        val landlockAbi =
+            if (landlockRes is LinuxNative.SyscallResult.Success) {
+                landlockRes.value.toInt()
+            } else {
+                0
+            }
+        return probeSupport(
+            isLinux = true,
+            userNotifSupported = userNotifRes is LinuxNative.SyscallResult.Error && userNotifRes.errno == NativeConstants.EFAULT,
+            tsyncSupported = tsyncRes is LinuxNative.SyscallResult.Error && tsyncRes.errno == NativeConstants.EFAULT,
+            landlockAbi = landlockAbi,
+            hasAddChdirNp = native.subprocess.spawnCapabilities().hasAddChdirNp,
+        )
+    }
 
     private val lifecycleLock = Any()
     private val lifecycleGate = RuntimeLifecycleGate()
     private val scopeCoordinator = RuntimeScopeCoordinator()
     private val sessionRef = AtomicReference<RuntimeSession?>(null)
     private val sessionStarter = SingleFlightSessionStarter(lifecycleLock, lifecycleGate, sessionRef) { it.enterPassThroughAndStop() }
-    private val requestIds = AtomicLong(1L)
 
-    fun isSupported(): Boolean {
-        if (!isLinuxOs()) return false
-        val arch =
-            try {
-                Arch.current()
-            } catch (_: UnsupportedOperationException) {
-                return false
+    @Volatile
+    private var cachedListenerFailure: String? = null
+
+    fun isSupported(): Boolean = cachedListenerFailure == null && probeCurrentSupport() is SupportProbeResult.Supported
+
+    fun checkPlatformGate(policy: OnUnsupportedPlatform): Boolean {
+        val listenerFailure = cachedListenerFailure
+        val isLinux = TestSupervisorLauncher.isLinuxOs()
+        return if (listenerFailure != null) {
+            evaluateFeatureGate(policy, isLinux, supported = false, featureMessage = listenerFailure)
+        } else {
+            val probe = probeCurrentSupport()
+            if (probe is SupportProbeResult.Supported) {
+                tryStartSessionForGate(policy)
+            } else {
+                evaluateFeatureGate(policy, isLinux, supported = false, featureMessage = (probe as SupportProbeResult.Unsupported).featureMessage)
             }
-        val native = LinuxNative.snapshot()
-        val res =
-            native.raw.syscall(
-                arch.seccompSyscallNumber.toLong(),
-                NativeArg.LongArg(NativeConstants.SECCOMP_SET_MODE_FILTER.toLong()),
-                NativeArg.LongArg(NativeConstants.SECCOMP_FILTER_FLAG_NEW_LISTENER),
-                NativeArg.NullArg,
-            )
-        return res is LinuxNative.SyscallResult.Error && res.errno == NativeConstants.EFAULT
+        }
     }
 
-    fun checkPlatformGate(policy: OnUnsupportedPlatform): Boolean =
-        evaluateFeatureGate(
-            policy = policy,
-            isLinux = isLinuxOs(),
-            supported = isSupported(),
-            featureMessage = "SECCOMP_RET_USER_NOTIF",
-        )
+    private fun tryStartSessionForGate(policy: OnUnsupportedPlatform): Boolean =
+        try {
+            val _ = ensureStarted()
+            true
+        } catch (e: UnsupportedKernelFeatureException) {
+            val failed = cachedListenerFailure ?: throw e
+            evaluateFeatureGate(policy, isLinux = true, supported = false, featureMessage = failed)
+        }
 
     fun checkLayer1ByteBudgetGate(policy: OnUnsupportedPlatform): Boolean =
         evaluateFeatureGate(
             policy = policy,
-            isLinux = isLinuxOs(),
+            isLinux = TestSupervisorLauncher.isLinuxOs(),
             supported =
                 InternalSnapshotGuard.guarded {
                     io.mazewall.profiler.api.ScopedProfiler
@@ -179,19 +254,20 @@ internal object TestProfilerRuntime {
         featureMessage: String,
     ): Boolean {
         if (isLinux && supported) return true
+        val routing = toolRoutingSuffix(isLinux)
         return when (policy) {
-            OnUnsupportedPlatform.SKIP_ALWAYS -> skipOrFalse("TestProfiler requires Linux with $featureMessage.")
+            OnUnsupportedPlatform.SKIP_ALWAYS -> TestSupervisorLauncher.skipOrFalse("TestProfiler requires Linux with $featureMessage.$routing")
             OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX ->
                 if (!isLinux) {
-                    skipOrFalse("TestProfiler requires Linux (current OS: ${System.getProperty("os.name")}).")
+                    TestSupervisorLauncher.skipOrFalse("TestProfiler requires Linux (current OS: ${System.getProperty("os.name")}).$routing")
                 } else {
-                    throw UnsupportedKernelFeatureException("Linux kernel/environment lacks $featureMessage required by TestProfiler.")
+                    throw UnsupportedKernelFeatureException("Linux kernel/environment lacks $featureMessage required by TestProfiler.$routing")
                 }
             OnUnsupportedPlatform.FAIL_ALWAYS ->
                 throw if (!isLinux) {
-                    UnsupportedPlatformException("TestProfiler requires Linux (current OS: ${System.getProperty("os.name")}).")
+                    UnsupportedPlatformException("TestProfiler requires Linux (current OS: ${System.getProperty("os.name")}).$routing")
                 } else {
-                    UnsupportedKernelFeatureException("Linux kernel/environment lacks $featureMessage required by TestProfiler.")
+                    UnsupportedKernelFeatureException("Linux kernel/environment lacks $featureMessage required by TestProfiler.$routing")
                 }
         }
     }
@@ -280,438 +356,436 @@ internal object TestProfilerRuntime {
 
     private val NOOP_HANDLER: InspectedNotifHandler =
         object : InspectedNotifHandler {
-            override fun handle(ctx: InspectedNotifContext): NotifDecision = NotifDecision.Continue
+            override fun handle(ctx: InspectedNotifContext): NotifDecision = NotifDecision.ContinueUnstaged
         }
 
     private fun startRuntimeSession(): RuntimeSession {
+        prewarmLoomPoller()
         val native = LinuxNative.snapshot()
         val arch = Arch.current()
         val samplerTid = LiveStackCorrelator.ensureSamplerStarted()
-        val startup = ChildStartupTransaction(RealProcessLauncher, "mazewall-test-prof-", "test-prof.sock")
-        val resources = launchDaemon(startup)
+        val supervisor = TestSupervisorLauncher.launch(native)
         val inspector = TestInspectorBridge(native, arch)
         var tsyncInstalled = false
         val clientFd =
             try {
                 val inspectorTid = inspector.startAndCaptureTid()
-                val fd = installFilterAndHandshake(native, arch, resources.endpoint.path, inspectorTid, samplerTid)
+                val fd = installFilterAndHandshake(native, arch, supervisor.parentSock, inspectorTid, samplerTid)
                 tsyncInstalled = true
                 fd
             } finally {
                 if (!tsyncInstalled) {
                     inspector.stopAndJoin()
-                    resources.retire()
+                    supervisor.retire()
                 }
             }
-        detachShutdownHookAndEndpoint(resources)
-        val session = RuntimeSession(resources, inspector, clientFd)
-        for (tid in LiveStackCorrelator.discoverJvmHousekeepingTids()) {
-            session.enqueueCommand(SupervisorCommand.RegisterBypassTid(tid, enabled = true))
-        }
-        inspector.beginLoop(clientFd)
-        return session
+        return ResourceRetirement.runWithRollback(
+            action = {
+                TestSupervisorLauncher.detachShutdownHook(supervisor.shutdownHook)
+                val session = RuntimeSession(supervisor, inspector, clientFd)
+                for (tid in LiveStackCorrelator.discoverJvmHousekeepingTids()) {
+                    session.enqueueCommand(SupervisorCommand.RegisterBypassTid(tid, enabled = true))
+                }
+                inspector.beginLoop(clientFd)
+                session
+            },
+            rollback = {
+                inspector.stopAndJoin()
+                if (clientFd.isLiveForIo()) clientFd.close(native.fileSystem)
+                supervisor.retire()
+            },
+        )
     }
 
-    private fun detachShutdownHookAndEndpoint(resources: ChildProcessResources) {
-        try {
-            Runtime.getRuntime().removeShutdownHook(resources.shutdownHook)
-        } catch (_: IllegalStateException) {
-            // JVM shutdown already in progress.
-        }
-        resources.endpoint.retire()
-    }
-
-    private fun launchDaemon(startup: ChildStartupTransaction): ChildProcessResources =
-        startup.runStartup { tx ->
-            val spec =
-                JvmChildSpec(
-                    mainClass = ProfilerDaemon::class.java.name,
-                    mainArgs = listOf("--test-supervisor", tx.endpoint.path),
-                    maxHeap = "64m",
-                    javaAgents = JavaAgentSelection.JacocoOnly,
-                    extraJvmArgs = JvmChildProcess.HARDENED_DAEMON_JVM_ARGS,
-                )
-            val _ = tx.start(spec)
-            tx.startOutputPump(sentinel = DAEMON_READY_SENTINEL, onLine = {}, threadName = "mazewall-test-daemon-out")
-            tx.registerShutdownHook { tx.endpoint.retire() }
-            tx.awaitReady(STARTUP_READY_TIMEOUT_SEC)
-            tx.commit()
-        }
+    internal fun buildLaunchRequest(
+        command: List<String>,
+        inheritedFd3: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+    ): PreExecLandlockLaunchRequest = TestSupervisorLauncher.buildLaunchRequest(command, inheritedFd3)
 
     private fun installFilterAndHandshake(
         native: NativeEngine,
         arch: Arch,
-        socketPath: String,
+        clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         inspectorTid: Int,
         samplerTid: Int,
-    ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
-        val clientFd = openClientAndSendHello(native, socketPath, inspectorTid, samplerTid)
-        val handshake = TsyncHandshakeState()
-        val futexNr = Syscall.FUTEX.numberFor(arch).toLong()
-        var committed = false
-        try {
-            NativeArena.ofShared().use { gateArena ->
-                val gateSegment = gateArena.allocate(Int.SIZE_BYTES.toLong(), Int.SIZE_BYTES.toLong())
-                gateSegment.writeInt(0L, 0)
-                val installer =
-                    Thread
-                        .ofPlatform()
-                        .daemon(true)
-                        .inheritInheritableThreadLocals(false)
-                        .name("mazewall-test-tsync-installer")
-                        .start { runTwoStepTsyncInstaller(native, arch, handshake, gateSegment) }
-                try {
-                    val step1Result = awaitStep1(handshake)
-                    val listenerFd = adoptAndNormalizeListener(step1Result, handshake)
-                    transferListenerAndAwaitAck(native, clientFd, listenerFd, handshake)
-                    wakeHandshakeGate(native, futexNr, handshake, gateSegment, TSYNC_CMD_PROCEED)
-                    installer.join(HANDSHAKE_TIMEOUT_MS)
-                    check(!installer.isAlive) { "Timed out waiting for Step 2 TSYNC installer exit" }
-                    handshake.failure.get()?.let { throw IllegalStateException("Step 2 TSYNC failed", it) }
-                    val tsyncRes = handshake.tsyncOutcome.get()
-                    check(tsyncRes == TSYNC_OUTCOME_OK) { "Two-step TSYNC installer did not complete cleanly (outcome=$tsyncRes)" }
-                    committed = true
-                    return clientFd
-                } finally {
-                    if (!committed) {
-                        wakeHandshakeGate(native, futexNr, handshake, gateSegment, TSYNC_CMD_ABORT)
-                    }
-                    installer.join(HANDSHAKE_TIMEOUT_MS)
+    ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> =
+        installTwoStepFilterAndHandshake(
+            native = native,
+            arch = arch,
+            clientFd = clientFd,
+            inspectorTid = inspectorTid,
+            samplerTid = samplerTid,
+            onListenerUnavailable = { msg -> cachedListenerFailure = msg },
+        )
+}
+
+private const val HANDSHAKE_TIMEOUT_MS = 10_000L
+private const val STEP1_FAST_SPIN_MS = 50L
+private const val ALIGN_8 = 8L
+private const val PREWARM_SOCKET_ITERS = 50
+private const val PREWARM_POST_STEP1_ITERS = 300
+private const val TSYNC_CMD_WAIT = 0
+private const val TSYNC_CMD_PROCEED = 1
+private const val TSYNC_CMD_ABORT = 2
+private const val TSYNC_OUTCOME_OK = 0L
+
+private fun installTwoStepFilterAndHandshake(
+    native: NativeEngine,
+    arch: Arch,
+    clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+    inspectorTid: Int,
+    samplerTid: Int,
+    onListenerUnavailable: (String) -> Unit,
+): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
+    sendHello(native, clientFd, inspectorTid, samplerTid)
+    val testFilter = TestProfilerBpfFilter.compile(arch)
+    val dummyAllow = TestProfilerBpfFilter.compileDummyAllow(arch)
+    val handshake = TsyncHandshakeState()
+    val futexNr = Syscall.FUTEX.numberFor(arch).toLong()
+    var committed = false
+    try {
+        NativeArena.ofShared().use { gateArena ->
+            val gateSegment = gateArena.allocate(Int.SIZE_BYTES.toLong(), Int.SIZE_BYTES.toLong())
+            gateSegment.writeInt(0L, 0)
+            val installer =
+                Thread
+                    .ofPlatform()
+                    .daemon(true)
+                    .inheritInheritableThreadLocals(false)
+                    .name("mazewall-test-tsync-installer")
+                    .start { runTwoStepTsyncInstaller(native, arch, handshake, gateSegment, testFilter, dummyAllow) }
+            try {
+                val step1Result = awaitStep1(handshake)
+                val listenerFd = adoptAndNormalizeListener(step1Result, handshake, onListenerUnavailable)
+                transferListenerAndAwaitAck(native, clientFd, listenerFd, handshake)
+                wakeHandshakeGate(native, futexNr, handshake, gateSegment, TSYNC_CMD_PROCEED)
+                installer.join(HANDSHAKE_TIMEOUT_MS)
+                check(!installer.isAlive) { "Timed out waiting for Step 2 TSYNC installer exit" }
+                handshake.failure.get()?.let { throw IllegalStateException("Step 2 TSYNC failed", it) }
+                val tsyncRes = handshake.tsyncOutcome.get()
+                check(tsyncRes == TSYNC_OUTCOME_OK) { "Two-step TSYNC installer did not complete cleanly (outcome=$tsyncRes)" }
+                committed = true
+                return clientFd
+            } finally {
+                if (!committed) {
+                    wakeHandshakeGate(native, futexNr, handshake, gateSegment, TSYNC_CMD_ABORT)
                 }
-            }
-        } finally {
-            if (!committed && clientFd.isLiveForIo()) {
-                clientFd.close(native.fileSystem)
+                installer.join(HANDSHAKE_TIMEOUT_MS)
             }
         }
-    }
-
-    // SUPPRESSION-RATIONALE: [daemon-boundary] Installer thread must capture any failure to unblock awaitStep1 and exit cleanly.
-    @Suppress("TooGenericExceptionCaught")
-    private fun runTwoStepTsyncInstaller(
-        native: NativeEngine,
-        arch: Arch,
-        handshake: TsyncHandshakeState,
-        gateSegment: ManagedSegment,
-    ) {
-        try {
-            check(!Thread.currentThread().isVirtual) {
-                "Two-step TSYNC seccomp installation must execute on a platform thread"
-            }
-            NativeArena.ofConfined().use { arena ->
-                val testFilter = TestProfilerBpfFilter.compile(arch)
-                val dummyAllow = TestProfilerBpfFilter.compileDummyAllow(arch)
-                val packedTest = with(arena) { native.memory.newSockFProg(testFilter.instructions) }
-                val packedDummy = with(arena) { native.memory.newSockFProg(dummyAllow.instructions) }
-                val seccompNr = arch.seccompSyscallNumber.toLong()
-                val futexNr = Syscall.FUTEX.numberFor(arch).toLong()
-                val modeArg = NativeArg.LongArg(NativeConstants.SECCOMP_SET_MODE_FILTER.toLong())
-                val newListenerArg = NativeArg.LongArg(NativeConstants.SECCOMP_FILTER_FLAG_NEW_LISTENER)
-                val tsyncArg = NativeArg.LongArg(NativeConstants.SECCOMP_FILTER_FLAG_TSYNC.toLong())
-                val testProgArg = NativeArg.MemoryArg(packedTest)
-                val dummyProgArg = NativeArg.MemoryArg(packedDummy)
-                prewarmInstallerThread(native, arch, seccompNr, modeArg, newListenerArg, tsyncArg, handshake, gateSegment)
-                native.process
-                    .prctl(PrctlCommand.SetNoNewPrivs(enabled = true))
-                    .getOrThrow("prctl(PR_SET_NO_NEW_PRIVS)")
-                val res = installRawListener(native, seccompNr, modeArg, newListenerArg, testProgArg)
-                handshake.listenerResult.set(res)
-                if (res !is LinuxNative.SyscallResult.Success) {
-                    handshake.command.set(TSYNC_CMD_ABORT)
-                    return
-                }
-                // Sleep in kernel space via BPF-bypassed FUTEX_WAIT_BITSET_PRIVATE (HotSpot _thread_in_native).
-                val cmd = awaitHandshakeGate(native, futexNr, handshake, gateSegment)
-                if (cmd == TSYNC_CMD_PROCEED) {
-                    handshake.tsyncOutcome.set(runRawTsync(native, seccompNr, modeArg, tsyncArg, dummyProgArg))
-                }
-            }
-        } catch (t: Error) {
-            handshake.failure.set(t)
-            throw t
-        } catch (t: Exception) {
-            handshake.failure.set(t)
+    } finally {
+        if (!committed && clientFd.isLiveForIo()) {
+            clientFd.close(native.fileSystem)
         }
     }
+}
 
-    private fun prewarmInstallerThread(
-        native: NativeEngine,
-        arch: Arch,
-        seccompNr: Long,
-        modeArg: NativeArg.LongArg,
-        newListenerArg: NativeArg.LongArg,
-        tsyncArg: NativeArg.LongArg,
-        handshake: TsyncHandshakeState,
-        gateSegment: ManagedSegment,
-    ) {
-        val _ = handshake.listenerResult.get()
-        val _ = handshake.command.get()
-        val _ = handshake.tsyncOutcome.get()
+// SUPPRESSION-RATIONALE: [daemon-boundary] Installer thread must capture any failure to unblock awaitStep1 and exit cleanly.
+@Suppress("TooGenericExceptionCaught")
+private fun runTwoStepTsyncInstaller(
+    native: NativeEngine,
+    arch: Arch,
+    handshake: TsyncHandshakeState,
+    gateSegment: ManagedSegment,
+    testFilter: BpfProgram<BpfStatus.Verified>,
+    dummyAllow: BpfProgram<BpfStatus.Verified>,
+) {
+    try {
+        check(!Thread.currentThread().isVirtual) {
+            "Two-step TSYNC seccomp installation must execute on a platform thread"
+        }
+        NativeArena.ofConfined().use { arena ->
+            val packedTest = with(arena) { native.memory.newSockFProg(testFilter.instructions) }
+            val packedDummy = with(arena) { native.memory.newSockFProg(dummyAllow.instructions) }
+            val seccompNr = arch.seccompSyscallNumber.toLong()
+            val futexNr = Syscall.FUTEX.numberFor(arch).toLong()
+            val modeArg = NativeArg.LongArg(NativeConstants.SECCOMP_SET_MODE_FILTER.toLong())
+            val newListenerArg = NativeArg.LongArg(NativeConstants.SECCOMP_FILTER_FLAG_NEW_LISTENER)
+            val tsyncArg = NativeArg.LongArg(NativeConstants.SECCOMP_FILTER_FLAG_TSYNC.toLong())
+            val testProgArg = NativeArg.MemoryArg(packedTest)
+            val dummyProgArg = NativeArg.MemoryArg(packedDummy)
+            prewarmInstallerThread(native, arch, seccompNr, modeArg, newListenerArg, tsyncArg, handshake, gateSegment)
+            native.process
+                .prctl(PrctlCommand.SetNoNewPrivs(enabled = true))
+                .getOrThrow("prctl(PR_SET_NO_NEW_PRIVS)")
+            val res = installRawListener(native, seccompNr, modeArg, newListenerArg, testProgArg)
+            handshake.listenerResult.set(res)
+            if (res !is LinuxNative.SyscallResult.Success) {
+                handshake.command.set(TSYNC_CMD_ABORT)
+                return
+            }
+            // Sleep in kernel space via BPF-bypassed FUTEX_WAIT_BITSET_PRIVATE (HotSpot _thread_in_native).
+            val cmd = awaitHandshakeGate(native, futexNr, handshake, gateSegment)
+            if (cmd == TSYNC_CMD_PROCEED) {
+                handshake.tsyncOutcome.set(runRawTsync(native, seccompNr, modeArg, tsyncArg, dummyProgArg))
+            }
+        }
+    } catch (t: Error) {
+        handshake.failure.set(t)
+        throw t
+    } catch (t: Exception) {
+        handshake.failure.set(t)
+    }
+}
+
+private fun prewarmInstallerThread(
+    native: NativeEngine,
+    arch: Arch,
+    seccompNr: Long,
+    modeArg: NativeArg.LongArg,
+    newListenerArg: NativeArg.LongArg,
+    tsyncArg: NativeArg.LongArg,
+    handshake: TsyncHandshakeState,
+    gateSegment: ManagedSegment,
+) {
+    val _ = handshake.listenerResult.get()
+    val _ = handshake.command.get()
+    val _ = handshake.tsyncOutcome.get()
+    handshake.listenerResult.set(null)
+    handshake.tsyncOutcome.set(Long.MIN_VALUE)
+    val socketNr = arch[Syscall.SOCKET].toLong()
+    val domainArg = NativeArg.LongArg(NativeConstants.AF_UNIX.toLong())
+    val typeArg = NativeArg.LongArg((NativeConstants.SOCK_STREAM or NativeConstants.SOCK_CLOEXEC).toLong())
+    val protoArg = NativeArg.LongArg(0L)
+    repeat(PREWARM_SOCKET_ITERS) {
+        val warmSock = native.raw.syscall(socketNr, domainArg, typeArg, protoArg)
+        warmSock.getFdOrThrow("prewarm socket", FileDescriptorRole.UnixSocket).close(native.fileSystem)
+    }
+    val futexNr = Syscall.FUTEX.numberFor(arch).toLong()
+    gateSegment.writeInt(0L, 0)
+    repeat(PREWARM_POST_STEP1_ITERS) {
+        val _ = installRawListener(native, seccompNr, modeArg, newListenerArg, NativeArg.NullArg)
+        val _ = runRawTsync(native, seccompNr, modeArg, tsyncArg, NativeArg.NullArg)
+        val _ = awaitHandshakeGate(native, futexNr, handshake, gateSegment)
         handshake.listenerResult.set(null)
         handshake.tsyncOutcome.set(Long.MIN_VALUE)
-        // Warm the exact descriptor-creating raw.syscall Success path (recordDescriptorAcquisition + NativeDescriptorReceipt).
-        val warmSock =
-            native.raw.syscall(
-                arch[Syscall.SOCKET].toLong(),
-                NativeArg.LongArg(NativeConstants.AF_UNIX.toLong()),
-                NativeArg.LongArg((NativeConstants.SOCK_STREAM or NativeConstants.SOCK_CLOEXEC).toLong()),
-                NativeArg.LongArg(0L),
-            )
-        warmSock.getFdOrThrow("prewarm socket", FileDescriptorRole.UnixSocket).close(native.fileSystem)
-        val _ = native.raw.syscall(seccompNr, modeArg, newListenerArg, NativeArg.NullArg)
-        val _ = native.raw.syscall(seccompNr, modeArg, tsyncArg, NativeArg.NullArg)
-        // Dry-run the handshake futex (returns EAGAIN while word == 0) to warm the 6-arg downcall handle.
-        val futexNr = Syscall.FUTEX.numberFor(arch).toLong()
-        gateSegment.writeInt(0L, 0)
-        val _ =
-            native.raw.syscall(
-                futexNr,
-                NativeArg.LongArg(gateSegment.address()),
-                NativeArg.LongArg(TestProfilerBpfFilter.HANDSHAKE_FUTEX_OP.toLong()),
-                NativeArg.LongArg(TestProfilerBpfFilter.HANDSHAKE_FUTEX_VAL.toLong()),
-                NativeArg.NullArg,
-                NativeArg.NullArg,
-                NativeArg.LongArg(TestProfilerBpfFilter.HANDSHAKE_FUTEX_BITSET.toLong()),
-            )
-        val _ = gateSegment.readInt(0L)
-        gateSegment.writeInt(0L, TestProfilerBpfFilter.HANDSHAKE_FUTEX_VAL)
     }
+    val _ =
+        native.raw.syscall(
+            futexNr,
+            NativeArg.LongArg(gateSegment.address()),
+            NativeArg.LongArg(TestProfilerBpfFilter.HANDSHAKE_FUTEX_OP.toLong()),
+            NativeArg.LongArg(TestProfilerBpfFilter.HANDSHAKE_FUTEX_VAL.toLong()),
+            NativeArg.NullArg,
+            NativeArg.NullArg,
+            NativeArg.LongArg(TestProfilerBpfFilter.HANDSHAKE_FUTEX_BITSET.toLong()),
+        )
+    val _ = gateSegment.readInt(0L)
+    gateSegment.writeInt(0L, TestProfilerBpfFilter.HANDSHAKE_FUTEX_VAL)
+}
 
-    private fun awaitHandshakeGate(
-        native: NativeEngine,
-        futexNr: Long,
-        handshake: TsyncHandshakeState,
-        gateSegment: ManagedSegment,
-    ): Int {
-        val gateAddr = NativeArg.LongArg(gateSegment.address())
-        val waitOp = NativeArg.LongArg(TestProfilerBpfFilter.HANDSHAKE_FUTEX_OP.toLong())
-        val waitVal = NativeArg.LongArg(TestProfilerBpfFilter.HANDSHAKE_FUTEX_VAL.toLong())
-        val bitset = NativeArg.LongArg(TestProfilerBpfFilter.HANDSHAKE_FUTEX_BITSET.toLong())
-        var cmd = handshake.command.get()
-        while (cmd == TSYNC_CMD_WAIT && gateSegment.readInt(0L) == TestProfilerBpfFilter.HANDSHAKE_FUTEX_VAL) {
-            val _ = native.raw.syscall(futexNr, gateAddr, waitOp, waitVal, NativeArg.NullArg, NativeArg.NullArg, bitset)
-            cmd = handshake.command.get()
+private fun awaitHandshakeGate(
+    native: NativeEngine,
+    futexNr: Long,
+    handshake: TsyncHandshakeState,
+    gateSegment: ManagedSegment,
+): Int {
+    val gateAddr = NativeArg.LongArg(gateSegment.address())
+    val waitOp = NativeArg.LongArg(TestProfilerBpfFilter.HANDSHAKE_FUTEX_OP.toLong())
+    val waitVal = NativeArg.LongArg(TestProfilerBpfFilter.HANDSHAKE_FUTEX_VAL.toLong())
+    val bitset = NativeArg.LongArg(TestProfilerBpfFilter.HANDSHAKE_FUTEX_BITSET.toLong())
+    var cmd = handshake.command.get()
+    while (cmd == TSYNC_CMD_WAIT && gateSegment.readInt(0L) == TestProfilerBpfFilter.HANDSHAKE_FUTEX_VAL) {
+        val _ = native.raw.syscall(futexNr, gateAddr, waitOp, waitVal, NativeArg.NullArg, NativeArg.NullArg, bitset)
+        cmd = handshake.command.get()
+    }
+    return cmd
+}
+
+private fun wakeHandshakeGate(
+    native: NativeEngine,
+    futexNr: Long,
+    handshake: TsyncHandshakeState,
+    gateSegment: ManagedSegment,
+    command: Int,
+) {
+    gateSegment.writeInt(0L, 0)
+    handshake.command.set(command)
+    val _ =
+        native.raw.syscall(
+            futexNr,
+            NativeArg.LongArg(gateSegment.address()),
+            NativeArg.LongArg(TestProfilerBpfFilter.HANDSHAKE_FUTEX_WAKE_OP.toLong()),
+            NativeArg.LongArg(1L),
+            NativeArg.NullArg,
+            NativeArg.NullArg,
+            NativeArg.LongArg(TestProfilerBpfFilter.HANDSHAKE_FUTEX_BITSET.toLong()),
+        )
+}
+
+private fun installRawListener(
+    native: NativeEngine,
+    seccompNr: Long,
+    modeArg: NativeArg.LongArg,
+    newListenerArg: NativeArg.LongArg,
+    testProgArg: NativeArg,
+): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+    while (true) {
+        val res = native.raw.syscall(seccompNr, modeArg, newListenerArg, testProgArg)
+        if (res is LinuxNative.SyscallResult.Error && res.errno == NativeConstants.EINTR) continue
+        return res
+    }
+}
+
+private fun runRawTsync(
+    native: NativeEngine,
+    seccompNr: Long,
+    modeArg: NativeArg.LongArg,
+    tsyncArg: NativeArg.LongArg,
+    dummyProgArg: NativeArg,
+): Long {
+    while (true) {
+        val res = native.raw.syscall(seccompNr, modeArg, tsyncArg, dummyProgArg)
+        if (res is LinuxNative.SyscallResult.Error) {
+            if (res.errno == NativeConstants.EINTR) continue
+            return -res.errno.toLong()
         }
-        return cmd
-    }
-
-    private fun wakeHandshakeGate(
-        native: NativeEngine,
-        futexNr: Long,
-        handshake: TsyncHandshakeState,
-        gateSegment: ManagedSegment,
-        command: Int,
-    ) {
-        gateSegment.writeInt(0L, 0)
-        handshake.command.set(command)
-        val _ =
-            native.raw.syscall(
-                futexNr,
-                NativeArg.LongArg(gateSegment.address()),
-                NativeArg.LongArg(TestProfilerBpfFilter.HANDSHAKE_FUTEX_WAKE_OP.toLong()),
-                NativeArg.LongArg(1L),
-                NativeArg.NullArg,
-                NativeArg.NullArg,
-                NativeArg.LongArg(TestProfilerBpfFilter.HANDSHAKE_FUTEX_BITSET.toLong()),
-            )
-    }
-
-    private fun installRawListener(
-        native: NativeEngine,
-        seccompNr: Long,
-        modeArg: NativeArg.LongArg,
-        newListenerArg: NativeArg.LongArg,
-        testProgArg: NativeArg.MemoryArg,
-    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-        while (true) {
-            val res = native.raw.syscall(seccompNr, modeArg, newListenerArg, testProgArg)
-            if (res is LinuxNative.SyscallResult.Error && res.errno == NativeConstants.EINTR) continue
-            return res
-        }
-    }
-
-    private fun runRawTsync(
-        native: NativeEngine,
-        seccompNr: Long,
-        modeArg: NativeArg.LongArg,
-        tsyncArg: NativeArg.LongArg,
-        dummyProgArg: NativeArg.MemoryArg,
-    ): Long {
-        while (true) {
-            val res = native.raw.syscall(seccompNr, modeArg, tsyncArg, dummyProgArg)
-            if (res is LinuxNative.SyscallResult.Error) {
-                if (res.errno == NativeConstants.EINTR) continue
-                return -res.errno.toLong()
-            }
-            if (res is LinuxNative.SyscallResult.Success) {
-                return if (res.value <= 0L) TSYNC_OUTCOME_OK else res.value
-            }
+        if (res is LinuxNative.SyscallResult.Success) {
+            return if (res.value <= 0L) TSYNC_OUTCOME_OK else res.value
         }
     }
+}
 
-    private fun adoptAndNormalizeListener(
-        step1Result: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>,
-        handshake: TsyncHandshakeState,
-    ): FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned> {
-        var listenerAcquired = false
-        return try {
-            step1Result.getFdOrThrow("seccomp(NEW_LISTENER)", FileDescriptorRole.SeccompNotif).also {
-                listenerAcquired = true
-            }
-        } finally {
-            if (!listenerAcquired) handshake.command.set(TSYNC_CMD_ABORT)
+private fun adoptAndNormalizeListener(
+    step1Result: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>,
+    handshake: TsyncHandshakeState,
+    onListenerUnavailable: (String) -> Unit,
+): FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned> {
+    if (step1Result is LinuxNative.SyscallResult.Error && isListenerUnavailableErrno(step1Result.errno)) {
+        handshake.command.set(TSYNC_CMD_ABORT)
+        val msg = formatListenerUnavailableMessage(step1Result.errno)
+        onListenerUnavailable(msg)
+        throw UnsupportedKernelFeatureException(
+            "Linux kernel/environment lacks $msg required by TestProfiler.${toolRoutingSuffix(isLinux = true)}",
+        )
+    }
+    var listenerAcquired = false
+    return try {
+        step1Result.getFdOrThrow("seccomp(NEW_LISTENER)", FileDescriptorRole.SeccompNotif).also {
+            listenerAcquired = true
+        }
+    } finally {
+        if (!listenerAcquired) handshake.command.set(TSYNC_CMD_ABORT)
+    }
+}
+
+private fun awaitStep1(handshake: TsyncHandshakeState): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+    val now = System.nanoTime()
+    val fastSpinUntil = now + TimeUnit.MILLISECONDS.toNanos(STEP1_FAST_SPIN_MS)
+    val deadline = now + TimeUnit.MILLISECONDS.toNanos(HANDSHAKE_TIMEOUT_MS)
+    while (handshake.listenerResult.get() == null && handshake.failure.get() == null && System.nanoTime() < deadline) {
+        if (System.nanoTime() < fastSpinUntil) {
+            Thread.onSpinWait()
+        } else {
+            Thread.sleep(1L)
         }
     }
+    handshake.failure.get()?.let { throw IllegalStateException("Step 1 NEW_LISTENER failed", it) }
+    return checkNotNull(handshake.listenerResult.get()) { "Timed out waiting for Step 1 NEW_LISTENER install" }
+}
 
-    private fun awaitStep1(handshake: TsyncHandshakeState): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-        val now = System.nanoTime()
-        val fastSpinUntil = now + TimeUnit.MILLISECONDS.toNanos(STEP1_FAST_SPIN_MS)
-        val deadline = now + TimeUnit.MILLISECONDS.toNanos(HANDSHAKE_TIMEOUT_MS)
-        while (handshake.listenerResult.get() == null && handshake.failure.get() == null && System.nanoTime() < deadline) {
-            if (System.nanoTime() < fastSpinUntil) {
-                Thread.onSpinWait()
-            } else {
-                Thread.sleep(1L)
-            }
-        }
-        handshake.failure.get()?.let { throw IllegalStateException("Step 1 NEW_LISTENER failed", it) }
-        return checkNotNull(handshake.listenerResult.get()) { "Timed out waiting for Step 1 NEW_LISTENER install" }
+private fun sendHello(
+    native: NativeEngine,
+    clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+    inspectorTid: Int,
+    samplerTid: Int,
+) {
+    val helloBytes = TestSupervisorProtocol.encodeHello(TestSupervisorHello(inspectorTid, samplerTid))
+    NativeArena.ofConfined().use { arena ->
+        val helloSeg = arena.allocate(helloBytes.size.toLong())
+        ManagedSegment.copy(helloBytes, 0, helloSeg, 0L, helloBytes.size)
+        SocketIo.writeFully(native.memory, clientFd, helloSeg, helloBytes.size.toLong()).getOrThrow("send HELLO")
     }
+}
 
-    private fun openClientAndSendHello(
-        native: NativeEngine,
-        socketPath: String,
-        inspectorTid: Int,
-        samplerTid: Int,
-    ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
-        val clientFd = SupervisorSocketUtils.connectDescriptorWithRetry(socketPath, native)
-        var ok = false
-        try {
-            val helloBytes = TestSupervisorProtocol.encodeHello(TestSupervisorHello(inspectorTid, samplerTid))
-            NativeArena.ofConfined().use { arena ->
-                val helloSeg = arena.allocate(helloBytes.size.toLong())
-                ManagedSegment.copy(helloBytes, 0, helloSeg, 0L, helloBytes.size)
-                SocketIo.writeFully(native.memory, clientFd, helloSeg, helloBytes.size.toLong()).getOrThrow("send HELLO")
-            }
-            ok = true
-            return clientFd
-        } finally {
-            if (!ok && clientFd.isLiveForIo()) {
-                clientFd.close(native.fileSystem)
-            }
+private fun transferListenerAndAwaitAck(
+    native: NativeEngine,
+    clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+    listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
+    handshake: TsyncHandshakeState,
+) {
+    var committed = false
+    try {
+        check(SupervisorSocketUtils.sendDescriptor(clientFd, listenerFd, native.networking)) {
+            "Failed to send listenerFd via SCM_RIGHTS to --test-supervisor"
         }
-    }
-
-    private fun transferListenerAndAwaitAck(
-        native: NativeEngine,
-        clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
-        listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
-        handshake: TsyncHandshakeState,
-    ) {
-        var committed = false
-        try {
-            check(SupervisorSocketUtils.sendDescriptor(clientFd, listenerFd, native.networking)) {
-                "Failed to send listenerFd via SCM_RIGHTS to --test-supervisor"
-            }
+        if (listenerFd.isLiveForIo()) listenerFd.close(native.fileSystem)
+        awaitReadyAck(native, clientFd)
+        val flags = native.raw.fcntl(clientFd, NativeConstants.F_GETFL, 0L).getOrThrow("fcntl(F_GETFL)")
+        native.raw.fcntl(clientFd, NativeConstants.F_SETFL, flags or NativeConstants.O_NONBLOCK).getOrThrow("fcntl(F_SETFL, O_NONBLOCK)")
+        committed = true
+    } finally {
+        if (!committed) {
+            handshake.command.set(TSYNC_CMD_ABORT)
             if (listenerFd.isLiveForIo()) listenerFd.close(native.fileSystem)
-            awaitReadyAck(native, clientFd)
-            val flags = native.raw.fcntl(clientFd, NativeConstants.F_GETFL, 0L).getOrThrow("fcntl(F_GETFL)")
-            native.raw.fcntl(clientFd, NativeConstants.F_SETFL, flags or NativeConstants.O_NONBLOCK).getOrThrow("fcntl(F_SETFL, O_NONBLOCK)")
-            committed = true
-        } finally {
-            if (!committed) {
-                handshake.command.set(TSYNC_CMD_ABORT)
-                if (listenerFd.isLiveForIo()) listenerFd.close(native.fileSystem)
-            }
         }
     }
+}
 
-    private fun awaitReadyAck(
-        native: NativeEngine,
-        clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+private fun awaitReadyAck(
+    native: NativeEngine,
+    clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+) {
+    NativeArena.ofConfined().use { arena ->
+        val ack = arena.allocate(1L)
+        val pfd = arena.allocate(Layouts.POLLFD_SIZE, ALIGN_8)
+        pfd.writeInt(Layouts.POLLFD_FD_OFFSET, clientFd.value)
+        pfd.writeShort(Layouts.POLLFD_EVENTS_OFFSET, NativeConstants.POLLIN)
+        SocketIo
+            .readFully(native.memory, clientFd, ack, 1L, Deadline.afterMillis(HANDSHAKE_TIMEOUT_MS)) { timeoutMs ->
+                pfd.writeShort(Layouts.POLLFD_REVENTS_OFFSET, 0)
+                native.raw.poll(pfd, 1L, timeoutMs)
+            }.getOrThrow("read READY_ACK")
+        check(ack.readByte(0L) == TestSupervisorProtocol.READY_ACK_BYTE) { "Unexpected READY_ACK byte" }
+    }
+}
+
+private class TsyncHandshakeState {
+    val listenerResult: AtomicReference<LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>?> = AtomicReference(null)
+    val command: AtomicInteger = AtomicInteger(TSYNC_CMD_WAIT)
+    val tsyncOutcome: AtomicLong = AtomicLong(Long.MIN_VALUE)
+    val failure: AtomicReference<Throwable?> = AtomicReference(null)
+}
+
+private class RuntimeSession(
+    private val supervisor: LaunchedTestSupervisor,
+    private val inspector: TestInspectorBridge,
+    private val clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+) {
+    val activeHandler: AtomicReference<InspectedNotifHandler?> get() = inspector.activeHandler
+    val fdTable: FdDescriptorTable get() = inspector.fdTable
+
+    fun enqueueCommand(cmd: SupervisorCommand) {
+        inspector.enqueueCommand(cmd)
+    }
+
+    fun setModeAndSync(
+        ruleMask: Int,
+        forwardFutex: Boolean,
+        resetFutexCounts: Boolean,
     ) {
-        NativeArena.ofConfined().use { arena ->
-            val ack = arena.allocate(1L)
-            val pfd = arena.allocate(Layouts.POLLFD_SIZE, ALIGN_8)
-            pfd.writeInt(Layouts.POLLFD_FD_OFFSET, clientFd.value)
-            pfd.writeShort(Layouts.POLLFD_EVENTS_OFFSET, NativeConstants.POLLIN)
-            SocketIo
-                .readFully(native.memory, clientFd, ack, 1L, Deadline.afterMillis(HANDSHAKE_TIMEOUT_MS)) { timeoutMs ->
-                    pfd.writeShort(Layouts.POLLFD_REVENTS_OFFSET, 0)
-                    native.raw.poll(pfd, 1L, timeoutMs)
-                }.getOrThrow("read READY_ACK")
-            check(ack.readByte(0L) == TestSupervisorProtocol.READY_ACK_BYTE) { "Unexpected READY_ACK byte" }
-        }
+        inspector.enqueueCommand(SupervisorCommand.SetMode(ruleMask, forwardFutex, resetFutexCounts))
+        val _ = queryFutexCounts(emptyList())
     }
 
-    private fun isLinuxOs(): Boolean =
-        System
-            .getProperty("os.name")
-            .orEmpty()
-            .lowercase(Locale.ROOT)
-            .contains("linux")
-
-    private fun skipOrFalse(message: String): Boolean {
-        val aborted =
-            try {
-                Class
-                    .forName("org.opentest4j.TestAbortedException")
-                    .getConstructor(String::class.java)
-                    .newInstance(message) as? RuntimeException
-            } catch (_: ReflectiveOperationException) {
-                null
-            }
-        if (aborted != null) throw aborted
-        return false
+    fun queryFutexCounts(tids: List<Int>): Map<Int, Long> {
+        val reqId = sessionRequestIds.getAndIncrement()
+        val future = inspector.submitFutexQuery(reqId, tids)
+        return future.get(SESSION_COMMAND_SYNC_TIMEOUT_SEC, TimeUnit.SECONDS)
     }
 
-    private const val TSYNC_CMD_WAIT = 0
-    private const val TSYNC_CMD_PROCEED = 1
-    private const val TSYNC_CMD_ABORT = 2
-    private const val TSYNC_OUTCOME_OK = 0L
-
-    private class TsyncHandshakeState {
-        val listenerResult: AtomicReference<LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>?> = AtomicReference(null)
-        val command: AtomicInteger = AtomicInteger(TSYNC_CMD_WAIT)
-        val tsyncOutcome: AtomicLong = AtomicLong(Long.MIN_VALUE)
-        val failure: AtomicReference<Throwable?> = AtomicReference(null)
+    fun enterPassThroughAndStop() {
+        inspector.enqueueCommand(SupervisorCommand.EnterPassThrough)
+        inspector.stopAndJoin()
+        if (clientFd.isLiveForIo()) {
+            clientFd.close(LinuxNative.snapshot().fileSystem)
+        }
+        // Keep daemon alive via ParentPidfd until JVM exits so TSYNC filter never sees ENOSYS.
+        val _ = supervisor
     }
 
-    private class RuntimeSession(
-        private val resources: ChildProcessResources,
-        private val inspector: TestInspectorBridge,
-        private val clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
-    ) {
-        val activeHandler: AtomicReference<InspectedNotifHandler?> get() = inspector.activeHandler
-        val fdTable: FdDescriptorTable get() = inspector.fdTable
-
-        fun enqueueCommand(cmd: SupervisorCommand) {
-            inspector.enqueueCommand(cmd)
-        }
-
-        fun setModeAndSync(
-            ruleMask: Int,
-            forwardFutex: Boolean,
-            resetFutexCounts: Boolean,
-        ) {
-            inspector.enqueueCommand(SupervisorCommand.SetMode(ruleMask, forwardFutex, resetFutexCounts))
-            val _ = queryFutexCounts(emptyList())
-        }
-
-        fun queryFutexCounts(tids: List<Int>): Map<Int, Long> {
-            val reqId = requestIds.getAndIncrement()
-            val future = inspector.submitFutexQuery(reqId, tids)
-            return future.get(COMMAND_SYNC_TIMEOUT_SEC, TimeUnit.SECONDS)
-        }
-
-        fun enterPassThroughAndStop() {
-            inspector.enqueueCommand(SupervisorCommand.EnterPassThrough)
-            inspector.stopAndJoin()
-            if (clientFd.isLiveForIo()) {
-                clientFd.close(LinuxNative.snapshot().fileSystem)
-            }
-            // Keep daemon alive via ParentPidfd until JVM exits so TSYNC filter never sees ENOSYS.
-            val _ = resources
-        }
+    private companion object {
+        private const val SESSION_COMMAND_SYNC_TIMEOUT_SEC = 10L
+        private val sessionRequestIds = AtomicLong(1L)
     }
 }

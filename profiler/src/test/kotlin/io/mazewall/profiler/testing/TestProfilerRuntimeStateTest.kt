@@ -4,7 +4,9 @@ package io.mazewall.profiler.testing
 
 import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import io.mazewall.ffi.memory.TraceeMemoryReader
+import io.mazewall.ffi.networking.SeqpacketSocket
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.fd.close
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.OnUnsupportedPlatform
@@ -24,6 +26,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.opentest4j.TestAbortedException
+import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -256,6 +259,93 @@ class TestProfilerRuntimeStateTest {
                 featureMessage = "Layer 1 missing",
             ),
         )
+    }
+
+    @Test
+    fun `probeSupport accepts Landlock ABI 1 through 8 and fails closed on missing requirements`() {
+        assertInstanceOf(
+            TestProfilerRuntime.SupportProbeResult.Unsupported::class.java,
+            TestProfilerRuntime.probeSupport(
+                isLinux = true,
+                userNotifSupported = true,
+                tsyncSupported = true,
+                landlockAbi = 0,
+                hasAddChdirNp = true,
+            ),
+        )
+        for (abi in listOf(1, 4, 7, 8)) {
+            assertEquals(
+                TestProfilerRuntime.SupportProbeResult.Supported,
+                TestProfilerRuntime.probeSupport(
+                    isLinux = true,
+                    userNotifSupported = true,
+                    tsyncSupported = true,
+                    landlockAbi = abi,
+                    hasAddChdirNp = true,
+                ),
+                "Expected Landlock ABI v$abi to be supported",
+            )
+        }
+        assertInstanceOf(
+            TestProfilerRuntime.SupportProbeResult.Unsupported::class.java,
+            TestProfilerRuntime.probeSupport(
+                isLinux = false,
+                userNotifSupported = true,
+                tsyncSupported = true,
+                landlockAbi = 8,
+                hasAddChdirNp = true,
+            ),
+        )
+        assertInstanceOf(
+            TestProfilerRuntime.SupportProbeResult.Unsupported::class.java,
+            TestProfilerRuntime.probeSupport(
+                isLinux = true,
+                userNotifSupported = false,
+                tsyncSupported = true,
+                landlockAbi = 8,
+                hasAddChdirNp = true,
+            ),
+        )
+        assertInstanceOf(
+            TestProfilerRuntime.SupportProbeResult.Unsupported::class.java,
+            TestProfilerRuntime.probeSupport(
+                isLinux = true,
+                userNotifSupported = true,
+                tsyncSupported = false,
+                landlockAbi = 8,
+                hasAddChdirNp = true,
+            ),
+        )
+        assertInstanceOf(
+            TestProfilerRuntime.SupportProbeResult.Unsupported::class.java,
+            TestProfilerRuntime.probeSupport(
+                isLinux = true,
+                userNotifSupported = true,
+                tsyncSupported = true,
+                landlockAbi = 8,
+                hasAddChdirNp = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `buildLaunchRequest configures read-only root Landlock, scrubbed env, and inherited FD 3`() {
+        val native = LinuxNative.snapshot()
+        val (parentSock, childSock) = SeqpacketSocket.createStreamPair(native)
+        try {
+            val cmd = listOf("/usr/bin/java", "io.mazewall.profiler.internal.engine.ProfilerDaemon", "--test-supervisor", "--fd3")
+            val req = TestProfilerRuntime.buildLaunchRequest(cmd, childSock)
+            assertEquals(cmd, req.command)
+            assertEquals(Path.of("/"), req.workingDir)
+            assertEquals(setOf(Path.of("/")), req.readOnlyPaths)
+            assertTrue(req.readWritePaths.isEmpty())
+            assertEquals(mapOf("PATH" to "/usr/local/bin:/usr/bin:/bin", "LANG" to "C.UTF-8"), req.environment)
+            assertTrue(req.redirectErrorStream)
+            assertEquals(childSock, req.inheritedFd3)
+        } finally {
+            if (childSock.isLiveForIo()) childSock.close(native.fileSystem)
+            if (parentSock.isLiveForIo()) parentSock.close(native.fileSystem)
+        }
     }
 
     private fun noopHandler(): InspectedNotifHandler =

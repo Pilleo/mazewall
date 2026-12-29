@@ -9,6 +9,8 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.readInt
 import io.mazewall.ffi.memory.readShort
+import io.mazewall.ffi.memory.writeIntUnaligned
+import io.mazewall.ffi.memory.writeLongUnaligned
 import io.mazewall.ffi.memory.writeShort
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.fd.FdOwnership
@@ -85,13 +87,54 @@ class TestInspectorBridgeTest {
             assertEquals(CommitDecision.CONTINUE, commits.first { it.notifId == 1L }.decision)
             assertEquals(CommitDecision.HOLD_BARRIER, commits.first { it.notifId == 2L }.decision)
             assertEquals(450, commits.first { it.notifId == 2L }.timeoutMs)
-            assertEquals(CommitDecision.CONTINUE, commits.first { it.notifId == 3L }.decision)
+            assertEquals(CommitDecision.CONTINUE_NO_ACK, commits.first { it.notifId == 3L }.decision)
             assertTrue(h.pollOutObserved.get(), "Expected POLLOUT wait after write EAGAIN")
         }
     }
 
     @Test
-    fun `defaults to CONTINUE when activeHandler is null and fails queries immediately after stop or crash`() {
+    fun `short-circuits internal wakeupFd writes to CONTINUE_NO_ACK without invoking activeHandler`() {
+        val arch = Arch.current()
+        val writeNr = Syscall.WRITE.numberFor(arch)
+        val harness = BridgeHarness(arch)
+        val seenNotifs = CopyOnWriteArrayList<Long>()
+        harness.bridge.activeHandler.set(
+            object : InspectedNotifHandler {
+                override fun handle(ctx: InspectedNotifContext): NotifDecision {
+                    seenNotifs += ctx.notifId
+                    return NotifDecision.Continue
+                }
+            },
+        )
+        harness.use { h ->
+            h.enqueueEvent(SupervisorEvent.Notification(21L, 100, writeNr, longArrayOf(WAKEUP_FD.toLong(), 0L, 8L, 0L, 0L, 0L)))
+            h.enqueueEvent(SupervisorEvent.Notification(22L, 100, writeNr, longArrayOf(99L, 0L, 8L, 0L, 0L, 0L)))
+            h.awaitCondition {
+                h.commands.count { it is SupervisorCommand.ValidateAndCommit } >= 2
+            }
+            val commits = h.commands.filterIsInstance<SupervisorCommand.ValidateAndCommit>()
+            assertEquals(CommitDecision.CONTINUE_NO_ACK, commits.first { it.notifId == 21L }.decision)
+            assertEquals(CommitDecision.CONTINUE, commits.first { it.notifId == 22L }.decision)
+            assertEquals(listOf(22L), seenNotifs.toList(), "Internal wakeupFd write must never invoke activeHandler")
+        }
+    }
+
+    @Test
+    fun `coalesces repeated external enqueueCommand wakeups before drain`() {
+        val arch = Arch.current()
+        val harness = BridgeHarness(arch)
+        harness.use { h ->
+            val before = h.wakeupWrites.get()
+            h.bridge.enqueueCommand(SupervisorCommand.RegisterBypassTid(10, true))
+            h.bridge.enqueueCommand(SupervisorCommand.RegisterBypassTid(11, true))
+            h.bridge.enqueueCommand(SupervisorCommand.RegisterBypassTid(12, true))
+            h.awaitCondition { h.commands.count { it is SupervisorCommand.RegisterBypassTid } == 3 }
+            assertTrue(h.wakeupWrites.get() > before, "Expected at least one wakeupFd write")
+        }
+    }
+
+    @Test
+    fun `defaults to CONTINUE_NO_ACK when activeHandler is null and fails queries immediately after stop or crash`() {
         val arch = Arch.current()
         val writeNr = Syscall.WRITE.numberFor(arch)
         val harness = BridgeHarness(arch)
@@ -101,7 +144,7 @@ class TestInspectorBridgeTest {
             h.enqueueEvent(SupervisorEvent.Notification(10L, 200, writeNr, LongArray(6)))
             h.awaitCondition { h.commands.any { it is SupervisorCommand.ValidateAndCommit && it.notifId == 10L } }
             val cmd = h.commands.filterIsInstance<SupervisorCommand.ValidateAndCommit>().first { it.notifId == 10L }
-            assertEquals(CommitDecision.CONTINUE, cmd.decision)
+            assertEquals(CommitDecision.CONTINUE_NO_ACK, cmd.decision)
         }
 
         val postStop = harness.bridge.submitFutexQuery(88L, emptyList())
@@ -187,6 +230,8 @@ class TestInspectorBridgeTest {
     ) : AutoCloseable {
         val commands = CopyOnWriteArrayList<SupervisorCommand>()
         val pollOutObserved = AtomicBoolean(false)
+        val wakeupWrites = AtomicInteger(0)
+        private val wakeupSignaled = AtomicBoolean(false)
         private val socketNr = arch[Syscall.SOCKET].toLong()
         private val lock = Any()
         private val toBridge = LinkedBlockingQueue<ByteArray>()
@@ -209,9 +254,32 @@ class TestInspectorBridgeTest {
                     LinuxNative.SyscallResult.Error(NativeConstants.ENOSYS, -1L)
                 }
             }
-            engine.memory.onRead = { _, buf, count -> handleRead(buf, count) }
-            engine.memory.onWrite = { _, buf, count -> handleWrite(buf, count) }
+            engine.memory.onRead = { fd, buf, count ->
+                when (fd.value) {
+                    WAKEUP_FD -> {
+                        wakeupSignaled.set(false)
+                        LinuxNative.SyscallResult.Success(8L)
+                    }
+                    CLIENT_FD -> handleRead(buf, count)
+                    else -> LinuxNative.SyscallResult.Error(NativeConstants.EBADF, -1L)
+                }
+            }
+            engine.memory.onWrite = { fd, buf, count ->
+                when (fd.value) {
+                    WAKEUP_FD -> {
+                        wakeupWrites.incrementAndGet()
+                        wakeupSignaled.set(true)
+                        LinuxNative.SyscallResult.Success(count)
+                    }
+                    CLIENT_FD -> handleWrite(buf, count)
+                    else -> LinuxNative.SyscallResult.Error(NativeConstants.EBADF, -1L)
+                }
+            }
             engine.onPoll = { pfd, _, _ -> handlePoll(pfd) }
+            engine.subprocess.onEpollCreate1 = { LinuxNative.SyscallResult.Success(EPOLL_FD.toLong()) }
+            engine.subprocess.onEventfd = { _, _ -> LinuxNative.SyscallResult.Success(WAKEUP_FD.toLong()) }
+            engine.subprocess.onEpollCtl = { _, _, _, _ -> LinuxNative.SyscallResult.Success(0L) }
+            engine.subprocess.onEpollWait = { _, events, maxEvents, _ -> handleEpollWait(events, maxEvents) }
             val tid = bridge.startAndCaptureTid()
             assertTrue(tid > 0)
             bridge.beginLoop(clientFd)
@@ -241,6 +309,36 @@ class TestInspectorBridgeTest {
             if (clientFd.isLiveForIo()) {
                 clientFd.close(fs)
             }
+        }
+
+        private fun handleEpollWait(
+            events: ManagedSegment,
+            maxEvents: Int,
+        ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+            var count = 0
+            val hasData = synchronized(lock) { bridgeReadBuf.isNotEmpty() || toBridge.isNotEmpty() }
+            if (wakeupSignaled.get() && count < maxEvents) {
+                val base = count.toLong() * Layouts.EPOLL_EVENT_SIZE
+                events.writeIntUnaligned(base + Layouts.EPOLL_EVENT_EVENTS_OFFSET, NativeConstants.EPOLLIN)
+                events.writeLongUnaligned(base + Layouts.EPOLL_EVENT_DATA_OFFSET, EPOLL_TOKEN_WAKEUP)
+                count++
+            }
+            val clientRevents =
+                when {
+                    triggerPollHup -> NativeConstants.EPOLLHUP
+                    hasData || readBehavior != ReadBehavior.NORMAL -> NativeConstants.EPOLLIN
+                    else -> 0
+                }
+            if (clientRevents != 0 && count < maxEvents) {
+                val base = count.toLong() * Layouts.EPOLL_EVENT_SIZE
+                events.writeIntUnaligned(base + Layouts.EPOLL_EVENT_EVENTS_OFFSET, clientRevents)
+                events.writeLongUnaligned(base + Layouts.EPOLL_EVENT_DATA_OFFSET, EPOLL_TOKEN_CLIENT)
+                count++
+            }
+            if (count == 0) {
+                LockSupport.parkNanos(2_000_000L)
+            }
+            return LinuxNative.SyscallResult.Success(count.toLong())
         }
 
         private fun handlePoll(pfd: ManagedSegment): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
@@ -321,5 +419,9 @@ class TestInspectorBridgeTest {
     private companion object {
         const val CLIENT_FD = 60
         const val WARM_SOCKET_FD = 61L
+        const val EPOLL_FD = 62
+        const val WAKEUP_FD = 63
+        const val EPOLL_TOKEN_CLIENT = 1L
+        const val EPOLL_TOKEN_WAKEUP = 2L
     }
 }

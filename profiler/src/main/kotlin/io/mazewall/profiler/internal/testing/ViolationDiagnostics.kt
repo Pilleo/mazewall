@@ -33,37 +33,59 @@ internal object ViolationDiagnostics {
     private const val ASCII_CR = 0x0D
     private const val BYTE_MASK = 0xFF
 
-    fun remediationHint(rule: ViolationRule): String =
-        when (rule) {
-            ViolationRule.FORBID_EXTERNAL_NETWORK ->
-                "Mock or stub external HTTP/TCP clients, or register an expected DB port via IoBoundarySpec.Builder.dbPorts(...)."
-            ViolationRule.FORBID_DNS_LOOKUP ->
-                "Use numeric IP literals (e.g. 127.0.0.1) or pre-resolved endpoints instead of hostname lookups inside this scope."
-            ViolationRule.FORBID_DISK_IO ->
-                "Keep work in memory inside the boundary, or allow classpath JAR reads via ignoreClasspathJars(true)."
-            ViolationRule.MAX_DB_ROUNDTRIPS_EXCEEDED ->
-                "Eliminate N+1 queries by batching statements, joining tables, or eager-fetching associations."
-            ViolationRule.MAX_DB_BYTES_EXCEEDED ->
-                "Select only needed columns/rows (add LIMIT or projection) and keep DB sockets open across the scope."
-            ViolationRule.CONCURRENT_FD_SHARING ->
-                "Acquire a dedicated connection per logical/virtual thread instead of sharing one socket across tasks."
-            ViolationRule.ORPHANED_ASYNC_IO ->
-                "Await and cancel all spawned tasks/futures before returning from the scope so background I/O cannot outlive it."
-            ViolationRule.FD_LEAK_DETECTED ->
-                "Close every opened socket, file, or channel in a try-with-resources or Kotlin use { } block before scope exit."
-            ViolationRule.BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD ->
-                "Offload blocking filesystem I/O off event-loop/carrier threads onto a dedicated blocking executor."
-            ViolationRule.BLOCKING_SOCKET_ON_NONBLOCKING_THREAD ->
-                "Use a non-blocking O_NONBLOCK client or offload blocking socket calls off event-loop/carrier threads."
-            ViolationRule.BLOCKING_SLEEP_ON_NONBLOCKING_THREAD ->
-                "Replace Thread.sleep or native nanosleep with non-blocking timers or scheduled callbacks."
-            ViolationRule.BLOCKING_POLL_ON_NONBLOCKING_THREAD ->
-                "Avoid blocking poll/select on non-selector FDs inside event-loop/carrier threads; use the loop selector or offload."
-            ViolationRule.CONTENDED_FUTEX_ON_NONBLOCKING_THREAD ->
-                "Replace contended synchronized/native monitors with lock-free structures or ReentrantLock on non-blocking threads."
-            ViolationRule.FUTEX_CONTENTION_BUDGET_EXCEEDED ->
-                "Reduce lock contention by sharding state, using LongAdder/ConcurrentHashMap, or shortening critical sections."
-        }
+    private val REMEDIATION_HINTS: Map<ViolationRule, String> =
+        mapOf(
+            ViolationRule.FORBID_EXTERNAL_NETWORK to
+                "Mock or stub external HTTP/TCP clients, or register an expected DB port via IoBoundarySpec.Builder.dbPorts(...).",
+            ViolationRule.FORBID_DNS_LOOKUP to
+                "Use numeric IP literals (e.g. 127.0.0.1) or pre-resolved endpoints instead of hostname lookups inside this scope.",
+            ViolationRule.FORBID_DISK_IO to
+                "Keep work in memory inside the boundary, or allow classpath JAR reads via ignoreClasspathJars(true).",
+            ViolationRule.MAX_DB_ROUNDTRIPS_EXCEEDED to
+                "Eliminate N+1 queries by batching statements, joining tables, or eager-fetching associations.",
+            ViolationRule.MAX_DB_BYTES_EXCEEDED to
+                "Select only needed columns/rows (add LIMIT or projection) and keep DB sockets open across the scope.",
+            ViolationRule.MAX_ACTIVE_DB_SOCKETS_EXCEEDED to
+                "Reduce distinct DB sockets touched in this scope or adjust connection pool sizing to match the limit.",
+            ViolationRule.CONCURRENT_FD_SHARING to
+                "Acquire a dedicated connection per logical/virtual thread instead of sharing one socket across tasks.",
+            ViolationRule.ORPHANED_ASYNC_IO to
+                "Await and cancel all spawned tasks/futures before returning from the scope so background I/O cannot outlive it.",
+            ViolationRule.FD_LEAK_DETECTED to
+                "Close every opened socket, file, or channel in a try-with-resources or Kotlin use { } block before scope exit.",
+            ViolationRule.BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD to
+                "Offload blocking filesystem I/O off event-loop/carrier threads onto a dedicated blocking executor.",
+            ViolationRule.BLOCKING_SOCKET_ON_NONBLOCKING_THREAD to
+                "Use a non-blocking O_NONBLOCK client or offload blocking socket calls off event-loop/carrier threads.",
+            ViolationRule.BLOCKING_SLEEP_ON_NONBLOCKING_THREAD to
+                "Replace Thread.sleep or native nanosleep with non-blocking timers or scheduled callbacks.",
+            ViolationRule.BLOCKING_POLL_ON_NONBLOCKING_THREAD to
+                "Avoid blocking poll/select on non-selector FDs inside event-loop/carrier threads; use the loop selector or offload.",
+            ViolationRule.CONTENDED_FUTEX_ON_NONBLOCKING_THREAD to
+                "Replace contended synchronized/native monitors with lock-free structures or ReentrantLock on non-blocking threads.",
+            ViolationRule.FUTEX_CONTENTION_BUDGET_EXCEEDED to
+                "Reduce lock contention by sharding state, using LongAdder/ConcurrentHashMap, or shortening critical sections.",
+            ViolationRule.INSPECTION_TIMEOUT to
+                "Syscall exceeded 5 s daemon deadline and was released uninspected (fail-closed); report as a Mazewall bug.",
+            ViolationRule.UNOBSERVABLE_IO_URING_BYPASS to
+                "Disable io_uring in tests (e.g. Netty NIO/epoll transport) or opt in via allowIoUring(true).",
+            ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP to
+                "Replace file-backed mmap with read/write syscalls in tests or opt in via allowFileBackedMmap(true).",
+        )
+
+    private val TOOLING_HINTS: Map<ViolationRule, String> =
+        mapOf(
+            ViolationRule.CONTENDED_FUTEX_ON_NONBLOCKING_THREAD to
+                "Use async-profiler lock profiling or JFR jdk.JavaMonitorEnter/jdk.VirtualThreadPinned for JVM lock contention attribution.",
+            ViolationRule.FUTEX_CONTENTION_BUDGET_EXCEEDED to
+                "Use async-profiler lock profiling or JFR jdk.JavaMonitorEnter for call-site lock contention attribution.",
+            ViolationRule.UNOBSERVABLE_IO_URING_BYPASS to
+                "seccomp_unotify cannot inspect io_uring SQE/CQE ring buffers; use eBPF tracepoints, Layer 1 ScopedProfiler, or epoll transport.",
+            ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP to
+                "seccomp_unotify cannot observe subsequent page-fault I/O after mmap(2); use perf/eBPF page-fault tracing or read/write syscalls.",
+        )
+
+    fun remediationHint(rule: ViolationRule): String = REMEDIATION_HINTS[rule] ?: error("Missing remediation hint for ViolationRule.$rule")
 
     fun formatViolationReport(violation: KernelViolation): String =
         buildString {
@@ -105,6 +127,11 @@ internal object ViolationDiagnostics {
             append("  Hint: ")
             append(remediationHint(violation.rule))
             append('\n')
+            TOOLING_HINTS[violation.rule]?.let { tooling ->
+                append("  Tooling: ")
+                append(tooling)
+                append('\n')
+            }
             if (violation.stackTrace.isNotEmpty()) {
                 append("  Stack:\n")
                 for (line in StackTraceFormatter.formatStack(violation.stackTrace, indent = "    ")) {
@@ -334,6 +361,26 @@ internal object ViolationDiagnostics {
         diagnostics: BarrierTimeoutDiagnostics,
     ) {
         when {
+            diagnostics.ioUringSubmissionsObserved > 0 -> {
+                sb
+                    .append("Diagnosis: Observed ")
+                    .append(diagnostics.ioUringSubmissionsObserved)
+                    .append(" io_uring submission syscall(s); seccomp_unotify cannot inspect SQE/CQE ring entries.\n")
+                sb
+                    .append("Hint: Switch the test transport from io_uring to epoll/NIO for barrier synchronization. ")
+                    .append("Tooling: Use eBPF io_uring tracepoints or strace-equivalent ring tracing when io_uring is required.\n")
+            }
+            arrived == 0 &&
+                diagnostics.observedCandidateSyscalls == 0 &&
+                diagnostics.nonMatchingTargetWrites == 0 &&
+                diagnostics.timedOut -> {
+                sb
+                    .append("Diagnosis: Observed 0 candidate syscalls during the barrier window ")
+                    .append("(work may be pure in-memory/user-space or never reached the kernel).\n")
+                sb
+                    .append("Hint: Verify the scoped block actually executes the target I/O. ")
+                    .append("Tooling: For pure in-memory JVM concurrency interleavings, use Lincheck or JCStress.\n")
+            }
             tlsDetected && !diagnostics.isStackAwareMatcher -> {
                 sb
                     .append("Diagnosis: TLS application-data ciphertext (0x17 0x03) was observed on matching sockets, ")

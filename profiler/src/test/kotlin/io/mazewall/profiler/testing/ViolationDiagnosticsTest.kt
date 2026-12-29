@@ -31,7 +31,7 @@ class ViolationDiagnosticsTest {
     @Test
     fun `every ViolationRule entry has a concrete non-blank pure-ASCII remediation hint`() {
         val hints = ViolationRule.entries.map { rule -> rule to ViolationDiagnostics.remediationHint(rule) }
-        assertEquals(14, hints.size)
+        assertEquals(18, hints.size)
         for ((rule, hint) in hints) {
             assertTrue(hint.isNotBlank(), "Remediation hint for $rule must not be blank")
             assertTrue(hint.all { it.code in 0x20..0x7E }, "Hint for $rule must be pure ASCII: $hint")
@@ -319,6 +319,72 @@ class ViolationDiagnosticsTest {
         val expectedPerWorker = "perWorker=[tid-${observedTids[0]}:10, tid-${observedTids[1]}:20]"
         assertTrue(violation.detail.contains(expectedPerWorker), "Expected $expectedPerWorker in ${violation.detail}")
         assertPureAscii(err.message.orEmpty())
+    }
+
+    @Test
+    fun `onInspectionExpired fails closed with INSPECTION_TIMEOUT across all evaluators`() {
+        val ioEval = io.mazewall.profiler.internal.testing
+            .IoBoundaryEvaluator(
+                io.mazewall.profiler.api.IoBoundarySpec
+                .builder()
+                .build(),
+            )
+        ioEval.onInspectionExpired(42L)
+        assertEquals(ViolationRule.INSPECTION_TIMEOUT, ioEval.violations().single().rule)
+
+        val nbEval = io.mazewall.profiler.internal.testing
+            .NonBlockingPurityEvaluator(
+                io.mazewall.profiler.api.NonBlockingSpec
+                .builder()
+                .build(),
+            )
+        nbEval.onInspectionExpired(43L)
+        assertEquals(ViolationRule.INSPECTION_TIMEOUT, nbEval.violations().single().rule)
+
+        val sink =
+            object : io.mazewall.profiler.internal.testing.BarrierReleaseSink {
+                override fun release(notifIds: LongArray) {}
+
+                override fun scheduleStaggered(
+                    delayMillis: Long,
+                    notifIds: LongArray,
+                ) {}
+            }
+        val barrier =
+            io.mazewall.profiler.api.SyscallBarrier
+                .builder()
+                .parties(1)
+                .matcher(
+                    io.mazewall.profiler.api
+                    .SyscallMatcher { true },
+                ).build()
+        val coordinator = io.mazewall.profiler.internal.testing
+            .SyscallBarrierCoordinator(barrier, sink)
+        coordinator.onInspectionExpired(44L)
+        val err = coordinator.inspectionTimeoutExceptionOrNull()!!
+        assertEquals(ViolationRule.INSPECTION_TIMEOUT, err.violations.single().rule)
+    }
+
+    @Test
+    fun `evaluateFeatureGate includes tool routing suffix and classifies listener errnos`() {
+        val err =
+            assertThrows<io.mazewall.enforcer.api.UnsupportedKernelFeatureException> {
+                io.mazewall.profiler.internal.testing.TestProfilerRuntime.evaluateFeatureGate(
+                    policy = io.mazewall.profiler.api.OnUnsupportedPlatform.FAIL_ALWAYS,
+                    isLinux = true,
+                    supported = false,
+                    featureMessage = "seccomp(NEW_LISTENER) failed with EBUSY (16)",
+                )
+            }
+        assertTrue(err.message.orEmpty().contains("Alternative tools: Layer 1 ScopedProfiler"), err.message.orEmpty())
+        assertTrue(
+            io.mazewall.profiler.internal.testing
+            .isListenerUnavailableErrno(16),
+        )
+        assertFalse(
+            io.mazewall.profiler.internal.testing
+            .isListenerUnavailableErrno(io.mazewall.ffi.NativeConstants.EFAULT),
+        )
     }
 
     private fun assertPureAscii(text: String) {

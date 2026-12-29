@@ -10,6 +10,7 @@ internal enum class TestSyscallCategory {
     FILESYSTEM,
     BLOCKING_SYNC,
     SLEEP,
+    IO_URING,
 }
 
 /**
@@ -30,6 +31,8 @@ internal object TestSyscallCatalog {
             Syscall.RECVFROM to TestSyscallCategory.NETWORK_SOCKET,
             Syscall.SENDMSG to TestSyscallCategory.NETWORK_SOCKET,
             Syscall.RECVMSG to TestSyscallCategory.NETWORK_SOCKET,
+            Syscall.SENDMMSG to TestSyscallCategory.NETWORK_SOCKET,
+            Syscall.RECVMMSG to TestSyscallCategory.NETWORK_SOCKET,
             Syscall.READ to TestSyscallCategory.FILESYSTEM,
             Syscall.WRITE to TestSyscallCategory.FILESYSTEM,
             Syscall.READV to TestSyscallCategory.FILESYSTEM,
@@ -51,6 +54,11 @@ internal object TestSyscallCatalog {
             Syscall.FSTATAT to TestSyscallCategory.FILESYSTEM,
             Syscall.UNLINK to TestSyscallCategory.FILESYSTEM,
             Syscall.UNLINKAT to TestSyscallCategory.FILESYSTEM,
+            Syscall.MMAP to TestSyscallCategory.FILESYSTEM,
+            // io_uring blind-spot detection
+            Syscall.IO_URING_SETUP to TestSyscallCategory.IO_URING,
+            Syscall.IO_URING_ENTER to TestSyscallCategory.IO_URING,
+            Syscall.IO_URING_REGISTER to TestSyscallCategory.IO_URING,
             // Blocking sync, sleep, and wait/poll syscalls
             Syscall.FUTEX to TestSyscallCategory.BLOCKING_SYNC,
             Syscall.FUTEX_WAITV to TestSyscallCategory.BLOCKING_SYNC,
@@ -60,9 +68,6 @@ internal object TestSyscallCatalog {
             Syscall.PPOLL to TestSyscallCategory.BLOCKING_SYNC,
             Syscall.SELECT to TestSyscallCategory.BLOCKING_SYNC,
             Syscall.PSELECT6 to TestSyscallCategory.BLOCKING_SYNC,
-            Syscall.EPOLL_WAIT to TestSyscallCategory.BLOCKING_SYNC,
-            Syscall.EPOLL_PWAIT to TestSyscallCategory.BLOCKING_SYNC,
-            Syscall.EPOLL_PWAIT2 to TestSyscallCategory.BLOCKING_SYNC,
         )
 
     private val WRITE_LIKE: Set<Syscall> =
@@ -74,6 +79,7 @@ internal object TestSyscallCatalog {
             Syscall.PWRITEV2,
             Syscall.SENDTO,
             Syscall.SENDMSG,
+            Syscall.SENDMMSG,
         )
 
     private val READ_LIKE: Set<Syscall> =
@@ -85,6 +91,7 @@ internal object TestSyscallCatalog {
             Syscall.PREADV2,
             Syscall.RECVFROM,
             Syscall.RECVMSG,
+            Syscall.RECVMMSG,
         )
 
     val monitored: Set<Syscall> = categories.keys

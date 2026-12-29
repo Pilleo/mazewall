@@ -6,6 +6,7 @@ import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.internal.testing.ActiveTaskRegistry
 import io.mazewall.profiler.internal.testing.LiveStackCorrelator
+import io.mazewall.profiler.internal.testing.RuntimeBarrierReleaseSink
 import io.mazewall.profiler.internal.testing.SyscallBarrierCoordinator
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -350,7 +351,7 @@ class ActiveTaskAndCorrelatorHardeningTest {
     @Test
     fun `RuntimeBarrierReleaseSink prestarted worker releases staggered batches and drains cleanly on cancel`() {
         val released = CopyOnWriteArrayList<Long>()
-        val sink = SyscallBarrierCoordinator.RuntimeBarrierReleaseSink { batch -> batch.forEach { released += it } }
+        val sink = RuntimeBarrierReleaseSink { batch -> batch.forEach { released += it } }
         sink.prestartStaggerWorker()
         sink.scheduleStaggered(delayMillis = 0L, notifIds = longArrayOf(101L, 102L, 103L))
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2L)
@@ -361,7 +362,7 @@ class ActiveTaskAndCorrelatorHardeningTest {
         assertEquals(listOf(101L, 102L, 103L), released.toList())
 
         val unusedReleased = CopyOnWriteArrayList<Long>()
-        val unusedSink = SyscallBarrierCoordinator.RuntimeBarrierReleaseSink { batch -> batch.forEach { unusedReleased += it } }
+        val unusedSink = RuntimeBarrierReleaseSink { batch -> batch.forEach { unusedReleased += it } }
         unusedSink.prestartStaggerWorker()
         unusedSink.awaitAndDrain()
         assertTrue(unusedReleased.isEmpty())

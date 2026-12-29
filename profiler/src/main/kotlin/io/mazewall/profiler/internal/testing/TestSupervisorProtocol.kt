@@ -15,6 +15,7 @@ internal enum class CommitDecision(
 ) {
     CONTINUE(TestSupervisorProtocol.DECISION_CONTINUE),
     HOLD_BARRIER(TestSupervisorProtocol.DECISION_HOLD_BARRIER),
+    CONTINUE_NO_ACK(TestSupervisorProtocol.DECISION_CONTINUE_NO_ACK),
     ;
 
     companion object {
@@ -22,6 +23,7 @@ internal enum class CommitDecision(
             when (byte) {
                 CONTINUE.wireByte -> CONTINUE
                 HOLD_BARRIER.wireByte -> HOLD_BARRIER
+                CONTINUE_NO_ACK.wireByte -> CONTINUE_NO_ACK
                 else -> throw IllegalArgumentException("Unknown TestSupervisor commit decision byte: $byte")
             }
     }
@@ -77,6 +79,10 @@ internal sealed interface SupervisorEvent {
         val requestId: Long,
         val counts: Map<Int, Long>,
     ) : SupervisorEvent
+
+    class InspectionExpired(
+        val notifId: Long,
+    ) : SupervisorEvent
 }
 
 /**
@@ -93,6 +99,7 @@ internal object TestSupervisorProtocol {
     const val RESP_COMMIT_OK: Byte = 2
     const val RESP_COMMIT_STALE: Byte = 3
     const val RESP_FUTEX_COUNTS: Byte = 4
+    const val RESP_INSPECTION_EXPIRED: Byte = 5
 
     const val CMD_SET_MODE: Byte = 10
     const val CMD_REGISTER_BYPASS_TID: Byte = 11
@@ -103,6 +110,7 @@ internal object TestSupervisorProtocol {
 
     const val DECISION_CONTINUE: Byte = 0
     const val DECISION_HOLD_BARRIER: Byte = 1
+    const val DECISION_CONTINUE_NO_ACK: Byte = 2
 
     const val MAX_FRAME_PAYLOAD_BYTES: Int = 1 shl 20
     const val SYSCALL_ARGS_COUNT: Int = 6
@@ -219,6 +227,7 @@ internal object TestSupervisorProtocol {
                 }
             is SupervisorEvent.CommitOk -> frame(RESP_COMMIT_OK, COMMIT_RESP_BYTES) { putLong(event.notifId) }
             is SupervisorEvent.CommitStale -> frame(RESP_COMMIT_STALE, COMMIT_RESP_BYTES) { putLong(event.notifId) }
+            is SupervisorEvent.InspectionExpired -> frame(RESP_INSPECTION_EXPIRED, COMMIT_RESP_BYTES) { putLong(event.notifId) }
             is SupervisorEvent.FutexCounts ->
                 frame(RESP_FUTEX_COUNTS, FUTEX_QUERY_HEADER_BYTES + event.counts.size * FUTEX_ENTRY_BYTES) {
                     putLong(event.requestId)
@@ -251,6 +260,10 @@ internal object TestSupervisorProtocol {
             RESP_COMMIT_STALE -> {
                 require(payload.size == COMMIT_RESP_BYTES) { "Invalid RESP_COMMIT_STALE length ${payload.size}" }
                 SupervisorEvent.CommitStale(bb.long)
+            }
+            RESP_INSPECTION_EXPIRED -> {
+                require(payload.size == COMMIT_RESP_BYTES) { "Invalid RESP_INSPECTION_EXPIRED length ${payload.size}" }
+                SupervisorEvent.InspectionExpired(bb.long)
             }
             RESP_FUTEX_COUNTS -> decodeFutexCounts(bb, payload.size)
             else -> throw IllegalArgumentException("Unknown TestSupervisor event type: $type")

@@ -24,6 +24,9 @@ internal class NonBlockingEventMeta(
     val notifId: Long = 0L,
     val offsetMillis: Double = 0.0,
     val hasPathWriteIntent: Boolean = false,
+    val isIoUringSubmission: Boolean = false,
+    val mmapFlags: Int = 0,
+    val mmapProt: Int = 0,
 )
 
 internal class NonBlockingObservation(
@@ -57,6 +60,10 @@ internal class NonBlockingPurityEvaluator(
 ) {
     private val pendingByNotif = ConcurrentHashMap<Long, MutableList<KernelViolation>>()
     private val violations = CopyOnWriteArrayList<KernelViolation>()
+    private val allowedMethodsByClass: Map<String, Set<String>> =
+        spec.allowedBlockingCalls
+            .groupBy({ it.className }, { it.methodName })
+            .mapValues { (_, methods) -> HashSet(methods) }
 
     fun evaluateSyscall(
         obs: NonBlockingObservation,
@@ -64,14 +71,43 @@ internal class NonBlockingPurityEvaluator(
     ) {
         if (!trustMonitoredPrefix && !isMonitoredActiveThread(obs.correlation)) return
         val match = classifyViolation(obs) ?: return
+        if (isAllowedByCallSite(match.first, obs.correlation.stackTrace)) return
         recordViolation(obs, match.first, match.second)
     }
 
+    internal fun isAllowedByCallSite(
+        rule: ViolationRule,
+        stackTrace: List<StackTraceElement>,
+    ): Boolean =
+        rule != ViolationRule.CONTENDED_FUTEX_ON_NONBLOCKING_THREAD &&
+            allowedMethodsByClass.isNotEmpty() &&
+            stackTrace.any { frame -> allowedMethodsByClass[frame.className]?.contains(frame.methodName) == true }
+
+    internal fun hasPending(notifId: Long): Boolean = notifId > 0L && pendingByNotif.containsKey(notifId)
+
     internal fun classifyViolation(obs: NonBlockingObservation): Pair<ViolationRule, String>? =
-        classifySleepOrFutex(obs)
+        classifyBlindSpot(obs)
+            ?: classifySleepOrFutex(obs)
             ?: classifyPoll(obs)
             ?: classifyDiskIo(obs)
             ?: classifySocketIo(obs)
+
+    private fun classifyBlindSpot(obs: NonBlockingObservation): Pair<ViolationRule, String>? =
+        when {
+            !spec.allowIoUring && obs.eventMeta.isIoUringSubmission ->
+                ViolationRule.UNOBSERVABLE_IO_URING_BYPASS to
+                    "io_uring submission syscall ${obs.syscall.linuxName} bypasses seccomp_unotify inspection"
+            !spec.allowFileBackedMmap && obs.syscall == Syscall.MMAP -> {
+                val path = obs.pathOperand ?: obs.fdMeta?.path
+                if (BlindSpotRules.isExemptMmap(path, obs.eventMeta.mmapFlags, obs.eventMeta.mmapProt)) {
+                    null
+                } else {
+                    ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP to
+                        "File-backed mmap(2) on ${path ?: "<unreadable-path>"}"
+                }
+            }
+            else -> null
+        }
 
     fun onCommit(
         notifId: Long,
@@ -81,6 +117,23 @@ internal class NonBlockingPurityEvaluator(
         if (valid) {
             violations.addAll(staged)
         }
+    }
+
+    fun onInspectionExpired(notifId: Long) {
+        pendingByNotif.remove(notifId)
+        val current = Thread.currentThread()
+        violations.add(
+            KernelViolation(
+                rule = ViolationRule.INSPECTION_TIMEOUT,
+                syscallName = "inspection-timeout",
+                syscallNumber = -1,
+                thread = ViolationThread(tid = 0, logicalThreadId = current.threadId(), threadName = current.name, isVirtualThread = current.isVirtual),
+                timing = ViolationTiming(offsetMillis = 0.0, afterScopeClose = true),
+                fdMetadata = null,
+                detail = "Syscall notification $notifId exceeded 5 s daemon deadline, released uninspected, report as Mazewall bug",
+                stackTrace = emptyList(),
+            ),
+        )
     }
 
     fun violations(): List<KernelViolation> = violations.toList()
@@ -193,7 +246,7 @@ internal class NonBlockingPurityEvaluator(
                 timing = ViolationTiming(obs.eventMeta.offsetMillis, afterScopeClose = false),
                 fdMetadata = obs.fdMeta,
                 detail = detail,
-                stackTrace = obs.correlation.stackTrace,
+                stackTrace = if (spec.captureStackTraces) obs.correlation.stackTrace else emptyList(),
             )
         if (obs.eventMeta.notifId > 0L) {
             pendingByNotif.computeIfAbsent(obs.eventMeta.notifId) { CopyOnWriteArrayList() }.add(violation)
@@ -227,6 +280,8 @@ internal class NonBlockingPurityEvaluator(
                 Syscall.RECVFROM,
                 Syscall.SENDMSG,
                 Syscall.RECVMSG,
+                Syscall.SENDMMSG,
+                Syscall.RECVMMSG,
                 Syscall.READ,
                 Syscall.WRITE,
                 Syscall.READV,
@@ -297,7 +352,7 @@ internal class NonBlockingPurityEvaluator(
                     object : InspectedNotifHandler {
                         override fun handle(ctx: InspectedNotifContext): NotifDecision {
                             inspectAndEvaluate(ctx, config, evaluator, spec, startNanos)
-                            return NotifDecision.Continue
+                            return if (evaluator.hasPending(ctx.notifId)) NotifDecision.Continue else NotifDecision.ContinueUnstaged
                         }
 
                         override fun onCommit(
@@ -305,6 +360,10 @@ internal class NonBlockingPurityEvaluator(
                             valid: Boolean,
                         ) {
                             evaluator.onCommit(notifId, valid)
+                        }
+
+                        override fun onInspectionExpired(notifId: Long) {
+                            evaluator.onInspectionExpired(notifId)
                         }
                     }
                 val value =
@@ -382,6 +441,7 @@ internal class NonBlockingPurityEvaluator(
                 spec.includeUnboundMatchingThreads &&
                     !isFutex &&
                     !corr.isTaskActive &&
+                    corr.logicalThreadId == -1L &&
                     corr.carrierThreadName == null &&
                     osName.length == LINUX_COMM_MAX_LEN
             return eligible &&
@@ -422,17 +482,17 @@ internal class NonBlockingPurityEvaluator(
             isFutex: Boolean,
             phase1: Phase1Candidate,
         ): TaskCorrelation {
-            val needsPhase2 = (spec.captureStackTraces && !isFutex) || phase1.needsFullNameDisambiguation
+            val needsPhase2 =
+                ((spec.captureStackTraces || spec.allowedBlockingCalls.isNotEmpty()) && !isFutex) ||
+                    phase1.needsFullNameDisambiguation
             if (!needsPhase2) return phase1.correlation
-            val resolved =
-                ActiveTaskRegistry.resolveAtFreeze(
-                    tid = ctx.tid,
-                    osThreadNameOverride = phase1.correlation.osThreadName,
-                    captureStack = true,
-                    resolveUnregisteredPlatform = spec.includeUnboundMatchingThreads && !isFutex,
-                    trappedSyscall = ctx.syscall,
-                )
-            return if (spec.captureStackTraces) resolved else resolved.withoutStackTrace()
+            return ActiveTaskRegistry.resolveAtFreeze(
+                tid = ctx.tid,
+                osThreadNameOverride = phase1.correlation.osThreadName,
+                captureStack = true,
+                resolveUnregisteredPlatform = spec.includeUnboundMatchingThreads && !isFutex,
+                trappedSyscall = ctx.syscall,
+            )
         }
 
         private fun buildProvisionalObservation(
@@ -455,6 +515,7 @@ internal class NonBlockingPurityEvaluator(
             }
             val started = startNanos.get()
             val offsetMs = if (started > 0L) (System.nanoTime() - started) / NANOS_PER_MILLI else 0.0
+            val isMmap = ctx.syscall == Syscall.MMAP
             return NonBlockingObservation(
                 syscall = ctx.syscall,
                 syscallNumber = ctx.syscallNumber,
@@ -468,6 +529,9 @@ internal class NonBlockingPurityEvaluator(
                         notifId = ctx.notifId,
                         offsetMillis = offsetMs,
                         hasPathWriteIntent = pathWriteIntent,
+                        isIoUringSubmission = BlindSpotRules.isIoUringSubmission(ctx.syscall, ctx.args),
+                        mmapFlags = if (isMmap) BlindSpotRules.mmapFlags(ctx.args) else 0,
+                        mmapProt = if (isMmap) BlindSpotRules.mmapProt(ctx.args) else 0,
                     ),
             )
         }
@@ -478,7 +542,8 @@ internal class NonBlockingPurityEvaluator(
             pollNonZero: Boolean,
         ): ObservedFdMetadata? =
             when {
-                ctx.syscall in FD_ARG_SYSCALLS -> ctx.fdTable.inspectMetadata(ctx.args.getOrElse(0) { -1L }.toInt(), config)
+                ctx.syscall == Syscall.MMAP || ctx.syscall in FD_ARG_SYSCALLS ->
+                    ctx.fdTable.inspectMetadata(BlindSpotRules.fdArgFor(ctx.syscall, ctx.args), config)
                 pollNonZero && ctx.syscall in BLOCKING_POLL_SYSCALLS -> resolveBlockingPollFdMetadata(ctx, config)
                 else -> null
             }

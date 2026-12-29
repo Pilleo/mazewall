@@ -55,6 +55,7 @@ class TestProfilerNonBlockingKernelTest : BaseIntegrationTest() {
             runCleanNonBlockingCase(spec, loopback, echo.port)
             runNativeSleepCase(spec, usleep)
             runBlockingFileCase(spec, tempFile)
+            runAllowlistedBlockingCallCase(tempFile, usleep)
             runUnboundCarrierSleepCase(usleep)
         } finally {
             TestProfiler.shutdown()
@@ -157,6 +158,59 @@ class TestProfilerNonBlockingKernelTest : BaseIntegrationTest() {
             fileErr.violations.any { it.rule == ViolationRule.BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD },
             "Expected BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD in ${fileErr.message}",
         )
+    }
+
+    private fun runAllowlistedBlockingCallCase(
+        tempFile: java.nio.file.Path,
+        usleep: java.lang.invoke.MethodHandle,
+    ) {
+        val spec =
+            NonBlockingSpec
+                .builder()
+                .scopeName("allowlisted-blocking-call")
+                .ignoreClasspathJars(true)
+                .allowBlockingCallsInside(TestProfilerNonBlockingKernelTest::class.java, "allowlistedDiskRead")
+                .allowBlockingCallsInside(TestProfilerNonBlockingKernelTest::class.java, "allowlistedSleep")
+                .build()
+        TestProfiler.assertNonBlockingThreads(spec) {
+            val vt =
+                Thread.ofVirtual().name("allowlisted-vt").start {
+                    TestProfiler.enterTask().use {
+                        allowlistedDiskRead(tempFile)
+                        allowlistedSleep(usleep)
+                    }
+                }
+            vt.join(5_000L)
+            assertTrue(!vt.isAlive)
+        }
+        val err =
+            assertThrows<MazewallAssertionError> {
+                TestProfiler.assertNonBlockingThreads(spec) {
+                    val vt =
+                        Thread.ofVirtual().name("unallowlisted-vt").start {
+                            TestProfiler.enterTask().use {
+                                val bytes = Files.readAllBytes(tempFile)
+                                assertTrue(bytes.isNotEmpty())
+                            }
+                        }
+                    vt.join(5_000L)
+                    assertTrue(!vt.isAlive)
+                }
+            }
+        assertTrue(
+            err.violations.any { it.rule == ViolationRule.BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD },
+            "Expected un-allowlisted file read to throw BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD in ${err.message}",
+        )
+    }
+
+    private fun allowlistedDiskRead(tempFile: java.nio.file.Path) {
+        val bytes = Files.readAllBytes(tempFile)
+        assertTrue(bytes.isNotEmpty())
+    }
+
+    private fun allowlistedSleep(usleep: java.lang.invoke.MethodHandle) {
+        val rc = usleep.invokeExact(2_000) as Int
+        assertTrue(rc == 0)
     }
 
     private fun runUnboundCarrierSleepCase(usleep: java.lang.invoke.MethodHandle) {

@@ -14,3 +14,4 @@ status and evidence limits.
 | [JVM syscall floor](jvm-syscall-floor-research.md) | Invariant syscall requirements and open problems |
 | [Syscall-floor implementation findings](jvm-syscall-floor-implementation-findings.md) | Implementation pitfalls and lessons |
 | [Kernel-drift watch](kernel-drift-watch.md) | Kernel compatibility research |
+| [TestProfiler target strategy & blind-spot routing](testing-profiler-target-strategy.md) | Verified external bug classes, `io_uring`/`mmap`/futex observability ceilings, and peer tool routing |
