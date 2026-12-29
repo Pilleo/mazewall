@@ -32,11 +32,11 @@ public final class LiveStackContextWorkload {
             }
             String[] legacy = new String[21];
             java.util.Arrays.fill(legacy, "legacy");
-            require(control0(41, 0, legacy) == 0, "legacy 21 remains legacy");
+            require(control0(41, 0, legacy) == 0, "legacy 21 refused (Invalid=0)");
             legacy[0] = "mazewall-observed-java/1";
-            require(control0(41, 0, legacy) == 2, "protected magic cannot enter legacy dispatch");
+            require(control0(41, 0, legacy) == 0, "protected magic refused without v2 snapshot");
             legacy[0] = "mazewall-observed-java/2";
-            require(control0(41, 0, legacy) == 2, "protected v2 magic cannot enter legacy dispatch");
+            require(control0(41, 0, legacy) == 0, "protected v2 magic refused without v2 snapshot");
             long mappings = control0(42, 0, null), initialized = control0(2, 0, null), refs = control0(21, 0, null);
             for (int branch = 0; branch < 4; ++branch) {
                 var v2 = new ArrayList<String>(List.of("mazewall-t4/2", "closed", (branch & 1) != 0 ? "zip-present" : "zip-absent", (branch & 2) != 0 ? "simd-present" : "simd-absent", "1"));
@@ -45,11 +45,11 @@ public final class LiveStackContextWorkload {
                 if ((branch & 2) != 0) roles.add("libsimdsort");
                 for (String role : roles) { v2.add(role); v2.add("/native/" + role); v2.add("ab"); }
                 String[] candidate = v2.toArray(String[]::new);
-                require(control0(41, 0, candidate) == 2, "retired v2 external representation refused");
+                require(control0(41, 0, candidate) == 0, "retired v2 external representation refused");
             }
             String[] array = input.toArray(String[]::new);
-            require(control0(41, 0, array) == 2, "retired v1 external representation refused");
-            require(control0(41, 0, new String[69]) == 2, "oversized array refused before copying");
+            require(control0(41, 0, array) == 0, "retired v1 external representation refused");
+            require(control0(41, 0, new String[69]) == 0, "oversized array refused before copying");
             var exact = new OutOfMemoryError("projection pending"); control0(7, 0, exact);
             try { control0(41, 1, array); throw new AssertionError("pending throwable lost"); }
             catch (OutOfMemoryError actual) { require(actual == exact, "pending throwable identity"); }
@@ -190,17 +190,14 @@ public final class LiveStackContextWorkload {
         catch (UnsupportedOperationException expected) { /* immutable value */ }
         try { new LiveStackBootstrap.BindingTarget(3, "agent", 0); throw new AssertionError("invalid binding"); }
         catch (IllegalArgumentException expected) { /* closed bindings */ }
-        for (var profile : LiveStackBootstrap.Profile.values()) {
+        {
             var fixture = new LiveStackBootstrap.RetransformFixture("jar", "instrument", "controller", "target");
-            for (boolean present : List.of(false, true)) {
-                boolean valid = (profile == LiveStackBootstrap.Profile.RETRANSFORM_TEST_V1) == present;
-                try {
-                    new LiveStackBootstrap.LiveDeploymentIdentity(profile, LiveStackBootstrap.Variant.SHARED,
-                        "source", List.of(), List.of(), List.of(), "helper", List.of(), List.of(), List.of(257),
-                        present ? Optional.of(fixture) : Optional.empty());
-                    require(valid, "invalid fixture accepted");
-                } catch (IllegalArgumentException e) { require(!valid, "valid fixture rejected"); }
-            }
+            try {
+                new LiveStackBootstrap.LiveDeploymentIdentity(LiveStackBootstrap.Profile.CLOSED_V1,
+                    LiveStackBootstrap.Variant.ONLY, "source", List.of(), List.of(), List.of(), "helper",
+                    List.of(), List.of(), List.of(257), Optional.of(fixture));
+                throw new AssertionError("non-empty retransformFixture accepted under CLOSED_V1");
+            } catch (IllegalArgumentException expected) { /* RETRANSFORM_TEST_V1 retired */ }
         }
         try {
             new LiveStackBootstrap.LiveDeploymentIdentity(LiveStackBootstrap.Profile.CLOSED_V1,
@@ -276,14 +273,10 @@ public final class LiveStackContextWorkload {
             String build = List.of("helper", "release", "modules", "retransform_jar").contains(role) ? "sha256:" + hash : buildId(path, output, role);
             artifacts.add(new LiveStackBootstrap.ArtifactIdentity(role, path.toString(), hash, build, evidence));
         }
-        var profile = retransform ? LiveStackBootstrap.Profile.RETRANSFORM_TEST_V1 : LiveStackBootstrap.Profile.CLOSED_V1;
-        Optional<LiveStackBootstrap.RetransformFixture> fixture = retransform
-            ? Optional.of(new LiveStackBootstrap.RetransformFixture("retransform_jar", "libinstrument",
-                LiveRetransformAgent.class.getName(), ModifiableTarget.class.getName()))
-            : Optional.empty();
+        var profile = LiveStackBootstrap.Profile.CLOSED_V1;
+        Optional<LiveStackBootstrap.RetransformFixture> fixture = Optional.empty();
         var identity = new LiveStackBootstrap.LiveDeploymentIdentity(profile,
-            java.lang.management.ManagementFactory.getRuntimeMXBean().getInputArguments().stream().anyMatch(a -> a.endsWith("=live-stack=shared"))
-                ? LiveStackBootstrap.Variant.SHARED : LiveStackBootstrap.Variant.ONLY, source, artifacts,
+            LiveStackBootstrap.Variant.ONLY, source, artifacts,
             java.lang.management.ManagementFactory.getRuntimeMXBean().getInputArguments(),
             List.of(System.getProperty("java.class.path").split(java.io.File.pathSeparator, -1)), "helper",
             List.of(new LiveStackBootstrap.BindingTarget(1, "libnio", 0xe950), new LiveStackBootstrap.BindingTarget(2, "libnio", 0xe9e0)),
@@ -414,10 +407,10 @@ public final class LiveStackContextWorkload {
         if (args[0].startsWith("guard_fifo_")) { fifoGuard(args, output, process); return; }
         if (args[0].startsWith("guard_")) { runtimeGuard(args, output, process); return; }
         if (args[0].equals("deployment_negative")) {
-            var different = new LiveStackBootstrap.LiveDeploymentIdentity(identity.profile(), LiveStackBootstrap.Variant.SHARED,
-                identity.sourceEvidenceId(), identity.artifacts(), identity.effectiveVmArguments(), identity.orderedClasspath(), identity.helperArtifactId(),
+            var different = new LiveStackBootstrap.LiveDeploymentIdentity(identity.profile(), identity.variant(),
+                "different-source", identity.artifacts(), identity.effectiveVmArguments(), identity.orderedClasspath(), identity.helperArtifactId(),
                 identity.bindingTargets(), identity.dependencyTargets(), identity.routeSubset(), identity.retransformFixture());
-            refused(() -> LiveStackBootstrap.checkDeployment(different), "write-once identity cannot switch variant");
+            refused(() -> LiveStackBootstrap.checkDeployment(different), "write-once identity cannot switch source");
             require(java.util.Arrays.equals(process, LiveStackBootstrap.checkDeployment(identity)), "rejected later identity preserves exact checked association");
         }
         if (args[0].startsWith("enrollment_") && !List.of("enrollment_shared", "enrollment_minimum").contains(args[0])) {
@@ -715,7 +708,7 @@ public final class LiveStackContextWorkload {
     }
 
     private static void deploymentNegatives(LiveStackBootstrap.LiveDeploymentIdentity valid, String agent) throws Throwable {
-        for (String test : List.of("artifact", "source", "arguments", "classpath", "helper", "variant", "binding", "dependency", "premain")) {
+        for (String test : List.of("artifact", "source", "arguments", "classpath", "helper", "binding", "dependency")) {
             var artifacts = new ArrayList<>(valid.artifacts()); var arguments = new ArrayList<>(valid.effectiveVmArguments());
             var classpath = new ArrayList<>(valid.orderedClasspath()); var bindings = new ArrayList<>(valid.bindingTargets());
             var dependencies = new ArrayList<>(valid.dependencyTargets());
@@ -727,16 +720,14 @@ public final class LiveStackContextWorkload {
                 case "arguments" -> arguments.remove("-Xshare:off");
                 case "classpath" -> classpath.add("/unmeasured.jar");
                 case "helper" -> helper = "missing-helper";
-                case "variant" -> variant = valid.variant() == LiveStackBootstrap.Variant.ONLY ? LiveStackBootstrap.Variant.SHARED : LiveStackBootstrap.Variant.ONLY;
                 case "binding" -> bindings.set(0, new LiveStackBootstrap.BindingTarget(1, "libnio", 0xe951));
                 case "dependency" -> dependencies.set(1, new LiveStackBootstrap.DependencyTarget("libnio", 0x16100, "libc", 0x127a91));
-                case "premain" -> { profile = LiveStackBootstrap.Profile.RETRANSFORM_TEST_V1; fixture = Optional.of(new LiveStackBootstrap.RetransformFixture("absent", "absent", "Absent", "Absent")); }
                 default -> throw new AssertionError(test);
             }
             var rejected = new LiveStackBootstrap.LiveDeploymentIdentity(profile, variant, source, artifacts, arguments, classpath, helper, bindings, dependencies, valid.routeSubset(), fixture);
             refused(() -> LiveStackBootstrap.checkDeployment(rejected), "deployment " + test); assertUnready(agent);
         }
-        System.out.println("deployment: nine invalid candidates refused without consuming initialization");
+        System.out.println("deployment: seven invalid candidates refused without consuming initialization");
     }
 
     private static void join(Thread thread) throws InterruptedException {

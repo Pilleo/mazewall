@@ -1,4 +1,5 @@
 #include "live_startup_binding.hpp"
+#include "../include/live_binding_manifest.hpp"
 
 #include <algorithm>
 #include <array>
@@ -175,7 +176,8 @@ bool parse_manifest_v2(const std::vector<std::vector<std::string>>& rows, std::s
         if (!r || (*r)[1] != key || !decode((*r)[2], value) || value.empty()) return false;
         parsed.runtime[runtime_index++] = value;
     }
-    if (parsed.runtime[3] != "Linux" || parsed.runtime[4] != "amd64") return false;
+    const auto arch = mazewall::live::parse_manifest_arch(parsed.runtime[4]);
+    if (parsed.runtime[3] != "Linux" || !mazewall::live::is_arch_supported_for_runtime(arch)) return false;
     for (const auto tag : {"PROCESSARGV", "JVMARG"}) {
         std::size_t count = 0;
         while (pos < rows.size() && rows[pos][0] == tag) {
@@ -276,9 +278,11 @@ bool parse_manifest_v2(const std::vector<std::vector<std::string>>& rows, std::s
         const auto* r = row("ROUTE", 3);
         if (!r || route_count >= 2 || (*r)[1] != std::to_string(route_count++)) return false;
         std::uint32_t route = 0;
-        if ((*r)[2] == "2") route = 2u;
-        else if ((*r)[2] == "257") route = 257u;
+        if ((*r)[2] == "2") route = mazewall::live::kRouteX86_64Open;
+        else if ((*r)[2] == "257") route = mazewall::live::kRouteX86_64Openat;
+        else if ((*r)[2] == "56") route = mazewall::live::kRouteAarch64Openat;
         else return false;
+        if (mazewall::live::route_to_binding(arch, route) == 0u) return false;
         if (!parsed.routes.empty() && route <= parsed.routes.back()) return false;
         parsed.routes.push_back(route);
     }
@@ -304,8 +308,8 @@ bool parse_manifest_v2(const std::vector<std::vector<std::string>>& rows, std::s
     while (pos < rows.size() && rows[pos][0] == "BINDING") {
         const auto* r = row("BINDING", 5);
         if (!r || binding_count >= parsed.routes.size() || (*r)[1] != std::to_string(binding_count)) return false;
-        const std::uint32_t expected_binding = parsed.routes[binding_count] == 2u ? 1u : 2u;
-        if ((*r)[2] != std::to_string(expected_binding) || (*r)[3] != "libnio") return false;
+        const std::uint32_t expected_binding = mazewall::live::route_to_binding(arch, parsed.routes[binding_count]);
+        if (expected_binding == 0u || (*r)[2] != std::to_string(expected_binding) || (*r)[3] != "libnio") return false;
         std::uintptr_t offset = 0;
         if (!parse_hex_offset((*r)[4], offset)) return false;
         parsed.bindings.push_back(BindingEntry{expected_binding, role_index.at("libnio"), offset});

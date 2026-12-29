@@ -1,4 +1,5 @@
 #include "live_startup_binding.hpp"
+#include "../include/live_binding_manifest.hpp"
 #include "private_sha256.hpp"
 
 #include <array>
@@ -263,6 +264,74 @@ static void test_v2(const char* manifest_path) {
 
     // Verify absent conditional skipped in verify_artifacts_v2 (returns true when skipped? No, real files absent in fixture, so just confirm v1 untouched)
     require(!parse_manifest("MAZEWALL-MANIFEST\t3\nEND\n", m));
+
+    // Decoupled ROUTE (kernel syscall number) vs BINDING (JNI method ID) contract
+    {
+        using mazewall::live::TargetArch;
+        using mazewall::live::binding_mask_bit;
+        using mazewall::live::is_arch_supported_for_runtime;
+        using mazewall::live::kBindingOpen0;
+        using mazewall::live::kBindingOpenat0;
+        using mazewall::live::kRouteAarch64Openat;
+        using mazewall::live::kRouteX86_64Open;
+        using mazewall::live::kRouteX86_64Openat;
+        using mazewall::live::parse_manifest_arch;
+        using mazewall::live::route_to_binding;
+
+        require(parse_manifest_arch("amd64") == TargetArch::X86_64);
+        require(parse_manifest_arch("aarch64") == TargetArch::Aarch64);
+        require(parse_manifest_arch("arm64") == TargetArch::Aarch64);
+        require(parse_manifest_arch("riscv64") == TargetArch::Unsupported);
+        require(is_arch_supported_for_runtime(TargetArch::X86_64));
+        // aarch64 runtime activation remains explicitly gated until ARM64 CI qualification.
+        require(!is_arch_supported_for_runtime(TargetArch::Aarch64));
+        require(!is_arch_supported_for_runtime(TargetArch::Unsupported));
+
+        require(route_to_binding(TargetArch::X86_64, kRouteX86_64Open) == kBindingOpen0);
+        require(route_to_binding(TargetArch::X86_64, kRouteX86_64Openat) == kBindingOpenat0);
+        require(route_to_binding(TargetArch::X86_64, kRouteAarch64Openat) == 0u);
+        require(route_to_binding(TargetArch::Aarch64, kRouteAarch64Openat) == kBindingOpenat0);
+        require(route_to_binding(TargetArch::Aarch64, kRouteX86_64Open) == 0u);
+        require(route_to_binding(TargetArch::Aarch64, kRouteX86_64Openat) == 0u);
+        require(route_to_binding(TargetArch::Unsupported, kRouteX86_64Openat) == 0u);
+
+        require(binding_mask_bit(kBindingOpen0) == 1u);
+        require(binding_mask_bit(kBindingOpenat0) == 2u);
+        require(binding_mask_bit(0u) == 0u);
+        require(binding_mask_bit(3u) == 0u);
+
+        // Reject aarch64 runtime manifest while ARM64 CI qualification is gated.
+        auto arm_manifest = valid_v2;
+        const auto arch_pos = arm_manifest.find("RUNTIME\tos_arch\tYW1kNjQ");
+        require(arch_pos != std::string::npos);
+        arm_manifest.replace(
+            arch_pos,
+            std::string_view("RUNTIME\tos_arch\tYW1kNjQ").size(),
+            "RUNTIME\tos_arch\t" + mazewall::profiler::integrity::base64url_encode_canonical("aarch64"));
+        Manifest unchanged_arm = m;
+        require(!parse_manifest(arm_manifest, unchanged_arm));
+
+        // Reject aarch64 route number (56) in an amd64 manifest.
+        auto bad_route = valid_v2;
+        const auto route_pos = bad_route.find("ROUTE\t0\t2\n");
+        require(route_pos != std::string::npos);
+        bad_route.replace(route_pos, std::string_view("ROUTE\t0\t2\n").size(), "ROUTE\t0\t56\n");
+        Manifest unchanged_route = m;
+        require(!parse_manifest(bad_route, unchanged_route));
+
+        // Reject Manifest v2 dependency mismatch (wrong owner/target or malformed hex offset).
+        for (const auto& edit : {
+                std::pair{"DEPENDENCY\t1\tlibnio\t0x16100\tlibc\t0x127a90", "DEPENDENCY\t1\tlibnio\t0x16100\tlibc\t0x0"},
+                std::pair{"DEPENDENCY\t1\tlibnio\t0x16100\tlibc\t0x127a90", "DEPENDENCY\t1\tlibnio\t0x16100\tlibjava\t0x127a90\nEXTRA"},
+                std::pair{"DEPENDENCY\t1\tlibnio\t0x16100\tlibc\t0x127a90", "DEPENDENCY\t1\tlibnio\t0x16100\tmissing\t0x127a90"}}) {
+            auto bad_dep = valid_v2;
+            const auto pos = bad_dep.find(edit.first);
+            require(pos != std::string::npos);
+            bad_dep.replace(pos, std::string_view(edit.first).size(), edit.second);
+            Manifest unchanged_dep = m;
+            require(!parse_manifest(bad_dep, unchanged_dep));
+        }
+    }
 
     // Verify corridor_plan Artifact row parsing & duplicate rejection in Manifest v2
     {

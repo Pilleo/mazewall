@@ -29,12 +29,19 @@ public const val LIVE_MAX_ID: Long = 1152921504606846975L
 @MazewallInternal
 public const val LIVE_ARCH_X86_64: Int = 1
 
+/** Kernel syscall route number for Linux x86_64 `SYS_open` (aarch64 has no `open` syscall; `SYS_openat = 56` remains gated). */
 @MazewallInternal
 public const val OPEN_ROUTE: Int = 2
 
+/** Kernel syscall route number for Linux x86_64 `SYS_openat` (decoupled from JNI [OPENAT0_BINDING]). */
+@MazewallInternal
+public const val OPENAT_ROUTE: Int = 257
+
+/** JNI binding ID for `sun.nio.fs.UnixNativeDispatcher.open0` (decoupled from kernel syscall route numbers). */
 @MazewallInternal
 public const val OPEN0_BINDING: Int = 1
 
+/** JNI binding ID for `sun.nio.fs.UnixNativeDispatcher.openat0` (decoupled from kernel syscall route numbers). */
 @MazewallInternal
 public const val OPENAT0_BINDING: Int = 2
 

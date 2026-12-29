@@ -663,10 +663,21 @@ public class RealNativeStackContexts private constructor(
             val matchArguments = resolveOptionalMatchHandle(lookup) { symbol, fnDescriptor -> linker.downcallHandle(symbol, fnDescriptor) }
             val transport = MethodHandleLiveNativeTransport(info, lifecycle, copy, matchArguments)
             val binding = Binding(arena, lookup, transport)
-            val mask = identity.routeSubset().fold(0) { bits, route -> bits or if (route == OPEN_ROUTE) OPEN0_BINDING else OPENAT0_BINDING }
+            val mask = routeBindingMask(identity.routeSubset())
             readInfo(binding, process, mask)
             return RealNativeStackContexts(binding, runtime, process, JniBridge, mask)
         }
+
+        internal fun routeBindingMask(routeSubset: List<Int>): Int =
+            routeSubset.fold(0) { bits, route ->
+                val bindingBit =
+                    when (route) {
+                        OPEN_ROUTE -> OPEN0_BINDING
+                        OPENAT_ROUTE -> OPENAT0_BINDING
+                        else -> throw NativeRefusal(LiveFailure(LiveFailureStatus.Unsupported, LiveFailureReason.RuntimeMismatch))
+                    }
+                bits or bindingBit
+            }
 
         private object JniBridge : LiveStackBridge {
             override fun enroll(

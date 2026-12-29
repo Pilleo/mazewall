@@ -9,9 +9,9 @@ import java.util.Optional;
 final class LiveStackBootstrap {
     private LiveStackBootstrap() {}
 
-    enum Profile { CLOSED_V1, RETRANSFORM_TEST_V1 }
+    enum Profile { CLOSED_V1 }
 
-    enum Variant { ONLY, SHARED }
+    enum Variant { ONLY }
 
     record ArtifactIdentity(
             String role,
@@ -30,7 +30,10 @@ final class LiveStackBootstrap {
 
     record BindingTarget(int binding, String artifactRole, long entryOffset) {
         BindingTarget {
-            if (binding != 1 && binding != 2) throw new IllegalArgumentException("binding outside v1");
+            // JNI binding IDs (1 = UnixNativeDispatcher.open0, 2 = openat0), decoupled from kernel syscall routes.
+            if (binding != 1 && binding != 2) {
+                throw new IllegalArgumentException("binding outside supported JNI bindings");
+            }
             Objects.requireNonNull(artifactRole);
         }
     }
@@ -81,10 +84,13 @@ final class LiveStackBootstrap {
             routeSubset = List.copyOf(routeSubset);
             Objects.requireNonNull(retransformFixture);
             for (int route : routeSubset) {
-                if (route != 2 && route != 257) throw new IllegalArgumentException("route outside v1");
+                // Kernel syscall ROUTE numbers (x86_64: SYS_open=2, SYS_openat=257; aarch64 SYS_openat=56 remains gated).
+                if (route != 2 && route != 257) {
+                    throw new IllegalArgumentException("route outside supported x86_64 routes");
+                }
             }
-            if ((profile == Profile.RETRANSFORM_TEST_V1) != retransformFixture.isPresent()) {
-                throw new IllegalArgumentException("fixture must match profile");
+            if (retransformFixture.isPresent()) {
+                throw new IllegalArgumentException("retransform fixture retired; must be empty");
             }
         }
     }
@@ -137,14 +143,6 @@ final class LiveStackBootstrap {
             throw new UnsupportedOperationException("live deployment: profile/variant or incomplete fixture");
         }
         return ProductionDeploymentVerifier.observeV2(identity, witnessNames);
-    }
-
-    // Legacy v1 deployment verification has been retired in favor of Manifest v2 (observeV2).
-    static String[] deploymentInputs(LiveDeploymentIdentity identity, int startupVariant) {
-        if (managedIdentity(identity)) {
-            throw new UnsupportedOperationException("live deployment: managed expectations unavailable");
-        }
-        throw new UnsupportedOperationException("live deployment: v1 deployment inputs retired; use Manifest v2");
     }
 
     private static native boolean probe0();

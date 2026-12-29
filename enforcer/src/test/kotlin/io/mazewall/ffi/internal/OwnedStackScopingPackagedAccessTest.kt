@@ -201,10 +201,9 @@ class OwnedStackScopingPackagedAccessTest {
     }
 
     @Test
-    fun `component digest mismatch and production missing authority refuse at their own checks`() {
+    fun `component digest mismatch refuses at its own check`() {
         val classpath = requireNotNull(System.getProperty("mazewall.managed.fixture.classpath")).split(java.io.File.pathSeparator)
         assertTrue(runChild(classpath, "bad-digest").contains("MANAGED_REJECTED:live deployment: managed test digest"))
-        assertTrue(runChild(classpath, "production").contains("MANAGED_REJECTED:live deployment: managed expectations unavailable"))
     }
 
     @Test

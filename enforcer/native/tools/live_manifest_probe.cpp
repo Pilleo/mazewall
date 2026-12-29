@@ -1,3 +1,4 @@
+#include "../include/live_binding_manifest.hpp"
 #include "../src/private_sha256.hpp"
 
 #include <algorithm>
@@ -1473,10 +1474,10 @@ bool dump_manifest(JNIEnv* env, std::string& err) {
         out << "WITNESS\t" << i << "\t" << base64url_encode(effective_witnesses[i].first)
             << "\t" << effective_witnesses[i].second << "\n";
     }
-    out << "ROUTE\t0\t2\n";
-    out << "ROUTE\t1\t257\n";
-    out << "BINDING\t0\t1\tlibnio\t" << to_hex_lower(open0_off) << "\n";
-    out << "BINDING\t1\t2\tlibnio\t" << to_hex_lower(openat0_off) << "\n";
+    out << "ROUTE\t0\t" << mazewall::live::kRouteX86_64Open << "\n";
+    out << "ROUTE\t1\t" << mazewall::live::kRouteX86_64Openat << "\n";
+    out << "BINDING\t0\t" << mazewall::live::kBindingOpen0 << "\tlibnio\t" << to_hex_lower(open0_off) << "\n";
+    out << "BINDING\t1\t" << mazewall::live::kBindingOpenat0 << "\tlibnio\t" << to_hex_lower(openat0_off) << "\n";
     out << "DISPATCH\t0\tjni\tlibjvm\t" << to_hex_lower(jni_off) << "\n";
     out << "DISPATCH\t1\tjvmti\tlibjvm\t" << to_hex_lower(jvmti_off) << "\n";
     for (std::size_t i = 0; i < deps.size(); ++i) {
