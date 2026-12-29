@@ -1,7 +1,9 @@
 package io.mazewall.portal.wire
 
+import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.portal.Capability
+import io.mazewall.portal.PortalBlob
 
 /**
  * Generated host-stub transport hook.
@@ -30,4 +32,17 @@ public interface PortalWireBroker {
         encode: ((PortalRequestWriter) -> Unit)? = null,
         decodeReply: (ByteArray) -> (() -> T),
     ): T
+
+    @MazewallExperimental
+    public fun invokeOutboundBlob(
+        method: PortalMethod,
+        vararg granted: Capability.ReadFd,
+        encode: ((PortalRequestWriter) -> Unit)? = null,
+        maxBulkOutputBytes: Long = DEFAULT_MAX_BULK_OUTPUT_BYTES,
+    ): PortalBlob = throw UnsupportedOperationException("PortalWireBroker does not support outbound PortalBlob")
+
+    @MazewallInternal
+    public companion object {
+        public const val DEFAULT_MAX_BULK_OUTPUT_BYTES: Long = 256L * 1024L * 1024L
+    }
 }

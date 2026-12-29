@@ -321,6 +321,87 @@ public object PortalWorkerContainment {
         }
     }
 
+    /**
+     * Installs process-wide `SECCOMP_FILTER_FLAG_TSYNC` containment using [PortalWorkerSeccompComposer]
+     * without Landlock filesystem rules (used strictly for `LinuxContainerSeccompOnly` container profiles).
+     */
+    public fun installSeccompOnlyOnDedicatedProcess(logSeccompDenials: Boolean = false): InstallationReceipt {
+        requirePlatformThread()
+        check(Platform.isLinux) { "Mazewall requires Linux for kernel-level containment." }
+        check(Platform.configuredFallback() == Platform.FallbackBehavior.FAIL) {
+            "Dedicated process containment forbids fallback"
+        }
+        val currentState = ContainerState.resolveCurrentState()
+        currentState.installationFailure?.let { throw it }
+        check(currentState.filterDepth == 0) {
+            "Seccomp-only worker containment requires a fresh uncontained Seccomp state"
+        }
+        return installSeccompOnlyVerified(
+            native = LinuxNative.snapshot(),
+            selfPid = ProcessHandle.current().pid().toInt(),
+            arch = Arch.current(),
+            logSeccompDenials = logSeccompDenials,
+        )
+    }
+
+    internal fun installSeccompOnlyVerified(
+        native: NativeEngine,
+        selfPid: Int,
+        arch: Arch = Arch.current(),
+        allowMmapExec: Boolean = true,
+        isSubstrateVm: () -> Boolean = io.mazewall.seccomp.WxRuntimeGuard::isSubstrateVm,
+        logSeccompDenials: Boolean = false,
+    ): InstallationReceipt {
+        io.mazewall.seccomp.WxRuntimeGuard
+            .requireSupported(allowMmapExec, "PortalWorkerContainment.installSeccompOnlyVerified", isSubstrateVm)
+        lockNonDumpable(native)
+        val seccompDefinition =
+            workerPolicyDefinition(
+                allowScratchFsWrites = false,
+                allowMmapExec = allowMmapExec,
+            )
+        val program =
+            PortalWorkerSeccompComposer.compile(
+                arch = arch,
+                selfPid = selfPid,
+                allowScratchFsWrites = false,
+                allowMmapExec = allowMmapExec,
+            )
+        val compiled = CompiledSandbox(seccompDefinition, program)
+        return ContainmentStateRegistry.withProcessWriteLock {
+            InstallationReceipt.preloadForSeccompInstall()
+            PureJavaBpfEngine.preloadInstallClasses()
+            val tsyncSupported = SeccompPlatformProbe.isSeccompTsyncSupported(native)
+            check(tsyncSupported) { "Process-wide Seccomp synchronization (TSYNC) requires Linux 3.17+." }
+            val publishSeccomp =
+                ContainmentRegistryEffectInterpreter.prepare(
+                    ContainmentRegistryEffect.SeccompInstalled(
+                        processWide = true,
+                        policy = seccompDefinition,
+                    ),
+                )
+            PureJavaBpfEngine.installWithPublication(
+                policy = compiled,
+                processWide = true,
+                native = native,
+                isLinux = true,
+                tsyncSupported = true,
+                arch = arch,
+                logSeccompDenials = logSeccompDenials,
+            ) {
+                publishSeccomp()
+            }
+            InstallationReceipt.installed(
+                processWide = true,
+                requestedPolicy = seccompDefinition,
+                fallback = Platform.FallbackBehavior.FAIL,
+                landlockApplied = false,
+                progress = InstallationProgress(processWide = true, seccompApplied = true, landlockApplied = false),
+                landlockScope = LandlockIpcScope.NONE,
+            )
+        }
+    }
+
     /** Locks `PR_SET_DUMPABLE = 0` and verifies readback before Seccomp installation. */
     public fun lockNonDumpable(native: NativeEngine = LinuxNative.snapshot()) {
         native.process.prctl(PrctlCommand.SetDumpable(false)).getOrThrow("prctl(PR_SET_DUMPABLE, 0)")

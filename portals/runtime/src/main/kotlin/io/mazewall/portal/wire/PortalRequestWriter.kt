@@ -434,6 +434,8 @@ public class PortalRequestWriter
         @JvmStatic
         public fun forReply(): PortalRequestWriter = PortalRequestWriter(maxBytes = replyByteLimit.orElse(PortalCodec.MAX_PAYLOAD_BYTES))
 
+        internal fun currentReplyByteLimit(): Int = replyByteLimit.orElse(PortalCodec.MAX_PAYLOAD_BYTES)
+
         public fun <T> withReplyLimit(
             maxBytes: Int,
             block: () -> T,

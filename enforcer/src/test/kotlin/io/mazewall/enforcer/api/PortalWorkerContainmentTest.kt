@@ -2,9 +2,11 @@ package io.mazewall.enforcer.api
 
 import io.mazewall.enforcer.state.ContainerState
 import io.mazewall.enforcer.state.ContainmentStateRegistry
+import io.mazewall.enforcer.state.InstallationEvidence
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.readString
 import io.mazewall.ffi.memory.writeInt
+import io.mazewall.landlock.LandlockIpcScope
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
@@ -307,5 +309,140 @@ internal class PortalWorkerContainmentTest {
         assertTrue(partial.progress.landlockApplied)
         assertFalse(partial.progress.seccompApplied)
         assertTrue(partial.progress.processWide)
+    }
+
+    @Test
+    fun `installSeccompOnlyVerified installs TSYNC seccomp without Landlock and fails closed on errors`() {
+        val recordedPrctl = mutableListOf<PrctlCommand>()
+        val landlockCalls = mutableListOf<Long>()
+        val seccompCalls = mutableListOf<Long>()
+        val engine = preExecEngine(prctlRecorder = { recordedPrctl += it })
+        engine.onSyscall = { nr, a1, a2, a3, _, _, _ ->
+            when {
+                nr == NativeConstants.LANDLOCK_CREATE_RULESET_NR ||
+                    nr == NativeConstants.LANDLOCK_ADD_RULE_NR ||
+                    nr == NativeConstants.LANDLOCK_RESTRICT_SELF_NR -> {
+                    landlockCalls += nr
+                    LinuxNative.SyscallResult.Success(0L)
+                }
+                nr == Arch.AMD64.seccompSyscallNumber.toLong() &&
+                    (a1 as NativeArg.LongArg).value == NativeConstants.SECCOMP_SET_MODE_FILTER.toLong() &&
+                    ((a2 as NativeArg.LongArg).value and NativeConstants.SECCOMP_FILTER_FLAG_TSYNC.toLong()) != 0L -> {
+                    if (a3 is NativeArg.NullArg) {
+                        LinuxNative.SyscallResult.Error(NativeConstants.EFAULT, -1L)
+                    } else {
+                        seccompCalls += (a2).value
+                        LinuxNative.SyscallResult.Success(0L)
+                    }
+                }
+                else -> LinuxNative.SyscallResult.Success(0L)
+            }
+        }
+
+        val receipt =
+            PortalWorkerContainment.installSeccompOnlyVerified(
+                native = engine,
+                selfPid = 500,
+                arch = Arch.AMD64,
+                logSeccompDenials = true,
+            )
+        assertTrue(receipt.installed)
+        assertTrue(receipt.processWide)
+        assertFalse(receipt.landlockApplied)
+        val installedOutcome = receipt.outcome as InstallationReceipt.Outcome.Installed
+        assertEquals(LandlockIpcScope.NONE, installedOutcome.landlockScope)
+        assertEquals(true, receipt.progress?.seccompApplied)
+        assertEquals(false, receipt.progress?.landlockApplied)
+        assertEquals(emptyList<Long>(), landlockCalls)
+        assertEquals(1, seccompCalls.size)
+        assertTrue(
+            (seccompCalls.single() and NativeConstants.SECCOMP_FILTER_FLAG_LOG.toLong()) != 0L,
+            "expected SECCOMP_FILTER_FLAG_LOG when logSeccompDenials=true",
+        )
+        assertTrue(recordedPrctl.any { it is PrctlCommand.SetDumpable && !it.enabled })
+        assertTrue(recordedPrctl.contains(PrctlCommand.GetDumpable))
+        assertEquals(1, ContainmentStateRegistry.processState.filterDepth)
+
+        resetState()
+        assertThrows(UnsupportedOperationException::class.java) {
+            PortalWorkerContainment.installSeccompOnlyVerified(
+                native = preExecEngine(),
+                selfPid = 500,
+                arch = Arch.AMD64,
+                allowMmapExec = false,
+                isSubstrateVm = { false },
+            )
+        }
+
+        resetState()
+        val noTsyncEngine = preExecEngine()
+        noTsyncEngine.onSyscall = { nr, _, _, _, _, _, _ ->
+            if (nr == Arch.AMD64.seccompSyscallNumber.toLong()) {
+                LinuxNative.SyscallResult.Error(NativeConstants.EINVAL, -1L)
+            } else {
+                LinuxNative.SyscallResult.Success(0L)
+            }
+        }
+        assertThrows(IllegalStateException::class.java) {
+            PortalWorkerContainment.installSeccompOnlyVerified(
+                native = noTsyncEngine,
+                selfPid = 500,
+                arch = Arch.AMD64,
+            )
+        }
+
+        resetState()
+        assertThrows(io.mazewall.platform.engine.NativeSyscallException::class.java) {
+            PortalWorkerContainment.installSeccompOnlyVerified(
+                native = preExecEngine(tsyncResult = LinuxNative.SyscallResult.Error(NativeConstants.EINVAL, -1L)),
+                selfPid = 500,
+                arch = Arch.AMD64,
+            )
+        }
+
+        resetState()
+        assertThrows(IllegalStateException::class.java) {
+            PortalWorkerContainment.installSeccompOnlyVerified(
+                native = preExecEngine(getDumpableResult = LinuxNative.SyscallResult.Success(1L)),
+                selfPid = 500,
+                arch = Arch.AMD64,
+            )
+        }
+    }
+
+    @Test
+    fun `installSeccompOnlyOnDedicatedProcess rejects virtual threads, prior failures, and existing filters`() {
+        var virtualThreadFailure: Throwable? = null
+        val vt =
+            Thread.ofVirtual().start {
+                try {
+                    PortalWorkerContainment.installSeccompOnlyOnDedicatedProcess()
+                } catch (e: Throwable) {
+                    virtualThreadFailure = e
+                }
+            }
+        vt.join()
+        assertTrue(
+            virtualThreadFailure is IllegalStateException,
+            "expected IllegalStateException on virtual thread, got $virtualThreadFailure",
+        )
+
+        resetState()
+        val recordedFailure = IllegalStateException("prior install failed")
+        ContainmentStateRegistry.processState =
+            ContainerState(
+                installationEvidence = InstallationEvidence(failure = recordedFailure),
+            )
+        val rethrown =
+            assertThrows(IllegalStateException::class.java) {
+                PortalWorkerContainment.installSeccompOnlyOnDedicatedProcess(logSeccompDenials = true)
+            }
+        assertEquals("prior install failed", rethrown.message)
+
+        resetState()
+        ContainmentStateRegistry.processState = ContainerState(filterDepth = 1)
+        assertThrows(IllegalStateException::class.java) {
+            PortalWorkerContainment.installSeccompOnlyOnDedicatedProcess()
+        }
     }
 }

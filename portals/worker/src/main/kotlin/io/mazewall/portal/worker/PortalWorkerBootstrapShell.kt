@@ -69,26 +69,36 @@ internal object PortalWorkerBootstrapShell {
         roleLabel: String,
         expectedPolicy: PolicyDefinition<*>?,
         requireLandlockSignalScope: Boolean,
+        requireLandlock: Boolean = true,
     ) {
         val _ = receipt.requireInstalled()
         receipt.failure?.let { throw it }
         check(receipt.fallback == Platform.FallbackBehavior.FAIL) {
             "$roleLabel receipt forbids fallback"
         }
+        val landlockOk =
+            if (requireLandlock) {
+                receipt.landlockApplied && receipt.progress?.landlockApplied == true
+            } else {
+                !receipt.landlockApplied && receipt.progress?.landlockApplied == false
+            }
         check(
             receipt.processWide &&
-                receipt.landlockApplied &&
+                landlockOk &&
                 receipt.progress?.processWide == true &&
-                receipt.progress?.seccompApplied == true &&
-                receipt.progress?.landlockApplied == true,
+                receipt.progress?.seccompApplied == true,
         ) {
-            "$roleLabel requires newly installed process-wide Seccomp and filesystem containment"
+            if (requireLandlock) {
+                "$roleLabel requires newly installed process-wide Seccomp and filesystem containment"
+            } else {
+                "$roleLabel requires newly installed process-wide Seccomp containment without Landlock"
+            }
         }
         if (expectedPolicy != null) {
             check(receipt.requestedPolicy == expectedPolicy) {
                 "installed $roleLabel policy does not match static baseline"
             }
-            if (requireLandlockSignalScope) {
+            if (requireLandlock && requireLandlockSignalScope) {
                 val _ = receipt.requireProcessWideSignalIsolation()
             }
         }

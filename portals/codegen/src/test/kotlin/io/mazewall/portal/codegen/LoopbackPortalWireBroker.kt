@@ -1,10 +1,18 @@
 package io.mazewall.portal.codegen
 
+import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.portal.Capability
+import io.mazewall.portal.PortalBlob
+import io.mazewall.portal.spi.PortalFrame
+import io.mazewall.portal.spi.schema.RuntimePortalSynthesizer
+import io.mazewall.portal.wire.PortalAuxiliaryDescriptors
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalRequestWriter
 import io.mazewall.portal.wire.PortalWireBroker
+import io.mazewall.portal.wire.drainAuxiliaryDescriptors
+import io.mazewall.portal.wire.withAuxiliaryFdBudget
+import java.util.Locale
 
 /**
  * In-memory loopback [PortalWireBroker] for sub-millisecond codec/wire bounds tests
@@ -51,5 +59,52 @@ internal class LoopbackPortalWireBroker(
         }
         val reply = dispatch(method, payload, granted.toList())
         return decodeReply(reply)()
+    }
+
+    @MazewallExperimental
+    override fun invokeOutboundBlob(
+        method: PortalMethod,
+        vararg granted: Capability.ReadFd,
+        encode: ((PortalRequestWriter) -> Unit)?,
+        maxBulkOutputBytes: Long,
+    ): PortalBlob {
+        val isLinux = System.getProperty("os.name").lowercase(Locale.ROOT).contains("linux")
+        val writer = PortalRequestWriter().withAuxiliaryFdBudget(if (isLinux) maxOf(0, PortalFrame.MAX_FDS - granted.size - 1) else 0)
+        encode?.invoke(writer)
+        val aux = writer.drainAuxiliaryDescriptors()
+        val payload = writer.toByteArray()
+        return AutoCloseable { PortalAuxiliaryDescriptors.closeTemporary(aux) }.use {
+            if (!isLinux) {
+                val scope = PortalAuxiliaryDescriptors.openWorkerScope(supportsFdTransfer = false)
+                val reply =
+                    try {
+                        PortalAuxiliaryDescriptors.withScope(scope) {
+                            dispatch(method, payload, granted.toList())
+                        }
+                    } finally {
+                        scope.close()
+                    }
+                RuntimePortalSynthesizer.wrapInlineBlobForLoopback(reply, maxBulkOutputBytes)
+            } else {
+                RuntimePortalSynthesizer.openOutboundMemfdForLoopback().use { outbound ->
+                    val workerGrants = ArrayList<Capability.ReadFd>(granted.size + aux.size + 1)
+                    workerGrants.addAll(granted)
+                    aux.forEach { workerGrants.add(RuntimePortalSynthesizer.duplicateBlobForLoopback(it.blob)) }
+                    val slot = outbound.duplicateWorkerSlot()
+                    workerGrants.add(slot)
+                    val scope = PortalAuxiliaryDescriptors.openWorkerScope(supportsFdTransfer = true)
+                    val reply =
+                        try {
+                            PortalAuxiliaryDescriptors.withScope(scope) {
+                                dispatch(method, payload, workerGrants)
+                            }
+                        } finally {
+                            scope.close()
+                            Capability.closeAll(workerGrants.drop(granted.size))
+                        }
+                    outbound.seal(reply, maxBulkOutputBytes)
+                }
+            }
+        }
     }
 }

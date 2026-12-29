@@ -160,6 +160,7 @@ internal object PortalOperationGenerator {
         val names = NameAllocator().apply { newName("reader", "reader") }
         when (val kind = reply.kind) {
             Kind.UnitT -> code.addStatement("val build: () -> %T = { }", UNIT)
+            Kind.Blob -> error("PortalOperation does not support outbound PortalBlob")
             is Kind.Value ->
                 if (containsRecord(kind)) {
                     code.addStatement(

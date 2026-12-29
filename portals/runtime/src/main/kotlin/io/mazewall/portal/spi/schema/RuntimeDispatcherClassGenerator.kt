@@ -13,14 +13,17 @@ import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_INT
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_LIST
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_MALFORMED
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_OBJECT
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_PORTAL_BLOB
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_READER
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_READ_FD
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_STRING
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_SUSPEND_BRIDGE
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_VOID
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_WRITER
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.MTD_CONSUME_OUTBOUND_BLOB_SLOT
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.MTD_DISPATCH
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.MTD_DISPATCH_ADAPTED
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.MTD_ENCODE_OUTBOUND_BLOB
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.MTD_FN0_SAM
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.MTD_FN1_SAM
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.MTD_SUSPEND_WORKER
@@ -135,7 +138,9 @@ internal object RuntimeDispatcherClassGenerator {
             orderMostSpecificFirst(
                 method.declaredExceptions.withIndex().filter { Exception::class.java.isAssignableFrom(it.value) },
             )
-        val hasAuxiliary = method.parameters.any { it.kind is Kind.Blob || it.kind is Kind.InputSnapshot }
+        val hasAuxiliary =
+            method.replyKind is Kind.Blob ||
+                method.parameters.any { it.kind is Kind.Blob || it.kind is Kind.InputSnapshot }
         if (hasAuxiliary) {
             val target = DispatchMethodSpec(contract, method, methodIndex, mtd, contractDesc, suspendTargetName, catchEntries)
             emitAuxiliaryDispatcherMethod(clb, dispatcherDesc, target, adapterCtx, helpers)
@@ -147,7 +152,16 @@ internal object RuntimeDispatcherClassGenerator {
             val (argSlots, argDeferred) = emitDecodeParameters(cb, dispatcherDesc, method, readerSlot, adaptersSlot, adapterCtx, helpers)
             cb.aload(readerSlot)
             cb.invokevirtual(CD_READER, "requireExhausted", MTD_VOID)
-            emitGuardedTargetCall(cb, dispatcherDesc, contractDesc, method, suspendTargetName, catchEntries, argSlots, argDeferred, adaptersSlot, helpers)
+            emitGuardedTargetCall(
+                cb,
+                dispatcherDesc,
+                contractDesc,
+                method,
+                suspendTargetName,
+                catchEntries,
+                TargetCallSlots(argSlots, argDeferred, adaptersSlot, -1),
+                helpers,
+            )
         }
     }
 
@@ -179,6 +193,14 @@ internal object RuntimeDispatcherClassGenerator {
             val adaptersSlot = if (adapterCtx.hasAdapters) cb.parameterSlot(DISPATCH_METHOD_ADAPTERS_PARAM) else -1
             val readerSlot = cb.parameterSlot(1)
             val (argSlots, argDeferred) = emitDecodeParameters(cb, dispatcherDesc, spec.method, readerSlot, adaptersSlot, adapterCtx, helpers)
+            val outboundSlotLocal =
+                if (spec.method.replyKind is Kind.Blob) {
+                    cb.aload(readerSlot)
+                    cb.invokestatic(CD_AUX_CODEC, "consumeOutboundBlobSlot", MTD_CONSUME_OUTBOUND_BLOB_SLOT)
+                    cb.allocateLocal(TypeKind.REFERENCE).also { cb.astore(it) }
+                } else {
+                    -1
+                }
             cb.aload(readerSlot)
             cb.invokevirtual(CD_READER, "requireExhausted", MTD_VOID)
             emitGuardedTargetCall(
@@ -188,9 +210,7 @@ internal object RuntimeDispatcherClassGenerator {
                 spec.method,
                 spec.suspendTargetName,
                 spec.catchEntries,
-                argSlots,
-                argDeferred,
-                adaptersSlot,
+                TargetCallSlots(argSlots, argDeferred, adaptersSlot, outboundSlotLocal),
                 helpers,
             )
         }
@@ -292,6 +312,13 @@ internal object RuntimeDispatcherClassGenerator {
         return argSlots to argDeferred
     }
 
+    private class TargetCallSlots(
+        val argSlots: IntArray,
+        val argDeferred: BooleanArray,
+        val adaptersSlot: Int,
+        val outboundSlotLocal: Int,
+    )
+
     private fun emitGuardedTargetCall(
         cb: CodeBuilder,
         dispatcherDesc: ClassDesc,
@@ -299,21 +326,19 @@ internal object RuntimeDispatcherClassGenerator {
         method: RuntimeMethodSchema,
         suspendTargetName: String?,
         catchEntries: List<IndexedValue<Class<out Throwable>>>,
-        argSlots: IntArray,
-        argDeferred: BooleanArray,
-        adaptersSlot: Int,
+        slots: TargetCallSlots,
         helpers: RuntimeCodecHelperEmitter,
     ) {
         val tryStart = if (catchEntries.isNotEmpty()) cb.newLabel() else null
         val tryEnd = if (catchEntries.isNotEmpty()) cb.newLabel() else null
         if (tryStart != null) cb.labelBinding(tryStart)
         if (suspendTargetName != null) {
-            emitInvokeSuspendTarget(cb, dispatcherDesc, contractDesc, method, suspendTargetName, argSlots, argDeferred)
+            emitInvokeSuspendTarget(cb, dispatcherDesc, contractDesc, method, suspendTargetName, slots.argSlots, slots.argDeferred)
         } else {
-            emitInvokeDirectTarget(cb, contractDesc, method, argSlots, argDeferred)
+            emitInvokeDirectTarget(cb, contractDesc, method, slots.argSlots, slots.argDeferred)
         }
         if (tryEnd != null) cb.labelBinding(tryEnd)
-        emitDispatcherReturn(cb, adaptersSlot, method, helpers)
+        emitDispatcherReturn(cb, slots.adaptersSlot, slots.outboundSlotLocal, method, helpers)
         if (tryStart != null && tryEnd != null) {
             catchEntries.forEach { entry ->
                 val handler = cb.newLabel()
@@ -420,6 +445,7 @@ internal object RuntimeDispatcherClassGenerator {
     private fun emitDispatcherReturn(
         cb: CodeBuilder,
         adaptersSlot: Int,
+        outboundSlotLocal: Int,
         method: RuntimeMethodSchema,
         helpers: RuntimeCodecHelperEmitter,
     ) {
@@ -428,6 +454,15 @@ internal object RuntimeDispatcherClassGenerator {
                 if (method.isSuspend) cb.pop()
                 cb.iconst_0()
                 cb.newarray(TypeKind.BYTE)
+                cb.areturn()
+            }
+            Kind.Blob -> {
+                cb.checkcast(CD_PORTAL_BLOB)
+                val blobLocal = cb.allocateLocal(TypeKind.REFERENCE)
+                cb.astore(blobLocal)
+                cb.aload(outboundSlotLocal)
+                cb.aload(blobLocal)
+                cb.invokestatic(CD_AUX_CODEC, "encodeOutboundBlob", MTD_ENCODE_OUTBOUND_BLOB)
                 cb.areturn()
             }
             is Kind.Value -> {

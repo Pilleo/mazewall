@@ -100,10 +100,13 @@ public object RawPortalClasspathValidation {
      * unlisted ancestor directories are inaccessible to the worker process).
      */
     @MazewallInternal
-    public fun validateHandlerClasspathForWorker(entries: List<Path>): List<Path> =
+    public fun validateHandlerClasspathForWorker(
+        entries: List<Path>,
+        policy: PortalContainmentPolicy = PortalContainmentPolicy.LinuxKernelStrict,
+    ): List<Path> =
         validateHandlerClasspathInternal(
             entries = entries,
-            policy = PortalContainmentPolicy.LinuxKernelStrict,
+            policy = policy,
             checkParentDirectoryTrust = false,
             trust = null,
         )

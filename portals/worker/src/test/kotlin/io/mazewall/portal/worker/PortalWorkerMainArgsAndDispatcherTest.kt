@@ -176,6 +176,49 @@ class PortalWorkerMainArgsAndDispatcherTest {
         }
     }
 
+    @Test
+    fun `parseWorkerLaunchPlan parses dev-uncontained-socket and seccomp-only and enforces strict mutual exclusion`() {
+        val devDecision =
+            PortalWorkerMain.parseWorkerLaunchPlan(
+                arrayOf(PortalWorkerArgs.DEV_UNCONTAINED_SOCKET, "/tmp/mzw/p.sock"),
+            )
+        val devPlan = kotlin.test.assertIs<PortalWorkerMain.WorkerLaunchDecision.Ready>(devDecision).plan
+        assertEquals(Path.of("/tmp/mzw/p.sock"), devPlan.devUncontainedSocket)
+        assertEquals(false, devPlan.seccompOnly)
+        assertEquals(PortalWorkerMain.PreExecMode.Disabled, devPlan.preExec)
+
+        val seccompDecision =
+            PortalWorkerMain.parseWorkerLaunchPlan(
+                arrayOf("/tmp/portal.sock", PortalWorkerArgs.SECCOMP_ONLY),
+            )
+        val seccompPlan = kotlin.test.assertIs<PortalWorkerMain.WorkerLaunchDecision.Ready>(seccompDecision).plan
+        assertEquals(true, seccompPlan.seccompOnly)
+        assertNull(seccompPlan.devUncontainedSocket)
+        assertEquals(PortalWorkerMain.PreExecMode.Disabled, seccompPlan.preExec)
+
+        val invalidCombos =
+            listOf(
+                arrayOf(PortalWorkerArgs.DEV_UNCONTAINED_SOCKET, "/tmp/p.sock", PortalWorkerArgs.PRE_EXEC_LANDLOCK),
+                arrayOf(PortalWorkerArgs.DEV_UNCONTAINED_SOCKET, "/tmp/p.sock", "--inherited-fd", "3"),
+                arrayOf(PortalWorkerArgs.DEV_UNCONTAINED_SOCKET, "/tmp/p.sock", PortalWorkerArgs.ISOLATED_LAUNCH_ID, SAMPLE_UUID.toString()),
+                arrayOf(PortalWorkerArgs.DEV_UNCONTAINED_SOCKET, "/tmp/p.sock", PortalWorkerArgs.SECCOMP_ONLY),
+                arrayOf(PortalWorkerArgs.DEV_UNCONTAINED_SOCKET, "/tmp/p.sock", "--require-cgroup"),
+                arrayOf(PortalWorkerArgs.DEV_UNCONTAINED_SOCKET, "/tmp/p.sock", PortalWorkerArgs.AUDIT_CANARY, "/tmp/a"),
+                arrayOf(PortalWorkerArgs.DEV_UNCONTAINED_SOCKET, "/tmp/p.sock", PortalWorkerArgs.LOG_SECCOMP_DENIALS),
+                arrayOf(PortalWorkerArgs.DEV_UNCONTAINED_SOCKET, "/tmp/p.sock", PortalWorkerArgs.WORKER_MAX_OPEN_FILES, "64"),
+                arrayOf(PortalWorkerArgs.DEV_UNCONTAINED_SOCKET, "/tmp/p.sock", PortalWorkerArgs.DEV_UNCONTAINED_SOCKET, "/tmp/p2.sock"),
+                arrayOf("/tmp/p.sock", PortalWorkerArgs.SECCOMP_ONLY, PortalWorkerArgs.PRE_EXEC_LANDLOCK),
+                arrayOf("/tmp/p.sock", PortalWorkerArgs.SECCOMP_ONLY, PortalWorkerArgs.ISOLATED_LAUNCH_ID, SAMPLE_UUID.toString()),
+                arrayOf("/tmp/p.sock", PortalWorkerArgs.SECCOMP_ONLY, PortalWorkerArgs.AUDIT_CANARY, "/tmp/a"),
+                arrayOf("/tmp/p.sock", PortalWorkerArgs.SECCOMP_ONLY, PortalWorkerArgs.SECCOMP_ONLY),
+            )
+        for (invalid in invalidCombos) {
+            assertFailsWith<IllegalArgumentException>("Expected rejection for ${invalid.toList()}") {
+                PortalWorkerMain.parseWorkerLaunchPlan(invalid)
+            }
+        }
+    }
+
     private companion object {
         val SAMPLE_UUID: UUID = UUID.fromString("123e4567-e89b-12d3-a456-426614174000")
 

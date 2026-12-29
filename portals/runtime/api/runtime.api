@@ -978,6 +978,7 @@ public final class io/mazewall/portal/PortalRuntimeConfig {
 	public static final fun builder ()Lio/mazewall/portal/PortalRuntimeConfig$Builder;
 	public final fun capacityPlan ()Lio/mazewall/portal/PortalCapacityPlan;
 	public final fun getCgroupRoot ()Ljava/nio/file/Path;
+	public final fun getContainmentPolicy ()Lio/mazewall/portal/PortalContainmentPolicy;
 	public final fun getGrantRoots ()Lio/mazewall/portal/PortalGrantRoots;
 	public final fun getLaunchProfiles ()Ljava/util/Map;
 	public final fun getLimits ()Lio/mazewall/portal/PortalRuntimeLimits;
@@ -1001,6 +1002,7 @@ public final class io/mazewall/portal/PortalRuntimeConfig {
 public final class io/mazewall/portal/PortalRuntimeConfig$Builder {
 	public final fun build ()Lio/mazewall/portal/PortalRuntimeConfig;
 	public final fun cgroupRoot (Ljava/nio/file/Path;)Lio/mazewall/portal/PortalRuntimeConfig$Builder;
+	public final fun containmentPolicy (Lio/mazewall/portal/PortalContainmentPolicy;)Lio/mazewall/portal/PortalRuntimeConfig$Builder;
 	public final fun grantRoots (Lio/mazewall/portal/PortalGrantRoots;)Lio/mazewall/portal/PortalRuntimeConfig$Builder;
 	public final fun launchProfiles (Ljava/util/Map;)Lio/mazewall/portal/PortalRuntimeConfig$Builder;
 	public final fun limits (Lio/mazewall/portal/PortalRuntimeLimits;)Lio/mazewall/portal/PortalRuntimeConfig$Builder;

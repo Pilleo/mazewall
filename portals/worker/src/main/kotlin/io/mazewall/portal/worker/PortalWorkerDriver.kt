@@ -42,6 +42,8 @@ internal interface PortalWorkerTransport : Retireable {
     fun send(frame: PortalFrame)
 
     fun maxSendPayloadBytes(): Int = PortalFrame.MAX_PAYLOAD
+
+    fun supportsFdTransfer(): Boolean = true
 }
 
 internal fun interface PortalWorkerDispatcher {
@@ -219,7 +221,7 @@ internal class PortalWorkerDriver(
         fatalFailure: AtomicReference<Throwable?>,
     ) {
         var capabilitiesClosed = false
-        val auxScope = PortalAuxiliaryDescriptors.openWorkerScope()
+        val auxScope = PortalAuxiliaryDescriptors.openWorkerScope(supportsFdTransfer = transport.supportsFdTransfer())
         try {
             if (fatalFailure.get() != null) {
                 capabilitiesClosed = true
@@ -401,7 +403,7 @@ internal class PortalWorkerDriver(
             return
         }
         val callbackSession = CallbackSession()
-        val auxScope = PortalAuxiliaryDescriptors.openWorkerScope()
+        val auxScope = PortalAuxiliaryDescriptors.openWorkerScope(supportsFdTransfer = transport.supportsFdTransfer())
         val outcome =
             FailureBoundary.runCatchingAll(
                 action = {

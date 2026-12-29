@@ -152,6 +152,28 @@ class PortalLoopbackHarnessTest {
                 PortalBlob.fromBytes(nineMiB).use { blob ->
                     assertEquals(nineMiB.size.toLong(), harness.service.measureBlob(blob))
                 }
+
+                // > 8 MiB outbound PortalBlob returns through broker-minted memfd with zero inline limit failure.
+                val outboundSize = 9 * 1024 * 1024
+                harness.service.produceBlob(outboundSize).use { outBlob ->
+                    assertEquals(outboundSize.toLong(), outBlob.sizeBytes)
+                    val readOnly = outBlob.asReadOnlyByteBuffer()
+                    assertTrue(readOnly.isReadOnly)
+                    assertEquals(outboundSize, readOnly.remaining())
+                    assertEquals(((0 * 31) xor 0).toByte(), readOnly.get(0))
+                    val lastIdx = outboundSize - 1
+                    assertEquals(((lastIdx * 31) xor (lastIdx ushr 8)).toByte(), readOnly.get(lastIdx))
+                }
+
+                // Inbound + outbound PortalBlob round-trip in a single RPC.
+                val sample = "loopback-outbound-roundtrip".encodeToByteArray()
+                PortalBlob.fromBytes(sample).use { input ->
+                    harness.service.transformBlob(input).use { output ->
+                        val actual = output.asInputStream().use { it.readAllBytes() }
+                        val expected = ByteArray(sample.size) { index -> (sample[index].toInt() xor 0x5A).toByte() }
+                        assertTrue(actual.contentEquals(expected))
+                    }
+                }
             }
     }
 
