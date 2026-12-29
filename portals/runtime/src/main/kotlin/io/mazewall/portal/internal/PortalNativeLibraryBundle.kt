@@ -8,6 +8,7 @@ import io.mazewall.platform.subprocess.NoFollowTreeDelete
 import io.mazewall.portal.PortalNativeLibraryArtifact
 import io.mazewall.portal.PortalNativeLibrarySpec
 import io.mazewall.portal.spi.FileIdentity
+import io.mazewall.portal.spi.PortalClasspathSnapshots
 import io.mazewall.portal.spi.PosixPathTrust
 import io.mazewall.portal.spi.RawPortalClasspathValidation
 import io.mazewall.portal.spi.VerifiedWorkerCache
@@ -498,22 +499,34 @@ internal object PortalNativeLibraryBundle {
         return realPath
     }
 
-    private fun resolveStagingParent(
+    internal fun resolveStagingParent(
         spec: PortalNativeLibrarySpec,
         expectedUid: Long,
+        tmpDir: Path = Path.of(System.getProperty("java.io.tmpdir")),
     ): Path {
         val configured = spec.stagingParentDirectory
         val base =
             if (configured != null) {
                 configured.toAbsolutePath()
             } else {
-                Path.of(System.getProperty("java.io.tmpdir")).resolve("mazewall-portal-native-$expectedUid")
+                tmpDir.toAbsolutePath().resolve("mazewall-portal-native-$expectedUid")
             }
+        RawPortalClasspathValidation.requireNoSymlinkChain(base, "nativeLibraryStagingParent")
         require(base.normalize() == base) {
             "Native library stagingParentDirectory must not contain relative traversal segments: $base"
         }
+        val parent =
+            requireNotNull(base.parent) {
+                "Native library stagingParentDirectory must not be filesystem root: $base"
+            }
+        require(VerifiedWorkerCache.isTrustedAncestorChain(parent, expectedUid)) {
+            "Native library stagingParentDirectory parent has an untrusted ancestor chain: $parent"
+        }
         if (configured == null && !Files.exists(base, NOFOLLOW_LINKS)) {
             Files.createDirectories(base, PosixPathTrust.privateDirectoryAttributes())
+        }
+        if (configured == null) {
+            PortalClasspathSnapshots.verifyPrivateOwnerDirectory(base, expectedUid, "Native library staging fallback directory")
         }
         require(VerifiedWorkerCache.isTrustedAncestorChain(base, expectedUid)) {
             "Native library stagingParentDirectory has an untrusted ancestor chain: $base"

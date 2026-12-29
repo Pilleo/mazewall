@@ -419,7 +419,7 @@ public class ProcessBroker internal constructor(
         decodeReply: (ByteArray) -> T,
     ): T = replies.encoded(method, granted, encode, decodeReply) { it }
 
-    /** Generated entry for DTO replies. Materialization runs after returning the worker to its pool. */
+    /** Generated entry for DTO replies. Materialization runs inside reply validation before worker release. */
     @MazewallInternal
     public override fun <T> invokeReconstructed(
         method: PortalMethod,
@@ -428,9 +428,9 @@ public class ProcessBroker internal constructor(
         decodeReply: (ByteArray) -> (() -> T),
     ): T =
         if (encode == null) {
-            replies.raw(method, ByteArray(0), granted.toList(), raw = false, decodeReply = decodeReply) { it() }
+            replies.raw(method, ByteArray(0), granted.toList(), raw = false, decodeReply = { decodeReply(it)() }) { it }
         } else {
-            replies.encoded(method, granted, encode, decodeReply) { it() }
+            replies.encoded(method, granted, encode, { decodeReply(it)() }) { it }
         }
 
     /** Creates a bounded request writer honoring this broker's configured request payload limit. */
@@ -551,7 +551,7 @@ public class ProcessBroker internal constructor(
         ): T {
             val env = EncodedCallEnv(admission, policy.requestBytes, OWNED_WIRE_COPIES, limits.maxCapabilities, ::newRequestWriter) { runtimeState.lifecycle == ProcessBrokerLifecycle.Running }
             val deadline = PortalInvocationRetirement.deadline(this@ProcessBroker)
-            return invokeEncodedWithAuxiliary(env, granted, deadline, encode, { p, f, a, d, l -> callAdmitted(method, p, f, decodeReply, d, l, a) }, finish)
+            return invokeEncodedWithAuxiliary(env, granted, deadline, encode, { p, f, a, d, l -> callAdmitted(method, p, f, { finish(decodeReply(it)) }, d, l, a) }) { it }
         }
 
         fun <A, R> submit(
@@ -572,12 +572,11 @@ public class ProcessBroker internal constructor(
                     invoke {
                         val deadline = checkNotNull(PortalInvocationRetirement.deadline(this@ProcessBroker))
                         admission.withReplyLease(raw = false, deadline = deadline) { lease ->
-                            val build = try {
-                                callAdmitted(operation.method, payload, resources.grants, operation.decode, deadline, lease)
+                            try {
+                                callAdmitted(operation.method, payload, resources.grants, { operation.decode(it)() }, deadline, lease)
                             } catch (remote: PortalRemoteCallException) {
                                 operation.rethrow(remote)
                             }
-                            lease.runWithMeter { build() }
                         }
                     }
                 }
@@ -594,8 +593,7 @@ public class ProcessBroker internal constructor(
             admission.withAdmission(payload.size, fds.size, PortalInvocationRetirement.deadline(this@ProcessBroker)) { deadline ->
                 policy.requestBytes.reserve((OWNED_WIRE_COPIES - 1) * payload.size).retireAfter {
                     admission.withReplyLease(raw = raw, deadline = deadline) { lease ->
-                        val decoded = callAdmitted(method, payload, fds, decodeReply, deadline, lease)
-                        lease.runWithMeter { finish(decoded) }
+                        callAdmitted(method, payload, fds, { finish(decodeReply(it)) }, deadline, lease)
                     }
                 }
             }

@@ -2,19 +2,26 @@
 
 package io.mazewall.portal
 
+import io.mazewall.portal.internal.AuxiliaryDispatch
+import io.mazewall.portal.internal.BrokerCallContext
 import io.mazewall.portal.internal.CallAttemptHooks
 import io.mazewall.portal.internal.CallbackExchange
 import io.mazewall.portal.internal.CallbackWire
+import io.mazewall.portal.internal.MultiplexedPool
 import io.mazewall.portal.internal.PortalBrokerCallEffect
 import io.mazewall.portal.internal.PortalBrokerCallEvent
 import io.mazewall.portal.internal.PortalBrokerCallMachine
 import io.mazewall.portal.internal.PortalBrokerCallState
+import io.mazewall.portal.internal.PortalBrokerPolicy
 import io.mazewall.portal.internal.PortalCallbackHandler
 import io.mazewall.portal.internal.PortalDeathDispatcher
 import io.mazewall.portal.internal.PortalProtocolViolationContext
 import io.mazewall.portal.internal.PortalWorkerLaunchHandle
 import io.mazewall.portal.internal.PortalWorkerOutput
+import io.mazewall.portal.internal.RecycleReason
 import io.mazewall.portal.internal.WorkerSlot
+import io.mazewall.portal.internal.callMultiplexedFlow
+import io.mazewall.portal.internal.markSlotProtocolViolation
 import io.mazewall.portal.internal.runCallbackExchange
 import io.mazewall.portal.internal.validateCheckedOutReply
 import io.mazewall.portal.spi.PortalChannel
@@ -26,15 +33,20 @@ import io.mazewall.portal.wire.PortalReplyBudget
 import org.junit.jupiter.api.Test
 import java.io.InputStream
 import java.time.Instant
+import java.util.Collections
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import java.util.logging.Logger
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class PortalProtocolViolationAndDeathTest {
@@ -89,6 +101,166 @@ class PortalProtocolViolationAndDeathTest {
             assertEquals(PortalBrokerCallState.Failed, state)
         } finally {
             retireDummySlot(slot)
+        }
+    }
+
+    @Test
+    fun `validateCheckedOutReply wraps PortalCallException in PortalMalformedPayloadException when report was called`() {
+        val released = AtomicBoolean(false)
+        val request = PortalFrame(PortalKind.Request, 2, PortalMethod.Echo, PortalPayload.wrapOwned(ByteArray(0)), 0)
+        var state: PortalBrokerCallState = PortalBrokerCallState.ValidatingReply(request)
+        val slot = dummySlot(pid = 4243L)
+        val inner = PortalCallException("not started decoy", PortalInvocationEvidence.NOT_STARTED)
+        try {
+            val failure =
+                assertFailsWith<PortalMalformedPayloadException> {
+                    validateCheckedOutReply(
+                        payloadBytes = byteArrayOf(1),
+                        decodeReply = {
+                            PortalProtocolViolation.report("reported before PortalCallException")
+                            throw inner
+                        },
+                        replyLease = null,
+                        currentState = { state },
+                        onStateChange = { state = it },
+                        releaseWorker = { released.set(true) },
+                        slot = slot,
+                        onProtocolViolation = ::markSlotProtocolViolation,
+                    )
+                }
+            assertEquals("reported before PortalCallException", failure.message)
+            assertSame(inner, failure.cause)
+            assertEquals(PortalInvocationEvidence.UNKNOWN_COMPLETION, failure.evidence)
+            assertEquals(SlotRetirementReason.PROTOCOL_VIOLATION, slot.crash.retirementReason)
+            assertFalse(released.get())
+            assertEquals(PortalBrokerCallState.Failed, state)
+        } finally {
+            retireDummySlot(slot)
+        }
+    }
+
+    @Test
+    fun `AuxiliaryDispatch holds multiplexed permit through reply validation by default`() {
+        assertTrue(AuxiliaryDispatch().holdPermitThroughReplyValidation)
+    }
+
+    @Test
+    fun `callMultiplexedFlow quarantines worker on PortalProtocolViolation report and keeps healthy worker on ordinary HostFailure`() {
+        val (slot1, peer1) = dummySlotPair(pid = 6001L)
+        val (slot2, peer2) = dummySlotPair(pid = 6002L)
+        val idle = ArrayBlockingQueue<WorkerSlot>(2)
+        val tracked = Collections.newSetFromMap(ConcurrentHashMap<WorkerSlot, Boolean>())
+        val recycled = CopyOnWriteArrayList<Pair<WorkerSlot, RecycleReason>>()
+        val broker = ProcessBroker()
+        val muxPool =
+            MultiplexedPool(
+                maxConcurrencyPerWorker = 2,
+                idle = idle,
+                trackedSlots = tracked,
+                rejectFailedAdmission = {},
+                isPoolDepletedInCooldown = { false },
+                scheduleRecycle = { s, r -> recycled.add(s to r) },
+                captureCrashReportNow = {},
+            )
+        val context =
+            BrokerCallContext(
+                broker = broker,
+                policy = PortalBrokerPolicy(),
+                nextId = AtomicInteger(1),
+                checkoutWorker = { error("unused") },
+                returnToPoolOrDestroy = {},
+                scheduleRecycle = { s, r -> recycled.add(s to r) },
+                destroySlotNow = { true },
+                captureCrashReportNow = {},
+                recordTiming = {},
+                multiplexedPool = muxPool,
+                onProtocolViolation = ::markSlotProtocolViolation,
+            )
+        try {
+            // Slot 1: ordinary HostFailure without report() must keep worker healthy and not recycle.
+            idle.add(slot1)
+            tracked.add(slot1)
+            muxPool.register(slot1)
+            val responder1 =
+                Thread.ofVirtual().start {
+                    val (req, _) = peer1.receive(
+                        io.mazewall.platform.lifecycle.Deadline
+                        .afterMillis(5_000L),
+                    )
+                    peer1.send(
+                        PortalFrame(PortalKind.Response, req.requestId, req.method, PortalPayload.wrapOwned(byteArrayOf(7)), 0),
+                        io.mazewall.platform.lifecycle.Deadline
+                        .afterMillis(5_000L),
+                    )
+                }
+            val hostErr =
+                assertFailsWith<IllegalStateException> {
+                    callMultiplexedFlow(
+                        context = context,
+                        muxPool = muxPool,
+                        method = PortalMethod.Echo,
+                        payload = byteArrayOf(1),
+                        fds = emptyList(),
+                        decodeReply = { throw IllegalStateException("ordinary host exception") },
+                        deadline = io.mazewall.platform.lifecycle.Deadline
+                            .afterMillis(5_000L),
+                        replyLease = null,
+                    )
+                }
+            responder1.join(5_000L)
+            assertEquals("ordinary host exception", hostErr.message)
+            assertTrue(recycled.isEmpty(), "ordinary host failure must not recycle healthy multiplexed worker")
+            assertTrue(slot1 in tracked && slot1 in idle)
+
+            // Slot 2: PortalProtocolViolation.report(...) inside decodeReply must immediately fail mux and quarantine.
+            idle.clear()
+            tracked.clear()
+            idle.add(slot2)
+            tracked.add(slot2)
+            muxPool.register(slot2)
+            val responder2 =
+                Thread.ofVirtual().start {
+                    val (req, _) = peer2.receive(
+                        io.mazewall.platform.lifecycle.Deadline
+                        .afterMillis(5_000L),
+                    )
+                    peer2.send(
+                        PortalFrame(PortalKind.Response, req.requestId, req.method, PortalPayload.wrapOwned(byteArrayOf(9)), 0),
+                        io.mazewall.platform.lifecycle.Deadline
+                        .afterMillis(5_000L),
+                    )
+                }
+            val violation =
+                assertFailsWith<PortalMalformedPayloadException> {
+                    callMultiplexedFlow(
+                        context = context,
+                        muxPool = muxPool,
+                        method = PortalMethod.Echo,
+                        payload = byteArrayOf(2),
+                        fds = emptyList(),
+                        decodeReply = {
+                            PortalProtocolViolation.report("mux semantic violation")
+                            "unreachable"
+                        },
+                        deadline = io.mazewall.platform.lifecycle.Deadline
+                            .afterMillis(5_000L),
+                        replyLease = null,
+                    )
+                }
+            responder2.join(5_000L)
+            assertEquals("mux semantic violation", violation.message)
+            assertEquals(SlotRetirementReason.PROTOCOL_VIOLATION, slot2.crash.retirementReason)
+            assertEquals(1, recycled.size)
+            assertSame(slot2, recycled.single().first)
+            assertFalse(slot2 in idle)
+            assertFalse(slot2 in tracked)
+        } finally {
+            muxPool.stopAll()
+            peer1.retire()
+            peer2.retire()
+            retireDummySlot(slot1)
+            retireDummySlot(slot2)
+            broker.close()
         }
     }
 
@@ -192,6 +364,12 @@ class PortalProtocolViolationAndDeathTest {
     }
 
     private fun dummySlot(pid: Long): WorkerSlot {
+        val (slot, peerChannel) = dummySlotPair(pid)
+        peerChannel.retire()
+        return slot
+    }
+
+    private fun dummySlotPair(pid: Long): Pair<WorkerSlot, PortalChannel> {
         val endpoint =
             io.mazewall.platform.socket.PrivateUnixEndpoint.create(
                 io.mazewall.platform.process.RealProcessLauncher,
@@ -207,9 +385,8 @@ class PortalProtocolViolationAndDeathTest {
         val peer =
             io.mazewall.platform.socket.RealSocketManager
                 .accept(server)
-        io.mazewall.platform.socket.RealSocketManager
-            .close(client)
         val channel = PortalChannel(peer, io.mazewall.platform.socket.RealSocketManager)
+        val clientChannel = PortalChannel(client, io.mazewall.platform.socket.RealSocketManager)
         val pump = PortalWorkerOutput(InputStream.nullInputStream())
         val handle =
             object : PortalWorkerLaunchHandle {
@@ -228,14 +405,16 @@ class PortalProtocolViolationAndDeathTest {
                     unit: TimeUnit,
                 ): Boolean = true
             }
-        return WorkerSlot(
-            handle,
-            channel,
-            server,
-            pump,
-            io.mazewall.portal.internal
-                .DirectWorkerResources(endpoint, null, null),
-        )
+        val slot =
+            WorkerSlot(
+                handle,
+                channel,
+                server,
+                pump,
+                io.mazewall.portal.internal
+                    .DirectWorkerResources(endpoint, null, null),
+            )
+        return slot to clientChannel
     }
 
     private fun retireDummySlot(slot: WorkerSlot) {

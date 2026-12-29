@@ -1,9 +1,14 @@
 package io.mazewall.portal.internal
 import io.mazewall.portal.PortalDevReattach
+import io.mazewall.portal.PortalWorkerLogEntry
 import io.mazewall.portal.PortalWorkerLogSink
 import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import java.util.logging.Level
+import java.util.logging.Logger
 
 /** Drains one owned child stream with bounded lines and retention; never writes child data to disk. */
 internal class PortalWorkerOutput(
@@ -13,6 +18,9 @@ internal class PortalWorkerOutput(
     private val workerPid: Long = -1L,
     private val generation: String = "",
     private val logRateLimiter: WorkerLogRateLimiter = WorkerLogRateLimiter(),
+    sinkFailureLogger: Logger = LOGGER,
+    sinkFailureClockNanos: () -> Long = System::nanoTime,
+    sinkFailureThrottleNanos: Long = DEFAULT_SINK_FAILURE_THROTTLE_NANOS,
 ) {
     val ready = CountDownLatch(1)
 
@@ -22,6 +30,7 @@ internal class PortalWorkerOutput(
     private var droppedLines = 0L
     private var truncatedLines = 0L
     private var failure: IOException? = null
+    private val sinkFailures = SinkFailureTracker(sinkFailureClockNanos, sinkFailureLogger, sinkFailureThrottleNanos)
     val thread: Thread = Thread.ofPlatform().daemon().name("portal-worker-output").start {
         try {
             input.bufferedReader().use { reader ->
@@ -57,6 +66,8 @@ internal class PortalWorkerOutput(
 
     fun droppedLogLines(): Long = logRateLimiter.droppedCount()
 
+    fun sinkFailureCount(): Long = sinkFailures.totalFailures()
+
     private fun record(
         line: String,
         truncated: Boolean,
@@ -83,8 +94,21 @@ internal class PortalWorkerOutput(
             LogRateLimitDecision.Drop -> Unit
             is LogRateLimitDecision.Emit -> {
                 val entry = PortalWorkerLogProtocol.toEntry(sanitized, group, workerPid, generation, decision.droppedSinceLast)
-                sink.accept(entry)
+                emitToSink(sink, entry)
             }
+        }
+    }
+
+    // SUPPRESSION-RATIONALE: [host-boundary] Isolate throwing PortalWorkerLogSink callbacks so a failing log sink never kills the stdout/stderr drainer thread; fatal Errors propagate.
+    @Suppress("TooGenericExceptionCaught")
+    private fun emitToSink(
+        sink: PortalWorkerLogSink,
+        entry: PortalWorkerLogEntry,
+    ) {
+        try {
+            sink.accept(entry)
+        } catch (failure: Exception) {
+            sinkFailures.recordFailure(group, workerPid, failure)
         }
     }
 
@@ -92,6 +116,45 @@ internal class PortalWorkerOutput(
         const val MAX_LINES = 64
         const val MAX_LINE = 1024
         const val READY = "MAZEWALL_PORTAL_WORKER_READY"
+        val DEFAULT_SINK_FAILURE_THROTTLE_NANOS: Long = TimeUnit.SECONDS.toNanos(10L)
+        val LOGGER: Logger = Logger.getLogger(PortalWorkerOutput::class.java.name)
+    }
+}
+
+private class SinkFailureTracker(
+    private val clockNanos: () -> Long,
+    private val logger: Logger,
+    private val throttleIntervalNanos: Long,
+) {
+    private val failures = AtomicLong(0L)
+    private var lastLoggedNanos: Long = 0L
+    private var loggedOnce: Boolean = false
+    private var suppressedSinceLastLog: Long = 0L
+
+    fun totalFailures(): Long = failures.get()
+
+    fun recordFailure(
+        group: String,
+        workerPid: Long,
+        failure: Exception,
+    ) {
+        val total = failures.incrementAndGet()
+        val now = clockNanos()
+        val shouldLog = !loggedOnce || (now - lastLoggedNanos) >= throttleIntervalNanos
+        if (shouldLog) {
+            val suppressed = suppressedSinceLastLog
+            suppressedSinceLastLog = 0L
+            loggedOnce = true
+            lastLoggedNanos = now
+            val suffix = if (suppressed > 0L) " ($suppressed additional sink failures suppressed)" else ""
+            logger.log(
+                Level.WARNING,
+                "portal worker log sink failed (group=$group, pid=$workerPid, totalFailures=$total)$suffix",
+                failure,
+            )
+        } else {
+            suppressedSinceLastLog++
+        }
     }
 }
 

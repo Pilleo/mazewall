@@ -61,13 +61,26 @@ public object PortalClasspath {
      * `$user.home/.cache/mazewall/portal-classpath`, or a UID-scoped path under `java.io.tmpdir`.
      */
     @JvmStatic
-    public fun defaultCacheDirectory(): Path {
-        val configured = System.getProperty(CACHE_DIR_PROPERTY)?.takeIf(String::isNotBlank)?.let(Path::of)
+    public fun defaultCacheDirectory(): Path =
+        resolveDefaultCacheDirectory(
+            configuredProperty = System.getProperty(CACHE_DIR_PROPERTY),
+            xdgCacheHome = System.getenv("XDG_CACHE_HOME"),
+            userHome = System.getProperty("user.home"),
+            tmpDir = System.getProperty("java.io.tmpdir"),
+            uid = PosixPathTrust.currentUid(),
+        )
+
+    internal fun resolveDefaultCacheDirectory(
+        configuredProperty: String?,
+        xdgCacheHome: String?,
+        userHome: String?,
+        tmpDir: String?,
+        uid: Long,
+    ): Path {
+        val configured = configuredProperty?.takeIf(String::isNotBlank)?.let(Path::of)
         if (configured != null) return configured
-        val uid = PosixPathTrust.currentUid()
         val xdg =
-            System
-                .getenv("XDG_CACHE_HOME")
+            xdgCacheHome
                 ?.takeIf(String::isNotBlank)
                 ?.let(Path::of)
                 ?.takeIf(Path::isAbsolute)
@@ -75,8 +88,7 @@ public object PortalClasspath {
                 ?.resolve("portal-classpath")
                 ?.takeIf { hasTrustedExistingAncestor(it, uid) }
         val home =
-            System
-                .getProperty("user.home")
+            userHome
                 ?.takeIf(String::isNotBlank)
                 ?.let(Path::of)
                 ?.takeIf(Path::isAbsolute)
@@ -84,9 +96,28 @@ public object PortalClasspath {
                 ?.resolve("mazewall")
                 ?.resolve("portal-classpath")
                 ?.takeIf { hasTrustedExistingAncestor(it, uid) }
-        return xdg
-            ?: home
-            ?: Path.of(System.getProperty("java.io.tmpdir")).resolve("mazewall-portal-classpath-$uid")
+        return xdg ?: home ?: resolveTmpFallbackCacheDirectory(tmpDir, uid)
+    }
+
+    private fun resolveTmpFallbackCacheDirectory(
+        tmpDir: String?,
+        uid: Long,
+    ): Path {
+        require(!tmpDir.isNullOrBlank()) {
+            "java.io.tmpdir must be configured for portal classpath cache fallback"
+        }
+        val tmpPath = Path.of(tmpDir).toAbsolutePath()
+        RawPortalClasspathValidation.requireNoSymlinkChain(tmpPath, "portalClasspathTmpDir")
+        val normalizedTmp = tmpPath.normalize()
+        RawPortalClasspathValidation.requireNoSymlinkChain(normalizedTmp, "portalClasspathTmpDir")
+        require(VerifiedWorkerCache.isTrustedAncestorChain(normalizedTmp, uid)) {
+            "portal classpath fallback temporary directory has an untrusted ancestor chain: $normalizedTmp"
+        }
+        val fallback = normalizedTmp.resolve("mazewall-portal-classpath-$uid")
+        if (Files.exists(fallback, NOFOLLOW_LINKS)) {
+            PortalClasspathSnapshots.verifyPrivateOwnerDirectory(fallback, uid, "portal classpath fallback cache directory")
+        }
+        return fallback
     }
 
     private fun hasTrustedExistingAncestor(

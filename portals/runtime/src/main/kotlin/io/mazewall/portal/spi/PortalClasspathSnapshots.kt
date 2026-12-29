@@ -11,14 +11,12 @@ import java.lang.module.FindException
 import java.lang.module.ModuleFinder
 import java.net.URI
 import java.net.URISyntaxException
-import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
-import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.FileTime
@@ -32,9 +30,7 @@ import java.util.jar.Attributes
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 import java.util.jar.Manifest
-import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
-import java.util.zip.ZipInputStream
 
 internal data class PinnedClasspathSnapshot(
     val path: Path,
@@ -135,18 +131,17 @@ internal object PortalClasspathSnapshots {
                 }
             }
         val outerPart = if (inner != null && bootMarker != null) inner.substringBefore(bootMarker).takeIf(String::isNotBlank) else null
-        return outerPart?.let(::outerPartToPath)
-    }
-
-    private fun outerPartToPath(outerPart: String): Path? =
-        try {
-            val fileUri = if (outerPart.startsWith("file:")) URI(outerPart) else URI("file://$outerPart")
-            Path.of(fileUri).toAbsolutePath()
-        } catch (_: URISyntaxException) {
-            null
-        } catch (_: IllegalArgumentException) {
-            null
+        return outerPart?.let { part ->
+            try {
+                val fileUri = if (part.startsWith("file:")) URI(part) else URI("file://$part")
+                Path.of(fileUri).toAbsolutePath()
+            } catch (_: URISyntaxException) {
+                null
+            } catch (_: IllegalArgumentException) {
+                null
+            }
         }
+    }
 
     fun parseWorkerDepsAllowlist(input: InputStream): Set<String> {
         val bytes = input.readNBytes(MAX_ALLOWLIST_BYTES + 1)
@@ -459,21 +454,46 @@ internal object PortalClasspathSnapshots {
         return PinnedClasspathSnapshot(destination, identity)
     }
 
-    private fun moveWithoutReplacing(
+    internal fun moveWithoutReplacing(
         staging: Path,
         destination: Path,
     ): Boolean =
         try {
-            try {
-                Files.move(staging, destination, StandardCopyOption.ATOMIC_MOVE)
-            } catch (_: AtomicMoveNotSupportedException) {
-                Files.move(staging, destination)
-            }
+            Files.createLink(destination, staging)
+            val _ = Files.deleteIfExists(staging)
             true
         } catch (_: FileAlreadyExistsException) {
-            Files.deleteIfExists(staging)
+            val _ = Files.deleteIfExists(staging)
             false
+        } catch (_: UnsupportedOperationException) {
+            try {
+                Files.move(staging, destination)
+                true
+            } catch (_: FileAlreadyExistsException) {
+                val _ = Files.deleteIfExists(staging)
+                false
+            }
         }
+
+    internal fun verifyPrivateOwnerDirectory(
+        path: Path,
+        expectedUid: Long,
+        label: String,
+    ) {
+        val snapshot =
+            PosixPathTrust.readSnapshot(path)
+                ?: throw IllegalArgumentException("cannot stat $label: $path")
+        require(!snapshot.isSymbolicLink && snapshot.isDirectory) {
+            "$label must be a real non-symlink directory: $path"
+        }
+        require(snapshot.uid == expectedUid) {
+            "$label owned by unexpected uid ${snapshot.uid} (expected $expectedUid): $path"
+        }
+        val mode = snapshot.mode and PosixPathTrust.FULL_MODE_MASK
+        require(mode == PosixPathTrust.PRIVATE_DIR_MODE) {
+            "$label must have exact mode 0700 (got ${mode.toString(OCTAL_RADIX).padStart(MODE_OCTAL_WIDTH, '0')}): $path"
+        }
+    }
 
     private fun verifyStrictSnapshotFile(
         path: Path,
@@ -561,199 +581,5 @@ internal object PortalClasspathSnapshots {
             }
         }
         return HexFormat.of().formatHex(digest.digest())
-    }
-}
-
-private object SpringBootArchiveExtractor {
-    private const val BOOT_INF_LIB_PREFIX: String = "BOOT-INF/lib/"
-    private const val BOOT_INF_CLASSES_WORKER_DEPS: String = "BOOT-INF/classes/${PortalClasspathSnapshots.WORKER_DEPS_RESOURCE}"
-    private const val MAX_FAT_JAR_ENTRIES: Int = 4_096
-    private const val MAX_SNAPSHOT_ENTRIES: Int = 16_384
-    private const val MAX_EXTRACTED_JAR_BYTES: Long = 64L * 1024L * 1024L
-
-    fun isSpringBootArchive(jarPath: Path): Boolean {
-        if (!Files.isRegularFile(jarPath, NOFOLLOW_LINKS) || !PortalClasspathSnapshots.isJarFileName(jarPath)) return false
-        return try {
-            ZipFile(jarPath.toFile()).use { zip ->
-                zip
-                    .entries()
-                    .asSequence()
-                    .take(MAX_FAT_JAR_ENTRIES)
-                    .any { it.name.startsWith(BOOT_INF_LIB_PREFIX) && it.name.endsWith(".jar", ignoreCase = true) }
-            }
-        } catch (_: IOException) {
-            false
-        }
-    }
-
-    fun extract(
-        archivePath: Path,
-        state: PortalClasspathResolutionState,
-        includeGuests: Boolean,
-    ) {
-        val normalized = validateArchiveFile(archivePath, state.strictMode, state.trust)
-        val archiveIdentityBefore =
-            requireNotNull(FileIdentity.read(normalized)) {
-                "Spring Boot archive disappeared during resolution: $normalized"
-            }
-        ZipFile(normalized.toFile()).use { zip ->
-            val allowlist = readEffectiveAllowlist(zip, state, includeGuests)
-            val bootInfDir by lazy { VerifiedWorkerCache.directory(state.cache.requireDir().resolve("boot-inf")) }
-            var scannedEntries = 0
-            val entries = zip.entries()
-            while (entries.hasMoreElements()) {
-                require(++scannedEntries <= MAX_FAT_JAR_ENTRIES) {
-                    "Spring Boot archive exceeds $MAX_FAT_JAR_ENTRIES entries: $normalized"
-                }
-                val entry = entries.nextElement()
-                if (!isBootInfJarEntry(entry)) continue
-                processBootInfJarEntry(zip, entry, state, allowlist, includeGuests) { bootInfDir }
-            }
-        }
-        require(FileIdentity.read(normalized) == archiveIdentityBefore) {
-            "Spring Boot archive changed during extraction (TOCTOU): $normalized"
-        }
-    }
-
-    private fun validateArchiveFile(
-        archivePath: Path,
-        strictMode: Boolean,
-        trust: ClasspathTrustContext?,
-    ): Path {
-        PortalClasspathSnapshots.validateRawEntryChars(archivePath, "springBootArchive")
-        val rawAbsolute = archivePath.toAbsolutePath()
-        RawPortalClasspathValidation.requireNoSymlinkChain(rawAbsolute, "springBootArchive")
-        val normalized = rawAbsolute.normalize()
-        RawPortalClasspathValidation.requireNoSymlinkChain(normalized, "springBootArchive")
-        require(Files.isRegularFile(normalized, NOFOLLOW_LINKS)) {
-            "Spring Boot archive must be a regular non-symlink file: $normalized"
-        }
-        if (strictMode && trust != null) {
-            PortalClasspathSnapshots.requireTrustedSourceFile(normalized, trust)
-            require(UserPrivateGroupTrust.isTrustedClasspathAncestorChain(normalized.parent, trust)) {
-                "Spring Boot archive parent directory chain is not trusted: ${normalized.parent}"
-            }
-        }
-        return normalized
-    }
-
-    private fun readEffectiveAllowlist(
-        zip: ZipFile,
-        state: PortalClasspathResolutionState,
-        includeGuests: Boolean,
-    ): Set<String> {
-        val result = LinkedHashSet<String>(state.explicitAllowlist)
-        if (!includeGuests) return result
-        val embedded = zip.getEntry(BOOT_INF_CLASSES_WORKER_DEPS) ?: zip.getEntry(PortalClasspathSnapshots.WORKER_DEPS_RESOURCE)
-        val stream =
-            if (embedded != null) {
-                zip.getInputStream(embedded)
-            } else {
-                state.contractClassLoader?.getResourceAsStream(PortalClasspathSnapshots.WORKER_DEPS_RESOURCE)
-            }
-        stream?.use { result.addAll(PortalClasspathSnapshots.parseWorkerDepsAllowlist(it)) }
-        return result
-    }
-
-    private fun isBootInfJarEntry(entry: ZipEntry): Boolean =
-        !entry.isDirectory &&
-            entry.name.startsWith(BOOT_INF_LIB_PREFIX) &&
-            entry.name.endsWith(".jar", ignoreCase = true)
-
-    private fun processBootInfJarEntry(
-        zip: ZipFile,
-        entry: ZipEntry,
-        state: PortalClasspathResolutionState,
-        allowlist: Set<String>,
-        includeGuests: Boolean,
-        bootInfDirProvider: () -> Path,
-    ) {
-        val fileName = validateBootInfJarEntryName(entry.name)
-        if (includeGuests && fileName in allowlist) {
-            val extracted = extractZipEntry(zip, entry, bootInfDirProvider(), state.currentUid, requireModule = false)
-            if (extracted != null) {
-                if (state.guestEntries.none { it == extracted.second.path }) {
-                    state.guestEntries.add(extracted.second.path)
-                }
-                state.pinned[extracted.second.path] = extracted.second.identity
-            }
-        } else if (state.trustedByModule.keys != PortalClasspathSnapshots.REQUIRED_MODULES && zipEntryContainsModuleInfo(zip, entry)) {
-            val extracted = extractZipEntry(zip, entry, bootInfDirProvider(), state.currentUid, requireModule = true)
-            if (extracted != null) {
-                state.addTrustedModule(extracted.first, extracted.second.path, extracted.second.identity, allowDuplicate = true)
-            }
-        }
-    }
-
-    private fun extractZipEntry(
-        zip: ZipFile,
-        entry: ZipEntry,
-        targetDir: Path,
-        currentUid: Long,
-        requireModule: Boolean,
-    ): Pair<String, PinnedClasspathSnapshot>? {
-        val staging = Files.createTempFile(targetDir, ".boot-jar-", ".jar", PosixPathTrust.privateFileAttributes())
-        var committed = false
-        try {
-            val hexDigest = streamZipEntryToFile(zip, entry, staging)
-            val moduleName = if (requireModule) PortalClasspathSnapshots.readTrustedModuleName(staging) else ""
-            if (moduleName == null) return null
-            val destination = targetDir.resolve("$hexDigest.jar")
-            val snapshot = PortalClasspathSnapshots.publishReadOnlyJar(staging, destination, hexDigest, currentUid)
-            committed = true
-            return moduleName to snapshot
-        } finally {
-            if (!committed) Files.deleteIfExists(staging)
-        }
-    }
-
-    private fun streamZipEntryToFile(
-        zip: ZipFile,
-        entry: ZipEntry,
-        staging: Path,
-    ): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        zip.getInputStream(entry).use { input ->
-            Files.newOutputStream(staging, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING, NOFOLLOW_LINKS).use { out ->
-                DigestOutputStream(out, digest).use { digestOut ->
-                    PortalClasspathSnapshots.copyBounded(input, digestOut, 0L, MAX_EXTRACTED_JAR_BYTES) {
-                        "Spring Boot nested JAR exceeds $MAX_EXTRACTED_JAR_BYTES bytes: ${entry.name}"
-                    }
-                }
-            }
-        }
-        return HexFormat.of().formatHex(digest.digest())
-    }
-
-    private fun zipEntryContainsModuleInfo(
-        zip: ZipFile,
-        entry: ZipEntry,
-    ): Boolean =
-        try {
-            zip.getInputStream(entry).use { rawIn ->
-                ZipInputStream(rawIn).use { nested ->
-                    var count = 0
-                    var found = false
-                    while (!found && count < MAX_SNAPSHOT_ENTRIES) {
-                        val inner = nested.nextEntry ?: break
-                        count++
-                        found = inner.name == "module-info.class"
-                    }
-                    found
-                }
-            }
-        } catch (_: IOException) {
-            false
-        }
-
-    private fun validateBootInfJarEntryName(entryName: String): String {
-        require('\\' !in entryName && ".." !in entryName && File.pathSeparatorChar !in entryName) {
-            "unsafe Spring Boot BOOT-INF/lib entry name: $entryName"
-        }
-        val relative = entryName.removePrefix(BOOT_INF_LIB_PREFIX)
-        require(relative.isNotEmpty() && '/' !in relative && relative.endsWith(".jar", ignoreCase = true)) {
-            "unsafe Spring Boot BOOT-INF/lib entry name: $entryName"
-        }
-        return relative
     }
 }

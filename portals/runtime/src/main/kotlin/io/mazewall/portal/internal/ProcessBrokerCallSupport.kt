@@ -83,7 +83,7 @@ internal class AuxiliaryDispatch(
     val onDispatched: (() -> Unit)? = null,
     val beforeReleaseOnRemoteError: (() -> Unit)? = null,
     val bindAbort: ((() -> Unit) -> Unit)? = null,
-    val holdPermitThroughReplyValidation: Boolean = false,
+    val holdPermitThroughReplyValidation: Boolean = true,
 ) {
     val totalFds: Int get() = blobs.size + fds.size
 }
@@ -427,7 +427,13 @@ internal fun <T> validateCheckedOutReply(
         BrokerCallOutcome.Value(value)
     } catch (protocolFailure: PortalCallException) {
         val reported = frame?.reportedReason?.get()
-        failReplyValidation(currentState(), reported ?: protocolFailure.message ?: "malformed portal reply", protocolFailure, onStateChange)
+        val effectiveFailure =
+            if (reported != null) {
+                PortalMalformedPayloadException(reported, cause = protocolFailure)
+            } else {
+                protocolFailure
+            }
+        failReplyValidation(currentState(), reported ?: protocolFailure.message ?: "malformed portal reply", effectiveFailure, onStateChange)
     } catch (interrupted: InterruptedException) {
         failReplyValidation(currentState(), "portal reply validation interrupted", interrupted, onStateChange)
     } catch (hostFailure: Exception) {

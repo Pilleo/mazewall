@@ -7,6 +7,7 @@ import io.mazewall.portal.Capability
 import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalInvocationEvidence
 import io.mazewall.portal.PortalInvocationTiming
+import io.mazewall.portal.PortalMalformedPayloadException
 import io.mazewall.portal.PortalRemoteCallException
 import io.mazewall.portal.PortalWorkerCrashReport
 import io.mazewall.portal.SlotRetirementReason
@@ -554,13 +555,17 @@ internal fun <T> callMultiplexedFlow(
             decodeReply = decodeReply,
             replyLease = replyLease,
             dispatch = dispatch,
-            onProtocolViolation = context.onProtocolViolation,
+            onProtocolViolation = { violatedSlot, reason ->
+                context.onProtocolViolation(violatedSlot, reason)
+                violatedSlot.crash.retirementReason = SlotRetirementReason.PROTOCOL_VIOLATION
+                failMuxSlot(violatedSlot, mux, PortalMalformedPayloadException(reason))
+            },
             currentState = { callState },
             onStateChange = { callState = it },
             onHealthyOutcome = { healthyOutcome = true },
         )
     } catch (e: PortalCallException) {
-        if (!healthyOutcome && e.evidence != PortalInvocationEvidence.NOT_STARTED) {
+        if (!healthyOutcome && (e.evidence != PortalInvocationEvidence.NOT_STARTED || slot.crash.retirementReason == SlotRetirementReason.PROTOCOL_VIOLATION)) {
             failMuxSlot(slot, mux, e)
             slot.crash.report
                 .get()
