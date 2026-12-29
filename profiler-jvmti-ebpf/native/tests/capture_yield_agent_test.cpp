@@ -103,9 +103,13 @@ void resume() {
     released = true;
     pause_changed.notify_all();
 }
+std::string current_tmp_path() {
+    return capture_yield_path + "." + std::to_string(::getpid()) + "." +
+        std::to_string(static_cast<long>(::syscall(SYS_gettid))) + ".tmp";
+}
 void no_files() {
     assert(!std::filesystem::exists(capture_yield_path));
-    assert(!std::filesystem::exists(capture_yield_path + ".tmp"));
+    assert(!std::filesystem::exists(current_tmp_path()));
     assert(capture_yield_test_rename_attempts == 0);
 }
 }
@@ -228,8 +232,22 @@ int main(int argc, char** argv) {
         }
         assert(capture_yield_test_rename_attempts == (mode == "clean" ? 1U : 0U));
         assert(std::filesystem::exists(capture_yield_path) == (mode == "clean"));
-        assert(std::filesystem::exists(capture_yield_path + ".tmp") == (mode != "clean"));
-        check_rows(capture_yield_path + (mode == "clean" ? "" : ".tmp"), 1);
+        assert(std::filesystem::exists(current_tmp_path()) == (mode != "clean"));
+        check_rows(mode == "clean" ? capture_yield_path : current_tmp_path(), 1);
+        if (mode == "clean") {
+            const std::uint8_t replacement[] = {'x'};
+            errno = 0;
+            assert(!write_file_atomic_secure(
+                capture_yield_path, replacement, sizeof(replacement), true, false, nullptr, true));
+            assert(errno == EEXIST);
+            check_rows(capture_yield_path, 1);
+
+            in_flight_proxies.store(1, std::memory_order_release);
+            assert(!drain_in_flight_proxies());
+            in_flight_proxies.store(0, std::memory_order_release);
+            assert(drain_in_flight_proxies());
+            agent_shutting_down.store(false, std::memory_order_release);
+        }
     } else if (mode == "overflow" || mode == "errno" || mode == "last-slot") {
         if (mode == "last-slot") CaptureYieldRecorderTestAccess::seed_last_slot(*capture_yield_recorder);
         else record();
@@ -254,7 +272,7 @@ int main(int argc, char** argv) {
     } else if (mode == "open-error" || mode == "flush-error" || mode == "rename-error" || mode == "allocation-error") {
         record();
         if (mode == "open-error") capture_yield_path += "/missing/sidecar";
-        if (mode == "flush-error") assert(::symlink("/dev/full", (capture_yield_path + ".tmp").c_str()) == 0);
+        if (mode == "flush-error") assert(::symlink("/dev/full", current_tmp_path().c_str()) == 0);
         if (mode == "rename-error") {
             assert(std::filesystem::create_directory(capture_yield_path));
             std::ofstream(capture_yield_path + "/owned-child") << "retained\n";
@@ -264,8 +282,8 @@ int main(int argc, char** argv) {
         fail_allocation = false;
         assert(!result);
         assert(capture_yield_test_rename_attempts == (mode == "rename-error" ? 1U : 0U));
-        if (mode == "rename-error") check_rows(capture_yield_path + ".tmp", 1);
-        if (mode == "flush-error") assert(std::filesystem::is_symlink(capture_yield_path + ".tmp"));
+        if (mode == "rename-error") check_rows(current_tmp_path(), 1);
+        if (mode == "flush-error") assert(std::filesystem::is_symlink(current_tmp_path()));
         if (mode == "allocation-error" || mode == "open-error") no_files();
         assert(!write_capture_yield());
         assert(capture_yield_test_rename_attempts == (mode == "rename-error" ? 1U : 0U));

@@ -11,6 +11,7 @@
 #include <ctime>
 #include <fcntl.h>
 #include <fstream>
+#include <linux/fs.h>
 #include <mutex>
 #include <memory>
 #include <sched.h>
@@ -18,6 +19,7 @@
 #include <string>
 #include <system_error>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <thread>
 #include <type_traits>
@@ -176,7 +178,7 @@ struct ProxyFlightGuard final {
     }
 };
 
-void drain_in_flight_proxies() noexcept {
+bool drain_in_flight_proxies() noexcept {
     agent_shutting_down.store(true, std::memory_order_release);
     constexpr int kMaxDrainMs = 500;
     const struct timespec sleep_req{0, 1'000'000L}; // 1 ms
@@ -184,6 +186,7 @@ void drain_in_flight_proxies() noexcept {
         if (in_flight_proxies.load(std::memory_order_acquire) == 0) break;
         ::nanosleep(&sleep_req, nullptr);
     }
+    return in_flight_proxies.load(std::memory_order_acquire) == 0;
 }
 
 bool write_file_atomic_secure(
@@ -192,16 +195,31 @@ bool write_file_atomic_secure(
     std::size_t size,
     bool unlink_on_error = true,
     bool simulate_close_error = false,
-    unsigned* rename_attempts = nullptr) noexcept {
+    unsigned* rename_attempts = nullptr,
+    bool noreplace = false) noexcept {
     if (destination.empty()) return false;
     const auto slash = destination.rfind('/');
     const std::string dir_path = (slash == std::string::npos) ? "." : (slash == 0 ? "/" : destination.substr(0, slash));
     const std::string base_name = (slash == std::string::npos) ? destination : destination.substr(slash + 1);
     if (base_name.empty()) return false;
-    const std::string tmp_name = base_name + ".tmp";
+    const std::string tmp_name =
+        base_name + "." + std::to_string(::getpid()) + "." +
+        std::to_string(static_cast<long>(::syscall(SYS_gettid))) + ".tmp";
 
-    const int dir_fd = ::open(dir_path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    const int dir_fd = ::open(dir_path.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (dir_fd < 0) return false;
+    struct stat st{};
+    if (::fstat(dir_fd, &st) != 0) {
+        const int saved = errno;
+        (void)::close(dir_fd);
+        errno = saved;
+        return false;
+    }
+    if (!S_ISDIR(st.st_mode) || st.st_uid != ::geteuid() || (st.st_mode & 0022) != 0) {
+        (void)::close(dir_fd);
+        errno = EPERM;
+        return false;
+    }
     const int fd = ::openat(dir_fd, tmp_name.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0) {
         const int saved = errno;
@@ -237,13 +255,23 @@ bool write_file_atomic_secure(
         return false;
     }
     if (rename_attempts != nullptr) ++(*rename_attempts);
-    if (::renameat(dir_fd, tmp_name.c_str(), dir_fd, base_name.c_str()) != 0) {
+    const int rename_rc = noreplace
+        ? static_cast<int>(::syscall(
+              SYS_renameat2,
+              dir_fd,
+              tmp_name.c_str(),
+              dir_fd,
+              base_name.c_str(),
+              static_cast<unsigned int>(RENAME_NOREPLACE)))
+        : ::renameat(dir_fd, tmp_name.c_str(), dir_fd, base_name.c_str());
+    if (rename_rc != 0) {
         const int rename_errno = errno;
         if (unlink_on_error) (void)::unlinkat(dir_fd, tmp_name.c_str(), 0);
         (void)::close(dir_fd);
         errno = rename_errno;
         return false;
     }
+    (void)::fsync(dir_fd);
     (void)::close(dir_fd);
     return true;
 }
@@ -529,9 +557,11 @@ bool write_capture_yield() noexcept {
             bytes.size(),
             false,
             capture_yield_test_close_error,
-            &capture_yield_test_rename_attempts);
+            &capture_yield_test_rename_attempts,
+            true);
 #else
-        return write_file_atomic_secure(capture_yield_path, bytes.data(), bytes.size());
+        return write_file_atomic_secure(
+            capture_yield_path, bytes.data(), bytes.size(), true, false, nullptr, true);
 #endif
     } catch (...) {
         return false;
@@ -552,7 +582,8 @@ bool write_invocation_fd() noexcept {
             std::lock_guard lock(invocation_fd_mutex);
             bytes = invocation_fd_recorder->serialize(session_tag);
         }
-        return write_file_atomic_secure(invocation_fd_path, bytes.data(), bytes.size());
+        return write_file_atomic_secure(
+            invocation_fd_path, bytes.data(), bytes.size(), true, false, nullptr, true);
     } catch (...) {
         return false;
     }
@@ -3100,23 +3131,29 @@ extern "C" JNIEXPORT jint JNICALL Agent_OnLoad(JavaVM* vm, char* options, void*)
 }
 
 extern "C" JNIEXPORT void JNICALL Agent_OnUnload(JavaVM* vm) {
-    drain_in_flight_proxies();
+    const bool proxies_drained = drain_in_flight_proxies();
+    if (!proxies_drained) {
+        std::fprintf(
+            stderr,
+            "mazewall-jvmti-ebpf-profiler: drain-timeout in_flight_proxies=%llu producer_closed=0\n",
+            static_cast<unsigned long long>(in_flight_proxies.load(std::memory_order_acquire)));
+    }
     stop_live_publisher();
     if (open_boundary_recorder != nullptr) {
-        const bool written = open_boundary_recorder->write(open_boundary_path, session_tag, true);
+        const bool written = open_boundary_recorder->write(open_boundary_path, session_tag, proxies_drained);
         const int write_errno = errno;
         std::fprintf(stderr, "mazewall-jvmti-ebpf-profiler: open-boundary=%s errno=%d\n",
                      written ? "written" : "failed", written ? 0 : write_errno);
     }
     if (boundary_event_recorder != nullptr) {
-        const bool written = boundary_event_recorder->write(boundary_event_path, session_tag, true);
+        const bool written = boundary_event_recorder->write(boundary_event_path, session_tag, proxies_drained);
         const int write_errno = errno;
         std::fprintf(stderr, "mazewall-jvmti-ebpf-profiler: boundary-events=%s errno=%d\n",
                      written ? "written" : "failed", written ? 0 : write_errno);
     }
     const bool capture_yield_written = write_capture_yield();
     const bool invocation_fd_written = write_invocation_fd();
-    const bool definitions_written = write_definitions(true);
+    const bool definitions_written = write_definitions(proxies_drained);
     const char* const capture_yield_status = capture_yield_path.empty()
         ? "disabled"
         : (capture_yield_written ? "written" : "failed");
@@ -3213,7 +3250,9 @@ extern "C" JNIEXPORT void JNICALL Agent_OnUnload(JavaVM* vm) {
     JNIEnv* env = nullptr;
     if (vm != nullptr && vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_8) == JNI_OK) {
         mazewall::profiler::test_faults::cleanup_fault_state(env);
-        clear_execution_refs(env);
-        clear_symbolization_caches(env);
+        if (proxies_drained) {
+            clear_execution_refs(env);
+            clear_symbolization_caches(env);
+        }
     }
 }

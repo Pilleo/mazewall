@@ -157,6 +157,25 @@ thread_local uint32_t g_slot_hint = kMaxSlots;
 // Guaranteed OS-thread-exit slot release fallback alongside JVMTI ThreadEnd.
 pthread_key_t g_thread_exit_key{};
 std::atomic<bool> g_thread_exit_key_ready{false};
+std::atomic<uint32_t> g_in_flight_callbacks{0u};
+
+struct CallbackInFlightGuard final {
+    CallbackInFlightGuard() noexcept {
+        g_in_flight_callbacks.fetch_add(1u, std::memory_order_acq_rel);
+    }
+    ~CallbackInFlightGuard() noexcept {
+        g_in_flight_callbacks.fetch_sub(1u, std::memory_order_acq_rel);
+    }
+
+    CallbackInFlightGuard(const CallbackInFlightGuard&) = delete;
+    CallbackInFlightGuard& operator=(const CallbackInFlightGuard&) = delete;
+};
+
+void delete_thread_exit_key() noexcept {
+    if (g_thread_exit_key_ready.exchange(false, std::memory_order_acq_rel)) {
+        (void)pthread_key_delete(g_thread_exit_key);
+    }
+}
 
 constexpr jvmtiEvent kRegisteredEvents[] = {
     JVMTI_EVENT_VM_INIT,
@@ -361,6 +380,7 @@ void enter_boundary(
     uint32_t binding_kind,
     BoundaryScope& out_scope,
     uint64_t primary_operand = 0u) noexcept {
+    CallbackInFlightGuard callback_guard;
     const int saved_errno = errno;
     StateRef state = acquire_state();
     if (!state ||
@@ -960,6 +980,7 @@ void rollback_agent_load(jvmtiEnv* jvmti, AgentState* state, std::size_t enabled
     if (state != nullptr) {
         state->release();
     }
+    delete_thread_exit_key();
 }
 
 }  // namespace
@@ -994,6 +1015,7 @@ extern "C" JNIEXPORT jint JNICALL Agent_OnLoad(JavaVM* vm, char* options, void* 
     jvmtiEnv* jvmti = nullptr;
     if (vm->GetEnv(reinterpret_cast<void**>(&jvmti), JVMTI_VERSION_1_2) != JNI_OK || jvmti == nullptr) {
         std::fprintf(stderr, "mazewall-stack-slot: unable to obtain JVMTI environment\n");
+        delete_thread_exit_key();
         return JNI_ERR;
     }
 
@@ -1005,6 +1027,7 @@ extern "C" JNIEXPORT jint JNICALL Agent_OnLoad(JavaVM* vm, char* options, void* 
     if (jvmti->AddCapabilities(&caps) != JVMTI_ERROR_NONE) {
         std::fprintf(stderr, "mazewall-stack-slot: failed to add required JVMTI capabilities\n");
         (void)jvmti->DisposeEnvironment();
+        delete_thread_exit_key();
         return JNI_ERR;
     }
 
@@ -1012,6 +1035,7 @@ extern "C" JNIEXPORT jint JNICALL Agent_OnLoad(JavaVM* vm, char* options, void* 
     if (state == nullptr) {
         std::fprintf(stderr, "mazewall-stack-slot: out of memory allocating AgentState\n");
         (void)jvmti->DisposeEnvironment();
+        delete_thread_exit_key();
         return JNI_ERR;
     }
     state->vm = vm;
@@ -1024,6 +1048,7 @@ extern "C" JNIEXPORT jint JNICALL Agent_OnLoad(JavaVM* vm, char* options, void* 
         std::fprintf(stderr, "mazewall-stack-slot: duplicate Agent_OnLoad race rejected\n");
         (void)jvmti->DisposeEnvironment();
         state->release();
+        delete_thread_exit_key();
         return JNI_ERR;
     }
     g_state = state;
@@ -1062,8 +1087,29 @@ extern "C" JNIEXPORT void JNICALL Agent_OnUnload(JavaVM* /*vm*/) {
     AgentState* owned = std::exchange(g_state, nullptr);
     pthread_mutex_unlock(&g_state_mutex);
 
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+    const struct timespec backoff{0, 1'000'000L};
+    bool drained = true;
+
     if (owned != nullptr) {
         owned->shutting_down.store(true, std::memory_order_release);
+        while ((owned->jvmti_in_flight.load(std::memory_order_acquire) != 0u ||
+                g_in_flight_callbacks.load(std::memory_order_acquire) != 0u) &&
+               std::chrono::steady_clock::now() < deadline) {
+            (void)::nanosleep(&backoff, nullptr);
+        }
+        drained = (owned->jvmti_in_flight.load(std::memory_order_acquire) == 0u &&
+                   g_in_flight_callbacks.load(std::memory_order_acquire) == 0u);
         owned->release();
+    } else {
+        while (g_in_flight_callbacks.load(std::memory_order_acquire) != 0u &&
+               std::chrono::steady_clock::now() < deadline) {
+            (void)::nanosleep(&backoff, nullptr);
+        }
+        drained = (g_in_flight_callbacks.load(std::memory_order_acquire) == 0u);
+    }
+
+    if (drained) {
+        delete_thread_exit_key();
     }
 }

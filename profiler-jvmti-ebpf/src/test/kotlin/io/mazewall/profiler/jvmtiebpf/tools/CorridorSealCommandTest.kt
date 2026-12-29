@@ -3,6 +3,7 @@
 package io.mazewall.profiler.jvmtiebpf.tools
 
 import io.mazewall.enforcer.api.execution.LiveCorridorFrame
+import io.mazewall.enforcer.api.execution.LiveCorridorPlan
 import io.mazewall.enforcer.api.execution.PinnedArtifactsManifest
 import io.mazewall.enforcer.api.execution.PinnedManifestEntry
 import io.mazewall.platform.lifecycle.Tid
@@ -32,6 +33,7 @@ import java.util.jar.JarOutputStream
 import javax.tools.ToolProvider
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class CorridorSealCommandTest {
@@ -71,6 +73,15 @@ class CorridorSealCommandTest {
         assertTrue(output.contains("dump_class=io/mazewall/enforcer/api/execution/LiveCorridorProbeMain"))
         assertTrue(output.contains("target_main=com.example.seal.SealFixture"))
         assertTrue(output.contains("target_arg=--port=8080"))
+        assertTrue(output.contains("-XX:+DisableAttachMechanism"))
+        assertTrue(output.contains("-XX:-EnableDynamicAgentLoading"))
+        assertTrue(output.contains("-Xshare:off"))
+        assertTrue(output.contains("-XX:-EnableJVMCI"))
+        assertTrue(output.contains("--enable-native-access=io.mazewall.platform"))
+        assertTrue(output.contains("--illegal-native-access=deny"))
+        assertTrue(output.contains("--sun-misc-unsafe-memory-access=deny"))
+        assertTrue(output.contains("--module-path=${fixture.enforcerJar}:${fixture.platformJar}"))
+        assertTrue(output.contains("--add-modules=io.mazewall.enforcer"))
         assertTrue(output.contains("-agentpath:$targetAgent=live-stack=only,live-dir=/etc/mazewall/live"))
         assertTrue(output.contains("com.example.seal.SealFixture --port=8080"))
     }
@@ -186,22 +197,222 @@ class CorridorSealCommandTest {
         assertTrue(planErr.toString(StandardCharsets.UTF_8).contains("INVALID LiveCorridorPlan"))
     }
 
+    @Test
+    fun `missing sha256 sidecar fails closed`() {
+        val fixture = exportReviewedFixture()
+        val targetAgent = Files.writeString(tempDir.resolve("libmazewall_live_stack.so"), "stub-live-agent")
+        val probeAgent = Files.writeString(tempDir.resolve("libmazewall_manifest_probe.so"), "stub-probe-agent")
+        Files.delete(CorridorPlanCommand.defaultSha256Sidecar(fixture.planPath))
+
+        val stderr = ByteArrayOutputStream()
+        val exit =
+            CorridorSealCommand.execute(
+                listOf(
+                    "--artifacts",
+                    fixture.manifestPath.toString(),
+                    "--plan",
+                    fixture.planPath.toString(),
+                    "--approve-review",
+                    fixture.reviewSha256.take(12),
+                    "--target-main",
+                    "com.example.seal.SealFixture",
+                    "--target-agent",
+                    targetAgent.toString(),
+                    "--probe-agent",
+                    probeAgent.toString(),
+                    "--dry-run",
+                ),
+                stderr = PrintStream(stderr, true, StandardCharsets.UTF_8),
+            )
+        assertEquals(2, exit)
+        assertTrue(stderr.toString(StandardCharsets.UTF_8).contains("SHA-256 sidecar missing"))
+    }
+
+    @Test
+    fun `modulePath with fewer than two entries fails closed`() {
+        val fixture = exportReviewedFixture(includePlatformModule = false)
+        val targetAgent = Files.writeString(tempDir.resolve("libmazewall_live_stack.so"), "stub-live-agent")
+        val probeAgent = Files.writeString(tempDir.resolve("libmazewall_manifest_probe.so"), "stub-probe-agent")
+
+        assertFailsWith<IllegalArgumentException> {
+            CorridorSealCommand.execute(
+                listOf(
+                    "--artifacts",
+                    fixture.manifestPath.toString(),
+                    "--plan",
+                    fixture.planPath.toString(),
+                    "--approve-review",
+                    fixture.reviewSha256.take(12),
+                    "--target-main",
+                    "com.example.seal.SealFixture",
+                    "--target-agent",
+                    targetAgent.toString(),
+                    "--probe-agent",
+                    probeAgent.toString(),
+                    "--dry-run",
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun `omits live-dir agent option when manifest liveDir is null`() {
+        val fixture = exportReviewedFixture(liveDir = null)
+        val targetAgent = Files.writeString(tempDir.resolve("libmazewall_live_stack.so"), "stub-live-agent")
+        val probeAgent = Files.writeString(tempDir.resolve("libmazewall_manifest_probe.so"), "stub-probe-agent")
+        val stdout = ByteArrayOutputStream()
+
+        val exit =
+            CorridorSealCommand.execute(
+                listOf(
+                    "--artifacts",
+                    fixture.manifestPath.toString(),
+                    "--plan",
+                    fixture.planPath.toString(),
+                    "--approve-review",
+                    fixture.reviewSha256.take(12),
+                    "--target-main",
+                    "com.example.seal.SealFixture",
+                    "--target-agent",
+                    targetAgent.toString(),
+                    "--probe-agent",
+                    probeAgent.toString(),
+                    "--dry-run",
+                ),
+                stdout = PrintStream(stdout, true, StandardCharsets.UTF_8),
+            )
+        assertEquals(0, exit)
+        val output = stdout.toString(StandardCharsets.UTF_8)
+        assertTrue(output.contains("-agentpath:$targetAgent=live-stack=only"))
+        assertFalse(output.contains(",live-dir="))
+    }
+
+    @Test
+    fun `rejects empty or at-prefixed target-arg`() {
+        val fixture = exportReviewedFixture()
+        val targetAgent = Files.writeString(tempDir.resolve("libmazewall_live_stack.so"), "stub-live-agent")
+        val probeAgent = Files.writeString(tempDir.resolve("libmazewall_manifest_probe.so"), "stub-probe-agent")
+
+        for (badArg in listOf("", "@args.txt")) {
+            assertFailsWith<IllegalArgumentException> {
+                CorridorSealCommand.execute(
+                    listOf(
+                        "--artifacts",
+                        fixture.manifestPath.toString(),
+                        "--plan",
+                        fixture.planPath.toString(),
+                        "--approve-review",
+                        fixture.reviewSha256.take(12),
+                        "--target-main",
+                        "com.example.seal.SealFixture",
+                        "--target-agent",
+                        targetAgent.toString(),
+                        "--probe-agent",
+                        probeAgent.toString(),
+                        "--target-arg",
+                        badArg,
+                        "--dry-run",
+                    ),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `shell-escapes production launch command tokens with spaces or dollar signs`() {
+        val fixture = exportReviewedFixture()
+        val targetAgent = Files.writeString(tempDir.resolve("libmazewall_live_stack.so"), "stub-live-agent")
+        val probeAgent = Files.writeString(tempDir.resolve("libmazewall_manifest_probe.so"), "stub-probe-agent")
+        val stdout = ByteArrayOutputStream()
+
+        val exit =
+            CorridorSealCommand.execute(
+                listOf(
+                    "--artifacts",
+                    fixture.manifestPath.toString(),
+                    "--plan",
+                    fixture.planPath.toString(),
+                    "--approve-review",
+                    fixture.reviewSha256.take(12),
+                    "--target-main",
+                    "com.example.seal.SealFixture",
+                    "--target-agent",
+                    targetAgent.toString(),
+                    "--probe-agent",
+                    probeAgent.toString(),
+                    "--target-arg",
+                    "hello world",
+                    "--target-arg",
+                    "\$HOME/it's",
+                    "--dry-run",
+                ),
+                stdout = PrintStream(stdout, true, StandardCharsets.UTF_8),
+            )
+        assertEquals(0, exit)
+        val output = stdout.toString(StandardCharsets.UTF_8)
+        assertTrue(output.contains("'hello world'"))
+        assertTrue(output.contains("'\$HOME/it'\\''s'"))
+    }
+
+    @Test
+    fun `oversized plan file fails closed`() {
+        val fixture = exportReviewedFixture()
+        val targetAgent = Files.writeString(tempDir.resolve("libmazewall_live_stack.so"), "stub-live-agent")
+        val probeAgent = Files.writeString(tempDir.resolve("libmazewall_manifest_probe.so"), "stub-probe-agent")
+        Files.write(fixture.planPath, ByteArray(LiveCorridorPlan.MAX_JSON_BYTES + 1) { ' '.code.toByte() })
+
+        assertFailsWith<IllegalArgumentException> {
+            CorridorSealCommand.execute(
+                listOf(
+                    "--artifacts",
+                    fixture.manifestPath.toString(),
+                    "--plan",
+                    fixture.planPath.toString(),
+                    "--approve-review",
+                    fixture.reviewSha256.take(12),
+                    "--target-main",
+                    "com.example.seal.SealFixture",
+                    "--target-agent",
+                    targetAgent.toString(),
+                    "--probe-agent",
+                    probeAgent.toString(),
+                    "--dry-run",
+                ),
+            )
+        }
+    }
+
     private data class ExportedFixture(
         val manifestPath: Path,
         val planPath: Path,
         val reviewPath: Path,
         val reviewSha256: String,
+        val enforcerJar: Path,
+        val platformJar: Path,
     )
 
-    private fun exportReviewedFixture(): ExportedFixture {
+    private fun exportReviewedFixture(
+        liveDir: Path? = Path.of("/etc/mazewall/live"),
+        includePlatformModule: Boolean = true,
+    ): ExportedFixture {
         val appJar = compileFixtureJar()
         val appSha = sha256(appJar)
+        val enforcerJar = writeStubJar("enforcer-stub.jar")
+        val platformJar = writeStubJar("platform-stub.jar")
+        val moduleEntries =
+            buildList {
+                add(PinnedManifestEntry("enforcer", enforcerJar.toAbsolutePath().normalize(), sha256(enforcerJar)))
+                if (includePlatformModule) {
+                    add(PinnedManifestEntry("platform", platformJar.toAbsolutePath().normalize(), sha256(platformJar)))
+                }
+            }
         val manifest =
             PinnedArtifactsManifest(
                 entry = LiveCorridorFrame.parse("com.example.seal.SealFixture#readSecret(Ljava/nio/file/Path;)[B"),
                 readRoot = Path.of("/srv/secret"),
+                modulePath = moduleEntries,
                 classPath = listOf(PinnedManifestEntry("app", appJar.toAbsolutePath().normalize(), appSha)),
-                liveDir = Path.of("/etc/mazewall/live"),
+                liveDir = liveDir,
             )
         val manifestPath = tempDir.resolve("pinned-artifacts.json")
         Files.writeString(manifestPath, manifest.toJson())
@@ -220,7 +431,17 @@ class CorridorSealCommandTest {
                 .readAllLines(reviewPath)
                 .last()
                 .removePrefix("review_sha256=")
-        return ExportedFixture(manifestPath, planPath, reviewPath, reviewSha)
+        return ExportedFixture(manifestPath, planPath, reviewPath, reviewSha, enforcerJar, platformJar)
+    }
+
+    private fun writeStubJar(name: String): Path {
+        val jarPath = tempDir.resolve(name)
+        JarOutputStream(Files.newOutputStream(jarPath)).use { jar ->
+            jar.putNextEntry(JarEntry("META-INF/MANIFEST.MF"))
+            jar.write("Manifest-Version: 1.0\n".toByteArray(StandardCharsets.UTF_8))
+            jar.closeEntry()
+        }
+        return jarPath
     }
 
     private fun writeProfileDocument(): Path {

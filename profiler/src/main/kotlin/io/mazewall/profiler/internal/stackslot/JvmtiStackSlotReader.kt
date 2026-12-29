@@ -122,8 +122,7 @@ internal class JvmtiStackSlotReader internal constructor(
         val precheckFailure =
             when {
                 targetPid != null && !taskExistsProvider(targetPid, tid.value) -> StackSlotReadResult.Unknown
-                !verifyBoundStarttime() -> StackSlotReadResult.TornOrUnavailable("target_pid_incarnation_mismatch")
-                else -> null
+                else -> verifyBoundStarttimeReason()?.let(StackSlotReadResult::TornOrUnavailable)
             }
         return precheckFailure ?: readWithHeader(tid)
     }
@@ -160,10 +159,10 @@ internal class JvmtiStackSlotReader internal constructor(
         )
     }
 
-    private fun verifyBoundStarttime(): Boolean {
-        val targetPid = boundTargetPid ?: return true
-        val expected = boundStarttimeTicks ?: return true
-        return starttimeProvider(targetPid) == expected
+    private fun verifyBoundStarttimeReason(): String? {
+        val targetPid = boundTargetPid ?: return null
+        val expected = boundStarttimeTicks ?: return "target_pid_incarnation_unavailable"
+        return if (starttimeProvider(targetPid) == expected) null else "target_pid_incarnation_mismatch"
     }
 
     private fun loadBootstrap(): BootstrapLoadOutcome {
@@ -187,8 +186,7 @@ internal class JvmtiStackSlotReader internal constructor(
         val error =
             when {
                 targetPid != null && parsed.pid != targetPid -> "bootstrap_pid_mismatch:expected=$targetPid,actual=${parsed.pid}"
-                !verifyBoundStarttime() -> "target_pid_incarnation_mismatch"
-                else -> null
+                else -> verifyBoundStarttimeReason()
             }
         return if (error != null) {
             BootstrapLoadOutcome.Rejected(error)

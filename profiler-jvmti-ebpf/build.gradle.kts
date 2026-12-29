@@ -176,7 +176,6 @@ val kotlinExtension = extensions.getByType<org.jetbrains.kotlin.gradle.dsl.Kotli
 val kotlinCompilations = kotlinExtension.target.compilations
 grantFriendAccess(
     setOf("main", "test", "integrationTest", "freshJvmTest", "rootfulContainerTest", "tooling"),
-    ":platform",
     ":enforcer",
     ":profiler",
 )
