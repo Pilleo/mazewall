@@ -13,6 +13,11 @@ import org.jetbrains.annotations.ApiStatus
  * event loops) for blocking file/socket/sleep/poll syscalls even without `enterTask()`; contended `futex`
  * checks still require `enterTask()` so idle worker-pool parking does not cause false positives.
  */
+internal data class NonBlockingBlindSpotOptions(
+    val allowIoUring: Boolean = false,
+    val allowFileBackedMmap: Boolean = false,
+)
+
 @MazewallExperimental
 @ApiStatus.Experimental
 public class NonBlockingSpec private constructor(
@@ -25,7 +30,11 @@ public class NonBlockingSpec private constructor(
     public val captureStackTraces: Boolean,
     allowedBlockingCalls: Set<AllowedBlockingCall>,
     public val onUnsupportedPlatform: OnUnsupportedPlatform,
+    private val blindSpots: NonBlockingBlindSpotOptions,
 ) {
+    public val allowIoUring: Boolean get() = blindSpots.allowIoUring
+    public val allowFileBackedMmap: Boolean get() = blindSpots.allowFileBackedMmap
+
     /**
      * Immutable allowlist entry matching a Java call site by binary class name and method name.
      *
@@ -69,6 +78,8 @@ public class NonBlockingSpec private constructor(
         private var captureStackTraces: Boolean = true
         private val allowedBlockingCalls: MutableSet<AllowedBlockingCall> = LinkedHashSet()
         private var onUnsupportedPlatform: OnUnsupportedPlatform = OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX
+        private var allowIoUring: Boolean = false
+        private var allowFileBackedMmap: Boolean = false
 
         public fun scopeName(name: String): Builder =
             apply {
@@ -140,6 +151,14 @@ public class NonBlockingSpec private constructor(
 
         public fun onUnsupportedPlatform(policy: OnUnsupportedPlatform): Builder = apply { this.onUnsupportedPlatform = policy }
 
+        /** Allows `io_uring` submissions inside this scope; defaults to `false` (fail-closed blind-spot detection). */
+        @JvmOverloads
+        public fun allowIoUring(enabled: Boolean = true): Builder = apply { this.allowIoUring = enabled }
+
+        /** Allows non-exempt file-backed `mmap(2)` mappings inside this scope; defaults to `false` (fail-closed). */
+        @JvmOverloads
+        public fun allowFileBackedMmap(enabled: Boolean = true): Builder = apply { this.allowFileBackedMmap = enabled }
+
         public fun build(): NonBlockingSpec =
             NonBlockingSpec(
                 scopeName = scopeName,
@@ -151,6 +170,7 @@ public class NonBlockingSpec private constructor(
                 captureStackTraces = captureStackTraces,
                 allowedBlockingCalls = allowedBlockingCalls,
                 onUnsupportedPlatform = onUnsupportedPlatform,
+                blindSpots = NonBlockingBlindSpotOptions(allowIoUring, allowFileBackedMmap),
             )
     }
 
@@ -159,6 +179,7 @@ public class NonBlockingSpec private constructor(
             Regex(
                 "^(ForkJoinPool-\\d+-worker-\\d+|ForkJoinPool-\\d+-|reactor-http-.*|" +
                     "nioEventLoopGroup-.*|nioEventLoopGro|epollEventLoopGroup-.*|epollEventLoopG|" +
+                    "ioUringEventLoopGroup-.*|ioUringEventLoop|iou-wrk-.*|" +
                     "vert\\.x-eventloop.*|vert\\.x-eventloo|DefaultDispatcher-worker-\\d+|DefaultDispatch)$",
             )
 

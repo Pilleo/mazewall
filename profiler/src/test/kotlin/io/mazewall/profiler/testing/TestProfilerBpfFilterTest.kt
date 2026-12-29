@@ -77,11 +77,31 @@ class TestProfilerBpfFilterTest {
         val prog = TestProfilerBpfFilter.compile(arch)
         val notify = NativeConstants.SECCOMP_RET_USER_NOTIF
         for (entry in TestSyscallCatalog.monitored) {
-            if (entry == Syscall.FUTEX) continue
+            if (entry == Syscall.FUTEX || entry == Syscall.MMAP) continue
             val nr = entry.numberFor(arch)
             if (nr < 0) continue
             assertEquals(notify, BpfSimulator.simulate(prog.instructions, nr, arch.audit), "Expected USER_NOTIF for ${entry.name} on $arch")
         }
+    }
+
+    @ParameterizedTest
+    @MethodSource("arches")
+    fun `BPF filter allows anonymous, PROT_EXEC, and negative-fd mmap while trapping file-backed mmap`(arch: Arch) {
+        val prog = TestProfilerBpfFilter.compile(arch)
+        val mmapNr = Syscall.MMAP.numberFor(arch)
+        val notify = NativeConstants.SECCOMP_RET_USER_NOTIF
+        val allow = NativeConstants.SECCOMP_RET_ALLOW
+        val protRead = 0x1L
+        val protExec = 0x4L
+        val mapShared = 0x1L
+        val mapPrivate = 0x2L
+        val mapAnonymous = 0x20L
+
+        assertEquals(allow, BpfSimulator.simulate(prog.instructions, mmapNr, arch.audit, longArrayOf(0, 4096, protRead, mapPrivate or mapAnonymous, -1L, 0)))
+        assertEquals(allow, BpfSimulator.simulate(prog.instructions, mmapNr, arch.audit, longArrayOf(0, 4096, protRead or protExec, mapPrivate, 3L, 0)))
+        assertEquals(allow, BpfSimulator.simulate(prog.instructions, mmapNr, arch.audit, longArrayOf(0, 4096, protRead, mapShared, -1L, 0)))
+        assertEquals(notify, BpfSimulator.simulate(prog.instructions, mmapNr, arch.audit, longArrayOf(0, 4096, protRead, mapShared, 3L, 0)))
+        assertEquals(notify, BpfSimulator.simulate(prog.instructions, mmapNr, arch.audit, longArrayOf(0, 4096, protRead, mapPrivate, 5L, 0)))
     }
 
     companion object {

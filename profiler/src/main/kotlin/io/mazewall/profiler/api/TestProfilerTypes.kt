@@ -42,6 +42,8 @@ public enum class ViolationRule {
     CONTENDED_FUTEX_ON_NONBLOCKING_THREAD,
     FUTEX_CONTENTION_BUDGET_EXCEEDED,
     INSPECTION_TIMEOUT,
+    UNOBSERVABLE_IO_URING_BYPASS,
+    UNOBSERVABLE_FILE_BACKED_MMAP,
 }
 
 /** Classified descriptor kinds derived from kernel `fstat`, socket options, and `/proc/self/fd`. */
@@ -274,6 +276,8 @@ internal data class BarrierTimeoutDiagnostics(
     val lastNearMissPreview: String? = null,
     val lastNearMissOrigin: String? = null,
     val isStackAwareMatcher: Boolean = false,
+    val observedCandidateSyscalls: Int = 0,
+    val ioUringSubmissionsObserved: Int = 0,
 )
 
 /** Raised when fewer than [expectedParties] threads reach a `SyscallBarrier` before its timeout expires. */

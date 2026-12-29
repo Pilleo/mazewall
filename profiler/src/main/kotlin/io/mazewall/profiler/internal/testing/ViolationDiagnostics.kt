@@ -67,6 +67,22 @@ internal object ViolationDiagnostics {
                 "Reduce lock contention by sharding state, using LongAdder/ConcurrentHashMap, or shortening critical sections.",
             ViolationRule.INSPECTION_TIMEOUT to
                 "Syscall exceeded 5 s daemon deadline and was released uninspected (fail-closed); report as a Mazewall bug.",
+            ViolationRule.UNOBSERVABLE_IO_URING_BYPASS to
+                "Disable io_uring in tests (e.g. Netty NIO/epoll transport) or opt in via allowIoUring(true).",
+            ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP to
+                "Replace file-backed mmap with read/write syscalls in tests or opt in via allowFileBackedMmap(true).",
+        )
+
+    private val TOOLING_HINTS: Map<ViolationRule, String> =
+        mapOf(
+            ViolationRule.CONTENDED_FUTEX_ON_NONBLOCKING_THREAD to
+                "Use async-profiler lock profiling or JFR jdk.JavaMonitorEnter/jdk.VirtualThreadPinned for JVM lock contention attribution.",
+            ViolationRule.FUTEX_CONTENTION_BUDGET_EXCEEDED to
+                "Use async-profiler lock profiling or JFR jdk.JavaMonitorEnter for call-site lock contention attribution.",
+            ViolationRule.UNOBSERVABLE_IO_URING_BYPASS to
+                "seccomp_unotify cannot inspect io_uring SQE/CQE ring buffers; use eBPF tracepoints, Layer 1 ScopedProfiler, or epoll transport.",
+            ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP to
+                "seccomp_unotify cannot observe subsequent page-fault I/O after mmap(2); use perf/eBPF page-fault tracing or read/write syscalls.",
         )
 
     fun remediationHint(rule: ViolationRule): String = REMEDIATION_HINTS[rule] ?: error("Missing remediation hint for ViolationRule.$rule")
@@ -111,6 +127,11 @@ internal object ViolationDiagnostics {
             append("  Hint: ")
             append(remediationHint(violation.rule))
             append('\n')
+            TOOLING_HINTS[violation.rule]?.let { tooling ->
+                append("  Tooling: ")
+                append(tooling)
+                append('\n')
+            }
             if (violation.stackTrace.isNotEmpty()) {
                 append("  Stack:\n")
                 for (line in StackTraceFormatter.formatStack(violation.stackTrace, indent = "    ")) {
@@ -340,6 +361,26 @@ internal object ViolationDiagnostics {
         diagnostics: BarrierTimeoutDiagnostics,
     ) {
         when {
+            diagnostics.ioUringSubmissionsObserved > 0 -> {
+                sb
+                    .append("Diagnosis: Observed ")
+                    .append(diagnostics.ioUringSubmissionsObserved)
+                    .append(" io_uring submission syscall(s); seccomp_unotify cannot inspect SQE/CQE ring entries.\n")
+                sb
+                    .append("Hint: Switch the test transport from io_uring to epoll/NIO for barrier synchronization. ")
+                    .append("Tooling: Use eBPF io_uring tracepoints or strace-equivalent ring tracing when io_uring is required.\n")
+            }
+            arrived == 0 &&
+                diagnostics.observedCandidateSyscalls == 0 &&
+                diagnostics.nonMatchingTargetWrites == 0 &&
+                diagnostics.timedOut -> {
+                sb
+                    .append("Diagnosis: Observed 0 candidate syscalls during the barrier window ")
+                    .append("(work may be pure in-memory/user-space or never reached the kernel).\n")
+                sb
+                    .append("Hint: Verify the scoped block actually executes the target I/O. ")
+                    .append("Tooling: For pure in-memory JVM concurrency interleavings, use Lincheck or JCStress.\n")
+            }
             tlsDetected && !diagnostics.isStackAwareMatcher -> {
                 sb
                     .append("Diagnosis: TLS application-data ciphertext (0x17 0x03) was observed on matching sockets, ")

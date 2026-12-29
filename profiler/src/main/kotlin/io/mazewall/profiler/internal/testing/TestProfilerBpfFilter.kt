@@ -34,44 +34,21 @@ internal object TestProfilerBpfFilter {
     private const val FUTEX_CMD_MASK = 0x7f
     private const val FUTEX_WAIT = 0
     private const val FUTEX_WAIT_BITSET = 9
+    private const val MMAP_PROT_ARG_INDEX = 2
+    private const val MMAP_FLAGS_ARG_INDEX = 3
+    private const val MMAP_FD_ARG_INDEX = 4
+    private const val MAP_ANONYMOUS = 0x20
+    private const val PROT_EXEC = 0x4
+    private const val FD_NEGATIVE_SIGN_BIT = Int.MIN_VALUE
 
     fun compile(arch: Arch): BpfProgram<BpfStatus.Verified> {
-        val futexNr = Syscall.FUTEX.numberFor(arch)
-        val customRules =
-            if (futexNr >= 0) {
-                val opOffset = Layouts.SECCOMP_DATA_ARGS_OFFSET.toInt() + FUTEX_OP_ARG_INDEX * ARG_STRIDE_BYTES
-                val valOffset = Layouts.SECCOMP_DATA_ARGS_OFFSET.toInt() + FUTEX_VAL_ARG_INDEX * ARG_STRIDE_BYTES
-                val val3Offset = Layouts.SECCOMP_DATA_ARGS_OFFSET.toInt() + FUTEX_VAL3_ARG_INDEX * ARG_STRIDE_BYTES
-                listOf(
-                    BpfCustomRule(syscallNumbers = listOf(futexNr), label = "test_futex") {
-                        val checkRegularLabel = nextLabel("futex_check_regular")
-                        val notifyLabel = nextLabel("futex_wait_notify")
-                        val allowLabel = nextLabel("futex_other_allow")
-                        // Allow only the dedicated Two-Step TSYNC installer handshake futex triplet.
-                        loadAbsolute(opOffset)
-                        jumpIfEqual(HANDSHAKE_FUTEX_OP, jf = checkRegularLabel)
-                        loadAbsolute(valOffset)
-                        jumpIfEqual(HANDSHAKE_FUTEX_VAL, jf = checkRegularLabel)
-                        loadAbsolute(val3Offset)
-                        jumpIfEqual(HANDSHAKE_FUTEX_BITSET, jt = allowLabel, jf = checkRegularLabel)
-                        mark(checkRegularLabel)
-                        loadAbsolute(opOffset)
-                        and(FUTEX_CMD_MASK)
-                        jumpIfEqual(FUTEX_WAIT, jt = notifyLabel)
-                        jumpIfEqual(FUTEX_WAIT_BITSET, jt = notifyLabel, jf = allowLabel)
-                        mark(notifyLabel)
-                        notifyUser()
-                        mark(allowLabel)
-                        allow()
-                    },
-                )
-            } else {
-                emptyList()
-            }
+        val futexRule = buildFutexRule(arch)
+        val mmapRule = buildMmapRule(arch)
+        val customRules = listOfNotNull(futexRule, mmapRule)
         val notifyNumbers =
             TestSyscallCatalog.monitored
                 .asSequence()
-                .filter { it != Syscall.FUTEX }
+                .filter { it != Syscall.FUTEX && it != Syscall.MMAP }
                 .map { it.numberFor(arch) }
                 .filter { it >= 0 }
                 .distinct()
@@ -93,6 +70,55 @@ internal object TestProfilerBpfFilter {
                 enforceJvmFloorDisjointness = false,
             ),
         )
+    }
+
+    private fun buildFutexRule(arch: Arch): BpfCustomRule? {
+        val futexNr = Syscall.FUTEX.numberFor(arch)
+        if (futexNr < 0) return null
+        val opOffset = Layouts.SECCOMP_DATA_ARGS_OFFSET.toInt() + FUTEX_OP_ARG_INDEX * ARG_STRIDE_BYTES
+        val valOffset = Layouts.SECCOMP_DATA_ARGS_OFFSET.toInt() + FUTEX_VAL_ARG_INDEX * ARG_STRIDE_BYTES
+        val val3Offset = Layouts.SECCOMP_DATA_ARGS_OFFSET.toInt() + FUTEX_VAL3_ARG_INDEX * ARG_STRIDE_BYTES
+        return BpfCustomRule(syscallNumbers = listOf(futexNr), label = "test_futex") {
+            val checkRegularLabel = nextLabel("futex_check_regular")
+            val notifyLabel = nextLabel("futex_wait_notify")
+            val allowLabel = nextLabel("futex_other_allow")
+            // Allow only the dedicated Two-Step TSYNC installer handshake futex triplet.
+            loadAbsolute(opOffset)
+            jumpIfEqual(HANDSHAKE_FUTEX_OP, jf = checkRegularLabel)
+            loadAbsolute(valOffset)
+            jumpIfEqual(HANDSHAKE_FUTEX_VAL, jf = checkRegularLabel)
+            loadAbsolute(val3Offset)
+            jumpIfEqual(HANDSHAKE_FUTEX_BITSET, jt = allowLabel, jf = checkRegularLabel)
+            mark(checkRegularLabel)
+            loadAbsolute(opOffset)
+            and(FUTEX_CMD_MASK)
+            jumpIfEqual(FUTEX_WAIT, jt = notifyLabel)
+            jumpIfEqual(FUTEX_WAIT_BITSET, jt = notifyLabel, jf = allowLabel)
+            mark(notifyLabel)
+            notifyUser()
+            mark(allowLabel)
+            allow()
+        }
+    }
+
+    private fun buildMmapRule(arch: Arch): BpfCustomRule? {
+        val mmapNr = Syscall.MMAP.numberFor(arch)
+        if (mmapNr < 0) return null
+        val protOffset = Layouts.SECCOMP_DATA_ARGS_OFFSET.toInt() + MMAP_PROT_ARG_INDEX * ARG_STRIDE_BYTES
+        val flagsOffset = Layouts.SECCOMP_DATA_ARGS_OFFSET.toInt() + MMAP_FLAGS_ARG_INDEX * ARG_STRIDE_BYTES
+        val fdOffset = Layouts.SECCOMP_DATA_ARGS_OFFSET.toInt() + MMAP_FD_ARG_INDEX * ARG_STRIDE_BYTES
+        return BpfCustomRule(syscallNumbers = listOf(mmapNr), label = "test_mmap") {
+            val allowLabel = nextLabel("mmap_allow")
+            loadAbsolute(flagsOffset)
+            jumpIfSet(MAP_ANONYMOUS, jt = allowLabel)
+            loadAbsolute(protOffset)
+            jumpIfSet(PROT_EXEC, jt = allowLabel)
+            loadAbsolute(fdOffset)
+            jumpIfSet(FD_NEGATIVE_SIGN_BIT, jt = allowLabel)
+            notifyUser()
+            mark(allowLabel)
+            allow()
+        }
     }
 
     /** Compiles a verified allow-all filter used strictly for Step 2 `SECCOMP_FILTER_FLAG_TSYNC`. */

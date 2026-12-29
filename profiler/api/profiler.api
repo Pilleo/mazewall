@@ -268,6 +268,8 @@ public abstract interface class io/mazewall/profiler/api/IntThrowingConsumer {
 public final class io/mazewall/profiler/api/IoBoundarySpec {
 	public static final field Companion Lio/mazewall/profiler/api/IoBoundarySpec$Companion;
 	public static final fun builder ()Lio/mazewall/profiler/api/IoBoundarySpec$Builder;
+	public final fun getAllowFileBackedMmap ()Z
+	public final fun getAllowIoUring ()Z
 	public final fun getCaptureStackTraces ()Z
 	public final fun getDbPorts ()Ljava/util/Set;
 	public final fun getDbUnixPrefixes ()Ljava/util/Set;
@@ -287,6 +289,12 @@ public final class io/mazewall/profiler/api/IoBoundarySpec {
 }
 
 public final class io/mazewall/profiler/api/IoBoundarySpec$Builder {
+	public final fun allowFileBackedMmap ()Lio/mazewall/profiler/api/IoBoundarySpec$Builder;
+	public final fun allowFileBackedMmap (Z)Lio/mazewall/profiler/api/IoBoundarySpec$Builder;
+	public static synthetic fun allowFileBackedMmap$default (Lio/mazewall/profiler/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Lio/mazewall/profiler/api/IoBoundarySpec$Builder;
+	public final fun allowIoUring ()Lio/mazewall/profiler/api/IoBoundarySpec$Builder;
+	public final fun allowIoUring (Z)Lio/mazewall/profiler/api/IoBoundarySpec$Builder;
+	public static synthetic fun allowIoUring$default (Lio/mazewall/profiler/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Lio/mazewall/profiler/api/IoBoundarySpec$Builder;
 	public final fun build ()Lio/mazewall/profiler/api/IoBoundarySpec;
 	public final fun captureStackTraces ()Lio/mazewall/profiler/api/IoBoundarySpec$Builder;
 	public final fun captureStackTraces (Z)Lio/mazewall/profiler/api/IoBoundarySpec$Builder;
@@ -432,6 +440,8 @@ public final class io/mazewall/profiler/api/NetworkEndpoint {
 public final class io/mazewall/profiler/api/NonBlockingSpec {
 	public static final field Companion Lio/mazewall/profiler/api/NonBlockingSpec$Companion;
 	public static final fun builder ()Lio/mazewall/profiler/api/NonBlockingSpec$Builder;
+	public final fun getAllowFileBackedMmap ()Z
+	public final fun getAllowIoUring ()Z
 	public final fun getAllowedBlockingCalls ()Ljava/util/Set;
 	public final fun getCaptureStackTraces ()Z
 	public final fun getExcludedThreadNameRegex ()Lkotlin/text/Regex;
@@ -455,6 +465,12 @@ public final class io/mazewall/profiler/api/NonBlockingSpec$AllowedBlockingCall 
 public final class io/mazewall/profiler/api/NonBlockingSpec$Builder {
 	public final fun allowBlockingCallsInside (Ljava/lang/Class;Ljava/lang/String;)Lio/mazewall/profiler/api/NonBlockingSpec$Builder;
 	public final fun allowBlockingCallsInside (Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/profiler/api/NonBlockingSpec$Builder;
+	public final fun allowFileBackedMmap ()Lio/mazewall/profiler/api/NonBlockingSpec$Builder;
+	public final fun allowFileBackedMmap (Z)Lio/mazewall/profiler/api/NonBlockingSpec$Builder;
+	public static synthetic fun allowFileBackedMmap$default (Lio/mazewall/profiler/api/NonBlockingSpec$Builder;ZILjava/lang/Object;)Lio/mazewall/profiler/api/NonBlockingSpec$Builder;
+	public final fun allowIoUring ()Lio/mazewall/profiler/api/NonBlockingSpec$Builder;
+	public final fun allowIoUring (Z)Lio/mazewall/profiler/api/NonBlockingSpec$Builder;
+	public static synthetic fun allowIoUring$default (Lio/mazewall/profiler/api/NonBlockingSpec$Builder;ZILjava/lang/Object;)Lio/mazewall/profiler/api/NonBlockingSpec$Builder;
 	public final fun build ()Lio/mazewall/profiler/api/NonBlockingSpec;
 	public final fun captureStackTraces ()Lio/mazewall/profiler/api/NonBlockingSpec$Builder;
 	public final fun captureStackTraces (Z)Lio/mazewall/profiler/api/NonBlockingSpec$Builder;
@@ -1213,6 +1229,8 @@ public final class io/mazewall/profiler/api/ViolationRule : java/lang/Enum {
 	public static final field MAX_DB_BYTES_EXCEEDED Lio/mazewall/profiler/api/ViolationRule;
 	public static final field MAX_DB_ROUNDTRIPS_EXCEEDED Lio/mazewall/profiler/api/ViolationRule;
 	public static final field ORPHANED_ASYNC_IO Lio/mazewall/profiler/api/ViolationRule;
+	public static final field UNOBSERVABLE_FILE_BACKED_MMAP Lio/mazewall/profiler/api/ViolationRule;
+	public static final field UNOBSERVABLE_IO_URING_BYPASS Lio/mazewall/profiler/api/ViolationRule;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/profiler/api/ViolationRule;
 	public static fun values ()[Lio/mazewall/profiler/api/ViolationRule;

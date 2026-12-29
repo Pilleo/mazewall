@@ -15,6 +15,8 @@ internal data class IoBoundaryRules(
     val forbidConcurrentFdSharing: Boolean,
     val forbidOrphanedAsyncIo: Boolean,
     val forbidFdLeaks: Boolean,
+    val allowIoUring: Boolean = false,
+    val allowFileBackedMmap: Boolean = false,
 )
 
 internal data class IoBoundaryBudgets(
@@ -49,6 +51,8 @@ public class IoBoundarySpec private constructor(
     public val forbidConcurrentFdSharing: Boolean get() = rules.forbidConcurrentFdSharing
     public val forbidOrphanedAsyncIo: Boolean get() = rules.forbidOrphanedAsyncIo
     public val forbidFdLeaks: Boolean get() = rules.forbidFdLeaks
+    public val allowIoUring: Boolean get() = rules.allowIoUring
+    public val allowFileBackedMmap: Boolean get() = rules.allowFileBackedMmap
     public val maxDbRoundtrips: Int? get() = budgets.maxDbRoundtrips
     public val maxDbBytesTransferred: Long? get() = budgets.maxDbBytesTransferred
     public val maxActiveDbSockets: Int? get() = budgets.maxActiveDbSockets
@@ -68,6 +72,8 @@ public class IoBoundarySpec private constructor(
         private var forbidConcurrentFdSharing: Boolean = false
         private var forbidOrphanedAsyncIo: Boolean = false
         private var forbidFdLeaks: Boolean = false
+        private var allowIoUring: Boolean = false
+        private var allowFileBackedMmap: Boolean = false
         private var maxDbRoundtrips: Int? = null
         private var maxDbBytesTransferred: Long? = null
         private var maxActiveDbSockets: Int? = null
@@ -136,6 +142,14 @@ public class IoBoundarySpec private constructor(
         @JvmOverloads
         public fun forbidFdLeaks(enabled: Boolean = true): Builder = apply { this.forbidFdLeaks = enabled }
 
+        /** Allows `io_uring` submissions inside this scope; defaults to `false` (fail-closed blind-spot detection). */
+        @JvmOverloads
+        public fun allowIoUring(enabled: Boolean = true): Builder = apply { this.allowIoUring = enabled }
+
+        /** Allows non-exempt file-backed `mmap(2)` mappings inside this scope; defaults to `false` (fail-closed). */
+        @JvmOverloads
+        public fun allowFileBackedMmap(enabled: Boolean = true): Builder = apply { this.allowFileBackedMmap = enabled }
+
         public fun maxDbRoundtrips(limit: Int): Builder =
             apply {
                 require(limit >= 0) { "maxDbRoundtrips must be non-negative" }
@@ -177,6 +191,8 @@ public class IoBoundarySpec private constructor(
                         forbidConcurrentFdSharing = forbidConcurrentFdSharing,
                         forbidOrphanedAsyncIo = forbidOrphanedAsyncIo,
                         forbidFdLeaks = forbidFdLeaks,
+                        allowIoUring = allowIoUring,
+                        allowFileBackedMmap = allowFileBackedMmap,
                     ),
                 budgets = IoBoundaryBudgets(maxDbRoundtrips, maxDbBytesTransferred, maxActiveDbSockets),
                 captureStackTraces = captureStackTraces,

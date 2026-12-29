@@ -28,6 +28,8 @@ internal class IoEventMeta(
     val notifId: Long = 0L,
     val hasPathWriteIntent: Boolean = false,
     val stackProvider: (() -> List<StackTraceElement>)? = null,
+    val mmapFlags: Int = 0,
+    val mmapProt: Int = 0,
 )
 
 internal class IoSyscallObservation(
@@ -74,9 +76,30 @@ internal class IoBoundaryEvaluator(
         evaluateDns(obs)
         evaluateExternalNetwork(obs)
         evaluateDiskIo(obs)
+        evaluateMmap(obs)
         if (obs.fdMeta?.kind == FdKind.DB_SOCKET && fdKey != null) {
             evaluateDbSocket(obs, fdKey)
         }
+    }
+
+    private fun evaluateMmap(obs: IoSyscallObservation) {
+        if (obs.syscall != Syscall.MMAP || spec.allowFileBackedMmap) return
+        val path = obs.pathOperand ?: obs.fdMeta?.path
+        if (BlindSpotRules.isExemptMmap(path, obs.eventMeta.mmapFlags, obs.eventMeta.mmapProt)) return
+        recordViolation(
+            obs,
+            ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP,
+            "File-backed mmap(2) on ${path ?: "<unreadable-path>"}",
+        )
+    }
+
+    private fun recordIoUringBypass(obs: IoSyscallObservation) {
+        if (spec.allowIoUring) return
+        recordViolation(
+            obs,
+            ViolationRule.UNOBSERVABLE_IO_URING_BYPASS,
+            "io_uring submission syscall ${obs.syscall.linuxName} bypasses seccomp_unotify inspection",
+        )
     }
 
     fun onCommit(
@@ -606,6 +629,23 @@ internal class IoBoundaryEvaluator(
                     trappedSyscall = ctx.syscall,
                 )
             if (InternalSnapshotGuard.isActive(initialCorr.logicalThreadId, ctx.tid)) return
+            if (!afterClose && BlindSpotRules.isIoUringSubmission(ctx.syscall, ctx.args)) {
+                val lazyStack = lazyStackProvider(ctx, spec, initialCorr)
+                evaluator.recordIoUringBypass(
+                    IoSyscallObservation(
+                        syscall = ctx.syscall,
+                        syscallNumber = ctx.syscallNumber,
+                        fdMeta = null,
+                        pathOperand = null,
+                        correlation = initialCorr,
+                        offsetMillis = computeOffsetMillis(startNanos, closeNanos, afterClose),
+                        afterScopeClose = false,
+                        isScopeAffiliated = true,
+                        eventMeta = IoEventMeta(tid = ctx.tid, notifId = ctx.notifId, stackProvider = lazyStack),
+                    ),
+                )
+                return
+            }
             val isAffiliated =
                 if (afterClose) {
                     ActiveTaskRegistry.isScopeAffiliated(scopeId, initialCorr.logicalThreadId, ctx.tid)
@@ -614,16 +654,7 @@ internal class IoBoundaryEvaluator(
                 }
             val fdMeta = inspectFdForNotif(ctx, classifierConfig)
             if (!isAffiliated && !(afterClose && evaluator.isTouchedFd(fdMeta))) return
-            val lazyStack =
-                if (spec.captureStackTraces) {
-                    {
-                        ActiveTaskRegistry
-                            .resolveAtFreeze(ctx.tid, initialCorr.osThreadName, trappedSyscall = ctx.syscall)
-                            .stackTrace
-                    }
-                } else {
-                    { emptyList() }
-                }
+            val lazyStack = lazyStackProvider(ctx, spec, initialCorr)
             var path: String? = null
             var pathWriteIntent = false
             if (ctx.syscall in PATH_DISK_SYSCALLS) {
@@ -634,6 +665,7 @@ internal class IoBoundaryEvaluator(
                     }
                 }
             }
+            val isMmap = ctx.syscall == Syscall.MMAP
             evaluator.evaluateSyscall(
                 IoSyscallObservation(
                     syscall = ctx.syscall,
@@ -650,17 +682,34 @@ internal class IoBoundaryEvaluator(
                             notifId = ctx.notifId,
                             hasPathWriteIntent = pathWriteIntent,
                             stackProvider = lazyStack,
+                            mmapFlags = if (isMmap) BlindSpotRules.mmapFlags(ctx.args) else 0,
+                            mmapProt = if (isMmap) BlindSpotRules.mmapProt(ctx.args) else 0,
                         ),
                 ),
             )
         }
 
+        private fun lazyStackProvider(
+            ctx: InspectedNotifContext,
+            spec: IoBoundarySpec,
+            initialCorr: TaskCorrelation,
+        ): () -> List<StackTraceElement> =
+            if (spec.captureStackTraces) {
+                {
+                    ActiveTaskRegistry
+                        .resolveAtFreeze(ctx.tid, initialCorr.osThreadName, trappedSyscall = ctx.syscall)
+                        .stackTrace
+                }
+            } else {
+                { emptyList() }
+            }
+
         private fun inspectFdForNotif(
             ctx: InspectedNotifContext,
             classifierConfig: FdClassifierConfig,
         ): ObservedFdMetadata? {
-            if (ctx.syscall !in FD_ARG_SYSCALLS) return null
-            val fd = ctx.args.getOrElse(0) { -1L }.toInt()
+            if (ctx.syscall != Syscall.MMAP && ctx.syscall !in FD_ARG_SYSCALLS) return null
+            val fd = BlindSpotRules.fdArgFor(ctx.syscall, ctx.args)
             val connectTarget =
                 if (shouldReadConnectTarget(ctx.syscall)) {
                     NativeArena.ofConfined().use { arena ->

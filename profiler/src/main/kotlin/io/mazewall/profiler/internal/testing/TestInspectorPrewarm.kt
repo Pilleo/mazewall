@@ -84,6 +84,7 @@ internal fun prewarmInspectorRuntime(
     val _ = ActiveTaskRegistry.resolveAtFreeze(selfTid, captureStack = false)
     val _ = InternalSnapshotGuard.isActive(0L, -1)
     val _ = FdDescriptorTable.classifyFilePath("/dev/null")
+    val _ = BlindSpotRules.isExemptMmap("/dev/null", 0, 0)
     val _ = fdTable.inspect(0, FdClassifierConfig())
     val _ = PayloadMemoryReader.looksLikeTlsAppData(ByteArray(TLS_PREWARM_BYTES))
     val _ = LiveStackCorrelator.captureStackTrace(Thread.currentThread())
@@ -378,6 +379,7 @@ private val PREWARM_NONBLOCKING_SYSCALLS: List<Syscall> =
         Syscall.POLL,
         Syscall.NANOSLEEP,
         Syscall.FUTEX,
+        Syscall.MMAP,
     )
 
 private val PREWARM_CLASSES: List<Class<*>> =

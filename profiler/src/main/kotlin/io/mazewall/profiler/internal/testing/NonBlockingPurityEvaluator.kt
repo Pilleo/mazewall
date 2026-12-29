@@ -24,6 +24,9 @@ internal class NonBlockingEventMeta(
     val notifId: Long = 0L,
     val offsetMillis: Double = 0.0,
     val hasPathWriteIntent: Boolean = false,
+    val isIoUringSubmission: Boolean = false,
+    val mmapFlags: Int = 0,
+    val mmapProt: Int = 0,
 )
 
 internal class NonBlockingObservation(
@@ -83,10 +86,28 @@ internal class NonBlockingPurityEvaluator(
     internal fun hasPending(notifId: Long): Boolean = notifId > 0L && pendingByNotif.containsKey(notifId)
 
     internal fun classifyViolation(obs: NonBlockingObservation): Pair<ViolationRule, String>? =
-        classifySleepOrFutex(obs)
+        classifyBlindSpot(obs)
+            ?: classifySleepOrFutex(obs)
             ?: classifyPoll(obs)
             ?: classifyDiskIo(obs)
             ?: classifySocketIo(obs)
+
+    private fun classifyBlindSpot(obs: NonBlockingObservation): Pair<ViolationRule, String>? =
+        when {
+            !spec.allowIoUring && obs.eventMeta.isIoUringSubmission ->
+                ViolationRule.UNOBSERVABLE_IO_URING_BYPASS to
+                    "io_uring submission syscall ${obs.syscall.linuxName} bypasses seccomp_unotify inspection"
+            !spec.allowFileBackedMmap && obs.syscall == Syscall.MMAP -> {
+                val path = obs.pathOperand ?: obs.fdMeta?.path
+                if (BlindSpotRules.isExemptMmap(path, obs.eventMeta.mmapFlags, obs.eventMeta.mmapProt)) {
+                    null
+                } else {
+                    ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP to
+                        "File-backed mmap(2) on ${path ?: "<unreadable-path>"}"
+                }
+            }
+            else -> null
+        }
 
     fun onCommit(
         notifId: Long,
@@ -494,6 +515,7 @@ internal class NonBlockingPurityEvaluator(
             }
             val started = startNanos.get()
             val offsetMs = if (started > 0L) (System.nanoTime() - started) / NANOS_PER_MILLI else 0.0
+            val isMmap = ctx.syscall == Syscall.MMAP
             return NonBlockingObservation(
                 syscall = ctx.syscall,
                 syscallNumber = ctx.syscallNumber,
@@ -507,6 +529,9 @@ internal class NonBlockingPurityEvaluator(
                         notifId = ctx.notifId,
                         offsetMillis = offsetMs,
                         hasPathWriteIntent = pathWriteIntent,
+                        isIoUringSubmission = BlindSpotRules.isIoUringSubmission(ctx.syscall, ctx.args),
+                        mmapFlags = if (isMmap) BlindSpotRules.mmapFlags(ctx.args) else 0,
+                        mmapProt = if (isMmap) BlindSpotRules.mmapProt(ctx.args) else 0,
                     ),
             )
         }
@@ -517,7 +542,8 @@ internal class NonBlockingPurityEvaluator(
             pollNonZero: Boolean,
         ): ObservedFdMetadata? =
             when {
-                ctx.syscall in FD_ARG_SYSCALLS -> ctx.fdTable.inspectMetadata(ctx.args.getOrElse(0) { -1L }.toInt(), config)
+                ctx.syscall == Syscall.MMAP || ctx.syscall in FD_ARG_SYSCALLS ->
+                    ctx.fdTable.inspectMetadata(BlindSpotRules.fdArgFor(ctx.syscall, ctx.args), config)
                 pollNonZero && ctx.syscall in BLOCKING_POLL_SYSCALLS -> resolveBlockingPollFdMetadata(ctx, config)
                 else -> null
             }

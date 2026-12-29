@@ -10,6 +10,7 @@ internal enum class TestSyscallCategory {
     FILESYSTEM,
     BLOCKING_SYNC,
     SLEEP,
+    IO_URING,
 }
 
 /**
@@ -53,6 +54,11 @@ internal object TestSyscallCatalog {
             Syscall.FSTATAT to TestSyscallCategory.FILESYSTEM,
             Syscall.UNLINK to TestSyscallCategory.FILESYSTEM,
             Syscall.UNLINKAT to TestSyscallCategory.FILESYSTEM,
+            Syscall.MMAP to TestSyscallCategory.FILESYSTEM,
+            // io_uring blind-spot detection
+            Syscall.IO_URING_SETUP to TestSyscallCategory.IO_URING,
+            Syscall.IO_URING_ENTER to TestSyscallCategory.IO_URING,
+            Syscall.IO_URING_REGISTER to TestSyscallCategory.IO_URING,
             // Blocking sync, sleep, and wait/poll syscalls
             Syscall.FUTEX to TestSyscallCategory.BLOCKING_SYNC,
             Syscall.FUTEX_WAITV to TestSyscallCategory.BLOCKING_SYNC,

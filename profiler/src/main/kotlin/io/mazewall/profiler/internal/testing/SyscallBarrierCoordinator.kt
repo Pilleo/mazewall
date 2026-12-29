@@ -61,6 +61,20 @@ internal class SyscallBarrierCoordinator(
     private var phase: BarrierPhase = BarrierPhase.Waiting
     private var telemetry: BarrierTelemetry = BarrierTelemetry()
 
+    fun recordCandidateSyscall() {
+        synchronized(lock) {
+            if (phase !is BarrierPhase.Waiting) return
+            telemetry = telemetry.copy(observedCandidateSyscalls = telemetry.observedCandidateSyscalls + 1)
+        }
+    }
+
+    fun recordIoUringSubmission() {
+        synchronized(lock) {
+            if (phase !is BarrierPhase.Waiting) return
+            telemetry = telemetry.copy(ioUringSubmissionsObserved = telemetry.ioUringSubmissionsObserved + 1)
+        }
+    }
+
     fun recordTlsSample(observedTls: Boolean) {
         if (!observedTls) return
         synchronized(lock) {
@@ -263,6 +277,8 @@ internal class SyscallBarrierCoordinator(
                     lastNearMissPreview = snapshot.lastNearMissPreview,
                     lastNearMissOrigin = snapshot.lastNearMissOrigin,
                     isStackAwareMatcher = barrier.matcher is StackAwareSyscallMatcher,
+                    observedCandidateSyscalls = snapshot.observedCandidateSyscalls,
+                    ioUringSubmissionsObserved = snapshot.ioUringSubmissionsObserved,
                 ),
         )
 
@@ -274,6 +290,8 @@ internal class SyscallBarrierCoordinator(
         val lastNearMissPreview: String? = null,
         val lastNearMissOrigin: String? = null,
         val inspectionTimeouts: Int = 0,
+        val observedCandidateSyscalls: Int = 0,
+        val ioUringSubmissionsObserved: Int = 0,
     )
 
     private sealed interface BarrierPhase {
@@ -528,7 +546,11 @@ internal class SyscallBarrierCoordinator(
             config: FdClassifierConfig,
             holdTimeoutMs: Int,
         ): NotifDecision {
+            if (BlindSpotRules.isIoUringSubmission(ctx.syscall, ctx.args)) {
+                coordinator.recordIoUringSubmission()
+            }
             if (!shouldInspectSyscall(barrier.matcher, ctx.syscall)) return NotifDecision.Continue
+            coordinator.recordCandidateSyscall()
             val isWritePayload = ctx.syscall in WRITE_LIKE_SYSCALLS
             val isWriteIntent = isWritePayload || hasOpenWriteIntent(ctx)
             val fdMeta = inspectFdMetadata(ctx, isWritePayload, config)

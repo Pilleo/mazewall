@@ -677,6 +677,8 @@ internal class TestSupervisorDaemonMode(
                         TestSyscallCategory.NETWORK_SOCKET,
                         TestSyscallCategory.FILESYSTEM,
                         -> TestProfilerRuntime.RULE_IO_BOUNDARY or TestProfilerRuntime.RULE_NON_BLOCKING
+                        TestSyscallCategory.IO_URING ->
+                            TestProfilerRuntime.RULE_IO_BOUNDARY or TestProfilerRuntime.RULE_NON_BLOCKING or TestProfilerRuntime.RULE_BARRIER
                         TestSyscallCategory.BLOCKING_SYNC,
                         TestSyscallCategory.SLEEP,
                         -> TestProfilerRuntime.RULE_NON_BLOCKING
