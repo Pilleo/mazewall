@@ -59,6 +59,7 @@ class CorridorSealCommandTest {
             )
         assertEquals(0, exit)
         val output = stdout.toString(StandardCharsets.UTF_8)
+        assertTrue(output.contains("corridor_plan=${fixture.planPath}"))
         assertTrue(output.contains("dump_class=io/mazewall/enforcer/api/execution/LiveCorridorProbeMain"))
         assertTrue(output.contains("target_main=com.example.seal.SealFixture"))
         assertTrue(output.contains("target_arg=--port=8080"))
@@ -468,6 +469,43 @@ class CorridorSealCommandTest {
                 ),
             )
         }
+    }
+
+    @Test
+    fun `verifyManifestCorridorPlan enforces single file row matching expected sha256`() {
+        val expectedSha = "a".repeat(64)
+        val otherSha = "b".repeat(64)
+        val manifestPath = tempDir.resolve("distribution.v1").toAbsolutePath().normalize()
+
+        // Missing file
+        assertTrue(CorridorSealCommand.verifyManifestCorridorPlan(manifestPath, expectedSha)!!.contains("missing"))
+
+        // Valid single row
+        val validRow = "ARTIFACT\t10\tcorridor_plan\tfile\tL3RtcC9wbGFu\t$expectedSha\tsha256:$expectedSha\tc291cmNl"
+        Files.writeString(manifestPath, "MAZEWALL-MANIFEST\t2\n$validRow\nEND\n")
+        assertEquals(null, CorridorSealCommand.verifyManifestCorridorPlan(manifestPath, expectedSha))
+
+        // Missing corridor_plan row
+        Files.writeString(manifestPath, "MAZEWALL-MANIFEST\t2\nARTIFACT\t0\tagent\telf\tL2E\t$expectedSha\tab\tc291cmNl\nEND\n")
+        assertTrue(CorridorSealCommand.verifyManifestCorridorPlan(manifestPath, expectedSha)!!.contains("found 0"))
+
+        // Duplicate corridor_plan row
+        Files.writeString(manifestPath, "MAZEWALL-MANIFEST\t2\n$validRow\n$validRow\nEND\n")
+        assertTrue(CorridorSealCommand.verifyManifestCorridorPlan(manifestPath, expectedSha)!!.contains("found 2"))
+
+        // Wrong artifact kind
+        Files.writeString(
+            manifestPath,
+            "MAZEWALL-MANIFEST\t2\nARTIFACT\t10\tcorridor_plan\telf\tL3RtcC9wbGFu\t$expectedSha\tab\tc291cmNl\nEND\n",
+        )
+        assertTrue(CorridorSealCommand.verifyManifestCorridorPlan(manifestPath, expectedSha)!!.contains("kind 'file'"))
+
+        // SHA-256 mismatch
+        Files.writeString(
+            manifestPath,
+            "MAZEWALL-MANIFEST\t2\nARTIFACT\t10\tcorridor_plan\tfile\tL3RtcC9wbGFu\t$otherSha\tsha256:$otherSha\tc291cmNl\nEND\n",
+        )
+        assertTrue(CorridorSealCommand.verifyManifestCorridorPlan(manifestPath, expectedSha)!!.contains("sha256 mismatch"))
     }
 
     private data class ExportedFixture(

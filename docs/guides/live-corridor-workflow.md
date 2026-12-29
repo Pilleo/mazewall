@@ -124,7 +124,7 @@ java -cp /path/to/profiler-and-runtime-jars io.mazewall.profiler.api.LiveCorrido
   --dry-run
 ```
 
-Re-run without `--dry-run` to execute the probe JVM (`io.mazewall.enforcer.api.execution.LiveCorridorProbeMain`) with `-agentpath:<probe-agent>=<spec.conf>`, emit `distribution.v1` (`MAZEWALL-MANIFEST 2`) and `startup-binding.v1` into `live_dir`, and print the exact canonical closed-grammar production launch command:
+Re-run without `--dry-run` to execute the probe JVM (`io.mazewall.enforcer.api.execution.LiveCorridorProbeMain`) with `-agentpath:<probe-agent>=<spec.conf>`, emit `distribution.v1` (`MAZEWALL-MANIFEST 2`, including the pinned `ARTIFACT file corridor_plan` row binding `live-corridors.json` under the same trust root as the code) and `startup-binding.v1` into `live_dir`, verify the emitted `corridor_plan` SHA-256 matches `--plan`, and print the exact canonical closed-grammar production launch command:
 
 ```bash
 /abs/path/to/java \

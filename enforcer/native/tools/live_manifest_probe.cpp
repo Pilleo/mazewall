@@ -43,6 +43,8 @@ struct Spec {
     std::string target_main;
     std::string live_dir = "/etc/mazewall/live";
     bool has_live_dir = false;
+    std::string corridor_plan;
+    bool has_corridor_plan = false;
     std::vector<std::string> target_args;
     std::vector<std::pair<std::string, std::string>> witnesses;
     std::map<std::size_t, std::string> mp_roles;
@@ -155,6 +157,87 @@ bool sha256_file(const std::string& path, std::string& out_hex) {
     if (!sha.finish(digest)) return false;
     out_hex = bytes_to_hex(digest.data(), digest.size());
     return true;
+}
+
+bool sha256_regular_file_nofollow(const std::string& path, std::string& out_hex, std::string& err) {
+    if (!valid_live_dir_path(path)) {
+        err = "invalid corridor_plan path: " + path;
+        return false;
+    }
+    int dir_fd = ::open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (dir_fd < 0) {
+        err = "cannot open root directory for corridor_plan verification";
+        return false;
+    }
+    std::size_t start = 1;
+    while (true) {
+        const auto slash = path.find('/', start);
+        const bool last = slash == std::string::npos;
+        const auto part = path.substr(start, last ? std::string::npos : slash - start);
+        const int flags = last ? (O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
+                               : (O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        const int next = ::openat(dir_fd, part.c_str(), flags);
+        const int open_err = next < 0 ? errno : 0;
+        const int close_err = ::close(dir_fd) == 0 ? 0 : errno;
+        if (open_err != 0 || close_err != 0) {
+            if (next >= 0) (void)::close(next);
+            err = "cannot open corridor_plan without following symlinks: " + path;
+            return false;
+        }
+        if (!last) {
+            dir_fd = next;
+            start = slash + 1;
+            continue;
+        }
+        struct stat before{};
+        if (::fstat(next, &before) != 0 || !S_ISREG(before.st_mode)
+                || before.st_size < 0 || static_cast<std::uint64_t>(before.st_size) > (std::uint64_t{1} << 30)) {
+            (void)::close(next);
+            err = "corridor_plan must be a regular file within size limit: " + path;
+            return false;
+        }
+        mazewall::profiler::integrity::Sha256 sha;
+        std::array<std::uint8_t, 65536> buf{};
+        std::uint64_t total = 0;
+        bool ok = true;
+        while (true) {
+            const ssize_t n = ::read(next, buf.data(), buf.size());
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                ok = false;
+                break;
+            }
+            if (n == 0) break;
+            if (static_cast<std::uint64_t>(n) > (std::uint64_t{1} << 30) - total
+                    || !sha.update(buf.data(), static_cast<std::size_t>(n))) {
+                ok = false;
+                break;
+            }
+            total += static_cast<std::uint64_t>(n);
+        }
+        struct stat after{};
+        if (ok && (::fstat(next, &after) != 0 || total != static_cast<std::uint64_t>(before.st_size)
+                || before.st_dev != after.st_dev || before.st_ino != after.st_ino
+                || before.st_size != after.st_size
+                || before.st_mtim.tv_sec != after.st_mtim.tv_sec
+                || before.st_mtim.tv_nsec != after.st_mtim.tv_nsec
+                || before.st_ctim.tv_sec != after.st_ctim.tv_sec
+                || before.st_ctim.tv_nsec != after.st_ctim.tv_nsec)) {
+            ok = false;
+        }
+        const bool closed = ::close(next) == 0;
+        if (!ok || !closed) {
+            err = "failed reading stable corridor_plan file: " + path;
+            return false;
+        }
+        std::array<std::uint8_t, 32> digest{};
+        if (!sha.finish(digest)) {
+            err = "failed finalizing sha256 for corridor_plan: " + path;
+            return false;
+        }
+        out_hex = bytes_to_hex(digest.data(), digest.size());
+        return true;
+    }
 }
 
 bool read_elf_build_id_from_file(const std::string& path, std::string& out_hex) {
@@ -432,6 +515,17 @@ bool parse_spec(const std::string& path, Spec& spec, std::string& err) {
             }
             spec.live_dir = val;
             spec.has_live_dir = true;
+        } else if (key == "corridor_plan") {
+            if (spec.has_corridor_plan) {
+                err = "duplicate corridor_plan spec key";
+                return false;
+            }
+            if (!valid_live_dir_path(val)) {
+                err = "invalid corridor_plan path: " + val;
+                return false;
+            }
+            spec.corridor_plan = val;
+            spec.has_corridor_plan = true;
         } else if (key == "target_arg") {
             spec.target_args.push_back(val);
         } else if (key == "witness") {
@@ -977,7 +1071,7 @@ bool dump_manifest(JNIEnv* env, std::string& err) {
         for (const auto& targ : spec.target_args) proc_args.push_back(targ);
     }
 
-    std::set<std::string> used_roles{"agent", "release", "modules"};
+    std::set<std::string> used_roles{"agent", "release", "modules", "corridor_plan"};
     std::set<std::string> seen_paths{spec.target_agent};
     std::vector<MappedElf> elfs;
     PhdrContext ctx{&elfs, &used_roles, &seen_paths, "", ""};
@@ -1353,6 +1447,20 @@ bool dump_manifest(JNIEnv* env, std::string& err) {
         }
         out << "ARTIFACT\t" << art_idx++ << "\t" << cp_role_names[i] << "\tfile\t"
             << base64url_encode(cp_paths[i]) << "\t" << fsha << "\tsha256:" << fsha
+            << "\t" << base64url_encode(spec.source) << "\n";
+    }
+    // Optional pinned corridor plan
+    if (spec.has_corridor_plan) {
+        if (!seen_paths.insert(spec.corridor_plan).second) {
+            err = "corridor_plan path duplicates another manifest artifact: " + spec.corridor_plan;
+            return false;
+        }
+        std::string plan_sha;
+        if (!sha256_regular_file_nofollow(spec.corridor_plan, plan_sha, err)) {
+            return false;
+        }
+        out << "ARTIFACT\t" << art_idx++ << "\tcorridor_plan\tfile\t"
+            << base64url_encode(spec.corridor_plan) << "\t" << plan_sha << "\tsha256:" << plan_sha
             << "\t" << base64url_encode(spec.source) << "\n";
     }
     for (std::size_t i = 0; i < mp_role_names.size(); ++i) {

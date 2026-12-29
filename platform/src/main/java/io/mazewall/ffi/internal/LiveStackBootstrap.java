@@ -101,6 +101,24 @@ final class LiveStackBootstrap {
         prepareWorker0();
     }
 
+    record PinnedCorridorPlan(String canonicalPath, String sha256) {
+        PinnedCorridorPlan {
+            Objects.requireNonNull(canonicalPath);
+            Objects.requireNonNull(sha256);
+        }
+    }
+
+    static Optional<PinnedCorridorPlan> pinnedPlan() {
+        String[] pair = pinnedPlan0();
+        if (pair == null) {
+            return Optional.empty();
+        }
+        if (pair.length != 2 || pair[0] == null || pair[1] == null) {
+            throw new IllegalStateException("live deployment: invalid pinned corridor_plan response");
+        }
+        return Optional.of(new PinnedCorridorPlan(pair[0], pair[1]));
+    }
+
     static void checkSeal(long installationId, long generation) {
         checkSeal0(installationId, generation);
     }
@@ -138,4 +156,6 @@ final class LiveStackBootstrap {
     private static native void prepareWorker0();
 
     private static native void checkSeal0(long installationId, long generation);
+
+    private static native String[] pinnedPlan0();
 }

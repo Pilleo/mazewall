@@ -1,11 +1,17 @@
 #include "live_startup_binding.hpp"
+#include "private_sha256.hpp"
 
+#include <array>
 #include <cstdlib>
+#include <fcntl.h>
 #include <iostream>
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <utility>
+#include <vector>
 
 using mazewall::profiler::integrity::parse_binding;
 using mazewall::profiler::integrity::Binding;
@@ -257,6 +263,111 @@ static void test_v2(const char* manifest_path) {
 
     // Verify absent conditional skipped in verify_artifacts_v2 (returns true when skipped? No, real files absent in fixture, so just confirm v1 untouched)
     require(!parse_manifest("MAZEWALL-MANIFEST\t3\nEND\n", m));
+
+    // Verify corridor_plan Artifact row parsing & duplicate rejection in Manifest v2
+    {
+        const std::string plan_path = "/tmp/mazewall-corridor-plan-parse-test.json";
+        const std::string plan_sha(64, 'b');
+        const std::string plan_row =
+            "ARTIFACT\t20\tcorridor_plan\tfile\t"
+            + mazewall::profiler::integrity::base64url_encode_canonical(plan_path)
+            + "\t" + plan_sha + "\tsha256:" + plan_sha + "\tdGVzdC1zb3VyY2U\n";
+        const auto mp_pos = valid_v2.find("MODULEPATH\t0\t");
+        require(mp_pos != std::string::npos);
+        const std::string with_plan = valid_v2.substr(0, mp_pos) + plan_row + valid_v2.substr(mp_pos);
+        Manifest parsed_with_plan;
+        require(parse_manifest(with_plan, parsed_with_plan));
+        require(parsed_with_plan.artifacts.size() == 21);
+        const auto& plan_art = parsed_with_plan.artifacts.back();
+        require(plan_art.role_name == "corridor_plan");
+        require(!plan_art.is_elf);
+        require(plan_art.path == plan_path);
+        require(plan_art.sha256 == plan_sha);
+
+        // Duplicate corridor_plan role must be rejected
+        const std::string dup_plan_row =
+            "ARTIFACT\t21\tcorridor_plan\tfile\t"
+            + mazewall::profiler::integrity::base64url_encode_canonical("/tmp/mazewall-corridor-plan-dup.json")
+            + "\t" + plan_sha + "\tsha256:" + plan_sha + "\tdGVzdC1zb3VyY2U\n";
+        const std::string with_dup_plan = valid_v2.substr(0, mp_pos) + plan_row + dup_plan_row + valid_v2.substr(mp_pos);
+        Manifest unchanged = parsed_with_plan;
+        require(!parse_manifest(with_dup_plan, unchanged));
+    }
+
+    // Verify corridor_plan regular file verification, tampered rejection, and symlink swap rejection
+    {
+        auto sha256_str = [](const std::string& data) -> std::string {
+            mazewall::profiler::integrity::Sha256 sha;
+            std::array<std::uint8_t, 32> digest{};
+            require(sha.update(reinterpret_cast<const std::uint8_t*>(data.data()), data.size()));
+            require(sha.finish(digest));
+            constexpr char hex[] = "0123456789abcdef";
+            std::string out;
+            out.reserve(64);
+            for (auto b : digest) { out.push_back(hex[b >> 4]); out.push_back(hex[b & 15]); }
+            return out;
+        };
+        auto write_regular = [](const std::string& path, const std::string& content) {
+            const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
+            require(fd >= 0);
+            std::size_t off = 0;
+            while (off < content.size()) {
+                const ssize_t n = ::write(fd, content.data() + off, content.size() - off);
+                require(n > 0);
+                off += static_cast<std::size_t>(n);
+            }
+            require(::close(fd) == 0);
+        };
+        const std::string tmp_dir = "/tmp/mazewall-corridor-plan-test-" + std::to_string(static_cast<long long>(::getpid()));
+        (void)::mkdir(tmp_dir.c_str(), 0700);
+        struct DirCleanup final {
+            std::string dir;
+            std::vector<std::string> files;
+            ~DirCleanup() {
+                for (const auto& f : files) (void)::unlink(f.c_str());
+                (void)::rmdir(dir.c_str());
+            }
+        } cleanup{tmp_dir, {}};
+
+        Manifest live_m;
+        live_m.version = 2;
+        for (std::size_t i = 0; i < 9; ++i) {
+            const std::string fpath = tmp_dir + "/art-" + std::to_string(i) + ".bin";
+            const std::string content = "artifact-body-" + std::to_string(i);
+            write_regular(fpath, content);
+            cleanup.files.push_back(fpath);
+            const std::string digest = sha256_str(content);
+            live_m.artifacts.push_back(mazewall::profiler::integrity::Artifact{
+                mazewall::profiler::integrity::ArtifactRole::ManagedFixture,
+                fpath, digest, "sha256:" + digest, "test", "art_" + std::to_string(i), false});
+        }
+        const std::string plan_path = tmp_dir + "/live-corridors.json";
+        const std::string plan_copy = tmp_dir + "/live-corridors-target.json";
+        const std::string plan_body = R"({"corridors":[]})";
+        write_regular(plan_path, plan_body);
+        cleanup.files.push_back(plan_path);
+        const std::string plan_sha = sha256_str(plan_body);
+        live_m.artifacts.push_back(mazewall::profiler::integrity::Artifact{
+            mazewall::profiler::integrity::ArtifactRole::ManagedFixture,
+            plan_path, plan_sha, "sha256:" + plan_sha, "test", "corridor_plan", false});
+
+        std::vector<mazewall::profiler::integrity::FileIdentity> measured;
+        require(mazewall::profiler::integrity::verify_artifacts(live_m, measured));
+        require(measured.size() == live_m.artifacts.size());
+
+        // Tampered file content must fail closed
+        write_regular(plan_path, R"({"corridors":["tampered"]})");
+        std::vector<mazewall::profiler::integrity::FileIdentity> tampered_measured;
+        require(!mazewall::profiler::integrity::verify_artifacts(live_m, tampered_measured));
+
+        // Symlink swap pointing to identical valid bytes must fail closed (O_NOFOLLOW)
+        write_regular(plan_copy, plan_body);
+        cleanup.files.push_back(plan_copy);
+        require(::unlink(plan_path.c_str()) == 0);
+        require(::symlink(plan_copy.c_str(), plan_path.c_str()) == 0);
+        std::vector<mazewall::profiler::integrity::FileIdentity> symlink_measured;
+        require(!mazewall::profiler::integrity::verify_artifacts(live_m, symlink_measured));
+    }
 }
 
 int main(int argc, char** argv) {

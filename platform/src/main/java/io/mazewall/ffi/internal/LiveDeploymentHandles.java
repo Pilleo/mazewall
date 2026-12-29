@@ -18,6 +18,11 @@ final class LiveDeploymentHandles {
         return new LiveDeploymentHandle(identity);
     }
 
+    static Optional<LiveDeploymentHandle.PinnedCorridorPlan> pinnedCorridorPlan() {
+        return LiveStackBootstrap.pinnedPlan()
+                .map(p -> new LiveDeploymentHandle.PinnedCorridorPlan(Path.of(p.canonicalPath()), p.sha256()));
+    }
+
     static LiveDeploymentHandle fromProtectedStartup() {
         return fromProtectedStartup(ManagementFactory.getRuntimeMXBean().getInputArguments(), resolveEnforcerJar());
     }
