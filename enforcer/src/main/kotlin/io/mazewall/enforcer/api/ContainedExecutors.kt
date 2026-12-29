@@ -309,7 +309,7 @@ public object ContainedExecutors {
         val augmentedPolicy = when (capturedScoping) {
             null -> null
             is InstallationScoping.Legacy -> prepareSpawnPolicy(policy, capturedScoping.captured)
-            is InstallationScoping.Live -> augmentForScoping(policy.copy(syscallActions = java.util.Map.copyOf(policy.syscallActions)), requireNotNull(live).first).also(::validateSpawnComposition)
+            is InstallationScoping.Live -> augmentForScoping(policy.copy(syscallActions = java.util.Map.copyOf(policy.syscallActions)), requireNotNull(live).first)
         }
         // preparePreSeccompEffects spawns the supervisor; refuse before that effect or the failure quarantine.
         if (processWide && augmentedPolicy?.hasSupervisedSyscalls == true) {
@@ -439,6 +439,9 @@ public object ContainedExecutors {
         scopingPolicy: StacktraceScopingPolicy,
     ) {
         for (syscall in scopingPolicy.handlers.keys) {
+            require(syscall != Syscall.EXECVE && syscall != Syscall.EXECVEAT) {
+                "Stacktrace scoping for $syscall is not supported; use MazewallProcess / SealedProcessSpawner for confined subprocess execution"
+            }
             when (policy.syscallActions[syscall] ?: policy.defaultAction) {
                 SeccompAction.ACT_LOG, is SeccompAction.ACT_TRACE ->
                     throw IllegalArgumentException("Selected stacktrace handler cannot compose with LOG or TRACE: $syscall")
@@ -455,14 +458,7 @@ public object ContainedExecutors {
     ): PolicyDefinition<*>? {
         if (captured == null) return null
         val snapshot = policy.copy(syscallActions = java.util.Map.copyOf(policy.syscallActions))
-        return augmentForScoping(snapshot, captured.dispatch).also(::validateSpawnComposition)
-    }
-
-    internal fun validateSpawnComposition(policy: PolicyDefinition<*>) {
-        val auditDefault = policy.defaultAction == SeccompAction.ACT_LOG || policy.defaultAction is SeccompAction.ACT_TRACE
-        val supervisedExec = listOf(Syscall.EXECVE, Syscall.EXECVEAT).any { policy.syscallActions[it] == SeccompAction.ACT_NOTIFY }
-        val missingSpawn = listOf(Syscall.FORK, Syscall.VFORK, Syscall.CLONE).any { it !in policy.syscallActions }
-        require(!auditDefault || !supervisedExec || !missingSpawn) { "Supervised exec cannot compose with inherited LOG or TRACE spawn action" }
+        return augmentForScoping(snapshot, captured.dispatch)
     }
 
     private fun unsupportedPlatformReceipt(

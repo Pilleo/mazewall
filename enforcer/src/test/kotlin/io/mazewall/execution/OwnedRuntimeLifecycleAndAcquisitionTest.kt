@@ -4,12 +4,17 @@ import io.mazewall.enforcer.api.ContainmentViolationException
 import io.mazewall.enforcer.api.DefaultStacktraceScopingPolicy
 import io.mazewall.enforcer.api.InstallationEnvironment
 import io.mazewall.enforcer.api.MockNativeEngine
+import io.mazewall.enforcer.api.MockProcess
+import io.mazewall.enforcer.api.MockProcessLauncher
+import io.mazewall.enforcer.api.MockSocketManager
 import io.mazewall.enforcer.api.PartialInstallationException
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.internal.execution.FrozenStackScoping
 import io.mazewall.enforcer.internal.execution.OwnedDomain
 import io.mazewall.enforcer.internal.execution.RuntimeWorkerContext
+import io.mazewall.enforcer.internal.supervisor.SupervisorDaemon
+import io.mazewall.enforcer.internal.supervisor.SupervisorDaemonManager
 import io.mazewall.ffi.internal.OwnedStackScopingPackagedBridge
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.lifecycle.Deadline
@@ -815,6 +820,99 @@ class OwnedRuntimeLifecycleAndAcquisitionTest : OwnedRuntimeTestBase() {
                     }
                 }
             }
+        }
+    }
+
+    @Test
+    fun `retire racing in-flight helper spawn never marks physical complete or orphans helper`() {
+        val child = MockProcess(777, SupervisorDaemon.DAEMON_READY_SENTINEL + "\n")
+        val stopHookRemovals = AtomicInteger()
+        val launcher = object : MockProcessLauncher(child) {
+            override fun removeShutdownHook(hook: Thread) {
+                stopHookRemovals.incrementAndGet()
+                super.removeShutdownHook(hook)
+            }
+        }
+        val helperManager = SupervisorDaemonManager(
+            engine = engine,
+            socketManager = MockSocketManager(),
+            processLauncher = launcher,
+        )
+        val spawnEntered = CountDownLatch(1)
+        val releaseSpawn = CountDownLatch(1)
+        val startFailure = AtomicReference<Throwable?>()
+        val owner = ManagedRuntimeAcquisitionOwner.create()
+        owner.helperSpawnForTest = {
+            spawnEntered.countDown()
+            check(releaseSpawn.await(5, TimeUnit.SECONDS))
+            val context = helperManager.getOrSpawnSharedDaemon(engine)
+            helperManager to context
+        }
+        val starter = Thread.ofPlatform().name("test-owner-start-race").start {
+            try {
+                owner.start(timeout, timeout)
+            } catch (failure: Throwable) {
+                startFailure.set(failure)
+            }
+        }
+        try {
+            assertTrue(spawnEntered.await(5, TimeUnit.SECONDS))
+            // retire() runs while helper spawn is in flight: must NOT mark physicalComplete = true.
+            val midStatus = owner.retire(Duration.ofMillis(100))
+            assertIs<ManagedRuntimeAcquisitionStatus.Pending>(midStatus)
+            assertFalse(owner.isPhysicalCompleteForTest())
+
+            releaseSpawn.countDown()
+            starter.join(timeout.toMillis())
+            assertFalse(starter.isAlive)
+            val failure = assertIs<IllegalStateException>(startFailure.get())
+            assertTrue(failure.message?.contains("retired during helper startup") == true)
+            // Helper daemon must have been stopped unconditionally (zero orphan).
+            assertTrue(stopHookRemovals.get() >= 1)
+            assertFalse(child.isAlive)
+            val settled = owner.retire(timeout)
+            assertFalse(settled is ManagedRuntimeAcquisitionStatus.Pending)
+            assertTrue(owner.isPhysicalCompleteForTest())
+        } finally {
+            releaseSpawn.countDown()
+            starter.join(timeout.toMillis())
+            helperManager.stop()
+        }
+    }
+
+    @Test
+    fun `start failure after helper spawn retires helper daemon even when install outcome is unknown`() {
+        val child = MockProcess(778, SupervisorDaemon.DAEMON_READY_SENTINEL + "\n")
+        val stopHookRemovals = AtomicInteger()
+        val launcher = object : MockProcessLauncher(child) {
+            override fun removeShutdownHook(hook: Thread) {
+                stopHookRemovals.incrementAndGet()
+                super.removeShutdownHook(hook)
+            }
+        }
+        val helperManager = SupervisorDaemonManager(
+            engine = engine,
+            socketManager = MockSocketManager(),
+            processLauncher = launcher,
+        )
+        val boom = AssertionError("post-helper install failure")
+        engine.process.onPrctl = { command ->
+            if (command is PrctlCommand.SetNoNewPrivs) throw boom
+            LinuxNative.SyscallResult.Success(if (command is PrctlCommand.GetSeccomp) 2L else 0L)
+        }
+        val owner = ManagedRuntimeAcquisitionOwner.create()
+        owner.helperSpawnForTest = {
+            val context = helperManager.getOrSpawnSharedDaemon(engine)
+            helperManager to context
+        }
+        try {
+            val actual = assertFailsWith<AssertionError> { owner.start(timeout, timeout) }
+            assertSame(boom, actual)
+            assertIs<ManagedRuntimeAcquisitionStatus.Unknown>(owner.status())
+            assertTrue(stopHookRemovals.get() >= 1)
+            assertFalse(child.isAlive)
+        } finally {
+            helperManager.stop()
         }
     }
 }
