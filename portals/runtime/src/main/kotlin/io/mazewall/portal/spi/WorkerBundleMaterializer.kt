@@ -261,7 +261,7 @@ public object WorkerBundleMaterializer {
         }
         val output = staging.resolve(entry.name).normalize()
         require(output.startsWith(staging)) { "unsafe worker bundle entry: ${entry.name}" }
-        if (output.parent == staging.resolve("lib") && output.fileName.toString().endsWith(".jar")) {
+        if (output.parent == staging.resolve("lib") && output.fileName.toString().endsWith(".jar", ignoreCase = true)) {
             PortalWorkerBundleFormat.requireLibraryName(output.fileName.toString())
         }
         Files.createDirectories(output.parent, PosixPathTrust.privateDirectoryAttributes())

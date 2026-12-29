@@ -173,6 +173,9 @@ internal object PortalPreExecLauncher {
         if (nativeLibraryBundle != null) {
             val adapter = nativeLibraryBundle.adapterModule
             val verifiedAdapterPath = PortalClasspath.verifyPinnedFile(adapter.jarPath, adapter.identity)
+            require(verifiedAdapterPath.parent == nativeLibraryBundle.stagingDir) {
+                "Verified native adapter module JAR must reside inside pinned staging directory: $verifiedAdapterPath"
+            }
             pinnedReadOnlyPaths[verifiedAdapterPath] = adapter.pathPin
             pinnedReadOnlyPaths.putAll(nativeLibraryBundle.stagedLibraries)
         }

@@ -52,6 +52,23 @@ class WorkerBundleMaterializerTest {
     }
 
     @Test
+    fun `refuses mixed-case JAR library entry with forbidden classpath separator`() {
+        for (entries in listOf(
+            arrayOf("lib/bad:name.JAR" to byteArrayOf(1)),
+            arrayOf("lib/worker.jar" to byteArrayOf(1), "lib/bad:name.Jar" to byteArrayOf(2)),
+        )) {
+            val artifact = zipOf(*entries)
+            val cache = Files.createTempDirectory(root, "cache-mixed-case-")
+            val failure = assertThrows(IllegalArgumentException::class.java) {
+                WorkerBundleMaterializer.materialize(PortalWorkerArtifact(artifact, sha256(artifact)), cache)
+            }
+
+            assertTrue(failure.message.orEmpty().contains("classpath separator"), failure.message)
+            Files.list(cache).use { assertTrue(it.findAny().isEmpty) }
+        }
+    }
+
+    @Test
     fun `stable replaced missing and extra cache jars cannot be blessed by unchanged archive`() {
         for (mutation in listOf("replace", "missing", "extra")) {
             val source = zipOf("lib/worker.jar" to byteArrayOf(1, 2, 3), "metadata.txt" to "unchanged schema".toByteArray())
