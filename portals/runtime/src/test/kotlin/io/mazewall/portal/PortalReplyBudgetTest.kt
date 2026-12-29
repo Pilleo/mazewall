@@ -1,12 +1,18 @@
 package io.mazewall.portal
 
+import io.mazewall.platform.lifecycle.Deadline
+import io.mazewall.portal.internal.InFlightCall
 import io.mazewall.portal.spi.PortalFrame
+import io.mazewall.portal.spi.PortalKind
+import io.mazewall.portal.spi.PortalPayload
 import io.mazewall.portal.wire.PortalCodec
+import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalReplyBudget
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -113,5 +119,58 @@ class PortalReplyBudgetTest {
             assertEquals("fixture.decimal.return", failure.context)
             assertTrue(failure.message.orEmpty().contains("decimal"))
         }
+    }
+
+    @Test
+    fun `InFlightCall markCallerFinished wakes blocked acquireReplyLease promptly without waiting for deadline`() {
+        assertInFlightCallWakesBlockedAcquire { call -> call.markCallerFinished() }
+    }
+
+    @Test
+    fun `InFlightCall abort wakes blocked acquireReplyLease promptly without waiting for deadline`() {
+        assertInFlightCallWakesBlockedAcquire { call -> call.abort(IllegalStateException("slot failed"), null) }
+    }
+
+    private fun assertInFlightCallWakesBlockedAcquire(triggerWake: (InFlightCall) -> Unit) {
+        val budget = PortalReplyBudget(groupLimit = 1024L, runtimeLimit = 1024L)
+        val group = budget.group()
+        val held = group.acquire(payloadBytes = 1024, raw = true)
+        val deadline = Deadline.afterMillis(10_000L)
+        val lease = group.newLease(raw = true, deadline = deadline)
+        val request = PortalFrame(PortalKind.Request, 1, PortalMethod.Echo, PortalPayload.wrapOwned(ByteArray(0)), 0)
+        val call = InFlightCall(request, lease, deadline)
+        val enteredAcquire = CountDownLatch(1)
+        val outcome = CompletableFuture<Throwable?>()
+        val reader =
+            Thread.ofPlatform().start {
+                val caught = runCatching {
+                    call.acquireReplyLease(512) {
+                        enteredAcquire.countDown()
+                        false
+                    }
+                }.exceptionOrNull()
+                outcome.complete(caught)
+            }
+        try {
+            assertTrue(enteredAcquire.await(5, TimeUnit.SECONDS))
+            val parkDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            while (reader.state != Thread.State.TIMED_WAITING && !outcome.isDone && System.nanoTime() < parkDeadline) {
+                Thread.onSpinWait()
+            }
+            assertEquals(Thread.State.TIMED_WAITING, reader.state, "reader thread must be parked in ReplyLease.acquire")
+
+            val wakeStart = System.nanoTime()
+            triggerWake(call)
+            val failure = outcome.get(1, TimeUnit.SECONDS)
+            val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - wakeStart)
+            assertTrue(failure is PortalCallException, "expected PortalCallException, got: $failure")
+            assertEquals(PortalInvocationEvidence.UNKNOWN_COMPLETION, (failure as PortalCallException).evidence)
+            assertTrue(elapsedMs < 1_000L, "expected prompt wake (< 1000ms), took ${elapsedMs}ms")
+        } finally {
+            call.markCallerFinished()
+            held.retire()
+            reader.join(5_000L)
+        }
+        group.withReservation(1024, raw = true) { assertTrue(PortalReplyBudget.current() != null) }
     }
 }

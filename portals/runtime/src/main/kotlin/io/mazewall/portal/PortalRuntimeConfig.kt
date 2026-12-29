@@ -21,34 +21,10 @@ public class PortalRuntimeConfig(
     public val cgroupRoot: Path? = null,
     public val grantRoots: PortalGrantRoots = PortalGrantRoots.empty(),
     public val limits: PortalRuntimeLimits = PortalRuntimeLimits(),
-    launchProfiles: Map<String, PortalLaunchProfile>,
+    launchProfiles: Map<String, PortalLaunchProfile> = emptyMap(),
     requiredLaunchProfiles: Set<String> = emptySet(),
     public val nativeLibrary: PortalNativeLibrarySpec? = null,
 ) {
-    /** Retains the original 9-arg constructor and Kotlin default-argument bridge. */
-    public constructor(
-        manifests: List<PortalServiceManifest>,
-        workerArtifacts: Map<String, PortalWorkerArtifact> = emptyMap(),
-        workerBundleCache: Path = defaultCacheDirectory(),
-        workerProfiles: Map<String, PortalWorkerProfile> = emptyMap(),
-        cgroupRoot: Path? = null,
-        grantRoots: PortalGrantRoots = PortalGrantRoots.empty(),
-        limits: PortalRuntimeLimits = PortalRuntimeLimits(),
-        launchProfiles: Map<String, PortalLaunchProfile>,
-        requiredLaunchProfiles: Set<String> = emptySet(),
-    ) : this(manifests, workerArtifacts, workerBundleCache, workerProfiles, cgroupRoot, grantRoots, limits, launchProfiles, requiredLaunchProfiles, null)
-
-    /** Retains the original constructor and Kotlin default-argument bridge. */
-    public constructor(
-        manifests: List<PortalServiceManifest>,
-        workerArtifacts: Map<String, PortalWorkerArtifact> = emptyMap(),
-        workerBundleCache: Path = defaultCacheDirectory(),
-        workerProfiles: Map<String, PortalWorkerProfile> = emptyMap(),
-        cgroupRoot: Path? = null,
-        grantRoots: PortalGrantRoots = PortalGrantRoots.empty(),
-        limits: PortalRuntimeLimits = PortalRuntimeLimits(),
-    ) : this(manifests, workerArtifacts, workerBundleCache, workerProfiles, cgroupRoot, grantRoots, limits, emptyMap())
-
     public val manifests: List<PortalServiceManifest> = java.util.List.copyOf(manifests)
     public val workerArtifacts: Map<String, PortalWorkerArtifact> = java.util.Map.copyOf(workerArtifacts)
     public val workerProfiles: Map<String, PortalWorkerProfile> = java.util.Map.copyOf(workerProfiles)

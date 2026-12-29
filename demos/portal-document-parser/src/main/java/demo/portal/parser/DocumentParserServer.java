@@ -90,14 +90,45 @@ public final class DocumentParserServer implements AutoCloseable {
                         .options(options)
                         .scratch(new PortalScratchPolicy.EphemeralDir())
                         .build();
-        this.portal = Portals.isolate(DocumentParser.class, "demo.portal.parser.DocumentParserWorker", config);
-        this.portal.warmUp();
-        this.executor = Executors.newVirtualThreadPerTaskExecutor();
-        this.server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
-        this.server.setExecutor(this.executor);
-        this.server.createContext("/parse", this::handleParse);
-        this.server.createContext("/health", this::handleHealth);
-        this.server.start();
+        IsolatedPortal<DocumentParser> createdPortal = null;
+        ExecutorService createdExecutor = null;
+        HttpServer createdServer = null;
+        try {
+            createdPortal = Portals.isolate(DocumentParser.class, "demo.portal.parser.DocumentParserWorker", config);
+            createdPortal.warmUp();
+            createdExecutor = Executors.newVirtualThreadPerTaskExecutor();
+            createdServer = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
+            createdServer.setExecutor(createdExecutor);
+            createdServer.createContext("/parse", this::handleParse);
+            createdServer.createContext("/health", this::handleHealth);
+            createdServer.start();
+        } catch (Throwable failure) {
+            if (createdServer != null) {
+                try {
+                    createdServer.stop(0);
+                } catch (Throwable cleanupFailure) {
+                    failure.addSuppressed(cleanupFailure);
+                }
+            }
+            if (createdExecutor != null) {
+                try {
+                    shutdownExecutor(createdExecutor);
+                } catch (Throwable cleanupFailure) {
+                    failure.addSuppressed(cleanupFailure);
+                }
+            }
+            if (createdPortal != null) {
+                try {
+                    createdPortal.close();
+                } catch (Throwable cleanupFailure) {
+                    failure.addSuppressed(cleanupFailure);
+                }
+            }
+            throw failure;
+        }
+        this.portal = createdPortal;
+        this.executor = createdExecutor;
+        this.server = createdServer;
     }
 
     public int port() {
@@ -298,16 +329,20 @@ public final class DocumentParserServer implements AutoCloseable {
     @Override
     public void close() {
         server.stop(0);
-        executor.shutdown();
+        shutdownExecutor(executor);
+        portal.close();
+    }
+
+    private static void shutdownExecutor(ExecutorService target) {
+        target.shutdown();
         try {
-            if (!executor.awaitTermination(5, TimeUnit.SECONDS)) {
-                executor.shutdownNow();
+            if (!target.awaitTermination(5, TimeUnit.SECONDS)) {
+                target.shutdownNow();
             }
         } catch (InterruptedException interrupted) {
-            executor.shutdownNow();
+            target.shutdownNow();
             Thread.currentThread().interrupt();
         }
-        portal.close();
     }
 
     public static void main(String[] args) throws Exception {
