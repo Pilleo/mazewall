@@ -11,6 +11,7 @@ import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.spi.PortalKind
 import io.mazewall.portal.spi.PortalPayload
 import io.mazewall.portal.wire.PortalReplyBudget
+import io.mazewall.portal.wire.ReplyBudgetProfile
 import java.util.Collections
 import java.util.Optional
 import java.util.WeakHashMap
@@ -185,7 +186,7 @@ private fun <T> reserveBeforeRead(
             val reservation =
                 exchange.wire.replyBudget.acquire(
                     payloadBytes = header.payloadLen,
-                    raw = false,
+                    profile = ReplyBudgetProfile.STRUCTURED,
                     deadline = exchange.deadline,
                     evidence = PortalInvocationEvidence.UNKNOWN_COMPLETION,
                     aborted = exchange.wire.isChannelClosed,

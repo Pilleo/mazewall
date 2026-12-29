@@ -24,6 +24,7 @@ import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalReplyBudget
 import io.mazewall.portal.wire.PortalRequestWriter
 import io.mazewall.portal.wire.PortalWireBroker
+import io.mazewall.portal.wire.ReplyBudgetProfile
 import java.io.File
 import java.nio.file.Path
 import java.util.Collections
@@ -390,9 +391,17 @@ public object Portals {
             payload: ByteArray,
             vararg granted: Capability.ReadFd,
             decodeReply: (ByteArray) -> T,
+        ): T = invokeValidated(method, payload, *granted, replyProfile = ReplyBudgetProfile.STRUCTURED, decodeReply = decodeReply)
+
+        override fun <T> invokeValidated(
+            method: PortalMethod,
+            payload: ByteArray,
+            vararg granted: Capability.ReadFd,
+            replyProfile: ReplyBudgetProfile,
+            decodeReply: (ByteArray) -> T,
         ): T =
             withCallScope(method) { broker ->
-                broker.invokeValidated(method, payload, *granted, decodeReply = decodeReply)
+                broker.invokeValidated(method, payload, *granted, replyProfile = replyProfile, decodeReply = decodeReply)
             }
 
         override fun <T> invokeEncoded(
@@ -400,9 +409,17 @@ public object Portals {
             vararg granted: Capability.ReadFd,
             encode: (PortalRequestWriter) -> Unit,
             decodeReply: (ByteArray) -> T,
+        ): T = invokeEncoded(method, *granted, replyProfile = ReplyBudgetProfile.STRUCTURED, encode = encode, decodeReply = decodeReply)
+
+        override fun <T> invokeEncoded(
+            method: PortalMethod,
+            vararg granted: Capability.ReadFd,
+            replyProfile: ReplyBudgetProfile,
+            encode: (PortalRequestWriter) -> Unit,
+            decodeReply: (ByteArray) -> T,
         ): T =
             withCallScope(method) { broker ->
-                broker.invokeEncoded(method, *granted, encode = encode, decodeReply = decodeReply)
+                broker.invokeEncoded(method, *granted, replyProfile = replyProfile, encode = encode, decodeReply = decodeReply)
             }
 
         override fun <T> invokeReconstructed(

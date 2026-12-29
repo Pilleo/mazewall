@@ -4,6 +4,7 @@ import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalInvocationEvidence
 import io.mazewall.portal.PortalRuntimeLimits
 import io.mazewall.portal.wire.PortalReplyBudget
+import io.mazewall.portal.wire.ReplyBudgetProfile
 import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -28,11 +29,11 @@ internal class PortalCallAdmission(
     private val capacity = Semaphore(limits.maxAdmissions)
 
     fun <T> withReplyLease(
-        raw: Boolean,
+        profile: ReplyBudgetProfile = ReplyBudgetProfile.STRUCTURED,
         deadline: Deadline,
         action: (PortalReplyBudget.ReplyLease) -> T,
     ): T {
-        val lease = replies.newLease(raw = raw, deadline = deadline, evidence = PortalInvocationEvidence.UNKNOWN_COMPLETION)
+        val lease = replies.newLease(profile = profile, deadline = deadline, evidence = PortalInvocationEvidence.UNKNOWN_COMPLETION)
         return try {
             action(lease)
         } finally {

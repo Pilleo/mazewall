@@ -1,7 +1,9 @@
 package io.mazewall.platform.socket
 
+import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
+import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.PollFdSegment
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeMemory
@@ -40,6 +42,7 @@ class NonblockingUnixStreamTest {
     ) : RawSyscallOperations {
         val fcntlCalls = mutableListOf<Pair<Int, Long>>()
         val observedReventsBeforePoll = mutableListOf<Short>()
+        val observedPollAddresses = mutableListOf<Long>()
 
         override fun fcntl(
             fd: FileDescriptor<*, FdState.Open, FdOwnership>,
@@ -55,6 +58,7 @@ class NonblockingUnixStreamTest {
             nfds: Long,
             timeout: Int,
         ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+            observedPollAddresses += fds.address()
             val pfd = PollFdSegment.of(fds)
             observedReventsBeforePoll += pfd.getRevents()
             return onPoll(pfd, timeout)
@@ -205,6 +209,38 @@ class NonblockingUnixStreamTest {
         )
         assertEquals(3, polls)
         assertEquals(listOf<Short>(0, 0, 0), raw.observedReventsBeforePoll)
+    }
+
+    @Test
+    fun `awaitReady reuses caller-provided PollFdSegment without reallocating across retries`() {
+        var polls = 0
+        val raw = FakeRaw(onPoll = { pfd, _ ->
+            polls++
+            when (polls) {
+                1 -> LinuxNative.SyscallResult.Error(NativeConstants.EINTR, -1L)
+                2 -> LinuxNative.SyscallResult.Success(0L)
+                else -> {
+                    pfd.setRevents(NativeConstants.POLLIN)
+                    LinuxNative.SyscallResult.Success(1L)
+                }
+            }
+        })
+        val stream = NonblockingUnixStream(raw, FakeMemory(), socket, pollSliceMillis = 5)
+        NativeArena.ofShared().use { sharedArena ->
+            val reusable = sharedArena.allocate(Layouts.POLLFD)
+            val expectedAddress = reusable.address()
+            stream.awaitReady(
+                event = NativeConstants.POLLIN,
+                deadline = Deadline.afterMillis(1_000),
+                checkAbort = {},
+                onTimeout = { throw TimeoutException() },
+                onPollFailure = { throw IOException(it) },
+                reusablePollFd = reusable,
+            )
+            assertEquals(3, polls)
+            assertEquals(listOf(expectedAddress, expectedAddress, expectedAddress), raw.observedPollAddresses)
+            assertEquals(listOf<Short>(0, 0, 0), raw.observedReventsBeforePoll)
+        }
     }
 
     @Test

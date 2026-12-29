@@ -471,6 +471,8 @@ public object BoundaryTypes {
 
     public fun capitalizeAscii(name: String): String = name.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.ROOT) else it.toString() }
 
+    public fun replyBudgetProfileFor(kind: Kind): io.mazewall.portal.wire.ReplyBudgetProfile = BoundaryTypeKinds.replyBudgetProfileFor(kind)
+
     public fun containsRecord(kind: Kind): Boolean = BoundaryTypeKinds.containsRecord(kind)
 
     public fun sealedSubtypeTypeName(kind: Kind.Value): BoundaryTypeName = BoundaryTypeKinds.sealedSubtypeTypeName(kind)

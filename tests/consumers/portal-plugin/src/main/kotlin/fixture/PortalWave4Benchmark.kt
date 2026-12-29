@@ -11,6 +11,7 @@ import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.portal.PortalBlob
 import io.mazewall.portal.PortalIsolateConfig
+import io.mazewall.portal.PortalNativeImageSpec
 import io.mazewall.portal.PortalRecyclePolicy
 import io.mazewall.portal.PortalRuntime
 import io.mazewall.portal.PortalRuntimeLimits
@@ -19,6 +20,7 @@ import io.mazewall.portal.Portals
 import io.mazewall.portal.spi.PortalChannel
 import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.spi.PortalKind
+import io.mazewall.portal.spi.schema.PortalWireSchema
 import io.mazewall.ffi.networking.SeqpacketSocket
 import io.mazewall.portal.wire.PortalMethod
 import java.io.BufferedReader
@@ -83,10 +85,11 @@ private data class Wave4Row(
 }
 
 fun main(args: Array<String>) {
-    require(args.size >= 2) { "Usage: PortalWave4BenchmarkKt <evidenceDir> <version> [nativeWorkerBinary]" }
+    require(args.size >= 2) { "Usage: PortalWave4BenchmarkKt <evidenceDir> <version> [nativeWorkerBinary] [pthreadEntryC]" }
     val evidenceDir = Path.of(args[0]).toAbsolutePath().normalize()
     val version = args[1]
     val nativeBinaryArg = args.getOrNull(2)?.takeIf { it.isNotBlank() }?.let { Path.of(it).toAbsolutePath().normalize() }
+    val pthreadEntryArg = args.getOrNull(3)?.takeIf { it.isNotBlank() }?.let { Path.of(it).toAbsolutePath().normalize() }
     val nativeBinaryPresent = nativeBinaryArg != null && Files.isExecutable(nativeBinaryArg)
     val outputDir = Files.createDirectories(evidenceDir.resolve("wave4"))
     val workDir = Files.createTempDirectory(outputDir, "work-")
@@ -110,6 +113,7 @@ fun main(args: Array<String>) {
                 Wave4Row("native_worker", "isolate_per_call", 64, 0, null, null, null, null, null, null, null, "skipped_no_native_binary"),
             )
         }
+    rows += runPathANativeIsolateBenchmarks(outputDir, workDir, portalBlobIface, pthreadEntryArg, retiredPids)
 
     val allRetired = retiredPids.all { pid -> ProcessHandle.of(pid).map { !it.isAlive }.orElse(true) }
     val csvLines = buildList {
@@ -275,8 +279,9 @@ private fun runBlobAndMuxBenchmarks(
             }
             val pss = readPssKib(pid)
             val rss = readRssKib(pid)
+            val blobMode = if (size <= PortalBlob.INLINE_THRESHOLD_BYTES) "inline" else "memfd"
             rows += latencyRow("portal_isolate_copy", "bytes", size, byteSamples, pss, rss)
-            rows += latencyRow("portal_isolate_blob", "memfd", size, blobSamples, pss, rss)
+            rows += latencyRow("portal_isolate_blob", blobMode, size, blobSamples, pss, rss)
         }
     }
 
@@ -397,7 +402,18 @@ private fun runLeydenAotBenchmarks(
     }
     rows += coldStartRow("leyden_aot", "baseline", LEYDEN_SAMPLES, baselineStarts, baselinePss, baselineRss)
 
-    val moduleJars = requiredRuntimeModuleJars()
+    // Pre-materialize the exact worker cache once so Leyden training uses the identical
+    // extracted --module-path JAR paths that PortalRuntime passes to worker launches.
+    val sampleCache = workDir.resolve("leyden-aot-cache")
+    val sampleCfg = JavaDigestConsumer.withGrants(workDir, sampleCache)
+    var exactModulePath: String? = null
+    PortalRuntime.open(sampleCfg).use { runtime ->
+        val worker = JavaDigestConsumer.readyWorker(runtime)
+        retiredPids += worker.pid()
+        exactModulePath = readWorkerModulePathFromCmdline(worker.pid())
+    }
+    val trainingModulePath =
+        exactModulePath ?: requiredRuntimeModuleJars().joinToString(File.pathSeparator) { it.toString() }
     val aotDir = Files.createDirectories(workDir.resolve("leyden-training"))
     Files.setPosixFilePermissions(aotDir, PosixFilePermissions.fromString("rwx------"))
     val aotFile = aotDir.resolve("worker.aot")
@@ -414,7 +430,7 @@ private fun runLeydenAotBenchmarks(
             "-XX:ActiveProcessorCount=$procs",
             "-XX:AOTCacheOutput=$aotFile",
             "--module-path",
-            moduleJars.joinToString(File.pathSeparator) { it.toString() },
+            trainingModulePath,
             "--enable-native-access=io.mazewall.platform,io.mazewall.enforcer",
             "-m",
             "io.mazewall.portal.worker/io.mazewall.portal.worker.PortalWorkerMain",
@@ -424,7 +440,7 @@ private fun runLeydenAotBenchmarks(
     val trainProc = trainPb.start()
     val trainOutput = trainProc.inputStream.bufferedReader().readText()
     val trainExit = trainProc.waitFor()
-    Files.writeString(outputDir.resolve("leyden-train.log"), "exit=$trainExit\n$trainOutput")
+    Files.writeString(outputDir.resolve("leyden-train.log"), "exit=$trainExit\nmodulePath=$trainingModulePath\n$trainOutput")
 
     if (!Files.isRegularFile(aotFile) || Files.size(aotFile) == 0L) {
         rows += Wave4Row("leyden_aot", "tier_a_aot", 0, 0, null, null, null, null, null, null, null, "skipped_training_exit_$trainExit")
@@ -433,8 +449,6 @@ private fun runLeydenAotBenchmarks(
 
     // Place worker.aot + worker.aot.attest beside the bundle ZIP (artifactPath.parent),
     // never inside the extracted WorkerBundleIntegrity-verified cache directory.
-    val sampleCache = workDir.resolve("leyden-aot-cache")
-    val sampleCfg = JavaDigestConsumer.withGrants(workDir, sampleCache)
     val artifact = sampleCfg.workerArtifacts.values.single()
     val bundleSha = artifact.sha256
     val vmVersion = System.getProperty("java.vm.version")
@@ -494,6 +508,227 @@ private fun runLeydenAotBenchmarks(
     rows += coldStartRow("leyden_aot", "tier_a_aot", LEYDEN_SAMPLES, aotStarts, aotPss, aotRss, status)
     return rows
 }
+
+private fun readWorkerModulePathFromCmdline(pid: Long): String? =
+    runCatching {
+        val raw = Files.readAllBytes(Path.of("/proc/$pid/cmdline"))
+        val parts = String(raw, Charsets.UTF_8).split('\u0000')
+        val idx = parts.indexOf("--module-path")
+        if (idx >= 0 && idx + 1 < parts.size) parts[idx + 1].takeIf { it.isNotBlank() } else null
+    }.getOrNull()
+
+private fun runPathANativeIsolateBenchmarks(
+    outputDir: Path,
+    workDir: Path,
+    iface: Class<*>,
+    pthreadEntryArg: Path?,
+    retiredPids: MutableSet<Long>,
+): List<Wave4Row> {
+    val nativeImageBin = findGraalNativeImageExecutable()
+    val gccBin = findExecutableOnPath("gcc")
+    val pthreadSource = pthreadEntryArg?.takeIf { Files.isRegularFile(it) }
+    if (nativeImageBin == null || gccBin == null || pthreadSource == null) {
+        return listOf(
+            Wave4Row("portal_isolate_native", "path_a_sha256", 64, 0, null, null, null, null, null, null, null, "skipped_no_native_toolchain"),
+            Wave4Row("portal_isolate_native", "path_a_sha256", 4_096, 0, null, null, null, null, null, null, null, "skipped_no_native_toolchain"),
+        )
+    }
+
+    val binary = buildPathABlobDigestBinary(outputDir, workDir, iface, nativeImageBin, gccBin, pthreadSource)
+    val digestHex = sha256(binary)
+    val shaMethodBytes = iface.getMethod("sha256Bytes", ByteArray::class.java)
+    val config =
+        PortalIsolateConfig
+            .builder()
+            .limits(PortalRuntimeLimits(workers = 1))
+            .nativeImage(PortalNativeImageSpec(binary, digestHex))
+            .build()
+
+    val coldStarts = LongArray(NATIVE_COLD_SAMPLES)
+    val rows = mutableListOf<Wave4Row>()
+    for (i in 0 until NATIVE_COLD_SAMPLES) {
+        val start = System.nanoTime()
+        Portals.isolate(iface, "fixture.bench.BlobDigestNativeWorkerMain", config).use { portal ->
+            val pid = portal.warmUp().workerPids.single()
+            coldStarts[i] = System.nanoTime() - start
+            retiredPids += pid
+            if (i == NATIVE_COLD_SAMPLES - 1) {
+                val pss = readPssKib(pid)
+                val rss = readRssKib(pid)
+                val svc = portal.service
+                for (size in listOf(64, 4_096)) {
+                    val payload = ByteArray(size) { (it % 251).toByte() }
+                    val expected = MessageDigest.getInstance("SHA-256").digest(payload)
+                    repeat(NATIVE_WARMUP) {
+                        check(Arrays.equals(expected, shaMethodBytes.invoke(svc, payload) as ByteArray))
+                    }
+                    val samples = LongArray(NATIVE_SAMPLES)
+                    for (j in 0 until NATIVE_SAMPLES) {
+                        val t0 = System.nanoTime()
+                        val actual = shaMethodBytes.invoke(svc, payload) as ByteArray
+                        samples[j] = System.nanoTime() - t0
+                        check(Arrays.equals(expected, actual))
+                    }
+                    rows +=
+                        latencyRow("portal_isolate_native", "path_a_sha256", size, samples, pss, rss).copy(
+                            coldStartP50Ms = percentileMs(coldStarts, 50),
+                            coldStartP95Ms = percentileMs(coldStarts, 95),
+                        )
+                }
+            }
+        }
+    }
+    return rows
+}
+
+private fun buildPathABlobDigestBinary(
+    outputDir: Path,
+    workDir: Path,
+    iface: Class<*>,
+    nativeImageBin: String,
+    gccBin: String,
+    pthreadSource: Path,
+): Path {
+    val sha256BytesId = PortalWireSchema.methodId(iface, iface.getMethod("sha256Bytes", ByteArray::class.java))
+    val buildDir = Files.createTempDirectory(workDir, "path-a-native-")
+    Files.setPosixFilePermissions(buildDir, PosixFilePermissions.fromString("rwx------"))
+    val srcFile = buildDir.resolve("fixture/bench/BlobDigestNativeWorkerMain.java")
+    Files.createDirectories(srcFile.parent)
+    Files.writeString(
+        srcFile,
+        """
+        package fixture.bench;
+
+        import io.mazewall.portal.Capability;
+        import io.mazewall.portal.wire.PortalCodec;
+        import io.mazewall.portal.wire.PortalRequestWriter;
+        import io.mazewall.portal.worker.PortalNativeWorker;
+        import java.security.MessageDigest;
+        import java.security.NoSuchAlgorithmException;
+        import java.util.List;
+
+        public final class BlobDigestNativeWorkerMain {
+            private static final int SHA256_BYTES_ID = $sha256BytesId;
+
+            public static void main(String[] args) {
+                PortalNativeWorker.run(args, BlobDigestNativeWorkerMain::dispatch);
+            }
+
+            private static byte[] dispatch(int methodId, byte[] payload, List<Capability.ReadFd> capabilities) {
+                if (methodId != SHA256_BYTES_ID) {
+                    throw new IllegalArgumentException("Unknown methodId: " + methodId);
+                }
+                PortalCodec.Reader reader = new PortalCodec.Reader(payload, "native-blob-digest");
+                byte[] input = reader.bytes();
+                reader.requireExhausted();
+                byte[] digest = sha256().digest(input);
+                PortalRequestWriter writer = PortalRequestWriter.forReply();
+                writer.bytes(digest);
+                return writer.toByteArray();
+            }
+
+            private static MessageDigest sha256() {
+                try {
+                    return MessageDigest.getInstance("SHA-256");
+                } catch (NoSuchAlgorithmException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+        }
+        """.trimIndent(),
+    )
+
+    val classesDir = Files.createDirectory(buildDir.resolve("classes"))
+    val runtimeJars = requiredRuntimeModuleJars()
+    val graalJavac = Path.of(nativeImageBin).parent.resolve("javac").toString()
+    runBuildCommand(
+        listOf(graalJavac, "-cp", runtimeJars.joinToString(File.pathSeparator), "-d", classesDir.toString(), srcFile.toString()),
+        outputDir.resolve("path-a-javac.log"),
+        timeoutSeconds = 60L,
+    )
+
+    val objFile = buildDir.resolve("portal_native_pthread_entry.o")
+    runBuildCommand(
+        listOf(
+            gccBin,
+            "-c",
+            "-O2",
+            "-fPIC",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-fstack-protector-strong",
+            pthreadSource.toString(),
+            "-o",
+            objFile.toString(),
+        ),
+        outputDir.resolve("path-a-gcc.log"),
+        timeoutSeconds = 60L,
+    )
+
+    val outBinary = buildDir.resolve("blob-digest-native-worker")
+    val cp = (runtimeJars + listOf(classesDir)).joinToString(File.pathSeparator)
+    runBuildCommand(
+        listOf(
+            nativeImageBin,
+            "--enable-native-access=ALL-UNNAMED",
+            "-H:+UnlockExperimentalVMOptions",
+            "-H:-UseContainerSupport",
+            "-H:NativeLinkerOption=$objFile",
+            "-H:NativeLinkerOption=-Wl,--wrap=main",
+            "-H:NativeLinkerOption=-Wl,-z,noexecstack",
+            "-H:NativeLinkerOption=-lpthread",
+            "-cp",
+            cp,
+            "-o",
+            outBinary.toString(),
+            "fixture.bench.BlobDigestNativeWorkerMain",
+        ),
+        outputDir.resolve("path-a-native-image.log"),
+        timeoutSeconds = 300L,
+    )
+    Files.setPosixFilePermissions(outBinary, PosixFilePermissions.fromString("r-x------"))
+    return outBinary
+}
+
+private fun runBuildCommand(
+    command: List<String>,
+    logFile: Path,
+    timeoutSeconds: Long,
+) {
+    val process =
+        ProcessBuilder(command)
+            .redirectErrorStream(true)
+            .redirectOutput(logFile.toFile())
+            .start()
+    val finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
+    if (!finished) {
+        process.destroyForcibly()
+        process.waitFor(5, TimeUnit.SECONDS)
+        error("Path A native build timed out after ${timeoutSeconds}s: ${command.first()}\n${Files.readString(logFile)}")
+    }
+    check(process.exitValue() == 0) {
+        "Path A native build failed (${command.first()}):\n${Files.readString(logFile)}"
+    }
+}
+
+private fun findGraalNativeImageExecutable(): String? {
+    val userHome = System.getProperty("user.home")
+    val candidates =
+        listOfNotNull(
+            System.getenv("GRAALVM_HOME")?.let { "$it/bin/native-image" },
+            System.getenv("JAVA_HOME")?.let { "$it/bin/native-image" },
+            userHome?.let { "$it/.sdkman/candidates/java/current/bin/native-image" },
+        )
+    return candidates.firstOrNull { File(it).canExecute() } ?: findExecutableOnPath("native-image")
+}
+
+private fun findExecutableOnPath(name: String): String? =
+    System
+        .getenv("PATH")
+        ?.split(File.pathSeparator)
+        ?.map { "$it/$name" }
+        ?.firstOrNull { File(it).canExecute() }
 
 private fun runNativeWorkerBenchmarks(
     workDir: Path,

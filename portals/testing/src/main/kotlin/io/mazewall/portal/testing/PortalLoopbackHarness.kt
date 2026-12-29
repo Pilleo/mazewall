@@ -26,6 +26,7 @@ import io.mazewall.portal.wire.PortalDeclaredExceptionMapper
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalRequestWriter
 import io.mazewall.portal.wire.PortalWireBroker
+import io.mazewall.portal.wire.ReplyBudgetProfile
 import io.mazewall.portal.wire.drainAuxiliaryDescriptors
 import io.mazewall.portal.wire.withAuxiliaryFdBudget
 import java.net.URLClassLoader
@@ -198,14 +199,30 @@ public class PortalLoopbackHarness<S : Any> private constructor(
             payload: ByteArray,
             vararg granted: Capability.ReadFd,
             decodeReply: (ByteArray) -> T,
-        ): T = executeWithDuplicatedGrants(method, payload, granted.toList(), emptyList(), decodeReply) { it }
+        ): T = invokeValidated(method, payload, *granted, replyProfile = ReplyBudgetProfile.STRUCTURED, decodeReply = decodeReply)
+
+        override fun <T> invokeValidated(
+            method: PortalMethod,
+            payload: ByteArray,
+            vararg granted: Capability.ReadFd,
+            replyProfile: ReplyBudgetProfile,
+            decodeReply: (ByteArray) -> T,
+        ): T = executeWithDuplicatedGrants(method, payload, granted.toList(), emptyList(), decodeReply, replyProfile = replyProfile) { it }
 
         override fun <T> invokeEncoded(
             method: PortalMethod,
             vararg granted: Capability.ReadFd,
             encode: (PortalRequestWriter) -> Unit,
             decodeReply: (ByteArray) -> T,
-        ): T = executeEncoded(method, granted.toList(), encode, decodeReply) { it }
+        ): T = invokeEncoded(method, *granted, replyProfile = ReplyBudgetProfile.STRUCTURED, encode = encode, decodeReply = decodeReply)
+
+        override fun <T> invokeEncoded(
+            method: PortalMethod,
+            vararg granted: Capability.ReadFd,
+            replyProfile: ReplyBudgetProfile,
+            encode: (PortalRequestWriter) -> Unit,
+            decodeReply: (ByteArray) -> T,
+        ): T = executeEncoded(method, granted.toList(), encode, decodeReply, replyProfile = replyProfile) { it }
 
         override fun <T> invokeReconstructed(
             method: PortalMethod,
@@ -214,9 +231,9 @@ public class PortalLoopbackHarness<S : Any> private constructor(
             decodeReply: (ByteArray) -> (() -> T),
         ): T =
             if (encode == null) {
-                executeWithDuplicatedGrants(method, ByteArray(0), granted.toList(), emptyList(), decodeReply) { it() }
+                executeWithDuplicatedGrants(method, ByteArray(0), granted.toList(), emptyList(), decodeReply, replyProfile = ReplyBudgetProfile.STRUCTURED) { it() }
             } else {
-                executeEncoded(method, granted.toList(), encode, decodeReply) { it() }
+                executeEncoded(method, granted.toList(), encode, decodeReply, replyProfile = ReplyBudgetProfile.STRUCTURED) { it() }
             }
 
         // SUPPRESSION-RATIONALE: [ownership-transfer] Returned PortalBlob transfers ownership to the caller.
@@ -259,6 +276,7 @@ public class PortalLoopbackHarness<S : Any> private constructor(
             encode: (PortalRequestWriter) -> Unit,
             decodeReply: (ByteArray) -> D,
             outboundMemfd: RuntimePortalSynthesizer.LoopbackOutboundMemfd? = null,
+            replyProfile: ReplyBudgetProfile = ReplyBudgetProfile.STRUCTURED,
             finish: (D) -> T,
         ): T {
             val outboundReserved = if (outboundMemfd != null) 1 else 0
@@ -285,7 +303,7 @@ public class PortalLoopbackHarness<S : Any> private constructor(
                     PortalAuxiliaryDescriptors.closeTemporarySafely(writer.drainAuxiliaryDescriptors(), failure)
                     throw failure
                 }
-            return executeWithDuplicatedGrants(method, writer.toByteArray(), granted, auxiliary, decodeReply, outboundMemfd, finish)
+            return executeWithDuplicatedGrants(method, writer.toByteArray(), granted, auxiliary, decodeReply, outboundMemfd, replyProfile, finish)
         }
 
         // SUPPRESSION-RATIONALE: [cleanup-boundary] Close duplicated worker FDs and temporary auxiliary blobs deterministically while preserving primary failure.
@@ -297,6 +315,7 @@ public class PortalLoopbackHarness<S : Any> private constructor(
             auxiliary: List<PortalAuxiliaryEntry>,
             decodeReply: (ByteArray) -> D,
             outboundMemfd: RuntimePortalSynthesizer.LoopbackOutboundMemfd? = null,
+            replyProfile: ReplyBudgetProfile = ReplyBudgetProfile.STRUCTURED,
             finish: (D) -> T,
         ): T {
             val workerGrants = ArrayList<Capability.ReadFd>(granted.size + auxiliary.size + if (outboundMemfd != null) 1 else 0)
@@ -311,7 +330,7 @@ public class PortalLoopbackHarness<S : Any> private constructor(
                     }
                 }.use {
                     duplicateGrantsInto(workerGrants, granted, auxiliary, outboundMemfd)
-                    executeCall(method, payload, workerGrants, decodeReply, finish)
+                    executeCall(method, payload, workerGrants, decodeReply, replyProfile, finish)
                 }
             }
         }
@@ -352,6 +371,7 @@ public class PortalLoopbackHarness<S : Any> private constructor(
             payload: ByteArray,
             grants: List<Capability.ReadFd>,
             decodeReply: (ByteArray) -> D,
+            replyProfile: ReplyBudgetProfile,
             finish: (D) -> T,
         ): T {
             checkCallAllowed()
@@ -360,14 +380,14 @@ public class PortalLoopbackHarness<S : Any> private constructor(
             recordFrame(requestId, method, PortalKind.Request, payload.size)
 
             pendingFault.getAndSet(null)?.let { fault ->
-                return handleFault(fault, requestId, method, decodeReply, finish)
+                return handleFault(fault, requestId, method, decodeReply, replyProfile, finish)
             }
 
             val workerResult = dispatch(method.wire, payload, grants)
             return when (workerResult) {
                 is LoopbackWorkerResult.Ok -> {
                     recordFrame(requestId, method, PortalKind.Response, workerResult.payload.size)
-                    decodeWithBudget(workerResult.payload, decodeReply, finish)
+                    decodeWithBudget(workerResult.payload, decodeReply, replyProfile, finish)
                 }
                 is LoopbackWorkerResult.Error -> {
                     val encodedError = encodeBoundedFailure(workerResult.failure, maxRequestBytes)
@@ -383,6 +403,7 @@ public class PortalLoopbackHarness<S : Any> private constructor(
             requestId: Int,
             method: PortalMethod,
             decodeReply: (ByteArray) -> D,
+            replyProfile: ReplyBudgetProfile,
             finish: (D) -> T,
         ): T =
             when (fault) {
@@ -395,7 +416,7 @@ public class PortalLoopbackHarness<S : Any> private constructor(
                 is PortalLoopbackFault.MalformedPayload -> {
                     recordFrame(requestId, method, PortalKind.Response, fault.rawPayload.size)
                     try {
-                        decodeWithBudget(fault.rawPayload, decodeReply, finish)
+                        decodeWithBudget(fault.rawPayload, decodeReply, replyProfile, finish)
                     } catch (malformed: PortalMalformedPayloadException) {
                         epoch.incrementAndGet()
                         throw malformed
@@ -421,6 +442,7 @@ public class PortalLoopbackHarness<S : Any> private constructor(
         private fun <D, T> decodeWithBudget(
             replyBytes: ByteArray,
             decodeReply: (ByteArray) -> D,
+            replyProfile: ReplyBudgetProfile,
             finish: (D) -> T,
         ): T =
             RuntimePortalSynthesizer.withProtocolViolationFrame(
@@ -434,6 +456,7 @@ public class PortalLoopbackHarness<S : Any> private constructor(
                     groupLimit = replyGroupBytes,
                     runtimeLimit = replyRuntimeBytes,
                     payloadBytes = replyBytes.size,
+                    replyProfile = replyProfile,
                     deadline = Deadline.afterMillis(DEFAULT_DEADLINE_MS),
                     aborted = { closed.get() },
                 ) {

@@ -19,12 +19,28 @@ public interface PortalWireBroker {
         decodeReply: (ByteArray) -> T,
     ): T
 
+    public fun <T> invokeValidated(
+        method: PortalMethod,
+        payload: ByteArray,
+        vararg granted: Capability.ReadFd,
+        replyProfile: ReplyBudgetProfile,
+        decodeReply: (ByteArray) -> T,
+    ): T = invokeValidated(method, payload, *granted, decodeReply = decodeReply)
+
     public fun <T> invokeEncoded(
         method: PortalMethod,
         vararg granted: Capability.ReadFd,
         encode: (PortalRequestWriter) -> Unit,
         decodeReply: (ByteArray) -> T,
     ): T
+
+    public fun <T> invokeEncoded(
+        method: PortalMethod,
+        vararg granted: Capability.ReadFd,
+        replyProfile: ReplyBudgetProfile,
+        encode: (PortalRequestWriter) -> Unit,
+        decodeReply: (ByteArray) -> T,
+    ): T = invokeEncoded(method, *granted, encode = encode, decodeReply = decodeReply)
 
     public fun <T> invokeReconstructed(
         method: PortalMethod,

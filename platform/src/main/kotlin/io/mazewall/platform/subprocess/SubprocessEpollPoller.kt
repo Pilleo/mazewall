@@ -23,6 +23,8 @@ import java.util.concurrent.ForkJoinPool
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 @MazewallInternal
 public sealed interface PollerRegistration {
@@ -57,6 +59,10 @@ public class SubprocessEpollPoller public constructor(
     private val nextToken = AtomicLong(FIRST_USER_TOKEN)
     private val stopped = AtomicBoolean(false)
 
+    private val epollLock = ReentrantLock()
+    private var controlArenaClosed = false
+    private val controlArena: NativeArena
+    private val controlEvent: EpollEventSegment
     private val epfd: FileDescriptor<FileDescriptorRole.Epoll, FdState.Open, FdOwnership.Owned>
     private val wakeupFd: FileDescriptor<FileDescriptorRole.Generic, FdState.Open, FdOwnership.Owned>
     private val pollerThread: Thread
@@ -64,6 +70,24 @@ public class SubprocessEpollPoller public constructor(
     init {
         epfd = openEpoll(engine)
         wakeupFd = openWakeupWithRollback(engine, epfd)
+        // SUPPRESSION-RATIONALE: [ownership-transfer] Poller-owned shared arena closed deterministically in closePairSafely() under epollLock.
+        @Suppress("MissingUseCall")
+        val allocatedControl =
+            ResourceRetirement.runWithFailureRollback(
+                action = {
+                    val arena = NativeArena.ofShared()
+                    ResourceRetirement.runWithFailureRollback(
+                        action = { arena to EpollEventSegment.allocate(arena) },
+                        rollback = { attempt { arena.close() } },
+                    )
+                },
+                rollback = {
+                    attempt { if (wakeupFd.isLiveForIo()) wakeupFd.close(engine.fileSystem) }
+                    attempt { if (epfd.isLiveForIo()) epfd.close(engine.fileSystem) }
+                },
+            )
+        controlArena = allocatedControl.first
+        controlEvent = allocatedControl.second
         registerWakeupWithRollback()
         pollerThread =
             ResourceRetirement.runWithRollback(
@@ -106,15 +130,13 @@ public class SubprocessEpollPoller public constructor(
         token: Long,
         fd: FileDescriptor<*, FdState.Open, *>,
         events: Int,
-    ): Boolean {
-        if (!epfd.isLiveForIo()) return false
-        return NativeArena.ofConfined().use { arena ->
-            val ev = EpollEventSegment.allocate(arena)
-            ev.setEvents(events)
-            ev.setData(token)
-            engine.subprocess.epollCtl(epfd, NativeConstants.EPOLL_CTL_MOD, fd.value, ev.managed) is LinuxNative.SyscallResult.Success
+    ): Boolean =
+        epollLock.withLock {
+            if (controlArenaClosed || !epfd.isLiveForIo()) return false
+            controlEvent.setEvents(events)
+            controlEvent.setData(token)
+            engine.subprocess.epollCtl(epfd, NativeConstants.EPOLL_CTL_MOD, fd.value, controlEvent.managed) is LinuxNative.SyscallResult.Success
         }
-    }
 
     public fun unregister(
         token: Long,
@@ -158,11 +180,11 @@ public class SubprocessEpollPoller public constructor(
         events: Int,
         token: Long,
     ) {
-        NativeArena.ofConfined().use { arena ->
-            val ev = EpollEventSegment.allocate(arena)
-            ev.setEvents(events)
-            ev.setData(token)
-            engine.subprocess.epollCtl(epfd, op, fd, ev.managed).getOrThrow("epoll_ctl($op)")
+        epollLock.withLock {
+            check(!controlArenaClosed) { "SubprocessEpollPoller is closed" }
+            controlEvent.setEvents(events)
+            controlEvent.setData(token)
+            engine.subprocess.epollCtl(epfd, op, fd, controlEvent.managed).getOrThrow("epoll_ctl($op)")
         }
     }
 
@@ -356,6 +378,7 @@ public class SubprocessEpollPoller public constructor(
 
     private fun closePairSafely() {
         val retirement = ResourceRetirement()
+        retirement.attempt { closeControlArenaSafely() }
         retirement.attempt {
             if (wakeupFd.isLiveForIo()) wakeupFd.close(engine.fileSystem)
         }
@@ -363,6 +386,15 @@ public class SubprocessEpollPoller public constructor(
             if (epfd.isLiveForIo()) epfd.close(engine.fileSystem)
         }
         retirement.finish()
+    }
+
+    private fun closeControlArenaSafely() {
+        epollLock.withLock {
+            if (!controlArenaClosed) {
+                controlArenaClosed = true
+                controlArena.close()
+            }
+        }
     }
 
     private fun registerWakeupWithRollback() {

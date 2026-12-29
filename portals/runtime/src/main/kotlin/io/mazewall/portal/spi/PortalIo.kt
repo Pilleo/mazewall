@@ -1,5 +1,4 @@
 package io.mazewall.portal.spi
-import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
@@ -11,19 +10,12 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
-import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.socket.NonblockingUnixStream
 import io.mazewall.platform.socket.RealSocketManager
-import io.mazewall.platform.subprocess.PollerRegistration
 import io.mazewall.platform.subprocess.SubprocessEpollPoller
 import io.mazewall.portal.Capability
 import java.io.IOException
-import java.util.concurrent.CancellationException
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.ExecutionException
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
 
 /**
  * Exclusively owned portal sockets are nonblocking.
@@ -43,49 +35,8 @@ internal class PortalIo(
     private val sockets = RealSocketManager.capture(engine)
     private val pollStream: NonblockingUnixStream? =
         if (useEpollWait) null else NonblockingUnixStream(engine.raw, engine.memory, socket, POLL_SLICE_MS)
-    private val epollLock = Any()
-    private var epollState: EpollState = EpollState.Idle
-
-    private sealed interface EpollState {
-        data object Idle : EpollState
-
-        data class Registered(
-            val poller: SubprocessEpollPoller,
-            val token: Long,
-            val pendingRead: PendingWait? = null,
-            val pendingWrite: PendingWait? = null,
-        ) : EpollState
-
-        data object Retired : EpollState
-    }
-
-    private val registration = PollerRegistration.Socket { revents ->
-        var readWaiter: PendingWait? = null
-        var writeWaiter: PendingWait? = null
-        var failedRead: PendingWait? = null
-        var failedWrite: PendingWait? = null
-        synchronized(epollLock) {
-            val current = epollState
-            if (current is EpollState.Registered) {
-                val wakeRead = current.pendingRead != null && (revents and (READ_EVENTS or ERROR_HUP_EVENTS)) != 0
-                val wakeWrite = current.pendingWrite != null && (revents and (WRITE_EVENTS or ERROR_HUP_EVENTS)) != 0
-                readWaiter = if (wakeRead) current.pendingRead else null
-                writeWaiter = if (wakeWrite) current.pendingWrite else null
-                val nextRead = if (wakeRead) null else current.pendingRead
-                val nextWrite = if (wakeWrite) null else current.pendingWrite
-                epollState = current.copy(pendingRead = nextRead, pendingWrite = nextWrite)
-                val rearmMask = combinedMask(nextRead, nextWrite)
-                if (rearmMask != 0 && !current.poller.tryRearm(current.token, socket, rearmMask)) {
-                    failedRead = nextRead
-                    failedWrite = nextWrite
-                    epollState = current.copy(pendingRead = null, pendingWrite = null)
-                }
-            }
-        }
-        readWaiter?.ready?.complete(revents)
-        writeWaiter?.ready?.complete(revents)
-        failOrphanedWaiters(failedRead, failedWrite)
-    }
+    private val sharedBuffers = PortalIoBufferOwner()
+    private val epollWaiter = PortalIoEpollWaiter(socket, closing, POLL_SLICE_MS)
 
     init {
         NonblockingUnixStream.setNonblocking(engine.raw, socket).getOrThrow("portal O_NONBLOCK")
@@ -106,6 +57,25 @@ internal class PortalIo(
     ) {
         val slice = NonblockingUnixStream.vectoredSlice(header, payload, startOffset = 0)
         if (slice.remainingTotal == 0) return
+        if (slice.headerLen <= PortalFrame.HEADER_SIZE && slice.payloadLen <= PORTAL_IO_STAGING_BYTES) {
+            val buffers = sharedBuffers.acquire()
+            val hSeg =
+                if (slice.headerLen > 0) {
+                    ManagedSegment.copy(header, slice.headerStart, buffers.writeHeader, 0L, slice.headerLen)
+                    buffers.writeHeader
+                } else {
+                    null
+                }
+            val pSeg =
+                if (slice.payloadLen > 0) {
+                    ManagedSegment.copy(payload, slice.payloadStart, buffers.writePayload, 0L, slice.payloadLen)
+                    buffers.writePayload
+                } else {
+                    null
+                }
+            drainWritevSegments(buffers.writeIov, hSeg, slice.headerLen, pSeg, slice.payloadLen, startPosition = 0, deadline = deadline)
+            return
+        }
         NativeArena.ofConfined().use { arena ->
             val hSeg = NonblockingUnixStream.copyRangeOrNull(arena, header, slice.headerStart, slice.headerLen)
             val pSeg = NonblockingUnixStream.copyRangeOrNull(arena, payload, slice.payloadStart, slice.payloadLen)
@@ -196,17 +166,52 @@ internal class PortalIo(
     ): ByteArray {
         require(size > 0 && maxFds > 0)
         val bytes = ByteArray(size)
-        NativeArena.ofConfined().use { arena ->
-            val buffer = arena.allocate(size.toLong())
-            var position = 0
-            while (position < size) {
-                val allowedFds = if (position == 0) maxFds else 0
-                val beforeFrame = idleAllowed && position == 0
-                position += readHeaderStep(buffer, position, size - position, allowedFds, deadline, beforeFrame, onAdoptDescriptors)
-            }
+        if (size <= PORTAL_IO_STAGING_BYTES) {
+            val buffer = sharedBuffers.acquire().readBuffer
+            readHeaderIntoSegment(buffer, size, maxFds, deadline, idleAllowed, onAdoptDescriptors)
             ManagedSegment.copy(buffer, 0L, bytes, 0, size)
+        } else {
+            NativeArena.ofConfined().use { arena ->
+                val buffer = arena.allocate(size.toLong())
+                readHeaderIntoSegment(buffer, size, maxFds, deadline, idleAllowed, onAdoptDescriptors)
+                ManagedSegment.copy(buffer, 0L, bytes, 0, size)
+            }
         }
         return bytes
+    }
+
+    /** Drains buffered bytes first when transitioning from `fdLimit == 0` to `fdLimit > 0` without losing or misaligning bytes. */
+    fun readBufferedTransitionHeader(
+        state: BufferedReaderState,
+        size: Int,
+        deadline: Deadline,
+    ): ByteArray {
+        require(size > 0 && state.available > 0)
+        val bytes = ByteArray(size)
+        val buffer = sharedBuffers.acquire().readBuffer
+        val copied = state.drainInto(buffer, bytes, 0, size)
+        val remaining = size - copied
+        if (remaining > 0) {
+            readHeaderIntoSegment(buffer, remaining, maxFds = 0, deadline = deadline, idleAllowed = false) {}
+            ManagedSegment.copy(buffer, 0L, bytes, copied, remaining)
+        }
+        return bytes
+    }
+
+    private fun readHeaderIntoSegment(
+        buffer: ManagedSegment,
+        size: Int,
+        maxFds: Int,
+        deadline: Deadline,
+        idleAllowed: Boolean,
+        onAdoptDescriptors: (List<Int>) -> Unit,
+    ) {
+        var position = 0
+        while (position < size) {
+            val allowedFds = if (position == 0) maxFds else 0
+            val beforeFrame = idleAllowed && position == 0
+            position += readHeaderStep(buffer, position, size - position, allowedFds, deadline, beforeFrame, onAdoptDescriptors)
+        }
     }
 
     private fun readHeaderStep(
@@ -234,6 +239,57 @@ internal class PortalIo(
         }
     }
 
+    fun readBuffered(
+        state: BufferedReaderState,
+        size: Int,
+        deadline: Deadline,
+        idleAllowed: Boolean,
+    ): ByteArray {
+        require(size >= 0) { "read size must be non-negative" }
+        val bytes = ByteArray(size)
+        if (size == 0) return bytes
+        val buffer = sharedBuffers.acquire().readBuffer
+        var copied = state.drainInto(buffer, bytes, 0, size)
+        val remaining = size - copied
+        if (remaining > PORTAL_IO_STAGING_BYTES) {
+            readUnbufferedInto(bytes, copied, remaining, deadline, idleAllowed && copied == 0)
+        } else {
+            while (copied < size) {
+                val beforeFrame = idleAllowed && copied == 0
+                val readCount = readOnceOrAwait(buffer, 0, PORTAL_IO_STAGING_BYTES, deadline, beforeFrame)
+                if (readCount > 0) {
+                    val take = minOf(readCount, size - copied)
+                    ManagedSegment.copy(buffer, 0L, bytes, copied, take)
+                    copied += take
+                    state.retainUnread(take, readCount)
+                }
+            }
+        }
+        return bytes
+    }
+
+    fun readDrainingBufferedUnbuffered(
+        state: BufferedReaderState,
+        size: Int,
+        deadline: Deadline,
+        idleAllowed: Boolean,
+    ): ByteArray {
+        require(size >= 0) { "read size must be non-negative" }
+        val bytes = ByteArray(size)
+        if (size == 0) return bytes
+        val copied =
+            if (state.available > 0) {
+                state.drainInto(sharedBuffers.acquire().readBuffer, bytes, 0, size)
+            } else {
+                0
+            }
+        val remaining = size - copied
+        if (remaining > 0) {
+            readUnbufferedInto(bytes, copied, remaining, deadline, idleAllowed && copied == 0)
+        }
+        return bytes
+    }
+
     fun read(
         size: Int,
         deadline: Deadline,
@@ -242,16 +298,41 @@ internal class PortalIo(
         require(size >= 0) { "read size must be non-negative" }
         val bytes = ByteArray(size)
         if (size == 0) return bytes
-        NativeArena.ofConfined().use { arena ->
-            val buffer = arena.allocate(size.toLong())
-            var position = 0
-            while (position < size) {
-                val beforeFrame = idleAllowed && position == 0
-                position += readOnceOrAwait(buffer, position, size - position, deadline, beforeFrame)
-            }
-            ManagedSegment.copy(buffer, 0L, bytes, 0, size)
-        }
+        readUnbufferedInto(bytes, 0, size, deadline, idleAllowed)
         return bytes
+    }
+
+    private fun readUnbufferedInto(
+        dest: ByteArray,
+        destOffset: Int,
+        length: Int,
+        deadline: Deadline,
+        idleAllowed: Boolean,
+    ) {
+        if (length <= PORTAL_IO_STAGING_BYTES) {
+            val buffer = sharedBuffers.acquire().readBuffer
+            readExactIntoSegment(buffer, length, deadline, idleAllowed)
+            ManagedSegment.copy(buffer, 0L, dest, destOffset, length)
+            return
+        }
+        NativeArena.ofConfined().use { arena ->
+            val buffer = arena.allocate(length.toLong())
+            readExactIntoSegment(buffer, length, deadline, idleAllowed)
+            ManagedSegment.copy(buffer, 0L, dest, destOffset, length)
+        }
+    }
+
+    private fun readExactIntoSegment(
+        buffer: ManagedSegment,
+        length: Int,
+        deadline: Deadline,
+        idleAllowed: Boolean,
+    ) {
+        var position = 0
+        while (position < length) {
+            val beforeFrame = idleAllowed && position == 0
+            position += readOnceOrAwait(buffer, position, length - position, deadline, beforeFrame)
+        }
     }
 
     private fun readOnceOrAwait(
@@ -336,23 +417,27 @@ internal class PortalIo(
         } ?: throw IOException("portal expected descriptor role=$role")
     }
 
-    fun pollPeerDisconnected(): Boolean =
-        NativeArena.ofConfined().use { arena ->
-            val pfd = PollFdSegment.of(arena.allocate(Layouts.POLLFD))
-            pfd.setFd(socket.value)
-            pfd.setEvents(0)
-            pfd.setRevents(0)
-            when (val result = engine.raw.poll(pfd.managed, 1, 0)) {
-                is LinuxNative.SyscallResult.Error -> result.errno != NativeConstants.EINTR
-                is LinuxNative.SyscallResult.Success -> {
-                    if (result.value <= 0L) {
-                        false
-                    } else {
-                        (pfd.getRevents().toInt() and PEER_DISCONNECT_EVENTS) != 0
-                    }
+    fun pollPeerDisconnected(): Boolean {
+        val pfd = PollFdSegment.of(sharedBuffers.acquire().disconnectPollFd)
+        pfd.setFd(socket.value)
+        pfd.setEvents(0)
+        pfd.setRevents(0)
+        return when (val result = engine.raw.poll(pfd.managed, 1, 0)) {
+            is LinuxNative.SyscallResult.Error -> result.errno != NativeConstants.EINTR
+            is LinuxNative.SyscallResult.Success -> {
+                if (result.value <= 0L) {
+                    false
+                } else {
+                    (pfd.getRevents().toInt() and PEER_DISCONNECT_EVENTS) != 0
                 }
             }
         }
+    }
+
+    /** Closes the channel's shared arena strictly after [PortalChannel] marks `socketRetired = true`. */
+    fun closeSharedBuffers() {
+        sharedBuffers.retire()
+    }
 
     // SUPPRESSION-RATIONALE: [watchdog-boundary] Invoked only immediately before Runtime.halt(1); closeSharedForHalt bounds join latency and skips FD close/dangling checks, while unexpected errors must not delay halt(1).
     @Suppress("TooGenericExceptionCaught")
@@ -367,31 +452,11 @@ internal class PortalIo(
     }
 
     fun cancelWait() {
-        val (readWaiter, writeWaiter) = synchronized(epollLock) {
-            val current = epollState
-            if (current is EpollState.Registered && (current.pendingRead != null || current.pendingWrite != null)) {
-                epollState = current.copy(pendingRead = null, pendingWrite = null)
-                current.pendingRead to current.pendingWrite
-            } else {
-                null to null
-            }
-        }
-        readWaiter?.ready?.cancel(false)
-        writeWaiter?.ready?.cancel(false)
+        epollWaiter.cancelWait()
     }
 
     fun unregister() {
-        val previous = synchronized(epollLock) {
-            epollState.also { epollState = EpollState.Retired }
-        }
-        when (previous) {
-            EpollState.Idle, EpollState.Retired -> Unit
-            is EpollState.Registered -> {
-                previous.pendingRead?.ready?.cancel(false)
-                previous.pendingWrite?.ready?.cancel(false)
-                previous.poller.unregister(previous.token, socket)
-            }
-        }
+        epollWaiter.unregister()
     }
 
     private fun awaitReady(
@@ -402,153 +467,20 @@ internal class PortalIo(
         checkActive()
         val plainPoll = pollStream
         if (plainPoll != null) {
-            val pollEvent =
-                if ((events and NativeConstants.EPOLLOUT) != 0) NativeConstants.POLLOUT else NativeConstants.POLLIN
+            val isWrite = (events and NativeConstants.EPOLLOUT) != 0
+            val pollEvent = if (isWrite) NativeConstants.POLLOUT else NativeConstants.POLLIN
+            val buffers = sharedBuffers.acquire()
             plainPoll.awaitReady(
                 event = pollEvent,
                 deadline = deadline,
                 checkAbort = ::checkActive,
                 onTimeout = { timeout(idleAllowed) },
                 onPollFailure = ::failIo,
+                reusablePollFd = if (isWrite) buffers.writePollFd else buffers.readPollFd,
             )
             return
         }
-        val isWrite = (events and NativeConstants.EPOLLOUT) != 0
-        val waiter = armWait(events, isWrite)
-        try {
-            val revents = awaitWaiter(waiter, deadline, idleAllowed)
-            checkActive()
-            if (deadline.isExpired()) timeout(idleAllowed)
-            validateReadyEvents(revents, events)
-        } finally {
-            clearWaiter(waiter, isWrite)
-        }
-    }
-
-    private fun armWait(
-        events: Int,
-        isWrite: Boolean,
-    ): PendingWait {
-        val waiter = PendingWait()
-        val initialMask = events or NativeConstants.EPOLLONESHOT
-        val resolvedPoller = resolveActivePoller() ?: SubprocessEpollPoller.shared()
-        synchronized(epollLock) {
-            if (closing()) failIo("portal channel is closing")
-            when (val current = epollState) {
-                EpollState.Retired -> failIo("portal channel is closing")
-                EpollState.Idle -> registerIdleWaiter(resolvedPoller, initialMask, waiter, isWrite)
-                is EpollState.Registered -> rearmRegisteredWaiter(current, waiter, isWrite)
-            }
-        }
-        return waiter
-    }
-
-    private fun resolveActivePoller(): SubprocessEpollPoller? =
-        synchronized(epollLock) {
-            if (closing()) failIo("portal channel is closing")
-            when (val current = epollState) {
-                EpollState.Retired -> failIo("portal channel is closing")
-                EpollState.Idle -> null
-                is EpollState.Registered -> current.poller
-            }
-        }
-
-    private fun registerIdleWaiter(
-        poller: SubprocessEpollPoller,
-        initialMask: Int,
-        waiter: PendingWait,
-        isWrite: Boolean,
-    ) {
-        val token = poller.allocateToken()
-        epollState =
-            if (isWrite) {
-                EpollState.Registered(poller, token, pendingWrite = waiter)
-            } else {
-                EpollState.Registered(poller, token, pendingRead = waiter)
-            }
-        ResourceRetirement.runWithRollback(
-            action = { poller.register(token, socket, initialMask, registration) },
-            rollback = { epollState = EpollState.Idle },
-        )
-    }
-
-    private fun rearmRegisteredWaiter(
-        current: EpollState.Registered,
-        waiter: PendingWait,
-        isWrite: Boolean,
-    ) {
-        val nextRead = if (isWrite) current.pendingRead else waiter
-        val nextWrite = if (isWrite) waiter else current.pendingWrite
-        val mask = combinedMask(nextRead, nextWrite)
-        epollState = current.copy(pendingRead = nextRead, pendingWrite = nextWrite)
-        ResourceRetirement.runWithRollback(
-            action = { current.poller.rearm(current.token, socket, mask) },
-            rollback = { epollState = current },
-        )
-    }
-
-    private fun clearWaiter(
-        waiter: PendingWait,
-        isWrite: Boolean,
-    ) {
-        var failedRead: PendingWait? = null
-        var failedWrite: PendingWait? = null
-        synchronized(epollLock) {
-            val current = epollState as? EpollState.Registered
-            val updated = current?.let { removeMatchingWaiter(it, waiter, isWrite) }
-            if (updated != null) {
-                val (orphanedRead, orphanedWrite) = applyWaiterRemoval(updated)
-                failedRead = orphanedRead
-                failedWrite = orphanedWrite
-            }
-        }
-        failOrphanedWaiters(failedRead, failedWrite)
-    }
-
-    private fun removeMatchingWaiter(
-        current: EpollState.Registered,
-        waiter: PendingWait,
-        isWrite: Boolean,
-    ): EpollState.Registered? =
-        when {
-            isWrite && current.pendingWrite === waiter -> current.copy(pendingWrite = null)
-            !isWrite && current.pendingRead === waiter -> current.copy(pendingRead = null)
-            else -> null
-        }
-
-    private fun applyWaiterRemoval(updated: EpollState.Registered): Pair<PendingWait?, PendingWait?> {
-        val remainingMask = combinedMask(updated.pendingRead, updated.pendingWrite)
-        if (remainingMask != 0 && !updated.poller.tryRearm(updated.token, socket, remainingMask)) {
-            epollState = updated.copy(pendingRead = null, pendingWrite = null)
-            return updated.pendingRead to updated.pendingWrite
-        }
-        epollState = updated
-        return null to null
-    }
-
-    private fun awaitWaiter(
-        waiter: PendingWait,
-        deadline: Deadline,
-        idleAllowed: Boolean,
-    ): Int {
-        while (true) {
-            checkActive()
-            val remaining = deadline.remainingMillis()
-            if (remaining <= 0) timeout(idleAllowed)
-            try {
-                return waiter.ready.get(minOf(remaining, POLL_SLICE_MS).toLong(), TimeUnit.MILLISECONDS)
-            } catch (_: TimeoutException) {
-                // Re-check closing() and shared deadline without re-arming epoll.
-            } catch (_: CancellationException) {
-                checkActive()
-                failIo("portal wait cancelled")
-            } catch (failed: ExecutionException) {
-                throw (failed.cause ?: failed)
-            } catch (interrupted: InterruptedException) {
-                Thread.currentThread().interrupt()
-                throw interrupted
-            }
-        }
+        epollWaiter.await(events, deadline, idleAllowed, ::checkActive, ::timeout)
     }
 
     private fun checkActive() {
@@ -563,50 +495,8 @@ internal class PortalIo(
     }
 }
 
-private const val READ_EVENTS: Int = NativeConstants.EPOLLIN or NativeConstants.EPOLLRDHUP
-private const val WRITE_EVENTS: Int = NativeConstants.EPOLLOUT
-private const val ERROR_HUP_EVENTS: Int = NativeConstants.EPOLLERR or NativeConstants.EPOLLHUP
-
-private class PendingWait(
-    val ready: CompletableFuture<Int> = CompletableFuture(),
-)
-
-private fun combinedMask(
-    pendingRead: PendingWait?,
-    pendingWrite: PendingWait?,
-): Int {
-    var mask = 0
-    if (pendingRead != null) mask = mask or READ_EVENTS
-    if (pendingWrite != null) mask = mask or WRITE_EVENTS
-    return if (mask == 0) 0 else mask or NativeConstants.EPOLLONESHOT
-}
-
-private fun failOrphanedWaiters(
-    failedRead: PendingWait?,
-    failedWrite: PendingWait?,
-) {
-    if (failedRead == null && failedWrite == null) return
-    val error = IOException("portal epoll rearm failed")
-    failedRead?.ready?.completeExceptionally(error)
-    failedWrite?.ready?.completeExceptionally(error)
-}
-
-private fun validateReadyEvents(
-    revents: Int,
-    expectedEvents: Int,
-) {
-    val expectingWrite = (expectedEvents and NativeConstants.EPOLLOUT) != 0
-    if (expectingWrite) {
-        if ((revents and NativeConstants.EPOLLOUT) != 0) return
-        if ((revents and (NativeConstants.EPOLLERR or NativeConstants.EPOLLHUP)) != 0) {
-            failIo("portal epoll write closed revents=$revents")
-        }
-        failIo("portal epoll unexpected revents=$revents")
-    }
-    if ((revents and (READ_EVENTS or NativeConstants.EPOLLERR or NativeConstants.EPOLLHUP)) == 0) {
-        failIo("portal epoll unexpected revents=$revents")
-    }
-}
+private const val READ_EVENTS: Int = EPOLL_READ_EVENTS
+private const val WRITE_EVENTS: Int = EPOLL_WRITE_EVENTS
 
 private fun validateTransfer(
     count: Long,

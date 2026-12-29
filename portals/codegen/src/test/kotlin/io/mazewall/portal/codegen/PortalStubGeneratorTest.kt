@@ -124,6 +124,8 @@ class PortalStubGeneratorTest {
         assertTrue(stub.contains("broker.invoke"))
         assertTrue(stub.contains("PortalMethod.Generated"))
         assertTrue(stub.contains("broker.invokeEncoded("), stub)
+        assertTrue(stub.contains("replyProfile = ReplyBudgetProfile.STRUCTURED"), stub)
+        assertTrue(stub.contains("replyProfile = ReplyBudgetProfile.FLAT_SCALAR"), stub)
         assertFalse(stub.contains("broker.newRequestWriter()"), stub)
         assertTrue(stub.contains("writer.string("), stub)
         assertFalse(stub.contains("PortalCodec.concat("), stub)

@@ -2,13 +2,17 @@ package io.mazewall.platform.subprocess
 
 import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.enforcer.api.MockNativeSubprocess
+import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.lifecycle.TestFileDescriptors
 import io.mazewall.platform.lifecycle.testAcquisition
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -106,5 +110,68 @@ class SubprocessEpollPollerLincheckTest {
         } finally {
             pool.shutdownNow()
         }
+    }
+
+    @Test
+    fun `controlEpoll and tryRearm reuse poller-owned EpollEventSegment and fail closed after retire`() {
+        val wakeup = Semaphore(0)
+        val observedEventAddresses = java.util.Collections.synchronizedList(mutableListOf<Long>())
+        val subprocess = object : MockNativeSubprocess() {
+            override fun epollCreate1(flags: Int): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+                LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(72_000L).testAcquisition()
+
+            override fun eventfd(
+                initval: Int,
+                flags: Int,
+            ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+                LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(72_001L).testAcquisition()
+
+            override fun epollCtl(
+                epfd: FileDescriptor<FileDescriptorRole.Epoll, FdState.Open, FdOwnership>,
+                op: Int,
+                targetFd: Int,
+                event: ManagedSegment,
+            ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                if (op != NativeConstants.EPOLL_CTL_DEL) {
+                    observedEventAddresses += event.address()
+                }
+                return LinuxNative.SyscallResult.Success(0L)
+            }
+
+            override fun epollWait(
+                epfd: FileDescriptor<FileDescriptorRole.Epoll, FdState.Open, FdOwnership>,
+                events: ManagedSegment,
+                maxEvents: Int,
+                timeoutMillis: Int,
+            ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                wakeup.acquire()
+                return LinuxNative.SyscallResult.Success(0L)
+            }
+        }
+        val engine = MockNativeEngine(subprocess = subprocess).apply {
+            memory.onWrite = { fd, _, count ->
+                if (fd.value == 72_001) wakeup.release()
+                LinuxNative.SyscallResult.Success(count)
+            }
+            fileSystem.onClose = { LinuxNative.SyscallResult.Success(0L) }
+        }
+        val poller = SubprocessEpollPoller(engine, completionExecutor = { it.run() }, threadName = "reuse-epoll-test")
+        val targetSocket = TestFileDescriptors.adopt(72_010, FileDescriptorRole.UnixSocket)
+        val token = poller.allocateToken()
+        poller.register(token, targetSocket, NativeConstants.EPOLLIN, PollerRegistration.Socket {})
+        poller.rearm(token, targetSocket, NativeConstants.EPOLLIN or NativeConstants.EPOLLONESHOT)
+        assertTrue(poller.tryRearm(token, targetSocket, NativeConstants.EPOLLOUT or NativeConstants.EPOLLONESHOT))
+        poller.unregister(token, targetSocket)
+
+        assertEquals(4, observedEventAddresses.size, "wakeup ADD + register ADD + rearm MOD + tryRearm MOD")
+        assertEquals(1, observedEventAddresses.toSet().size, "all epoll_ctl calls must reuse one poller-owned EpollEventSegment")
+        assertTrue(observedEventAddresses.first() != 0L)
+
+        poller.retire()
+        assertFalse(poller.tryRearm(token, targetSocket, NativeConstants.EPOLLIN))
+        assertThrows(IllegalStateException::class.java) {
+            poller.rearm(token, targetSocket, NativeConstants.EPOLLIN)
+        }
+        assertEquals(4, observedEventAddresses.size, "no epoll_ctl calls may run after poller retire()")
     }
 }
