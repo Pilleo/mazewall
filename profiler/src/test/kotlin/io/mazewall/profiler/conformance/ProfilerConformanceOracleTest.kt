@@ -28,6 +28,7 @@ import io.mazewall.profiler.compiler.ObservedExecDetail
 import io.mazewall.profiler.compiler.ObservedTransportProtocol
 import io.mazewall.profiler.compiler.SbobObservationEvidence
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertDoesNotThrow
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
@@ -601,13 +602,15 @@ class ProfilerConformanceOracleTest {
         val reference = fullBobDoc(complete = true, withDescriptor = false)
         val candidate = fullBobDoc(complete = false, withDescriptor = true)
 
-        assertFourWayJavaWorkloadParity(
-            referenceContract = ProfilerFlavourContract.UserNotifInProcess,
-            referenceDoc = reference,
-            candidateContract = ProfilerFlavourContract.JvmtiEbpf,
-            candidateDoc = candidate,
-            expectations = expectations.copy(expectExactDescriptors = true),
-        )
+        assertDoesNotThrow {
+            assertFourWayJavaWorkloadParity(
+                referenceContract = ProfilerFlavourContract.UserNotifInProcess,
+                referenceDoc = reference,
+                candidateContract = ProfilerFlavourContract.JvmtiEbpf,
+                candidateDoc = candidate,
+                expectations = expectations.copy(expectExactDescriptors = true),
+            )
+        }
     }
 
     @Test
