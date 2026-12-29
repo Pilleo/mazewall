@@ -291,6 +291,21 @@ class PortalConcurrencyAndLoomPinningTest {
                 replyGroupBytes = 64L * 1024L * 1024L,
                 replyRuntimeBytes = 128L * 1024L * 1024L,
             )
+        val sink = PortalWorkerLogSink { _ -> }
+        val builtOptions =
+            PortalRuntimeOptions
+                .builder()
+                .restartBudget(options.restartBudget)
+                .submissionLimits(options.submissionLimits)
+                .capacityBudget(options.capacityBudget)
+                .replyGroupBytes(options.replyGroupBytes)
+                .replyRuntimeBytes(options.replyRuntimeBytes)
+                .logSink(sink)
+                .build()
+        assertEquals(options.copy(logSink = sink), builtOptions)
+        val requiredOnlyConfig = PortalRuntimeConfig(manifests = listOf(manifest), requiredLaunchProfiles = setOf("restricted"))
+        assertEquals(emptyMap<String, PortalLaunchProfile>(), requiredOnlyConfig.launchProfiles)
+        assertEquals(setOf("restricted"), requiredOnlyConfig.requiredLaunchProfiles)
         PortalRuntime.open(config, options).use { runtime ->
             assertEquals(1, runtime.health().size)
         }

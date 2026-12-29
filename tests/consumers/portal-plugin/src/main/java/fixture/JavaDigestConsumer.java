@@ -28,10 +28,15 @@ public final class JavaDigestConsumer {
     static final PortalGrantRootId INPUTS = new PortalGrantRootId("inputs");
 
     public static void main(String[] args) throws Exception {
-        var legacyConfig = new PortalRuntimeConfig(
-            List.of(), Map.of(), Path.of("unused-cache"), Map.of(), null, PortalGrantRoots.empty(), new PortalRuntimeLimits()
-        );
-        if (!legacyConfig.capacityPlan().getGroups().isEmpty()) throw new AssertionError("unexpected legacy capacity");
+        var emptyConfig = PortalRuntimeConfig.builder()
+            .manifests(List.of())
+            .workerArtifacts(Map.of())
+            .workerBundleCache(Path.of("unused-cache"))
+            .workerProfiles(Map.of())
+            .grantRoots(PortalGrantRoots.empty())
+            .limits(new PortalRuntimeLimits())
+            .build();
+        if (!emptyConfig.capacityPlan().getGroups().isEmpty()) throw new AssertionError("unexpected empty capacity");
         ProcessHandle worker;
         try (var runtime = PortalRuntime.open(configuration())) {
             worker = readyWorker(runtime);

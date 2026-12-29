@@ -18,16 +18,23 @@ internal class PortalBrokerOwnership<T : AutoCloseable>(
         val acquired = CountDownLatch(1)
         var resource: T? = null
         var retired = false
+        var retiring = false
+
+        fun hasResource(): Boolean = synchronized(this) { resource != null }
+
+        fun hasUnretiredResource(): Boolean = synchronized(this) { resource != null && !retired }
+
+        fun isRetiredOrEmpty(): Boolean = synchronized(this) { resource == null || retired }
 
         fun retire() =
             synchronized(this) {
-            if (!retired) {
-                resource?.let {
-                it.close()
-                retired = true
+                if (!retired) {
+                    resource?.let {
+                        it.close()
+                        retired = true
+                    }
+                }
             }
-            }
-        }
     }
 
     private class CloseCycle {
@@ -58,6 +65,7 @@ internal class PortalBrokerOwnership<T : AutoCloseable>(
 
     private val lock = Any()
     private val entries = LinkedHashMap<String, Entry<T>>()
+    private val retiringEntries = LinkedHashSet<Entry<T>>()
     private var ownershipState: OwnershipState = OwnershipState.Open
 
     init {
@@ -65,6 +73,10 @@ internal class PortalBrokerOwnership<T : AutoCloseable>(
     }
 
     fun isAccepting(): Boolean = synchronized(lock) { ownershipState == OwnershipState.Open }
+
+    fun isGroupActive(key: String): Boolean = synchronized(lock) { key in entries }
+
+    fun retiringCount(): Int = synchronized(lock) { retiringEntries.size }
 
     fun assertOpen() {
         if (!isAccepting()) throw PortalRuntimeClosedException()
@@ -79,30 +91,36 @@ internal class PortalBrokerOwnership<T : AutoCloseable>(
     fun retireGroup(key: String) {
         val entry = synchronized(lock) {
             if (ownershipState != OwnershipState.Open) throw PortalRuntimeClosedException()
-            entries[key]
-        } ?: return
+            val removed = entries.remove(key) ?: return
+            removed.retiring = true
+            retiringEntries.add(removed)
+            removed
+        }
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(closeTimeoutMs)
         val failures = ArrayList<Throwable>()
+        var attempted = false
         try {
-            if (synchronized(entry) { entry.resource != null }) {
+            if (entry.hasResource()) {
+                attempted = true
                 retire(entry, failures)
             }
             if (!entry.acquired.await((deadline - System.nanoTime()).coerceAtLeast(0L), TimeUnit.NANOSECONDS)) {
                 failures.add(PortalIsolationException("Portal group reset could not join pending broker acquisition"))
-            } else if (synchronized(entry) { entry.resource != null && !entry.retired }) {
+            } else if (!attempted && entry.hasUnretiredResource()) {
                 retire(entry, failures)
             }
         } catch (interrupted: InterruptedException) {
             Thread.currentThread().interrupt()
             failures.add(interrupted)
+        } finally {
+            if (entry.acquired.count == 0L && entry.isRetiredOrEmpty()) {
+                synchronized(lock) {
+                    val _ = retiringEntries.remove(entry)
+                }
+            }
         }
         val primary = failures.fold<Throwable, Throwable?>(null) { acc, next -> CleanupFailures.merge(acc, next) }
         if (primary != null) throw primary
-        synchronized(lock) {
-            if (ownershipState == OwnershipState.Open && entries[key] === entry) {
-                val _ = entries.remove(key)
-            }
-        }
     }
 
     fun acquire(
@@ -132,17 +150,35 @@ internal class PortalBrokerOwnership<T : AutoCloseable>(
                 io.mazewall.platform.fd.FailureBoundary.captureThrowable {
                     val resource = factory()
                     synchronized(entry) { entry.resource = resource }
-                    assertOpen()
+                    assertOpenForEntry(entry)
                     start(resource)
                     synchronized(lock) {
-                        if (ownershipState != OwnershipState.Open) throw PortalRuntimeClosedException()
+                        assertOpenForEntryLocked(entry)
                         entry.ready.complete(resource)
                     }
                 }
             if (failure != null) throw retireFailedEntry(entry, failure)
         } finally {
             entry.acquired.countDown()
+            if (entry.isRetiredOrEmpty()) {
+                synchronized(lock) {
+                    if (entry.retiring) {
+                        val _ = retiringEntries.remove(entry)
+                    }
+                }
+            }
         }
+    }
+
+    private fun assertOpenForEntry(entry: Entry<T>) {
+        synchronized(lock) {
+            assertOpenForEntryLocked(entry)
+        }
+    }
+
+    private fun assertOpenForEntryLocked(entry: Entry<T>) {
+        if (ownershipState != OwnershipState.Open) throw PortalRuntimeClosedException()
+        if (entry.retiring) throw PortalIsolationException("Portal group was reset during broker startup")
     }
 
     @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Preserve primary failure while retiring failed entry.
@@ -194,7 +230,7 @@ internal class PortalBrokerOwnership<T : AutoCloseable>(
             awaitExistingClose(cycle)
             return
         }
-        val owners = synchronized(lock) { entries.values.toList() }
+        val owners = synchronized(lock) { (entries.values + retiringEntries).toList() }
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(closeTimeoutMs)
         val failures = ArrayList<Throwable>()
         val attempted = HashSet<Entry<T>>()
@@ -228,7 +264,7 @@ internal class PortalBrokerOwnership<T : AutoCloseable>(
         failures: MutableList<Throwable>,
     ) {
         owners.forEach { entry ->
-            if (synchronized(entry) { entry.resource != null }) {
+            if (entry.hasResource()) {
                 attempted.add(entry)
                 retire(entry, failures)
             }
@@ -272,19 +308,23 @@ internal class PortalBrokerOwnership<T : AutoCloseable>(
     private fun publishClose(
         owners: List<Entry<T>>,
         failure: Throwable?,
-    ) = synchronized(lock) {
-        val currentPhase = ownershipState.toPhase()
-        val event = if (failure == null && owners.all { it.acquired.count == 0L && synchronized(it) { it.resource == null || it.retired } }) {
-            entries.clear()
-            PortalOwnershipEvent.CLOSE_COMPLETED
-        } else {
-            PortalOwnershipEvent.CLOSE_FAILED
-        }
-        ownershipState = when (PortalRuntimeOwnershipLifecycle.evaluate(currentPhase, event)) {
-            PortalOwnershipPhase.OPEN -> OwnershipState.Open
-            PortalOwnershipPhase.CLOSING -> ownershipState
-            PortalOwnershipPhase.FAILED -> OwnershipState.Failed
-            PortalOwnershipPhase.CLOSED -> OwnershipState.Closed
+    ) {
+        val allRetired = failure == null && owners.all { it.acquired.count == 0L && it.isRetiredOrEmpty() }
+        synchronized(lock) {
+            val currentPhase = ownershipState.toPhase()
+            val event = if (allRetired) {
+                entries.clear()
+                retiringEntries.clear()
+                PortalOwnershipEvent.CLOSE_COMPLETED
+            } else {
+                PortalOwnershipEvent.CLOSE_FAILED
+            }
+            ownershipState = when (PortalRuntimeOwnershipLifecycle.evaluate(currentPhase, event)) {
+                PortalOwnershipPhase.OPEN -> OwnershipState.Open
+                PortalOwnershipPhase.CLOSING -> ownershipState
+                PortalOwnershipPhase.FAILED -> OwnershipState.Failed
+                PortalOwnershipPhase.CLOSED -> OwnershipState.Closed
+            }
         }
     }
 

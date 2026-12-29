@@ -966,10 +966,6 @@ public final class io/mazewall/portal/PortalRuntimeClosedException : io/mazewall
 
 public final class io/mazewall/portal/PortalRuntimeConfig {
 	public static final field Companion Lio/mazewall/portal/PortalRuntimeConfig$Companion;
-	public fun <init> (Ljava/util/List;Ljava/util/Map;Ljava/nio/file/Path;Ljava/util/Map;Ljava/nio/file/Path;Lio/mazewall/portal/PortalGrantRoots;Lio/mazewall/portal/PortalRuntimeLimits;)V
-	public synthetic fun <init> (Ljava/util/List;Ljava/util/Map;Ljava/nio/file/Path;Ljava/util/Map;Ljava/nio/file/Path;Lio/mazewall/portal/PortalGrantRoots;Lio/mazewall/portal/PortalRuntimeLimits;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun <init> (Ljava/util/List;Ljava/util/Map;Ljava/nio/file/Path;Ljava/util/Map;Ljava/nio/file/Path;Lio/mazewall/portal/PortalGrantRoots;Lio/mazewall/portal/PortalRuntimeLimits;Ljava/util/Map;Ljava/util/Set;)V
-	public synthetic fun <init> (Ljava/util/List;Ljava/util/Map;Ljava/nio/file/Path;Ljava/util/Map;Ljava/nio/file/Path;Lio/mazewall/portal/PortalGrantRoots;Lio/mazewall/portal/PortalRuntimeLimits;Ljava/util/Map;Ljava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun <init> (Ljava/util/List;Ljava/util/Map;Ljava/nio/file/Path;Ljava/util/Map;Ljava/nio/file/Path;Lio/mazewall/portal/PortalGrantRoots;Lio/mazewall/portal/PortalRuntimeLimits;Ljava/util/Map;Ljava/util/Set;Lio/mazewall/portal/PortalNativeLibrarySpec;)V
 	public synthetic fun <init> (Ljava/util/List;Ljava/util/Map;Ljava/nio/file/Path;Ljava/util/Map;Ljava/nio/file/Path;Lio/mazewall/portal/PortalGrantRoots;Lio/mazewall/portal/PortalRuntimeLimits;Ljava/util/Map;Ljava/util/Set;Lio/mazewall/portal/PortalNativeLibrarySpec;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public static final fun builder ()Lio/mazewall/portal/PortalRuntimeConfig$Builder;
@@ -1085,12 +1081,6 @@ public final class io/mazewall/portal/PortalRuntimeOptions {
 	public static final field DEFAULT_REPLY_GROUP_BYTES J
 	public static final field DEFAULT_REPLY_RUNTIME_BYTES J
 	public fun <init> ()V
-	public fun <init> (Lio/mazewall/portal/PortalRestartBudget;)V
-	public fun <init> (Lio/mazewall/portal/PortalRestartBudget;Lio/mazewall/portal/PortalSubmissionLimits;)V
-	public fun <init> (Lio/mazewall/portal/PortalRestartBudget;Lio/mazewall/portal/PortalSubmissionLimits;Lio/mazewall/portal/PortalCapacityBudget;)V
-	public fun <init> (Lio/mazewall/portal/PortalRestartBudget;Lio/mazewall/portal/PortalSubmissionLimits;Lio/mazewall/portal/PortalCapacityBudget;Lio/mazewall/portal/PortalDenialObservation;)V
-	public fun <init> (Lio/mazewall/portal/PortalRestartBudget;Lio/mazewall/portal/PortalSubmissionLimits;Lio/mazewall/portal/PortalCapacityBudget;Lio/mazewall/portal/PortalDenialObservation;J)V
-	public fun <init> (Lio/mazewall/portal/PortalRestartBudget;Lio/mazewall/portal/PortalSubmissionLimits;Lio/mazewall/portal/PortalCapacityBudget;Lio/mazewall/portal/PortalDenialObservation;JJ)V
 	public fun <init> (Lio/mazewall/portal/PortalRestartBudget;Lio/mazewall/portal/PortalSubmissionLimits;Lio/mazewall/portal/PortalCapacityBudget;Lio/mazewall/portal/PortalDenialObservation;JJLio/mazewall/portal/PortalWorkerLogSink;)V
 	public synthetic fun <init> (Lio/mazewall/portal/PortalRestartBudget;Lio/mazewall/portal/PortalSubmissionLimits;Lio/mazewall/portal/PortalCapacityBudget;Lio/mazewall/portal/PortalDenialObservation;JJLio/mazewall/portal/PortalWorkerLogSink;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public static final fun builder ()Lio/mazewall/portal/PortalRuntimeOptions$Builder;
@@ -1103,7 +1093,6 @@ public final class io/mazewall/portal/PortalRuntimeOptions {
 	public final fun component7 ()Lio/mazewall/portal/PortalWorkerLogSink;
 	public final fun copy (Lio/mazewall/portal/PortalRestartBudget;Lio/mazewall/portal/PortalSubmissionLimits;Lio/mazewall/portal/PortalCapacityBudget;Lio/mazewall/portal/PortalDenialObservation;JJLio/mazewall/portal/PortalWorkerLogSink;)Lio/mazewall/portal/PortalRuntimeOptions;
 	public static synthetic fun copy$default (Lio/mazewall/portal/PortalRuntimeOptions;Lio/mazewall/portal/PortalRestartBudget;Lio/mazewall/portal/PortalSubmissionLimits;Lio/mazewall/portal/PortalCapacityBudget;Lio/mazewall/portal/PortalDenialObservation;JJLio/mazewall/portal/PortalWorkerLogSink;ILjava/lang/Object;)Lio/mazewall/portal/PortalRuntimeOptions;
-	public static final fun defaults ()Lio/mazewall/portal/PortalRuntimeOptions;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getCapacityBudget ()Lio/mazewall/portal/PortalCapacityBudget;
 	public final fun getLogSink ()Lio/mazewall/portal/PortalWorkerLogSink;
@@ -1114,7 +1103,6 @@ public final class io/mazewall/portal/PortalRuntimeOptions {
 	public final fun getSubmissionLimits ()Lio/mazewall/portal/PortalSubmissionLimits;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
-	public final fun withLogSink (Lio/mazewall/portal/PortalWorkerLogSink;)Lio/mazewall/portal/PortalRuntimeOptions;
 }
 
 public final class io/mazewall/portal/PortalRuntimeOptions$Builder {
@@ -1130,7 +1118,6 @@ public final class io/mazewall/portal/PortalRuntimeOptions$Builder {
 
 public final class io/mazewall/portal/PortalRuntimeOptions$Companion {
 	public final fun builder ()Lio/mazewall/portal/PortalRuntimeOptions$Builder;
-	public final fun defaults ()Lio/mazewall/portal/PortalRuntimeOptions;
 }
 
 public abstract interface class io/mazewall/portal/PortalScratchPolicy {

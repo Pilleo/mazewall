@@ -2,6 +2,7 @@ package demo.portal.parser;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Color;
@@ -9,6 +10,9 @@ import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.net.BindException;
+import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -17,8 +21,10 @@ import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
 
@@ -119,6 +125,57 @@ class DocumentParserDemoTest {
             assertEquals(429, saturated.statusCode(), saturated.body());
             assertEquals(504, hanging.get(10, TimeUnit.SECONDS).statusCode());
         }
+    }
+
+    @Test
+    void failedHttpBindClosesPortalAndReapsAllSpawnedWorkers() throws Exception {
+        Set<Long> childrenBefore = liveDescendantPids();
+        try (ServerSocket blocker = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+            int occupiedPort = blocker.getLocalPort();
+            IOException failure =
+                    assertThrows(
+                            IOException.class,
+                            () -> {
+                                try (DocumentParserServer unexpected =
+                                        new DocumentParserServer(
+                                                occupiedPort,
+                                                DocumentParserServer.resolveWorkerClasspath(),
+                                                64 * 1024,
+                                                2)) {
+                                    throw new AssertionError(
+                                            "expected HttpServer bind failure on port " + unexpected.port());
+                                }
+                            });
+            assertTrue(
+                    failure instanceof BindException,
+                    "expected BindException on occupied port, got: " + failure);
+        }
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        Set<Long> surviving = newlySpawnedAliveDescendants(childrenBefore);
+        while (!surviving.isEmpty() && System.nanoTime() < deadline) {
+            Thread.sleep(25);
+            surviving = newlySpawnedAliveDescendants(childrenBefore);
+        }
+        assertTrue(
+                surviving.isEmpty(),
+                "newly spawned worker JVM processes survived failed DocumentParserServer construction: " + surviving);
+    }
+
+    private static Set<Long> liveDescendantPids() {
+        return ProcessHandle.current()
+                .descendants()
+                .filter(ProcessHandle::isAlive)
+                .map(ProcessHandle::pid)
+                .collect(Collectors.toSet());
+    }
+
+    private static Set<Long> newlySpawnedAliveDescendants(Set<Long> baseline) {
+        return ProcessHandle.current()
+                .descendants()
+                .filter(ProcessHandle::isAlive)
+                .map(ProcessHandle::pid)
+                .filter(pid -> !baseline.contains(pid))
+                .collect(Collectors.toSet());
     }
 
     private static String describeUnexpectedCompletion(CompletableFuture<HttpResponse<String>> hanging) {

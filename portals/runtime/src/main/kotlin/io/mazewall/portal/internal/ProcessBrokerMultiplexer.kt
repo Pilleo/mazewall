@@ -463,19 +463,31 @@ internal class InFlightCall(
             }
         }
         var acquired = false
+        var retiredForFinishedCaller = false
         try {
             lease.acquire(payloadLen) { channelClosed() || aborted.get() }
             acquired = true
         } finally {
             val mustRetire = synchronized(leaseGate) { acquired && callerFinished }
-            if (mustRetire) lease.retire()
+            if (mustRetire) {
+                lease.retire()
+                retiredForFinishedCaller = true
+            }
+        }
+        if (retiredForFinishedCaller) {
+            throw PortalCallException(
+                "portal call already finished before reply header",
+                PortalInvocationEvidence.UNKNOWN_COMPLETION,
+            )
         }
     }
 
     fun markCallerFinished() {
+        aborted.set(true)
         synchronized(leaseGate) {
             callerFinished = true
         }
+        replyLease?.wakeWaiters()
     }
 
     fun completeReply(reply: PortalFrame) {
@@ -487,6 +499,7 @@ internal class InFlightCall(
         crash: PortalWorkerCrashReport?,
     ) {
         aborted.set(true)
+        replyLease?.wakeWaiters()
         val message = cause.message ?: "portal multiplexed RPC failed"
         val failure = PortalCallException(message, PortalInvocationEvidence.UNKNOWN_COMPLETION, cause, crash)
         val _ = future.completeExceptionally(failure)

@@ -19,6 +19,12 @@ internal class PortalReplyBudget(
 
     fun group(): Group = Group()
 
+    internal fun wakeWaiters() {
+        lock.withLock {
+            released.signalAll()
+        }
+    }
+
     internal data class ReservationCost(
         val totalBytes: Long,
         val decodeBytes: Long,
@@ -47,6 +53,10 @@ internal class PortalReplyBudget(
         fun <T> runWithMeter(action: () -> T): T {
             val reservation = acquired.get() ?: return action()
             return ScopedValue.where(active, reservation.meter).call<T, RuntimeException> { action() }
+        }
+
+        internal fun wakeWaiters() {
+            group.wakeWaiters()
         }
 
         override fun retire() {
@@ -80,6 +90,10 @@ internal class PortalReplyBudget(
             groupBytes -= bytes
         }
 
+        internal fun wakeWaiters() {
+            this@PortalReplyBudget.wakeWaiters()
+        }
+
         fun newLease(
             raw: Boolean,
             deadline: Deadline?,
@@ -111,6 +125,9 @@ internal class PortalReplyBudget(
             evidence: PortalInvocationEvidence,
             aborted: () -> Boolean,
         ) {
+            if (aborted()) {
+                throw PortalCallException("portal channel is closing", evidence)
+            }
             while (totalBytes > groupLimit - groupBytes || totalBytes > runtimeLimit - runtimeBytes) {
                 if (aborted()) {
                     throw PortalCallException("portal channel is closing", evidence)
