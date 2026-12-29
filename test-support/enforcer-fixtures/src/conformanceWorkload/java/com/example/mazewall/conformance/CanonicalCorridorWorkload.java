@@ -232,6 +232,10 @@ public final class CanonicalCorridorWorkload {
                 requireArgs(args, 2, mode);
                 readMissingEnoent(Path.of(args[1]));
             }
+            case "high-thread-scale" -> {
+                requireArgs(args, 3, mode);
+                runHighThreadScale(Path.of(args[1]), Integer.parseInt(args[2]));
+            }
             default -> throw new IllegalArgumentException("Unknown scenario mode: " + mode);
         }
     }
@@ -483,6 +487,41 @@ public final class CanonicalCorridorWorkload {
             return;
         }
         throw new AssertionError("Expected NoSuchFileException for missing path: " + missing);
+    }
+
+    public static void runHighThreadScale(Path file, int threadCount) throws Exception {
+        CountDownLatch allOpened = new CountDownLatch(threadCount);
+        ConcurrentLinkedQueue<Throwable> errors = new ConcurrentLinkedQueue<>();
+        List<Thread> threads = new ArrayList<>(threadCount);
+        for (int i = 0; i < threadCount; i++) {
+            Thread t =
+                    Thread.ofPlatform()
+                            .name("conformance-scale-" + i)
+                            .start(
+                                    () -> {
+                                        try {
+                                            readAllowed(file);
+                                            allOpened.countDown();
+                                            if (!allOpened.await(30, TimeUnit.SECONDS)) {
+                                                throw new IllegalStateException("high-thread-scale barrier timeout");
+                                            }
+                                        } catch (Throwable ex) {
+                                            allOpened.countDown();
+                                            errors.add(ex);
+                                        }
+                                    });
+            threads.add(t);
+        }
+        for (Thread t : threads) {
+            t.join();
+        }
+        Throwable first = errors.poll();
+        if (first != null) {
+            if (first instanceof Exception e) {
+                throw e;
+            }
+            throw new RuntimeException(first);
+        }
     }
 
     public static void runContention(Path platformFile, Path vthreadFile) throws Exception {

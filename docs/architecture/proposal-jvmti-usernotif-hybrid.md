@@ -1,7 +1,7 @@
 ---
 status: active
 owner_packages: ["io.mazewall.profiler.api", "io.mazewall.profiler.internal", "io.mazewall.enforcer.internal.supervisor"]
-last_verified: 2026-12-27
+last_verified: 2026-12-29
 ---
 
 # Architecture B: Unprivileged JVMTI-Slot + `USER_NOTIF` Hybrid & Unified Operator Workflow
@@ -46,7 +46,7 @@ flowchart LR
 
 - **Minimal TLS slot (per platform OS thread):**
   - Fixed-size struct registered once via a single startup handshake (slot pointer + process-local generation + string-table base address).
-  - Double-buffered seqlock (`uint64_t seq`: odd = writing, even = stable) in ABI v2 (`kBootstrapVersion = 2`, `kMaxSlots = 256`, `kMaxFrames = 128`, `mw_stack_slot_v1` stride `1088 B`) holding `binding_kind`, `primary_operand`, and up to 128 compact `(method_entry_id, bci)` entries resolved against a process-local append-only dictionary (`mw_stack_dict_v1`: 24 B header with `slot_overflow_count`, `dict_entry_overflow_count`, `dict_string_overflow_count`, and `truncated_frame_count`, 4096 entries, 1 MiB string pool).
+  - Double-buffered seqlock (`uint64_t seq`: odd = writing, even = stable) in ABI v3 (`kBootstrapVersion = 3`, `kMaxSlots = 4096` demand-paged via `mmap`, `kMaxFrames = 128`, `mw_stack_slot_v1` stride `1088 B`, `mw_stack_tid_dir_v3` dense TID directory at bootstrap offset 48, coalesced incremental dictionary/string reads) holding `binding_kind`, `primary_operand`, and up to 128 compact `(method_entry_id, bci)` entries resolved against a process-local append-only dictionary (`mw_stack_dict_v1`: 24 B header with `slot_overflow_count`, `dict_entry_overflow_count`, `dict_string_overflow_count`, and `truncated_frame_count`, 4096 entries, 1 MiB string pool).
   - Written **only** by the target's minimal JVMTI agent (`profiler/native/src/stack_slot_agent.cpp`) on 15 admitted JDK native boundaries (the 12 NIO/socket/dispatcher bindings plus `java.io.FileInputStream.open0`, `java.io.FileOutputStream.open0`, and `java.io.RandomAccessFile.open0`) using `GetStackTrace` + exact JNI `(owner, name, descriptor)`.
 - **Synchronous supervisor read:**
   - On each `USER_NOTIF` trap for a monitored syscall, `SeccompNotifLoop` records the **kernel-authoritative** syscall number, arguments, and resolved path/fd.

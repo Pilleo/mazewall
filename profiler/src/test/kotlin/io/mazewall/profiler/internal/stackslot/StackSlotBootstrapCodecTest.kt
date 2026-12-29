@@ -46,6 +46,8 @@ class StackSlotBootstrapCodecTest {
         buf.putInt(32, JvmtiStackSlotReader.SLOT_BYTES)
         buf.putInt(36, JvmtiStackSlotReader.DICT_TOTAL_BYTES)
         buf.putLong(40, 1L)
+        buf.putLong(48, 0x3000_0000L)
+        buf.putLong(56, 0L)
         return buf.array()
     }
 
