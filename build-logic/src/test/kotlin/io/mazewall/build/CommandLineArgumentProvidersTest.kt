@@ -240,6 +240,18 @@ class CommandLineArgumentProvidersTest {
             ),
             liveNativeProvider.asArguments().toList(),
         )
+        val stackSlotSo = touch(tempDir.resolve("libmazewall_stack_slot.so"))
+        val stackSlotProvider =
+            objects.newInstance(StackSlotNativeArgumentProvider::class.java).apply {
+                stackSlotAgent.set(stackSlotSo.toFile())
+            }
+        assertEquals(
+            listOf(
+                "-Dtier.e.stackSlotAgent=${stackSlotSo.toFile().absolutePath}",
+                "-Dtier.e.stackSlotAgentRequired=true",
+            ),
+            stackSlotProvider.asArguments().toList(),
+        )
         val expectedTestKitDir =
             System.getenv("XDG_CACHE_HOME")?.takeIf(String::isNotBlank)?.let { Path.of(it, "mazewall/test-kit") }
                 ?: System.getenv("HOME")?.takeIf(String::isNotBlank)?.let { Path.of(it, ".cache/mazewall/test-kit") }
@@ -269,6 +281,7 @@ class CommandLineArgumentProvidersTest {
                 PortalWorkerClasspathArgProvider::class.java,
                 ProbeParallelismArgumentProvider::class.java,
                 PublicCompileClasspathArguments::class.java,
+                StackSlotNativeArgumentProvider::class.java,
                 TestKitCacheArguments::class.java,
             )
 

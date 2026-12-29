@@ -232,7 +232,58 @@ class CorridorPlanCommandTest {
         )
     }
 
-    private fun writeUserNotifProfileDocument(): Path {
+    @Test
+    fun `review report surfaces stack_origin_counts diagnostics on success and empty export`() {
+        val appJar = compileFixtureJar()
+        val entrySpec = "com.example.e2e.CorridorFixture#readSecret(Ljava/nio/file/Path;)[B"
+        val countsSuffix = "captured:4,unknown:2,virtual_thread_unsupported:1,torn_or_unavailable:0"
+        val docWithDiagnostics = writeUserNotifProfileDocument(extraWarnings = listOf("stack_origin_counts=$countsSuffix"))
+
+        val successOut = tempDir.resolve("diag-plan.json")
+        val stdout = ByteArrayOutputStream()
+        assertEquals(
+            0,
+            CorridorPlanCommand.execute(
+                listOf(
+                    "--profile",
+                    docWithDiagnostics.toString(),
+                    "--entry",
+                    entrySpec,
+                    "--pin-jar",
+                    "fixture=$appJar",
+                    "--read-root",
+                    "/srv/secret",
+                    "--out",
+                    successOut.toString(),
+                ),
+                stdout = PrintStream(stdout, true, StandardCharsets.UTF_8),
+            ),
+        )
+        assertTrue(stdout.toString(StandardCharsets.UTF_8).contains("stack_slot_diagnostics: $countsSuffix"))
+
+        val stderr = ByteArrayOutputStream()
+        assertEquals(
+            2,
+            CorridorPlanCommand.execute(
+                listOf(
+                    "--profile",
+                    docWithDiagnostics.toString(),
+                    "--entry",
+                    entrySpec,
+                    "--pin-jar",
+                    "fixture=$appJar",
+                    "--read-root",
+                    "/nonexistent/root",
+                    "--out",
+                    tempDir.resolve("diag-empty.json").toString(),
+                ),
+                stderr = PrintStream(stderr, true, StandardCharsets.UTF_8),
+            ),
+        )
+        assertTrue(stderr.toString(StandardCharsets.UTF_8).contains("stack_slot_diagnostics: $countsSuffix"))
+    }
+
+    private fun writeUserNotifProfileDocument(extraWarnings: List<String> = emptyList()): Path {
         val open0Trace =
             arrayOf(
                 StackTraceElement("sun.nio.fs.UnixNativeDispatcher", "open0", "UnixNativeDispatcher.java", -2),
@@ -263,9 +314,9 @@ class CorridorPlanCommandTest {
                 droppedEvents = 0,
                 drainComplete = false,
                 environment = ProfileEnvironment("test", EbpfLoad.Denied("test")),
-                integrity = ProfileIntegrity(complete = false, warnings = listOf("observational")),
+                integrity = ProfileIntegrity(complete = false, warnings = listOf("observational") + extraWarnings),
             )
-        val path = tempDir.resolve("usernotif-profile.json")
+        val path = tempDir.resolve(if (extraWarnings.isEmpty()) "usernotif-profile.json" else "usernotif-diag-profile.json")
         Files.writeString(path, ProfilingResult(Unit, behavior, behavior.stackProfile, coverage).toProfileDocumentJson())
         return path
     }

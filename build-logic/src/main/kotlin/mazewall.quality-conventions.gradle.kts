@@ -59,6 +59,7 @@ val coreDetektTestModules =
         ":platform",
         ":enforcer",
         ":profiler",
+        ":profiler-jvmti-ebpf",
         ":portals:runtime",
         ":portals:codegen",
         ":portals:worker",
@@ -85,6 +86,7 @@ if (!project.path.startsWith(":demos:")) {
         tasks.withType<Detekt>().matching { it.name in DETEKT_TEST_TASK_NAMES }.configureEach {
             config.setFrom(files(testConfig))
             baseline.set(null as java.io.File?)
+            failOnSeverity.set(FailOnSeverity.Warning)
             libraries.setFrom(files())
             friendPaths.setFrom(files())
             jdkHome.set(null as org.gradle.api.file.Directory?)

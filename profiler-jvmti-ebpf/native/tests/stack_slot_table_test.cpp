@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <memory>
 #include <string>
 #include <sys/stat.h>
 #include <thread>
@@ -290,6 +291,278 @@ void test_bootstrap_path_and_atomic_write() {
     ::rmdir(dir);
 }
 
+void test_nested_slot_scope_save_restore_2_and_3_levels() {
+    StackSlotTable table;
+    std::atomic<bool> shutting_down{false};
+    mw_stack_slot_v1* slot = table.acquire_slot(5001);
+    assert(slot != nullptr);
+    SlotNestingMeta* meta = table.meta_for_slot(slot);
+    assert(meta != nullptr);
+    assert(meta->nesting_depth == 0u);
+    assert(!meta->in_enter_boundary);
+    assert(table.meta_for_slot(nullptr) == nullptr);
+
+    const mw_stack_slot_frame_v1 outer_frames[2] = {{10u, 1}, {11u, 2}};
+    const mw_stack_slot_frame_v1 mid_frames[2] = {{20u, 3}, {21u, 4}};
+    const mw_stack_slot_frame_v1 inner_frames[1] = {{30u, 5}};
+    const uint64_t gen = table.current_symbol_generation();
+
+    {
+        StackSlotTable::SlotScope outer(&table, slot, &shutting_down);
+        errno = ENOENT;
+        assert(outer.enter() == EnterAction::Capture);
+        assert(errno == ENOENT);
+        assert(meta->nesting_depth == 1u);
+        assert(!meta->in_enter_boundary);
+
+        StackSlotTable::publish_slot(
+            *slot, MW_SLOT_FLAG_ACTIVE, 1001u, gen, MW_BINDING_OPEN0, outer_frames, 2u);
+        const uint64_t seq_outer = slot->seq.load(std::memory_order_acquire);
+        assert((seq_outer & 1u) == 0u);
+
+        {
+            StackSlotTable::SlotScope mid(&table, slot, &shutting_down);
+            assert(mid.enter() == EnterAction::Capture);
+            // Admission clear happened immediately on nested entry.
+            const uint64_t seq_mid_clear = slot->seq.load(std::memory_order_acquire);
+            assert((seq_mid_clear & 1u) == 0u);
+            assert(seq_mid_clear > seq_outer);
+            assert(slot->flags == 0u);
+            assert(slot->depth == 0u);
+            assert(meta->nesting_depth == 2u);
+
+            StackSlotTable::publish_slot(
+                *slot, MW_SLOT_FLAG_ACTIVE, 1002u, gen, MW_BINDING_OPENAT0, mid_frames, 2u);
+            const uint64_t seq_mid = slot->seq.load(std::memory_order_acquire);
+            assert(seq_mid > seq_mid_clear);
+
+            {
+                StackSlotTable::SlotScope inner(&table, slot, &shutting_down);
+                assert(inner.enter() == EnterAction::Capture);
+                const uint64_t seq_inner_clear = slot->seq.load(std::memory_order_acquire);
+                assert((seq_inner_clear & 1u) == 0u);
+                assert(seq_inner_clear > seq_mid);
+                assert(slot->flags == 0u);
+                assert(slot->depth == 0u);
+                assert(meta->nesting_depth == 3u);
+
+                StackSlotTable::publish_slot(
+                    *slot, MW_SLOT_FLAG_ACTIVE, 1003u, gen, MW_BINDING_CONNECT0, inner_frames, 1u);
+                const uint64_t seq_inner = slot->seq.load(std::memory_order_acquire);
+                assert(seq_inner > seq_inner_clear);
+                errno = EPERM;
+            }
+            assert(errno == EPERM);
+            // Middle slot restored with monotonic seq bump.
+            const uint64_t seq_mid_restored = slot->seq.load(std::memory_order_acquire);
+            assert((seq_mid_restored & 1u) == 0u);
+            assert(seq_mid_restored > seq_mid);
+            assert(meta->nesting_depth == 2u);
+            assert(slot->flags == MW_SLOT_FLAG_ACTIVE);
+            assert(slot->invocation_id == 1002u);
+            assert(slot->binding_kind == MW_BINDING_OPENAT0);
+            assert(slot->depth == 2u);
+            assert(slot->frames[0].method_entry_id == 20u && slot->frames[0].bci == 3);
+            assert(slot->frames[1].method_entry_id == 21u && slot->frames[1].bci == 4);
+        }
+
+        // Outer slot restored with monotonic seq bump.
+        const uint64_t seq_outer_restored = slot->seq.load(std::memory_order_acquire);
+        assert((seq_outer_restored & 1u) == 0u);
+        assert(meta->nesting_depth == 1u);
+        assert(slot->flags == MW_SLOT_FLAG_ACTIVE);
+        assert(slot->invocation_id == 1001u);
+        assert(slot->binding_kind == MW_BINDING_OPEN0);
+        assert(slot->depth == 2u);
+        assert(slot->frames[0].method_entry_id == 10u && slot->frames[0].bci == 1);
+        assert(slot->frames[1].method_entry_id == 11u && slot->frames[1].bci == 2);
+    }
+
+    // Outermost exit clears slot completely.
+    assert(meta->nesting_depth == 0u);
+    assert((slot->seq.load(std::memory_order_acquire) & 1u) == 0u);
+    assert(slot->flags == 0u);
+    assert(slot->depth == 0u);
+    assert(slot->invocation_id == 0u);
+    table.release_slot(5001);
+}
+
+void test_nested_generation_bump_and_shutdown_and_self_reentrant() {
+    // 1. Symbol generation bump sets MW_SLOT_FLAG_GENERATION_INVALID on restore.
+    {
+        StackSlotTable table;
+        std::atomic<bool> shutting_down{false};
+        mw_stack_slot_v1* slot = table.acquire_slot(5002);
+        assert(slot != nullptr);
+        const mw_stack_slot_frame_v1 outer_frames[1] = {{42u, 9}};
+        const uint64_t gen0 = table.current_symbol_generation();
+
+        {
+            StackSlotTable::SlotScope outer(&table, slot, &shutting_down);
+            assert(outer.enter() == EnterAction::Capture);
+            StackSlotTable::publish_slot(
+                *slot, MW_SLOT_FLAG_ACTIVE, 2001u, gen0, MW_BINDING_OPEN0, outer_frames, 1u);
+
+            {
+                StackSlotTable::SlotScope inner(&table, slot, &shutting_down);
+                assert(inner.enter() == EnterAction::Capture);
+                (void)table.bump_symbol_generation();
+            }
+
+            assert((slot->flags & MW_SLOT_FLAG_ACTIVE) != 0u);
+            assert((slot->flags & MW_SLOT_FLAG_GENERATION_INVALID) != 0u);
+            assert(slot->symbol_generation == table.current_symbol_generation());
+            assert(slot->invocation_id == 2001u);
+            assert(slot->depth == 1u);
+            assert(slot->frames[0].method_entry_id == 42u);
+        }
+        assert(slot->flags == 0u);
+        table.release_slot(5002);
+    }
+
+    // 2. Virtual thread outer slot does NOT get MW_SLOT_FLAG_GENERATION_INVALID on restore.
+    {
+        StackSlotTable table;
+        std::atomic<bool> shutting_down{false};
+        mw_stack_slot_v1* slot = table.acquire_slot(5003);
+        assert(slot != nullptr);
+        const uint64_t gen0 = table.current_symbol_generation();
+
+        {
+            StackSlotTable::SlotScope outer(&table, slot, &shutting_down);
+            assert(outer.enter() == EnterAction::Capture);
+            StackSlotTable::publish_slot(
+                *slot,
+                MW_SLOT_FLAG_ACTIVE | MW_SLOT_FLAG_VIRTUAL_THREAD,
+                2002u,
+                gen0,
+                MW_BINDING_OPEN0,
+                nullptr,
+                0u);
+
+            {
+                StackSlotTable::SlotScope inner(&table, slot, &shutting_down);
+                assert(inner.enter() == EnterAction::Capture);
+                (void)table.bump_symbol_generation();
+            }
+
+            assert((slot->flags & MW_SLOT_FLAG_VIRTUAL_THREAD) != 0u);
+            assert((slot->flags & MW_SLOT_FLAG_GENERATION_INVALID) == 0u);
+            assert(slot->depth == 0u);
+        }
+        table.release_slot(5003);
+    }
+
+    // 3. shutting_down == true clears instead of restoring.
+    {
+        StackSlotTable table;
+        std::atomic<bool> shutting_down{false};
+        mw_stack_slot_v1* slot = table.acquire_slot(5004);
+        assert(slot != nullptr);
+        const mw_stack_slot_frame_v1 outer_frames[1] = {{77u, 3}};
+
+        {
+            StackSlotTable::SlotScope outer(&table, slot, &shutting_down);
+            assert(outer.enter() == EnterAction::Capture);
+            StackSlotTable::publish_slot(
+                *slot, MW_SLOT_FLAG_ACTIVE, 3001u, 1u, MW_BINDING_OPEN0, outer_frames, 1u);
+
+            {
+                StackSlotTable::SlotScope inner(&table, slot, &shutting_down);
+                assert(inner.enter() == EnterAction::Capture);
+                shutting_down.store(true, std::memory_order_release);
+            }
+
+            assert(slot->flags == 0u);
+            assert(slot->depth == 0u);
+            assert(slot->invocation_id == 0u);
+        }
+        table.release_slot(5004);
+    }
+
+    // 4. in_enter_boundary == true skips self-reentrant entry without mutating depth or slot.
+    {
+        StackSlotTable table;
+        std::atomic<bool> shutting_down{false};
+        mw_stack_slot_v1* slot = table.acquire_slot(5005);
+        assert(slot != nullptr);
+        SlotNestingMeta* meta = table.meta_for_slot(slot);
+        assert(meta != nullptr);
+        const mw_stack_slot_frame_v1 outer_frames[1] = {{88u, 4}};
+
+        {
+            StackSlotTable::SlotScope outer(&table, slot, &shutting_down);
+            assert(outer.enter() == EnterAction::Capture);
+            StackSlotTable::publish_slot(
+                *slot, MW_SLOT_FLAG_ACTIVE, 4001u, 1u, MW_BINDING_OPEN0, outer_frames, 1u);
+
+            {
+                StackSlotTable::InBoundaryGuard guard(meta);
+                assert(meta->in_enter_boundary);
+                StackSlotTable::SlotScope self_reentrant(&table, slot, &shutting_down);
+                assert(self_reentrant.enter() == EnterAction::SkipSelfReentrant);
+                assert(meta->nesting_depth == 1u);
+                assert(slot->invocation_id == 4001u);
+            }
+            assert(!meta->in_enter_boundary);
+            assert(slot->invocation_id == 4001u);
+        }
+        assert(meta->nesting_depth == 0u);
+        table.release_slot(5005);
+    }
+}
+
+void test_nesting_depth_cap_still_restores_outer_slot() {
+    StackSlotTable table;
+    std::atomic<bool> shutting_down{false};
+    mw_stack_slot_v1* slot = table.acquire_slot(5006);
+    assert(slot != nullptr);
+    SlotNestingMeta* meta = table.meta_for_slot(slot);
+    assert(meta != nullptr);
+
+    const mw_stack_slot_frame_v1 outer_frames[1] = {{900u, 12}};
+    const uint64_t gen = table.current_symbol_generation();
+
+    std::vector<std::unique_ptr<StackSlotTable::SlotScope>> scopes;
+    scopes.reserve(kMaxNestingDepth + 1u);
+    for (uint32_t i = 0; i < kMaxNestingDepth; ++i) {
+        auto s = std::make_unique<StackSlotTable::SlotScope>(&table, slot, &shutting_down);
+        assert(s->enter() == EnterAction::Capture);
+        StackSlotTable::publish_slot(
+            *slot, MW_SLOT_FLAG_ACTIVE, 5000u + i, gen, MW_BINDING_OPEN0, outer_frames, 1u);
+        scopes.push_back(std::move(s));
+    }
+    assert(meta->nesting_depth == kMaxNestingDepth);
+
+    {
+        StackSlotTable::SlotScope overflow(&table, slot, &shutting_down);
+        assert(overflow.enter() == EnterAction::DepthExceeded);
+        assert(meta->nesting_depth == kMaxNestingDepth + 1u);
+        StackSlotTable::publish_slot(
+            *slot,
+            MW_SLOT_FLAG_ACTIVE | MW_SLOT_FLAG_CAPTURE_FAILED,
+            9999u,
+            gen,
+            MW_BINDING_OPEN0,
+            nullptr,
+            0u);
+    }
+
+    // Previous outer slot (level kMaxNestingDepth - 1) must be restored cleanly.
+    assert(meta->nesting_depth == kMaxNestingDepth);
+    assert(slot->flags == MW_SLOT_FLAG_ACTIVE);
+    assert(slot->invocation_id == 5000u + kMaxNestingDepth - 1u);
+    assert(slot->depth == 1u);
+    assert(slot->frames[0].method_entry_id == 900u && slot->frames[0].bci == 12);
+
+    while (!scopes.empty()) {
+        scopes.pop_back();
+    }
+    assert(meta->nesting_depth == 0u);
+    assert(slot->flags == 0u);
+    table.release_slot(5006);
+}
+
 }  // namespace
 
 int main() {
@@ -299,6 +572,9 @@ int main() {
     test_seqlock_concurrent_no_torn_reads();
     test_dictionary_dedup_and_bounds();
     test_bootstrap_path_and_atomic_write();
+    test_nested_slot_scope_save_restore_2_and_3_levels();
+    test_nested_generation_bump_and_shutdown_and_self_reentrant();
+    test_nesting_depth_cap_still_restores_outer_slot();
     std::puts("stack_slot_table_test: PASS");
     return 0;
 }

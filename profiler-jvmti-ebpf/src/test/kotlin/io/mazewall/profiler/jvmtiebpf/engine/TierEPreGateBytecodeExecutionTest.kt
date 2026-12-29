@@ -400,6 +400,31 @@ class TierEPreGateBytecodeExecutionTest {
             ) : Value
         }
 
+        private class RunState(
+            val pid: Int,
+            val firstReadFails: Boolean,
+            val secondReadFd: Int,
+            val missingPreGateEntry: Boolean,
+            val markerTokenMissing: Boolean,
+            val markerTokenZero: Boolean,
+            val witnessInsertFails: Boolean,
+            val rawSyscall: Long,
+        ) {
+            val registers = MutableList<Value>(11) { Value.Number(0) }.also {
+                it[1] = Value.Context
+                it[10] = Value.Address(0)
+            }
+            var reads = 0
+            var sessionLookups = 0
+
+            fun number(register: Int): Long =
+                when (val value = registers[register]) {
+                    is Value.Number -> value.value
+                    is Value.Entry -> 1L // non-null map-value pointer compared against zero
+                    else -> error("register $register is not comparable")
+                }
+        }
+
         fun run(
             syscall: Int,
             pid: Int,
@@ -413,255 +438,344 @@ class TierEPreGateBytecodeExecutionTest {
             rawSyscall: Long = syscall.toLong(),
         ) {
             earlyCounters[2][0] = if (armed) 1 else 0
-            val registers = MutableList<Value>(11) { Value.Number(0) }
-            registers[1] = Value.Context
-            registers[10] = Value.Address(0)
-            var reads = 0
-            var sessionLookups = 0
+            val state =
+                RunState(
+                    pid = pid,
+                    firstReadFails = firstReadFails,
+                    secondReadFd = secondReadFd,
+                    missingPreGateEntry = missingPreGateEntry,
+                    markerTokenMissing = markerTokenMissing,
+                    markerTokenZero = markerTokenZero,
+                    witnessInsertFails = witnessInsertFails,
+                    rawSyscall = rawSyscall,
+                )
             var pc = 0
             var steps = 0
-
-            fun number(register: Int): Long =
-                when (val value = registers[register]) {
-                is Value.Number -> value.value
-                is Value.Entry -> 1L // non-null map-value pointer compared against zero
-                else -> error("register $register is not comparable")
-            }
-            while (pc in program.indices && ++steps < if (boundaryMode) 10000 else 1600) {
+            val maxSteps = if (boundaryMode) 10000 else 1600
+            while (pc in program.indices && ++steps < maxSteps) {
                 val insn = program[pc]
-                if (!boundaryMode && insn.code == 0x7b && insn.off == (-112).toShort()) return // next step enters in-flight attribution
-                if (!boundaryMode && !rawProgram && insn.code == 0x18 && insn.imm == 6) return // main in-flight path is outside this diagnostic prefix
-                if (rawProgram && insn.code == 0x85 && insn.imm == 8) return // CPU audit follows the raw post-session stage
-                var next = pc + 1
-                when (insn.code) {
-                    0x00 -> Unit
-                    0x18 -> {
-                        registers[insn.dst] = if (insn.src == 1) {
-                            Value.Map(insn.imm)
-                        } else {
-                            Value.Number((insn.imm.toLong() and 0xffff_ffffL) or (program[pc + 1].imm.toLong() shl 32))
-                        }
-                        next++
-                    }
-                    0xb7 -> registers[insn.dst] = Value.Number(insn.imm.toLong())
-                    0xbf -> registers[insn.dst] = registers[insn.src]
-                    0xbc -> registers[insn.dst] = Value.Number(number(insn.src) and 0xffff_ffffL)
-                    0x07 -> registers[insn.dst] = when (val value = registers[insn.dst]) {
-                        is Value.Address -> value.copy(offset = value.offset + insn.imm)
-                        is Value.PtRegs -> value.copy(offset = value.offset + insn.imm)
-                        is Value.Number -> value.copy(value = value.value + insn.imm)
-                        else -> error("unsupported add at $pc")
-                    }
-                    0x77 -> registers[insn.dst] = Value.Number(number(insn.dst) ushr insn.imm)
-                    0x47 -> registers[insn.dst] = Value.Number(number(insn.dst) or insn.imm.toLong())
-                    0x63, 0x7b -> when (val destination = registers[insn.dst]) {
-                        is Value.Address -> {
-                            val offset = destination.offset + insn.off
-                            val source = registers[insn.src]
-                            check(source != Value.Unreadable) { "verifier-unreadable register ${insn.src} stored at $pc" }
-                            if (source is Value.Number) {
-                                pointerSpills.remove(offset)
-                                stack[offset] = source.value
-                            } else {
-                                check(insn.code == 0x7b)
-                                pointerSpills[offset] = source
-                            }
-                        }
-                        is Value.Entry -> {
-                            val index = insn.off.toInt() / 8
-                            val value = number(insn.src)
-                            destination.value[index] = if (insn.code == 0x7b) {
-                                value
-                            } else {
-                                val shift = insn.off.toInt() % 8 * 8
-                                (destination.value[index] and (0xffff_ffffL shl shift).inv()) or ((value and 0xffff_ffffL) shl shift)
-                            }
-                        }
-                        else -> error("unsupported store at $pc")
-                    }
-                    0x61, 0x79 -> {
-                        val address = registers[insn.src] as? Value.Address
-                        if (address != null && pointerSpills.containsKey(address.offset + insn.off)) {
-                            check(insn.code == 0x79)
-                            registers[insn.dst] = pointerSpills.getValue(address.offset + insn.off)
-                            pc = next
-                            continue
-                        }
-                        val value = when (val source = registers[insn.src]) {
-                            is Value.Address -> stack[source.offset + insn.off]
-                                ?: error("uninitialized stack at pc=$pc offset=${source.offset + insn.off} reads=$reads")
-                            is Value.Context -> when (insn.off.toInt()) {
-                                0 -> -1L
-                                8 -> rawSyscall
-                                104 -> boundaryIncomingFlags
-                                112 -> rawSyscall
-                                else -> error("context offset at $pc")
-                            }
-                            is Value.Entry -> if (boundaryMode) {
-                                source.value[insn.off.toInt() / 8] ushr (if (insn.code == 0x61) insn.off.toInt() % 8 * 8 else 0)
-                            } else {
-                                when (insn.off.toInt()) {
-                                4 -> if (source.map == 3 || source.map == 1) target.toLong() else source.value[0]
-                                else -> source.value[insn.off.toInt() / 8]
-                            }
-                            }
-                            else -> error("unsupported load at $pc")
-                        }
-                        registers[insn.dst] = if (insn.code == 0x61) {
-                            Value.Number(value and 0xffff_ffffL)
-                        } else {
-                            if (sourceIsPtRegs(registers[insn.src], insn.off.toInt())) {
-                                Value.PtRegs(0)
-                            } else {
-                                Value.Number(value)
-                            }
-                        }
-                    }
-                    0x15, 0x55, 0x35 -> {
-                        val v = number(insn.dst)
-                        val take = when (insn.code) {
-                            0x15 -> v == insn.imm.toLong()
-                            0x55 -> v != insn.imm.toLong()
-                            else -> v >= insn.imm.toLong()
-                        }
-                        if (take) next += insn.off
-                    }
-                    0x5d -> if (number(insn.dst) != number(insn.src)) next += insn.off
-                    0x1d -> if (number(insn.dst) == number(insn.src)) next += insn.off
-                    0x3d -> if (java.lang.Long.compareUnsigned(number(insn.dst), number(insn.src)) >= 0) next += insn.off
-                    0x05 -> next += insn.off
-                    0x85 -> {
-                         val returned: Value = when (insn.imm) {
-                         5 -> Value.Number(123456)
-                         131 -> Value.Number(0)
-                        14 -> Value.Number((pid.toLong() shl 32) or 1L)
-                         113 -> {
-                             argumentReads++
-                            reads++
-                            if (reads == 1 && firstReadFails) {
-                                Value.Number(-14)
-                            } else {
-                                stack[(registers[1] as Value.Address).offset] = if (reads == 1) 111L else secondReadFd.toLong()
-                                Value.Number(0)
-                            }
-                        }
-                         158 -> Value.Number(if (boundaryNoTask) 0 else 1)
-                         156 -> if (boundaryMode) {
-                             boundaryStorage?.let { Value.Entry(-1, 0, it) } ?: Value.Number(0)
-                         } else if (markerTokenMissing) {
-                             Value.Number(0)
-                         } else {
-                             Value.Entry(-1, 0, longArrayOf(if (markerTokenZero) 0 else 0x4d5a0000002aL))
-                         }
-                        2 -> {
-                            val map = (registers[1] as Value.Map).index
-                            val key = stack[(registers[2] as Value.Address).offset]?.toInt()
-                            check(key == 42 && (map == 11 || (rawProgram && map == 7)))
-                            if (!witnessInsertFails) witnessInserted = true
-                            Value.Number(if (witnessInsertFails) -12 else 0)
-                        }
-                        1 -> {
-                             val map = (registers[1] as Value.Map).index
-                             val key = stack[(registers[2] as Value.Address).offset]?.toInt() ?: error("missing key at $pc")
-                             if (boundaryMarker && map == 2) sessionLookups++
-                             val cell = when (map) {
-                                0 -> if (key == 111 || key == 222) LongArray(5) else null
-                                1 -> LongArray(2)
-                                2 -> if (boundaryMarker) {
-                                    boundarySession
-                                } else if (boundaryMode) {
-                                    LongArray(1)
-                                } else {
-                                    null
-                                }
-                                3 -> if (boundaryMarker) {
-                                    check(key in 0 until 32768)
-                                    while (boundaryRows.size <= key) boundaryRows += LongArray(14)
-                                    boundaryRows[key]
-                                } else if (boundaryMode) {
-                                    boundarySession
-                                } else {
-                                    LongArray(2)
-                                }
-                                12 -> {
-                                    check(key in 0 until 32768)
-                                    while (boundaryRows.size <= key) boundaryRows += LongArray(14)
-                                    boundaryRows[key]
-                                }
-                                13 -> boundaryControl
-                                4 -> if (boundaryMarker) boundaryControl else earlyCounters.getOrNull(key)
-                                6 -> if (boundaryMode) LongArray(1) else null
-                                9 -> earlyCounters.getOrNull(key)
-                                5 -> if (boundaryMode) {
-                                    metric
-                                } else {
-                                    when (key) {
-                                    111 -> if (missingPreGateEntry) null else pre
-                                    222 -> other
-                                    else -> null
-                                }
-                                }
-                                10 -> when (key) {
-                                    111 -> if (missingPreGateEntry) null else pre
-                                    222 -> other
-                                    else -> null
-                                }
-                                7 -> LongArray(19)
-                                11 -> witness
-                                else -> null
-                            }
-                            val actual = if (map == 11 || (rawProgram && map == 7 && key == 42)) {
-                                witness.takeIf { witnessInserted }
-                            } else {
-                                cell
-                            }
-                             if (actual == null ||
-                                 boundaryMissingMap == (map to key) ||
-                                 (
-                                     boundarySecondLookupMissing &&
-                                     boundaryMarker &&
-                                     map == 2 &&
-                                     sessionLookups == 2
-                                 )
-                             ) {
-                                     Value.Number(0)
-                                 } else {
-                                     Value.Entry(map, key, actual)
-                                 }
-                        }
-                        else -> error("unsupported helper ${insn.imm} at $pc")
-                    }
-                         (1..5).forEach { register -> registers[register] = Value.Unreadable }
-                        registers[0] = returned
-                    }
-                    0xdb -> {
-                        val entry = registers[insn.dst] as Value.Entry
-                        val index = insn.off.toInt() / 8
-                        val old = entry.value[index]
-                        when (insn.imm) {
-                            0, 1 -> {
-                                entry.value[index] += number(insn.src)
-                                if (insn.imm == 1) registers[insn.src] = Value.Number(old)
-                            }
-                            0x40 -> entry.value[index] = old or number(insn.src)
-                            0xf1 -> {
-                                if (old == number(0)) entry.value[index] = number(insn.src)
-                                registers[0] = Value.Number(old)
-                            }
-                            else -> error("unsupported atomic at $pc")
-                        }
-                        if (boundaryMode && !boundaryMarker && entry.map == 5) {
-                            check(boundaryControl[5] != 0L || (boundaryRows.single()[0].toInt() == 3 && boundaryRows.single()[12].toInt() == 29)) { "active metric preceded diagnostic checkpoint" }
-                            return
-                        }
-                    }
-                    0x95 -> return
-                    else -> error("unsupported instruction ${insn.code.toString(16)} at $pc")
-                }
+                if (reachedStopBoundary(insn)) return
+                val next = step(insn, pc, state) ?: return
                 pc = next
             }
             error("diagnostic prefix did not reach the in-flight boundary: pc=$pc steps=$steps")
         }
+
+        private fun reachedStopBoundary(insn: TierEbpfEngine.Insn): Boolean =
+            (!boundaryMode && insn.code == 0x7b && insn.off == (-112).toShort()) || // next step enters in-flight attribution
+                (!boundaryMode && !rawProgram && insn.code == 0x18 && insn.imm == 6) || // main in-flight path is outside this diagnostic prefix
+                (rawProgram && insn.code == 0x85 && insn.imm == 8) // CPU audit follows the raw post-session stage
+
+        private fun step(
+            insn: TierEbpfEngine.Insn,
+            pc: Int,
+            state: RunState,
+        ): Int? =
+            when (insn.code) {
+                0x00 -> pc + 1
+                0x18, 0xb7, 0xbf, 0xbc, 0x07, 0x77, 0x47 -> stepAlu(insn, pc, state)
+                0x63, 0x7b, 0x61, 0x79, 0xdb -> stepMemory(insn, pc, state)
+                0x15, 0x55, 0x35, 0x5d, 0x1d, 0x3d, 0x05 -> stepJump(insn, pc, state)
+                0x85 -> stepCall(insn, pc, state)
+                0x95 -> null
+                else -> error("unsupported instruction ${insn.code.toString(16)} at $pc")
+            }
+
+        private fun stepAlu(
+            insn: TierEbpfEngine.Insn,
+            pc: Int,
+            state: RunState,
+        ): Int {
+            val registers = state.registers
+            var next = pc + 1
+            when (insn.code) {
+                0x18 -> {
+                    registers[insn.dst] = if (insn.src == 1) {
+                        Value.Map(insn.imm)
+                    } else {
+                        Value.Number((insn.imm.toLong() and 0xffff_ffffL) or (program[pc + 1].imm.toLong() shl 32))
+                    }
+                    next++
+                }
+                0xb7 -> registers[insn.dst] = Value.Number(insn.imm.toLong())
+                0xbf -> registers[insn.dst] = registers[insn.src]
+                0xbc -> registers[insn.dst] = Value.Number(state.number(insn.src) and 0xffff_ffffL)
+                0x07 -> registers[insn.dst] = when (val value = registers[insn.dst]) {
+                    is Value.Address -> value.copy(offset = value.offset + insn.imm)
+                    is Value.PtRegs -> value.copy(offset = value.offset + insn.imm)
+                    is Value.Number -> value.copy(value = value.value + insn.imm)
+                    else -> error("unsupported add at $pc")
+                }
+                0x77 -> registers[insn.dst] = Value.Number(state.number(insn.dst) ushr insn.imm)
+                0x47 -> registers[insn.dst] = Value.Number(state.number(insn.dst) or insn.imm.toLong())
+                else -> error("unsupported ALU instruction ${insn.code.toString(16)} at $pc")
+            }
+            return next
+        }
+
+        private fun stepJump(
+            insn: TierEbpfEngine.Insn,
+            pc: Int,
+            state: RunState,
+        ): Int {
+            val take =
+                when (insn.code) {
+                    0x15 -> state.number(insn.dst) == insn.imm.toLong()
+                    0x55 -> state.number(insn.dst) != insn.imm.toLong()
+                    0x35 -> state.number(insn.dst) >= insn.imm.toLong()
+                    0x5d -> state.number(insn.dst) != state.number(insn.src)
+                    0x1d -> state.number(insn.dst) == state.number(insn.src)
+                    0x3d -> java.lang.Long.compareUnsigned(state.number(insn.dst), state.number(insn.src)) >= 0
+                    0x05 -> true
+                    else -> error("unsupported jump instruction ${insn.code.toString(16)} at $pc")
+                }
+            return if (take) pc + 1 + insn.off else pc + 1
+        }
+
+        private fun stepMemory(
+            insn: TierEbpfEngine.Insn,
+            pc: Int,
+            state: RunState,
+        ): Int? =
+            when (insn.code) {
+                0x63, 0x7b -> {
+                    executeStore(insn, pc, state)
+                    pc + 1
+                }
+                0x61, 0x79 -> {
+                    executeLoad(insn, pc, state)
+                    pc + 1
+                }
+                0xdb -> if (executeAtomic(insn, pc, state)) null else pc + 1
+                else -> error("unsupported memory instruction ${insn.code.toString(16)} at $pc")
+            }
+
+        private fun executeStore(
+            insn: TierEbpfEngine.Insn,
+            pc: Int,
+            state: RunState,
+        ) {
+            val registers = state.registers
+            when (val destination = registers[insn.dst]) {
+                is Value.Address -> {
+                    val offset = destination.offset + insn.off
+                    val source = registers[insn.src]
+                    check(source != Value.Unreadable) { "verifier-unreadable register ${insn.src} stored at $pc" }
+                    if (source is Value.Number) {
+                        pointerSpills.remove(offset)
+                        stack[offset] = source.value
+                    } else {
+                        check(insn.code == 0x7b)
+                        pointerSpills[offset] = source
+                    }
+                }
+                is Value.Entry -> {
+                    val index = insn.off.toInt() / 8
+                    val value = state.number(insn.src)
+                    destination.value[index] = if (insn.code == 0x7b) {
+                        value
+                    } else {
+                        val shift = insn.off.toInt() % 8 * 8
+                        (destination.value[index] and (0xffff_ffffL shl shift).inv()) or ((value and 0xffff_ffffL) shl shift)
+                    }
+                }
+                else -> error("unsupported store at $pc")
+            }
+        }
+
+        private fun executeLoad(
+            insn: TierEbpfEngine.Insn,
+            pc: Int,
+            state: RunState,
+        ) {
+            val registers = state.registers
+            val address = registers[insn.src] as? Value.Address
+            if (address != null && pointerSpills.containsKey(address.offset + insn.off)) {
+                check(insn.code == 0x79)
+                registers[insn.dst] = pointerSpills.getValue(address.offset + insn.off)
+                return
+            }
+            val value = readLoadValue(insn, pc, state)
+            registers[insn.dst] = if (insn.code == 0x61) {
+                Value.Number(value and 0xffff_ffffL)
+            } else if (sourceIsPtRegs(registers[insn.src], insn.off.toInt())) {
+                Value.PtRegs(0)
+            } else {
+                Value.Number(value)
+            }
+        }
+
+        private fun readLoadValue(
+            insn: TierEbpfEngine.Insn,
+            pc: Int,
+            state: RunState,
+        ): Long =
+            when (val source = state.registers[insn.src]) {
+                is Value.Address -> stack[source.offset + insn.off]
+                    ?: error("uninitialized stack at pc=$pc offset=${source.offset + insn.off} reads=${state.reads}")
+                is Value.Context -> when (insn.off.toInt()) {
+                    0 -> -1L
+                    8, 112 -> state.rawSyscall
+                    104 -> boundaryIncomingFlags
+                    else -> error("context offset at $pc")
+                }
+                is Value.Entry -> if (boundaryMode) {
+                    source.value[insn.off.toInt() / 8] ushr (if (insn.code == 0x61) insn.off.toInt() % 8 * 8 else 0)
+                } else if (insn.off.toInt() == 4 && (source.map == 3 || source.map == 1)) {
+                    target.toLong()
+                } else {
+                    source.value[insn.off.toInt() / 8]
+                }
+                else -> error("unsupported load at $pc")
+            }
+
+        private fun executeAtomic(
+            insn: TierEbpfEngine.Insn,
+            pc: Int,
+            state: RunState,
+        ): Boolean {
+            val registers = state.registers
+            val entry = registers[insn.dst] as Value.Entry
+            val index = insn.off.toInt() / 8
+            val old = entry.value[index]
+            when (insn.imm) {
+                0, 1 -> {
+                    entry.value[index] += state.number(insn.src)
+                    if (insn.imm == 1) registers[insn.src] = Value.Number(old)
+                }
+                0x40 -> entry.value[index] = old or state.number(insn.src)
+                0xf1 -> {
+                    if (old == state.number(0)) entry.value[index] = state.number(insn.src)
+                    registers[0] = Value.Number(old)
+                }
+                else -> error("unsupported atomic at $pc")
+            }
+            if (boundaryMode && !boundaryMarker && entry.map == 5) {
+                check(boundaryControl[5] != 0L || (boundaryRows.single()[0].toInt() == 3 && boundaryRows.single()[12].toInt() == 29)) {
+                    "active metric preceded diagnostic checkpoint"
+                }
+                return true
+            }
+            return false
+        }
+
+        private fun stepCall(
+            insn: TierEbpfEngine.Insn,
+            pc: Int,
+            state: RunState,
+        ): Int {
+            val registers = state.registers
+            val returned: Value =
+                when (insn.imm) {
+                    5 -> Value.Number(123456)
+                    131 -> Value.Number(0)
+                    14 -> Value.Number((state.pid.toLong() shl 32) or 1L)
+                    113 -> callProbeReadUser(state)
+                    158 -> Value.Number(if (boundaryNoTask) 0 else 1)
+                    156 -> callTaskStorageGet(state)
+                    2 -> callMapUpdate(state)
+                    1 -> callMapLookup(pc, state)
+                    else -> error("unsupported helper ${insn.imm} at $pc")
+                }
+            (1..5).forEach { register -> registers[register] = Value.Unreadable }
+            registers[0] = returned
+            return pc + 1
+        }
+
+        private fun callProbeReadUser(state: RunState): Value {
+            argumentReads++
+            state.reads++
+            if (state.reads == 1 && state.firstReadFails) {
+                return Value.Number(-14)
+            }
+            stack[(state.registers[1] as Value.Address).offset] = if (state.reads == 1) 111L else state.secondReadFd.toLong()
+            return Value.Number(0)
+        }
+
+        private fun callTaskStorageGet(state: RunState): Value =
+            when {
+                boundaryMode -> boundaryStorage?.let { Value.Entry(-1, 0, it) } ?: Value.Number(0)
+                state.markerTokenMissing -> Value.Number(0)
+                else -> Value.Entry(-1, 0, longArrayOf(if (state.markerTokenZero) 0 else 0x4d5a0000002aL))
+            }
+
+        private fun callMapUpdate(state: RunState): Value {
+            val map = (state.registers[1] as Value.Map).index
+            val key = stack[(state.registers[2] as Value.Address).offset]?.toInt()
+            check(key == 42 && (map == 11 || (rawProgram && map == 7)))
+            if (!state.witnessInsertFails) witnessInserted = true
+            return Value.Number(if (state.witnessInsertFails) -12 else 0)
+        }
+
+        private fun callMapLookup(
+            pc: Int,
+            state: RunState,
+        ): Value {
+            val map = (state.registers[1] as Value.Map).index
+            val key = stack[(state.registers[2] as Value.Address).offset]?.toInt() ?: error("missing key at $pc")
+            if (boundaryMarker && map == 2) state.sessionLookups++
+            val actual = lookupMapCell(map, key, state.missingPreGateEntry)
+            val missing =
+                actual == null ||
+                    boundaryMissingMap == (map to key) ||
+                    (boundarySecondLookupMissing && boundaryMarker && map == 2 && state.sessionLookups == 2)
+            return if (missing) Value.Number(0) else Value.Entry(map, key, actual)
+        }
+
+        private fun lookupMapCell(
+            map: Int,
+            key: Int,
+            missingPreGateEntry: Boolean,
+        ): LongArray? {
+            if (map == 11 || (rawProgram && map == 7 && key == 42)) {
+                return witness.takeIf { witnessInserted }
+            }
+            return when (map) {
+                0 -> LongArray(5).takeIf { key == 111 || key == 222 }
+                1 -> LongArray(2)
+                2 -> lookupSessionMap()
+                3 -> lookupMap3(key)
+                12 -> ensureBoundaryRow(key)
+                13 -> boundaryControl
+                4 -> if (boundaryMarker) boundaryControl else earlyCounters.getOrNull(key)
+                6 -> LongArray(1).takeIf { boundaryMode }
+                9 -> earlyCounters.getOrNull(key)
+                5 -> if (boundaryMode) metric else lookupPreGate(key, missingPreGateEntry)
+                10 -> lookupPreGate(key, missingPreGateEntry)
+                7 -> LongArray(19)
+                else -> null
+            }
+        }
+
+        private fun lookupSessionMap(): LongArray? =
+            when {
+                boundaryMarker -> boundarySession
+                boundaryMode -> LongArray(1)
+                else -> null
+            }
+
+        private fun lookupMap3(key: Int): LongArray? =
+            when {
+                boundaryMarker -> ensureBoundaryRow(key)
+                boundaryMode -> boundarySession
+                else -> LongArray(2)
+            }
+
+        private fun ensureBoundaryRow(key: Int): LongArray {
+            check(key in 0 until 32768)
+            while (boundaryRows.size <= key) boundaryRows += LongArray(14)
+            return boundaryRows[key]
+        }
+
+        private fun lookupPreGate(
+            key: Int,
+            missingPreGateEntry: Boolean,
+        ): LongArray? =
+            when (key) {
+                111 -> if (missingPreGateEntry) null else pre
+                222 -> other
+                else -> null
+            }
 
         private fun sourceIsPtRegs(
             value: Value,

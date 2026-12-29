@@ -3,66 +3,169 @@
 
 #include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <jni.h>
 #include <jvmti.h>
 #include <mutex>
+#include <pthread.h>
+#include <sched.h>
 #include <string>
 #include <string_view>
 #include <unistd.h>
 #include <unordered_map>
+#include <utility>
 
 namespace {
 
 using namespace mazewall::stack_slot;
 
+// Original native function pointer types (exact HotSpot JDK 25 signatures).
+using Open0Fn = jint(JNICALL*)(JNIEnv*, jclass, jlong, jint, jint);
+using Openat0Fn = jint(JNICALL*)(JNIEnv*, jclass, jint, jlong, jint, jint);
+using Unlink0Fn = void(JNICALL*)(JNIEnv*, jclass, jlong);
+using Unlinkat0Fn = void(JNICALL*)(JNIEnv*, jclass, jint, jlong, jint);
+using Mkdir0Fn = void(JNICALL*)(JNIEnv*, jclass, jlong, jint);
+using Rmdir0Fn = void(JNICALL*)(JNIEnv*, jclass, jlong);
+using Rename0Fn = void(JNICALL*)(JNIEnv*, jclass, jlong, jlong);
+using Renameat0Fn = void(JNICALL*)(JNIEnv*, jclass, jint, jlong, jint, jlong);
+using Chmod0Fn = void(JNICALL*)(JNIEnv*, jclass, jlong, jint);
+using Connect0Fn = jint(JNICALL*)(JNIEnv*, jclass, jboolean, jobject, jobject, jint);
+using Bind0Fn = void(JNICALL*)(JNIEnv*, jclass, jobject, jboolean, jboolean, jobject, jint);
+using ForkAndExecFn = jint(JNICALL*)(
+    JNIEnv*, jobject, jint, jbyteArray, jbyteArray, jbyteArray, jint,
+    jbyteArray, jint, jbyteArray, jintArray, jboolean);
+
+// Immortal file-scope original function pointers (survive AgentState teardown).
+std::atomic<Open0Fn> g_orig_open0{nullptr};
+std::atomic<Openat0Fn> g_orig_openat0{nullptr};
+std::atomic<Unlink0Fn> g_orig_unlink0{nullptr};
+std::atomic<Unlinkat0Fn> g_orig_unlinkat0{nullptr};
+std::atomic<Mkdir0Fn> g_orig_mkdir0{nullptr};
+std::atomic<Rmdir0Fn> g_orig_rmdir0{nullptr};
+std::atomic<Rename0Fn> g_orig_rename0{nullptr};
+std::atomic<Renameat0Fn> g_orig_renameat0{nullptr};
+std::atomic<Chmod0Fn> g_orig_chmod0{nullptr};
+std::atomic<Connect0Fn> g_orig_connect0{nullptr};
+std::atomic<Bind0Fn> g_orig_bind0{nullptr};
+std::atomic<ForkAndExecFn> g_orig_fork_and_exec{nullptr};
+
+enum class ThreadKind : uint8_t {
+    Platform = 0u,
+    Virtual = 1u,
+    Indeterminate = 2u,
+};
+
 struct AgentState {
     JavaVM* vm{nullptr};
     jvmtiEnv* jvmti{nullptr};
     std::string bootstrap_path;
-    jmethodID thread_is_virtual{nullptr};
+    std::atomic<uint32_t> refcount{1u};
+    std::atomic<uint32_t> jvmti_in_flight{0u};
     std::atomic<bool> vm_initialized{false};
     std::atomic<bool> shutting_down{false};
     StackSlotTable table;
-
-    // Original native function pointers saved in NativeMethodBind.
-    using Open0Fn = jint(JNICALL*)(JNIEnv*, jclass, jlong, jint, jint);
-    using Openat0Fn = jint(JNICALL*)(JNIEnv*, jclass, jint, jlong, jint, jint);
-    using Unlink0Fn = void(JNICALL*)(JNIEnv*, jclass, jlong);
-    using Unlinkat0Fn = void(JNICALL*)(JNIEnv*, jclass, jint, jlong, jint);
-    using Mkdir0Fn = void(JNICALL*)(JNIEnv*, jclass, jlong, jint);
-    using Rmdir0Fn = void(JNICALL*)(JNIEnv*, jclass, jlong);
-    using Rename0Fn = void(JNICALL*)(JNIEnv*, jclass, jlong, jlong);
-    using Renameat0Fn = void(JNICALL*)(JNIEnv*, jclass, jint, jlong, jint, jlong);
-    using Chmod0Fn = void(JNICALL*)(JNIEnv*, jclass, jlong, jint);
-    using Connect0Fn = jint(JNICALL*)(JNIEnv*, jclass, jboolean, jobject, jobject, jint);
-    using Bind0Fn = void(JNICALL*)(JNIEnv*, jclass, jobject, jboolean, jboolean, jobject, jint);
-    using ForkAndExecFn = jint(JNICALL*)(
-        JNIEnv*, jobject, jint, jbyteArray, jbyteArray, jbyteArray, jint,
-        jbyteArray, jint, jbyteArray, jintArray, jboolean);
-
-    std::atomic<Open0Fn> orig_open0{nullptr};
-    std::atomic<Openat0Fn> orig_openat0{nullptr};
-    std::atomic<Unlink0Fn> orig_unlink0{nullptr};
-    std::atomic<Unlinkat0Fn> orig_unlinkat0{nullptr};
-    std::atomic<Mkdir0Fn> orig_mkdir0{nullptr};
-    std::atomic<Rmdir0Fn> orig_rmdir0{nullptr};
-    std::atomic<Rename0Fn> orig_rename0{nullptr};
-    std::atomic<Renameat0Fn> orig_renameat0{nullptr};
-    std::atomic<Chmod0Fn> orig_chmod0{nullptr};
-    std::atomic<Connect0Fn> orig_connect0{nullptr};
-    std::atomic<Bind0Fn> orig_bind0{nullptr};
-    std::atomic<ForkAndExecFn> orig_fork_and_exec{nullptr};
 
     // Fast path cache: jmethodID -> dictionary entry id.
     std::mutex method_cache_mutex;
     std::unordered_map<uintptr_t, uint32_t> method_cache;
     uint64_t method_cache_generation{0u};
+
+    void retain() noexcept {
+        refcount.fetch_add(1u, std::memory_order_relaxed);
+    }
+
+    void release() noexcept {
+        if (refcount.fetch_sub(1u, std::memory_order_acq_rel) == 1u) {
+            delete this;
+        }
+    }
 };
 
+class StateRef final {
+public:
+    StateRef() noexcept = default;
+    explicit StateRef(AgentState* ptr) noexcept : ptr_(ptr) {}
+    ~StateRef() noexcept { reset(); }
+
+    StateRef(const StateRef&) = delete;
+    StateRef& operator=(const StateRef&) = delete;
+
+    StateRef(StateRef&& other) noexcept : ptr_(std::exchange(other.ptr_, nullptr)) {}
+    StateRef& operator=(StateRef&& other) noexcept {
+        if (this != &other) {
+            reset();
+            ptr_ = std::exchange(other.ptr_, nullptr);
+        }
+        return *this;
+    }
+
+    [[nodiscard]] explicit operator bool() const noexcept { return ptr_ != nullptr; }
+    [[nodiscard]] AgentState* get() const noexcept { return ptr_; }
+    [[nodiscard]] AgentState* operator->() const noexcept { return ptr_; }
+    [[nodiscard]] AgentState& operator*() const noexcept { return *ptr_; }
+
+    void reset() noexcept {
+        if (ptr_ != nullptr) {
+            ptr_->release();
+            ptr_ = nullptr;
+        }
+    }
+
+private:
+    AgentState* ptr_{nullptr};
+};
+
+class JvmtiInFlightGuard final {
+public:
+    explicit JvmtiInFlightGuard(AgentState& state) noexcept : state_(state) {
+        state_.jvmti_in_flight.fetch_add(1u, std::memory_order_acq_rel);
+    }
+    ~JvmtiInFlightGuard() noexcept {
+        state_.jvmti_in_flight.fetch_sub(1u, std::memory_order_acq_rel);
+    }
+
+    JvmtiInFlightGuard(const JvmtiInFlightGuard&) = delete;
+    JvmtiInFlightGuard& operator=(const JvmtiInFlightGuard&) = delete;
+
+private:
+    AgentState& state_;
+};
+
+// Declared with state BEFORE slot_scope so C++ destroys slot_scope BEFORE releasing AgentState.
+struct BoundaryScope {
+    StateRef state;
+    StackSlotTable::SlotScope slot_scope;
+};
+
+// Trivially destructible POD root (safe across unloading / static destruction).
+pthread_mutex_t g_state_mutex = PTHREAD_MUTEX_INITIALIZER;
 AgentState* g_state = nullptr;
+std::atomic<bool> g_accepting{false};
+
+constexpr jvmtiEvent kRegisteredEvents[] = {
+    JVMTI_EVENT_VM_INIT,
+    JVMTI_EVENT_VM_DEATH,
+    JVMTI_EVENT_THREAD_END,
+    JVMTI_EVENT_CLASS_FILE_LOAD_HOOK,
+    JVMTI_EVENT_NATIVE_METHOD_BIND,  // Must be LAST so all other hooks are live first.
+};
+
+[[nodiscard]] StateRef acquire_state() noexcept {
+    if (!g_accepting.load(std::memory_order_acquire)) {
+        return {};
+    }
+    pthread_mutex_lock(&g_state_mutex);
+    StateRef ref;
+    if (g_state != nullptr) {
+        g_state->retain();
+        ref = StateRef(g_state);
+    }
+    pthread_mutex_unlock(&g_state_mutex);
+    return ref;
+}
 
 [[nodiscard]] bool parse_agent_options(const char* options, std::string& bootstrap_out) {
     if (options == nullptr || options[0] == '\0') {
@@ -178,32 +281,36 @@ AgentState* g_state = nullptr;
     return entry_id;
 }
 
-[[nodiscard]] bool is_current_thread_virtual(AgentState& state, JNIEnv* env) noexcept {
-    if (state.thread_is_virtual == nullptr || env == nullptr || env->ExceptionCheck()) {
-        return false;
+// Fail-closed JDK 21+ JNI IsVirtualThread classification (ADR-003, zero Java upcalls).
+[[nodiscard]] ThreadKind classify_current_thread(AgentState& state, JNIEnv* env) noexcept {
+    if (env == nullptr || env->ExceptionCheck() == JNI_TRUE) {
+        return ThreadKind::Indeterminate;
     }
     jthread current_thread = nullptr;
     if (state.jvmti->GetCurrentThread(&current_thread) != JVMTI_ERROR_NONE ||
         current_thread == nullptr) {
-        return false;
+        return ThreadKind::Indeterminate;
     }
-    const jboolean is_virt = env->CallBooleanMethod(current_thread, state.thread_is_virtual);
+    const jboolean is_virt = env->IsVirtualThread(current_thread);
     const bool had_exc = (env->ExceptionCheck() == JNI_TRUE);
     if (had_exc) {
         env->ExceptionClear();
     }
     env->DeleteLocalRef(current_thread);
-    return !had_exc && (is_virt == JNI_TRUE);
+    if (had_exc) {
+        return ThreadKind::Indeterminate;
+    }
+    return (is_virt == JNI_TRUE) ? ThreadKind::Virtual : ThreadKind::Platform;
 }
 
-// Captures current thread stack into its TLS slot and returns an RAII SlotScope
-// that clears ACTIVE on exit. Always preserves caller errno.
-[[nodiscard]] mw_stack_slot_v1* enter_boundary(JNIEnv* env, uint32_t binding_kind) noexcept {
-    AgentState* state = g_state;
-    if (state == nullptr ||
+// Captures current thread stack into its TLS slot and arms BoundaryScope.
+// Always preserves caller errno; never holds JvmtiInFlightGuard across orig_*().
+void enter_boundary(JNIEnv* env, uint32_t binding_kind, BoundaryScope& out_scope) noexcept {
+    StateRef state = acquire_state();
+    if (!state ||
         !state->vm_initialized.load(std::memory_order_acquire) ||
         state->shutting_down.load(std::memory_order_acquire)) {
-        return nullptr;
+        return;
     }
 
     const int saved_errno = errno;
@@ -211,14 +318,42 @@ AgentState* g_state = nullptr;
     mw_stack_slot_v1* slot = state->table.acquire_slot(tid);
     if (slot == nullptr) {
         errno = saved_errno;
-        return nullptr;
+        return;
     }
 
-    const uint64_t invocation_id = state->table.next_invocation_id();
-    const uint64_t gen_before = state->table.current_symbol_generation();
+    // Bind StateRef before SlotScope so slot_scope is always destroyed before AgentState.
+    out_scope.state = std::move(state);
+    out_scope.slot_scope.bind(&out_scope.state->table, slot, &out_scope.state->shutting_down);
 
-    // ADR-003: Never expose carrier thread frames for virtual threads.
-    if (is_current_thread_virtual(*state, env)) {
+    const EnterAction action = out_scope.slot_scope.enter();
+    if (action == EnterAction::SkipSelfReentrant) {
+        errno = saved_errno;
+        return;
+    }
+
+    // Hold in_enter_boundary=true across all JVMTI calls on this thread.
+    StackSlotTable::InBoundaryGuard boundary_guard(out_scope.state->table.meta_for_slot(slot));
+    JvmtiInFlightGuard in_flight(*out_scope.state);
+
+    const uint64_t invocation_id = out_scope.state->table.next_invocation_id();
+    const uint64_t gen_before = out_scope.state->table.current_symbol_generation();
+
+    if (action == EnterAction::DepthExceeded) {
+        StackSlotTable::publish_slot(
+            *slot,
+            MW_SLOT_FLAG_ACTIVE | MW_SLOT_FLAG_CAPTURE_FAILED,
+            invocation_id,
+            gen_before,
+            binding_kind,
+            nullptr,
+            0u);
+        errno = saved_errno;
+        return;
+    }
+
+    // ADR-003: Never expose carrier thread frames for virtual threads; fail closed if indeterminate.
+    const ThreadKind kind = classify_current_thread(*out_scope.state, env);
+    if (kind == ThreadKind::Virtual) {
         StackSlotTable::publish_slot(
             *slot,
             MW_SLOT_FLAG_ACTIVE | MW_SLOT_FLAG_VIRTUAL_THREAD,
@@ -228,13 +363,25 @@ AgentState* g_state = nullptr;
             nullptr,
             0u);
         errno = saved_errno;
-        return slot;
+        return;
+    }
+    if (kind == ThreadKind::Indeterminate) {
+        StackSlotTable::publish_slot(
+            *slot,
+            MW_SLOT_FLAG_ACTIVE | MW_SLOT_FLAG_CAPTURE_FAILED,
+            invocation_id,
+            gen_before,
+            binding_kind,
+            nullptr,
+            0u);
+        errno = saved_errno;
+        return;
     }
 
     // Platform thread: capture stack frames via JVMTI GetStackTrace.
     jvmtiFrameInfo raw_frames[kMaxFrames + 1u]{};
     jint raw_count = 0;
-    const jvmtiError err = state->jvmti->GetStackTrace(
+    const jvmtiError err = out_scope.state->jvmti->GetStackTrace(
         nullptr,
         0,
         static_cast<jint>(kMaxFrames + 1u),
@@ -251,7 +398,7 @@ AgentState* g_state = nullptr;
             nullptr,
             0u);
         errno = saved_errno;
-        return slot;
+        return;
     }
 
     uint32_t flags = MW_SLOT_FLAG_ACTIVE;
@@ -268,7 +415,7 @@ AgentState* g_state = nullptr;
             flags |= MW_SLOT_FLAG_CAPTURE_FAILED;
             break;
         }
-        const auto entry_id = resolve_or_intern_method(*state, raw_frames[i].method, gen_before);
+        const auto entry_id = resolve_or_intern_method(*out_scope.state, raw_frames[i].method, gen_before);
         if (!entry_id.has_value()) {
             flags |= MW_SLOT_FLAG_CAPTURE_FAILED;
             break;
@@ -278,7 +425,7 @@ AgentState* g_state = nullptr;
         ++out_depth;
     }
 
-    const uint64_t gen_after = state->table.current_symbol_generation();
+    const uint64_t gen_after = out_scope.state->table.current_symbol_generation();
     if (gen_after != gen_before) {
         flags |= MW_SLOT_FLAG_GENERATION_INVALID;
     }
@@ -293,73 +440,127 @@ AgentState* g_state = nullptr;
         out_depth);
 
     errno = saved_errno;
-    return slot;
 }
 
 // JNI wrapper functions (exact HotSpot JDK 25 signatures).
 jint JNICALL wrap_open0(JNIEnv* env, jclass cls, jlong path, jint oflag, jint mode) {
-    StackSlotTable::SlotScope scope(enter_boundary(env, MW_BINDING_OPEN0));
-    auto fn = g_state->orig_open0.load(std::memory_order_acquire);
+    BoundaryScope scope;
+    enter_boundary(env, MW_BINDING_OPEN0, scope);
+    auto fn = g_orig_open0.load(std::memory_order_acquire);
+    if (fn == nullptr) {
+        errno = ENOSYS;
+        return -1;
+    }
     return fn(env, cls, path, oflag, mode);
 }
 
 jint JNICALL wrap_openat0(JNIEnv* env, jclass cls, jint dfd, jlong path, jint oflag, jint mode) {
-    StackSlotTable::SlotScope scope(enter_boundary(env, MW_BINDING_OPENAT0));
-    auto fn = g_state->orig_openat0.load(std::memory_order_acquire);
+    BoundaryScope scope;
+    enter_boundary(env, MW_BINDING_OPENAT0, scope);
+    auto fn = g_orig_openat0.load(std::memory_order_acquire);
+    if (fn == nullptr) {
+        errno = ENOSYS;
+        return -1;
+    }
     return fn(env, cls, dfd, path, oflag, mode);
 }
 
 void JNICALL wrap_unlink0(JNIEnv* env, jclass cls, jlong path) {
-    StackSlotTable::SlotScope scope(enter_boundary(env, MW_BINDING_UNLINK0));
-    auto fn = g_state->orig_unlink0.load(std::memory_order_acquire);
+    BoundaryScope scope;
+    enter_boundary(env, MW_BINDING_UNLINK0, scope);
+    auto fn = g_orig_unlink0.load(std::memory_order_acquire);
+    if (fn == nullptr) {
+        errno = ENOSYS;
+        return;
+    }
     fn(env, cls, path);
 }
 
 void JNICALL wrap_unlinkat0(JNIEnv* env, jclass cls, jint dfd, jlong path, jint flag) {
-    StackSlotTable::SlotScope scope(enter_boundary(env, MW_BINDING_UNLINKAT0));
-    auto fn = g_state->orig_unlinkat0.load(std::memory_order_acquire);
+    BoundaryScope scope;
+    enter_boundary(env, MW_BINDING_UNLINKAT0, scope);
+    auto fn = g_orig_unlinkat0.load(std::memory_order_acquire);
+    if (fn == nullptr) {
+        errno = ENOSYS;
+        return;
+    }
     fn(env, cls, dfd, path, flag);
 }
 
 void JNICALL wrap_mkdir0(JNIEnv* env, jclass cls, jlong path, jint mode) {
-    StackSlotTable::SlotScope scope(enter_boundary(env, MW_BINDING_MKDIR0));
-    auto fn = g_state->orig_mkdir0.load(std::memory_order_acquire);
+    BoundaryScope scope;
+    enter_boundary(env, MW_BINDING_MKDIR0, scope);
+    auto fn = g_orig_mkdir0.load(std::memory_order_acquire);
+    if (fn == nullptr) {
+        errno = ENOSYS;
+        return;
+    }
     fn(env, cls, path, mode);
 }
 
 void JNICALL wrap_rmdir0(JNIEnv* env, jclass cls, jlong path) {
-    StackSlotTable::SlotScope scope(enter_boundary(env, MW_BINDING_RMDIR0));
-    auto fn = g_state->orig_rmdir0.load(std::memory_order_acquire);
+    BoundaryScope scope;
+    enter_boundary(env, MW_BINDING_RMDIR0, scope);
+    auto fn = g_orig_rmdir0.load(std::memory_order_acquire);
+    if (fn == nullptr) {
+        errno = ENOSYS;
+        return;
+    }
     fn(env, cls, path);
 }
 
 void JNICALL wrap_rename0(JNIEnv* env, jclass cls, jlong from, jlong to) {
-    StackSlotTable::SlotScope scope(enter_boundary(env, MW_BINDING_RENAME0));
-    auto fn = g_state->orig_rename0.load(std::memory_order_acquire);
+    BoundaryScope scope;
+    enter_boundary(env, MW_BINDING_RENAME0, scope);
+    auto fn = g_orig_rename0.load(std::memory_order_acquire);
+    if (fn == nullptr) {
+        errno = ENOSYS;
+        return;
+    }
     fn(env, cls, from, to);
 }
 
 void JNICALL wrap_renameat0(JNIEnv* env, jclass cls, jint from_fd, jlong from, jint to_fd, jlong to) {
-    StackSlotTable::SlotScope scope(enter_boundary(env, MW_BINDING_RENAMEAT0));
-    auto fn = g_state->orig_renameat0.load(std::memory_order_acquire);
+    BoundaryScope scope;
+    enter_boundary(env, MW_BINDING_RENAMEAT0, scope);
+    auto fn = g_orig_renameat0.load(std::memory_order_acquire);
+    if (fn == nullptr) {
+        errno = ENOSYS;
+        return;
+    }
     fn(env, cls, from_fd, from, to_fd, to);
 }
 
 void JNICALL wrap_chmod0(JNIEnv* env, jclass cls, jlong path, jint mode) {
-    StackSlotTable::SlotScope scope(enter_boundary(env, MW_BINDING_CHMOD0));
-    auto fn = g_state->orig_chmod0.load(std::memory_order_acquire);
+    BoundaryScope scope;
+    enter_boundary(env, MW_BINDING_CHMOD0, scope);
+    auto fn = g_orig_chmod0.load(std::memory_order_acquire);
+    if (fn == nullptr) {
+        errno = ENOSYS;
+        return;
+    }
     fn(env, cls, path, mode);
 }
 
 jint JNICALL wrap_connect0(JNIEnv* env, jclass cls, jboolean prefer_ipv6, jobject fd, jobject ia, jint port) {
-    StackSlotTable::SlotScope scope(enter_boundary(env, MW_BINDING_CONNECT0));
-    auto fn = g_state->orig_connect0.load(std::memory_order_acquire);
+    BoundaryScope scope;
+    enter_boundary(env, MW_BINDING_CONNECT0, scope);
+    auto fn = g_orig_connect0.load(std::memory_order_acquire);
+    if (fn == nullptr) {
+        errno = ENOSYS;
+        return -1;
+    }
     return fn(env, cls, prefer_ipv6, fd, ia, port);
 }
 
 void JNICALL wrap_bind0(JNIEnv* env, jclass cls, jobject fd, jboolean prefer_ipv6, jboolean use_excl_bind, jobject ia, jint port) {
-    StackSlotTable::SlotScope scope(enter_boundary(env, MW_BINDING_BIND0));
-    auto fn = g_state->orig_bind0.load(std::memory_order_acquire);
+    BoundaryScope scope;
+    enter_boundary(env, MW_BINDING_BIND0, scope);
+    auto fn = g_orig_bind0.load(std::memory_order_acquire);
+    if (fn == nullptr) {
+        errno = ENOSYS;
+        return;
+    }
     fn(env, cls, fd, prefer_ipv6, use_excl_bind, ia, port);
 }
 
@@ -376,8 +577,13 @@ jint JNICALL wrap_fork_and_exec(
     jbyteArray dir,
     jintArray fds,
     jboolean redirect_error_stream) {
-    StackSlotTable::SlotScope scope(enter_boundary(env, MW_BINDING_FORK_AND_EXEC));
-    auto fn = g_state->orig_fork_and_exec.load(std::memory_order_acquire);
+    BoundaryScope scope;
+    enter_boundary(env, MW_BINDING_FORK_AND_EXEC, scope);
+    auto fn = g_orig_fork_and_exec.load(std::memory_order_acquire);
+    if (fn == nullptr) {
+        errno = ENOSYS;
+        return -1;
+    }
     return fn(env, self, mode, helperpath, prog, arg_block, argc, env_block, envc, dir, fds, redirect_error_stream);
 }
 
@@ -388,10 +594,15 @@ void JNICALL on_native_method_bind(
     jmethodID method,
     void* address,
     void** new_address_ptr) {
-    AgentState* state = g_state;
-    if (state == nullptr || address == nullptr || new_address_ptr == nullptr) {
+    StateRef state = acquire_state();
+    if (!state ||
+        state->shutting_down.load(std::memory_order_acquire) ||
+        address == nullptr ||
+        new_address_ptr == nullptr) {
         return;
     }
+
+    JvmtiInFlightGuard in_flight(*state);
 
     jclass declaring_class = nullptr;
     if (jvmti->GetMethodDeclaringClass(method, &declaring_class) != JVMTI_ERROR_NONE ||
@@ -413,7 +624,8 @@ void JNICALL on_native_method_bind(
         env->DeleteLocalRef(declaring_class);
     }
 
-    if (sig_err == JVMTI_ERROR_NONE && name_err == JVMTI_ERROR_NONE &&
+    if (!state->shutting_down.load(std::memory_order_acquire) &&
+        sig_err == JVMTI_ERROR_NONE && name_err == JVMTI_ERROR_NONE &&
         class_sig != nullptr && method_name != nullptr && method_desc != nullptr) {
         const std::string_view owner(class_sig);
         const std::string_view name(method_name);
@@ -421,45 +633,69 @@ void JNICALL on_native_method_bind(
 
         if (owner == "Lsun/nio/fs/UnixNativeDispatcher;") {
             if (name == "open0" && desc == "(JII)I") {
-                state->orig_open0.store(reinterpret_cast<AgentState::Open0Fn>(address), std::memory_order_release);
-                *new_address_ptr = reinterpret_cast<void*>(&wrap_open0);
+                if (address != reinterpret_cast<void*>(&wrap_open0)) {
+                    g_orig_open0.store(reinterpret_cast<Open0Fn>(address), std::memory_order_release);
+                    *new_address_ptr = reinterpret_cast<void*>(&wrap_open0);
+                }
             } else if (name == "openat0" && desc == "(IJII)I") {
-                state->orig_openat0.store(reinterpret_cast<AgentState::Openat0Fn>(address), std::memory_order_release);
-                *new_address_ptr = reinterpret_cast<void*>(&wrap_openat0);
+                if (address != reinterpret_cast<void*>(&wrap_openat0)) {
+                    g_orig_openat0.store(reinterpret_cast<Openat0Fn>(address), std::memory_order_release);
+                    *new_address_ptr = reinterpret_cast<void*>(&wrap_openat0);
+                }
             } else if (name == "unlink0" && desc == "(J)V") {
-                state->orig_unlink0.store(reinterpret_cast<AgentState::Unlink0Fn>(address), std::memory_order_release);
-                *new_address_ptr = reinterpret_cast<void*>(&wrap_unlink0);
+                if (address != reinterpret_cast<void*>(&wrap_unlink0)) {
+                    g_orig_unlink0.store(reinterpret_cast<Unlink0Fn>(address), std::memory_order_release);
+                    *new_address_ptr = reinterpret_cast<void*>(&wrap_unlink0);
+                }
             } else if (name == "unlinkat0" && desc == "(IJI)V") {
-                state->orig_unlinkat0.store(reinterpret_cast<AgentState::Unlinkat0Fn>(address), std::memory_order_release);
-                *new_address_ptr = reinterpret_cast<void*>(&wrap_unlinkat0);
+                if (address != reinterpret_cast<void*>(&wrap_unlinkat0)) {
+                    g_orig_unlinkat0.store(reinterpret_cast<Unlinkat0Fn>(address), std::memory_order_release);
+                    *new_address_ptr = reinterpret_cast<void*>(&wrap_unlinkat0);
+                }
             } else if (name == "mkdir0" && desc == "(JI)V") {
-                state->orig_mkdir0.store(reinterpret_cast<AgentState::Mkdir0Fn>(address), std::memory_order_release);
-                *new_address_ptr = reinterpret_cast<void*>(&wrap_mkdir0);
+                if (address != reinterpret_cast<void*>(&wrap_mkdir0)) {
+                    g_orig_mkdir0.store(reinterpret_cast<Mkdir0Fn>(address), std::memory_order_release);
+                    *new_address_ptr = reinterpret_cast<void*>(&wrap_mkdir0);
+                }
             } else if (name == "rmdir0" && desc == "(J)V") {
-                state->orig_rmdir0.store(reinterpret_cast<AgentState::Rmdir0Fn>(address), std::memory_order_release);
-                *new_address_ptr = reinterpret_cast<void*>(&wrap_rmdir0);
+                if (address != reinterpret_cast<void*>(&wrap_rmdir0)) {
+                    g_orig_rmdir0.store(reinterpret_cast<Rmdir0Fn>(address), std::memory_order_release);
+                    *new_address_ptr = reinterpret_cast<void*>(&wrap_rmdir0);
+                }
             } else if (name == "rename0" && desc == "(JJ)V") {
-                state->orig_rename0.store(reinterpret_cast<AgentState::Rename0Fn>(address), std::memory_order_release);
-                *new_address_ptr = reinterpret_cast<void*>(&wrap_rename0);
+                if (address != reinterpret_cast<void*>(&wrap_rename0)) {
+                    g_orig_rename0.store(reinterpret_cast<Rename0Fn>(address), std::memory_order_release);
+                    *new_address_ptr = reinterpret_cast<void*>(&wrap_rename0);
+                }
             } else if (name == "renameat0" && desc == "(IJIJ)V") {
-                state->orig_renameat0.store(reinterpret_cast<AgentState::Renameat0Fn>(address), std::memory_order_release);
-                *new_address_ptr = reinterpret_cast<void*>(&wrap_renameat0);
+                if (address != reinterpret_cast<void*>(&wrap_renameat0)) {
+                    g_orig_renameat0.store(reinterpret_cast<Renameat0Fn>(address), std::memory_order_release);
+                    *new_address_ptr = reinterpret_cast<void*>(&wrap_renameat0);
+                }
             } else if (name == "chmod0" && desc == "(JI)V") {
-                state->orig_chmod0.store(reinterpret_cast<AgentState::Chmod0Fn>(address), std::memory_order_release);
-                *new_address_ptr = reinterpret_cast<void*>(&wrap_chmod0);
+                if (address != reinterpret_cast<void*>(&wrap_chmod0)) {
+                    g_orig_chmod0.store(reinterpret_cast<Chmod0Fn>(address), std::memory_order_release);
+                    *new_address_ptr = reinterpret_cast<void*>(&wrap_chmod0);
+                }
             }
         } else if (owner == "Lsun/nio/ch/Net;") {
             if (name == "connect0" && desc == "(ZLjava/io/FileDescriptor;Ljava/net/InetAddress;I)I") {
-                state->orig_connect0.store(reinterpret_cast<AgentState::Connect0Fn>(address), std::memory_order_release);
-                *new_address_ptr = reinterpret_cast<void*>(&wrap_connect0);
+                if (address != reinterpret_cast<void*>(&wrap_connect0)) {
+                    g_orig_connect0.store(reinterpret_cast<Connect0Fn>(address), std::memory_order_release);
+                    *new_address_ptr = reinterpret_cast<void*>(&wrap_connect0);
+                }
             } else if (name == "bind0" && desc == "(Ljava/io/FileDescriptor;ZZLjava/net/InetAddress;I)V") {
-                state->orig_bind0.store(reinterpret_cast<AgentState::Bind0Fn>(address), std::memory_order_release);
-                *new_address_ptr = reinterpret_cast<void*>(&wrap_bind0);
+                if (address != reinterpret_cast<void*>(&wrap_bind0)) {
+                    g_orig_bind0.store(reinterpret_cast<Bind0Fn>(address), std::memory_order_release);
+                    *new_address_ptr = reinterpret_cast<void*>(&wrap_bind0);
+                }
             }
         } else if (owner == "Ljava/lang/ProcessImpl;") {
             if (name == "forkAndExec" && desc == "(I[B[B[BI[BI[B[IZ)I") {
-                state->orig_fork_and_exec.store(reinterpret_cast<AgentState::ForkAndExecFn>(address), std::memory_order_release);
-                *new_address_ptr = reinterpret_cast<void*>(&wrap_fork_and_exec);
+                if (address != reinterpret_cast<void*>(&wrap_fork_and_exec)) {
+                    g_orig_fork_and_exec.store(reinterpret_cast<ForkAndExecFn>(address), std::memory_order_release);
+                    *new_address_ptr = reinterpret_cast<void*>(&wrap_fork_and_exec);
+                }
             }
         }
     }
@@ -486,44 +722,37 @@ void JNICALL on_class_file_load_hook(
     const unsigned char* /*class_data*/,
     jint* /*new_class_data_len*/,
     unsigned char** /*new_class_data*/) {
-    AgentState* state = g_state;
-    if (state != nullptr && class_being_redefined != nullptr) {
+    StateRef state = acquire_state();
+    if (!state || state->shutting_down.load(std::memory_order_acquire)) {
+        return;
+    }
+    JvmtiInFlightGuard in_flight(*state);
+    if (class_being_redefined != nullptr) {
         state->table.bump_symbol_generation();
     }
 }
 
 void JNICALL on_thread_end(jvmtiEnv* /*jvmti*/, JNIEnv* /*env*/, jthread /*thread*/) {
-    AgentState* state = g_state;
-    if (state != nullptr) {
-        state->table.release_slot(current_tid());
+    StateRef state = acquire_state();
+    if (!state || state->shutting_down.load(std::memory_order_acquire)) {
+        return;
     }
+    JvmtiInFlightGuard in_flight(*state);
+    state->table.release_slot(current_tid());
 }
 
 void JNICALL on_vm_init(jvmtiEnv* /*jvmti*/, JNIEnv* env, jthread /*thread*/) {
-    AgentState* state = g_state;
-    if (state == nullptr || env == nullptr) {
+    StateRef state = acquire_state();
+    if (!state || state->shutting_down.load(std::memory_order_acquire) || env == nullptr) {
         return;
     }
+    JvmtiInFlightGuard in_flight(*state);
 
-    // Cache java.lang.Thread#isVirtual()Z (fail-closed if unavailable).
-    jclass thread_cls = env->FindClass("java/lang/Thread");
-    if (thread_cls == nullptr || env->ExceptionCheck()) {
-        env->ExceptionClear();
-        env->FatalError("mazewall-stack-slot: failed to find java/lang/Thread");
+    // Fail-closed JDK 21+ JNI check required for env->IsVirtualThread (ADR-003).
+    if (env->GetVersion() < JNI_VERSION_21) {
+        env->FatalError("mazewall-stack-slot: JNI_VERSION_21+ required for IsVirtualThread (fail-closed)");
         return;
     }
-    jmethodID is_virtual = env->GetMethodID(thread_cls, "isVirtual", "()Z");
-    const bool had_exc = (env->ExceptionCheck() == JNI_TRUE);
-    if (had_exc) {
-        env->ExceptionClear();
-    }
-    env->DeleteLocalRef(thread_cls);
-
-    if (had_exc || is_virtual == nullptr) {
-        env->FatalError("mazewall-stack-slot: java.lang.Thread#isVirtual()Z unavailable (fail-closed)");
-        return;
-    }
-    state->thread_is_virtual = is_virtual;
 
     // Atomically write bootstrap descriptor file (RENAME_NOREPLACE, mode 0600).
     const mw_stack_slot_bootstrap_v1 bootstrap =
@@ -538,17 +767,83 @@ void JNICALL on_vm_init(jvmtiEnv* /*jvmti*/, JNIEnv* env, jthread /*thread*/) {
     state->vm_initialized.store(true, std::memory_order_release);
 }
 
-void JNICALL on_vm_death(jvmtiEnv* /*jvmti*/, JNIEnv* /*env*/) {
+void JNICALL on_vm_death(jvmtiEnv* jvmti, JNIEnv* /*env*/) {
+    g_accepting.store(false, std::memory_order_release);
+
+    StateRef state;
+    pthread_mutex_lock(&g_state_mutex);
     if (g_state != nullptr) {
-        g_state->shutting_down.store(true, std::memory_order_release);
+        g_state->retain();
+        state = StateRef(g_state);
+    }
+    pthread_mutex_unlock(&g_state_mutex);
+
+    if (!state) {
+        return;
+    }
+
+    state->shutting_down.store(true, std::memory_order_release);
+
+    if (jvmti != nullptr) {
+        for (const jvmtiEvent ev : kRegisteredEvents) {
+            (void)jvmti->SetEventNotificationMode(JVMTI_DISABLE, ev, nullptr);
+        }
+        jvmtiEventCallbacks empty{};
+        (void)jvmti->SetEventCallbacks(&empty, static_cast<jint>(sizeof(empty)));
+    }
+
+    // Bounded wait (<= 50 ms) for in-flight JVMTI callbacks/captures to drain.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(50);
+    while (state->jvmti_in_flight.load(std::memory_order_acquire) != 0u &&
+           std::chrono::steady_clock::now() < deadline) {
+        ::sched_yield();
+    }
+}
+
+void rollback_agent_load(jvmtiEnv* jvmti, AgentState* state, std::size_t enabled_count) noexcept {
+    g_accepting.store(false, std::memory_order_release);
+    if (state != nullptr) {
+        state->shutting_down.store(true, std::memory_order_release);
+    }
+
+    if (jvmti != nullptr) {
+        for (std::size_t i = enabled_count; i > 0u; --i) {
+            (void)jvmti->SetEventNotificationMode(JVMTI_DISABLE, kRegisteredEvents[i - 1u], nullptr);
+        }
+        jvmtiEventCallbacks empty{};
+        (void)jvmti->SetEventCallbacks(&empty, static_cast<jint>(sizeof(empty)));
+        (void)jvmti->DisposeEnvironment();
+    }
+
+    pthread_mutex_lock(&g_state_mutex);
+    if (g_state == state) {
+        g_state = nullptr;
+    }
+    pthread_mutex_unlock(&g_state_mutex);
+
+    if (state != nullptr) {
+        state->release();
     }
 }
 
 }  // namespace
 
 extern "C" JNIEXPORT jint JNICALL Agent_OnLoad(JavaVM* vm, char* options, void* /*reserved*/) {
+    if (vm == nullptr) {
+        std::fprintf(stderr, "mazewall-stack-slot: null JavaVM\n");
+        return JNI_ERR;
+    }
+
     std::string bootstrap_path;
     if (!parse_agent_options(options, bootstrap_path)) {
+        return JNI_ERR;
+    }
+
+    pthread_mutex_lock(&g_state_mutex);
+    const bool already_loaded = (g_state != nullptr);
+    pthread_mutex_unlock(&g_state_mutex);
+    if (already_loaded) {
+        std::fprintf(stderr, "mazewall-stack-slot: duplicate Agent_OnLoad rejected\n");
         return JNI_ERR;
     }
 
@@ -560,22 +855,36 @@ extern "C" JNIEXPORT jint JNICALL Agent_OnLoad(JavaVM* vm, char* options, void* 
 
     jvmtiCapabilities caps{};
     caps.can_generate_native_method_bind_events = 1;
+    caps.can_generate_all_class_hook_events = 1;
     caps.can_retransform_classes = 1;
-    caps.can_redefine_classes = 1;
+    caps.can_support_virtual_threads = 1;
     if (jvmti->AddCapabilities(&caps) != JVMTI_ERROR_NONE) {
         std::fprintf(stderr, "mazewall-stack-slot: failed to add required JVMTI capabilities\n");
+        (void)jvmti->DisposeEnvironment();
         return JNI_ERR;
     }
 
     auto* state = new (std::nothrow) AgentState();
     if (state == nullptr) {
         std::fprintf(stderr, "mazewall-stack-slot: out of memory allocating AgentState\n");
+        (void)jvmti->DisposeEnvironment();
         return JNI_ERR;
     }
     state->vm = vm;
     state->jvmti = jvmti;
     state->bootstrap_path = std::move(bootstrap_path);
+
+    pthread_mutex_lock(&g_state_mutex);
+    if (g_state != nullptr) {
+        pthread_mutex_unlock(&g_state_mutex);
+        std::fprintf(stderr, "mazewall-stack-slot: duplicate Agent_OnLoad race rejected\n");
+        (void)jvmti->DisposeEnvironment();
+        state->release();
+        return JNI_ERR;
+    }
     g_state = state;
+    g_accepting.store(true, std::memory_order_release);
+    pthread_mutex_unlock(&g_state_mutex);
 
     jvmtiEventCallbacks callbacks{};
     callbacks.VMInit = &on_vm_init;
@@ -585,23 +894,16 @@ extern "C" JNIEXPORT jint JNICALL Agent_OnLoad(JavaVM* vm, char* options, void* 
     callbacks.ClassFileLoadHook = &on_class_file_load_hook;
     if (jvmti->SetEventCallbacks(&callbacks, static_cast<jint>(sizeof(callbacks))) != JVMTI_ERROR_NONE) {
         std::fprintf(stderr, "mazewall-stack-slot: failed to register JVMTI callbacks\n");
-        delete g_state;
-        g_state = nullptr;
+        rollback_agent_load(jvmti, state, 0u);
         return JNI_ERR;
     }
 
-    const jvmtiEvent events[] = {
-        JVMTI_EVENT_VM_INIT,
-        JVMTI_EVENT_VM_DEATH,
-        JVMTI_EVENT_THREAD_END,
-        JVMTI_EVENT_NATIVE_METHOD_BIND,
-        JVMTI_EVENT_CLASS_FILE_LOAD_HOOK,
-    };
-    for (const jvmtiEvent ev : events) {
+    constexpr std::size_t kEventCount = sizeof(kRegisteredEvents) / sizeof(kRegisteredEvents[0]);
+    for (std::size_t i = 0u; i < kEventCount; ++i) {
+        const jvmtiEvent ev = kRegisteredEvents[i];
         if (jvmti->SetEventNotificationMode(JVMTI_ENABLE, ev, nullptr) != JVMTI_ERROR_NONE) {
             std::fprintf(stderr, "mazewall-stack-slot: failed to enable JVMTI event %d\n", static_cast<int>(ev));
-            delete g_state;
-            g_state = nullptr;
+            rollback_agent_load(jvmti, state, i);
             return JNI_ERR;
         }
     }
@@ -610,9 +912,14 @@ extern "C" JNIEXPORT jint JNICALL Agent_OnLoad(JavaVM* vm, char* options, void* 
 }
 
 extern "C" JNIEXPORT void JNICALL Agent_OnUnload(JavaVM* /*vm*/) {
-    if (g_state != nullptr) {
-        g_state->shutting_down.store(true, std::memory_order_release);
-        delete g_state;
-        g_state = nullptr;
+    g_accepting.store(false, std::memory_order_release);
+
+    pthread_mutex_lock(&g_state_mutex);
+    AgentState* owned = std::exchange(g_state, nullptr);
+    pthread_mutex_unlock(&g_state_mutex);
+
+    if (owned != nullptr) {
+        owned->shutting_down.store(true, std::memory_order_release);
+        owned->release();
     }
 }

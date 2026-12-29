@@ -155,12 +155,14 @@ internal fun parseAgentRunArgs(args: List<String>): AgentCliRequest {
         }
     }
     require(values.containsKey("--agent") && values.containsKey("--out")) { "agent-run requires --agent and --out" }
+    val agentLibrary = Path.of(values.getValue("--agent"))
     val artifactsPath = values["--artifacts"]?.let(Path::of)
     val manifest =
         artifactsPath?.let { path ->
             PinnedArtifactsManifest.load(path).also(PinnedArtifactsManifest::verifyFilesOnDisk)
         }
-    val collectionMode = parseCollectionMode(values["--mode"], hasArtifacts = manifest != null)
+    val collectionMode = parseCollectionMode(values["--mode"], agentLibrary = agentLibrary, hasArtifacts = manifest != null)
+    validateAgentModePairing(agentLibrary, collectionMode)
     val mergedClasspath =
         if (manifest != null) {
             (classpathEntries + manifest.classPath.map { it.path }).distinct()
@@ -168,7 +170,7 @@ internal fun parseAgentRunArgs(args: List<String>): AgentCliRequest {
             classpathEntries
         }
     return AgentCliRequest(
-        agentLibrary = Path.of(values.getValue("--agent")),
+        agentLibrary = agentLibrary,
         definitions = values["--definitions"]?.let(Path::of),
         output = Path.of(values.getValue("--out")),
         command = command,
@@ -178,17 +180,45 @@ internal fun parseAgentRunArgs(args: List<String>): AgentCliRequest {
     )
 }
 
+private const val STACK_SLOT_AGENT_NAME = "libmazewall_stack_slot.so"
+private const val EBPF_AGENT_NAME = "libmazewall_jvmti_ebpf_profiler.so"
+
 private fun parseCollectionMode(
     raw: String?,
+    agentLibrary: Path,
     hasArtifacts: Boolean = false,
 ): AgentCollectionMode =
     when (raw) {
-        null -> if (hasArtifacts) AgentCollectionMode.JVMTI_ONLY else AgentCollectionMode.JVMTI_EBPF
+        null ->
+            when {
+                !hasArtifacts -> AgentCollectionMode.JVMTI_EBPF
+                agentLibrary.fileName?.toString() == STACK_SLOT_AGENT_NAME -> AgentCollectionMode.JVMTI_USER_NOTIF
+                else -> AgentCollectionMode.JVMTI_ONLY
+            }
         "ebpf" -> AgentCollectionMode.JVMTI_EBPF
         "jvmti-only" -> AgentCollectionMode.JVMTI_ONLY
         "jvmti-usernotif" -> AgentCollectionMode.JVMTI_USER_NOTIF
         else -> throw IllegalArgumentException("unknown agent-run --mode: $raw (expected ebpf, jvmti-only, or jvmti-usernotif)")
     }
+
+private fun validateAgentModePairing(
+    agentLibrary: Path,
+    collectionMode: AgentCollectionMode,
+) {
+    val fileName = agentLibrary.fileName?.toString()
+    if (fileName == STACK_SLOT_AGENT_NAME && collectionMode != AgentCollectionMode.JVMTI_USER_NOTIF) {
+        throw IllegalArgumentException(
+            "$STACK_SLOT_AGENT_NAME requires --mode jvmti-usernotif (got $collectionMode); " +
+                "use $EBPF_AGENT_NAME for --mode ebpf or --mode jvmti-only",
+        )
+    }
+    if (fileName == EBPF_AGENT_NAME && collectionMode == AgentCollectionMode.JVMTI_USER_NOTIF) {
+        throw IllegalArgumentException(
+            "$EBPF_AGENT_NAME cannot be used with --mode jvmti-usernotif; " +
+                "use $STACK_SLOT_AGENT_NAME for --mode jvmti-usernotif, or pass --mode ebpf / --mode jvmti-only",
+        )
+    }
+}
 
 private fun writeAgentDocument(
     output: Path,

@@ -29,17 +29,32 @@ endif()
 # Observational JVMTI-eBPF profiler (diagnostic mode only; refuses all live-stack= options).
 add_library(mazewall_jvmti_ebpf_profiler SHARED src/agent.cpp)
 target_include_directories(mazewall_jvmti_ebpf_profiler PRIVATE include src ${JNI_INCLUDE_DIRS})
-target_compile_options(mazewall_jvmti_ebpf_profiler PRIVATE -Wall -Wextra -Werror)
+target_compile_options(mazewall_jvmti_ebpf_profiler PRIVATE -Wall -Wextra -Werror -fvisibility=hidden -fvisibility-inlines-hidden)
+target_link_options(mazewall_jvmti_ebpf_profiler PRIVATE -Wl,--build-id=sha1)
 if(MAZEWALL_ENABLE_TIER_E_USDT)
     target_compile_definitions(mazewall_jvmti_ebpf_profiler PRIVATE MAZEWALL_ENABLE_TIER_E_USDT)
 endif()
 set_target_properties(mazewall_jvmti_ebpf_profiler PROPERTIES OUTPUT_NAME mazewall_jvmti_ebpf_profiler)
 
+# Test-only fault-injection variant; NEVER shipped or used as production purity target.
+add_library(mazewall_jvmti_ebpf_profiler_test_faults SHARED src/agent.cpp)
+target_include_directories(mazewall_jvmti_ebpf_profiler_test_faults PRIVATE include src tests ${JNI_INCLUDE_DIRS})
+target_compile_options(mazewall_jvmti_ebpf_profiler_test_faults PRIVATE -Wall -Wextra -Werror -fvisibility=hidden -fvisibility-inlines-hidden)
+target_compile_definitions(mazewall_jvmti_ebpf_profiler_test_faults PRIVATE MAZEWALL_ENABLE_TEST_FAULTS)
+target_link_options(mazewall_jvmti_ebpf_profiler_test_faults PRIVATE -Wl,--build-id=sha1)
+if(MAZEWALL_ENABLE_TIER_E_USDT)
+    target_compile_definitions(mazewall_jvmti_ebpf_profiler_test_faults PRIVATE MAZEWALL_ENABLE_TIER_E_USDT)
+endif()
+set_target_properties(mazewall_jvmti_ebpf_profiler_test_faults PROPERTIES OUTPUT_NAME mazewall_jvmti_ebpf_profiler_test_faults)
+
 # Architecture B: unprivileged JVMTI seqlock TLS slot agent (zero eBPF/USDT/MZSD/MZSE).
+set(STACK_SLOT_VERSION_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/stack_slot.map")
+file(WRITE "${STACK_SLOT_VERSION_SCRIPT}" "{\n  global:\n    Agent_OnLoad;\n    Agent_OnUnload;\n  local:\n    *;\n};\n")
 add_library(mazewall_stack_slot SHARED src/stack_slot_agent.cpp)
 target_include_directories(mazewall_stack_slot PRIVATE include ${JNI_INCLUDE_DIRS})
 target_compile_options(mazewall_stack_slot PRIVATE -Wall -Wextra -Werror -fvisibility=hidden -fvisibility-inlines-hidden)
-set_target_properties(mazewall_stack_slot PROPERTIES OUTPUT_NAME mazewall_stack_slot)
+target_link_options(mazewall_stack_slot PRIVATE -Wl,--build-id=sha1 "-Wl,--version-script=${STACK_SLOT_VERSION_SCRIPT}")
+set_target_properties(mazewall_stack_slot PROPERTIES OUTPUT_NAME mazewall_stack_slot LINK_DEPENDS "${STACK_SLOT_VERSION_SCRIPT}")
 
 enable_testing()
 
@@ -136,6 +151,28 @@ else()
 endif()
 add_test(NAME usdt_marker_note_test COMMAND usdt_marker_note_test $<TARGET_FILE:mazewall_jvmti_ebpf_profiler> ${USDT_MARKER_EXPECTED})
 
+add_executable(stack_slot_export_test tests/stack_slot_export_test.cpp)
+target_compile_options(stack_slot_export_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+add_test(NAME stack_slot_export_test COMMAND stack_slot_export_test $<TARGET_FILE:mazewall_stack_slot>)
+
+add_executable(agent_production_purity_test tests/agent_production_purity_test.cpp)
+target_compile_options(agent_production_purity_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+add_test(NAME agent_production_purity_test COMMAND agent_production_purity_test $<TARGET_FILE:mazewall_jvmti_ebpf_profiler>)
+
+add_test(NAME agent_production_refuses_test_faults
+    COMMAND /bin/sh -c "set -u; java=\"$1\"; agent=\"$2\"; shift 2; for opt in \"$@\"; do out=$(\"$java\" \"-agentpath:$agent=$opt\" -version 2>&1); rc=$?; if [ $rc -eq 0 ] || ! printf '%s' \"$out\" | grep -q 'load rejected'; then echo \"FAIL: option $opt exited $rc: $out\" >&2; exit 1; fi; done"
+        agent_production_refuses_test_faults
+        "${Java_JAVA_EXECUTABLE}"
+        $<TARGET_FILE:mazewall_jvmti_ebpf_profiler>
+        force-exec-once
+        fail-alloc=stack-publish
+        force-capture-failure-once
+        capture-failure-gate=/tmp/x
+        callback-suppression-probe
+        callback-suppression-gate=/tmp/x
+        lifecycle-barrier=/tmp/x
+        lifecycle-gate=/tmp/x)
+
 add_test(NAME tier_e_profiler_refuses_live_only_option
     COMMAND /bin/sh -c "set +e; out=$('${Java_JAVA_EXECUTABLE}' '-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=live-stack=only' -version 2>&1); rc=$?; test $rc -ne 0 && printf '%s' \"$out\" | grep -q 'load rejected'")
 add_test(NAME tier_e_profiler_refuses_live_shared_option
@@ -180,10 +217,10 @@ add_test(NAME lifecycle_barrier_test COMMAND lifecycle_barrier_test)
 
 set(AGENT_TEST_CLASSES "${CMAKE_CURRENT_BINARY_DIR}/agent-test-classes")
 add_custom_command(
-    OUTPUT "${AGENT_TEST_CLASSES}/AgentWorkload.class" "${AGENT_TEST_CLASSES}/OpenatProfileWorkload.class" "${AGENT_TEST_CLASSES}/AgentCoverageWorkload.class" "${AGENT_TEST_CLASSES}/NativeOutcomeWorkload.class" "${AGENT_TEST_CLASSES}/InvocationFdWorkload.class" "${AGENT_TEST_CLASSES}/TierEAllTargetWorkload.class" "${AGENT_TEST_CLASSES}/OpenBoundaryWorkload.class"
+    OUTPUT "${AGENT_TEST_CLASSES}/AgentWorkload.class" "${AGENT_TEST_CLASSES}/OpenatProfileWorkload.class" "${AGENT_TEST_CLASSES}/AgentCoverageWorkload.class" "${AGENT_TEST_CLASSES}/NativeOutcomeWorkload.class" "${AGENT_TEST_CLASSES}/InvocationFdWorkload.class" "${AGENT_TEST_CLASSES}/TierEAllTargetWorkload.class" "${AGENT_TEST_CLASSES}/OpenBoundaryWorkload.class" "${AGENT_TEST_CLASSES}/StackSlotAgentWorkload.class"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${AGENT_TEST_CLASSES}"
-    COMMAND "${Java_JAVAC_EXECUTABLE}" --release 25 -d "${AGENT_TEST_CLASSES}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/AgentWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/OpenatProfileWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/AgentCoverageWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/NativeOutcomeWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/InvocationFdWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/TierEAllTargetWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/OpenBoundaryWorkload.java"
-    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/AgentWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/OpenatProfileWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/AgentCoverageWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/NativeOutcomeWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/InvocationFdWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/TierEAllTargetWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/OpenBoundaryWorkload.java"
+    COMMAND "${Java_JAVAC_EXECUTABLE}" --release 25 -d "${AGENT_TEST_CLASSES}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/AgentWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/OpenatProfileWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/AgentCoverageWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/NativeOutcomeWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/InvocationFdWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/TierEAllTargetWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/OpenBoundaryWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/StackSlotAgentWorkload.java"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/AgentWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/OpenatProfileWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/AgentCoverageWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/NativeOutcomeWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/InvocationFdWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/TierEAllTargetWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/OpenBoundaryWorkload.java" "${CMAKE_CURRENT_SOURCE_DIR}/tests/StackSlotAgentWorkload.java"
     VERBATIM
 )
 add_custom_command(
@@ -199,7 +236,32 @@ add_custom_command(
     DEPENDS "${AGENT_TEST_CLASSES}/RedefinitionAgent.class" "${CMAKE_CURRENT_SOURCE_DIR}/tests/redefinition-agent.mf"
     VERBATIM
 )
-add_custom_target(agent_workload_test_classes ALL DEPENDS "${AGENT_TEST_CLASSES}/AgentWorkload.class" "${AGENT_TEST_CLASSES}/OpenatProfileWorkload.class" "${AGENT_TEST_CLASSES}/AgentCoverageWorkload.class" "${AGENT_TEST_CLASSES}/NativeOutcomeWorkload.class" "${AGENT_TEST_CLASSES}/InvocationFdWorkload.class" "${AGENT_TEST_CLASSES}/TierEAllTargetWorkload.class" "${AGENT_TEST_CLASSES}/redefinition-agent.jar" "${AGENT_TEST_CLASSES}/OpenBoundaryWorkload.class")
+add_custom_target(agent_workload_test_classes ALL DEPENDS "${AGENT_TEST_CLASSES}/AgentWorkload.class" "${AGENT_TEST_CLASSES}/OpenatProfileWorkload.class" "${AGENT_TEST_CLASSES}/AgentCoverageWorkload.class" "${AGENT_TEST_CLASSES}/NativeOutcomeWorkload.class" "${AGENT_TEST_CLASSES}/InvocationFdWorkload.class" "${AGENT_TEST_CLASSES}/TierEAllTargetWorkload.class" "${AGENT_TEST_CLASSES}/redefinition-agent.jar" "${AGENT_TEST_CLASSES}/OpenBoundaryWorkload.class" "${AGENT_TEST_CLASSES}/StackSlotAgentWorkload.class")
+
+add_test(
+    NAME stack_slot_checked_jni_test
+    COMMAND /bin/sh -c "set -eu; tmp=$(mktemp -d); trap 'rm -rf \"$tmp\"' EXIT; \"$1\" -Xcheck:jni \"-agentpath:$2=bootstrap=$tmp/bootstrap.mwss\" -cp \"$3\" StackSlotAgentWorkload"
+        stack_slot_checked_jni_test
+        "${Java_JAVA_EXECUTABLE}"
+        $<TARGET_FILE:mazewall_stack_slot>
+        "${AGENT_TEST_CLASSES}"
+)
+set_tests_properties(stack_slot_checked_jni_test PROPERTIES
+    PASS_REGULAR_EXPRESSION "stack-slot-workload: status=PASS"
+    FAIL_REGULAR_EXPRESSION "JNI call made with exception pending|FATAL ERROR in native method"
+    TIMEOUT 30)
+
+add_test(
+    NAME stack_slot_redefinition_test
+    COMMAND /bin/sh -c "set -eu; tmp=$(mktemp -d); trap 'rm -rf \"$tmp\"' EXIT; \"$1\" \"-javaagent:$3/redefinition-agent.jar\" \"-agentpath:$2=bootstrap=$tmp/bootstrap.mwss\" -cp \"$3\" RedefinitionWorkload"
+        stack_slot_redefinition_test
+        "${Java_JAVA_EXECUTABLE}"
+        $<TARGET_FILE:mazewall_stack_slot>
+        "${AGENT_TEST_CLASSES}"
+)
+set_tests_properties(stack_slot_redefinition_test PROPERTIES
+    PASS_REGULAR_EXPRESSION "redefinition-fixture: status=PASS"
+    TIMEOUT 30)
 
 foreach(boundary_mode enabled operator disabled)
     add_test(NAME agent_open_boundary_${boundary_mode}
@@ -210,7 +272,7 @@ endforeach()
 add_test(
     NAME agent_native_outcome_preservation
     COMMAND "${Java_JAVA_EXECUTABLE}" "--add-opens=java.base/sun.nio.fs=ALL-UNNAMED"
-        "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=benchmark-phases,capture-profile=jdk25-unix-openat0,force-capture-failure-once"
+        "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler_test_faults>=benchmark-phases,capture-profile=jdk25-unix-openat0,force-capture-failure-once"
         -cp "${AGENT_TEST_CLASSES}" NativeOutcomeWorkload
 )
 set_tests_properties(agent_native_outcome_preservation PROPERTIES
@@ -423,7 +485,7 @@ set_tests_properties(agent_redefinition_smoke_test PROPERTIES PASS_REGULAR_EXPRE
 add_test(
     NAME agent_alloc_failure_contained
     COMMAND "${Java_JAVA_EXECUTABLE}"
-        "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=fail-alloc=stack-publish,session=4d5a,session-bound-definitions,definitions=${AGENT_TEST_CLASSES}/alloc-fail.mzse,mode=full-stream"
+        "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler_test_faults>=fail-alloc=stack-publish,session=4d5a,session-bound-definitions,definitions=${AGENT_TEST_CLASSES}/alloc-fail.mzse,mode=full-stream"
         -cp "${AGENT_TEST_CLASSES}"
         AgentWorkload 0 platform 1)
 set_tests_properties(agent_alloc_failure_contained PROPERTIES
@@ -434,7 +496,7 @@ foreach(site frame-reserve execution-insert invocation-publish canonical-insert 
     add_test(
         NAME agent_alloc_failure_${site}
         COMMAND "${Java_JAVA_EXECUTABLE}"
-            "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>=fail-alloc=${site},session=4d5a,session-bound-definitions,definitions=${AGENT_TEST_CLASSES}/alloc-fail-${site}.mzse,mode=full-stream"
+            "-agentpath:$<TARGET_FILE:mazewall_jvmti_ebpf_profiler_test_faults>=fail-alloc=${site},session=4d5a,session-bound-definitions,definitions=${AGENT_TEST_CLASSES}/alloc-fail-${site}.mzse,mode=full-stream"
             -cp "${AGENT_TEST_CLASSES}"
             AgentWorkload 0 platform 1)
     set_tests_properties(agent_alloc_failure_${site} PROPERTIES
@@ -487,8 +549,11 @@ add_custom_target(mazewall_sanitizer_tests
         lifecycle_identity_stress_fixture
         lifecycle_barrier_test
         stack_slot_table_test
+        stack_slot_export_test
+        agent_production_purity_test
         mazewall_stack_slot
-        mazewall_jvmti_ebpf_profiler)
+        mazewall_jvmti_ebpf_profiler
+        mazewall_jvmti_ebpf_profiler_test_faults)
 
 set(MAZEWALL_SANITIZER_CTESTS
     open_boundary_recorder_test
@@ -528,7 +593,9 @@ set(MAZEWALL_SANITIZER_CTESTS
     lifecycle_identity_fixture
     lifecycle_identity_stress_fixture
     lifecycle_barrier_test
-    stack_slot_table_test)
+    stack_slot_table_test
+    stack_slot_export_test
+    agent_production_purity_test)
 
 foreach(sanitizer_test IN LISTS MAZEWALL_SANITIZER_CTESTS)
     set_property(TEST "${sanitizer_test}" APPEND PROPERTY LABELS "sanitizer")

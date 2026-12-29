@@ -1,8 +1,16 @@
+import io.mazewall.build.BuildPolicy
 import io.mazewall.build.FocusedTestTasks
 import io.mazewall.build.GenerateInvocationStateBtf
+import io.mazewall.build.StackSlotNativeArgumentProvider
 import io.mazewall.build.grantFriendAccess
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.language.jvm.tasks.ProcessResources
+import org.gradle.process.ExecOperations
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+import java.util.HexFormat
+import javax.inject.Inject
 
 plugins {
     id("mazewall.quality-conventions")
@@ -264,11 +272,135 @@ fun Test.configureJvmtiEbpfFreshJvmLane() {
     outputs.cacheIf { false }
 }
 
+@CacheableTask
+abstract class CompileStackSlotNativeTask
+    @Inject
+    constructor(
+        private val execOperations: ExecOperations,
+    ) : DefaultTask() {
+        @get:InputFile
+        @get:PathSensitive(PathSensitivity.RELATIVE)
+        abstract val sourceFile: RegularFileProperty
+
+        @get:InputFiles
+        @get:PathSensitive(PathSensitivity.RELATIVE)
+        abstract val headerFiles: ConfigurableFileCollection
+
+        @get:Internal
+        abstract val includeDir: DirectoryProperty
+
+        @get:Internal
+        abstract val jdkHome: Property<String>
+
+        @get:Input
+        abstract val javaToolchainVersion: Property<Int>
+
+        @get:Input
+        abstract val osArch: Property<String>
+
+        @get:Input
+        abstract val clangVersion: Property<String>
+
+        @get:OutputFile
+        abstract val outputLibrary: RegularFileProperty
+
+        @TaskAction
+        fun compile() {
+            val outFile = outputLibrary.get().asFile
+            outFile.parentFile?.mkdirs()
+            val resolvedJdkHome = jdkHome.get()
+            execOperations.exec {
+                commandLine(
+                    "clang++",
+                    "-std=c++20",
+                    "-O2",
+                    "-fPIC",
+                    "-shared",
+                    "-fvisibility=hidden",
+                    "-fvisibility-inlines-hidden",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-Wl,--build-id=sha1",
+                    "-I${includeDir.get().asFile.absolutePath}",
+                    "-I$resolvedJdkHome/include",
+                    "-I$resolvedJdkHome/include/linux",
+                    sourceFile.get().asFile.absolutePath,
+                    "-o",
+                    outFile.absolutePath,
+                )
+            }
+        }
+    }
+
+val compileStackSlotNative =
+    tasks.register<CompileStackSlotNativeTask>("compileStackSlotNative") {
+        group = "build"
+        description = "Compiles libmazewall_stack_slot.so with clang++ for Architecture B JVMTI+USER_NOTIF hybrid profiling."
+        sourceFile.set(layout.projectDirectory.file("native/src/stack_slot_agent.cpp"))
+        headerFiles.from(
+            layout.projectDirectory.file("native/include/stack_slot_abi.h"),
+            layout.projectDirectory.file("native/include/stack_slot_table.hpp"),
+        )
+        includeDir.set(layout.projectDirectory.dir("native/include"))
+        jdkHome.set(
+            javaToolchains
+                .launcherFor {
+                    languageVersion.set(JavaLanguageVersion.of(BuildPolicy.TOOLCHAIN_VERSION))
+                }.map { it.metadata.installationPath.asFile.absolutePath },
+        )
+        javaToolchainVersion.set(BuildPolicy.TOOLCHAIN_VERSION)
+        osArch.set(providers.systemProperty("os.arch"))
+        clangVersion.set(providers.of(io.mazewall.build.ClangVersionValueSource::class.java) {})
+        outputLibrary.set(layout.buildDirectory.file("native/stack-slot/libmazewall_stack_slot.so"))
+    }
+
+abstract class StageStackSlotNativeTask : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val stackSlotAgent: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun stage() {
+        val out = outputDir.get().asFile
+        out.mkdirs()
+        val src = stackSlotAgent.get().asFile
+        val dst = out.resolve(src.name)
+        Files.copy(src.toPath(), dst.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        val digest = MessageDigest.getInstance("SHA-256")
+        val hash = HexFormat.of().formatHex(digest.digest(Files.readAllBytes(dst.toPath())))
+        out.resolve("SHA256SUMS").writeText("$hash  ${src.name}\n")
+    }
+}
+
+tasks.register<StageStackSlotNativeTask>("distStackSlotNative") {
+    group = "distribution"
+    description = "Builds and stages libmazewall_stack_slot.so and SHA256SUMS for Architecture B hybrid profiling."
+    stackSlotAgent.set(compileStackSlotNative.flatMap { it.outputLibrary })
+    outputDir.set(layout.buildDirectory.dir("distributions/stack-slot-native"))
+}
+
 val freshJvmTest =
     tasks.register<Test>("freshJvmTest") {
         configureJvmtiEbpfFreshJvmLane()
         mustRunAfter(integrationTest)
     }
+
+tasks.register<Test>("stackSlotIntegrationTest") {
+    configureJvmtiEbpfFreshJvmLane()
+    description = "Runs the Architecture B JVMTI stack-slot + USER_NOTIF integration test with libmazewall_stack_slot.so."
+    filter {
+        includeTestsMatching("io.mazewall.profiler.jvmtiebpf.JvmtiStackSlotUserNotifIntegrationTest")
+    }
+    jvmArgumentProviders.add(
+        objects.newInstance(StackSlotNativeArgumentProvider::class.java).apply {
+            stackSlotAgent.set(compileStackSlotNative.flatMap { it.outputLibrary })
+        },
+    )
+}
 
 if (FocusedTestTasks.requested(gradle.startParameter)) {
     val integrationTestFocused =
@@ -282,8 +414,8 @@ if (FocusedTestTasks.requested(gradle.startParameter)) {
 }
 
 tasks.withType<Test>().configureEach {
-    System.getProperty("tier.e.agent")?.let { systemProperty("tier.e.agent", it) }
-    System.getProperty("tier.e.workloadClasspath")?.let { systemProperty("tier.e.workloadClasspath", it) }
+    providers.systemProperty("tier.e.agent").orNull?.let { systemProperty("tier.e.agent", it) }
+    providers.systemProperty("tier.e.workloadClasspath").orNull?.let { systemProperty("tier.e.workloadClasspath", it) }
 }
 
 tasks.check {
