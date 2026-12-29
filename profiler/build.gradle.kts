@@ -1,5 +1,6 @@
 import io.mazewall.build.BuildPolicy
 import io.mazewall.build.ClangVersionValueSource
+import io.mazewall.build.ConformanceFixturesArgumentProvider
 import io.mazewall.build.FocusedTestTasks
 import io.mazewall.build.StackSlotNativeArgumentProvider
 import io.mazewall.build.configureJpmsModule
@@ -381,23 +382,7 @@ val stackSlotNativeElements =
         outgoing.artifact(compileStackSlotNative.flatMap { it.outputLibrary })
     }
 
-abstract class ConformanceFixturesArgumentProvider : CommandLineArgumentProvider {
-    @get:InputFiles
-    @get:PathSensitive(PathSensitivity.NAME_ONLY)
-    abstract val workloadJar: ConfigurableFileCollection
-
-    @get:InputFiles
-    @get:PathSensitive(PathSensitivity.NAME_ONLY)
-    abstract val retransformAgentJar: ConfigurableFileCollection
-
-    override fun asArguments(): Iterable<String> =
-        listOf(
-            "-Dmazewall.conformance.workloadJar=${workloadJar.singleFile.absolutePath}",
-            "-Dmazewall.conformance.retransformAgentJar=${retransformAgentJar.singleFile.absolutePath}",
-        )
-}
-
-fun Test.configureProfilerFreshJvmLane() {
+fun Test.configureProfilerFreshJvmLane(requiredFlavoursValue: String? = null) {
     configureProfilerSuite("freshJvmTest")
     description = "Kernel tests that install seccomp/USER_NOTIF on the worker JVM"
     forkEvery = 1
@@ -410,6 +395,8 @@ fun Test.configureProfilerFreshJvmLane() {
         objects.newInstance(ConformanceFixturesArgumentProvider::class.java).apply {
             workloadJar.from(conformanceWorkloadInput)
             retransformAgentJar.from(conformanceRetransformAgentInput)
+            requiredFlavoursValue?.let { requiredFlavours.set(it) }
+            providers.systemProperty("mazewall.conformance.matrixOut").orNull?.let { matrixOut.set(it) }
         },
     )
     providers.systemProperty("mazewall.vtStressIterations").orNull?.let {
@@ -424,11 +411,14 @@ val freshJvmTest =
     }
 
 tasks.register<Test>("stackSlotIntegrationTest") {
-    configureProfilerFreshJvmLane()
-    description = "Runs the Architecture B JVMTI stack-slot + USER_NOTIF integration test with libmazewall_stack_slot.so."
+    configureProfilerFreshJvmLane(
+        requiredFlavoursValue = "user_notif_in_process,subprocess_user_notif_plain,arch_b_stack_slot",
+    )
+    description = "Runs the unified ProfilerConformanceIntegrationTest suite with libmazewall_stack_slot.so."
+    forkEvery = 0
+    maxParallelForks = 1
     outputs.cacheIf { false }
     filter {
-        includeTestsMatching("io.mazewall.profiler.JvmtiStackSlotUserNotifIntegrationTest")
         includeTestsMatching("io.mazewall.profiler.ProfilerConformanceIntegrationTest")
     }
 }

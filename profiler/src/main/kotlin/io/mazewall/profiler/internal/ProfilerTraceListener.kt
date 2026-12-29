@@ -664,32 +664,42 @@ internal class ProfilerTraceListener(
         )
     }
 
+    private fun isStackCaptureEnabled(): Boolean = if (evidence != null) evidence.captureStackTraces else stackTracesMap != null
+
     private fun processAndQueueEvent(
         event: TraceEvent,
         diagnosticRecord: BenchmarkRawSyscallDiagnostics.Record?,
     ) {
-        if (BenchmarkRawSyscallDiagnostics.activeCapture() == null &&
-            shouldDeduplicateTraceEvent(event, pathCache, maxDedupEntries, logger)
-        ) {
+        val stackCaptureEnabled = isStackCaptureEnabled()
+        val dedupEnabled = BenchmarkRawSyscallDiagnostics.activeCapture() == null
+        var stackCaptureNanos = 0L
+
+        if (stackCaptureEnabled) {
+            val stackStarted = System.nanoTime()
+            event.jvmStackTrace = captureStackTrace(event)
+            stackCaptureNanos = System.nanoTime() - stackStarted
+            if (dedupEnabled && shouldDeduplicateTraceEvent(event, pathCache, maxDedupEntries, logger)) {
+                return
+            }
+        } else if (dedupEnabled && shouldDeduplicateTraceEvent(event, pathCache, maxDedupEntries, logger)) {
             return
         }
 
-        val stackStarted = System.nanoTime()
         if (event is TraceEvent.Generic &&
             (event.syscallName.equals("CONNECT", ignoreCase = true) || event.syscallName.equals("BIND", ignoreCase = true)) &&
             event.connectResolution is ConnectResolution.Resolved
         ) {
+            val protocolStarted = System.nanoTime()
             event.transportProtocol = TraceAttributionHelpers.inspectLocalConnectProtocol(native, event.args.getOrNull(0)?.toInt())
+            stackCaptureNanos += System.nanoTime() - protocolStarted
         }
-        event.jvmStackTrace = captureStackTrace(event)
-         val stackCaptureNanos = System.nanoTime() - stackStarted
-         val queueStarted = System.nanoTime()
-         val _ = eventQueue.offer(event)
-         BenchmarkRawSyscallDiagnostics.activeCapture()?.listenerProcessed(
-             diagnosticRecord,
-             stackCaptureNanos,
-             System.nanoTime() - queueStarted,
-         )
+        val queueStarted = System.nanoTime()
+        val _ = eventQueue.offer(event)
+        BenchmarkRawSyscallDiagnostics.activeCapture()?.listenerProcessed(
+            diagnosticRecord,
+            stackCaptureNanos,
+            System.nanoTime() - queueStarted,
+        )
     }
 
     private fun sendAck() {
@@ -710,8 +720,7 @@ internal class ProfilerTraceListener(
     }
 
     private fun captureStackTrace(event: TraceEvent): Array<StackTraceElement>? {
-        val captureEnabled = if (evidence != null) evidence.captureStackTraces else stackTracesMap != null
-        if (!captureEnabled || event.tid.value == 0) {
+        if (!isStackCaptureEnabled() || event.tid.value == 0) {
             return null
         }
         val tracked = threadFor(event.tid)

@@ -5,6 +5,7 @@ import org.junit.platform.launcher.LauncherSession
 import org.junit.platform.launcher.LauncherSessionListener
 import org.junit.platform.launcher.TestExecutionListener
 import org.junit.platform.launcher.TestIdentifier
+import org.junit.platform.launcher.TestPlan
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -59,11 +60,22 @@ public class ConformanceCompletenessListener : LauncherSessionListener {
     private inner class ConformanceTrackingListener(
         private val flavours: Set<String>,
     ) : TestExecutionListener {
+        @Volatile
+        private var testPlan: TestPlan? = null
+
+        override fun testPlanExecutionStarted(testPlan: TestPlan) {
+            this.testPlan = testPlan
+        }
+
         override fun executionSkipped(
             testIdentifier: TestIdentifier,
             reason: String,
         ) {
-            if (isConformanceIdentifier(testIdentifier, flavours)) {
+            val hasConformanceDescendant =
+                testPlan?.getDescendants(testIdentifier)?.any { descendant ->
+                    isConformanceIdentifier(descendant, flavours)
+                } == true
+            if (isConformanceIdentifier(testIdentifier, flavours) || hasConformanceDescendant) {
                 skippedOrAborted.add("SKIPPED ${testIdentifier.displayName} (reason=$reason)")
             }
         }

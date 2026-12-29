@@ -90,6 +90,31 @@ class ProfilerConformanceOracleTest {
     }
 
     @Test
+    fun `structural parity ignores corridor order`() {
+        val entry = LiveCorridorFrame("com.example.App", "read", "(Ljava/nio/file/Path;)[B")
+        val open0 = LiveCorridorEntry(LiveCorridorRoute.OPEN0, listOf(LiveCorridorRoute.OPEN0.boundaryFrame(), entry))
+        val openat0 = LiveCorridorEntry(LiveCorridorRoute.OPENAT0, listOf(LiveCorridorRoute.OPENAT0.boundaryFrame(), entry))
+        val left =
+            LiveCorridorPlan(
+                provenance = LiveCorridorProvenance("profiler-usernotif-seed", "Observational seed"),
+                entry = entry,
+                pinnedArtifacts = listOf(PinnedPlanArtifact("app", "a".repeat(64), null)),
+                corridors = listOf(open0, openat0),
+            )
+        val right =
+            LiveCorridorPlan(
+                provenance = LiveCorridorProvenance("profiler-subprocess_user_notif-seed", "Observational seed"),
+                entry = entry,
+                pinnedArtifacts = listOf(PinnedPlanArtifact("app", "a".repeat(64), null)),
+                corridors = listOf(openat0, open0),
+            )
+
+        assertEquals(canonicalAuthorizationJson(left), canonicalAuthorizationJson(right))
+        assertEquals(authorizationSha256(left), authorizationSha256(right))
+        assertStructuralParity("left", left, "right", right)
+    }
+
+    @Test
     fun `structural parity fails when entry or artifact sha256 differs`() {
         val left = samplePlan(sha = "a".repeat(64))
         val right = samplePlan(sha = "c".repeat(64))
@@ -222,6 +247,17 @@ class ProfilerConformanceOracleTest {
                 originCounts = mapOf("unknown" to 1),
             )
         }
+        val withRawOpenAndWarning =
+            profileDoc(
+                complete = true,
+                stacks = StackAttribution.CAPTURED,
+                opens = setOf(rawPath),
+                warnings = listOf("stack_origin_counts=unknown:2"),
+            )
+        verifyRawFfm(ProfilerFlavourContract.ArchBStackSlot, withRawOpenAndWarning, rawPath)
+        assertFailsWith<AssertionError> {
+            verifyRawFfm(ProfilerFlavourContract.ArchBStackSlot, withRawOpenAndNoStack, rawPath)
+        }
         assertFailsWith<AssertionError> {
             verifyRawFfm(
                 ProfilerFlavourContract.ArchBStackSlot,
@@ -233,27 +269,174 @@ class ProfilerConformanceOracleTest {
     }
 
     @Test
+    fun `verifyLegacyIo enforces all four legacy io contracts`() {
+        val fis = "/tmp/fis.txt"
+        val fos = "/tmp/fos.txt"
+        val raf = "/tmp/raf.txt"
+        val paths = CoreScenarioPaths(allowedFile = "/tmp/allowed.txt", fisFile = fis, fosFile = fos, rafFile = raf)
+
+        val allOpens = profileDoc(complete = true, stacks = StackAttribution.CAPTURED, opens = setOf(fis, fos, raf))
+        val fosInWrites =
+            profileDoc(
+                complete = true,
+                stacks = StackAttribution.CAPTURED,
+                opens = setOf(fis, raf),
+                fsWritePaths = setOf(fos),
+            )
+        val fisFosOnly = profileDoc(complete = false, stacks = StackAttribution.CAPTURED, opens = setOf(fis, fos))
+        val fisFosOnlyWrite =
+            profileDoc(
+                complete = false,
+                stacks = StackAttribution.CAPTURED,
+                opens = setOf(fis),
+                fsWritePaths = setOf(fos),
+            )
+        val fosWriteOnlyDoc =
+            profileDoc(
+                complete = false,
+                stacks = StackAttribution.CAPTURED,
+                fsWritePaths = setOf(fos),
+            )
+        val noOpens = profileDoc(complete = false, stacks = StackAttribution.CAPTURED, opens = emptySet())
+
+        verifyLegacyIo(ProfilerFlavourContract.UserNotifInProcess, allOpens, paths)
+        verifyLegacyIo(ProfilerFlavourContract.ArchBStackSlot, allOpens, paths)
+        verifyLegacyIo(ProfilerFlavourContract.ArchBStackSlot, fosInWrites, paths)
+        verifyLegacyIo(ProfilerFlavourContract.JvmtiEbpf, fisFosOnly, paths)
+        verifyLegacyIo(ProfilerFlavourContract.JvmtiEbpf, fisFosOnlyWrite, paths)
+        verifyLegacyIo(ProfilerFlavourContract.JvmtiOnly, noOpens, paths)
+
+        assertFailsWith<AssertionError> {
+            verifyLegacyIo(ProfilerFlavourContract.JvmtiEbpf, allOpens, paths)
+        }
+        assertFailsWith<AssertionError> {
+            verifyLegacyIo(ProfilerFlavourContract.JvmtiOnly, fisFosOnly, paths)
+        }
+        assertFailsWith<AssertionError> {
+            verifyLegacyIo(ProfilerFlavourContract.JvmtiOnly, fosWriteOnlyDoc, paths)
+        }
+        assertFailsWith<AssertionError> {
+            verifyLegacyIo(ProfilerFlavourContract.ArchBStackSlot, fisFosOnly, paths)
+        }
+    }
+
+    @Test
+    fun `verifyOverloadNoDebug enforces fail-closed and disambiguated contracts`() {
+        val docWithOpen = profileDoc(complete = true, stacks = StackAttribution.CAPTURED, opens = setOf("/tmp/stripped.txt"))
+
+        verifyOverloadNoDebug(ProfilerFlavourContract.SubprocessUserNotifPlain, docWithOpen) { "ignored" }
+        verifyOverloadNoDebug(ProfilerFlavourContract.UserNotifInProcess, docWithOpen) {
+            throw IllegalStateException("ambiguous overload")
+        }
+        verifyOverloadNoDebug(ProfilerFlavourContract.UserNotifInProcess, docWithOpen) {
+            throw IllegalArgumentException("missing descriptor for stripped debug method")
+        }
+        verifyOverloadNoDebug(ProfilerFlavourContract.ArchBStackSlot, docWithOpen) { "disambiguated-plan" }
+
+        assertFailsWith<AssertionError> {
+            verifyOverloadNoDebug(ProfilerFlavourContract.UserNotifInProcess, docWithOpen) { "unexpected-plan" }
+        }
+        assertFailsWith<AssertionError> {
+            verifyOverloadNoDebug(ProfilerFlavourContract.UserNotifInProcess, docWithOpen) {
+                throw IllegalStateException("unrelated boom")
+            }
+        }
+        assertFailsWith<NullPointerException> {
+            verifyOverloadNoDebug(ProfilerFlavourContract.UserNotifInProcess, docWithOpen) {
+                throw NullPointerException("accidental npe")
+            }
+        }
+        assertFailsWith<AssertionError> {
+            verifyOverloadNoDebug(ProfilerFlavourContract.ArchBStackSlot, docWithOpen) { null }
+        }
+    }
+
+    @Test
     fun `verifyVirtualThread rejects carrier leaks and zero unsupported count on Arch B`() {
         val vtPath = "/tmp/vthread.txt"
         val vtEvent = TraceEvent.Open(Tid(2), "OPENAT", vtPath, 0L, 0)
         val carrierTrace = arrayOf(StackTraceElement("java.util.concurrent.ForkJoinPool", "runWorker", "ForkJoinPool.java", 1))
         val cleanTrace = arrayOf(StackTraceElement("com.example.App", "vtRead", "App.java", 20))
+        val continuationTrace =
+            arrayOf(
+                StackTraceElement("com.example.App", "vtRead", "App.java", 20),
+                StackTraceElement("jdk.internal.vm.Continuation", "enter", "Continuation.java", 1),
+            )
 
-        val cleanDoc = profileDoc(complete = true, stacks = StackAttribution.CAPTURED, stackProfile = mapOf(vtEvent to listOf(cleanTrace)))
+        val cleanDoc =
+            profileDoc(
+                complete = true,
+                stacks = StackAttribution.CAPTURED,
+                opens = setOf(vtPath),
+                stackProfile = mapOf(vtEvent to listOf(cleanTrace)),
+            )
+        val cleanNoOpenDoc =
+            profileDoc(
+                complete = true,
+                stacks = StackAttribution.CAPTURED,
+                opens = emptySet(),
+                stackProfile = mapOf(vtEvent to listOf(cleanTrace)),
+            )
+        val continuationDoc =
+            profileDoc(
+                complete = false,
+                stacks = StackAttribution.CAPTURED,
+                opens = setOf(vtPath),
+                stackProfile = mapOf(vtEvent to listOf(continuationTrace)),
+            )
+        val continuationCompleteDoc =
+            profileDoc(
+                complete = true,
+                stacks = StackAttribution.CAPTURED,
+                opens = setOf(vtPath),
+                stackProfile = mapOf(vtEvent to listOf(continuationTrace)),
+            )
         val carrierDoc =
-            profileDoc(complete = true, stacks = StackAttribution.CAPTURED, stackProfile = mapOf(vtEvent to listOf(carrierTrace)))
+            profileDoc(
+                complete = true,
+                stacks = StackAttribution.CAPTURED,
+                opens = setOf(vtPath),
+                stackProfile = mapOf(vtEvent to listOf(carrierTrace)),
+            )
         val emptyStackDoc = profileDoc(complete = true, stacks = StackAttribution.CAPTURED, opens = setOf(vtPath))
+        val emptyStackNoOpenDoc = profileDoc(complete = true, stacks = StackAttribution.CAPTURED, opens = emptySet())
+        val emptyStackWithWarningDoc =
+            profileDoc(
+                complete = true,
+                stacks = StackAttribution.CAPTURED,
+                opens = setOf(vtPath),
+                warnings = listOf("stack_origin_counts=virtual_thread_unsupported:1"),
+            )
 
         verifyVirtualThread(ProfilerFlavourContract.UserNotifInProcess, cleanDoc, vtPath)
+        verifyVirtualThread(ProfilerFlavourContract.JvmtiOnly, continuationDoc, vtPath)
         verifyVirtualThread(
             ProfilerFlavourContract.ArchBStackSlot,
             emptyStackDoc,
             vtPath,
             originCounts = mapOf("virtual_thread_unsupported" to 1),
         )
+        verifyVirtualThread(ProfilerFlavourContract.ArchBStackSlot, emptyStackWithWarningDoc, vtPath)
 
         assertFailsWith<AssertionError> {
+            verifyVirtualThread(ProfilerFlavourContract.UserNotifInProcess, cleanNoOpenDoc, vtPath)
+        }
+        assertFailsWith<AssertionError> {
+            verifyVirtualThread(ProfilerFlavourContract.UserNotifInProcess, emptyStackDoc, vtPath)
+        }
+        assertFailsWith<AssertionError> {
             verifyVirtualThread(ProfilerFlavourContract.UserNotifInProcess, carrierDoc, vtPath)
+        }
+        assertFailsWith<AssertionError> {
+            verifyVirtualThread(ProfilerFlavourContract.UserNotifInProcess, continuationCompleteDoc, vtPath)
+        }
+        assertFailsWith<AssertionError> {
+            verifyVirtualThread(
+                ProfilerFlavourContract.ArchBStackSlot,
+                emptyStackNoOpenDoc,
+                vtPath,
+                originCounts = mapOf("virtual_thread_unsupported" to 1),
+            )
         }
         assertFailsWith<AssertionError> {
             verifyVirtualThread(
@@ -271,6 +454,9 @@ class ProfilerConformanceOracleTest {
                 originCounts = mapOf("virtual_thread_unsupported" to 0),
             )
         }
+        assertFailsWith<AssertionError> {
+            verifyVirtualThread(ProfilerFlavourContract.ArchBStackSlot, emptyStackDoc, vtPath)
+        }
     }
 
     @Test
@@ -280,7 +466,21 @@ class ProfilerConformanceOracleTest {
         val trace = arrayOf(StackTraceElement("com.example.App", "after", "App.java", 30))
 
         val cleanDoc = profileDoc(complete = true, stacks = StackAttribution.CAPTURED, opens = setOf(afterPath))
-        val staleDoc = profileDoc(complete = true, stacks = StackAttribution.CAPTURED, stackProfile = mapOf(afterEvent to listOf(trace)))
+        val cleanDocWithWarning =
+            profileDoc(
+                complete = true,
+                stacks = StackAttribution.CAPTURED,
+                opens = setOf(afterPath),
+                warnings = listOf("stack_origin_counts=torn_or_unavailable:2"),
+            )
+        val noOpenDoc = profileDoc(complete = true, stacks = StackAttribution.CAPTURED, opens = emptySet())
+        val staleDoc =
+            profileDoc(
+                complete = true,
+                stacks = StackAttribution.CAPTURED,
+                opens = setOf(afterPath),
+                stackProfile = mapOf(afterEvent to listOf(trace)),
+            )
 
         verifyRetransform(
             ProfilerFlavourContract.ArchBStackSlot,
@@ -288,12 +488,36 @@ class ProfilerConformanceOracleTest {
             cleanDoc,
             originCounts = mapOf("torn_or_unavailable" to 2),
         )
+        verifyRetransform(ProfilerFlavourContract.ArchBStackSlot, afterPath, cleanDocWithWarning)
+        verifyRetransform(ProfilerFlavourContract.JvmtiOnly, afterPath, staleDoc)
+
+        assertFailsWith<AssertionError> {
+            verifyRetransform(ProfilerFlavourContract.JvmtiOnly, afterPath, cleanDoc)
+        }
+        assertFailsWith<AssertionError> {
+            verifyRetransform(ProfilerFlavourContract.JvmtiEbpf, afterPath, noOpenDoc)
+        }
+        assertFailsWith<AssertionError> {
+            verifyRetransform(
+                ProfilerFlavourContract.ArchBStackSlot,
+                afterPath,
+                noOpenDoc,
+                originCounts = mapOf("torn_or_unavailable" to 2),
+            )
+        }
         assertFailsWith<AssertionError> {
             verifyRetransform(
                 ProfilerFlavourContract.ArchBStackSlot,
                 afterPath,
                 cleanDoc,
                 originCounts = mapOf("torn_or_unavailable" to 0),
+            )
+        }
+        assertFailsWith<AssertionError> {
+            verifyRetransform(
+                ProfilerFlavourContract.ArchBStackSlot,
+                afterPath,
+                cleanDoc,
             )
         }
         assertFailsWith<AssertionError> {
@@ -387,11 +611,14 @@ class ProfilerConformanceOracleTest {
         complete: Boolean,
         stacks: StackAttribution,
         opens: Set<String> = emptySet(),
+        fsWritePaths: Set<String> = emptySet(),
         stackProfile: Map<TraceEvent, List<Array<StackTraceElement>>> = emptyMap(),
+        warnings: List<String> = emptyList(),
     ): ProfileDocument {
         val behavior =
             BillOfBehavior(
                 opens = opens,
+                fsWritePaths = fsWritePaths,
                 syscalls = setOf(Syscall.OPENAT),
                 stackProfile = stackProfile,
             )
@@ -406,7 +633,7 @@ class ProfilerConformanceOracleTest {
                 droppedEvents = 0,
                 drainComplete = true,
                 environment = ProfileEnvironment("6.12.0", EbpfLoad.Available),
-                integrity = ProfileIntegrity(complete = complete, warnings = emptyList()),
+                integrity = ProfileIntegrity(complete = complete, warnings = warnings),
             )
         return ProfileDocument.from(ProfilingResult(Unit, behavior, stackProfile, coverage))
     }
