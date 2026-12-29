@@ -6,8 +6,11 @@ import io.mazewall.sbob.core.XrayArtifactRole
 import io.mazewall.sbob.core.XrayDiffReport
 import io.mazewall.sbob.core.XrayGuaranteeGapSeverity
 import io.mazewall.sbob.core.XrayImagePostureDiff
+import io.mazewall.sbob.core.XrayPolicyAuditSummary
 import io.mazewall.sbob.core.XrayProvenanceDiff
+import io.mazewall.sbob.core.XrayReachability
 import io.mazewall.sbob.core.XrayRiskFlag
+import io.mazewall.sbob.core.XrayWitness
 import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.Sha256
 import kotlinx.serialization.json.JsonObject
@@ -91,6 +94,7 @@ internal object XrayDiffRenderer {
                     "escalated=${diff.escalatedArtifactCount}, unchanged=${diff.unchangedArtifactCount}",
             )
             appendTextGuaranteeNote(this, diff)
+            diff.policyAudit?.takeIf(::hasPolicyAuditActivity)?.let { appendPolicyAudit(this, it, markdown = false) }
             diff.provenanceDiff?.takeIf { it.hasDrift }?.let { appendProvenanceDrift(this, it, markdown = false) }
             diff.imagePostureDiff?.takeIf { it.hasAnyChange }?.let { appendTextPosture(this, it) }
             XrayReadinessRendererSupport.appendTextReadinessDiffs(this, diff)
@@ -124,6 +128,7 @@ internal object XrayDiffRenderer {
                     "**Escalated:** `${diff.escalatedArtifactCount}` | **Unchanged:** `${diff.unchangedArtifactCount}`",
             )
             appendMarkdownGuaranteeNote(this, diff)
+            diff.policyAudit?.takeIf(::hasPolicyAuditActivity)?.let { appendPolicyAudit(this, it, markdown = true) }
             diff.provenanceDiff?.takeIf { it.hasDrift }?.let { appendProvenanceDrift(this, it, markdown = true) }
             diff.imagePostureDiff?.takeIf { it.hasAnyChange }?.let { appendMarkdownPosture(this, it) }
             XrayReadinessRendererSupport.appendMarkdownReadinessDiffs(this, diff)
@@ -168,6 +173,10 @@ internal object XrayDiffRenderer {
             put("completenessRegressed", diff.completenessRegressed)
             put("baselineUnanalyzedCount", diff.baselineUnanalyzedCount)
             put("candidateUnanalyzedCount", diff.candidateUnanalyzedCount)
+            if (diff.appPackagePrefixes.isNotEmpty()) {
+                put("appPackagePrefixes", XrayReportRenderer.stringArray(diff.appPackagePrefixes))
+            }
+            diff.policyAudit?.let { put("policyAudit", policyAuditJson(it)) }
             diff.provenanceDiff?.takeIf { it.hasDrift }?.let { put("provenanceDiff", provenanceDiffJson(it)) }
             diff.imagePostureDiff?.let { put("imagePostureDiff", postureJson(it)) }
             put("readinessDiffs", XrayReadinessRendererSupport.readinessDiffsJson(diff.readinessDiffs))
@@ -213,6 +222,13 @@ internal object XrayDiffRenderer {
                                     putJsonObject("descriptor") { put("id", "SBOB_XRAY_STATIC_LIMITATIONS") }
                                     putJsonObject("message") {
                                         put("text", "Candidate active gaps: INCOMPLETE=$inc, WARNING=$warn, LIMITATION=$lim. $GUARANTEE_DISCLAIMER $CONFINEMENT_NOTE")
+                                    }
+                                }
+                                diff.policyAudit?.takeIf(::hasPolicyAuditActivity)?.let { audit ->
+                                    addJsonObject {
+                                        put("level", "note")
+                                        putJsonObject("descriptor") { put("id", "SBOB_XRAY_POLICY_SUPPRESSIONS") }
+                                        putJsonObject("message") { put("text", formatPolicyAuditNotification(audit)) }
                                     }
                                 }
                                 diff.provenanceDiff?.takeIf { it.hasDrift }?.let { p ->
@@ -299,9 +315,10 @@ internal object XrayDiffRenderer {
         if (art.addedHighImpactRefs.isNotEmpty()) sb.appendLine("    + highImpactRefs: ${art.addedHighImpactRefs.joinToString(", ") { term(it) }}")
         if (art.addedGapCodes.isNotEmpty()) sb.appendLine("    + gaps: ${art.addedGapCodes.joinToString(", ") { it.name }}")
         art.newWitnesses.forEach { w ->
+            val reachTag = formatWitnessReachability(w.reachability, markdown = false)
             val locSuffix = XrayReportRenderer.formatWitnessLocation(w.sourceFile, w.lineNumber, markdown = false)
-            val chainSuffix = XrayReportRenderer.formatWitnessChain(w.callChain, markdown = false)
-            sb.appendLine("    witness [${term(w.category)}] ${term(w.caller)}$locSuffix — ${term(w.detail)}$chainSuffix")
+            val chainSuffix = XrayReportRenderer.formatWitnessChain(w.callChain, markdown = false, callChainLocations = w.callChainLocations)
+            sb.appendLine("    witness [${term(w.category)}]$reachTag ${term(w.caller)}$locSuffix — ${term(w.detail)}$chainSuffix")
         }
     }
 
@@ -374,9 +391,10 @@ internal object XrayDiffRenderer {
             sb.appendLine()
             sb.appendLine("#### ${mdCode(art.id)}")
             art.newWitnesses.forEach { w ->
+                val reachTag = formatWitnessReachability(w.reachability, markdown = true)
                 val locSuffix = XrayReportRenderer.formatWitnessLocation(w.sourceFile, w.lineNumber, markdown = true)
-                val chainSuffix = XrayReportRenderer.formatWitnessChain(w.callChain, markdown = true)
-                sb.appendLine("- **${mdCode(w.category)}** ${mdCode(w.caller)}$locSuffix — ${MarkdownSanitizer.sanitizeMd(w.detail)}$chainSuffix")
+                val chainSuffix = XrayReportRenderer.formatWitnessChain(w.callChain, markdown = true, callChainLocations = w.callChainLocations)
+                sb.appendLine("- **${mdCode(w.category)}**$reachTag ${mdCode(w.caller)}$locSuffix — ${MarkdownSanitizer.sanitizeMd(w.detail)}$chainSuffix")
             }
         }
     }
@@ -455,6 +473,8 @@ internal object XrayDiffRenderer {
     }
 }
 
+private fun shortSha(sha: String?): String = sha?.take(XrayReportRenderer.SHORT_CATALOG_SHA_LEN) ?: "<unknown>"
+
 private fun appendProvenanceDrift(
     sb: StringBuilder,
     p: XrayProvenanceDiff,
@@ -472,9 +492,7 @@ private fun appendProvenanceDrift(
         sb.appendLine(if (markdown) "> - `analyzerVersion`: $line" else "  ~ analyzerVersion: $line")
     }
     if (p.baselineCatalogSha256 != p.candidateCatalogSha256) {
-        val baseSha = p.baselineCatalogSha256?.take(XrayReportRenderer.SHORT_CATALOG_SHA_LEN) ?: "<unknown>"
-        val candSha = p.candidateCatalogSha256?.take(XrayReportRenderer.SHORT_CATALOG_SHA_LEN) ?: "<unknown>"
-        val line = "${fmt(baseSha)} -> ${fmt(candSha)}"
+        val line = "${fmt(shortSha(p.baselineCatalogSha256))} -> ${fmt(shortSha(p.candidateCatalogSha256))}"
         sb.appendLine(if (markdown) "> - `catalogSha256`: $line" else "  ~ catalogSha256: $line")
     }
     if (!markdown) sb.appendLine()
@@ -482,17 +500,13 @@ private fun appendProvenanceDrift(
 
 private fun formatProvenanceDriftNotification(p: XrayProvenanceDiff): String {
     val term = MarkdownSanitizer::sanitizeTerminal
-    val parts =
-        buildList {
-            if (p.baselineAnalyzerVersion != p.candidateAnalyzerVersion) {
-                add("analyzerVersion ${term(p.baselineAnalyzerVersion ?: "<unknown>")} -> ${term(p.candidateAnalyzerVersion ?: "<unknown>")}")
-            }
-            if (p.baselineCatalogSha256 != p.candidateCatalogSha256) {
-                val baseSha = p.baselineCatalogSha256?.take(XrayReportRenderer.SHORT_CATALOG_SHA_LEN) ?: "<unknown>"
-                val candSha = p.candidateCatalogSha256?.take(XrayReportRenderer.SHORT_CATALOG_SHA_LEN) ?: "<unknown>"
-                add("catalogSha256 ${term(baseSha)} -> ${term(candSha)}")
-            }
-        }
+    val parts = mutableListOf<String>()
+    if (p.baselineAnalyzerVersion != p.candidateAnalyzerVersion) {
+        parts.add("analyzerVersion ${term(p.baselineAnalyzerVersion ?: "<unknown>")} -> ${term(p.candidateAnalyzerVersion ?: "<unknown>")}")
+    }
+    if (p.baselineCatalogSha256 != p.candidateCatalogSha256) {
+        parts.add("catalogSha256 ${term(shortSha(p.baselineCatalogSha256))} -> ${term(shortSha(p.candidateCatalogSha256))}")
+    }
     return "Non-escalating analyzer/catalog drift detected: ${parts.joinToString("; ")}."
 }
 
@@ -505,89 +519,115 @@ private fun provenanceDiffJson(p: XrayProvenanceDiff): JsonObject =
         p.candidateCatalogSha256?.let { put("candidateCatalogSha256", it) }
     }
 
+private fun hasPolicyAuditActivity(audit: XrayPolicyAuditSummary): Boolean = audit.suppressedCount > 0 || audit.omittedWitnessCount > 0
+
+private fun appendPolicyAudit(
+    sb: StringBuilder,
+    audit: XrayPolicyAuditSummary,
+    markdown: Boolean,
+) {
+    val term = MarkdownSanitizer::sanitizeTerminal
+    if (markdown) sb.appendLine()
+    val header =
+        if (markdown) {
+            "> **Advisory Policy Audit:** suppressed=`${audit.suppressedCount}`, omittedWitnesses=`${audit.omittedWitnessCount}`"
+        } else {
+            "POLICY AUDIT (advisory suppressions=${audit.suppressedCount}, omittedWitnesses=${audit.omittedWitnessCount})"
+        }
+    sb.appendLine(header)
+    audit.suppressedEntries.forEach { entry ->
+        val line =
+            if (markdown) {
+                "> - ${MarkdownSanitizer.mdCode(entry.artifactId)} ${MarkdownSanitizer.mdCode(entry.capability)}: ${MarkdownSanitizer.sanitizeMd(entry.reason)}"
+            } else {
+                "  - ${term(entry.artifactId)} [${term(entry.capability)}]: ${term(entry.reason)}"
+            }
+        sb.appendLine(line)
+    }
+    if (!markdown) sb.appendLine()
+}
+
+private fun formatPolicyAuditNotification(audit: XrayPolicyAuditSummary): String {
+    val term = MarkdownSanitizer::sanitizeTerminal
+    val details = audit.suppressedEntries.joinToString("; ") { "${term(it.artifactId)}:${term(it.capability)} (${term(it.reason)})" }
+    val suffix = if (details.isEmpty()) "" else " Entries: $details."
+    return "Advisory policy applied: suppressed=${audit.suppressedCount}, omittedWitnesses=${audit.omittedWitnessCount}.$suffix"
+}
+
+private fun policyAuditJson(audit: XrayPolicyAuditSummary): JsonObject =
+    buildJsonObject {
+        put("suppressedCount", audit.suppressedCount)
+        put("omittedWitnessCount", audit.omittedWitnessCount)
+        putJsonArray("suppressedEntries") {
+            audit.suppressedEntries.forEach { e ->
+                addJsonObject {
+                    put("artifactId", e.artifactId)
+                    put("capability", e.capability)
+                    put("reason", e.reason)
+                }
+            }
+        }
+    }
+
 private fun buildSarifFindings(diff: XrayDiffReport): List<SarifFinding> =
     buildList {
         if (diff.completenessRegressed || diff.candidateUnanalyzedCount > diff.baselineUnanalyzedCount) {
-            add(
-                SarifFinding(
-                    RULE_COMPLETENESS,
-                    "error",
-                    "<scan>",
-                    "Completeness ${diff.baselineCompleteness.name} -> ${diff.candidateCompleteness.name}; " +
-                        "unanalyzed ${diff.baselineUnanalyzedCount} -> ${diff.candidateUnanalyzedCount}",
-                ),
-            )
+            val msg = "Completeness ${diff.baselineCompleteness.name} -> ${diff.candidateCompleteness.name}; unanalyzed ${diff.baselineUnanalyzedCount} -> ${diff.candidateUnanalyzedCount}"
+            add(SarifFinding(RULE_COMPLETENESS, "error", "<scan>", msg))
         }
-        diff.addedGlobalGaps
-            .filter { it.severity != XrayGuaranteeGapSeverity.LIMITATION }
-            .forEach { g ->
-                add(
-                    SarifFinding(
-                        RULE_GLOBAL_GAP,
-                        if (g.severity == XrayGuaranteeGapSeverity.INCOMPLETE) "error" else "warning",
-                        g.subject,
-                        "${g.code.name}: ${MarkdownSanitizer.sanitizeTerminal(g.why)}",
-                    ),
-                )
-            }
+        diff.addedGlobalGaps.filter { it.severity != XrayGuaranteeGapSeverity.LIMITATION }.forEach { g ->
+            val level = if (g.severity == XrayGuaranteeGapSeverity.INCOMPLETE) "error" else "warning"
+            add(SarifFinding(RULE_GLOBAL_GAP, level, g.subject, "${g.code.name}: ${MarkdownSanitizer.sanitizeTerminal(g.why)}"))
+        }
         diff.imagePostureDiff?.takeIf { it.hasEscalation }?.let { p ->
             val flags = p.addedJvmFlags.map(MarkdownSanitizer::sanitizeTerminal)
-            add(
-                SarifFinding(
-                    RULE_POSTURE,
-                    "error",
-                    "<image>",
-                    "Container posture regressed (root=${p.runsAsRootEscalated}, shell=${p.shellWrappedEntrypointEscalated}, addedFlags=$flags)",
-                ),
-            )
+            add(SarifFinding(RULE_POSTURE, "error", "<image>", "Container posture regressed (root=${p.runsAsRootEscalated}, shell=${p.shellWrappedEntrypointEscalated}, addedFlags=$flags)"))
         }
-        XrayReadinessRendererSupport.collectSarifReadinessMessages(diff).forEach { finding ->
-            add(SarifFinding(XrayReadinessRendererSupport.RULE_READINESS_REGRESSION, finding.level, finding.subject, MarkdownSanitizer.sanitizeTerminal(finding.message)))
+        XrayReadinessRendererSupport.collectSarifReadinessMessages(diff).forEach { f ->
+            add(SarifFinding(XrayReadinessRendererSupport.RULE_READINESS_REGRESSION, f.level, f.subject, MarkdownSanitizer.sanitizeTerminal(f.message)))
         }
-        diff.artifactDiffs.filter { it.isEscalated }.forEach { addArtifactSarifFindings(it, this) }
+        val appPrefixes = normalizeAppPrefixesForMatch(diff.appPackagePrefixes)
+        diff.artifactDiffs.filter { it.isEscalated }.forEach { addArtifactSarifFindings(it, appPrefixes, this) }
     }
 
 private fun addArtifactSarifFindings(
     art: XrayArtifactDiff,
+    appPrefixes: List<String>,
     out: MutableList<SarifFinding>,
 ) {
     val privRoles = art.addedRoles.filter { it != XrayArtifactRole.LIBRARY }
     if (art.status == XrayArtifactDiffStatus.ADDED) {
         val level = if (art.addedRiskFlags.isNotEmpty() || art.addedClinitEffects.isNotEmpty() || privRoles.isNotEmpty()) "error" else "warning"
-        addSarifIf(true, out, RULE_ADDED_HIGH_IMPACT, level, art, preferredCategories = null) {
+        addSarifIf(true, out, RULE_ADDED_HIGH_IMPACT, level, art, preferredCategories = null, appPrefixes = appPrefixes) {
             describeAddedArtifactEscalation(art, privRoles)
         }
         return
     }
     val safeId = MarkdownSanitizer.sanitizeTerminal(art.id)
     val envList = envAdditions(art)
-    val nativeParts =
-        buildList {
-            if (art.requiresNativeAccessEscalated) add("--enable-native-access")
-            addAll(art.addedNativeLibraries)
-        }
-    addSarifIf(art.addedRiskFlags.isNotEmpty(), out, RULE_RISK_FLAG, "error", art, art.addedRiskFlags.mapTo(HashSet()) { it.name }) {
+    val nativeParts = (if (art.requiresNativeAccessEscalated) listOf("--enable-native-access") else emptyList()) + art.addedNativeLibraries
+    addSarifIf(art.addedRiskFlags.isNotEmpty(), out, RULE_RISK_FLAG, "error", art, art.addedRiskFlags.mapTo(HashSet()) { it.name }, appPrefixes) {
         "$safeId added risk flags: ${art.addedRiskFlags.joinToString(", ") { it.name }}"
     }
-    addSarifIf(art.addedClinitEffects.isNotEmpty(), out, RULE_CLINIT, "error", art, setOf(XrayRiskFlag.CLINIT_OS_SINK.name)) {
+    addSarifIf(art.addedClinitEffects.isNotEmpty(), out, RULE_CLINIT, "error", art, setOf(XrayRiskFlag.CLINIT_OS_SINK.name), appPrefixes) {
         "$safeId added <clinit> effects: ${art.addedClinitEffects.joinToString(", ") { it.name }}"
     }
-    addSarifIf(art.addedEffects.isNotEmpty(), out, RULE_EFFECT, "warning", art, art.addedEffects.mapTo(HashSet()) { it.name }) {
+    addSarifIf(art.addedEffects.isNotEmpty(), out, RULE_EFFECT, "warning", art, art.addedEffects.mapTo(HashSet()) { it.name }, appPrefixes) {
         "$safeId added OS effects: ${art.addedEffects.joinToString(", ") { it.name }}"
     }
-    addSarifIf(nativeParts.isNotEmpty(), out, RULE_NATIVE, "warning", art, nativeWitnessCategories) {
+    addSarifIf(nativeParts.isNotEmpty(), out, RULE_NATIVE, "warning", art, nativeWitnessCategories, appPrefixes) {
         "$safeId escalated native/FFI surface: ${nativeParts.joinToString(", ", transform = MarkdownSanitizer::sanitizeTerminal)}"
     }
-    addSarifIf(envList.isNotEmpty(), out, RULE_ENV, "warning", art, envWitnessCategories) {
+    addSarifIf(envList.isNotEmpty(), out, RULE_ENV, "warning", art, envWitnessCategories, appPrefixes) {
         "$safeId escalated environment variable reads: ${envList.joinToString(", ", transform = MarkdownSanitizer::sanitizeTerminal)}"
     }
-    addSarifIf(privRoles.isNotEmpty(), out, RULE_ROLE, "error", art, emptySet()) {
+    addSarifIf(privRoles.isNotEmpty(), out, RULE_ROLE, "error", art, emptySet(), appPrefixes) {
         "$safeId added roles: ${privRoles.joinToString(", ") { it.name }}"
     }
-    addSarifIf(art.addedGapCodes.isNotEmpty(), out, RULE_GAP_CODE, "warning", art, emptySet()) {
+    addSarifIf(art.addedGapCodes.isNotEmpty(), out, RULE_GAP_CODE, "warning", art, emptySet(), appPrefixes) {
         "$safeId added gap codes: ${art.addedGapCodes.joinToString(", ") { it.name }}"
     }
-    addSarifIf(art.baselineSha256 != art.candidateSha256 && art.addedHighImpactRefs.isNotEmpty(), out, RULE_HIGH_IMPACT_REF, "warning", art, emptySet()) {
+    addSarifIf(art.baselineSha256 != art.candidateSha256 && art.addedHighImpactRefs.isNotEmpty(), out, RULE_HIGH_IMPACT_REF, "warning", art, emptySet(), appPrefixes) {
         "$safeId added high-impact refs: ${art.addedHighImpactRefs.joinToString(", ", transform = MarkdownSanitizer::sanitizeTerminal)}"
     }
 }
@@ -597,9 +637,7 @@ private fun describeAddedArtifactEscalation(
     privRoles: List<XrayArtifactRole>,
 ): String {
     val parts = mutableListOf<String>()
-    val addPart: (String, List<String>) -> Unit = { label, items ->
-        if (items.isNotEmpty()) parts.add("$label=${items.joinToString(",")}")
-    }
+    val addPart: (String, List<String>) -> Unit = { label, items -> if (items.isNotEmpty()) parts.add("$label=${items.joinToString(",")}") }
     addPart("riskFlags", art.addedRiskFlags.map { it.name })
     addPart("roles", privRoles.map { it.name })
     addPart("effects", art.addedEffects.map { it.name })
@@ -613,11 +651,9 @@ private fun describeAddedArtifactEscalation(
 }
 
 private fun envAdditions(art: XrayArtifactDiff): List<String> =
-    buildList {
-        addAll(art.addedEnvVars)
-        if (art.readsFullEnvEscalated) add("<System.getenv()>")
-        if (art.hasDynamicEnvEscalated) add("<dynamic>")
-    }
+    art.addedEnvVars +
+        (if (art.readsFullEnvEscalated) listOf("<System.getenv()>") else emptyList()) +
+        (if (art.hasDynamicEnvEscalated) listOf("<dynamic>") else emptyList())
 
 private fun addSarifIf(
     condition: Boolean,
@@ -626,10 +662,11 @@ private fun addSarifIf(
     level: String,
     art: XrayArtifactDiff,
     preferredCategories: Set<String>?,
+    appPrefixes: List<String>,
     message: () -> String,
 ) {
     if (!condition) return
-    val loc = resolveArtifactLocation(art, preferredCategories)
+    val loc = resolveArtifactLocation(art, preferredCategories, appPrefixes)
     val msg = MarkdownSanitizer.sanitizeTerminal(message())
     out.add(SarifFinding(ruleId, level, loc.uri, msg, startLine = loc.startLine, fingerprintSeed = "$ruleId\n${art.id}\n${loc.witnessKey ?: msg}"))
 }
@@ -637,34 +674,56 @@ private fun addSarifIf(
 private fun resolveArtifactLocation(
     art: XrayArtifactDiff,
     preferredCategories: Set<String>?,
+    appPrefixes: List<String>,
 ): ResolvedLocation {
-    val witness =
+    val candidates =
         if (preferredCategories == null) {
-            val located =
-                art.newWitnesses.filter { w ->
-                    val src = w.sourceFile
-                    val line = w.lineNumber
-                    src != null && line != null && line >= 1 && XrayReportRenderer.isSafeSourceFileName(src)
-                }
-            located.firstOrNull { it.category in highImpactWitnessCategories } ?: located.firstOrNull()
+            art.newWitnesses.filter { it.category in highImpactWitnessCategories } +
+                art.newWitnesses.filterNot { it.category in highImpactWitnessCategories }
         } else {
-            art.newWitnesses.firstOrNull { w ->
-                val src = w.sourceFile
-                val line = w.lineNumber
-                w.category in preferredCategories &&
-                    src != null &&
-                    line != null &&
-                    line >= 1 &&
-                    XrayReportRenderer.isSafeSourceFileName(src)
-            }
+            art.newWitnesses.filter { it.category in preferredCategories }
         }
-    return if (witness != null) {
-        val uri = deriveSourceUri(witness.caller, requireNotNull(witness.sourceFile))
-        ResolvedLocation(uri = uri, startLine = witness.lineNumber, witnessKey = "${witness.category}\u0000${witness.caller}\u0000${witness.detail}")
-    } else {
-        ResolvedLocation(uri = art.location, startLine = null, witnessKey = null)
+    val appLoc = if (appPrefixes.isEmpty()) null else candidates.firstNotNullOfOrNull { resolveDeepestAppFrame(it, appPrefixes) }
+    val fb = candidates.firstOrNull { it.sourceFile != null && (it.lineNumber ?: 0) >= 1 && XrayReportRenderer.isSafeSourceFileName(it.sourceFile) }
+    return appLoc
+        ?: fb?.let { ResolvedLocation(deriveSourceUri(it.caller, requireNotNull(it.sourceFile)), it.lineNumber, witnessFingerprintKey(it)) }
+        ?: ResolvedLocation(art.location, startLine = null, witnessKey = null)
+}
+
+private fun witnessFingerprintKey(witness: XrayWitness): String = "${witness.category}\u0000${witness.caller}\u0000${witness.detail}"
+
+private fun resolveDeepestAppFrame(
+    witness: XrayWitness,
+    appPrefixes: List<String>,
+): ResolvedLocation? {
+    val chain = witness.callChain
+    val locs = witness.callChainLocations
+    val eligible = witness.reachability == XrayReachability.APP_REACHABLE && chain.isNotEmpty() && chain.size == locs.size
+    if (!eligible) return null
+    return (chain.lastIndex downTo 0).firstNotNullOfOrNull { idx ->
+        val frame = chain[idx]
+        val owner = frame.substringBefore('#')
+        val rawLoc = locs[idx]
+        val parsed = if (rawLoc != null && appPrefixes.any(owner::startsWith)) parseValidatedSourceLocation(rawLoc) else null
+        val line = parsed?.second
+        if (parsed != null && line != null) {
+            ResolvedLocation(uri = deriveSourceUri(frame, parsed.first), startLine = line, witnessKey = witnessFingerprintKey(witness))
+        } else {
+            null
+        }
     }
 }
+
+private fun normalizeAppPrefixesForMatch(rawPrefixes: List<String>): List<String> =
+    rawPrefixes.mapNotNull { raw ->
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed.any(MarkdownSanitizer::isControlOrBidiChar)) {
+            null
+        } else {
+            val slashed = trimmed.replace('.', '/').trimEnd('/')
+            if (slashed.isEmpty() || slashed.startsWith('/')) null else "$slashed/"
+        }
+    }
 
 private fun deriveSourceUri(
     caller: String,

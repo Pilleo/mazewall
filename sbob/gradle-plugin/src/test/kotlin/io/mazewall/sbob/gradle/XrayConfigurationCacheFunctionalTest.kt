@@ -139,6 +139,98 @@ class XrayConfigurationCacheFunctionalTest {
         assertTrue(Files.readString(baselineFile).contains("com.acme:exec-dep"))
     }
 
+    @Test
+    fun `xraySbob and xrayDiffSbob support appPackages entryClass extraSinksFiles and policyFile under configuration cache`(
+        @TempDir tmp: Path,
+    ) {
+        val cleanJar = writeSampleJar(tmp.resolve("libs/clean.jar"), "com.acme", "svc", "1.0.0", withExec = false)
+        val execJar = writeSampleJar(tmp.resolve("libs/exec.jar"), "com.acme", "svc", "2.0.0", withExec = true)
+        val sinkB = tmp.resolve("config/b-sinks.tsv")
+        val sinkA = tmp.resolve("config/a-sinks.tsv")
+        Files.createDirectories(sinkA.parent)
+        Files.writeString(sinkB, "# optional extra sink B\n", StandardCharsets.UTF_8)
+        Files.writeString(
+            sinkA,
+            "EXACT\tcom/acme/svc/Sample#helper()V\tNET_CONNECT_TCP\n",
+            StandardCharsets.UTF_8,
+        )
+        val policyFile = tmp.resolve("config/xray-policy.yaml")
+        Files.writeString(
+            policyFile,
+            """
+            version: 1
+            ignore:
+              - artifact: "com.acme:svc"
+                capabilities:
+                  - EXEC
+                reason: "CC functional waiver"
+            """.trimIndent(),
+            StandardCharsets.UTF_8,
+        )
+        Files.writeString(
+            tmp.resolve("settings.gradle.kts"),
+            """rootProject.name = "xray-phase2-cc-fixture"""",
+            StandardCharsets.UTF_8,
+        )
+        Files.writeString(
+            tmp.resolve("build.gradle.kts"),
+            """
+            plugins {
+                id("io.mazewall.sbob")
+            }
+
+            sbob {
+                xray {
+                    inputJar.set(
+                        providers.gradleProperty("useExec").map { layout.projectDirectory.file("${escapePath(execJar)}") }
+                            .orElse(layout.projectDirectory.file("${escapePath(cleanJar)}")),
+                    )
+                    entryClass.set("com.acme.svc.Sample")
+                    appPackages.set(listOf("com.acme.svc"))
+                    extraSinksFiles.from(
+                        layout.projectDirectory.file("${escapePath(sinkB)}"),
+                        layout.projectDirectory.file("${escapePath(sinkA)}"),
+                    )
+                    policyFile.set(
+                        providers.gradleProperty("usePolicy").map { layout.projectDirectory.file("${escapePath(policyFile)}") },
+                    )
+                    failOnEscalation.set(
+                        providers.gradleProperty("failOnEsc").map(String::toBoolean).orElse(false),
+                    )
+                    githubSummaryFile.set(layout.buildDirectory.file("reports/sbob/xray/github-summary.md"))
+                }
+            }
+            """.trimIndent(),
+            StandardCharsets.UTF_8,
+        )
+
+        val scanRun1 = runner(tmp, "xraySbob").build()
+        assertEquals(TaskOutcome.SUCCESS, scanRun1.task(":xraySbob")?.outcome, scanRun1.output)
+        assertTrue(scanRun1.output.contains("Configuration cache entry stored"), scanRun1.output)
+        val reportJson = Files.readString(tmp.resolve("build/reports/sbob/xray/xray-report.json"))
+        assertTrue(reportJson.contains("com/acme/svc/"), reportJson)
+        assertTrue(reportJson.contains("APP_REACHABILITY_APPROXIMATE"), reportJson)
+
+        val scanRun2 = runner(tmp, "xraySbob").build()
+        assertEquals(TaskOutcome.UP_TO_DATE, scanRun2.task(":xraySbob")?.outcome, scanRun2.output)
+        assertTrue(scanRun2.output.contains("Reusing configuration cache."), scanRun2.output)
+
+        val bootstrap = runner(tmp, "xrayDiffSbob", "--update-baseline").build()
+        assertEquals(TaskOutcome.SUCCESS, bootstrap.task(":xrayDiffSbob")?.outcome, bootstrap.output)
+
+        val diffRun1 = runner(tmp, "xrayDiffSbob", "-PuseExec=true", "-PusePolicy=true", "-PfailOnEsc=true").build()
+        assertEquals(TaskOutcome.SUCCESS, diffRun1.task(":xrayDiffSbob")?.outcome, diffRun1.output)
+        assertTrue(diffRun1.output.contains("Configuration cache entry stored"), diffRun1.output)
+        val summary = Files.readString(tmp.resolve("build/reports/sbob/xray/github-summary.md"))
+        assertTrue(summary.contains("NO ESCALATION"), summary)
+        assertTrue(summary.contains("Policy audit:"), summary)
+        assertTrue(summary.contains("CC functional waiver"), summary)
+
+        val diffRun2 = runner(tmp, "xrayDiffSbob", "-PuseExec=true", "-PusePolicy=true", "-PfailOnEsc=true").build()
+        assertEquals(TaskOutcome.UP_TO_DATE, diffRun2.task(":xrayDiffSbob")?.outcome, diffRun2.output)
+        assertTrue(diffRun2.output.contains("Reusing configuration cache."), diffRun2.output)
+    }
+
     private fun runner(
         projectDir: Path,
         vararg tasks: String,

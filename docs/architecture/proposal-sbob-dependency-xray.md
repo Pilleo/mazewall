@@ -118,6 +118,7 @@ Pointing `sbob xray` at any ready Docker/OCI container image, unpacked rootfs, f
   - `DUPLICATE_CLASS_BYTECODE_DIVERGENCE` (`WARNING`): Cross-artifact duplicate classes with divergent bytecode SHA-256 digests ("Maven-Hijack" / shadowing risk), evaluated by `XrayDuplicateClassChecker` per effective Java feature target (`pinnedTarget` when pinned, `{8} ∪ allMrVersions` when hybrid Multi-Release; `module-info.class` excluded). Flags only when `distinctSha256.size > 1` (identical copies do not trigger), attaches the gap code to colliding units, emits a `<scan>` warning with up to 5 sample witnesses (`internalName: idA(sha8) != idB(sha8)`) plus an unrelocated-shading note when `embeddedCoordinates.size > 1`, and maps to Rank 1 `CANDIDATE_WITH_STATIC_CAVEATS` in `EnforcementReadinessAnalyzer`.
   - `UNANALYZED_ARTIFACT` (`INCOMPLETE`): Corrupt, encrypted, truncated, oversized JAR/WAR, or broken/escaping symlink targeting a JVM artifact (`*.jar`, `*.war`, `*.class`, or `-javaagent`/`-Xbootclasspath` target). Recorded **only** in `XrayReport.guaranteeGaps` (never as a fake empty stub in `XrayReport.artifacts`, keeping `artifacts` strictly to parsed artifacts with valid digests — *engineering call*).
   - `UNANALYZED_CLASSFILE` (`INCOMPLETE`): One or more `.class` files failed bytecode parsing (corrupt bytecode, or classfile major > host JDK supported version on an active/applicable class or Multi-Release overlay that could execute on the target JVM).
+  - `APP_REACHABILITY_APPROXIMATE` (`LIMITATION`): Emitted on `<scan>` when app-reachable mode (`--entry-class` / `--app-package`) is active; states that static RTA reachability is approximate (reflective dispatch, DI proxies, and native callbacks may still invoke `PRESENT_IN_JAR_ONLY` paths) and never degrades `EnforcementReadinessAnalyzer` tiers or escalates diffs.
 - **`XrayGuaranteeGap`:** `code`, `severity`, `subject`, `why`, `whatCannotBeGuaranteed`, `sampleWitnesses: List<String> = emptyList()`.
 - **`XrayImageContext` (nullable, present for `--image` / `--rootfs-dir`):**
   - `imageFormat`: `"docker-archive" | "oci-layout" | "rootfs-dir"`
@@ -129,28 +130,30 @@ Pointing `sbob xray` at any ready Docker/OCI container image, unpacked rootfs, f
   - `detectedJvmFlags: List<String>` (sanitized `-javaagent:<path>`, `-agentlib:<name>`, `-Xbootclasspath*:<path>`, `--enable-native-access=...`, `-XX:+EnableDynamicAgentLoading`)
   - `skippedJdkRoots: List<String>`
   - `nonJvmFileCount: Int`
-- **`XrayWitness`:** `category: String` (effect name or risk flag name), `caller: String`, `detail: String`, `callChain: List<String>` (bare `MethodSignature` strings), optional `sourceFile: String? = null`, `lineNumber: Int? = null` (with 4-arg binary-compat secondary constructor). `sourceFile` comes from cached `HierarchyIndex.sourceFileOf(internalName)` (reading `Attributes.sourceFile()` via `java.lang.classfile` and rejecting blank, `.`, `/`, `\`, `..`, control, or BiDi characters; also delegated by `ScopeAppIndex.sourceFileOf` and propagated onto `EffectWitness` and `SinkSite`).
+- **`XrayReachability`:** `APP_REACHABLE`, `PRESENT_IN_JAR_ONLY`.
+- **`XrayWitness`:** `category: String` (effect name or risk flag name), `caller: String`, `detail: String`, `callChain: List<String>` (bare `MethodSignature` strings; tail-capped to 32 frames on upgraded app-reachable chains), optional `sourceFile: String? = null`, `lineNumber: Int? = null`, `reachability: XrayReachability? = null`, `callChainLocations: List<String?> = emptyList()` (aligned 1:1 with `callChain`; non-leaf hops emit `"SourceFile:line"` / `"SourceFile"` / `null`; preserves 4-arg and 6-arg binary-compat secondary constructors). `sourceFile` comes from cached `HierarchyIndex.sourceFileOf(internalName)` (reading `Attributes.sourceFile()` via `java.lang.classfile` and rejecting blank, `.`, `/`, `\`, `..`, control, or BiDi characters; also delegated by `ScopeAppIndex.sourceFileOf` and propagated onto `EffectWitness` and `SinkSite`).
 - **`XrayArtifactReport`:**
   - `id: String` (stable identity: `group:artifact`, `module:<name>`, `jar:<stem>`, or `app:<path>`; disambiguated with `@<normalized-location>` only on collision)
   - `version: String?`, `sha256: String`, `location: String`
   - `embeddedCoordinates: List<String>` (non-empty when shaded JAR contains >1 `pom.properties`)
   - `roles: List<XrayArtifactRole>`
-  - `effects: List<JvmEffect>`, `clinitEffects: List<JvmEffect>`
+  - `effects: List<JvmEffect>`, `clinitEffects: List<JvmEffect>`, `appReachableEffects: Set<JvmEffect> = emptySet()`
   - `envVars: List<String>`, `readsFullEnv: Boolean`, `hasDynamicEnv: Boolean`
   - `systemProperties: List<String>`, `readsFullSysProps: Boolean`, `hasDynamicSysProp: Boolean`
   - `requiresNativeAccess: Boolean`, `bundledNativeLibraries: List<String>`
   - `riskFlags: List<XrayRiskFlag>`
   - `referencedHighImpactArtifacts: List<String>` (sorted IDs of other scanned artifacts holding high-impact capabilities directly referenced in bytecode)
   - `guaranteeGapCodes: List<XrayGuaranteeGapCode>`
-  - `witnesses: List<XrayWitness>` (bounded to `maxWitnessesPerCategory`, default `3`)
+  - `witnesses: List<XrayWitness>` (bounded to `maxWitnessesPerCategory`, default `3`; preserves 20-arg binary-compat constructor)
 - **`XrayReport`:**
   - `subjectName: String`, `completeness: XrayCompleteness`, `imageContext: XrayImageContext?`
   - `artifacts: List<XrayArtifactReport>` (parsed artifacts only, sorted by `id`)
   - `unanalyzedArtifactCount: Int` (derived count of `UNANALYZED_ARTIFACT` gaps for header summaries)
   - `guaranteeGaps: List<XrayGuaranteeGap>` (sorted by severity descending: `INCOMPLETE` -> `WARNING` -> `LIMITATION`, then `code`, `subject`)
-  - `analyzerVersion: String? = null`, `catalogSha256: String? = null` (with 6-arg binary-compat secondary constructor; sourced from build-time `io/mazewall/sbob/core/sbob-core-version.properties` via `SbobAnalyzerVersion`, fallback `implementationVersion` -> `"unknown"`, and `SinkCatalog.catalogSha256` over raw `jdk-sink-catalog.tsv` bytes)
+  - `analyzerVersion: String? = null`, `catalogSha256: String? = null`, `appPackagePrefixes: List<String> = emptyList()` (with 6-arg and 8-arg binary-compat secondary constructors; `analyzerVersion` sourced from build-time `io/mazewall/sbob/core/sbob-core-version.properties` via `SbobAnalyzerVersion`, fallback `implementationVersion` -> `"unknown"`; `catalogSha256` from `SinkCatalogTable.catalogSha256` over raw `jdk-sink-catalog.tsv` bytes or the composite digest when `--extra-sinks` is provided)
   - `render(format: XrayOutputFormat): String` (`toText()`, `toMarkdown()`, `toJson()`, `toHtml()`)
   - `enforcementReadiness(): XrayEnforcementReadiness` (pure derived, zero cached mutable state)
+- **`DependencyXrayOptions`:** Adds trailing `entryClass: String? = null`, `appPackagePrefixes: List<String> = emptyList()`, and `extraSinksPaths: List<Path> = emptyList()` (preserving the 4-arg binary-compat constructor).
 - **Multi-path scanning (`DependencyXrayScanner.scanFiles` / `XrayArtifactLoader.loadFromPaths`):** Accepts an explicit `Collection<Path>` of JAR/WAR files and loose class directories (e.g., Gradle classpaths) in deterministic sorted order with canonical deduplication and symlink/ZIP hygiene checks, without temp-dir copying.
 - **Sanitization hardening (`MarkdownSanitizer`):** Strips ANSI OSC/CSI/ESC sequences *before* `sanitizeInlineText` / `sanitizeMd` / `mdCode` / `sanitizeTerminal` and removes Unicode BiDi controls (`U+061C`, `U+200E..U+200F`, `U+202A..U+202E`, `U+2066..U+2069`) while mapping C0/DEL/C1 to `' '`. Applied across X-Ray text/Markdown, `SbobExplanation.toText()`, `SbobIoSurface.appendText()`, and SARIF messages.
 - **Per-Process Enforcement Readiness (`io.mazewall.sbob.core.EnforcementReadinessModels.kt`, `internal object EnforcementReadinessAnalyzer`):**
@@ -205,14 +208,16 @@ Pointing `sbob xray` at any ready Docker/OCI container image, unpacked rootfs, f
      - **Future-JDK overlays (`v > hostJdkFeature`):** If pinned `detectedJdkFeature != null && v > detectedJdkFeature` (overlay cannot load in that image's JRE), skip cleanly; otherwise emit `UNANALYZED_CLASSFILE` (`INCOMPLETE`) noting that the future-JDK overlay could not be parsed on this host JDK.
    - Any `.class` entry throwing on `ClassFile.of().parse(bytes)` -> record `UNANALYZED_CLASSFILE` (`INCOMPLETE`) and continue.
 3. **Raw Uncapped RTA (`RtaCallGraphEngine.analyzeSinglePassRaw`):**
-   - Open `JdkRuntimeIndex.open(options.targetJdkHome)` **once** per `DependencyXrayScanner` call.
+   - Open `JdkRuntimeIndex.open(options.targetJdkHome)` **once** per `DependencyXrayScanner` call and resolve `SinkCatalog.withExtraSinks(options.extraSinksPaths)` once per analysis.
+   - **`SinkCatalogTable` & union-only `--extra-sinks` (`io.mazewall.sbob.core.internal.SinkCatalog`):** `SinkCatalogTable` exposes `catalogSha256`, `allEntries`, `configurableChannelSinks`, `configurableRandomAccessFileSinks`, `exactLookup`, and `knownSinkOwners`, threaded through `HierarchyIndex`, `RtaPassContext`, `RtaInvocationDispatcher`, `BytecodeLookupHelpers`, `UnsoundnessGuard`, and `XrayBytecodeSweeper`. Extra sink files enforce `NOFOLLOW_LINKS`, bounded 4 MiB + 1 read, strict UTF-8 (`CodingErrorAction.REPORT`), and `EXACT`-only 3-column TSV; overriding built-in JDK signatures is forbidden (`ERR_INVALID_CONFIGURATION`). Effects union across files and produce a composite `catalogSha256` (`Sha256.hexUtf8("base=${DEFAULT.catalogSha256}\n" + sorted entries)`), triggering non-escalating `provenanceDiff` in `xray-diff`.
    - Add `val disableBuiltinSuppressions: Boolean = false` to `RtaPassContext`; when `true`:
      - `RtaPassRunner.analyzeMethod` does NOT skip `BytecodeLookupHelpers.isIsolatedTcbOrBuildTool(...)`.
      - `RtaPassRunner.checkSinkAndEscapes` does NOT suppress `JniLibraryCatalog.findBuiltinFfi(...)`.
      - `RtaPassRunner.initializeClass` and `handleNativeMethod` do NOT apply `JniLibraryCatalog.findBuiltinForClass(...)` or `resolveForNativeMethod(...)` (*engineering call: keeps every reported `JvmEffect` backed by a real bytecode witness, prevents package-prefix spoofing under `org/apache/tomcat/jni/` or `io/netty/channel/*`, while native libraries still truthfully report `NATIVE_LIB_LOAD`, `NATIVE_OR_FFI_CODE`, and `NATIVE_CODE_OPAQUE`*).
+   - **Per-hop witness provenance (`witnessParentLines`):** `RtaPassRunner` tracks `currentMethod` around `analyzeMethod` (`try/finally`) so caller line numbers are only recorded when `caller == currentMethod` (preventing misattribution on deferred `virtualWaitlist` dispatches). Exposed via `RtaPassOutput.witnessParentLines`, `RtaCallGraphView.witnessParentLines`, and `RtaCallGraphView.witnessHopLocations(targetMethod, hierarchy)` aligned 1:1 with `callChain`.
    - **Uniform all-methods seeding (*engineering call*):** Run **one** `RtaPassRunner` pass per version slice with `ResolvedLibrarySummaries.EMPTY` and `disableBuiltinSuppressions = true`, seeding **all declared methods of all classes in the artifact** (public, protected, package-private, private, `<clinit>()V`, `<init>`). Because each method body is analyzed at most once in RTA (`O(instructions)`), seeding all methods adds negligible cost while guaranteeing package-private Spring `@Bean`/`@PostConstruct` methods and private reflectively-invoked payloads are never silently skipped.
    - **Sound `<clinit>` effect traversal (*engineering call*):** Run an `O(V+E)` BFS over `passOutput.callEdges` starting from every `<clinit>()V` in `passOutput.visitedMethods`, also following `callee.owner.<clinit>()V` for every visited edge target (preventing `RtaPassRunner`'s first-touch `clinitDone` deduplication from dropping transitive `<clinit>` edges). Non-empty high-impact `clinitEffects` triggers `CLINIT_OS_SINK`.
-   - **Strict reflection & dynamic-dispatch sweep:** In one lightweight bytecode sweep over `passOutput.visitedMethods` (simultaneously collecting external class references for Phase 2), record:
+   - **Strict reflection & dynamic-dispatch sweep:** In one lightweight bytecode sweep over `passOutput.visitedMethods` (simultaneously collecting external class references), record:
      - `java/lang/reflect/Method#invoke`, `java/lang/reflect/Constructor#newInstance`,
      - Constant-string `Class.forName` / `MethodHandles.Lookup.findClass` whose target class is NOT in the current artifact (`hierarchy.modelOf(target) == null`, covering JDK classes like `java/lang/Runtime` and external-JAR classes),
      - `sun/misc/Unsafe` / `jdk/internal/misc/Unsafe`, `javax/script/ScriptEngine#eval`, `java/util/ServiceLoader#load`, and `java/net/URLClassLoader` (`<init>` / `newInstance`),
@@ -223,6 +228,9 @@ Pointing `sbob xray` at any ready Docker/OCI container image, unpacked rootfs, f
    - Define **high-impact capability artifacts** as those having any of: `PROCESS_EXEC`, `NET_CONNECT_TCP`, `NET_BIND_LISTEN`, `NET_ACCEPT`, `NET_DATAGRAM`, `NET_UNIX_SOCKET`, `FS_WRITE_MUTATE`, `NATIVE_LIB_LOAD`, `FFI_DOWNCALL`, `IO_URING`, `JVM_ATTACH_JMX`, `readsFullEnv`, `hasDynamicEnv`, or non-empty `bundledNativeLibraries` (excluding plain `FS_READ`-only utility/logging libraries such as `slf4j-api` or `kotlin-stdlib`).
    - For each artifact `A`, resolve `referencedHighImpactArtifacts(A)` = sorted artifact IDs `B != A` whose classes `A` directly references via `InvokeInstruction` / `FieldInstruction` / `NewObjectInstruction` / `TypeCheckInstruction` where `B` is high-impact.
    - Always emit `ISOLATED_PER_JAR_ANALYSIS` when `artifacts.size >= 2`.
+5. **App-Reachable X-Ray Pass (`internal/XrayAppReachabilityPass.kt`):**
+   - Triggered when `entryClass != null || appPackagePrefixes.isNotEmpty()`. Normalizes prefixes (`.` -> `/`, trailing `/`; rejects blank, control/BiDi, whitespace, `.`, `..`, or forbidden chars with `ERR_INVALID_CONFIGURATION`), merges classpath units (honoring `pinnedTarget` or max applicable MR version, first-wins semantics), seeds `main([Ljava/lang/String;)V` or all non-abstract declared methods (`ERR_INVALID_INPUT` if `entryClass` is missing), and initializes `initialInstantiated` strictly from non-abstract owners of non-static roots so dormant library subtypes stay `PRESENT_IN_JAR_ONLY`.
+   - Upgrades reached witnesses with `XrayReachability.APP_REACHABLE`, multi-hop `callChain` (tail-capped to 32 frames), and aligned `callChainLocations`, populates `XrayArtifactReport.appReachableEffects`, tags unreached witnesses `PRESENT_IN_JAR_ONLY` without ever dropping dormant findings, sets normalized `XrayReport.appPackagePrefixes`, and emits `<scan>` `APP_REACHABILITY_APPROXIMATE` (`LIMITATION`).
 
 ### 5.4 Self-Contained Interactive HTML X-Ray Card (`--format html`)
 
@@ -233,8 +241,8 @@ Pointing `sbob xray` at any ready Docker/OCI container image, unpacked rootfs, f
   1. **Header & Completeness Badge** (`COMPLETE_WITH_STATIC_LIMITATIONS` amber badge or `PARTIAL_UNVERIFIED` red badge + optional `analyzerVersion` / 12-char `catalogSha256` provenance + analyzed/unanalyzed counts + container posture pills like `USER root`, `Shell ENTRYPOINT`, `-javaagent`).
   2. **Prominent "What This X-Ray Cannot Guarantee" Banner** (expanded by default, grouped by `INCOMPLETE` -> `WARNING` -> `LIMITATION`, always visible even when `artifacts` is empty, with MazeWall runtime confinement callout).
   3. **Risk Highlights Strip** (clickable filter cards for `CLINIT_OS_SINK`, `ENV_AND_NET_EXFIL_PAIR`, `BUILD_OR_AGENT_OS_HOOK`, `NATIVE_OR_FFI_CODE`, `DYNAMIC_CLASS_DEFINE`).
-  4. **Interactive Artifact Explorer** (search box + filter chips for Risk Flag / OS Effect / Role / Guarantee Gap + expandable per-artifact cards displaying effects, `<clinit>` effects, env vars, native libs, cross-JAR high-impact refs, and `Class#method -> Sink` witness call chains with optional `SourceFile:line` provenance via XSS-safe `textContent`).
-- Text and Markdown renderers (`XrayReportRenderer`) likewise display optional `analyzerVersion` / 12-char `catalogSha256` header metadata, optional witness `SourceFile:line` (or `SourceFile`-only / `:line`-only), and `mdCode`-sanitized `callChain` hops in Markdown.
+  4. **Interactive Artifact Explorer** (search box + filter chips for Risk Flag / OS Effect / Role / Guarantee Gap + expandable per-artifact cards displaying effects, `<clinit>` effects, `App-reachable effects` when active, env vars, native libs, cross-JAR high-impact refs, and `Class#method -> Sink` witness call chains with `[app-reachable]` / `[jar-only]` badges and optional `SourceFile:line` provenance via XSS-safe `textContent`).
+- Text and Markdown renderers (`XrayReportRenderer`) likewise display optional `analyzerVersion` / 12-char `catalogSha256` header metadata, per-artifact `App-reachable effects`, `[app-reachable]` / `[jar-only]` witness badges, optional witness `SourceFile:line` (or `SourceFile`-only / `:line`-only), and `mdCode`-sanitized `callChain` hops in Markdown.
 
 ### 5.5 CLI Integration (`:sbob:cli`)
 
@@ -244,22 +252,37 @@ sbob xray (--image <tar|tar.gz|oci-dir> | --rootfs-dir <dir> | --jar <path> | --
           [--platform <os/arch>] [--image-tag <repo:tag>]
           [--format text|markdown|json|html] [--output <file>]
           [--json-out <file>] [--markdown-out <file>] [--html-out <file>] [--text-out <file>]
+          [--entry-class <fqcn>] [--app-package <prefix>]... [--extra-sinks <tsv>]...
           [--max-witnesses <n>] [--allow-partial] [--target-jdk-home <dir>]
 ```
-- **Multi-output flags:** `--json-out`, `--markdown-out`, `--html-out`, `--text-out`, and `--output` are validated up front (rejecting duplicate normalized paths, symlinks, directories, or parent-symlink traversal with exit `18`), rendered at most once per format, and written atomically via `CliFileIoSupport.writeTextAtomicallyNoSymlink` before enforcing the partial-scan exit gate (`21`).
+- **Multi-output flags:** `--json-out`, `--markdown-out`, `--html-out`, `--text-out`, and `--output` are validated up front (rejecting duplicate normalized paths, symlinks, directories, or parent-symlink traversal with exit `18`), rendered at most once per format, and written atomically via `CliFileIoSupport.writeTextAtomicallyNoSymlink` before enforcing the partial-scan exit gate (`21`). All `--extra-sinks` files are validated with `CliFileIoSupport.validateReadableNoSymlink` before scanning.
 - Exit codes:
   - `0`: Scan completed with `COMPLETE_WITH_STATIC_LIMITATIONS` (or `PARTIAL_UNVERIFIED` when `--allow-partial` is passed).
   - `ExitCode.ERR_UNSUPPORTED_PACKAGING_LAYOUT (23)`: Invalid/ambiguous image layout, unsupported layer compression (`zstd`), or staging/tar budget overflow — never bypassed by `--allow-partial`.
   - `ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED (21)`: `PARTIAL_UNVERIFIED` without `--allow-partial` (always writes all requested outputs and prints report/summary to stdout first so the operator sees every failure reason).
-  - `ExitCode.ERR_INVALID_CONFIGURATION (18)`: Missing/conflicting input flags, duplicate/unsafe output targets, or invalid `--format` / `--max-witnesses`.
+  - `ExitCode.ERR_INVALID_CONFIGURATION (18)`: Missing/conflicting input flags (incl. repeated `--jar` on single-JAR commands), duplicate/unsafe output targets, invalid `--extra-sinks` / `--app-package`, or invalid `--format` / `--max-witnesses`.
 - When `--format html` is paired with `--output <file>` or `--html-out <file>`, print a sanitized brief summary line (including `Completeness`, analyzed/unanalyzed counts, guarantee-gap count, and written path) to stdout instead of dumping raw HTML into the terminal; if neither is set, write HTML to stdout so piping works cleanly.
 
 ### 5.6 Gradle Plugin Integration (`:sbob:gradle-plugin`)
 
 `io.mazewall.sbob` exposes `sbob.xray { ... }` (`XraySpec` on `SbobExtension`) and registers `@CacheableTask` `xraySbob` (`XraySbobTask`, group `verification`) alongside `xrayDiffSbob` ([proposal-sbob-xray-diff.md](proposal-sbob-xray-diff.md#41-gradle-task-contract-sbobgradle-plugin)):
 - **Classpath & explicit inputs:** Under `plugins.withId("java")`, conditionally and lazily wires `runtimeClasspath` to `xraySbob.classpath` / `xrayDiffSbob.classpath` (`@Classpath`, sorted deterministically inside `@TaskAction`) plus Configuration-Cache-safe boolean toggles `includeAnnotationProcessors` and `includeCompileClasspath` (default `false`; optional configurations are bound outside `flatMap`) **only when no explicit input property** (`inputJar`, `scanDir`, `rootfsDir`, `imageArchive`, `ociLayoutDir`, or `candidateFile` on `xrayDiffSbob`) is set. `targetJdkHome` is `@Internal` and fingerprinted via its `release` file SHA-256 and runtime layout markers (`lib/modules`, `jmods`, `jre/lib/rt.jar`) rather than snapshotting the entire JDK tree. Note: Gradle's `@InputDirectory` snapshotting on `rootfsDir` can fail on broken OS symlinks (e.g., `/etc/mtab -> /proc/mounts`) that the scanner itself intentionally ignores (§5.2).
+- **Phase 2 `sbob.xray` properties:** `entryClass: Property<String>`, `appPackages: ListProperty<String>`, `extraSinksFiles: ConfigurableFileCollection` (wired to both `xraySbob` and `xrayDiffSbob`, sorted deterministically inside `@TaskAction`), and `policyFile: RegularFileProperty` (wired to `xrayDiffSbob`). Task annotations (`@Input`, `@InputFile`, `@InputFiles` with `PathSensitivity.RELATIVE`) live strictly on the task classes rather than `XraySpec`, keeping both tasks Configuration-Cache-safe.
 - **Multi-format outputs:** `jsonReportFile` and `markdownReportFile` default under `build/reports/sbob/xray/`; `htmlReportFile` and `textReportFile` are optional. Call `clearDefaultReports()` to emit only explicitly configured files. All configured output targets are validated up front (distinctness, symlinks, directories, symlinked parents, and `..` traversal) before scanning or writing any file, then written atomically (`writeTextAtomicallyNoSymlink`) before throwing `SbobFailureException` on `PARTIAL_UNVERIFIED` (unless `allowPartial = true`).
 - **Configuration Cache compatibility:** Input/output annotations live strictly on task classes (`XraySbobTask` / `XrayDiffSbobTask`), not on `XraySpec`, keeping both tasks Configuration-Cache-safe (`XrayConfigurationCacheFunctionalTest`).
+
+### 5.7 Library Comparison (`sbob xray-compare`)
+
+Compares two or more candidate JARs or saved X-Ray JSON reports side by side (`XrayLibraryComparator.compare(reports: List<XrayReport>): XrayComparisonReport` in `:sbob:core`, rendered via `internal/XrayComparisonRenderer.kt` with `MarkdownSanitizer` + `kotlinx.serialization.json`):
+```text
+sbob xray-compare (--jar <path> | --report <json>)... (at least 2 total inputs)
+                  [--format text|markdown|md|json] [--output <file>]
+                  [--json-out <file>] [--markdown-out <file>] [--text-out <file>]
+                  [--extra-sinks <tsv>]... [--target-jdk-home <dir>]
+                  [--max-witnesses <n>] [--allow-partial]
+```
+- **Matrix model:** `XrayComparisonCandidate` summarizes each candidate's `subjectName`, `completeness`, worst-case `readinessTier`/`readinessRank` (from `report.enforcementReadiness()`), effects, `<clinit>` effects, risk flags, native libraries, env vars, `readsFullEnv`, system properties, and `guaranteeGapCount`. `XrayCapabilityMatrixRow` tabulates each `EFFECT` or `RISK_FLAG` row with per-candidate status `CLINIT` / `YES` / `NO` and `uniqueToCandidateIndex` highlighting capabilities unique to a single candidate.
+- **Validation & exit codes:** Requires at least 2 total inputs across repeatable `--jar` and `--report` (else exit `18`). Validates every `--report` with `readXrayJsonNoSymlink` (strict UTF-8, `NOFOLLOW_LINKS`, 32 MiB bound) and every `--extra-sinks` with `validateReadableNoSymlink`. Writes validated multi-outputs atomically before checking `PARTIAL_UNVERIFIED` (exit `21` unless `--allow-partial`) on scanned `--jar` inputs (pre-loaded `--report` JSON snapshots are not gated).
 
 ---
 

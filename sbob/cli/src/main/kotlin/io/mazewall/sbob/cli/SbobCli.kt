@@ -95,12 +95,18 @@ public object SbobCli {
               xray               (--image <tar|tar.gz|oci-dir> | --rootfs-dir <dir> | --jar <path> | --dir <dir>)
                                  [--platform <os/arch>] [--image-tag <repo:tag>] [--format text|markdown|json|html] [--output <file>]
                                  [--json-out <file>] [--markdown-out <file>] [--html-out <file>] [--text-out <file>]
+                                 [--entry-class <cls>] [--app-package <pkg>] [--extra-sinks <tsv>]
                                  [--max-witnesses <n>] [--allow-partial] [--target-jdk-home <dir>]
               xray-diff          --baseline <json> (--candidate <json> | --image <tar|tar.gz|oci-dir> | --rootfs-dir <dir> | --jar <path> | --dir <dir>)
                                  [--format text|markdown|json|sarif] [--output <file>] [--write-candidate <file>]
                                  [--json-out <file>] [--markdown-out <file>] [--sarif-out <file>] [--text-out <file>] [--github-summary <file>]
+                                 [--entry-class <cls>] [--app-package <pkg>] [--extra-sinks <tsv>] [--policy <yaml>]
                                  [--platform <os/arch>] [--image-tag <repo:tag>] [--max-witnesses <n>] [--target-jdk-home <dir>]
                                  [--fail-on-escalation] [--update-baseline] [--allow-partial]
+              xray-compare       [--jar <path>]... [--report <json>]...
+                                 [--format text|markdown|json] [--output <file>]
+                                 [--json-out <file>] [--markdown-out <file>] [--text-out <file>]
+                                 [--extra-sinks <tsv>]... [--target-jdk-home <dir>] [--max-witnesses <n>] [--allow-partial]
               seal-jar           --input-jar <path> --output-jar <path>
               seal-classpath-dir --input-dir <dir> [--output-dir <dir>]
               seal-native        --input-binary <elf> (--sbob-dir <dir> | --classes-dir <dir> [--dependency-jar <jar>] --entry-class <cls>)

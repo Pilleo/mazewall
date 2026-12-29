@@ -3,9 +3,11 @@ package io.mazewall.sbob.core.internal
 import io.mazewall.sbob.core.XrayArtifactReport
 import io.mazewall.sbob.core.XrayGuaranteeGap
 import io.mazewall.sbob.core.XrayImageContext
+import io.mazewall.sbob.core.XrayReachability
 import io.mazewall.sbob.core.XrayReport
 import io.mazewall.sbob.core.XrayWitness
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -30,11 +32,17 @@ internal object XrayReportRenderer {
                     "(${report.artifacts.size} JVM artifacts analyzed, ${report.unanalyzedArtifactCount} unanalyzed)",
             )
             formatProvenanceLine(report, ::term)?.let { appendLine("Analyzer: $it") }
+            if (report.appPackagePrefixes.isNotEmpty()) {
+                appendLine("App packages: ${report.appPackagePrefixes.joinToString(", ", transform = ::term)}")
+            }
             report.imageContext?.let { appendTextImageContext(this, it) }
             XrayReadinessRendererSupport.appendTextReadiness(this, report.enforcementReadiness())
             appendTextGuaranteeBanner(this, report.guaranteeGaps)
             appendTextHighSignalFindings(this, report.artifacts)
-            appendTextArtifacts(this, report.artifacts)
+            val showAppReachable =
+                report.appPackagePrefixes.isNotEmpty() ||
+                    report.artifacts.any { it.appReachableEffects.isNotEmpty() || it.witnesses.any { w -> w.reachability != null } }
+            appendTextArtifacts(this, report.artifacts, showAppReachable)
         }
 
     private fun formatProvenanceLine(
@@ -104,13 +112,14 @@ internal object XrayReportRenderer {
     private fun appendTextArtifacts(
         sb: StringBuilder,
         artifacts: List<XrayArtifactReport>,
+        hasAppPrefixes: Boolean,
     ) {
         sb.appendLine()
         sb.appendLine("ARTIFACTS (${artifacts.size})")
         for (artifact in artifacts) {
             val ver = artifact.version?.let { " (${term(it)})" }.orEmpty()
             sb.appendLine("  - ${term(artifact.id)}$ver [${artifact.roles.joinToString(",") { it.name }}] @ ${term(artifact.location)}")
-            appendArtifactSummaryText(sb, artifact)
+            appendArtifactSummaryText(sb, artifact, hasAppPrefixes)
         }
     }
 
@@ -123,10 +132,16 @@ internal object XrayReportRenderer {
                     "(${report.artifacts.size} analyzed, ${report.unanalyzedArtifactCount} unanalyzed)",
             )
             formatProvenanceLine(report, ::mdCode)?.let { appendLine("**Analyzer:** $it") }
+            if (report.appPackagePrefixes.isNotEmpty()) {
+                appendLine("**App packages:** ${report.appPackagePrefixes.joinToString(", ") { mdCode(it) }}")
+            }
             report.imageContext?.let { appendMarkdownImageContext(this, it) }
             XrayReadinessRendererSupport.appendMarkdownReadiness(this, report.enforcementReadiness())
             appendMarkdownGuaranteeBanner(this, report.guaranteeGaps)
-            appendMarkdownArtifactsTable(this, report.artifacts)
+            val showAppReachable =
+                report.appPackagePrefixes.isNotEmpty() ||
+                    report.artifacts.any { it.appReachableEffects.isNotEmpty() || it.witnesses.any { w -> w.reachability != null } }
+            appendMarkdownArtifactsTable(this, report.artifacts, showAppReachable)
             appendMarkdownWitnesses(this, report.artifacts)
         }
 
@@ -172,19 +187,35 @@ internal object XrayReportRenderer {
     private fun appendMarkdownArtifactsTable(
         sb: StringBuilder,
         artifacts: List<XrayArtifactReport>,
+        showAppReachable: Boolean,
     ) {
         sb.appendLine()
         sb.appendLine("## Artifacts (${artifacts.size})")
         sb.appendLine()
-        sb.appendLine("| Artifact | Roles | Risk Flags | Effects | Cross-JAR High-Impact Refs |")
-        sb.appendLine("|---|---|---|---|---|")
+        if (showAppReachable) {
+            sb.appendLine("| Artifact | Roles | Risk Flags | Effects | App-reachable effects | Cross-JAR High-Impact Refs |")
+            sb.appendLine("|---|---|---|---|---|---|")
+        } else {
+            sb.appendLine("| Artifact | Roles | Risk Flags | Effects | Cross-JAR High-Impact Refs |")
+            sb.appendLine("|---|---|---|---|---|")
+        }
         for (art in artifacts) {
             val idCell = "${mdCode(art.id, inTable = true)}${art.version?.let { " (${mdCode(it, inTable = true)})" }.orEmpty()}"
             val roles = art.roles.joinToString(", ") { it.name }
             val risks = art.riskFlags.joinToString(", ") { "`${it.name}`" }.ifEmpty { "—" }
             val fx = formatEffectsMd(art)
             val refs = art.referencedHighImpactArtifacts.joinToString(", ") { mdCode(it, inTable = true) }.ifEmpty { "—" }
-            sb.appendLine("| $idCell | $roles | $risks | $fx | $refs |")
+            if (showAppReachable) {
+                val appFx =
+                    art.appReachableEffects
+                        .map { it.name }
+                        .sorted()
+                        .joinToString(", ")
+                        .ifEmpty { "—" }
+                sb.appendLine("| $idCell | $roles | $risks | $fx | $appFx | $refs |")
+            } else {
+                sb.appendLine("| $idCell | $roles | $risks | $fx | $refs |")
+            }
         }
     }
 
@@ -209,15 +240,17 @@ internal object XrayReportRenderer {
             sb.appendLine()
             sb.appendLine("### ${mdCode(art.id)}")
             art.witnesses.forEach { w ->
+                val reachTag = formatWitnessReachability(w.reachability, markdown = true)
                 val locSuffix = formatWitnessLocation(w.sourceFile, w.lineNumber, markdown = true)
-                val chainSuffix = formatWitnessChain(w.callChain, markdown = true)
-                sb.appendLine("- **${mdCode(w.category)}** ${mdCode(w.caller)}$locSuffix — ${MarkdownSanitizer.sanitizeMd(w.detail)}$chainSuffix")
+                val chainSuffix = formatWitnessChain(w.callChain, markdown = true, callChainLocations = w.callChainLocations)
+                sb.appendLine("- **${mdCode(w.category)}**$reachTag ${mdCode(w.caller)}$locSuffix — ${MarkdownSanitizer.sanitizeMd(w.detail)}$chainSuffix")
             }
         }
     }
 
     internal fun isSafeSourceFileName(name: String): Boolean =
         name.isNotBlank() &&
+            name.trim() == name &&
             name != "." &&
             '/' !in name &&
             '\\' !in name &&
@@ -241,11 +274,28 @@ internal object XrayReportRenderer {
     internal fun formatWitnessChain(
         callChain: List<String>,
         markdown: Boolean,
+        callChainLocations: List<String?> = emptyList(),
     ): String =
         if (callChain.isEmpty()) {
             ""
         } else {
-            val formatted = callChain.joinToString(" -> ") { if (markdown) mdCode(it) else term(it) }
+            val alignedLocs = callChainLocations.size == callChain.size
+            val formatted =
+                callChain
+                    .mapIndexed { idx, frame ->
+                        val loc =
+                            if (alignedLocs) {
+                                callChainLocations[idx]?.takeIf { parseValidatedSourceLocation(it) != null }
+                            } else {
+                                null
+                            }
+                        val renderedFrame = if (markdown) mdCode(frame) else term(frame)
+                        when {
+                            loc == null -> renderedFrame
+                            markdown -> "$renderedFrame (${mdCode(loc)})"
+                            else -> "$renderedFrame (${term(loc)})"
+                        }
+                    }.joinToString(" -> ")
             " [chain: $formatted]"
         }
 
@@ -262,6 +312,9 @@ internal object XrayReportRenderer {
             put("completeness", report.completeness.name)
             report.analyzerVersion?.let { put("analyzerVersion", it) }
             report.catalogSha256?.let { put("catalogSha256", it) }
+            if (report.appPackagePrefixes.isNotEmpty()) {
+                put("appPackagePrefixes", stringArray(report.appPackagePrefixes))
+            }
             put("analyzedArtifactCount", report.artifacts.size)
             put("unanalyzedArtifactCount", report.unanalyzedArtifactCount)
             report.imageContext?.let { put("imageContext", imageContextJson(it)) }
@@ -311,9 +364,18 @@ internal object XrayReportRenderer {
     private fun appendArtifactSummaryText(
         sb: StringBuilder,
         art: XrayArtifactReport,
+        hasAppPrefixes: Boolean,
     ) {
         appendCsvLine(sb, "riskFlags", art.riskFlags.map { it.name })
         appendCsvLine(sb, "effects", art.effects.map { it.name })
+        if (hasAppPrefixes || art.appReachableEffects.isNotEmpty()) {
+            val reachable =
+                art.appReachableEffects
+                    .map { it.name }
+                    .sorted()
+                    .ifEmpty { listOf("(none)") }
+            appendCsvLine(sb, "App-reachable effects", reachable)
+        }
         appendCsvLine(sb, "clinitEffects", art.clinitEffects.map { it.name })
         val envDesc =
             buildList {
@@ -336,9 +398,10 @@ internal object XrayReportRenderer {
         appendCsvLine(sb, "refsHighImpact", art.referencedHighImpactArtifacts)
         appendCsvLine(sb, "gaps", art.guaranteeGapCodes.map { it.name })
         art.witnesses.forEach { w ->
+            val reachTag = formatWitnessReachability(w.reachability, markdown = false)
             val locSuffix = formatWitnessLocation(w.sourceFile, w.lineNumber, markdown = false)
-            val chainSuffix = formatWitnessChain(w.callChain, markdown = false)
-            sb.appendLine("    witness [${term(w.category)}] ${term(w.caller)}$locSuffix — ${term(w.detail)}$chainSuffix")
+            val chainSuffix = formatWitnessChain(w.callChain, markdown = false, callChainLocations = w.callChainLocations)
+            sb.appendLine("    witness [${term(w.category)}]$reachTag ${term(w.caller)}$locSuffix — ${term(w.detail)}$chainSuffix")
         }
     }
 
@@ -390,6 +453,9 @@ internal object XrayReportRenderer {
             put("embeddedCoordinates", stringArray(art.embeddedCoordinates))
             put("roles", stringArray(art.roles.map { it.name }))
             put("effects", stringArray(art.effects.map { it.name }))
+            if (art.appReachableEffects.isNotEmpty()) {
+                put("appReachableEffects", stringArray(art.appReachableEffects.map { it.name }.sorted()))
+            }
             put("clinitEffects", stringArray(art.clinitEffects.map { it.name }))
             put("envVars", stringArray(art.envVars))
             put("readsFullEnv", art.readsFullEnv)
@@ -413,7 +479,39 @@ internal object XrayReportRenderer {
             put("callChain", stringArray(w.callChain))
             w.sourceFile?.let { put("sourceFile", it) }
             w.lineNumber?.let { put("lineNumber", it) }
+            w.reachability?.let { put("reachability", it.name) }
+            if (w.callChainLocations.isNotEmpty()) {
+                put("callChainLocations", nullableStringArray(w.callChainLocations))
+            }
         }
 
     internal fun stringArray(values: List<String>): JsonArray = buildJsonArray { values.forEach { add(JsonPrimitive(it)) } }
 }
+
+internal fun nullableStringArray(values: List<String?>): JsonArray = buildJsonArray { values.forEach { add(if (it == null) JsonNull else JsonPrimitive(it)) } }
+
+internal fun parseValidatedSourceLocation(raw: String): Pair<String, Int?>? {
+    val colonIdx = raw.lastIndexOf(':')
+    return when {
+        colonIdx < 0 -> raw.takeIf(XrayReportRenderer::isSafeSourceFileName)?.let { it to null }
+        raw.indexOf(':') != colonIdx -> null
+        else -> {
+            val sourceFile = raw.substring(0, colonIdx)
+            val linePart = raw.substring(colonIdx + 1)
+            val validSource = XrayReportRenderer.isSafeSourceFileName(sourceFile)
+            val validLine = linePart.isNotEmpty() && linePart.all { it in '0'..'9' }
+            val line = if (validSource && validLine) linePart.toIntOrNull()?.takeIf { it > 0 } else null
+            line?.let { sourceFile to it }
+        }
+    }
+}
+
+internal fun formatWitnessReachability(
+    reachability: XrayReachability?,
+    markdown: Boolean,
+): String =
+    when (reachability) {
+        XrayReachability.APP_REACHABLE -> if (markdown) " `[app-reachable]`" else " [app-reachable]"
+        XrayReachability.PRESENT_IN_JAR_ONLY -> if (markdown) " `[jar-only]`" else " [jar-only]"
+        null -> ""
+    }

@@ -6,6 +6,7 @@ import io.mazewall.sbob.core.XrayArtifactDiffStatus
 import io.mazewall.sbob.core.XrayCompleteness
 import io.mazewall.sbob.core.XrayDiffReport
 import io.mazewall.sbob.core.XrayGuaranteeGapSeverity
+import io.mazewall.sbob.core.XrayPolicyAuditSummary
 import io.mazewall.sbob.core.XrayProvenanceDiff
 import io.mazewall.sbob.core.XrayReport
 import io.mazewall.sbob.schema.ExitCode
@@ -26,6 +27,8 @@ internal object CliXrayOptionsSupport {
     internal const val MAX_XRAY_JSON_BYTES: Long = 32L * 1024L * 1024L
     internal const val MAX_GITHUB_SUMMARY_BYTES: Int = 900 * 1024
     private const val MAX_HEADER_VALUE_CHARS = 256
+    private const val MAX_POLICY_AUDIT_PREVIEW = 5
+    private const val MAX_POLICY_AUDIT_FIELD_CHARS = 80
     private const val SHORT_SHA_LEN = 12
     private const val C0_END = 0x1F
     private const val DEL_CHAR = 0x7F
@@ -67,13 +70,23 @@ internal object CliXrayOptionsSupport {
         return mode to Path.of(parsed.requiredSingle(mode))
     }
 
-    fun parseOptions(parsed: ParsedCliArgs): DependencyXrayOptions =
-        DependencyXrayOptions(
+    fun parseOptions(parsed: ParsedCliArgs): DependencyXrayOptions {
+        val extraSinksPaths =
+            parsed
+                .multi("extra-sinks")
+                .map { raw ->
+                    CliFileIoSupport.validateReadableNoSymlink(Path.of(raw), "extra sinks catalog")
+                }.distinct()
+        return DependencyXrayOptions(
             platform = parsed.optionalSingle("platform"),
             imageTag = parsed.optionalSingle("image-tag"),
             maxWitnessesPerCategory = parseMaxWitnesses(parsed.optionalSingle("max-witnesses")),
             targetJdkHome = parsed.optionalSingle("target-jdk-home")?.let(Path::of),
+            entryClass = parsed.optionalSingle("entry-class"),
+            appPackagePrefixes = parsed.multi("app-package"),
+            extraSinksPaths = extraSinksPaths,
         )
+    }
 
     fun scanTarget(
         mode: String,
@@ -142,6 +155,25 @@ internal object CliXrayOptionsSupport {
                 CliFileIoSupport.failConfig(
                     "Conflicting output paths: '--$existing' and '--$flag' both resolve to '$normalized'",
                 )
+            }
+        }
+    }
+
+    fun rejectInputOutputCollisions(
+        outputTargets: List<Triple<String, Path, String>>,
+        inputs: List<Pair<String, Path>>,
+        allowBaselineForFlag: String? = null,
+    ) {
+        val normalizedInputs = inputs.map { (flag, path) -> flag to path.toAbsolutePath().normalize() }
+        for ((outFlag, outPath, _) in outputTargets) {
+            val outNorm = outPath.toAbsolutePath().normalize()
+            for ((inFlag, inNorm) in normalizedInputs) {
+                val allowedSame = allowBaselineForFlag == inFlag && outFlag == "baseline"
+                if (!allowedSame && outNorm == inNorm) {
+                    CliFileIoSupport.failConfig(
+                        "Conflicting output paths: '$inFlag' and '--$outFlag' both resolve to '$outNorm'",
+                    )
+                }
             }
         }
     }
@@ -266,6 +298,10 @@ internal object CliXrayOptionsSupport {
                 appendLine()
                 appendLine(buildProvenanceNotice(prov))
             }
+            diff.policyAudit?.takeIf { it.suppressedCount > 0 || it.omittedWitnessCount > 0 }?.let { audit ->
+                appendLine()
+                appendLine(buildPolicyAuditNotice(audit))
+            }
             appendLine()
         }
 
@@ -286,6 +322,27 @@ internal object CliXrayOptionsSupport {
         val candCat = mdCode(shortDigest(prov.candidateCatalogSha256))
         return "> **Note (non-escalating provenance drift):** " +
             "Analyzer version or sink catalog changed (analyzer: $baseVer -> $candVer, catalog: $baseCat -> $candCat)."
+    }
+
+    private fun buildPolicyAuditNotice(audit: XrayPolicyAuditSummary): String {
+        val details =
+            audit.suppressedEntries
+                .take(MAX_POLICY_AUDIT_PREVIEW)
+                .joinToString(", ") { entry ->
+                    val artifact = mdCode(truncateChars(sanitizeInline(entry.artifactId), MAX_POLICY_AUDIT_FIELD_CHARS))
+                    val capability = mdCode(truncateChars(sanitizeInline(entry.capability), MAX_POLICY_AUDIT_FIELD_CHARS))
+                    val reason = mdCode(truncateChars(sanitizeInline(entry.reason), MAX_POLICY_AUDIT_FIELD_CHARS))
+                    "$artifact:$capability ($reason)"
+                }
+        val remaining = audit.suppressedEntries.size - MAX_POLICY_AUDIT_PREVIEW
+        val suffix =
+            when {
+                details.isEmpty() -> ""
+                remaining > 0 -> " — $details, +$remaining more"
+                else -> " — $details"
+            }
+        return "> **Policy audit:** `${audit.suppressedCount}` suppressed finding(s), " +
+            "`${audit.omittedWitnessCount}` omitted witness frame(s)$suffix."
     }
 
     private fun shortDigest(sha256: String?): String {

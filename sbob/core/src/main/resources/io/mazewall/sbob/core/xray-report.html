@@ -117,6 +117,9 @@
         if (provParts.length) {
           left.appendChild(el("div", "sub", provParts.join(" | ")));
         }
+        if ((report.appPackagePrefixes || []).length) {
+          left.appendChild(el("div", "sub", "appPackages=" + report.appPackagePrefixes.join(", ")));
+        }
         if (report.imageContext) {
           const ctx = report.imageContext;
           const pills = el("div", "pill-row");
@@ -294,6 +297,9 @@
         if (art.requiresNativeAccess) kv("Native Access", "Requires --enable-native-access (JDK 24+)");
         if ((art.bundledNativeLibraries || []).length) kv("Native Libraries", art.bundledNativeLibraries.join(", "));
         if ((art.referencedHighImpactArtifacts || []).length) kv("Cross-JAR High-Impact Refs", art.referencedHighImpactArtifacts.join(", "));
+        if ((report.appPackagePrefixes || []).length || (art.appReachableEffects || []).length) {
+          kv("App-reachable effects", (art.appReachableEffects || []).length ? art.appReachableEffects.join(", ") : "(none)");
+        }
         if ((art.guaranteeGapCodes || []).length) kv("Guarantee Gaps", art.guaranteeGapCodes.join(", "));
         function formatWitnessLocation(w) {
           if (w.sourceFile && w.lineNumber > 0) return " (" + w.sourceFile + ":" + w.lineNumber + ")";
@@ -303,8 +309,21 @@
         }
         (art.witnesses || []).forEach(function (w) {
           const wb = el("div", "witness");
-          wb.appendChild(el("div", "", "[" + w.category + "] " + w.caller + formatWitnessLocation(w) + " — " + w.detail));
-          if ((w.callChain || []).length) wb.appendChild(el("div", "sub", "chain: " + w.callChain.join(" -> ")));
+          const head = el("div");
+          if (w.reachability === "APP_REACHABLE") {
+            head.appendChild(el("span", "tag tag-warn", "[app-reachable]"));
+          } else if (w.reachability === "PRESENT_IN_JAR_ONLY") {
+            head.appendChild(el("span", "tag", "[jar-only]"));
+          }
+          head.appendChild(el("span", "", "[" + w.category + "] " + w.caller + formatWitnessLocation(w) + " — " + w.detail));
+          wb.appendChild(head);
+          if ((w.callChain || []).length) {
+            const locs = Array.isArray(w.callChainLocations) && w.callChainLocations.length === w.callChain.length ? w.callChainLocations : null;
+            const chainText = w.callChain.map(function (frame, idx) {
+              return locs && locs[idx] ? frame + " (" + locs[idx] + ")" : frame;
+            }).join(" -> ");
+            wb.appendChild(el("div", "sub", "chain: " + chainText));
+          }
           body.appendChild(wb);
         });
         d.appendChild(body);

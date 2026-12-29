@@ -33,6 +33,7 @@ internal object UnsoundnessGuard {
         val appClasses: Set<String>,
         val classToLibraryJar: Map<String, String>,
         val hierarchy: HierarchyIndex?,
+        val sinkCatalog: SinkCatalogTable = hierarchy?.sinkCatalog ?: SinkCatalog.DEFAULT,
         val applied: MutableMap<String, SbobJvmProfile.AppliedWaiver> = linkedMapOf(),
         val boundedEscapes: MutableSet<String> = sortedSetOf(),
     )
@@ -62,6 +63,7 @@ internal object UnsoundnessGuard {
                 appClasses = appClasses,
                 classToLibraryJar = classToLibraryJar,
                 hierarchy = hierarchy,
+                sinkCatalog = hierarchy?.sinkCatalog ?: SinkCatalog.DEFAULT,
             )
         for (finding in findings) {
             handleFinding(finding, ctx)
@@ -145,7 +147,7 @@ internal object UnsoundnessGuard {
         val annotatedTargets = ctx.appGraph.reflectiveCallerBindings[finding.caller]
         if (annotatedTargets != null &&
             annotatedTargets.isNotEmpty() &&
-            annotatedTargets.none { isJdkSinkTarget(it, ctx.hierarchy) } &&
+            annotatedTargets.none { isJdkSinkTarget(it, ctx.hierarchy, ctx.sinkCatalog) } &&
             annotatedTargets.all { it in ctx.activeReflectionTargets }
         ) {
             return
@@ -182,9 +184,10 @@ internal object UnsoundnessGuard {
     private fun isJdkSinkTarget(
         internalName: String,
         hierarchy: HierarchyIndex?,
+        sinkCatalog: SinkCatalogTable = hierarchy?.sinkCatalog ?: SinkCatalog.DEFAULT,
     ): Boolean =
-        internalName in SinkCatalog.knownSinkOwners ||
-            hierarchy?.supertypesPlusSelf(internalName)?.any { it in SinkCatalog.knownSinkOwners } == true
+        internalName in sinkCatalog.knownSinkOwners ||
+            hierarchy?.supertypesPlusSelf(internalName)?.any { it in sinkCatalog.knownSinkOwners } == true
 
     private fun recordUsedJniWaivers(
         waivers: SbobWaivers,
@@ -238,7 +241,7 @@ internal object UnsoundnessGuard {
     ) {
         val annotatedTargets = ctx.appGraph.reflectiveCallerBindings[finding.caller]
         if (annotatedTargets != null) {
-            val jdkSinkTargets = annotatedTargets.filter { isJdkSinkTarget(it, ctx.hierarchy) }
+            val jdkSinkTargets = annotatedTargets.filter { isJdkSinkTarget(it, ctx.hierarchy, ctx.sinkCatalog) }
             if (jdkSinkTargets.isNotEmpty()) {
                 throw SbobFailureException(
                     ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE,

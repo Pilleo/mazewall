@@ -52,6 +52,12 @@ public enum class XrayGuaranteeGapSeverity {
     INCOMPLETE,
 }
 
+/** Reachability classification for an [XrayWitness] relative to configured app entrypoints or packages. */
+public enum class XrayReachability {
+    APP_REACHABLE,
+    PRESENT_IN_JAR_ONLY,
+}
+
 /** Machine-readable code explaining what an offline X-Ray scan cannot guarantee. */
 public enum class XrayGuaranteeGapCode {
     ISOLATED_PER_JAR_ANALYSIS,
@@ -66,6 +72,7 @@ public enum class XrayGuaranteeGapCode {
     DUPLICATE_CLASS_BYTECODE_DIVERGENCE,
     UNANALYZED_ARTIFACT,
     UNANALYZED_CLASSFILE,
+    APP_REACHABILITY_APPROXIMATE,
 }
 
 /** Structured explanation of a static limit, warning, or incomplete scan condition. */
@@ -103,8 +110,10 @@ public data class XrayWitness(
     public val callChain: List<String> = emptyList(),
     public val sourceFile: String? = null,
     public val lineNumber: Int? = null,
+    public val reachability: XrayReachability? = null,
+    public val callChainLocations: List<String?> = emptyList(),
 ) {
-    /** Binary-compatible 4-argument constructor omitting source provenance fields. */
+    /** Binary-compatible 4-argument constructor omitting source provenance and reachability fields. */
     public constructor(
         category: String,
         caller: String,
@@ -117,6 +126,27 @@ public data class XrayWitness(
         callChain = callChain,
         sourceFile = null,
         lineNumber = null,
+        reachability = null,
+        callChainLocations = emptyList(),
+    )
+
+    /** Binary-compatible 6-argument constructor omitting reachability and per-hop location fields. */
+    public constructor(
+        category: String,
+        caller: String,
+        detail: String,
+        callChain: List<String>,
+        sourceFile: String?,
+        lineNumber: Int?,
+    ) : this(
+        category = category,
+        caller = caller,
+        detail = detail,
+        callChain = callChain,
+        sourceFile = sourceFile,
+        lineNumber = lineNumber,
+        reachability = null,
+        callChainLocations = emptyList(),
     )
 }
 
@@ -142,7 +172,54 @@ public data class XrayArtifactReport(
     public val referencedHighImpactArtifacts: List<String> = emptyList(),
     public val guaranteeGapCodes: List<XrayGuaranteeGapCode> = emptyList(),
     public val witnesses: List<XrayWitness> = emptyList(),
-)
+    public val appReachableEffects: Set<JvmEffect> = emptySet(),
+) {
+    /** Binary-compatible 20-argument constructor omitting [appReachableEffects]. */
+    public constructor(
+        id: String,
+        version: String?,
+        sha256: String,
+        location: String,
+        embeddedCoordinates: List<String>,
+        roles: List<XrayArtifactRole>,
+        effects: List<JvmEffect>,
+        clinitEffects: List<JvmEffect>,
+        envVars: List<String>,
+        readsFullEnv: Boolean,
+        hasDynamicEnv: Boolean,
+        systemProperties: List<String>,
+        readsFullSysProps: Boolean,
+        hasDynamicSysProp: Boolean,
+        requiresNativeAccess: Boolean,
+        bundledNativeLibraries: List<String>,
+        riskFlags: List<XrayRiskFlag>,
+        referencedHighImpactArtifacts: List<String>,
+        guaranteeGapCodes: List<XrayGuaranteeGapCode>,
+        witnesses: List<XrayWitness>,
+    ) : this(
+        id = id,
+        version = version,
+        sha256 = sha256,
+        location = location,
+        embeddedCoordinates = embeddedCoordinates,
+        roles = roles,
+        effects = effects,
+        clinitEffects = clinitEffects,
+        envVars = envVars,
+        readsFullEnv = readsFullEnv,
+        hasDynamicEnv = hasDynamicEnv,
+        systemProperties = systemProperties,
+        readsFullSysProps = readsFullSysProps,
+        hasDynamicSysProp = hasDynamicSysProp,
+        requiresNativeAccess = requiresNativeAccess,
+        bundledNativeLibraries = bundledNativeLibraries,
+        riskFlags = riskFlags,
+        referencedHighImpactArtifacts = referencedHighImpactArtifacts,
+        guaranteeGapCodes = guaranteeGapCodes,
+        witnesses = witnesses,
+        appReachableEffects = emptySet(),
+    )
+}
 
 /** Complete offline X-Ray report with vocal guarantee gaps and per-artifact capability labels. */
 public data class XrayReport(
@@ -154,8 +231,9 @@ public data class XrayReport(
     public val guaranteeGaps: List<XrayGuaranteeGap> = emptyList(),
     public val analyzerVersion: String? = null,
     public val catalogSha256: String? = null,
+    public val appPackagePrefixes: List<String> = emptyList(),
 ) {
-    /** Binary-compatible 6-argument constructor omitting analyzer version and catalog digest provenance. */
+    /** Binary-compatible 6-argument constructor omitting analyzer version, catalog digest, and app prefixes. */
     public constructor(
         subjectName: String,
         completeness: XrayCompleteness,
@@ -172,6 +250,29 @@ public data class XrayReport(
         guaranteeGaps = guaranteeGaps,
         analyzerVersion = null,
         catalogSha256 = null,
+        appPackagePrefixes = emptyList(),
+    )
+
+    /** Binary-compatible 8-argument constructor omitting [appPackagePrefixes]. */
+    public constructor(
+        subjectName: String,
+        completeness: XrayCompleteness,
+        imageContext: XrayImageContext?,
+        artifacts: List<XrayArtifactReport>,
+        unanalyzedArtifactCount: Int,
+        guaranteeGaps: List<XrayGuaranteeGap>,
+        analyzerVersion: String?,
+        catalogSha256: String?,
+    ) : this(
+        subjectName = subjectName,
+        completeness = completeness,
+        imageContext = imageContext,
+        artifacts = artifacts,
+        unanalyzedArtifactCount = unanalyzedArtifactCount,
+        guaranteeGaps = guaranteeGaps,
+        analyzerVersion = analyzerVersion,
+        catalogSha256 = catalogSha256,
+        appPackagePrefixes = emptyList(),
     )
 
     /** Renders this report in the requested [format]. */
@@ -213,7 +314,26 @@ public data class DependencyXrayOptions(
     public val imageTag: String? = null,
     public val maxWitnessesPerCategory: Int = DEFAULT_MAX_WITNESSES,
     public val targetJdkHome: Path? = null,
+    public val entryClass: String? = null,
+    public val appPackagePrefixes: List<String> = emptyList(),
+    public val extraSinksPaths: List<Path> = emptyList(),
 ) {
+    /** Binary-compatible 4-argument constructor omitting app-reachability and extra sink catalog options. */
+    public constructor(
+        platform: String?,
+        imageTag: String?,
+        maxWitnessesPerCategory: Int,
+        targetJdkHome: Path?,
+    ) : this(
+        platform = platform,
+        imageTag = imageTag,
+        maxWitnessesPerCategory = maxWitnessesPerCategory,
+        targetJdkHome = targetJdkHome,
+        entryClass = null,
+        appPackagePrefixes = emptyList(),
+        extraSinksPaths = emptyList(),
+    )
+
     public companion object {
         /** Default maximum number of sample witnesses retained per effect/risk category per artifact. */
         public const val DEFAULT_MAX_WITNESSES: Int = 3

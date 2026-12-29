@@ -5,6 +5,7 @@ import io.mazewall.sbob.core.DependencyXrayScanner
 import io.mazewall.sbob.core.XrayCompleteness
 import io.mazewall.sbob.core.XrayDiffReport
 import io.mazewall.sbob.core.XrayGuaranteeGapSeverity
+import io.mazewall.sbob.core.XrayPolicy
 import io.mazewall.sbob.core.XrayReport
 import io.mazewall.sbob.core.XrayReportDiffer
 import io.mazewall.sbob.schema.ExitCode
@@ -59,6 +60,9 @@ internal object XrayTaskSupport {
         val imageTag: String? = null,
         val maxWitnessesPerCategory: Int = DependencyXrayOptions.DEFAULT_MAX_WITNESSES,
         val targetJdkHome: Path? = null,
+        val entryClass: String? = null,
+        val appPackagePrefixes: List<String> = emptyList(),
+        val extraSinksPaths: List<Path> = emptyList(),
     )
 
     data class ScanOutputs(
@@ -85,6 +89,7 @@ internal object XrayTaskSupport {
         val failOnEscalation: Boolean,
         val updateBaseline: Boolean,
         val allowPartial: Boolean,
+        val policyFile: Path? = null,
     )
 
     data class DiffExecutionResult(
@@ -105,6 +110,14 @@ internal object XrayTaskSupport {
             imageTag = request.imageTag?.trim()?.ifEmpty { null },
             maxWitnessesPerCategory = request.maxWitnessesPerCategory,
             targetJdkHome = request.targetJdkHome,
+            entryClass =
+                request.entryClass?.let { raw ->
+                    raw.trim().ifEmpty {
+                        failConfig("entryClass must not be blank")
+                    }
+                },
+            appPackagePrefixes = request.appPackagePrefixes.toList(),
+            extraSinksPaths = validateAndNormalizeExtraSinks(request.extraSinksPaths),
         )
     }
 
@@ -155,6 +168,14 @@ internal object XrayTaskSupport {
         allowPartial: Boolean,
     ): XrayReport {
         val resolved = resolveInput(inputs, allowCandidate = false)
+        val normalizedExtraSinks = validateAndNormalizeExtraSinks(options.extraSinksPaths)
+        val scanOptions =
+            if (normalizedExtraSinks != options.extraSinksPaths) {
+                options.copy(extraSinksPaths = normalizedExtraSinks)
+            } else {
+                options
+            }
+        val seen = mutableMapOf<Path, String>()
         validateDistinctOutputPaths(
             listOf(
                 "jsonReportFile" to outputs.jsonReportFile,
@@ -162,8 +183,12 @@ internal object XrayTaskSupport {
                 "htmlReportFile" to outputs.htmlReportFile,
                 "textReportFile" to outputs.textReportFile,
             ),
+            seen,
         )
-        val report = scanCandidate(resolved, inputs, options)
+        normalizedExtraSinks.forEach { sinkPath ->
+            validateNoInputOutputCollision(seen, "extraSinksFiles", sinkPath, allowBaseline = false)
+        }
+        val report = scanCandidate(resolved, inputs, scanOptions)
         writeScanOutputs(report, outputs)
         enforceNotPartial(
             subjectName = report.subjectName,
@@ -188,12 +213,21 @@ internal object XrayTaskSupport {
             }
         val resolved = if (candidateNorm != null) ResolvedInput(XrayInputMode.CANDIDATE_FILE, candidateNorm) else rawResolved
         val baselineNorm = validateReadableNoSymlink(request.baselinePath, "X-Ray baseline file")
-        validateDiffOutputs(request, baselineNorm, candidateNorm)
+        val policyNorm = request.policyFile?.let { validateReadableNoSymlink(it, "X-Ray policy file") }
+        val normalizedExtraSinks = validateAndNormalizeExtraSinks(request.options.extraSinksPaths)
+        val normalizedRequest =
+            if (normalizedExtraSinks != request.options.extraSinksPaths) {
+                request.copy(options = request.options.copy(extraSinksPaths = normalizedExtraSinks))
+            } else {
+                request
+            }
+        validateDiffOutputs(normalizedRequest, baselineNorm, candidateNorm, policyNorm)
+        val policy = policyNorm?.let(XrayPolicy::readYaml)
         val baselineExists = Files.exists(baselineNorm, LinkOption.NOFOLLOW_LINKS)
-        return if (request.updateBaseline && !baselineExists) {
-            executeBootstrap(request, resolved, baselineNorm)
+        return if (normalizedRequest.updateBaseline && !baselineExists) {
+            executeBootstrap(normalizedRequest, resolved, baselineNorm, policy)
         } else {
-            executeCompare(request, resolved, baselineNorm)
+            executeCompare(normalizedRequest, resolved, baselineNorm, policy)
         }
     }
 
@@ -207,9 +241,10 @@ internal object XrayTaskSupport {
         request: DiffRequest,
         resolved: ResolvedInput,
         baselineNorm: Path,
+        policy: XrayPolicy?,
     ): DiffExecutionResult {
         val candidate = scanCandidate(resolved, request.inputs, request.options)
-        val bootstrapDiff = XrayReportDiffer.diff(candidate, candidate)
+        val bootstrapDiff = XrayReportDiffer.diff(candidate, candidate, policy = policy)
         val partialRejected = candidate.completeness == XrayCompleteness.PARTIAL_UNVERIFIED && !request.allowPartial
         writeDiffOutputs(candidate, bootstrapDiff, request.outputs, bootstrapped = !partialRejected)
         enforceNotPartial(
@@ -232,10 +267,11 @@ internal object XrayTaskSupport {
         request: DiffRequest,
         resolved: ResolvedInput,
         baselineNorm: Path,
+        policy: XrayPolicy?,
     ): DiffExecutionResult {
         val baseline = readXrayJsonNoSymlink(baselineNorm, "X-Ray baseline file")
         val candidate = scanCandidate(resolved, request.inputs, request.options)
-        val diff = XrayReportDiffer.diff(baseline, candidate)
+        val diff = XrayReportDiffer.diff(baseline, candidate, policy = policy)
         writeDiffOutputs(candidate, diff, request.outputs, bootstrapped = false)
         enforceNotPartial(
             subjectName = diff.candidateSubject,
@@ -397,6 +433,7 @@ internal object XrayTaskSupport {
         request: DiffRequest,
         baselineNorm: Path,
         candidateNorm: Path?,
+        policyNorm: Path?,
     ) {
         val outputPairs =
             listOf(
@@ -409,13 +446,31 @@ internal object XrayTaskSupport {
             )
         val seen = mutableMapOf<Path, String>()
         validateDistinctOutputPaths(outputPairs + ("baselineFile" to baselineNorm), seen)
-        if (candidateNorm != null) {
-            val conflicting = seen[candidateNorm]
-            if (conflicting != null && conflicting != "baselineFile") {
-                failConfig("Conflicting X-Ray paths: 'candidateFile' and '$conflicting' both resolve to '$candidateNorm'")
-            }
+        validateNoInputOutputCollision(seen, "candidateFile", candidateNorm, allowBaseline = true)
+        validateNoInputOutputCollision(seen, "policyFile", policyNorm, allowBaseline = false)
+        request.options.extraSinksPaths.forEach { sinkPath ->
+            validateNoInputOutputCollision(seen, "extraSinksFiles", sinkPath, allowBaseline = false)
         }
     }
+
+    private fun validateNoInputOutputCollision(
+        seen: Map<Path, String>,
+        inputLabel: String,
+        inputPath: Path?,
+        allowBaseline: Boolean,
+    ) {
+        if (inputPath == null) return
+        val conflicting = seen[inputPath]
+        if (conflicting != null && !(allowBaseline && conflicting == "baselineFile")) {
+            failConfig("Conflicting X-Ray paths: '$inputLabel' and '$conflicting' both resolve to '$inputPath'")
+        }
+    }
+
+    private fun validateAndNormalizeExtraSinks(paths: List<Path>): List<Path> =
+        paths
+            .map { path -> validateReadableNoSymlink(path, "X-Ray extra sinks file") }
+            .distinct()
+            .sorted()
 
     private fun validateDistinctOutputPaths(
         namedPaths: List<Pair<String, Path?>>,

@@ -185,6 +185,7 @@ internal object EnforcementReadinessAnalyzer {
                 acc.caveats.add(gap.code.name)
                 acc.raiseTier(ControlReadinessTier.CANDIDATE_WITH_STATIC_CAVEATS)
             }
+            XrayGuaranteeGapCode.APP_REACHABILITY_APPROXIMATE -> Unit
         }
         if (gap.severity == XrayGuaranteeGapSeverity.INCOMPLETE) {
             acc.caveats.add(gap.code.name)

@@ -8,12 +8,14 @@ import org.gradle.api.DefaultTask
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Classpath
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputDirectory
 import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.Optional
 import org.gradle.api.tasks.OutputFile
@@ -107,6 +109,24 @@ public abstract class XrayDiffSbobTask : DefaultTask() {
     @get:Internal
     public abstract val targetJdkHome: DirectoryProperty
 
+    @get:Optional
+    @get:Input
+    public abstract val entryClass: Property<String>
+
+    @get:Optional
+    @get:Input
+    public abstract val appPackages: ListProperty<String>
+
+    @get:Optional
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    public abstract val policyFile: RegularFileProperty
+
+    @get:Optional
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    public abstract val extraSinksFiles: ConfigurableFileCollection
+
     @get:Input
     public abstract val allowPartial: Property<Boolean>
 
@@ -163,6 +183,9 @@ public abstract class XrayDiffSbobTask : DefaultTask() {
                     imageTag = imageTag.orNull,
                     maxWitnessesPerCategory = maxWitnessesPerCategory.getOrElse(DependencyXrayOptions.DEFAULT_MAX_WITNESSES),
                     targetJdkHome = targetJdkHome.orNull?.asFile?.toPath(),
+                    entryClass = entryClass.orNull,
+                    appPackagePrefixes = appPackages.getOrElse(emptyList()),
+                    extraSinksPaths = extraSinksFiles.files.map(File::toPath).sorted(),
                 ),
             )
         val inputJarPath = inputJar.orNull?.asFile?.toPath()
@@ -208,6 +231,7 @@ public abstract class XrayDiffSbobTask : DefaultTask() {
                     failOnEscalation = failOnEscalation.getOrElse(false),
                     updateBaseline = updateBaseline.getOrElse(false),
                     allowPartial = allowPartial.getOrElse(false),
+                    policyFile = policyFile.orNull?.asFile?.toPath(),
                 ),
             )
         val actionLabel =

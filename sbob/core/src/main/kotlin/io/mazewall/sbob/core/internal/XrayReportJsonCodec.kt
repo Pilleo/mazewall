@@ -4,9 +4,11 @@ import io.mazewall.sbob.core.XrayArtifactReport
 import io.mazewall.sbob.core.XrayCompleteness
 import io.mazewall.sbob.core.XrayGuaranteeGap
 import io.mazewall.sbob.core.XrayImageContext
+import io.mazewall.sbob.core.XrayReachability
 import io.mazewall.sbob.core.XrayReport
 import io.mazewall.sbob.core.XrayWitness
 import io.mazewall.sbob.schema.ExitCode
+import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.SbobFailureException
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -103,6 +105,10 @@ internal object XrayReportJsonCodec {
         val completeness = reqEnum<XrayCompleteness>(obj, "completeness", "report")
         val analyzerVersion = optString(obj, "analyzerVersion", "report")
         val catalogSha256 = optString(obj, "catalogSha256", "report")
+        val appPackagePrefixes =
+            optStringList(obj, "appPackagePrefixes", "report").onEach { prefix ->
+                validateAppPackagePrefix(prefix)
+            }
         val unanalyzedCount = optNonNegativeIntOrDefault(obj, "unanalyzedArtifactCount", "report", 0)
         val imageContext = optObject(obj, "imageContext", "report")?.let(::decodeImageContext)
         val gaps = reqArray(obj, "guaranteeGaps", "report").mapIndexed { idx, el -> decodeGap(asObj(el, "guaranteeGaps[$idx]"), "guaranteeGaps[$idx]") }
@@ -123,6 +129,7 @@ internal object XrayReportJsonCodec {
             guaranteeGaps = gaps,
             analyzerVersion = analyzerVersion,
             catalogSha256 = catalogSha256,
+            appPackagePrefixes = appPackagePrefixes,
         )
     }
 
@@ -275,6 +282,7 @@ internal object XrayReportJsonCodec {
             referencedHighImpactArtifacts = optStringList(obj, "referencedHighImpactArtifacts", ctx),
             guaranteeGapCodes = optEnumList(obj, "guaranteeGapCodes", ctx),
             witnesses = optArray(obj, "witnesses", ctx)?.mapIndexed { idx, el -> decodeWitness(asObj(el, "$ctx.witnesses[$idx]"), "$ctx.witnesses[$idx]") }.orEmpty(),
+            appReachableEffects = optEnumList<JvmEffect>(obj, "appReachableEffects", ctx).toSortedSet(),
         )
 
     private fun decodeWitness(
@@ -288,13 +296,23 @@ internal object XrayReportJsonCodec {
                 }
             }
         val lineNumber = optPositiveInt(obj, "lineNumber", ctx)
+        val reachability = optEnum<XrayReachability>(obj, "reachability", ctx)
+        val callChain = optStringList(obj, "callChain", ctx)
+        val callChainLocations = optNullableStringList(obj, "callChainLocations", ctx)
+        if (callChainLocations.isNotEmpty() && callChainLocations.size != callChain.size) {
+            invalidInput(
+                "Mismatched callChainLocations length (${callChainLocations.size}) for callChain (${callChain.size}) at '$ctx.callChainLocations'",
+            )
+        }
         return XrayWitness(
             category = reqString(obj, "category", ctx),
             caller = reqString(obj, "caller", ctx),
             detail = reqString(obj, "detail", ctx),
-            callChain = optStringList(obj, "callChain", ctx),
+            callChain = callChain,
             sourceFile = sourceFile,
             lineNumber = lineNumber,
+            reachability = reachability,
+            callChainLocations = callChainLocations,
         )
     }
 
@@ -422,6 +440,33 @@ internal object XrayReportJsonCodec {
             prim.content
         }.orEmpty()
 
+    private fun optNullableStringList(
+        obj: JsonObject,
+        key: String,
+        ctx: String,
+    ): List<String?> =
+        optArray(obj, key, ctx)
+            ?.mapIndexed { idx, el ->
+            when (el) {
+                is JsonNull -> null
+                is JsonPrimitive -> {
+                    if (!el.isString) invalidInput("Expected JSON string or null at '$ctx.$key[$idx]'")
+                    val value = el.content
+                    if (parseValidatedSourceLocation(value) == null) {
+                        invalidInput("Invalid source location '$value' at '$ctx.$key[$idx]'")
+                    }
+                    value
+                }
+                is JsonObject, is JsonArray -> invalidInput("Expected JSON string or null at '$ctx.$key[$idx]'")
+            }
+        }.orEmpty()
+
+    private inline fun <reified E : Enum<E>> optEnum(
+        obj: JsonObject,
+        key: String,
+        ctx: String,
+    ): E? = optString(obj, key, ctx)?.let { value -> parseEnum(value, "$ctx.$key") }
+
     private inline fun <reified E : Enum<E>> reqEnum(
         obj: JsonObject,
         key: String,
@@ -438,6 +483,29 @@ internal object XrayReportJsonCodec {
         value: String,
         ctx: String,
     ): E = enumValues<E>().firstOrNull { it.name == value } ?: invalidInput("Unknown ${E::class.simpleName ?: "enum"} value '$value' at '$ctx'")
+
+    private fun validateAppPackagePrefix(raw: String) {
+        val hasUnsafeChars =
+            raw.isBlank() ||
+                raw.trim() != raw ||
+                raw.any(MarkdownSanitizer::isControlOrBidiChar) ||
+                raw.any(Char::isWhitespace) ||
+                '\\' in raw
+        if (hasUnsafeChars) {
+            invalidInput("Invalid appPackagePrefixes entry '$raw' at 'report.appPackagePrefixes'")
+        }
+        val rawSegments = raw.trimEnd('/').split('/')
+        val slashed = raw.replace('.', '/')
+        val withoutTrailing = slashed.trimEnd('/')
+        val invalidSegments =
+            slashed.startsWith('/') ||
+                withoutTrailing.isEmpty() ||
+                rawSegments.any { it == "." || it == ".." } ||
+                withoutTrailing.split('/').any { it.isEmpty() || it == "." || it == ".." }
+        if (invalidSegments) {
+            invalidInput("Invalid appPackagePrefixes entry '$raw' at 'report.appPackagePrefixes'")
+        }
+    }
 
     private fun invalidInput(
         message: String,

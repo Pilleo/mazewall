@@ -55,6 +55,7 @@ internal data class RtaPassContext(
     val disableBuiltinSuppressions: Boolean = false,
     val classToLibraryJar: Map<String, String> = emptyMap(),
     val libraryOriginsByJar: Map<String, LibraryJarOrigin> = emptyMap(),
+    val sinkCatalog: SinkCatalogTable = SinkCatalog.DEFAULT,
 )
 
 internal data class RtaPassOutput(
@@ -71,6 +72,7 @@ internal data class RtaPassOutput(
     val nativeMethods: Set<MethodSignature>,
     val rawSinkSites: List<RawSinkSite> = emptyList(),
     val appToLibraryEdges: List<AppLibraryBoundaryEdge> = emptyList(),
+    val witnessParentLines: Map<MethodSignature, Int?> = emptyMap(),
 )
 
 internal fun seedVirtualRoot(
@@ -445,24 +447,26 @@ internal object RtaPassHelpers {
     fun isInheritedConfigurableOpenChannel(
         callee: MethodSignature,
         hierarchy: HierarchyIndex,
+        sinkCatalog: SinkCatalogTable = hierarchy.sinkCatalog,
     ): Boolean =
-        SinkCatalog.isConfigurableOpenChannel(callee) ||
+        sinkCatalog.isConfigurableOpenChannel(callee) ||
             (
                 callee.name != "<init>" &&
                     hierarchy.supertypesPlusSelf(callee.owner).any { owner ->
-                        SinkCatalog.isConfigurableOpenChannel(MethodSignature(owner, callee.name, callee.descriptor))
+                        sinkCatalog.isConfigurableOpenChannel(MethodSignature(owner, callee.name, callee.descriptor))
                     }
             )
 
     fun isInheritedConfigurableRandomAccessFile(
         callee: MethodSignature,
         hierarchy: HierarchyIndex,
+        sinkCatalog: SinkCatalogTable = hierarchy.sinkCatalog,
     ): Boolean =
-        SinkCatalog.isConfigurableRandomAccessFile(callee) ||
+        sinkCatalog.isConfigurableRandomAccessFile(callee) ||
             (
                 callee.name != "<init>" &&
                     hierarchy.supertypesPlusSelf(callee.owner).any { owner ->
-                        SinkCatalog.isConfigurableRandomAccessFile(MethodSignature(owner, callee.name, callee.descriptor))
+                        sinkCatalog.isConfigurableRandomAccessFile(MethodSignature(owner, callee.name, callee.descriptor))
                     }
             )
 

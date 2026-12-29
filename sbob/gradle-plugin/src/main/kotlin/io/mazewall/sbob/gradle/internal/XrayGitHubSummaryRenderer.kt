@@ -2,6 +2,7 @@ package io.mazewall.sbob.gradle.internal
 
 import io.mazewall.sbob.core.XrayCompleteness
 import io.mazewall.sbob.core.XrayDiffReport
+import io.mazewall.sbob.core.XrayPolicyAuditSummary
 import io.mazewall.sbob.core.XrayProvenanceDiff
 
 // @ref: docs/architecture/proposal-sbob-xray-diff.md
@@ -9,6 +10,7 @@ import io.mazewall.sbob.core.XrayProvenanceDiff
 internal object XrayGitHubSummaryRenderer {
     const val MAX_GITHUB_SUMMARY_BYTES: Int = 900 * 1024
     private const val MAX_HEADER_VALUE_CHARS = 256
+    private const val MAX_AUDIT_SAMPLE_ENTRIES = 5
     private const val SHORT_SHA_LEN = 12
     private const val C0_END = 0x1F
     private const val DEL_CHAR = 0x7F
@@ -80,6 +82,7 @@ internal object XrayGitHubSummaryRenderer {
             sb.append("> **Note:** No prior baseline existed; baseline was bootstrapped from the candidate scan.\n\n")
         }
         appendProvenanceNotice(sb, diff.provenanceDiff)
+        appendPolicyAuditNotice(sb, diff.policyAudit)
         return sb.toString()
     }
 
@@ -117,20 +120,72 @@ internal object XrayGitHubSummaryRenderer {
             .append("`\n\n")
     }
 
-    private fun sanitizeToken(raw: String?): String {
-        if (raw.isNullOrBlank()) return "unknown"
+    private fun appendPolicyAuditNotice(
+        sb: StringBuilder,
+        policyAudit: XrayPolicyAuditSummary?,
+    ) {
+        if (policyAudit == null || (policyAudit.suppressedCount <= 0 && policyAudit.omittedWitnessCount <= 0)) {
+            return
+        }
+        sb
+            .append("> **Policy audit:** suppressed ")
+            .append(policyAudit.suppressedCount)
+            .append(" finding(s), omitted ")
+            .append(policyAudit.omittedWitnessCount)
+            .append(" witness frame(s)")
+        val sampleEntries = policyAudit.suppressedEntries.take(MAX_AUDIT_SAMPLE_ENTRIES)
+        if (sampleEntries.isNotEmpty()) {
+            sb.append(" - ")
+            sb.append(
+                sampleEntries.joinToString(", ") { entry ->
+                    val artifact = truncateChars(sanitizeToken(entry.artifactId), MAX_HEADER_VALUE_CHARS)
+                    val capability = truncateChars(sanitizeToken(entry.capability), MAX_HEADER_VALUE_CHARS)
+                    val reason = mdCode(truncateChars(sanitizeInline(entry.reason).trim().ifEmpty { "unknown" }, MAX_HEADER_VALUE_CHARS))
+                    "`$artifact` (`$capability`: $reason)"
+                },
+            )
+            val remaining = policyAudit.suppressedEntries.size - sampleEntries.size
+            if (remaining > 0) {
+                sb.append(" (+").append(remaining).append(" more)")
+            }
+        }
+        sb.append("\n\n")
+    }
+
+    private fun sanitizeToken(raw: String?): String = sanitizeInline(raw).replace("`", "").trim().ifEmpty { "unknown" }
+
+    private fun sanitizeInline(raw: String?): String {
+        if (raw == null) return ""
         val withoutOsc = ansiOscRegex.replace(raw, "")
         val withoutCsi = ansiCsiRegex.replace(withoutOsc, "")
         val stripped = ansiTwoCharEscapeRegex.replace(withoutCsi, "")
         return buildString(stripped.length) {
             for (ch in stripped) {
                 when {
-                    ch == '`' || isBidiChar(ch) -> Unit
+                    isBidiChar(ch) -> Unit
                     ch.code <= C0_END || ch.code in DEL_CHAR..C1_END -> append(' ')
                     else -> append(ch)
                 }
             }
-        }.trim().ifEmpty { "unknown" }
+        }
+    }
+
+    private fun mdCode(raw: String): String {
+        val base = sanitizeInline(raw).trim()
+        if (base.isEmpty()) return "`unknown`"
+        var longest = 0
+        var current = 0
+        for (ch in base) {
+            if (ch == '`') {
+                current++
+                if (current > longest) longest = current
+            } else {
+                current = 0
+            }
+        }
+        val fence = "`".repeat(longest + 1)
+        val padded = if (base.startsWith('`') || base.endsWith('`')) " $base " else base
+        return "$fence$padded$fence"
     }
 
     private fun isBidiChar(ch: Char): Boolean = ch == '\u061C' || ch in '\u200E'..'\u200F' || ch in '\u202A'..'\u202E' || ch in '\u2066'..'\u2069'

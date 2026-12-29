@@ -128,7 +128,7 @@ internal object XrayArtifactAnalyzer {
         ) {
             val list = witnessesByCategory.computeIfAbsent(category) { mutableListOf() }
             if (list.size >= maxWitnessesPerCategory) return
-            if (seenWitnessKeys.add("$category|$caller|$detail")) {
+            if (seenWitnessKeys.add("$category\u0000$caller\u0000$detail")) {
                 list.add(
                     XrayWitness(
                         category = category,
@@ -157,6 +157,7 @@ internal object XrayArtifactAnalyzer {
         options: DependencyXrayOptions,
         jdkIndex: JdkRuntimeIndex,
     ): XrayReport {
+        val sinkCatalog = SinkCatalog.withExtraSinks(options.extraSinksPaths)
         val hostFeature = Runtime.version().feature()
         val pinnedTarget =
             when {
@@ -165,10 +166,12 @@ internal object XrayArtifactAnalyzer {
                 else -> null
             }
         val allGaps = mutableListOf<XrayGuaranteeGap>().apply { addAll(loadResult.globalGaps) }
-        val analyzed = loadResult.units.map { analyzeUnit(it, pinnedTarget, options.maxWitnessesPerCategory, jdkIndex, allGaps) }
+        val analyzed = loadResult.units.map { analyzeUnit(it, pinnedTarget, options.maxWitnessesPerCategory, jdkIndex, sinkCatalog, allGaps) }
         val divergence = XrayDuplicateClassChecker.check(loadResult.units, pinnedTarget)
         divergence.gap?.let(allGaps::add)
         val finalizedReports = applyCrossJarPass(analyzed, divergence.collidingUnitIds, allGaps)
+        val reachabilityResult = XrayAppReachabilityPass.apply(finalizedReports, loadResult.units, pinnedTarget, options, jdkIndex, sinkCatalog)
+        reachabilityResult.gap?.let(allGaps::add)
         if (imageContext != null) {
             val shellNote = if (imageContext.shellWrappedEntrypoint) " and shell-wrapped ENTRYPOINT/CMD" else ""
             allGaps.add(
@@ -188,11 +191,12 @@ internal object XrayArtifactAnalyzer {
             subjectName = subjectName,
             completeness = completeness,
             imageContext = imageContext,
-            artifacts = finalizedReports.sortedBy { it.id },
+            artifacts = reachabilityResult.artifacts.sortedBy { it.id },
             unanalyzedArtifactCount = unanalyzedCount,
             guaranteeGaps = sortedGaps,
             analyzerVersion = SbobAnalyzerVersion.version,
-            catalogSha256 = SinkCatalog.catalogSha256,
+            catalogSha256 = sinkCatalog.catalogSha256,
+            appPackagePrefixes = reachabilityResult.normalizedAppPrefixes,
         )
     }
 
@@ -201,10 +205,11 @@ internal object XrayArtifactAnalyzer {
         pinnedTarget: Int?,
         maxWitnesses: Int,
         jdkIndex: JdkRuntimeIndex,
+        sinkCatalog: SinkCatalogTable,
         allGaps: MutableList<XrayGuaranteeGap>,
     ): AnalyzedEntry {
         val acc = ArtifactAccumulator(unit, maxWitnesses)
-        for ((tagPrefix, sliceUniverse) in selectSlices(unit, pinnedTarget)) analyzeSlice(sliceUniverse, tagPrefix, jdkIndex, acc)
+        for ((tagPrefix, sliceUniverse) in selectSlices(unit, pinnedTarget)) analyzeSlice(sliceUniverse, tagPrefix, jdkIndex, sinkCatalog, acc)
         val riskFlags = computeRiskFlags(unit, acc)
         val unitGaps = buildUnitGaps(unit, riskFlags, acc)
         allGaps.addAll(unitGaps)
@@ -327,10 +332,11 @@ internal object XrayArtifactAnalyzer {
         sliceUniverse: SnapshotUniverse,
         tagPrefix: String?,
         jdkIndex: JdkRuntimeIndex,
+        sinkCatalog: SinkCatalogTable,
         acc: ArtifactAccumulator,
     ) {
         val prefix = tagPrefix.orEmpty()
-        val outcome = RtaCallGraphEngine.analyzeSinglePassRaw(sliceUniverse, jdkIndex)
+        val outcome = RtaCallGraphEngine.analyzeSinglePassRaw(sliceUniverse, jdkIndex, sinkCatalog)
         val envScan = EnvAndRuntimeContractScanner.scan(sliceUniverse, outcome)
         val clinitOutput = RtaCallGraphEngine.analyzeClinitRaw(outcome.classHierarchy, sliceUniverse, jdkIndex)
         val allSliceMethods =
@@ -359,7 +365,7 @@ internal object XrayArtifactAnalyzer {
 
         recordSliceFindings(outcome, prefix, acc, sliceUrlContext)
         collectClinitEffects(clinitOutput, outcome.classHierarchy, prefix, acc, sliceUrlContext)
-        XrayBytecodeSweeper.sweepBytecodeSignals(outcome, sliceUniverse.allClassNames, jdkIndex, prefix, acc, sliceUrlContext)
+        XrayBytecodeSweeper.sweepBytecodeSignals(outcome, sliceUniverse.allClassNames, jdkIndex, prefix, acc, sliceUrlContext, sinkCatalog)
     }
 
     private fun recordSliceFindings(

@@ -51,6 +51,9 @@ internal class RtaPassRunner(
     private val queue = ArrayDeque<MethodSignature>()
     private val closure = RtaPassHelpers.ClassClosureQueues()
     private val witnessParents = LinkedHashMap<MethodSignature, MethodSignature?>()
+    private val witnessParentLines = LinkedHashMap<MethodSignature, Int?>()
+    private var currentMethod: MethodSignature? = null
+    private var replayingWaitlist: Boolean = false
     internal val callEdges = LinkedHashMap<MethodSignature, MutableSet<MethodSignature>>()
     private val reachableClasses = sortedSetOf<String>()
     private val triggeredConditions = HashSet<String>()
@@ -120,6 +123,7 @@ internal class RtaPassRunner(
             witnessParents = witnessParents,
             rawSinkSites = rawSinkSites,
             appToLibraryEdges = appToLibraryEdges,
+            witnessParentLines = witnessParentLines,
         )
     }
 
@@ -132,7 +136,15 @@ internal class RtaPassRunner(
             callEdges.computeIfAbsent(caller) { LinkedHashSet() }.add(sig)
         }
         if (visited.add(sig)) {
-            if (recordWitnessParents) witnessParents.putIfAbsent(sig, caller)
+            if (recordWitnessParents && !witnessParents.containsKey(sig)) {
+                witnessParents[sig] = caller
+                witnessParentLines[sig] =
+                    if (!replayingWaitlist && caller != null && caller == currentMethod) {
+                        currentCursor.lineNumber?.takeIf { it > 0 }
+                    } else {
+                        null
+                    }
+            }
             queue.addLast(sig)
         }
     }
@@ -250,11 +262,17 @@ internal class RtaPassRunner(
         val internalName = ClassStructureTypeExtractor.stripArrayComponent(rawName) ?: return
         closure.enqueueInit(internalName, caller)
         if (!instantiatedTypes.add(internalName)) return
-        for (ancestor in hierarchy.supertypesPlusSelf(internalName)) {
-            val pending = virtualWaitlist[ancestor] ?: continue
-            for ((sig, waitCaller) in pending) {
-                dispatchResolvedTarget(internalName, sig, waitCaller, bci = 0, lineNumber = null)
+        val prevReplaying = replayingWaitlist
+        replayingWaitlist = true
+        try {
+            for (ancestor in hierarchy.supertypesPlusSelf(internalName)) {
+                val pending = virtualWaitlist[ancestor] ?: continue
+                for ((sig, waitCaller) in pending) {
+                    dispatchResolvedTarget(internalName, sig, waitCaller, bci = 0, lineNumber = null)
+                }
             }
+        } finally {
+            replayingWaitlist = prevReplaying
         }
     }
 
@@ -364,12 +382,17 @@ internal class RtaPassRunner(
         val elements = code.elementList()
         val cursor = MethodLocationCursor()
         currentCursor = cursor
-        for (index in elements.indices) {
-            val el = elements[index]
-            if (el is LineNumber) cursor.lineNumber = el.line().takeIf { it > 0 }
-            inspectElement(sig, elements, index)
-            if (el is Instruction) cursor.bytecodeIndex += el.sizeInBytes()
-            drainClassWorklists()
+        currentMethod = sig
+        try {
+            for (index in elements.indices) {
+                val el = elements[index]
+                if (el is LineNumber) cursor.lineNumber = el.line().takeIf { it > 0 }
+                inspectElement(sig, elements, index)
+                if (el is Instruction) cursor.bytecodeIndex += el.sizeInBytes()
+                drainClassWorklists()
+            }
+        } finally {
+            currentMethod = null
         }
     }
 

@@ -3,6 +3,7 @@ package io.mazewall.sbob.gradle
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 
 // @ref: docs/architecture/proposal-sbob-dependency-xray.md
@@ -27,6 +28,10 @@ public abstract class XraySpec {
     public abstract val imageTag: Property<String>
     public abstract val maxWitnessesPerCategory: Property<Int>
     public abstract val targetJdkHome: DirectoryProperty
+    public abstract val entryClass: Property<String>
+    public abstract val appPackages: ListProperty<String>
+    public abstract val policyFile: RegularFileProperty
+    public abstract val extraSinksFiles: ConfigurableFileCollection
     public abstract val allowPartial: Property<Boolean>
     public abstract val jsonReportFile: RegularFileProperty
     public abstract val markdownReportFile: RegularFileProperty

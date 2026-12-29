@@ -37,6 +37,10 @@ internal object CliXrayCommand {
                 }
             }
         CliXrayOptionsSupport.validateOutputTargets(targets)
+        CliXrayOptionsSupport.rejectInputOutputCollisions(
+            targets,
+            options.extraSinksPaths.map { "--extra-sinks" to it },
+        )
         val report = CliXrayOptionsSupport.scanTarget(mode, targetPath, options)
         val renderedByFormat = mutableMapOf<XrayOutputFormat, String>()
         for ((_, fmt, dest) in multiOutputs) {

@@ -96,8 +96,8 @@ internal class RtaInvocationDispatcher(
                 recordEffects(caller, it, sinkCallee = target, originKind = SinkOriginKind.JDK_METHOD_HANDLE, bci = bci, lineNumber = line)
             }
         }
-        if (RtaPassHelpers.isInheritedConfigurableOpenChannel(target, runner.hierarchy) ||
-            RtaPassHelpers.isInheritedConfigurableRandomAccessFile(target, runner.hierarchy)
+        if (RtaPassHelpers.isInheritedConfigurableOpenChannel(target, runner.hierarchy, runner.hierarchy.sinkCatalog) ||
+            RtaPassHelpers.isInheritedConfigurableRandomAccessFile(target, runner.hierarchy, runner.hierarchy.sinkCatalog)
         ) {
             recordEffects(
                 caller,
@@ -220,22 +220,25 @@ internal class RtaInvocationDispatcher(
             resolved != null &&
                 (resolvedFlags and ClassFile.ACC_ABSTRACT) == 0 &&
                 ((resolvedModel?.flags()?.flagsMask() ?: 0) and ClassFile.ACC_INTERFACE) == 0
-        if (!isConcreteClassOverride && inheritedSinkEffects(declared).isEmpty()) {
-            val subtypeSig = MethodSignature(cls, declared.name, declared.descriptor)
-            val fx =
+        val subtypeSig = MethodSignature(cls, declared.name, declared.descriptor)
+        val declaredEffects = inheritedSinkEffects(declared)
+        val fx =
+            if (!isConcreteClassOverride && declaredEffects.isEmpty()) {
                 inheritedSinkEffects(subtypeSig).ifEmpty {
-                    if (RtaPassHelpers.isInheritedConfigurableOpenChannel(subtypeSig, runner.hierarchy) ||
-                        RtaPassHelpers.isInheritedConfigurableRandomAccessFile(subtypeSig, runner.hierarchy)
+                    if (RtaPassHelpers.isInheritedConfigurableOpenChannel(subtypeSig, runner.hierarchy, runner.hierarchy.sinkCatalog) ||
+                        RtaPassHelpers.isInheritedConfigurableRandomAccessFile(subtypeSig, runner.hierarchy, runner.hierarchy.sinkCatalog)
                     ) {
                         setOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE)
                     } else {
                         emptySet()
                     }
                 }
-            if (fx.isNotEmpty()) {
-                val targetCaller = waitCaller ?: subtypeSig
-                recordEffects(targetCaller, fx, sinkCallee = subtypeSig, bci = bci, lineNumber = lineNumber)
+            } else {
+                inheritedSinkEffects(subtypeSig) - declaredEffects
             }
+        if (fx.isNotEmpty()) {
+            val targetCaller = waitCaller ?: subtypeSig
+            recordEffects(targetCaller, fx, sinkCallee = subtypeSig, bci = bci, lineNumber = lineNumber)
         }
     }
 
@@ -259,11 +262,11 @@ internal class RtaInvocationDispatcher(
                 recordEffects(caller, it, sinkCallee = callee, bci = bci, lineNumber = line, occurrence = occurrence, argumentHint = hint)
             }
         }
-        if (RtaPassHelpers.isInheritedConfigurableOpenChannel(callee, runner.hierarchy)) {
-            val fx = BytecodeLookupHelpers.classifyChannelOpenEffects(elements, index)
+        if (RtaPassHelpers.isInheritedConfigurableOpenChannel(callee, runner.hierarchy, runner.hierarchy.sinkCatalog)) {
+            val fx = BytecodeLookupHelpers.classifyChannelOpenEffects(elements, index, runner.hierarchy.sinkCatalog)
             recordEffects(caller, fx, sinkCallee = callee, bci = bci, lineNumber = line, occurrence = occurrence, argumentHint = hint)
         }
-        if (RtaPassHelpers.isInheritedConfigurableRandomAccessFile(callee, runner.hierarchy)) {
+        if (RtaPassHelpers.isInheritedConfigurableRandomAccessFile(callee, runner.hierarchy, runner.hierarchy.sinkCatalog)) {
             val fx = BytecodeLookupHelpers.classifyRandomAccessFileMode(elements, index)
             recordEffects(caller, fx, sinkCallee = callee, bci = bci, lineNumber = line, occurrence = occurrence, argumentHint = hint)
         }
@@ -290,8 +293,17 @@ internal class RtaInvocationDispatcher(
 
     private fun inheritedSinkEffects(callee: MethodSignature): Set<JvmEffect> =
         runner.sinkMemo.getOrPut(callee) {
-            val direct = SinkCatalog.effectsForExactCall(callee)
-            if (direct.isNotEmpty() || callee.name == "<init>") direct else BytecodeLookupHelpers.walkSupertypesForSink(callee, runner.hierarchy)
+            val direct = runner.hierarchy.sinkCatalog.effectsForExactCall(callee)
+            if (callee.name == "<init>") {
+                direct
+            } else {
+                val inherited = BytecodeLookupHelpers.walkSupertypesForSink(callee, runner.hierarchy, runner.hierarchy.sinkCatalog)
+                when {
+                    inherited.isEmpty() -> direct
+                    direct.isEmpty() -> inherited
+                    else -> direct + inherited
+                }
+            }
         }
 
     private fun applyEscapeOutcome(

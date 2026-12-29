@@ -1,0 +1,359 @@
+name: Run SBoB Dependency X-Ray
+description: Runs the standalone SBoB CLI in xray (scan) or xray-diff (diff) mode with optional SHA-256 verification, GitHub step summary, and SARIF upload.
+
+inputs:
+    mode:
+        description: Execution mode (scan or diff)
+        required: false
+        default: "diff"
+    cli-jar:
+        description: Path to the prebuilt sbob-cli executable JAR
+        required: true
+    cli-jar-sha256:
+        description: Optional expected lowercase SHA-256 digest (64 hex chars) of cli-jar
+        required: false
+        default: ""
+    target-jar:
+        description: Path to the target JAR to analyze (mutually exclusive with target-dir)
+        required: false
+        default: ""
+    target-dir:
+        description: Path to the target directory to analyze (mutually exclusive with target-jar)
+        required: false
+        default: ""
+    baseline:
+        description: Path to the baseline X-Ray JSON file (required when mode is diff)
+        required: false
+        default: ""
+    policy:
+        description: Optional path to an advisory xray-policy.yaml file (diff mode only)
+        required: false
+        default: ""
+    extra-sinks:
+        description: Optional newline- or comma-separated list of union-only extra sink TSV files
+        required: false
+        default: ""
+    entry-class:
+        description: Optional application entry-point class for reachable X-Ray analysis
+        required: false
+        default: ""
+    app-packages:
+        description: Optional newline- or comma-separated list of application package prefixes
+        required: false
+        default: ""
+    fail-on-escalation:
+        description: Whether to fail with exit code 14 when capability escalation is detected (diff mode only; true or false)
+        required: false
+        default: "false"
+    allow-partial:
+        description: Whether to accept PARTIAL_UNVERIFIED scans without failing with exit code 21 (true or false)
+        required: false
+        default: "false"
+    sarif-out:
+        description: Output path for the SARIF report in diff mode
+        required: false
+        default: "sbob-xray.sarif"
+    upload-sarif:
+        description: Whether to upload the generated SARIF report to GitHub Code Scanning (diff mode only; true or false)
+        required: false
+        default: "false"
+    sarif-category:
+        description: Category passed to github/codeql-action/upload-sarif
+        required: false
+        default: "sbob-xray"
+    write-summary:
+        description: Whether to write a Markdown summary file and append it to GITHUB_STEP_SUMMARY (true or false)
+        required: false
+        default: "true"
+    summary-out:
+        description: Output path for the Markdown summary file
+        required: false
+        default: "sbob-xray-summary.md"
+
+outputs:
+    exit-code:
+        description: Exit code returned by the SBoB X-Ray CLI invocation (or validation failure code)
+        value: ${{ steps.run-xray.outputs.exit-code }}
+    sarif-file:
+        description: Path to the generated SARIF file when emitted in diff mode, otherwise empty
+        value: ${{ steps.run-xray.outputs.sarif-file }}
+    summary-file:
+        description: Path to the generated Markdown summary file when emitted, otherwise empty
+        value: ${{ steps.run-xray.outputs.summary-file }}
+
+runs:
+    using: composite
+    steps:
+        - name: Run SBoB X-Ray CLI
+          id: run-xray
+          shell: bash
+          env:
+              MODE: ${{ inputs.mode }}
+              CLI_JAR: ${{ inputs.cli-jar }}
+              CLI_JAR_SHA256: ${{ inputs.cli-jar-sha256 }}
+              TARGET_JAR: ${{ inputs.target-jar }}
+              TARGET_DIR: ${{ inputs.target-dir }}
+              BASELINE: ${{ inputs.baseline }}
+              POLICY: ${{ inputs.policy }}
+              EXTRA_SINKS: ${{ inputs.extra-sinks }}
+              ENTRY_CLASS: ${{ inputs.entry-class }}
+              APP_PACKAGES: ${{ inputs.app-packages }}
+              FAIL_ON_ESCALATION: ${{ inputs.fail-on-escalation }}
+              ALLOW_PARTIAL: ${{ inputs.allow-partial }}
+              SARIF_OUT: ${{ inputs.sarif-out }}
+              UPLOAD_SARIF: ${{ inputs.upload-sarif }}
+              SARIF_CATEGORY: ${{ inputs.sarif-category }}
+              WRITE_SUMMARY: ${{ inputs.write-summary }}
+              SUMMARY_OUT: ${{ inputs.summary-out }}
+          run: |
+              set -euo pipefail
+
+              write_outputs() {
+                  local code="$1"
+                  local sarif="$2"
+                  local has_sarif="$3"
+                  local summary="$4"
+                  if [[ -n "${GITHUB_OUTPUT:-}" && ! -L "$GITHUB_OUTPUT" ]]; then
+                      {
+                          printf 'exit-code=%s\n' "$code"
+                          printf 'sarif-file=%s\n' "$sarif"
+                          printf 'has-sarif=%s\n' "$has_sarif"
+                          printf 'summary-file=%s\n' "$summary"
+                      } >> "$GITHUB_OUTPUT"
+                  fi
+              }
+
+              append_bounded_summary() {
+                  local file="$1"
+                  local dest="$2"
+                  local max_bytes=921600
+                  if [[ "$MODE" == "diff" ]]; then
+                      {
+                          cat -- "$file"
+                          printf '\n'
+                      } >> "$dest"
+                      return 0
+                  fi
+                  local size
+                  size="$(wc -c < "$file" | tr -d '[:space:]')"
+                  if (( size + 1 <= max_bytes )); then
+                      {
+                          cat -- "$file"
+                          printf '\n'
+                      } >> "$dest"
+                      return 0
+                  fi
+                  local safe_file="${file//\`/}"
+                  local notice
+                  notice=$'\n\n> _Truncated to stay within GitHub Step Summary size limits (see `'"${safe_file}"$'` artifact)._\n'
+                  local notice_bytes
+                  notice_bytes="$(LC_ALL=C printf '%s' "$notice" | wc -c | tr -d '[:space:]')"
+                  local budget=$(( max_bytes - notice_bytes ))
+                  if (( budget > 0 )); then
+                      if command -v python3 >/dev/null 2>&1; then
+                          python3 -c 'import sys; f = open(sys.argv[1], "rb"); d = f.read(int(sys.argv[2])); f.close(); nl = d.rfind(b"\n"); d = d[:nl] if nl >= 0 else d.decode("utf-8", "ignore").encode("utf-8"); sys.stdout.buffer.write(d)' "$file" "$budget" >> "$dest"
+                      else
+                          LC_ALL=C head -c "$budget" -- "$file" | awk '{ if (has) printf "%s\n", prev; prev = $0; has = 1 }' >> "$dest"
+                      fi
+                  fi
+                  printf '%s' "$notice" >> "$dest"
+              }
+
+              fail() {
+                  local msg="$1"
+                  local code="${2:-1}"
+                  echo "ERROR: $msg" >&2
+                  write_outputs "$code" "" "false" ""
+                  exit "$code"
+              }
+
+              validate_boolean() {
+                  local name="$1"
+                  local val="$2"
+                  case "$val" in
+                      true|false) ;;
+                      *) fail "Invalid boolean for ${name}: expected 'true' or 'false'" 2 ;;
+                  esac
+              }
+
+              reject_newlines() {
+                  local name="$1"
+                  local val="$2"
+                  if [[ "$val" == *$'\n'* || "$val" == *$'\r'* ]]; then
+                      fail "Input ${name} must not contain newline characters" 2
+                  fi
+              }
+
+              append_list_flag() {
+                  local flag="$1"
+                  local raw="$2"
+                  local require_file="$3"
+                  local line item
+                  local -a parts=()
+                  [[ -z "$raw" ]] && return 0
+                  while IFS= read -r line || [[ -n "$line" ]]; do
+                      line="${line%$'\r'}"
+                      [[ -z "$line" ]] && continue
+                      parts=()
+                      IFS=',' read -r -a parts <<< "$line"
+                      for item in ${parts[@]+"${parts[@]}"}; do
+                          item="${item#"${item%%[![:space:]]*}"}"
+                          item="${item%"${item##*[![:space:]]}"}"
+                          [[ -z "$item" ]] && continue
+                          if [[ "$require_file" == "true" && ! -f "$item" ]]; then
+                              fail "${flag} file does not exist or is not a regular file: $item" 1
+                          fi
+                          args+=("$flag" "$item")
+                      done
+                  done <<< "$raw"
+              }
+
+              case "$MODE" in
+                  scan|diff) ;;
+                  *) fail "Invalid mode: expected 'scan' or 'diff'" 2 ;;
+              esac
+              validate_boolean "fail-on-escalation" "$FAIL_ON_ESCALATION"
+              validate_boolean "allow-partial" "$ALLOW_PARTIAL"
+              validate_boolean "upload-sarif" "$UPLOAD_SARIF"
+              validate_boolean "write-summary" "$WRITE_SUMMARY"
+
+              reject_newlines "cli-jar" "$CLI_JAR"
+              reject_newlines "target-jar" "$TARGET_JAR"
+              reject_newlines "target-dir" "$TARGET_DIR"
+              reject_newlines "baseline" "$BASELINE"
+              reject_newlines "policy" "$POLICY"
+              reject_newlines "entry-class" "$ENTRY_CLASS"
+              reject_newlines "sarif-out" "$SARIF_OUT"
+              reject_newlines "sarif-category" "$SARIF_CATEGORY"
+              reject_newlines "summary-out" "$SUMMARY_OUT"
+
+              command -v java >/dev/null || fail "java runtime missing on runner" 1
+
+              if [[ -z "$CLI_JAR" ]]; then
+                  fail "cli-jar input is required" 2
+              fi
+              if [[ ! -f "$CLI_JAR" ]]; then
+                  fail "cli-jar does not exist or is not a regular file: $CLI_JAR" 1
+              fi
+
+              if [[ -n "$CLI_JAR_SHA256" ]]; then
+                  if ! (export LC_ALL=C; [[ ${#CLI_JAR_SHA256} -eq 64 && "$CLI_JAR_SHA256" =~ ^[0-9a-f]{64}$ ]]); then
+                      fail "Invalid cli-jar-sha256 digest: expected 64 lowercase hex characters" 2
+                  fi
+                  command -v sha256sum >/dev/null || fail "sha256sum utility missing on runner" 1
+                  printf '%s  %s\n' "$CLI_JAR_SHA256" "$CLI_JAR" | sha256sum -c - || fail "SHA-256 verification failed for cli-jar" 1
+              fi
+
+              if [[ -n "$TARGET_JAR" && -n "$TARGET_DIR" ]]; then
+                  fail "Specify exactly one of target-jar or target-dir, not both" 2
+              fi
+              if [[ -z "$TARGET_JAR" && -z "$TARGET_DIR" ]]; then
+                  fail "Specify exactly one of target-jar or target-dir" 2
+              fi
+
+              declare -a args=()
+              if [[ "$MODE" == "diff" ]]; then
+                  if [[ -z "$BASELINE" ]]; then
+                      fail "baseline input is required when mode is 'diff'" 2
+                  fi
+                  if [[ ! -f "$BASELINE" ]]; then
+                      fail "baseline file does not exist or is not a regular file: $BASELINE" 1
+                  fi
+                  args=(xray-diff --baseline "$BASELINE")
+              else
+                  if [[ -n "$BASELINE" ]]; then
+                      fail "baseline input is only supported when mode is 'diff'" 2
+                  fi
+                  if [[ "$FAIL_ON_ESCALATION" == "true" ]]; then
+                      fail "fail-on-escalation is only supported when mode is 'diff'" 2
+                  fi
+                  if [[ -n "$POLICY" ]]; then
+                      fail "policy input is only supported when mode is 'diff'" 2
+                  fi
+                  if [[ "$UPLOAD_SARIF" == "true" ]]; then
+                      fail "upload-sarif is only supported when mode is 'diff'" 2
+                  fi
+                  args=(xray)
+              fi
+
+              if [[ -n "$TARGET_JAR" ]]; then
+                  if [[ ! -f "$TARGET_JAR" ]]; then
+                      fail "target-jar does not exist or is not a regular file: $TARGET_JAR" 1
+                  fi
+                  args+=(--jar "$TARGET_JAR")
+              else
+                  if [[ ! -d "$TARGET_DIR" ]]; then
+                      fail "target-dir does not exist or is not a directory: $TARGET_DIR" 1
+                  fi
+                  args+=(--dir "$TARGET_DIR")
+              fi
+
+              if [[ -n "$POLICY" ]]; then
+                  if [[ ! -f "$POLICY" ]]; then
+                      fail "policy file does not exist or is not a regular file: $POLICY" 1
+                  fi
+                  args+=(--policy "$POLICY")
+              fi
+
+              append_list_flag "--extra-sinks" "$EXTRA_SINKS" "true"
+
+              if [[ -n "$ENTRY_CLASS" ]]; then
+                  args+=(--entry-class "$ENTRY_CLASS")
+              fi
+
+              append_list_flag "--app-package" "$APP_PACKAGES" "false"
+
+              if [[ "$ALLOW_PARTIAL" == "true" ]]; then
+                  args+=(--allow-partial)
+              fi
+
+              if [[ "$MODE" == "diff" ]]; then
+                  if [[ "$FAIL_ON_ESCALATION" == "true" ]]; then
+                      args+=(--fail-on-escalation)
+                  fi
+                  if [[ -n "$SARIF_OUT" ]]; then
+                      args+=(--sarif-out "$SARIF_OUT")
+                  fi
+                  if [[ "$WRITE_SUMMARY" == "true" && -n "$SUMMARY_OUT" ]]; then
+                      args+=(--github-summary "$SUMMARY_OUT")
+                  fi
+              else
+                  if [[ "$WRITE_SUMMARY" == "true" && -n "$SUMMARY_OUT" ]]; then
+                      args+=(--markdown-out "$SUMMARY_OUT")
+                  fi
+              fi
+
+              set +e
+              java -Dfile.encoding=UTF-8 -Dsun.jnu.encoding=UTF-8 -jar "$CLI_JAR" "${args[@]}"
+              exit_code=$?
+              set -e
+
+              has_sarif="false"
+              sarif_file=""
+              summary_file=""
+              case "$exit_code" in
+                  0|14|21)
+                      if [[ "$MODE" == "diff" && -n "$SARIF_OUT" && -f "$SARIF_OUT" && ! -L "$SARIF_OUT" && -s "$SARIF_OUT" ]]; then
+                          has_sarif="true"
+                          sarif_file="$SARIF_OUT"
+                      fi
+                      if [[ "$WRITE_SUMMARY" == "true" && -n "$SUMMARY_OUT" && -f "$SUMMARY_OUT" && ! -L "$SUMMARY_OUT" ]]; then
+                          summary_file="$SUMMARY_OUT"
+                      fi
+                      ;;
+              esac
+
+              write_outputs "$exit_code" "$sarif_file" "$has_sarif" "$summary_file"
+
+              if [[ "$WRITE_SUMMARY" == "true" && -n "$summary_file" && -n "${GITHUB_STEP_SUMMARY:-}" && ! -L "$GITHUB_STEP_SUMMARY" ]]; then
+                  append_bounded_summary "$summary_file" "$GITHUB_STEP_SUMMARY"
+              fi
+
+              exit "$exit_code"
+
+        - name: Upload SARIF to GitHub Code Scanning
+          if: "!cancelled() && inputs.upload-sarif == 'true' && inputs.mode == 'diff' && steps.run-xray.outputs.has-sarif == 'true'"
+          uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+          with:
+              sarif_file: ${{ steps.run-xray.outputs.sarif-file }}
+              category: ${{ inputs.sarif-category }}
