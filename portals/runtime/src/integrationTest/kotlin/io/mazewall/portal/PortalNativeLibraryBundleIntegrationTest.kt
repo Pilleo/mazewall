@@ -137,8 +137,29 @@ class PortalNativeLibraryBundleIntegrationTest {
             PortalNativeLibraryBundle.verifyPinnedStagingDir(staged.stagingDir)
             assertEquals(1, staged.stagedLibraries.size)
             val stagedSo = staged.stagedLibraries.keys.single()
+            assertEquals(staged.stagingDir, stagedSo.parent)
             assertTrue(Files.isRegularFile(stagedSo))
+            assertEquals(
+                EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_EXECUTE),
+                Files.getPosixFilePermissions(stagedSo),
+            )
             assertEquals(soSha, PortalNativeImageAttestation.computeSha256(stagedSo))
+
+            val stagedAdapter = staged.adapterModule.jarPath
+            assertEquals(staged.stagingDir, stagedAdapter.parent)
+            assertEquals("adapter.jar", stagedAdapter.fileName.toString())
+            assertTrue(Files.isRegularFile(stagedAdapter))
+            assertEquals(
+                EnumSet.of(PosixFilePermission.OWNER_READ),
+                Files.getPosixFilePermissions(stagedAdapter),
+            )
+            assertEquals(adapterSha, PortalNativeImageAttestation.computeSha256(stagedAdapter))
+
+            // Deleting original source files after verifyAndStage must not affect sealed staged copies.
+            Files.delete(soFile)
+            Files.delete(adapterJar)
+            assertEquals(soSha, PortalNativeImageAttestation.computeSha256(stagedSo))
+            assertEquals(adapterSha, PortalNativeImageAttestation.computeSha256(stagedAdapter))
         } finally {
             PortalNativeLibraryBundle.deleteStagedDir(staged.stagingDir)
         }

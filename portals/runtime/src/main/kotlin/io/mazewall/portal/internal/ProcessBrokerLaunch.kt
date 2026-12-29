@@ -612,7 +612,9 @@ internal class WorkerLaunchPreparer(
             PreExecLaunchMetadata(
                 landlockCanary = landlockCanary,
                 policyBaseline = PortalWorkerReady.preExecBaselineForAbi(resolvedLaunch.landlockAbi, allowScratchFsWrites = scratchDir != null),
-                resolvedClasspath = moduleSplit.modulePath.joinToString(File.pathSeparator) { it.toString() },
+                resolvedClasspath =
+                    (moduleSplit.modulePath + listOfNotNull(nativeLibBundle?.adapterModule?.jarPath))
+                        .joinToString(File.pathSeparator) { it.toString() },
                 workerBundle = workerBundle,
                 aotCache = resolvedAotCache,
             )
