@@ -11,6 +11,7 @@ import io.mazewall.portal.PortalDenialRecord;
 import io.mazewall.portal.PortalDenialSource;
 import io.mazewall.portal.PortalInvocationEvidence;
 import io.mazewall.portal.PortalRemoteCallException;
+import io.mazewall.portal.PortalRuntimeOptions;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -29,7 +30,11 @@ public final class PortalLandlockAuditConsumer {
         ProcessHandle worker;
         var config = JavaDigestConsumer.configuration();
         try (var runtime = observing
-                ? PortalRuntime.open(config, new PortalDenialObservation(Path.of(args[1]), "root", true))
+                ? PortalRuntime.open(
+                        config,
+                        PortalRuntimeOptions.builder()
+                                .observation(new PortalDenialObservation(Path.of(args[1]), "root", true))
+                                .build())
                 : PortalRuntime.open(config)) {
             worker = JavaDigestConsumer.readyWorker(runtime);
             System.out.println("FIXTURE_WORKER_PID=" + worker.pid());

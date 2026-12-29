@@ -4,6 +4,7 @@ import io.mazewall.portal.PortalCapacityBudget;
 import io.mazewall.portal.PortalCapacityPlan;
 import io.mazewall.portal.PortalRuntime;
 import io.mazewall.portal.PortalRuntimeConfig;
+import io.mazewall.portal.PortalRuntimeOptions;
 import io.mazewall.portal.PortalWorkerProfile;
 
 public final class JavaCapacityConsumer {
@@ -12,15 +13,19 @@ public final class JavaCapacityConsumer {
     }
 
     public static PortalRuntime open(PortalRuntimeConfig config) {
-        return PortalRuntime.open(config, new PortalCapacityBudget(3, null));
+        return PortalRuntime.open(
+                config,
+                PortalRuntimeOptions.builder()
+                        .capacityBudget(new PortalCapacityBudget(3, null))
+                        .build());
     }
 
     public static PortalWorkerProfile legacyProfile() {
-        return new PortalWorkerProfile(null, null, null).copy(null, null, null);
+        return PortalWorkerProfile.defaults();
     }
 
     public static PortalWorkerProfile taskLimitedProfile() {
-        return new PortalWorkerProfile(null, null, null, 32).copy(null, null, null, 32);
+        return PortalWorkerProfile.builder().maxTasks(32).build();
     }
 
     private JavaCapacityConsumer() {}

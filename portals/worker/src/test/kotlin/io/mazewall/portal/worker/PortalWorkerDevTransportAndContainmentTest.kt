@@ -288,7 +288,6 @@ internal class PortalWorkerDevTransportAndContainmentTest {
         assertEquals("/tmp/dev.sock", devPlan.socketPath)
         assertEquals(Path.of("/tmp/dev.sock"), devPlan.devUncontainedSocket)
         assertFalse(devPlan.seccompOnly)
-        assertNull(devPlan.devReattachSocket)
 
         val seccompDecision =
             PortalWorkerLaunchArgs.parseWorkerLaunchPlan(
@@ -370,30 +369,6 @@ internal class PortalWorkerDevTransportAndContainmentTest {
                 Arguments.of(
                     "seccomp-only-with-audit-canary",
                     arrayOf("/sock", PortalWorkerArgs.SECCOMP_ONLY, PortalWorkerArgs.AUDIT_CANARY, "/tmp/canary"),
-                ),
-                Arguments.of(
-                    "reattach-with-seccomp-only",
-                    arrayOf(PortalWorkerArgs.DEV_REATTACH_SOCKET, "/a", PortalWorkerArgs.SECCOMP_ONLY),
-                ),
-                Arguments.of(
-                    "reattach-with-dev-uncontained",
-                    arrayOf(PortalWorkerArgs.DEV_REATTACH_SOCKET, "/a", PortalWorkerArgs.DEV_UNCONTAINED_SOCKET, "/b"),
-                ),
-                Arguments.of(
-                    "reattach-with-pre-exec",
-                    arrayOf(PortalWorkerArgs.DEV_REATTACH_SOCKET, "/a", PortalWorkerArgs.PRE_EXEC_LANDLOCK),
-                ),
-                Arguments.of(
-                    "reattach-with-parent-session",
-                    arrayOf(PortalWorkerArgs.DEV_REATTACH_SOCKET, "/a", PortalWorkerArgs.PARENT_SESSION, "s1"),
-                ),
-                Arguments.of(
-                    "reattach-with-inherited-fd",
-                    arrayOf("inherited-fd:3", PortalWorkerArgs.DEV_REATTACH_SOCKET, "/a", "--inherited-fd", "3"),
-                ),
-                Arguments.of(
-                    "reattach-with-isolated-launch-id",
-                    arrayOf(PortalWorkerArgs.DEV_REATTACH_SOCKET, "/a", PortalWorkerArgs.ISOLATED_LAUNCH_ID, SAMPLE_UUID.toString()),
                 ),
             )
     }

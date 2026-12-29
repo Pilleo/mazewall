@@ -9,10 +9,10 @@ import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.portal.PortalWorkerLifecycle
 import io.mazewall.portal.spi.PortalChannel
 import java.nio.file.Path
-import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
 
-private val nextWorkerEpoch = AtomicLong(1L)
+private val nextWorkerEpoch = AtomicInteger(1)
 
 internal data class AcquiredWorker(
     val slot: WorkerSlot,
@@ -34,7 +34,7 @@ internal class WorkerSlot(
     server: BrokerServerTarget?,
     val pump: PortalWorkerOutput,
     val direct: DirectWorkerResources?,
-    val workerEpoch: Long = nextWorkerEpoch.getAndIncrement(),
+    val workerEpoch: Int = nextWorkerEpoch.getAndIncrement(),
 ) {
     internal constructor(
         process: PortalWorkerLaunchHandle,
@@ -42,7 +42,7 @@ internal class WorkerSlot(
         server: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>?,
         pump: PortalWorkerOutput,
         direct: DirectWorkerResources?,
-        workerEpoch: Long = nextWorkerEpoch.getAndIncrement(),
+        workerEpoch: Int = nextWorkerEpoch.getAndIncrement(),
     ) : this(
         process = process,
         channel = PortalBrokerTransport.LinuxFfm(channel),

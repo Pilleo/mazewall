@@ -100,7 +100,7 @@ public object RuntimePortalSynthesizer {
     // SUPPRESSION-RATIONALE: [host-boundary] Isolate host decode Exceptions so PortalProtocolViolation.report() always escalates to PortalMalformedPayloadException while ordinary host exceptions propagate.
     @Suppress("TooGenericExceptionCaught")
     public fun <T> withProtocolViolationFrame(
-        workerEpoch: Long,
+        workerEpoch: Int,
         onViolation: (String) -> Unit,
         action: () -> T,
     ): T {

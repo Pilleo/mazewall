@@ -12,7 +12,7 @@ import kotlin.test.assertTrue
 class PortalServiceHealthTest {
     @ParameterizedTest(name = "PortalServiceHealth supports value semantics for {0}")
     @EnumSource(PortalServiceHealthState::class)
-    fun `PortalServiceHealth supports properties copy destructuring equality and toString`(state: PortalServiceHealthState) {
+    fun `PortalServiceHealth supports properties copy equality and toString`(state: PortalServiceHealthState) {
         val lifecycle = PortalWorkerLifecycle(PortalWorkerLifecycleState.STARTED, pid = 123L, detail = "ready")
         val health = PortalServiceHealth(
             isolationGroup = "grp-a",
@@ -25,16 +25,15 @@ class PortalServiceHealthTest {
             workerPids = listOf(123L),
             lastInvocation = null,
         )
-        val (grp, mode, st, profile, workerProfile, cgroupUsage, lastLifecycle, pids, lastInvocation) = health
-        assertEquals("grp-a", grp)
-        assertEquals(PortalInstanceMode.STATEFUL_SINGLETON, mode)
-        assertEquals(state, st)
-        assertEquals("restricted", profile)
-        assertEquals(null, workerProfile)
-        assertEquals(emptyList(), cgroupUsage)
-        assertEquals(lifecycle, lastLifecycle)
-        assertEquals(listOf(123L), pids)
-        assertEquals(null, lastInvocation)
+        assertEquals("grp-a", health.isolationGroup)
+        assertEquals(PortalInstanceMode.STATEFUL_SINGLETON, health.instanceMode)
+        assertEquals(state, health.state)
+        assertEquals("restricted", health.policyProfile)
+        assertEquals(null, health.workerProfile)
+        assertEquals(emptyList(), health.cgroupUsage)
+        assertEquals(lifecycle, health.lastWorkerLifecycle)
+        assertEquals(listOf(123L), health.workerPids)
+        assertEquals(null, health.lastInvocation)
 
         val same = health.copy()
         assertEquals(health, same)
@@ -46,13 +45,12 @@ class PortalServiceHealthTest {
 
     @ParameterizedTest(name = "PortalWorkerLifecycle supports value semantics for {0}")
     @EnumSource(PortalWorkerLifecycleState::class)
-    fun `PortalWorkerLifecycle supports properties copy destructuring equality and toString`(state: PortalWorkerLifecycleState) {
+    fun `PortalWorkerLifecycle supports properties copy equality and toString`(state: PortalWorkerLifecycleState) {
         val pid = if (state == PortalWorkerLifecycleState.STARTED) 42L else null
         val lifecycle = PortalWorkerLifecycle(state = state, pid = pid, detail = "detail-$state")
-        val (s, p, d) = lifecycle
-        assertEquals(state, s)
-        assertEquals(pid, p)
-        assertEquals("detail-$state", d)
+        assertEquals(state, lifecycle.state)
+        assertEquals(pid, lifecycle.pid)
+        assertEquals("detail-$state", lifecycle.detail)
 
         val copy = lifecycle.copy()
         assertEquals(lifecycle, copy)

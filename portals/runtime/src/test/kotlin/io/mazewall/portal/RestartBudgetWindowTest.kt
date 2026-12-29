@@ -69,6 +69,10 @@ class RestartBudgetWindowTest {
         assertFailsWith<IllegalArgumentException> {
             PortalRestartBudget.builder(1, Duration.ofSeconds(1)).maxCallRestarts(-1).build()
         }
+        val ctorDefaultMax = PortalRestartBudget(3, Duration.ofSeconds(10), initialBackoff = Duration.ofMillis(250))
+        assertEquals(Duration.ofMillis(250), ctorDefaultMax.maxBackoff)
+        val builderDefaultMax = PortalRestartBudget.builder(3, Duration.ofSeconds(10)).initialBackoff(Duration.ofMillis(250)).build()
+        assertEquals(ctorDefaultMax, builderDefaultMax)
     }
 
     @Test

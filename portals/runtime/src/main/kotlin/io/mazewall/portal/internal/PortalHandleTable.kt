@@ -1,7 +1,7 @@
 package io.mazewall.portal.internal
 
-import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalHandleToken
 import io.mazewall.portal.PortalInvocationEvidence
@@ -16,7 +16,7 @@ import kotlin.concurrent.withLock
  * newly allocated handle. Removed and retired [AutoCloseable] instances are closed outside
  * the table lock so arbitrary cleanup logic cannot deadlock table operations.
  */
-@OptIn(MazewallExperimental::class)
+@OptIn(MazewallInternal::class)
 internal class PortalHandleTable(
     val workerEpoch: Int,
     val maxEntries: Int = DEFAULT_MAX_ENTRIES,

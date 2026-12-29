@@ -3,6 +3,7 @@
 
 package io.mazewall.portal
 
+import io.mazewall.portal.internal.PortalCachePaths
 import io.mazewall.portal.internal.PortalWorkerModulePath
 import io.mazewall.portal.spi.ClasspathTrustContext
 import io.mazewall.portal.spi.FileIdentity
@@ -53,7 +54,6 @@ public data class ResolvedPortalClasspath internal constructor(
 public object PortalClasspath {
     public const val WORKER_DEPS_RESOURCE: String = PortalClasspathSnapshots.WORKER_DEPS_RESOURCE
     private const val WORKER_MAIN_CLASS: String = "io.mazewall.portal.worker.PortalWorkerMain"
-    private const val CACHE_DIR_PROPERTY: String = "io.mazewall.portal.cacheDir"
 
     /**
      * Returns the default owner-only `0700` cache directory for portal classpath snapshots.
@@ -62,14 +62,7 @@ public object PortalClasspath {
      * `$user.home/.cache/mazewall/portal-classpath`, or a UID-scoped path under `java.io.tmpdir`.
      */
     @JvmStatic
-    public fun defaultCacheDirectory(): Path =
-        resolveDefaultCacheDirectory(
-            configuredProperty = System.getProperty(CACHE_DIR_PROPERTY),
-            xdgCacheHome = System.getenv("XDG_CACHE_HOME"),
-            userHome = System.getProperty("user.home"),
-            tmpDir = System.getProperty("java.io.tmpdir"),
-            uid = PosixPathTrust.currentUid(),
-        )
+    public fun defaultCacheDirectory(): Path = PortalCachePaths.defaultClasspathCache()
 
     internal fun resolveDefaultCacheDirectory(
         configuredProperty: String?,
@@ -77,60 +70,14 @@ public object PortalClasspath {
         userHome: String?,
         tmpDir: String?,
         uid: Long,
-    ): Path {
-        val configured = configuredProperty?.takeIf(String::isNotBlank)?.let(Path::of)
-        if (configured != null) return configured
-        val xdg =
-            xdgCacheHome
-                ?.takeIf(String::isNotBlank)
-                ?.let(Path::of)
-                ?.takeIf(Path::isAbsolute)
-                ?.resolve("mazewall")
-                ?.resolve("portal-classpath")
-                ?.takeIf { hasTrustedExistingAncestor(it, uid) }
-        val home =
-            userHome
-                ?.takeIf(String::isNotBlank)
-                ?.let(Path::of)
-                ?.takeIf(Path::isAbsolute)
-                ?.resolve(".cache")
-                ?.resolve("mazewall")
-                ?.resolve("portal-classpath")
-                ?.takeIf { hasTrustedExistingAncestor(it, uid) }
-        return xdg ?: home ?: resolveTmpFallbackCacheDirectory(tmpDir, uid)
-    }
-
-    private fun resolveTmpFallbackCacheDirectory(
-        tmpDir: String?,
-        uid: Long,
-    ): Path {
-        require(!tmpDir.isNullOrBlank()) {
-            "java.io.tmpdir must be configured for portal classpath cache fallback"
-        }
-        val tmpPath = Path.of(tmpDir).toAbsolutePath()
-        RawPortalClasspathValidation.requireNoSymlinkChain(tmpPath, "portalClasspathTmpDir")
-        val normalizedTmp = tmpPath.normalize()
-        RawPortalClasspathValidation.requireNoSymlinkChain(normalizedTmp, "portalClasspathTmpDir")
-        require(VerifiedWorkerCache.isTrustedAncestorChain(normalizedTmp, uid)) {
-            "portal classpath fallback temporary directory has an untrusted ancestor chain: $normalizedTmp"
-        }
-        val fallback = normalizedTmp.resolve("mazewall-portal-classpath-$uid")
-        if (Files.exists(fallback, NOFOLLOW_LINKS)) {
-            PortalClasspathSnapshots.verifyPrivateOwnerDirectory(fallback, uid, "portal classpath fallback cache directory")
-        }
-        return fallback
-    }
-
-    private fun hasTrustedExistingAncestor(
-        candidate: Path,
-        uid: Long,
-    ): Boolean {
-        var existing: Path? = candidate.toAbsolutePath().normalize()
-        while (existing != null && !Files.exists(existing, NOFOLLOW_LINKS)) {
-            existing = existing.parent
-        }
-        return existing != null && VerifiedWorkerCache.isTrustedAncestorChain(existing, uid)
-    }
+    ): Path =
+        PortalCachePaths.resolveClasspathCache(
+            configuredProperty = configuredProperty,
+            xdgCacheHome = xdgCacheHome,
+            userHome = userHome,
+            tmpDir = tmpDir,
+            uid = uid,
+        )
 
     /**
      * Resolves `--module-path` and `--guest-classpath` entries for [contract], snapshotting

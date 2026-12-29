@@ -46,17 +46,11 @@ internal object PortalWorkerLaunchArgs {
         }
         val logSeccompDenials = PortalWorkerArgs.singleFlag(args, PortalWorkerArgs.LOG_SECCOMP_DENIALS)
         val auditCanary = parseAuditCanary(args)
-        val devReattachSocket = PortalWorkerDevReattach.parse(args)
-        val effectiveIdleTimeoutMs =
-            io.mazewall.portal.PortalDevReattach.effectiveTimeoutMs(
-                configuredTimeoutMs = idleTimeoutMs,
-                devReattachActive = devReattachSocket != null,
-            )
         val plan =
             PortalWorkerMain.WorkerLaunchPlan(
-                socketPath = devUncontainedSocket?.toString() ?: devReattachSocket?.toString() ?: args[0],
+                socketPath = devUncontainedSocket?.toString() ?: args[0],
                 preExec = preExec,
-                idleTimeoutMs = effectiveIdleTimeoutMs,
+                idleTimeoutMs = idleTimeoutMs,
                 rawConfig = rawConfig,
                 parentSession = parentSession,
                 parentTimeoutMs = parent.timeoutMs,
@@ -73,7 +67,6 @@ internal object PortalWorkerLaunchArgs {
                 inheritedFd = inheritedFd,
                 maxOpenFiles = maxOpenFiles,
                 logSeccompDenials = logSeccompDenials,
-                devReattachSocket = devReattachSocket,
                 seccompOnly = seccompOnly,
                 devUncontainedSocket = devUncontainedSocket,
             )
@@ -103,18 +96,6 @@ internal object PortalWorkerLaunchArgs {
         val hasRequireCgroupFlag = plan.requireCgroup || PortalWorkerArgs.REQUIRE_CGROUP in args
         val hasMaxOpenFilesFlag = plan.maxOpenFiles != null || PortalWorkerArgs.WORKER_MAX_OPEN_FILES in args
         val hasInheritedFdFlag = plan.inheritedFd != null || "--inherited-fd" in args
-        if (plan.devReattachSocket != null) {
-            require(plan.preExec is PortalWorkerMain.PreExecMode.Disabled) {
-                "${PortalWorkerArgs.DEV_REATTACH_SOCKET} cannot be combined with ${PortalWorkerArgs.PRE_EXEC_LANDLOCK}"
-            }
-            require(!plan.seccompOnly) { "${PortalWorkerArgs.DEV_REATTACH_SOCKET} cannot be combined with ${PortalWorkerArgs.SECCOMP_ONLY}" }
-            require(plan.devUncontainedSocket == null) {
-                "${PortalWorkerArgs.DEV_REATTACH_SOCKET} cannot be combined with ${PortalWorkerArgs.DEV_UNCONTAINED_SOCKET}"
-            }
-            require(plan.parentSession == null) { "${PortalWorkerArgs.DEV_REATTACH_SOCKET} cannot be combined with ${PortalWorkerArgs.PARENT_SESSION}" }
-            require(!hasInheritedFdFlag) { "${PortalWorkerArgs.DEV_REATTACH_SOCKET} cannot be combined with --inherited-fd" }
-            require(!hasIsolatedLaunchFlag) { "${PortalWorkerArgs.DEV_REATTACH_SOCKET} cannot be combined with ${PortalWorkerArgs.ISOLATED_LAUNCH_ID}" }
-        }
         if (plan.devUncontainedSocket != null) {
             require(plan.preExec is PortalWorkerMain.PreExecMode.Disabled) {
                 "${PortalWorkerArgs.DEV_UNCONTAINED_SOCKET} cannot be combined with ${PortalWorkerArgs.PRE_EXEC_LANDLOCK}"

@@ -66,8 +66,6 @@ public final class io/mazewall/portal/testing/PortalLoopbackHarness : java/lang/
 	public static final field Companion Lio/mazewall/portal/testing/PortalLoopbackHarness$Companion;
 	public final fun clearFault ()V
 	public fun close ()V
-	public final fun createHandlePin (ILkotlin/jvm/functions/Function1;)Lio/mazewall/portal/PortalHandlePin;
-	public static synthetic fun createHandlePin$default (Lio/mazewall/portal/testing/PortalLoopbackHarness;ILkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lio/mazewall/portal/PortalHandlePin;
 	public final fun getCallCount ()I
 	public final fun getProtocolViolationCount ()J
 	public final fun getRecordedFrames ()Ljava/util/List;

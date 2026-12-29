@@ -15,7 +15,7 @@ import kotlin.test.assertTrue
 
 class PortalObservabilityTest {
     @Test
-    fun `PortalServiceHealth withLifecycleCounters validates defensively and preserves existing semantics`() {
+    fun `PortalServiceHealth validates lifecycle counters defensively and preserves existing semantics`() {
         val mutableCounts = mutableMapOf(PortalRecycleReason.ONE_SHOT to 3L, PortalRecycleReason.IDLE_SCALE_IN to 1L)
         val base =
             PortalServiceHealth(
@@ -29,17 +29,21 @@ class PortalObservabilityTest {
         assertTrue(base.deterministicRecycleCounts.isEmpty())
 
         val updated =
-            base.withLifecycleCounters(
-                standbyHitCount = 5L,
-                standbyMissCount = 2L,
-                scaleFromZeroSpawnCount = 4L,
-                deterministicRecycleCounts = mutableCounts,
+            base.withMetrics(
+                PortalHealthMetrics(
+                    standbyHitCount = 5L,
+                    standbyMissCount = 2L,
+                    scaleFromZeroSpawnCount = 4L,
+                    deterministicRecycleCounts = mutableCounts,
+                    protocolViolationCount = 2L,
+                ),
             )
         mutableCounts[PortalRecycleReason.MAX_CALLS] = 99L
 
         assertEquals(5L, updated.standbyHitCount)
         assertEquals(2L, updated.standbyMissCount)
         assertEquals(4L, updated.scaleFromZeroSpawnCount)
+        assertEquals(2L, updated.protocolViolationCount)
         assertEquals(
             mapOf(PortalRecycleReason.ONE_SHOT to 3L, PortalRecycleReason.IDLE_SCALE_IN to 1L),
             updated.deterministicRecycleCounts,
@@ -49,12 +53,14 @@ class PortalObservabilityTest {
         assertEquals(5L, updated.copy(isolationGroup = "other").standbyHitCount)
         assertTrue(updated.toString().contains("standbyHitCount=5"))
         assertTrue(updated.toString().contains("scaleFromZeroSpawnCount=4"))
+        assertTrue(updated.toString().contains("protocolViolationCount=2"))
 
-        assertFailsWith<IllegalArgumentException> { base.withLifecycleCounters(standbyHitCount = -1L) }
-        assertFailsWith<IllegalArgumentException> { base.withLifecycleCounters(standbyMissCount = -1L) }
-        assertFailsWith<IllegalArgumentException> { base.withLifecycleCounters(scaleFromZeroSpawnCount = -1L) }
+        assertFailsWith<IllegalArgumentException> { base.withMetrics(PortalHealthMetrics(standbyHitCount = -1L)) }
+        assertFailsWith<IllegalArgumentException> { base.withMetrics(PortalHealthMetrics(standbyMissCount = -1L)) }
+        assertFailsWith<IllegalArgumentException> { base.withMetrics(PortalHealthMetrics(scaleFromZeroSpawnCount = -1L)) }
+        assertFailsWith<IllegalArgumentException> { base.withMetrics(PortalHealthMetrics(protocolViolationCount = -1L)) }
         assertFailsWith<IllegalArgumentException> {
-            base.withLifecycleCounters(deterministicRecycleCounts = mapOf(PortalRecycleReason.MAX_UPTIME to -1L))
+            base.withMetrics(PortalHealthMetrics(deterministicRecycleCounts = mapOf(PortalRecycleReason.MAX_UPTIME to -1L)))
         }
     }
 
