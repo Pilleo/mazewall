@@ -385,6 +385,13 @@ class JvmtiStackSlotReaderTest {
         assertIs<StackSlotReadResult.TornOrUnavailable>(stRes)
         assertTrue(stRes.reason.contains("target_pid_incarnation_mismatch"), "unexpected reason: ${stRes.reason}")
 
+        // Missing starttime ticks fails closed
+        val missingStReader = testReader(bootstrap, memory, starttimeProvider = { 100L })
+        missingStReader.bindTargetProcess(targetPid = 1234, expectedStarttimeTicks = null)
+        val missingStRes = NativeArena.ofConfined().use { with(it) { missingStReader.read(Tid(1234)) } }
+        assertIs<StackSlotReadResult.TornOrUnavailable>(missingStRes)
+        assertEquals("target_pid_incarnation_unavailable", missingStRes.reason)
+
         // Misaligned slots_addr
         val misalign = testReader(bootstrap, memory, bytes = bootstrapBytes(slotsAddr = SLOTS_ADDR + 8L))
         assertIs<StackSlotReadResult.TornOrUnavailable>(NativeArena.ofConfined().use { with(it) { misalign.read(Tid(1)) } })

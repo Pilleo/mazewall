@@ -142,3 +142,4 @@ target/
 ### Native sanitizer / alternate CMake build trees ###
 /enforcer/native/build-*/
 /profiler-jvmti-ebpf/native/build-*/
+/profiler/native/build-*/

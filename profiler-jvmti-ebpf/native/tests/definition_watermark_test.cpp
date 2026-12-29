@@ -38,8 +38,19 @@ void check_snapshot(std::uint64_t watermark, std::initializer_list<std::uint64_t
 }  // namespace
 
 int main(int argc, char** argv) {
+    (void)argv;
     assert(argc == 2);
-    definitions_path = argv[1];
+    char dir_pattern[] = "/tmp/mazewall-def-watermark-XXXXXX";
+    const char* dir = ::mkdtemp(dir_pattern);
+    assert(dir != nullptr);
+    struct ScopedTempDir {
+        std::string path;
+        ~ScopedTempDir() {
+            std::error_code ec;
+            std::filesystem::remove_all(path, ec);
+        }
+    } temp_dir{dir};
+    definitions_path = temp_dir.path + "/definition-watermark.mzse";
     session_bound_definitions.store(true);
     std::latch first_allocated{1};
     std::latch first_can_complete{1};

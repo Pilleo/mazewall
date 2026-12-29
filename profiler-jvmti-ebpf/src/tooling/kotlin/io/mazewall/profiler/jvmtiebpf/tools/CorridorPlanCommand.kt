@@ -3,6 +3,7 @@
 package io.mazewall.profiler.jvmtiebpf.tools
 
 import io.mazewall.enforcer.api.execution.LiveCorridorFrame
+import io.mazewall.enforcer.api.execution.LiveCorridorPlan
 import io.mazewall.enforcer.api.execution.PinnedArtifactsManifest
 import io.mazewall.profiler.api.ProfileDocument
 import io.mazewall.profiler.compiler.LiveCorridorExportOptions
@@ -13,6 +14,7 @@ import io.mazewall.profiler.compiler.PinnedJarSpec
 import java.io.PrintStream
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
@@ -49,6 +51,7 @@ internal sealed interface ReviewReceiptVerification {
 }
 
 internal object CorridorPlanCommand {
+    private const val MAX_PROFILE_FILE_BYTES = 64 * 1024 * 1024
     private const val MAX_SHA256_FILE_BYTES = 4096
     private const val MAX_REVIEW_FILE_BYTES = 1_048_576
     private const val SHA256_HEX_LENGTH = 64
@@ -63,9 +66,7 @@ internal object CorridorPlanCommand {
             return executeVerify(parseVerifyArgs(args), stdout, stderr)
         }
         val request = parseArgs(args)
-        require(request.profilePath.isAbsolute && Files.isRegularFile(request.profilePath)) {
-            "Profile document must be an existing absolute file: ${request.profilePath}"
-        }
+        val profileBytes = readBoundedRegularFile(request.profilePath, MAX_PROFILE_FILE_BYTES, "Profile document")
         val entry: LiveCorridorFrame
         val pinJars: List<PinnedJarSpec>
         val readRoot: Path?
@@ -80,7 +81,7 @@ internal object CorridorPlanCommand {
             pinJars = request.pinJars
             readRoot = request.readRoot
         }
-        val document = ProfileDocument.fromJson(Files.readString(request.profilePath))
+        val document = ProfileDocument.fromJson(String(profileBytes, StandardCharsets.UTF_8))
         val options =
             LiveCorridorExportOptions(
                 entry = entry,
@@ -139,13 +140,13 @@ internal object CorridorPlanCommand {
     ): ReviewReceiptVerification {
         val error =
             when {
-                !reviewPath.isAbsolute || !Files.isRegularFile(reviewPath) ->
+                !reviewPath.isAbsolute || !Files.isRegularFile(reviewPath, LinkOption.NOFOLLOW_LINKS) ->
                     "Review receipt missing or not a regular file: $reviewPath"
                 else -> null
             }
         if (error != null) return ReviewReceiptVerification.Invalid(error)
 
-        val rawBytes = Files.newInputStream(reviewPath).use { it.readNBytes(MAX_REVIEW_FILE_BYTES + 1) }
+        val rawBytes = Files.newInputStream(reviewPath, LinkOption.NOFOLLOW_LINKS).use { it.readNBytes(MAX_REVIEW_FILE_BYTES + 1) }
         if (rawBytes.size > MAX_REVIEW_FILE_BYTES) {
             return ReviewReceiptVerification.Invalid("Review receipt exceeds $MAX_REVIEW_FILE_BYTES bytes: $reviewPath")
         }
@@ -192,9 +193,7 @@ internal object CorridorPlanCommand {
         stdout: PrintStream,
         stderr: PrintStream,
     ): Int {
-        require(request.planPath.isAbsolute && Files.isRegularFile(request.planPath)) {
-            "Corridor plan must be an existing absolute file: ${request.planPath}"
-        }
+        val planBytes = readBoundedRegularFile(request.planPath, LiveCorridorPlan.MAX_JSON_BYTES, "Corridor plan")
         val pinJars: List<PinnedJarSpec>
         val expectedSha: String
         if (request.artifactsPath != null) {
@@ -211,7 +210,6 @@ internal object CorridorPlanCommand {
             pinJars = request.pinJars
             expectedSha = requireNotNull(request.expectedSha256)
         }
-        val planBytes = Files.readAllBytes(request.planPath)
         val planJson = String(planBytes, StandardCharsets.UTF_8)
         return when (val result = LiveCorridorPlanExporter.verify(planJson, expectedSha, pinJars)) {
             is LiveCorridorVerifyResult.Valid -> {
@@ -380,14 +378,23 @@ internal object CorridorPlanCommand {
         return PinnedJarSpec(label = label, jarPath = jarPath, includeCanonicalPath = includeCanonicalPath)
     }
 
+    internal fun readBoundedRegularFile(
+        path: Path,
+        maxBytes: Int,
+        description: String,
+    ): ByteArray {
+        require(path.isAbsolute && Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+            "$description must be an existing absolute regular file: $path"
+        }
+        val bytes = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use { it.readNBytes(maxBytes + 1) }
+        require(bytes.size <= maxBytes) {
+            "$description exceeds $maxBytes bytes: $path"
+        }
+        return bytes
+    }
+
     internal fun readExpectedSha256File(path: Path): String {
-        require(path.isAbsolute && Files.isRegularFile(path)) {
-            "Expected SHA-256 file must be an existing absolute regular file: $path"
-        }
-        val bytes = Files.newInputStream(path).use { it.readNBytes(MAX_SHA256_FILE_BYTES + 1) }
-        require(bytes.size <= MAX_SHA256_FILE_BYTES) {
-            "Expected SHA-256 file exceeds $MAX_SHA256_FILE_BYTES bytes: $path"
-        }
+        val bytes = readBoundedRegularFile(path, MAX_SHA256_FILE_BYTES, "Expected SHA-256 file")
         val raw = String(bytes, StandardCharsets.UTF_8).removeSuffix("\n").removeSuffix("\r")
         require(raw.isNotEmpty() && '\n' !in raw && '\r' !in raw && '\u0000' !in raw) {
             "Expected SHA-256 file must contain a single non-empty line: $path"
