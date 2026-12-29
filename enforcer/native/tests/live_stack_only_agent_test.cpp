@@ -148,12 +148,9 @@ void startup() {
             isolated([&] {
                 failure = fail;
                 missing = absent;
-                const bool ok = Agent_OnLoad(&vm, const_cast<char*>("live-stack=only"), nullptr) == JNI_OK;
-                assert(ok == (absent == 0 && fail == 0));
-                assert(live_hooks_ready.load() == ok);
-                assert(std::equal(calls.begin(), calls.end(), expected.begin()));
-                if (ok) assert(calls == expected);
-                if (absent != 0 && fail != 1) assert(calls.size() == 2);
+                // Production builds without MAZEWALL_LIVE_JNI_TEST fail closed on CaptureDisposition::Absent.
+                assert(Agent_OnLoad(&vm, const_cast<char*>("live-stack=only"), nullptr) == JNI_ERR);
+                assert(!live_hooks_ready.load() && calls.empty());
                 unready();
             });
         }
@@ -210,6 +207,10 @@ jobject JNICALL mock_get_module(JNIEnv*, jclass clazz) {
 jboolean JNICALL mock_is_same_object(JNIEnv*, jobject a, jobject b) {
     return a == b ? JNI_TRUE : JNI_FALSE;
 }
+int mock_fatal_calls = 0;
+void JNICALL mock_fatal_error(JNIEnv*, const char*) {
+    ++mock_fatal_calls;
+}
 jobject JNICALL mock_new_global_ref(JNIEnv*, jobject obj) { return obj; }
 void JNICALL mock_delete_global_ref(JNIEnv*, jobject) {}
 void JNICALL delete_local(JNIEnv*, jobject) {}
@@ -252,6 +253,7 @@ void bind_exclusion() {
     jni_table.IsSameObject = mock_is_same_object;
     jni_table.NewGlobalRef = mock_new_global_ref;
     jni_table.DeleteGlobalRef = mock_delete_global_ref;
+    jni_table.FatalError = mock_fatal_error;
     jvmtiInterface_1_ jvmti_table{};
     jvmti_table.GetMethodName = mock_get_method_name;
     jvmti_table.GetMethodDeclaringClass = mock_get_declaring_class;
@@ -272,8 +274,18 @@ void bind_exclusion() {
     assert(invoke_mock_bind(&jvmti, &env, unix_open0, sentinel, reinterpret_cast<void*>(proxy_unix_open0)) == sentinel);
     assert(invoke_mock_bind(&jvmti, &env, unix_openat0, sentinel, reinterpret_cast<void*>(proxy_unix_openat0)) == sentinel);
     // Positive: admitted boot-loader java.base binds redirect to proxies.
+    mock_fatal_calls = 0;
     assert(invoke_mock_bind(&jvmti, &env, unix_open0, sentinel) == reinterpret_cast<void*>(proxy_unix_open0));
     assert(invoke_mock_bind(&jvmti, &env, unix_openat0, sentinel) == reinterpret_cast<void*>(proxy_unix_openat0));
+    assert(mock_fatal_calls == 0);
+    // Negative: duplicate NativeMethodBind overwrite on already-bound open0/openat0 must fail closed via FatalError.
+    void* const replacement_addr = reinterpret_cast<void*>(0x8765);
+    assert(invoke_mock_bind(&jvmti, &env, unix_open0, sentinel, replacement_addr) == sentinel);
+    assert(mock_fatal_calls == 1);
+    assert(original_unix_open0.load() == reinterpret_cast<UnixOpen0>(0x4321));
+    assert(invoke_mock_bind(&jvmti, &env, unix_openat0, sentinel, replacement_addr) == sentinel);
+    assert(mock_fatal_calls == 2);
+    assert(original_unix_openat0.load() == reinterpret_cast<UnixOpenAt0>(0x4321));
     for (const auto& spec : excluded) {
         assert(invoke_mock_bind(&jvmti, &env, spec, sentinel) == sentinel);
     }

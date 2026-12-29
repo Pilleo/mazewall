@@ -363,6 +363,164 @@ class LiveCorridorPlanTest {
         }
     }
 
+    @Test
+    fun `resolver rejects duplicate pinned SHA-256, non-synthetic bridge, mismatched static or special dispatch, and shadowed entry class`() {
+        val jar = writeOpcodeDispatchJar(tempDir.resolve("opcodes.jar"))
+        val jarSha = sha256(jar)
+        URLClassLoader(arrayOf(jar.toUri().toURL()), javaClass.classLoader).use { loader ->
+            val subClass = Class.forName("com.example.SubOp", false, loader)
+            val subEntry = LiveCorridorFrame("com.example.SubOp", "call", "()Ljava/lang/Object;")
+            val subStatic = LiveCorridorFrame("com.example.SubOp", "staticTarget", "()Ljava/lang/Object;")
+            val subInstance = LiveCorridorFrame("com.example.SubOp", "instanceTarget", "()Ljava/lang/Object;")
+            val pinned = listOf(PinnedPlanArtifact("opcodes", jarSha, jar.toRealPath().toString()))
+
+            // Duplicate pinned SHA-256 fails closed at plan construction (and resolver asserts the same invariant)
+            assertFailsWith<IllegalArgumentException> {
+                LiveCorridorPlan(
+                    LiveCorridorProvenance("test", "note"),
+                    subEntry,
+                    listOf(PinnedPlanArtifact("a", jarSha), PinnedPlanArtifact("b", jarSha)),
+                    listOf(LiveCorridorEntry(LiveCorridorRoute.OPEN0, listOf(LiveCorridorRoute.OPEN0.boundaryFrame(), subEntry))),
+                )
+            }
+
+            // Bridge without ACC_SYNTHETIC fails closed
+            val nonSynthBridge = LiveCorridorFrame("com.example.SubOp", "nonSyntheticBridge", "()Ljava/lang/Object;")
+            val nonSynthPlan =
+                LiveCorridorPlan(
+                    LiveCorridorProvenance("test", "note"),
+                    subEntry,
+                    pinned,
+                    listOf(LiveCorridorEntry(LiveCorridorRoute.OPEN0, listOf(LiveCorridorRoute.OPEN0.boundaryFrame(), subInstance, nonSynthBridge, subEntry))),
+                )
+            assertFailsWith<IllegalArgumentException> {
+                LiveCorridorPlanResolver.resolve(LiveCorridorPlan.loadReviewed(nonSynthPlan.toJson(), nonSynthPlan.sha256()), subClass, loader)
+            }
+
+            // INVOKESTATIC targeting Super instead of Sub fails closed
+            val badStaticBridge = LiveCorridorFrame("com.example.SubOp", "staticSuperBridge", "()Ljava/lang/Object;")
+            val badStaticPlan =
+                LiveCorridorPlan(
+                    LiveCorridorProvenance("test", "note"),
+                    subEntry,
+                    pinned,
+                    listOf(LiveCorridorEntry(LiveCorridorRoute.OPEN0, listOf(LiveCorridorRoute.OPEN0.boundaryFrame(), subStatic, badStaticBridge, subEntry))),
+                )
+            assertFailsWith<IllegalArgumentException> {
+                LiveCorridorPlanResolver.resolve(LiveCorridorPlan.loadReviewed(badStaticPlan.toJson(), badStaticPlan.sha256()), subClass, loader)
+            }
+
+            // INVOKESPECIAL targeting Super instead of Sub fails closed
+            val badSpecialBridge = LiveCorridorFrame("com.example.SubOp", "specialSuperBridge", "()Ljava/lang/Object;")
+            val badSpecialPlan =
+                LiveCorridorPlan(
+                    LiveCorridorProvenance("test", "note"),
+                    subEntry,
+                    pinned,
+                    listOf(LiveCorridorEntry(LiveCorridorRoute.OPEN0, listOf(LiveCorridorRoute.OPEN0.boundaryFrame(), subInstance, badSpecialBridge, subEntry))),
+                )
+            assertFailsWith<IllegalArgumentException> {
+                LiveCorridorPlanResolver.resolve(LiveCorridorPlan.loadReviewed(badSpecialPlan.toJson(), badSpecialPlan.sha256()), subClass, loader)
+            }
+
+            // Shadowing loader resolving a different Class<?> instance for entry owner fails closed
+            URLClassLoader(arrayOf(jar.toUri().toURL()), javaClass.classLoader).use { shadowLoader ->
+                val shadowPlan =
+                    LiveCorridorPlan(
+                        LiveCorridorProvenance("test", "note"),
+                        subEntry,
+                        pinned,
+                        listOf(LiveCorridorEntry(LiveCorridorRoute.OPEN0, listOf(LiveCorridorRoute.OPEN0.boundaryFrame(), subEntry))),
+                    )
+                assertFailsWith<IllegalArgumentException> {
+                    LiveCorridorPlanResolver.resolve(LiveCorridorPlan.loadReviewed(shadowPlan.toJson(), shadowPlan.sha256()), subClass, shadowLoader)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `resolver verifies multi-release JAR versioned classfile matching Runtime version`() {
+        val jar = writeMultiReleaseBridgeJar(tempDir.resolve("mr-bridges.jar"))
+        val jarSha = sha256(jar)
+        URLClassLoader(arrayOf(jar.toUri().toURL()), javaClass.classLoader).use { loader ->
+            val appClass = Class.forName("com.example.MrOp", false, loader)
+            val appEntry = LiveCorridorFrame("com.example.MrOp", "call", "()Ljava/lang/Object;")
+            val target = LiveCorridorFrame("com.example.MrOp", "target", "()Ljava/lang/Object;")
+            val mrBridge = LiveCorridorFrame("com.example.MrOp", "mrBridge", "()Ljava/lang/Object;")
+            val plan =
+                LiveCorridorPlan(
+                    LiveCorridorProvenance("test", "note"),
+                    appEntry,
+                    listOf(PinnedPlanArtifact("mr-bridges", jarSha, jar.toRealPath().toString())),
+                    listOf(LiveCorridorEntry(LiveCorridorRoute.OPEN0, listOf(LiveCorridorRoute.OPEN0.boundaryFrame(), target, mrBridge, appEntry))),
+                )
+            // Base entry has a valid single-target bridge, while META-INF/versions/<current>/ has a multi-target bridge.
+            // Resolver must read the versioned entry matching Runtime.version().feature() and fail closed.
+            assertFailsWith<IllegalArgumentException> {
+                LiveCorridorPlanResolver.resolve(LiveCorridorPlan.loadReviewed(plan.toJson(), plan.sha256()), appClass, loader)
+            }
+        }
+    }
+
+    @Test
+    fun `resolver rejects duplicate ZIP entry names when verifying bridge classfile`() {
+        val jar = writeDuplicateEntryBridgeJar(tempDir.resolve("dup-bridges.jar"))
+        val jarSha = sha256(jar)
+        URLClassLoader(arrayOf(jar.toUri().toURL()), javaClass.classLoader).use { loader ->
+            val appClass = Class.forName("com.example.AppOp", false, loader)
+            val appEntry = LiveCorridorFrame("com.example.AppOp", "call", "()Ljava/lang/Object;")
+            val target = LiveCorridorFrame("com.example.AppOp", "target", "()Ljava/lang/Object;")
+            val goodBridge = LiveCorridorFrame("com.example.AppOp", "goodBridge", "()Ljava/lang/Object;")
+            val plan =
+                LiveCorridorPlan(
+                    LiveCorridorProvenance("test", "note"),
+                    appEntry,
+                    listOf(PinnedPlanArtifact("dup-bridges", jarSha, jar.toRealPath().toString())),
+                    listOf(LiveCorridorEntry(LiveCorridorRoute.OPEN0, listOf(LiveCorridorRoute.OPEN0.boundaryFrame(), target, goodBridge, appEntry))),
+                )
+            val error =
+                assertFailsWith<IllegalArgumentException> {
+                    LiveCorridorPlanResolver.resolve(LiveCorridorPlan.loadReviewed(plan.toJson(), plan.sha256()), appClass, loader)
+                }
+            assertTrue(error.message.orEmpty().contains("Duplicate"), "Unexpected error message: ${error.message}")
+        }
+    }
+
+    private fun writeDuplicateEntryBridgeJar(path: Path): Path {
+        val sourceJar = writeSyntheticJar(tempDir.resolve("dup-source.jar"))
+        val tmpJar = tempDir.resolve("dup-raw.jar")
+        val originalName = "com/example/AppOp.class"
+        val placeholderName = "com/example/AppX2.class"
+        val originalBytes =
+            java.util.jar.JarFile(sourceJar.toFile()).use { jf ->
+                jf.getInputStream(jf.getJarEntry(originalName)).readAllBytes()
+            }
+        JarOutputStream(Files.newOutputStream(tmpJar)).use { out ->
+            out.putNextEntry(JarEntry(originalName))
+            out.write(originalBytes)
+            out.closeEntry()
+            out.putNextEntry(JarEntry(placeholderName))
+            out.write(originalBytes)
+            out.closeEntry()
+        }
+        val raw = Files.readAllBytes(tmpJar)
+        val needle = placeholderName.toByteArray(Charsets.UTF_8)
+        val replacement = originalName.toByteArray(Charsets.UTF_8)
+        require(needle.size == replacement.size)
+        var i = 0
+        while (i <= raw.size - needle.size) {
+            if (needle.indices.all { raw[i + it] == needle[it] }) {
+                replacement.copyInto(raw, i)
+                i += needle.size
+            } else {
+                i++
+            }
+        }
+        Files.write(path, raw)
+        return path
+    }
+
     private fun samplePlanJson(): String {
         val entry = LiveCorridorFrame("com.example.AppOp", "call", "()Ljava/lang/Object;")
         return LiveCorridorPlan(
@@ -440,6 +598,136 @@ class LiveCorridorPlanTest {
         JarOutputStream(Files.newOutputStream(path)).use { out ->
             out.putNextEntry(JarEntry("com/example/AppOp.class"))
             out.write(bytecode)
+            out.closeEntry()
+        }
+        return path
+    }
+
+    private fun writeOpcodeDispatchJar(path: Path): Path {
+        val superDesc = ClassDesc.of("com.example.SuperOp")
+        val subDesc = ClassDesc.of("com.example.SubOp")
+        val objDesc = ClassDesc.of("java.lang.Object")
+        val noArgObj = MethodTypeDesc.of(objDesc)
+        val superBytes =
+            ClassFile.of().build(superDesc) { cb ->
+                cb.withFlags(ClassFile.ACC_PUBLIC)
+                cb.withMethod("staticTarget", noArgObj, ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC) { mb ->
+                    mb.withCode { code ->
+                        code.aconst_null()
+                        code.areturn()
+                    }
+                }
+                cb.withMethod("instanceTarget", noArgObj, ClassFile.ACC_PUBLIC) { mb ->
+                    mb.withCode { code ->
+                        code.aconst_null()
+                        code.areturn()
+                    }
+                }
+            }
+        val subBytes =
+            ClassFile.of().build(subDesc) { cb ->
+                cb.withFlags(ClassFile.ACC_PUBLIC or ClassFile.ACC_FINAL)
+                cb.withSuperclass(superDesc)
+                cb.withMethod("call", noArgObj, ClassFile.ACC_PUBLIC) { mb ->
+                    mb.withCode { code ->
+                        code.aconst_null()
+                        code.areturn()
+                    }
+                }
+                cb.withMethod("staticTarget", noArgObj, ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC) { mb ->
+                    mb.withCode { code ->
+                        code.aconst_null()
+                        code.areturn()
+                    }
+                }
+                cb.withMethod("instanceTarget", noArgObj, ClassFile.ACC_PUBLIC) { mb ->
+                    mb.withCode { code ->
+                        code.aconst_null()
+                        code.areturn()
+                    }
+                }
+                cb.withMethod("nonSyntheticBridge", noArgObj, ClassFile.ACC_PUBLIC or ClassFile.ACC_BRIDGE) { mb ->
+                    mb.withCode { code ->
+                        code.aload(0)
+                        code.invokevirtual(subDesc, "instanceTarget", noArgObj)
+                        code.areturn()
+                    }
+                }
+                cb.withMethod("staticSuperBridge", noArgObj, ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC or ClassFile.ACC_SYNTHETIC or ClassFile.ACC_BRIDGE) { mb ->
+                    mb.withCode { code ->
+                        code.invokestatic(superDesc, "staticTarget", noArgObj)
+                        code.areturn()
+                    }
+                }
+                cb.withMethod("specialSuperBridge", noArgObj, ClassFile.ACC_PUBLIC or ClassFile.ACC_SYNTHETIC or ClassFile.ACC_BRIDGE) { mb ->
+                    mb.withCode { code ->
+                        code.aload(0)
+                        code.invokespecial(superDesc, "instanceTarget", noArgObj)
+                        code.areturn()
+                    }
+                }
+            }
+        JarOutputStream(Files.newOutputStream(path)).use { out ->
+            out.putNextEntry(JarEntry("com/example/SuperOp.class"))
+            out.write(superBytes)
+            out.closeEntry()
+            out.putNextEntry(JarEntry("com/example/SubOp.class"))
+            out.write(subBytes)
+            out.closeEntry()
+        }
+        return path
+    }
+
+    private fun writeMultiReleaseBridgeJar(path: Path): Path {
+        val mrDesc = ClassDesc.of("com.example.MrOp")
+        val objDesc = ClassDesc.of("java.lang.Object")
+        val noArgObj = MethodTypeDesc.of(objDesc)
+
+        fun buildMrClass(multiTarget: Boolean): ByteArray =
+            ClassFile.of().build(mrDesc) { cb ->
+                cb.withFlags(ClassFile.ACC_PUBLIC or ClassFile.ACC_FINAL)
+                cb.withMethod("call", noArgObj, ClassFile.ACC_PUBLIC) { mb ->
+                    mb.withCode { code ->
+                        code.aconst_null()
+                        code.areturn()
+                    }
+                }
+                cb.withMethod("target", noArgObj, ClassFile.ACC_PUBLIC) { mb ->
+                    mb.withCode { code ->
+                        code.aconst_null()
+                        code.areturn()
+                    }
+                }
+                cb.withMethod("extra", noArgObj, ClassFile.ACC_PUBLIC) { mb ->
+                    mb.withCode { code ->
+                        code.aconst_null()
+                        code.areturn()
+                    }
+                }
+                cb.withMethod("mrBridge", noArgObj, ClassFile.ACC_PUBLIC or ClassFile.ACC_SYNTHETIC or ClassFile.ACC_BRIDGE) { mb ->
+                    mb.withCode { code ->
+                        code.aload(0)
+                        code.invokevirtual(mrDesc, "target", noArgObj)
+                        if (multiTarget) {
+                            code.pop()
+                            code.aload(0)
+                            code.invokevirtual(mrDesc, "extra", noArgObj)
+                        }
+                        code.areturn()
+                    }
+                }
+            }
+        val manifest = "Manifest-Version: 1.0\r\nMulti-Release: true\r\n\r\n".toByteArray(Charsets.UTF_8)
+        val feature = Runtime.version().feature()
+        JarOutputStream(Files.newOutputStream(path)).use { out ->
+            out.putNextEntry(JarEntry("META-INF/MANIFEST.MF"))
+            out.write(manifest)
+            out.closeEntry()
+            out.putNextEntry(JarEntry("com/example/MrOp.class"))
+            out.write(buildMrClass(multiTarget = false))
+            out.closeEntry()
+            out.putNextEntry(JarEntry("META-INF/versions/$feature/com/example/MrOp.class"))
+            out.write(buildMrClass(multiTarget = true))
             out.closeEntry()
         }
         return path

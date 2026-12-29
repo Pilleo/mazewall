@@ -270,6 +270,19 @@ internal class OwnedStackScopingBootstrap private constructor(
     internal val enrollment: io.mazewall.platform.engine.Enrollment,
     internal val sealed: io.mazewall.platform.engine.InstallationOwner,
 ) {
+    private val enrolledMethodsByToken: Map<io.mazewall.platform.engine.MethodToken, io.mazewall.platform.engine.EnrolledMethod> =
+        buildMap(enrollment.methods.size) {
+            val duplicates = HashSet<io.mazewall.platform.engine.MethodToken>()
+            for (method in enrollment.methods) {
+                if (method.token in duplicates) continue
+                val previous = put(method.token, method)
+                if (previous != null) {
+                    remove(method.token)
+                    duplicates.add(method.token)
+                }
+            }
+        }
+
     internal val artifact: ReviewedOperationArtifact get() = inputs.artifact
     internal val limits: DomainLimits get() = inputs.limits
     internal val resources: PreparedOperationResources get() = inputs.resources
@@ -313,7 +326,7 @@ internal class OwnedStackScopingBootstrap private constructor(
     private fun projectStack(frames: List<io.mazewall.platform.engine.LiveFrame>): List<StackTraceElement>? {
         val stack = ArrayList<StackTraceElement>(frames.size)
         for (frame in frames) {
-            val enrolled = enrollment.methods.singleOrNull { it.token == frame.method } ?: return null
+            val enrolled = enrolledMethodsByToken[frame.method] ?: return null
             stack.add(StackTraceElement(enrolled.identity.declaringClass.name, enrolled.name, null, -1))
         }
         return java.util.List.copyOf(stack)
@@ -325,7 +338,7 @@ internal class OwnedStackScopingBootstrap private constructor(
             io.mazewall.platform.engine.LiveBinding.Open0 -> "open0"
             io.mazewall.platform.engine.LiveBinding.Openat0 -> "openat0"
         }
-        val identities = snapshot.frames.map { frame -> enrollment.methods.singleOrNull { it.token == frame.method }?.identity ?: return false }
+        val identities = snapshot.frames.map { frame -> enrolledMethodsByToken[frame.method]?.identity ?: return false }
         return inputs.corridors.any { corridor ->
             corridor.first().name == boundary && identities.size >= corridor.size && identities.take(corridor.size) == corridor
         }

@@ -34,6 +34,7 @@ import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -46,20 +47,97 @@ public final class CanonicalCorridorWorkload {
 
     private CanonicalCorridorWorkload() {}
 
+    /** Operation modes for non-lambda {@link EnrolledOperation} conformance runs. */
+    public enum Mode {
+        OPEN0_ALLOWED,
+        OPEN0_NOFOLLOW_ALLOWED,
+        OPENAT0_DFD_DENIED,
+        UNENROLLED_DENIED,
+        OUTSIDE_DENIED,
+        SYMLINK_DENIED,
+        SYMLINK_NOFOLLOW_DENIED
+    }
+
+    /** Request payload for non-lambda {@link EnrolledOperation} runs. */
+    public record Request(Mode mode, Path appDir, Path outsideFile) {}
+
     /**
      * Concrete {@link Callable} implementation with no generic specialization so the compiler
      * emits no synthetic bridge {@code call()} method.
      */
     public static final class EnrolledOperation implements Callable<Object> {
         private final Callable<Object> delegate;
+        private final Request request;
+        private final CountDownLatch barrier;
 
         public EnrolledOperation(Callable<Object> delegate) {
             this.delegate = delegate;
+            this.request = null;
+            this.barrier = null;
+        }
+
+        public EnrolledOperation(Request request, CountDownLatch barrier) {
+            this.delegate = null;
+            this.request = request;
+            this.barrier = barrier;
         }
 
         @Override
         public Object call() throws Exception {
-            return delegate.call();
+            if (barrier != null) {
+                barrier.countDown();
+                if (!barrier.await(10, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("worker barrier timeout");
+                }
+            }
+            if (delegate != null) {
+                return delegate.call();
+            }
+            Path allowed = request.appDir().resolve("allowed.txt");
+            return switch (request.mode()) {
+                case OPEN0_ALLOWED -> readAllowed(allowed);
+                case OPEN0_NOFOLLOW_ALLOWED -> readAllowedNoFollow(allowed);
+                case OPENAT0_DFD_DENIED -> {
+                    try {
+                        readViaOpenat(request.appDir(), allowed.getFileName());
+                        yield "UNEXPECTED_ALLOW";
+                    } catch (IOException expected) {
+                        yield "DENIED_IO";
+                    }
+                }
+                case UNENROLLED_DENIED -> {
+                    try {
+                        negativeUnenrolledOpen(allowed);
+                        yield "UNEXPECTED_ALLOW";
+                    } catch (IOException expected) {
+                        yield "DENIED_IO";
+                    }
+                }
+                case OUTSIDE_DENIED -> {
+                    try {
+                        negativeOutsideRead(request.outsideFile());
+                        yield "UNEXPECTED_ALLOW";
+                    } catch (IOException expected) {
+                        yield "DENIED_IO";
+                    }
+                }
+                case SYMLINK_DENIED -> {
+                    try {
+                        negativeSymlinkEscape(request.appDir().resolve("escape.txt"));
+                        yield "UNEXPECTED_ALLOW";
+                    } catch (IOException expected) {
+                        yield "DENIED_IO";
+                    }
+                }
+                case SYMLINK_NOFOLLOW_DENIED -> {
+                    try {
+                        negativeSymlinkNoFollow(request.appDir().resolve("escape.txt"));
+                        yield "UNEXPECTED_ALLOW";
+                    } catch (IOException expected) {
+                        yield "DENIED_IO";
+                    }
+                }
+            };
         }
     }
 
@@ -94,6 +172,14 @@ public final class CanonicalCorridorWorkload {
             case "core" -> {
                 requireArgs(args, 3, mode);
                 runCore(Path.of(args[1]), Path.of(args[2]));
+            }
+            case "enrolled-core" -> {
+                requireArgs(args, 3, mode);
+                Path appDir = Path.of(args[1]);
+                Path outside = Path.of(args[2]);
+                new EnrolledOperation(new Request(Mode.OPEN0_ALLOWED, appDir, outside), null).call();
+                new EnrolledOperation(new Request(Mode.OPEN0_NOFOLLOW_ALLOWED, appDir, outside), null).call();
+                new EnrolledOperation(new Request(Mode.OPENAT0_DFD_DENIED, appDir, outside), null).call();
             }
             case "overload-distinct" -> {
                 requireArgs(args, 2, mode);

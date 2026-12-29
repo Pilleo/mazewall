@@ -389,6 +389,18 @@ bool find_got_slot(
     return scan_table(jmprel, jmprel_sz) || scan_table(rela, rela_sz);
 }
 
+bool valid_role_name(std::string_view s) noexcept {
+    if (s.empty() || s.size() > 48) return false;
+    return std::all_of(s.begin(), s.end(), [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+            || c == '_' || c == '+' || c == '.' || c == '-';
+    });
+}
+
+bool is_reserved_role(std::string_view s) noexcept {
+    return s == "agent" || s == "release" || s == "modules" || s == "corridor_plan";
+}
+
 bool parse_spec(const std::string& path, Spec& spec, std::string& err) {
     std::ifstream in(path);
     if (!in) { err = "cannot open spec file: " + path; return false; }
@@ -425,7 +437,9 @@ bool parse_spec(const std::string& path, Spec& spec, std::string& err) {
         } else if (key == "witness") {
             const auto colon = val.find(':');
             if (colon == std::string::npos) { err = "invalid witness spec: " + val; return false; }
-            spec.witnesses.emplace_back(val.substr(0, colon), val.substr(colon + 1));
+            const std::string role = val.substr(colon + 1);
+            if (!valid_role_name(role)) { err = "invalid witness role name: " + role; return false; }
+            spec.witnesses.emplace_back(val.substr(0, colon), role);
         } else if (key == "mp_role") {
             const auto colon = val.find(':');
             if (colon == std::string::npos) { err = "invalid mp_role spec: " + val; return false; }
@@ -436,7 +450,12 @@ bool parse_spec(const std::string& path, Spec& spec, std::string& err) {
                 err = "invalid mp_role index: " + val;
                 return false;
             }
-            spec.mp_roles[idx] = val.substr(colon + 1);
+            const std::string role = val.substr(colon + 1);
+            if (!valid_role_name(role) || is_reserved_role(role)) {
+                err = "invalid or reserved mp_role name: " + role;
+                return false;
+            }
+            spec.mp_roles[idx] = role;
         } else if (key == "cp_role") {
             const auto colon = val.find(':');
             if (colon == std::string::npos) { err = "invalid cp_role spec: " + val; return false; }
@@ -447,7 +466,12 @@ bool parse_spec(const std::string& path, Spec& spec, std::string& err) {
                 err = "invalid cp_role index: " + val;
                 return false;
             }
-            spec.cp_roles[idx] = val.substr(colon + 1);
+            const std::string role = val.substr(colon + 1);
+            if (!valid_role_name(role) || is_reserved_role(role)) {
+                err = "invalid or reserved cp_role name: " + role;
+                return false;
+            }
+            spec.cp_roles[idx] = role;
         } else {
             err = "unknown spec key: " + key;
             return false;
@@ -461,19 +485,45 @@ bool parse_spec(const std::string& path, Spec& spec, std::string& err) {
 }
 
 bool write_file_all(const std::string& path, const std::string& content) {
-    const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (fd < 0) return false;
+    const auto slash = path.find_last_of('/');
+    const std::string dir_path = slash == std::string::npos ? "." : (slash == 0 ? "/" : path.substr(0, slash));
+    const std::string base_name = slash == std::string::npos ? path : path.substr(slash + 1);
+    if (base_name.empty() || base_name == "." || base_name == "..") return false;
+    const std::string tmp_name = base_name + ".tmp." + std::to_string(static_cast<long long>(::getpid()));
+
+    const int dir_fd = ::open(dir_path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (dir_fd < 0) return false;
+    const int fd = ::openat(dir_fd, tmp_name.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+    if (fd < 0) {
+        (void)::close(dir_fd);
+        return false;
+    }
+    bool ok = (::fchmod(fd, 0644) == 0);
     std::size_t off = 0;
-    while (off < content.size()) {
+    while (ok && off < content.size()) {
         const ssize_t n = ::write(fd, content.data() + off, content.size() - off);
         if (n < 0) {
             if (errno == EINTR) continue;
-            ::close(fd);
-            return false;
+            ok = false;
+            break;
         }
         off += static_cast<std::size_t>(n);
     }
-    return ::close(fd) == 0;
+    if (ok && ::fsync(fd) != 0) ok = false;
+    if (::close(fd) != 0) ok = false;
+    if (!ok) {
+        (void)::unlinkat(dir_fd, tmp_name.c_str(), 0);
+        (void)::close(dir_fd);
+        return false;
+    }
+    if (::renameat(dir_fd, tmp_name.c_str(), dir_fd, base_name.c_str()) != 0) {
+        (void)::unlinkat(dir_fd, tmp_name.c_str(), 0);
+        (void)::close(dir_fd);
+        return false;
+    }
+    const bool dir_synced = ::fsync(dir_fd) == 0;
+    const bool dir_closed = ::close(dir_fd) == 0;
+    return dir_synced && dir_closed;
 }
 
 std::string get_system_property(JNIEnv* env, const char* key) {
@@ -609,7 +659,10 @@ int collect_elf_cb(dl_phdr_info* info, std::size_t, void* data) {
         return 0;
     }
     std::string sha;
-    if (!sha256_file(path, sha)) return 0;
+    if (!sha256_file(path, sha)) {
+        ctx.error = "cannot hash mapped ELF: " + path;
+        return 1;
+    }
     MappedElf elf;
     elf.role = sanitize_role(path, is_exe, *ctx.used_roles);
     elf.path = path;
@@ -1014,6 +1067,13 @@ bool dump_manifest(JNIEnv* env, std::string& err) {
             err = "resolved GOT target for " + names.front() + " not in any mapped ELF exec range (is lazy PLT unresolved?)";
             return false;
         }
+        const std::string_view expected_role =
+            names.front() == "JNU_NewObjectByName" ? "libjava" : "libc";
+        if (target->role != expected_role) {
+            err = "resolved GOT target for " + names.front() + " resolved to role '" + target->role
+                + "', expected '" + std::string(expected_role) + "' (is lazy PLT unresolved?)";
+            return false;
+        }
         deps.push_back(DepRow{"libnio", slot_off, target->role, target_addr - target->base});
     }
 
@@ -1348,10 +1408,16 @@ void JNICALL on_vm_init(jvmtiEnv*, JNIEnv* env, jthread) noexcept {
     try {
         Spec spec;
         std::string err;
-        const std::string dump_class = parse_spec(g_spec_path, spec, err) ? spec.dump_class : "LiveManifestProbeDriver";
-        jclass cls = env->FindClass(dump_class.c_str());
-        if (!cls) {
-            env->ExceptionClear();
+        if (!parse_spec(g_spec_path, spec, err)) {
+            const std::string msg = "mazewall_manifest_probe: failed to parse spec: " + err;
+            if (env) env->FatalError(msg.c_str());
+            return;
+        }
+        jclass cls = env->FindClass(spec.dump_class.c_str());
+        if (!cls || env->ExceptionCheck()) {
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            const std::string msg = "mazewall_manifest_probe: dump_class not found: " + spec.dump_class;
+            env->FatalError(msg.c_str());
             return;
         }
         static JNINativeMethod method = {
@@ -1359,10 +1425,16 @@ void JNICALL on_vm_init(jvmtiEnv*, JNIEnv* env, jthread) noexcept {
             const_cast<char*>("()V"),
             reinterpret_cast<void*>(&native_dump),
         };
-        env->RegisterNatives(cls, &method, 1);
+        if (env->RegisterNatives(cls, &method, 1) != JNI_OK || env->ExceptionCheck()) {
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            env->DeleteLocalRef(cls);
+            const std::string msg = "mazewall_manifest_probe: RegisterNatives failed for " + spec.dump_class;
+            env->FatalError(msg.c_str());
+            return;
+        }
         env->DeleteLocalRef(cls);
     } catch (...) {
-        if (env && env->ExceptionCheck()) env->ExceptionClear();
+        if (env) env->FatalError("mazewall_manifest_probe: unexpected exception in VMInit");
     }
 }
 

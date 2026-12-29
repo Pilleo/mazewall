@@ -1077,6 +1077,67 @@ void unsorted_method_enrollment() {
     auto q8 = request(8); q8.installation_id = reserved.installation_id;
     call(q8);
 }
+void publish_contention() {
+    auto q1 = request(1); q1.worker_capacity = 1;
+    auto reserved = call(q1);
+    uint64_t tok = 0;
+    assert(mint_id(tok).ok());
+    uint64_t generation = 0;
+    {
+        Enrollment enrollment(reserved.installation_id);
+        assert(enrollment.outcome().ok());
+        assert(enrollment.commit(nullptr, [](void*) noexcept { return true; }, 1, &tok, 1, generation).ok());
+    }
+    auto q2 = request(2); q2.installation_id = reserved.installation_id; q2.code_generation = generation;
+    call(q2);
+    uint64_t worker_id = 0;
+    uint32_t worker_tid = 0;
+    {
+        WorkerThread worker;
+        worker.run([&] {
+            auto q3 = request(3); q3.installation_id = reserved.installation_id;
+            q3.code_generation = generation; q3.tid = static_cast<uint32_t>(syscall(SYS_gettid));
+            auto reg = call(q3);
+            worker_id = reg.worker_id; worker_tid = q3.tid;
+            auto q4 = request(4); q4.installation_id = reserved.installation_id;
+            q4.worker_id = reg.worker_id; q4.code_generation = generation; q4.tid = q3.tid;
+            auto started = call(q4);
+            enter();
+            const mw_live_frame_v1 frame{tok, 7};
+            // Hold w.gate briefly in parallel; worker publish() should retry and succeed instead of dropping.
+            std::atomic<bool> gate_held{false};
+            std::thread holder([&] {
+                assert(test_gate(worker_id, true));
+                gate_held.store(true, std::memory_order_release);
+                // Release quickly so the bounded pause/spin retries acquire it.
+                for (int spin = 0; spin < 200; ++spin) {
+                    std::atomic_signal_fence(std::memory_order_seq_cst);
+                }
+                assert(test_gate(worker_id, false));
+            });
+            while (!gate_held.load(std::memory_order_acquire)) {}
+            publish(1, &frame, 1, Reason::None, {});
+            holder.join();
+            auto q_copy = request(0); q_copy.installation_id = reserved.installation_id;
+            q_copy.worker_id = reg.worker_id; q_copy.task_id = started.task_id;
+            q_copy.code_generation = generation; q_copy.tid = q3.tid;
+            const auto snap = read(q_copy);
+            assert(snap.frame_count == 1 && snap.frames[0].method_token == tok && snap.frames[0].location == 7);
+            leave();
+            auto q5 = request(5); q5.installation_id = reserved.installation_id;
+            q5.worker_id = reg.worker_id; q5.task_id = started.task_id;
+            q5.code_generation = generation; q5.tid = q3.tid;
+            call(q5);
+            auto q6 = request(6); q6.installation_id = reserved.installation_id;
+            call(q6);
+        });
+    }
+    auto q7 = request(7); q7.installation_id = reserved.installation_id;
+    q7.worker_id = worker_id; q7.code_generation = generation; q7.tid = worker_tid;
+    call(q7);
+    auto q8 = request(8); q8.installation_id = reserved.installation_id;
+    call(q8);
+}
 }
 int main(int argc, char** argv) {
     if (argc == 3 && std::strcmp(argv[1], "--exports") == 0) { exports(argv[2]); return 0; }
@@ -1111,6 +1172,7 @@ int main(int argc, char** argv) {
     cancellation_and_commit_boundaries(); generation_and_cleanup(false);
     mint_id_contention();
     unsorted_method_enrollment();
+    publish_contention();
     assert(owners.load() == 0);
     std::puts("live-stack-core: ABI/bounds/lifecycle/capture/I2/I3/R1/commit controls passed (synthetic enrollment)");
 }

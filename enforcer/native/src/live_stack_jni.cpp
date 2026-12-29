@@ -247,7 +247,8 @@ bool targets(JNIEnv* env, Deployment& d, std::string* problem = nullptr) {
 uint64_t process_ticks() {
     std::ifstream input("/proc/self/stat"); std::string line;
     if (!std::getline(input, line)) return 0;
-    auto end = line.rfind(')'); if (end == std::string::npos) return 0;
+    auto end = line.rfind(')');
+    if (end == std::string::npos || end + 2 >= line.size()) return 0;
     std::istringstream fields(line.substr(end + 2)); std::string token;
     for (int field = 3; field <= 22; ++field) { if (!(fields >> token)) return 0; }
     size_t used = 0; const auto ticks = std::stoull(token, &used);
@@ -1244,16 +1245,21 @@ bool prepare_worker(JNIEnv* env) noexcept {
         jthread actual = nullptr;
         if (!tooling || tooling->GetCurrentThread(&actual) != JVMTI_ERROR_NONE || !actual)
             throw Refusal{"live worker: actual current JVM thread unavailable"};
+        struct LocalThreadGuard final {
+            JNIEnv* env;
+            jthread ref;
+            ~LocalThreadGuard() { if (env && ref) env->DeleteLocalRef(ref); }
+        } actual_guard{env, actual};
         const bool virtual_thread = env->IsVirtualThread(actual);
         if (env->ExceptionCheck()) return false;
-        if (virtual_thread) { env->DeleteLocalRef(actual); throw Refusal{"live worker: virtual thread unsupported"}; }
+        if (virtual_thread) throw Refusal{"live worker: virtual thread unsupported"};
         if (!prepare_diagnostics(env, actual)) {
             if (env->ExceptionCheck()) return false;
-            env->DeleteLocalRef(actual); throw Refusal{"live worker: diagnostic platform identity unavailable"};
+            throw Refusal{"live worker: diagnostic platform identity unavailable"};
         }
         const auto tid = syscall(SYS_gettid);
         if (getpid() != static_cast<pid_t>(association.pid) || tid <= 0 || static_cast<uint64_t>(tid) > UINT32_MAX) {
-            env->DeleteLocalRef(actual); throw Refusal{"live worker: actual OS identity mismatch"};
+            throw Refusal{"live worker: actual OS identity mismatch"};
         }
         const auto error =
 #ifdef MAZEWALL_LIVE_JNI_TEST
@@ -1261,10 +1267,17 @@ bool prepare_worker(JNIEnv* env) noexcept {
 #endif
             tooling->SetEventNotificationMode(JVMTI_ENABLE, JVMTI_EVENT_METHOD_ENTRY, actual);
         if (error != JVMTI_ERROR_NONE) {
-            env->DeleteLocalRef(actual);
             const auto message = "live worker: MethodEntry enable failed: " + std::to_string(error);
             fail(env, message.c_str()); return false;
         }
+        struct MethodEntryGuard final {
+            jvmtiEnv* jvmti;
+            jthread thread;
+            bool active;
+            ~MethodEntryGuard() {
+                if (active) (void)jvmti->SetEventNotificationMode(JVMTI_DISABLE, JVMTI_EVENT_METHOD_ENTRY, thread);
+            }
+        } entry_guard{tooling, actual, true};
         bool targets_ok = true;
         {
             std::lock_guard lock(binding_mutex);
@@ -1272,12 +1285,10 @@ bool prepare_worker(JNIEnv* env) noexcept {
                 replacement_serial() == association.serial && targets(env, checked->deployment);
         }
         if (!targets_ok) {
-            tooling->SetEventNotificationMode(JVMTI_DISABLE, JVMTI_EVENT_METHOD_ENTRY, actual);
-            env->DeleteLocalRef(actual);
             throw Refusal{"live worker: checked JNI targets changed"};
         }
-        env->DeleteLocalRef(actual);
         if (env->ExceptionCheck()) return false;
+        entry_guard.active = false;
         guard.prepared = true;
         current_platform_thread();
         return true;
@@ -1426,7 +1437,7 @@ void observed_replacement(JNIEnv* env, jclass owner) noexcept {
     std::lock_guard lock(binding_mutex);
     replacement();
     const auto helper = published_helper.load();
-    if (helper && env->IsSameObject(owner, helper)) { helper_intact = false; shutdown(); }
+    if (helper && env && owner && env->IsSameObject(owner, helper)) { helper_intact = false; shutdown(); }
 }
 void observe_helper_binding(JNIEnv* env, jclass owner, jmethodID method) noexcept {
     const auto helper = published_helper.load();

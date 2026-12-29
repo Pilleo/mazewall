@@ -175,9 +175,12 @@ private class LiveNotificationWork(
         cleanup.attempt { progress = if (authorizeEffects) advanceAuthorize() else advanceObserve() }
         val problem = cleanup.failure
         if (problem != null) {
+            (phase as? WorkPhase.ReadyAddFd)?.let { readyState ->
+                readyState.descriptor.getAndSet(null)?.let { cleanup.attempt(it::retire) }
+            }
             (phase as? WorkPhase.AwaitHelperRead)?.let(::cancelAndDisposeHelperRead)
             admission.finish(serial, false)
-            phase = WorkPhase.Finished(problem)
+            phase = WorkPhase.Finished(cleanup.failure ?: problem)
             if (problem is Error) throw problem
             return terminalError(NativeConstants.EPERM, NotifResult.TERMINATE)
         }
@@ -341,8 +344,19 @@ private class LiveNotificationWork(
         } else {
             observation = LiveObservation.ObservationMatched
             val descriptorRef = AtomicReference<SupervisorOwnedFd?>(descriptor)
+            var constructed = false
+            val ready =
+                try {
+                    terminalAddFd(descriptorRef, descriptor, authorizedFlags, invocationId, publicationId, postHelper).also {
+                        constructed = true
+                    }
+                } finally {
+                    if (!constructed) {
+                        descriptorRef.getAndSet(null)?.retire()
+                    }
+                }
             phase = WorkPhase.ReadyAddFd(descriptorRef)
-            terminalAddFd(descriptorRef, descriptor, authorizedFlags, invocationId, publicationId, postHelper)
+            ready
         }
     }
 

@@ -288,4 +288,14 @@ int main(int argc, char** argv) {
     reset();
     require(capture_startup(snapshot, "/opt/custom/other", true).disposition == CaptureDisposition::Invalid);
     require(owned.empty());
+
+    // 11. Injection / implicit JVM option environment variables rejected fail-closed.
+    for (const char* env_var : {"JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "LD_PRELOAD", "LD_AUDIT"}) {
+        require(::setenv(env_var, "injected", 1) == 0);
+        reset();
+        const auto res = capture_startup(snapshot, custom_dir, true);
+        require(::unsetenv(env_var) == 0);
+        require(res.disposition == CaptureDisposition::Invalid && res.error == EPERM);
+        require(owned.empty());
+    }
 }

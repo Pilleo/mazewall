@@ -3,19 +3,32 @@
 package io.mazewall.profiler.jvmtiebpf
 
 import io.mazewall.enforcer.api.ProcessLockdown
-import io.mazewall.enforcer.api.execution.LiveCorridorBootstrap
-import io.mazewall.enforcer.api.execution.LiveCorridorFrame
-import io.mazewall.enforcer.api.execution.PinnedArtifactsManifest
-import io.mazewall.enforcer.api.execution.PinnedManifestEntry
+import io.mazewall.enforcer.api.execution.LiveCorridorPlan
 import io.mazewall.platform.subprocess.NoFollowTreeDelete
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.profiler.api.IncompleteProfileException
+import io.mazewall.profiler.api.MazewallProfiler
 import io.mazewall.profiler.api.ProfileDocument
+import io.mazewall.profiler.api.ProfileOptions
+import io.mazewall.profiler.api.ProfileStrategy
+import io.mazewall.profiler.compiler.LiveCorridorExportOptions
+import io.mazewall.profiler.compiler.LiveCorridorExportResult
+import io.mazewall.profiler.compiler.LiveCorridorPlanExporter
+import io.mazewall.profiler.compiler.PinnedJarSpec
+import io.mazewall.profiler.conformance.ProfilerFlavourContract
+import io.mazewall.profiler.conformance.assertProvenanceTruthful
+import io.mazewall.profiler.conformance.assertStructuralParity
+import io.mazewall.profiler.conformance.verifyCoverage
+import io.mazewall.profiler.conformance.verifyPolicyRefusal
 import io.mazewall.profiler.jvmtiebpf.api.AgentCollectionMode
 import io.mazewall.profiler.jvmtiebpf.api.AgentOptions
 import io.mazewall.profiler.jvmtiebpf.api.JvmtiEbpfProfiler
 import io.mazewall.profiler.jvmtiebpf.testing.EnabledIfTierERootfulAvailable
+import io.mazewall.profiler.jvmtiebpf.tools.ArtifactsLockCommand
 import io.mazewall.profiler.jvmtiebpf.tools.CorridorPlanCommand
+import io.mazewall.profiler.jvmtiebpf.tools.CorridorSealCommand
+import io.mazewall.testing.conformance.CanonicalScenarioCatalog
+import io.mazewall.testing.containers.ContainerCommandResult
 import io.mazewall.testing.containers.ContainerEndpoint
 import io.mazewall.testing.containers.ContainerEndpointDiscovery
 import io.mazewall.testing.containers.ContainerEngine
@@ -35,6 +48,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.PrintStream
+import java.net.URLClassLoader
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -48,14 +62,17 @@ import java.util.concurrent.TimeUnit
 import java.util.jar.JarEntry
 import java.util.jar.JarFile
 import java.util.jar.JarOutputStream
-import javax.tools.ToolProvider
 
 /**
- * Non-circular real-kernel seed-to-enforce E2E test chaining unprivileged `JVMTI_ONLY` seeding,
- * `corridor-plan` export + `--verify`, and confined `mazewall-confined-ci` Live Corridor enforcement.
+ * Non-circular real-kernel seed-to-enforce E2E test chaining the real operator CLI pipeline
+ * (`artifacts-lock -> corridor-plan -> corridor-seal --approve-review -> LiveCorridorProbeMain`)
+ * using the shared `conformanceWorkloadJar`, 4-way differential seed parity
+ * (`USER_NOTIF` / `Arch B` / `JVMTI_ONLY` / `JVMTI_EBPF`), and confined `mazewall-confined-ci`
+ * Live Corridor enforcement.
  */
 @EnabledIfTierERootfulAvailable
 @Tag("rootful-container")
+@Tag("conformance:jvmti_ebpf")
 class LiveCorridorSeedToEnforceIntegrationTest {
     @TempDir
     lateinit var tempDir: Path
@@ -69,19 +86,32 @@ class LiveCorridorSeedToEnforceIntegrationTest {
         val liveAgentSource = repoRoot.resolve("enforcer/build/confined-native/libmazewall_live_stack.so")
         val liveProbeSource = repoRoot.resolve("enforcer/build/confined-native/libmazewall_manifest_probe.so")
         val fixtureJarSource = resolveConfinedFixtureJar(repoRoot)
+        val workloadJarSource = resolveWorkloadJar()
         val seccompProfile = repoRoot.resolve("infra/dev/confined-helper-seccomp.json")
         requireOrAssume(Files.isRegularFile(jvmtiAgent), "JVMTI profiler agent not built: $jvmtiAgent")
         requireOrAssume(Files.isRegularFile(liveAgentSource), "Live Corridor agent not built: $liveAgentSource")
         requireOrAssume(Files.isRegularFile(liveProbeSource), "Manifest probe not built: $liveProbeSource")
         requireOrAssume(fixtureJarSource != null && Files.isRegularFile(fixtureJarSource), "Confined fixture JAR not built under ${repoRoot.resolve("enforcer/build/libs")}")
+        requireOrAssume(workloadJarSource != null && Files.isRegularFile(workloadJarSource), "conformanceWorkloadJar not supplied")
         requireOrAssume(Files.isRegularFile(seccompProfile), "Confined seccomp profile missing: $seccompProfile")
         val resolvedFixtureJar = checkNotNull(fixtureJarSource)
+        val resolvedWorkloadJar = checkNotNull(workloadJarSource)
         assertEquals(CONFINED_SECCOMP_SHA256, sha256Hex(seccompProfile), "Unexpected confined-helper-seccomp.json SHA-256")
         val image = discoverConfinedImage(endpoint)
 
         val work = Files.createTempDirectory(Files.createDirectories(repoRoot.resolve("build/scratch")), "seed-e2e-").toRealPath()
         try {
-            runSeedToEnforce(endpoint, image, jvmtiAgent, liveAgentSource, liveProbeSource, resolvedFixtureJar, seccompProfile, work)
+            runSeedToEnforce(
+                endpoint = endpoint,
+                image = image,
+                jvmtiAgent = jvmtiAgent,
+                liveAgentSource = liveAgentSource,
+                liveProbeSource = liveProbeSource,
+                fixtureJarSource = resolvedFixtureJar,
+                workloadJarSource = resolvedWorkloadJar,
+                seccompProfile = seccompProfile,
+                work = work,
+            )
         } finally {
             NoFollowTreeDelete.deleteRecursively(work)
         }
@@ -94,6 +124,7 @@ class LiveCorridorSeedToEnforceIntegrationTest {
         liveAgentSource: Path,
         liveProbeSource: Path,
         fixtureJarSource: Path,
+        workloadJarSource: Path,
         seccompProfile: Path,
         work: Path,
     ) {
@@ -104,58 +135,167 @@ class LiveCorridorSeedToEnforceIntegrationTest {
         Files.writeString(appDir.resolve("allowed.txt"), "mode-b-ok")
         val outsideFile = Files.writeString(work.resolve("outside.txt"), "forbidden").toRealPath()
         Files.createSymbolicLink(appDir.resolve("escape.txt"), outsideFile)
-        val staged = stageModularJars(work, fixtureJarSource)
+        val staged = stageModularJars(work, fixtureJarSource, workloadJarSource)
 
-        // 1. Seed strictly in unprivileged JVMTI_ONLY mode (zero CAP_BPF).
-        val seedClasses = compileSeedWorkload(work, staged.appJar)
+        // 1. Seed strictly in unprivileged JVMTI_ONLY mode using shared conformanceWorkloadJar (zero inline SeedRunner).
         val profilePath = work.resolve("seeded-profile.json")
         val javaBin = Path.of(System.getProperty("java.home"), "bin/java").toString()
-        val seedResult =
+        val seedCommand =
+            listOf(
+                javaBin,
+                "-cp",
+                staged.workloadJar.toString(),
+                CanonicalScenarioCatalog.WORKLOAD_MAIN_CLASS,
+                "enrolled-core",
+                appDir.toString(),
+                outsideFile.toString(),
+            )
+        val jvmtiOnlyDoc =
             JvmtiEbpfProfiler
                 .open(
                     AgentOptions(
                         agentLibrary = jvmtiAgent,
-                        classpathEntries = listOf(staged.appJar),
+                        classpathEntries = listOf(staged.workloadJar),
                         captureProfile = "full",
                         collectionMode = AgentCollectionMode.JVMTI_ONLY,
                     ),
                 ).use { profiler ->
-                    profiler.profileCommand(
-                        listOf(
-                            javaBin,
-                            "-cp",
-                            listOf(seedClasses, staged.appJar).joinToString(File.pathSeparator),
-                            "SeedRunner",
-                            appDir.toString(),
-                            outsideFile.toString(),
-                        ),
-                    )
+                    val seedResult = profiler.profileCommand(seedCommand)
+                    assertEquals(0, seedResult.value, "JVMTI_ONLY seed workload failed")
+                    assertFalse(seedResult.coverage.complete, "JVMTI_ONLY seed profile must remain incomplete")
+                    verifyPolicyRefusal(ProfilerFlavourContract.JvmtiOnly) { seedResult.toPolicy() }
+                    assertThrows(IncompleteProfileException::class.java) { seedResult.toPolicy() }
+                    val json = seedResult.toProfileDocumentJson()
+                    Files.writeString(profilePath, json)
+                    ProfileDocument.fromJson(json)
                 }
-        assertEquals(0, seedResult.value, "JVMTI_ONLY seed workload failed")
-        assertFalse(seedResult.coverage.complete, "JVMTI_ONLY seed profile must remain incomplete")
-        assertThrows(IncompleteProfileException::class.java) { seedResult.toPolicy() }
-        val profileJson = seedResult.toProfileDocumentJson()
-        Files.writeString(profilePath, profileJson)
-        assertFalse(ProfileDocument.fromJson(profileJson).coverage.complete, "Deserialized seed profile must remain incomplete")
+        assertFalse(jvmtiOnlyDoc.coverage.complete, "Deserialized seed profile must remain incomplete")
 
-        // 2. Write pinned-artifacts.json (mazewall-artifacts/v1), export canonical LiveCorridorPlan v1 via
-        // CorridorPlanCommand --artifacts (emitting live-corridors.json.sha256), and verify via --verify --artifacts.
-        val artifactsFile = work.resolve("pinned-artifacts.json")
-        val manifest =
-            PinnedArtifactsManifest(
-                entry = LiveCorridorFrame.parse(ENTRY_SPEC),
-                modulePath =
-                    MP_ROLES.zip(staged.modulePathJars).map { (role, jar) ->
-                        PinnedManifestEntry(role = role, path = jar, sha256 = sha256Hex(jar))
-                    },
-                classPath =
-                    listOf(
-                        PinnedManifestEntry(role = "app_fixture", path = staged.appJar, sha256 = sha256Hex(staged.appJar)),
-                    ),
+        // 1b. Differential seed parity across available flavours (JVMTI_ONLY, Arch B, USER_NOTIF, JVMTI_EBPF).
+        verifyFourWaySeedParity(
+            endpoint = endpoint,
+            jvmtiAgent = jvmtiAgent,
+            workloadJar = staged.workloadJar,
+            appDir = appDir,
+            outsideFile = outsideFile,
+            seedCommand = seedCommand,
+            jvmtiOnlyDoc = jvmtiOnlyDoc,
+            work = work,
+        )
+
+        // 2. Real CLI pipeline: artifacts-lock -> corridor-plan -> corridor-seal --approve-review.
+        val containerWork = Path.of("/tmp/seed-work")
+        val cAgent = containerWork.resolve(stagedAgent.fileName)
+        val cProbe = containerWork.resolve(stagedProbe.fileName)
+        val cAppDir = containerWork.resolve("app")
+        val cOutside = containerWork.resolve("outside.txt")
+        val cPlan = containerWork.resolve("live-corridors.json")
+        val cClasspath = listOf(containerWork.resolve("app_fixture.jar"), containerWork.resolve("workload_fixture.jar")).joinToString(File.pathSeparator)
+        val cMpString = staged.modulePathJars.joinToString(File.pathSeparator) { containerWork.resolve(it.fileName).toString() }
+        val cSpecConf = containerWork.resolve("spec.conf")
+
+        val sealed =
+            runCliLockPlanSeal(
+                work = work,
+                containerWork = containerWork,
+                staged = staged,
+                stagedAgent = stagedAgent,
+                stagedProbe = stagedProbe,
+                profilePath = profilePath,
+                cAgent = cAgent,
+                cAppDir = cAppDir,
+                cOutside = cOutside,
+                cPlan = cPlan,
             )
-        Files.writeString(artifactsFile, manifest.toJson())
+
+        val validRun =
+            runInConfinedContainer(
+                endpoint = endpoint,
+                image = image,
+                seccompProfile = seccompProfile,
+                work = work,
+                containerWork = containerWork,
+                stagedProbe = cProbe,
+                stagedAgent = cAgent,
+                mpString = cMpString,
+                cpString = cClasspath,
+                specConf = cSpecConf,
+                appDir = cAppDir,
+                outsideFile = cOutside,
+                planFile = cPlan,
+                planSha256 = sealed.planSha256,
+            )
+        assertEquals(0, validRun.exitCode, "Confined Live Corridor run failed:\n${validRun.output}")
+        assertTrue(validRun.output.contains("MODE_B_JPMS_FFM_BOUNDARY_OK"), validRun.output)
+        assertTrue(validRun.output.contains("MODE_B_NOFOLLOW_OK"), validRun.output)
+        assertTrue(validRun.output.contains("MODE_B_CONFINED_ADDFD_OK"), validRun.output)
+        assertTrue(validRun.output.contains("MODE_B_CONFINED_OK"), validRun.output)
+
+        // 4. Negative path: tampered exported plan must fail closed against pinned SHA-256.
+        Files.writeString(sealed.planFile, "${sealed.planJson} ")
+        val tamperedRun =
+            runInConfinedContainer(
+                endpoint = endpoint,
+                image = image,
+                seccompProfile = seccompProfile,
+                work = work,
+                containerWork = containerWork,
+                stagedProbe = cProbe,
+                stagedAgent = cAgent,
+                mpString = cMpString,
+                cpString = cClasspath,
+                specConf = cSpecConf,
+                appDir = cAppDir,
+                outsideFile = cOutside,
+                planFile = cPlan,
+                planSha256 = sealed.planSha256,
+            )
+        assertNotEquals(0, tamperedRun.exitCode, "Tampered LiveCorridorPlan must be refused:\n${tamperedRun.output}")
+    }
+
+    private data class SealedCliArtifacts(
+        val planFile: Path,
+        val planJson: String,
+        val planSha256: String,
+    )
+
+    private fun runCliLockPlanSeal(
+        work: Path,
+        containerWork: Path,
+        staged: StagedModularJars,
+        stagedAgent: Path,
+        stagedProbe: Path,
+        profilePath: Path,
+        cAgent: Path,
+        cAppDir: Path,
+        cOutside: Path,
+        cPlan: Path,
+    ): SealedCliArtifacts {
+        val artifactsFile = work.resolve("pinned-artifacts.json")
+        val lockOut = ByteArrayOutputStream()
+        val lockArgs =
+            buildList {
+                add("--entry")
+                add(ENTRY_SPEC)
+                add("--live-dir")
+                add(LIVE_DIR)
+                MP_ROLES.zip(staged.modulePathJars).forEach { (role, jar) ->
+                    add("--module-jar")
+                    add("$role=$jar")
+                }
+                add("--class-jar")
+                add("app_fixture=${staged.appJar}")
+                add("--class-jar")
+                add("workload_fixture=${staged.workloadJar}")
+                add("--out")
+                add(artifactsFile.toString())
+            }
+        val lockExit = ArtifactsLockCommand.execute(lockArgs, PrintStream(lockOut, true, StandardCharsets.UTF_8))
+        assertEquals(0, lockExit, "artifacts-lock failed:\n$lockOut")
+
         val planFile = work.resolve("live-corridors.json")
         val planShaFile = work.resolve("live-corridors.json.sha256")
+        val planReviewFile = work.resolve("live-corridors.json.review.txt")
         val exportStdout = ByteArrayOutputStream()
         val exportStderr = ByteArrayOutputStream()
         val exportExit =
@@ -174,8 +314,16 @@ class LiveCorridorSeedToEnforceIntegrationTest {
             )
         assertEquals(0, exportExit, "corridor-plan --artifacts export failed:\n$exportStderr\n$exportStdout")
         assertTrue(Files.isRegularFile(planShaFile), "corridor-plan --artifacts did not write .sha256 sidecar")
+        assertTrue(Files.isRegularFile(planReviewFile), "corridor-plan --artifacts did not write .review.txt receipt")
         val planJson = Files.readString(planFile)
         val planSha256 = sha256Hex(planFile)
+        val reviewSha256 =
+            Files
+                .readAllLines(planReviewFile)
+                .lastOrNull { it.startsWith("review_sha256=") }
+                ?.removePrefix("review_sha256=")
+                ?: error("Missing review_sha256= in $planReviewFile")
+
         val verifyStdout = ByteArrayOutputStream()
         val verifyStderr = ByteArrayOutputStream()
         val verifyExit =
@@ -185,47 +333,214 @@ class LiveCorridorSeedToEnforceIntegrationTest {
                     planFile.toString(),
                     "--artifacts",
                     artifactsFile.toString(),
+                    "--verify-review",
                 ),
                 stdout = PrintStream(verifyStdout, true, StandardCharsets.UTF_8),
                 stderr = PrintStream(verifyStderr, true, StandardCharsets.UTF_8),
             )
         assertEquals(0, verifyExit, "corridor-plan --verify --artifacts failed:\n$verifyStderr\n$verifyStdout")
 
-        // 3. Enforce the exported plan inside mazewall-confined-ci (same caps/seccomp/setpriv as run_confined_helper_tests.sh).
-        // Stage all mapped JARs, native agents, and fixture data onto container-local tmpfs /tmp/seed-work.
-        val containerWork = Path.of("/tmp/seed-work")
-        val cAgent = containerWork.resolve(stagedAgent.fileName)
-        val cProbe = containerWork.resolve(stagedProbe.fileName)
-        val cAppDir = containerWork.resolve("app")
-        val cOutside = containerWork.resolve("outside.txt")
-        val cPlan = containerWork.resolve("live-corridors.json")
-        val cAppJar = containerWork.resolve("app_fixture.jar")
-        val cMpString = staged.modulePathJars.joinToString(File.pathSeparator) { containerWork.resolve(it.fileName).toString() }
-        val cSpecConf = containerWork.resolve("spec.conf")
-        val specConf = work.resolve("spec.conf")
-        val renderedSpec =
-            LiveCorridorBootstrap.renderProbeSpec(
-                manifest = manifest,
-                targetAgent = stagedAgent,
-                source = "confined:seed-to-enforce-e2e",
-                dumpClass = "com/example/mazewall/confined/LiveCorridorProbeDriver",
-                targetMain = "com.example.mazewall.confined.LiveCorridorConfinedChild",
-                targetArgs = listOf(cAgent.toString(), cAppDir.toString(), cOutside.toString(), cPlan.toString(), planSha256),
-                witnesses = CORE_WITNESSES,
+        // Seal via real CorridorSealCommand (--approve-review + --dry-run to capture exact spec.conf for container tmpfs).
+        val sealStdout = ByteArrayOutputStream()
+        val sealStderr = ByteArrayOutputStream()
+        val sealArgs =
+            buildList {
+                add("--artifacts")
+                add(artifactsFile.toString())
+                add("--plan")
+                add(planFile.toString())
+                add("--approve-review")
+                add(reviewSha256)
+                add("--target-main")
+                add("com.example.mazewall.confined.LiveCorridorConfinedChild")
+                add("--target-agent")
+                add(stagedAgent.toString())
+                add("--probe-agent")
+                add(stagedProbe.toString())
+                add("--out-dir")
+                add(LIVE_DIR)
+                add("--source")
+                add("confined:seed-to-enforce-e2e")
+                listOf(cAgent.toString(), cAppDir.toString(), cOutside.toString(), cPlan.toString(), planSha256).forEach { arg ->
+                    add("--target-arg")
+                    add(arg)
+                }
+                CORE_WITNESSES.forEach { (cls, role) ->
+                    add("--witness")
+                    add("$cls=$role")
+                }
+                add("--dry-run")
+            }
+        val sealExit =
+            CorridorSealCommand.execute(
+                sealArgs,
+                stdout = PrintStream(sealStdout, true, StandardCharsets.UTF_8),
+                stderr = PrintStream(sealStderr, true, StandardCharsets.UTF_8),
             )
-        Files.writeString(specConf, renderedSpec.replace(work.toString(), containerWork.toString()))
+        assertEquals(0, sealExit, "corridor-seal --approve-review --dry-run failed:\n$sealStderr\n$sealStdout")
+        val renderedSpec = extractSpecFromDryRun(sealStdout.toString(StandardCharsets.UTF_8))
+        assertTrue(
+            renderedSpec.contains("dump_class=io/mazewall/enforcer/api/execution/LiveCorridorProbeMain"),
+            "corridor-seal spec.conf must target LiveCorridorProbeMain:\n$renderedSpec",
+        )
+        Files.writeString(work.resolve("spec.conf"), renderedSpec.replace(work.toString(), containerWork.toString()))
+        return SealedCliArtifacts(planFile, planJson, planSha256)
+    }
 
-        val validRun = runInConfinedContainer(endpoint, image, seccompProfile, work, containerWork, cProbe, cAgent, cMpString, cAppJar, cSpecConf, cAppDir, cOutside, cPlan, planSha256)
-        assertEquals(0, validRun.exitCode, "Confined Live Corridor run failed:\n${validRun.output}")
-        assertTrue(validRun.output.contains("MODE_B_JPMS_FFM_BOUNDARY_OK"), validRun.output)
-        assertTrue(validRun.output.contains("MODE_B_NOFOLLOW_OK"), validRun.output)
-        assertTrue(validRun.output.contains("MODE_B_CONFINED_ADDFD_OK"), validRun.output)
-        assertTrue(validRun.output.contains("MODE_B_CONFINED_OK"), validRun.output)
+    private fun verifyFourWaySeedParity(
+        endpoint: ContainerEndpoint,
+        jvmtiAgent: Path,
+        workloadJar: Path,
+        appDir: Path,
+        outsideFile: Path,
+        seedCommand: List<String>,
+        jvmtiOnlyDoc: ProfileDocument,
+        work: Path,
+    ) {
+        val ranFlavours = mutableListOf<String>()
+        val skippedFlavours = mutableListOf<String>()
 
-        // 4. Negative path: tampered exported plan must fail closed against pinned SHA-256.
-        Files.writeString(planFile, "$planJson ")
-        val tamperedRun = runInConfinedContainer(endpoint, image, seccompProfile, work, containerWork, cProbe, cAgent, cMpString, cAppJar, cSpecConf, cAppDir, cOutside, cPlan, planSha256)
-        assertNotEquals(0, tamperedRun.exitCode, "Tampered LiveCorridorPlan must be refused:\n${tamperedRun.output}")
+        val jvmtiOnlyPlan = exportCanonicalPlan("JVMTI_ONLY", jvmtiOnlyDoc, workloadJar)
+        assertProvenanceTruthful(ProfilerFlavourContract.JvmtiOnly, jvmtiOnlyPlan)
+        ranFlavours.add("jvmti_only")
+
+        // Arch B (JVMTI_USER_NOTIF) parity
+        val stackSlotAgent = resolveStackSlotAgent()
+        if (stackSlotAgent != null) {
+            val archBDoc =
+                JvmtiEbpfProfiler
+                    .open(
+                        AgentOptions(
+                            agentLibrary = stackSlotAgent,
+                            classpathEntries = listOf(workloadJar),
+                            collectionMode = AgentCollectionMode.JVMTI_USER_NOTIF,
+                        ),
+                    ).use { profiler ->
+                        val result = profiler.profileCommand(seedCommand)
+                        assertEquals(0, result.value, "Arch B JVMTI_USER_NOTIF seed workload failed")
+                        ProfileDocument.fromJson(result.toProfileDocumentJson())
+                    }
+            verifyCoverage(ProfilerFlavourContract.ArchBStackSlot, archBDoc)
+            val archBPlan = exportCanonicalPlan("ArchB", archBDoc, workloadJar)
+            assertStructuralParity("JVMTI_ONLY", jvmtiOnlyPlan, "ArchB", archBPlan)
+            assertProvenanceTruthful(ProfilerFlavourContract.ArchBStackSlot, archBPlan)
+            ranFlavours.add("arch_b_stack_slot")
+        } else {
+            skippedFlavours.add("arch_b_stack_slot")
+        }
+
+        // In-process USER_NOTIF parity
+        val userNotifDoc = runInProcessUserNotifSeed(workloadJar, appDir, outsideFile)
+        val userNotifPlan = exportCanonicalPlan("USER_NOTIF", userNotifDoc, workloadJar)
+        assertStructuralParity("JVMTI_ONLY", jvmtiOnlyPlan, "USER_NOTIF", userNotifPlan)
+        assertProvenanceTruthful(ProfilerFlavourContract.UserNotifInProcess, userNotifPlan)
+        ranFlavours.add("user_notif_in_process")
+
+        // JVMTI_EBPF parity inside privileged rootful container when image + installed tools are present.
+        val rootfulImage = System.getenv("TIER_E_DOCKER_IMAGE")?.takeIf { it.isNotBlank() } ?: "mazewall-tier-e-rootful:latest"
+        val installed = Path.of("").toAbsolutePath().resolve("build/install/jvmti-ebpf-daemon")
+        val hasRootfulImage = runContainerCommand(endpoint.command("image", "inspect", rootfulImage)).exitCode == 0
+        if (hasRootfulImage && Files.isExecutable(installed.resolve("bin/jvmti-ebpf-tools"))) {
+            val ebpfReport = work.resolve("ebpf-seed-profile.json")
+            val script =
+                "/installed/bin/jvmti-ebpf-tools agent-run --agent /agent/libmazewall_jvmti_ebpf_profiler.so " +
+                    "--mode ebpf --capture-profile full --classpath \"\$WORKLOAD\" --out \"\$REPORT\" -- " +
+                    "java -cp \"\$WORKLOAD\" ${CanonicalScenarioCatalog.WORKLOAD_MAIN_CLASS} enrolled-core \"\$APP\" \"\$OUTSIDE\"; " +
+                    "rc=\$?; chmod a+rw \"\$REPORT\" 2>/dev/null || true; exit \$rc"
+            val ebpfRun =
+                runContainerCommand(
+                    endpoint.command(
+                        "run",
+                        "--rm",
+                        "--privileged",
+                        "--pid=host",
+                        "--mount",
+                        "type=bind,source=$jvmtiAgent,target=/agent/libmazewall_jvmti_ebpf_profiler.so,readonly",
+                        "--mount",
+                        "type=bind,source=$installed,target=/installed,readonly",
+                        "--mount",
+                        "type=bind,source=$work,target=$work",
+                        "--env",
+                        "WORKLOAD=$workloadJar",
+                        "--env",
+                        "REPORT=$ebpfReport",
+                        "--env",
+                        "APP=$appDir",
+                        "--env",
+                        "OUTSIDE=$outsideFile",
+                        "--entrypoint",
+                        "sh",
+                        rootfulImage,
+                        "-c",
+                        script,
+                    ),
+                    Duration.ofMinutes(2),
+                )
+            assertEquals(0, ebpfRun.exitCode, "JVMTI_EBPF seed workload failed:\n${ebpfRun.output}")
+            val ebpfDoc = ProfileDocument.fromJson(Files.readString(ebpfReport))
+            verifyCoverage(ProfilerFlavourContract.JvmtiEbpf, ebpfDoc)
+            val ebpfPlan = exportCanonicalPlan("JVMTI_EBPF", ebpfDoc, workloadJar)
+            assertStructuralParity("JVMTI_ONLY", jvmtiOnlyPlan, "JVMTI_EBPF", ebpfPlan)
+            assertProvenanceTruthful(ProfilerFlavourContract.JvmtiEbpf, ebpfPlan)
+            ranFlavours.add("jvmti_ebpf")
+        } else {
+            skippedFlavours.add("jvmti_ebpf")
+        }
+
+        println("4-way seed parity ranFlavours=$ranFlavours skippedFlavours=$skippedFlavours")
+        assertTrue(
+            "jvmti_only" in ranFlavours && "user_notif_in_process" in ranFlavours,
+            "Expected at least jvmti_only and user_notif_in_process to run; ran=$ranFlavours skipped=$skippedFlavours",
+        )
+    }
+
+    private fun runInProcessUserNotifSeed(
+        workloadJar: Path,
+        appDir: Path,
+        outsideFile: Path,
+    ): ProfileDocument {
+        val result =
+            MazewallProfiler
+                .open(ProfileOptions(strategy = ProfileStrategy.USER_NOTIF, captureStacks = true))
+                .use { profiler ->
+                    profiler.profile {
+                        URLClassLoader(arrayOf(workloadJar.toUri().toURL()), ClassLoader.getPlatformClassLoader()).use { loader ->
+                            val workloadClass = loader.loadClass(CanonicalScenarioCatalog.WORKLOAD_MAIN_CLASS)
+                            val mainMethod = workloadClass.getMethod("main", Array<String>::class.java)
+                            mainMethod.invoke(null, arrayOf("enrolled-core", appDir.toString(), outsideFile.toString()))
+                        }
+                    }
+                }
+        return ProfileDocument.from(result)
+    }
+
+    private fun exportCanonicalPlan(
+        label: String,
+        document: ProfileDocument,
+        workloadJar: Path,
+    ): LiveCorridorPlan {
+        val options =
+            LiveCorridorExportOptions(
+                entry = LiveCorridorPlanExporter.parseCorridorEntry(ENTRY_SPEC),
+                pinnedJars = listOf(PinnedJarSpec("workload_fixture", workloadJar, includeCanonicalPath = false)),
+            )
+        return when (val result = LiveCorridorPlanExporter.export(document, options)) {
+            is LiveCorridorExportResult.Success -> result.plan
+            is LiveCorridorExportResult.NoEligibleCorridors ->
+                throw AssertionError(
+                    "$label exported no eligible corridors for $ENTRY_SPEC:\n" +
+                        result.review.formatReviewReport(planSha256 = null),
+                )
+        }
+    }
+
+    private fun extractSpecFromDryRun(output: String): String {
+        val startMarker = "=== DRY RUN: spec.conf ==="
+        val endMarker = "=== CANONICAL PRODUCTION LAUNCH COMMAND ==="
+        val start = output.indexOf(startMarker)
+        val end = output.indexOf(endMarker)
+        require(start >= 0 && end > start) { "Unexpected corridor-seal --dry-run output:\n$output" }
+        return output.substring(start + startMarker.length, end).trimStart('\r', '\n')
     }
 
     private fun runInConfinedContainer(
@@ -237,13 +552,13 @@ class LiveCorridorSeedToEnforceIntegrationTest {
         stagedProbe: Path,
         stagedAgent: Path,
         mpString: String,
-        appJar: Path,
+        cpString: String,
         specConf: Path,
         appDir: Path,
         outsideFile: Path,
         planFile: Path,
         planSha256: String,
-    ): io.mazewall.testing.containers.ContainerCommandResult {
+    ): ContainerCommandResult {
         val uid = currentNumericId("-u")
         val gid = currentNumericId("-g")
         val vmArgs =
@@ -267,9 +582,9 @@ class LiveCorridorSeedToEnforceIntegrationTest {
         val innerScript =
             "set -eu; " +
                 "mkdir -p $containerWork; cp -a $work/. $containerWork/; cd $containerWork; " +
-                "/opt/java/openjdk/bin/java $vmArgs -agentpath:$stagedProbe=$specConf -cp $appJar " +
-                "com.example.mazewall.confined.LiveCorridorProbeDriver $witnesses; " +
-                "/opt/java/openjdk/bin/java $vmArgs -agentpath:$stagedAgent=live-stack=only -cp $appJar " +
+                "/opt/java/openjdk/bin/java $vmArgs -agentpath:$stagedProbe=$specConf -cp $cpString " +
+                "io.mazewall.enforcer.api.execution.LiveCorridorProbeMain $witnesses; " +
+                "/opt/java/openjdk/bin/java $vmArgs -agentpath:$stagedAgent=live-stack=only -cp $cpString " +
                 "com.example.mazewall.confined.LiveCorridorConfinedChild $stagedAgent $appDir $outsideFile $planFile $planSha256"
         val outerScript =
             "set -eu; " +
@@ -340,31 +655,16 @@ class LiveCorridorSeedToEnforceIntegrationTest {
         }
     }
 
-    private fun compileSeedWorkload(
-        work: Path,
-        appJar: Path,
-    ): Path {
-        val compiler = ToolProvider.getSystemJavaCompiler()
-        requireOrAssume(compiler != null, "A JDK compiler is required to build SeedRunner")
-        val source = Files.createDirectories(work.resolve("seed-src")).resolve("SeedRunner.java")
-        Files.writeString(source, SEED_RUNNER_SOURCE)
-        val classes = Files.createDirectories(work.resolve("seed-classes"))
-        assertEquals(
-            0,
-            compiler.run(null, null, null, "-cp", appJar.toString(), "-d", classes.toString(), source.toString()),
-            "SeedRunner compilation failed",
-        )
-        return classes.toRealPath()
-    }
-
     private data class StagedModularJars(
         val modulePathJars: List<Path>,
         val appJar: Path,
+        val workloadJar: Path,
     )
 
     private fun stageModularJars(
         work: Path,
         fixtureJarSource: Path,
+        workloadJarSource: Path,
     ): StagedModularJars {
         val sources =
             listOf(
@@ -379,8 +679,23 @@ class LiveCorridorSeedToEnforceIntegrationTest {
         val appJar = work.resolve("app_fixture.jar")
         extractPackageJar(fixtureJarSource, "com/example/mazewall/confined/", appJar)
         Files.setPosixFilePermissions(appJar, PosixFilePermissions.fromString("rw-r--r--"))
-        return StagedModularJars(modulePathJars, appJar.toRealPath())
+        val workloadJar = copyRequired(workloadJarSource, work.resolve("workload_fixture.jar"))
+        return StagedModularJars(modulePathJars, appJar.toRealPath(), workloadJar)
     }
+
+    private fun resolveWorkloadJar(): Path? =
+        System
+            .getProperty("mazewall.conformance.workloadJar")
+            ?.takeIf { it.isNotBlank() }
+            ?.let(Path::of)
+            ?.takeIf(Files::isRegularFile)
+
+    private fun resolveStackSlotAgent(): Path? =
+        System
+            .getProperty("tier.e.stackSlotAgent")
+            ?.takeIf { it.isNotBlank() }
+            ?.let(Path::of)
+            ?.takeIf(Files::isRegularFile)
 
     private fun jarOfClass(type: Class<*>): Path =
         Path
@@ -514,7 +829,7 @@ class LiveCorridorSeedToEnforceIntegrationTest {
     private companion object {
         const val LIVE_DIR = "/etc/mazewall/live"
         const val CONFINED_SECCOMP_SHA256 = "94b42d4064fc993773f44488ea55406017ab1ef5a0ee5ccc3e5fd19859763136"
-        const val ENTRY_SPEC = "com.example.mazewall.confined.LiveCorridorProbeDriver\$EnrolledOperation#call()Ljava/lang/Object;"
+        const val ENTRY_SPEC = "com.example.mazewall.conformance.CanonicalCorridorWorkload\$EnrolledOperation#call()Ljava/lang/Object;"
         val MP_ROLES = listOf("helper", "enforcer", "kotlin_stdlib")
         val CORE_WITNESSES =
             listOf(
@@ -524,30 +839,5 @@ class LiveCorridorSeedToEnforceIntegrationTest {
                 "io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap" to "enforcer",
                 "io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrapKt" to "enforcer",
             )
-        const val SEED_RUNNER_SOURCE = """
-            import com.example.mazewall.confined.LiveCorridorProbeDriver;
-            import java.nio.file.Path;
-
-            public class SeedRunner {
-                public static void main(String[] args) throws Exception {
-                    Path appDir = Path.of(args[0]);
-                    Path outside = Path.of(args[1]);
-                    var open0 = new LiveCorridorProbeDriver.EnrolledOperation(
-                        new LiveCorridorProbeDriver.Request(LiveCorridorProbeDriver.Mode.OPEN0_ALLOWED, appDir, outside),
-                        null
-                    );
-                    if (!"mode-b-ok".equals(open0.call())) {
-                        throw new IllegalStateException("unexpected open0 seed read result");
-                    }
-                    var openat0 = new LiveCorridorProbeDriver.EnrolledOperation(
-                        new LiveCorridorProbeDriver.Request(LiveCorridorProbeDriver.Mode.OPENAT0_DFD_DENIED, appDir, outside),
-                        null
-                    );
-                    if (!"UNEXPECTED_ALLOW".equals(openat0.call())) {
-                        throw new IllegalStateException("expected uncontained openat0 seed read to succeed");
-                    }
-                }
-            }
-        """
     }
 }

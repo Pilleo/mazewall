@@ -2,6 +2,7 @@
 
 package com.example.mazewall.confined
 
+import com.example.mazewall.conformance.CanonicalCorridorWorkload
 import io.mazewall.enforcer.api.CanonicalPolicyArtifact
 import io.mazewall.enforcer.api.OperationAdapter
 import io.mazewall.enforcer.api.OperationBinding
@@ -15,6 +16,8 @@ import io.mazewall.enforcer.api.execution.LiveCorridorBootstrap
 import io.mazewall.enforcer.api.execution.LiveCorridorPlan
 import io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionStatus
 import io.mazewall.enforcer.api.execution.PreparedOperationResources
+import java.lang.foreign.FunctionDescriptor
+import java.lang.foreign.Linker
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -39,7 +42,7 @@ object LiveCorridorConfinedChild {
         check(
             io.mazewall.platform.syscall.Arch::class.java.module.name == "io.mazewall.platform",
         ) { "platform must run in io.mazewall.platform module" }
-        LiveCorridorProbeDriver.assertUntrustedBoundariesBlocked()
+        assertUntrustedBoundariesBlocked()
         println("MODE_B_JPMS_FFM_BOUNDARY_OK")
 
         // Warm both open0 and openat0 routes before checking the bound native deployment.
@@ -56,7 +59,7 @@ object LiveCorridorConfinedChild {
         val runtime = owner.start(timeout, timeout)
         var retiredCleanly = false
         try {
-            val opClass = LiveCorridorProbeDriver.EnrolledOperation::class.java
+            val opClass = CanonicalCorridorWorkload.EnrolledOperation::class.java
             val opJar = Path
                 .of(
                     opClass.protectionDomain.codeSource.location
@@ -88,8 +91,8 @@ object LiveCorridorConfinedChild {
                 (0 until 4).map {
                     runtime.submit(
                         domain,
-                        LiveCorridorProbeDriver.EnrolledOperation(
-                            LiveCorridorProbeDriver.Request(LiveCorridorProbeDriver.Mode.OPEN0_ALLOWED, appDir, outsideFile),
+                        CanonicalCorridorWorkload.EnrolledOperation(
+                            CanonicalCorridorWorkload.Request(CanonicalCorridorWorkload.Mode.OPEN0_ALLOWED, appDir, outsideFile),
                             barrier,
                         ),
                     )
@@ -114,8 +117,8 @@ object LiveCorridorConfinedChild {
             val nofollowFuture =
                 runtime.submit(
                     domain,
-                    LiveCorridorProbeDriver.EnrolledOperation(
-                        LiveCorridorProbeDriver.Request(LiveCorridorProbeDriver.Mode.OPEN0_NOFOLLOW_ALLOWED, appDir, outsideFile),
+                    CanonicalCorridorWorkload.EnrolledOperation(
+                        CanonicalCorridorWorkload.Request(CanonicalCorridorWorkload.Mode.OPEN0_NOFOLLOW_ALLOWED, appDir, outsideFile),
                         null,
                     ),
                 )
@@ -125,17 +128,17 @@ object LiveCorridorConfinedChild {
             println("MODE_B_NOFOLLOW_OK")
 
             for (deniedMode in listOf(
-                LiveCorridorProbeDriver.Mode.OPENAT0_DFD_DENIED,
-                LiveCorridorProbeDriver.Mode.UNENROLLED_DENIED,
-                LiveCorridorProbeDriver.Mode.OUTSIDE_DENIED,
-                LiveCorridorProbeDriver.Mode.SYMLINK_DENIED,
-                LiveCorridorProbeDriver.Mode.SYMLINK_NOFOLLOW_DENIED,
+                CanonicalCorridorWorkload.Mode.OPENAT0_DFD_DENIED,
+                CanonicalCorridorWorkload.Mode.UNENROLLED_DENIED,
+                CanonicalCorridorWorkload.Mode.OUTSIDE_DENIED,
+                CanonicalCorridorWorkload.Mode.SYMLINK_DENIED,
+                CanonicalCorridorWorkload.Mode.SYMLINK_NOFOLLOW_DENIED,
             )) {
                 val f =
                     runtime.submit(
                         domain,
-                        LiveCorridorProbeDriver.EnrolledOperation(
-                            LiveCorridorProbeDriver.Request(deniedMode, appDir, outsideFile),
+                        CanonicalCorridorWorkload.EnrolledOperation(
+                            CanonicalCorridorWorkload.Request(deniedMode, appDir, outsideFile),
                             null,
                         ),
                     )
@@ -157,5 +160,22 @@ object LiveCorridorConfinedChild {
         }
         println("MODE_B_CONFINED_ADDFD_OK")
         println("MODE_B_CONFINED_OK")
+    }
+
+    internal fun assertUntrustedBoundariesBlocked() {
+        try {
+            Linker.nativeLinker().downcallHandle(FunctionDescriptor.ofVoid())
+            throw AssertionError("untrusted -cp code must not obtain FFM downcallHandle")
+        } catch (_: IllegalCallerException) {
+            // Expected under --enable-native-access=io.mazewall.platform --illegal-native-access=deny
+        }
+        val appModule = LiveCorridorConfinedChild::class.java.module
+        val platformModule = io.mazewall.platform.syscall.Arch::class.java.module
+        check(!platformModule.isExported("io.mazewall.ffi.internal", appModule)) {
+            "untrusted -cp code must not access io.mazewall.ffi.internal (exported)"
+        }
+        check(!platformModule.isOpen("io.mazewall.ffi.internal", appModule)) {
+            "untrusted -cp code must not access io.mazewall.ffi.internal (opened)"
+        }
     }
 }
