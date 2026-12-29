@@ -214,6 +214,9 @@ void on_pthread_exit(void* value) noexcept {
 }
 
 void clear_active_slot_on_bailout() noexcept {
+    if (g_slot_hint >= kMaxSlots) {
+        return;
+    }
     const int32_t tid = current_tid();
     if (tid <= 0) {
         return;
@@ -287,6 +290,7 @@ void clear_active_slot_on_bailout() noexcept {
 
 [[nodiscard]] std::optional<uint32_t> resolve_or_intern_method(
     AgentState& state,
+    JNIEnv* env,
     jmethodID method,
     uint64_t generation,
     bool* overflow_out = nullptr) noexcept {
@@ -319,10 +323,7 @@ void clear_active_slot_on_bailout() noexcept {
     const jvmtiError name_err = state.jvmti->GetMethodName(method, &method_name, &method_desc, nullptr);
 
     // Release JNI local reference to declaring_class immediately.
-    JNIEnv* env = nullptr;
-    if (state.vm != nullptr &&
-        state.vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_8) == JNI_OK &&
-        env != nullptr) {
+    if (env != nullptr) {
         env->DeleteLocalRef(declaring_class);
     }
 
@@ -512,7 +513,7 @@ void enter_boundary(
         }
         bool dict_overflow = false;
         const auto entry_id =
-            resolve_or_intern_method(*out_scope.state, raw_frames[i].method, gen_before, &dict_overflow);
+            resolve_or_intern_method(*out_scope.state, env, raw_frames[i].method, gen_before, &dict_overflow);
         if (!entry_id.has_value()) {
             flags |= dict_overflow ? MW_SLOT_FLAG_DICT_OVERFLOW : MW_SLOT_FLAG_CAPTURE_FAILED;
             break;

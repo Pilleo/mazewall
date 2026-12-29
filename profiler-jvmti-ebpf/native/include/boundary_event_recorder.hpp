@@ -14,6 +14,8 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
+#include "secure_atomic_io.hpp"
+
 #pragma GCC visibility push(hidden)
 namespace mazewall::profiler {
 
@@ -262,83 +264,52 @@ public:
 
     bool write(const std::string& destination, std::uint32_t session, bool producer_closed) noexcept {
         closed_.store(true, std::memory_order_release);
-        int fd = -1;
-        std::string temporary;
-        try {
-            if (destination.empty() || destination.front() != '/') {
-                errno = EINVAL;
-                return false;
-            }
-            temporary = destination + ".tmp";
-            fd = ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-            if (fd < 0) return false;
-            std::array<unsigned char, record_size> bytes{};
-            std::memcpy(bytes.data(), "MZBE", 4);
-            put(bytes.data(), 4, 1, 2);
-            put(bytes.data(), 6, header_size, 2);
-            put(bytes.data(), 8, record_size, 4);
-            put(bytes.data(), 12, capacity_, 4);
-            put(bytes.data(), 16, session);
-            put(bytes.data(), 24, attempted_.load(std::memory_order_relaxed));
-            const auto reserved = reserved_.load(std::memory_order_acquire);
-            put(bytes.data(), 32, reserved);
-            put(bytes.data(), 40, entered_.load(std::memory_order_relaxed));
-            put(bytes.data(), 48, returned_.load(std::memory_order_relaxed));
-            put(bytes.data(), 56, overflow_.load(std::memory_order_relaxed));
-            put(bytes.data(), 64, clock_failures_.load(std::memory_order_relaxed));
-            put(bytes.data(), 72, input_failures_.load(std::memory_order_relaxed));
-            put(bytes.data(), 80, identity_failures_.load(std::memory_order_relaxed));
-            put(bytes.data(), 88, producer_closed ? 1U : 0U);
-            put(bytes.data(), 96, pid_);
-            bool ok = write_bytes(fd, bytes.data(), header_size);
-            for (std::uint64_t i = 0; ok && i < reserved && i < capacity_; ++i) {
-                bytes.fill(0);
-                const auto commit = slots_[i].commit.load(std::memory_order_acquire);
-                put(bytes.data(), 0, commit, 4);
-                if (commit == 3) {
-                    std::memcpy(bytes.data() + 4, slots_[i].fields.data(), record_size - 4);
-                } else if (commit != 0) {
-                    // Entry-only snapshot: read failures atomically and avoid return_time (40) / result (60).
-                    const auto failures = __atomic_load_n(
-                        reinterpret_cast<const std::uint32_t*>(slots_[i].fields.data()), __ATOMIC_RELAXED);
-                    put(bytes.data(), 4, failures, 4);
-                    std::memcpy(bytes.data() + 8, slots_[i].fields.data() + (8 - 4), 40 - 8);
-                    std::memcpy(bytes.data() + 48, slots_[i].fields.data() + (48 - 4), 60 - 48);
-                    std::memcpy(bytes.data() + 64, slots_[i].fields.data() + (64 - 4), record_size - 64);
+        return secure_io::write_file_atomic_with(
+            destination,
+            [&](int fd) noexcept {
+                std::array<unsigned char, record_size> bytes{};
+                std::memcpy(bytes.data(), "MZBE", 4);
+                put(bytes.data(), 4, 1, 2);
+                put(bytes.data(), 6, header_size, 2);
+                put(bytes.data(), 8, record_size, 4);
+                put(bytes.data(), 12, capacity_, 4);
+                put(bytes.data(), 16, session);
+                put(bytes.data(), 24, attempted_.load(std::memory_order_relaxed));
+                const auto reserved = reserved_.load(std::memory_order_acquire);
+                put(bytes.data(), 32, reserved);
+                put(bytes.data(), 40, entered_.load(std::memory_order_relaxed));
+                put(bytes.data(), 48, returned_.load(std::memory_order_relaxed));
+                put(bytes.data(), 56, overflow_.load(std::memory_order_relaxed));
+                put(bytes.data(), 64, clock_failures_.load(std::memory_order_relaxed));
+                put(bytes.data(), 72, input_failures_.load(std::memory_order_relaxed));
+                put(bytes.data(), 80, identity_failures_.load(std::memory_order_relaxed));
+                put(bytes.data(), 88, producer_closed ? 1U : 0U);
+                put(bytes.data(), 96, pid_);
+                bool ok = secure_io::write_all(fd, bytes.data(), header_size);
+                for (std::uint64_t i = 0; ok && i < reserved && i < capacity_; ++i) {
+                    bytes.fill(0);
+                    const auto commit = slots_[i].commit.load(std::memory_order_acquire);
+                    put(bytes.data(), 0, commit, 4);
+                    if (commit == 3) {
+                        std::memcpy(bytes.data() + 4, slots_[i].fields.data(), record_size - 4);
+                    } else if (commit != 0) {
+                        // Entry-only snapshot: read failures atomically and avoid return_time (40) / result (60).
+                        const auto failures = __atomic_load_n(
+                            reinterpret_cast<const std::uint32_t*>(slots_[i].fields.data()), __ATOMIC_RELAXED);
+                        put(bytes.data(), 4, failures, 4);
+                        std::memcpy(bytes.data() + 8, slots_[i].fields.data() + (8 - 4), 40 - 8);
+                        std::memcpy(bytes.data() + 48, slots_[i].fields.data() + (48 - 4), 60 - 48);
+                        std::memcpy(bytes.data() + 64, slots_[i].fields.data() + (64 - 4), record_size - 64);
+                    }
+                    ok = secure_io::write_all(fd, bytes.data(), bytes.size());
                 }
-                ok = write_bytes(fd, bytes.data(), bytes.size());
-            }
-            if (ok && ::fsync(fd) != 0) ok = false;
-            const int write_errno = errno;
-            if (::close(fd) != 0 && ok) {
-                const int close_errno = errno;
-                fd = -1;
-                (void)::unlink(temporary.c_str());
-                errno = close_errno;
-                return false;
-            }
-            fd = -1;
-            if (!ok) {
-                (void)::unlink(temporary.c_str());
-                errno = write_errno;
-                return false;
-            }
-            if (::syscall(SYS_renameat2, AT_FDCWD, temporary.c_str(), AT_FDCWD,
-                          destination.c_str(), RENAME_NOREPLACE) != 0) {
-                const int rename_errno = errno;
-                (void)::unlink(temporary.c_str());
-                errno = rename_errno;
-                return false;
-            }
-            return true;
-        } catch (...) {
-            if (fd >= 0) {
-                (void)::close(fd);
-                if (!temporary.empty()) (void)::unlink(temporary.c_str());
-            }
-            errno = ENOMEM;
-            return false;
-        }
+                return ok;
+            },
+            true,
+            false,
+            nullptr,
+            true,
+            true);
     }
 
 private:
@@ -361,20 +332,6 @@ private:
         }
     };
     static_assert(sizeof(Slot) == record_size);
-
-    static bool write_bytes(int fd, const unsigned char* bytes, std::size_t size) noexcept {
-        while (size > 0) {
-            const auto count = ::write(fd, bytes, size);
-            if (count < 0 && errno == EINTR) continue;
-            if (count <= 0) {
-                if (count == 0) errno = EIO;
-                return false;
-            }
-            bytes += count;
-            size -= static_cast<std::size_t>(count);
-        }
-        return true;
-    }
 
     std::uint32_t capacity_;
     Clock clock_;
