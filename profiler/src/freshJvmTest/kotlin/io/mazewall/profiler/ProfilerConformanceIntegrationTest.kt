@@ -531,9 +531,18 @@ class ProfilerConformanceIntegrationTest {
                 }
         val userNotifDoc = ProfileDocument.from(userNotifResult)
         val yamaScope =
-            runCatching { Files.readString(Path.of("/proc/sys/kernel/yama/ptrace_scope")).trim().toInt() }.getOrNull() ?: 0
+            try {
+                Files
+                    .readString(Path.of("/proc/sys/kernel/yama/ptrace_scope"))
+                    .trim()
+                    .toInt()
+            } catch (_: java.io.IOException) {
+                0
+            } catch (_: NumberFormatException) {
+                0
+            }
         val hasCapSysPtrace =
-            runCatching {
+            try {
                 val capEffLine =
                     Files
                         .readAllLines(Path.of("/proc/self/status"))
@@ -541,7 +550,11 @@ class ProfilerConformanceIntegrationTest {
                         ?.removePrefix("CapEff:")
                         ?.trim()
                 capEffLine != null && (java.lang.Long.parseUnsignedLong(capEffLine, 16) and (1L shl 19)) != 0L
-            }.getOrDefault(false)
+            } catch (_: java.io.IOException) {
+                false
+            } catch (_: NumberFormatException) {
+                false
+            }
         val canReadChildExecUnderYama = yamaScope == 0 || hasCapSysPtrace
         if (canReadChildExecUnderYama) {
             assertTrue(
