@@ -1,0 +1,90 @@
+apiVersion: profiles.sbob/v1beta1
+kind: RuntimeProfile
+subject: host
+metadata:
+    name: orders
+    labels:
+        sbob/subject-type: host
+    annotations:
+        mazewall.io/jvm-stack-enrichment: jvm-stack-enrichment.v1.json
+        sbob/completion: partial
+        sbob/spec-version: 0.4.0
+        sbob/status: incomplete
+spec:
+    architectures:
+        - amd64
+    syscalls:
+        - bind
+        - connect
+        - execve
+        - execveat
+        - openat
+        - openat2
+    opens:
+        - path: /etc/hosts
+          flags:
+            - O_RDONLY
+        - path: /tmp/cache/*
+          flags:
+            - O_RDONLY
+        - path: /tmp/soak-work/⋯/⋯/item.dat
+          flags:
+            - O_RDONLY
+        - path: /tmp/work/blob-⋯.bin
+          flags:
+            - O_RDONLY
+        - path: /tmp/work/req-⋯.tmp
+          flags:
+            - O_CREAT
+            - O_WRONLY
+        - path: /tmp/work/⋯/a.dat
+          flags:
+            - O_RDONLY
+    execs:
+        - path: /bin/echo
+          args:
+            - ⋯⋯
+        - path: /usr/bin/git
+          args:
+            - /usr/bin/git
+            - status
+        - path: /usr/bin/git
+          args:
+            - /usr/bin/git
+            - fetch
+            - --token
+            - ⋯
+    egress:
+        - type: external
+          identifier: peer-45185bb3a02e
+          ipAddresses:
+            - 10.96.0.10
+          ports:
+            - name: UDP-53
+              protocol: UDP
+              port: 53
+        - type: external
+          identifier: peer-9a463f0d16a5
+          dnsNames:
+            - api.example.com
+          ports:
+            - name: TCP-443
+              protocol: TCP
+              port: 443
+        - type: external
+          identifier: peer-a6d6d562f971
+          ipAddresses:
+            - 10.96.1.10
+          ports:
+            - name: TCP-5432
+              protocol: TCP
+              port: 5432
+    ingress:
+        - type: external
+          identifier: peer-3d53335b1177
+          ipAddresses:
+            - 0.0.0.0
+          ports:
+            - name: TCP-0
+              protocol: TCP
+              port: 0

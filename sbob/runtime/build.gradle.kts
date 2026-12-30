@@ -77,10 +77,3 @@ pitest {
     mutationThreshold.set(77)
     testStrengthThreshold.set(83)
 }
-
-tasks.named<Test>("test") {
-    inputs
-        .dir(rootProject.layout.projectDirectory.dir("profiler/jvm-enricher/internal/merge/testdata"))
-        .withPropertyName("jvmEnricherSbobGoldenFixtures")
-        .withPathSensitivity(PathSensitivity.RELATIVE)
-}

@@ -19,7 +19,6 @@ internal object WorkflowValidator {
     private val DUMMY_PLAN_DECISION =
         RoutingDecision(
             runNative = true,
-            runGo = true,
             runJvmEnricher = true,
             runConfined = true,
             baselineKernelTasks = emptyList(),
@@ -257,11 +256,10 @@ internal object WorkflowValidator {
     ) {
         val nativeSteps = stepsByName(ciJobs["native-and-agentless"])
         val expectedFetchDepth =
-            "\${{ (needs.prepare-ci-tool.outputs.go_run == 'true' || " +
-                "needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true') && '0' || '1' }}"
+            "\${{ needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true' && '0' || '1' }}"
         if (asStringMap(nativeSteps["Checkout Code"]?.get("with"))?.get("fetch-depth") != expectedFetchDepth) {
             violations.add(
-                "ci.yml: native-and-agentless Checkout Code must preserve fetch-depth: 0 when go_run or jvm_enricher_run == 'true'",
+                "ci.yml: native-and-agentless Checkout Code must preserve fetch-depth: 0 when jvm_enricher_run == 'true'",
             )
         }
         if (nativeSteps.values.any { (it["uses"] as? String)?.startsWith("actions/setup-java@") == true }) {
@@ -367,7 +365,6 @@ internal object WorkflowValidator {
     ) {
         val goGateSteps =
             listOf(
-                "Run HotSpot Agentless Go Unit and Vulnerability Gates",
                 "Run JVM Enricher Go and eBPF Unit, Vulnerability, and Build Gates",
             )
         for (stepName in goGateSteps) {

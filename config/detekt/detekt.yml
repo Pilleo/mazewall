@@ -650,7 +650,6 @@ standard-library:
             - "io.mazewall.portal.Capability.ReadFd"
             - "io.mazewall.portal.PortalInputSnapshot"
             - "io.mazewall.portal.RawPortal"
-            - "io.mazewall.profiler.api.HotSpotProfilingSession"
             - "io.mazewall.profiler.api.MazewallProfiler"
             - "io.mazewall.profiler.api.ProfiledExecutor"
             - "io.mazewall.testing.api.IoBoundaryHandle"

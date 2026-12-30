@@ -55,8 +55,6 @@ class ProfilerSessionApiTest {
         MazewallProfiler
             .open(
                 options = ProfileOptions(ProfileStrategy.USER_NOTIF, captureStacks = false, ebpfEventLog = log),
-                hotSpotOptions = null,
-                factory = io.mazewall.profiler.internal.hotspot.RealHotSpotSessionFactory,
                 userNotifRunner = object : io.mazewall.profiler.internal.UserNotifRunner {
                     override fun <T> profile(
                         processWide: Boolean,

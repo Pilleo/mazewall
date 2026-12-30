@@ -36,17 +36,14 @@ class PathRouterTest {
         )
         val decision = PathRouter.classifyPaths(safePaths)
         assertFalse(decision.runNative)
-        assertFalse(decision.runGo)
         assertFalse(decision.runConfined)
 
         val emptyDecision = PathRouter.classifyPaths(emptyList())
         assertFalse(emptyDecision.runNative)
-        assertFalse(emptyDecision.runGo)
         assertFalse(emptyDecision.runConfined)
         assertEquals(
             mapOf(
                 "native_run" to "false",
-                "go_run" to "false",
                 "jvm_enricher_run" to "false",
                 "confined_run" to "false",
                 "baseline_run" to "false",
@@ -76,14 +73,13 @@ class PathRouterTest {
             "config/detekt/detekt.yml",
             "infra/dev/Containerfile",
             "tests/repository/src/test/kotlin/RepoTest.kt",
-            "profiler/hotspot-agentless/main.go",
+            "profiler/jvm-enricher/cmd/mw-jvm-enricher/main.go",
             "profiler-jvmti-ebpf/native/src/agent.cpp",
             "scripts/test_ci_required_gate.py",
         )
         val noPit = PathRouter.classifyPaths(noPitPaths)
         assertTrue(noPit.runNative)
-        assertTrue(noPit.runGo)
-        assertFalse(noPit.runJvmEnricher)
+        assertTrue(noPit.runJvmEnricher)
         assertTrue(noPit.runConfined) // infra/ and scripts/ must trigger confined
 
         val confinedSkipWithNativeAndGo = PathRouter.classifyPaths(
@@ -91,7 +87,7 @@ class PathRouterTest {
                 "portals/build.gradle.kts",
                 "portals/runtime/src/main/kotlin/Codec.kt",
                 "profiler/src/main/kotlin/Daemon.kt",
-                "profiler/hotspot-agentless/main.go",
+                "profiler/jvm-enricher/cmd/mw-jvm-enricher/main.go",
                 "profiler-jvmti-ebpf/native/src/agent.cpp",
                 "profiler-jvmti-ebpf/src/main/kotlin/io/mazewall/profiler/tierE/TierE.kt",
                 "test-support/containers/build.gradle.kts",
@@ -99,7 +95,7 @@ class PathRouterTest {
         )
         assertFalse(confinedSkipWithNativeAndGo.runConfined)
         assertTrue(confinedSkipWithNativeAndGo.runNative)
-        assertTrue(confinedSkipWithNativeAndGo.runGo)
+        assertTrue(confinedSkipWithNativeAndGo.runJvmEnricher)
 
         val liveNative = PathRouter.classifyPaths(listOf("enforcer/native/src/live_stack_jni.cpp"))
         assertTrue(liveNative.runConfined)
@@ -148,7 +144,6 @@ class PathRouterTest {
         for (path in failClosedEverywhere) {
             val d = PathRouter.classifyPaths(listOf(path))
             assertTrue(d.runNative, "Expected native=true for $path")
-            assertTrue(d.runGo, "Expected go=true for $path")
             assertTrue(d.runJvmEnricher, "Expected jvm_enricher=true for $path")
             assertTrue(d.runConfined, "Expected confined=true for $path")
         }
@@ -170,7 +165,6 @@ class PathRouterTest {
         for (path in ciToolSafeSkips) {
             val d = PathRouter.classifyPaths(listOf(path))
             assertFalse(d.runNative, "Expected native=false for $path")
-            assertFalse(d.runGo, "Expected go=false for $path")
             assertFalse(d.runJvmEnricher, "Expected jvm_enricher=false for $path")
             assertFalse(d.runConfined, "Expected confined=false for $path")
             assertEquals(emptyList<BaselineKernelTarget>(), d.baselineKernelTasks, "Expected no baseline kernel tasks for $path")
@@ -268,7 +262,7 @@ class PathRouterTest {
         val docsDecision = PathRouter.classify(GitDiff.resolvePrMergeDiff("pull_request", prHeadDocs, repo.root))
         assertFalse(docsDecision.runConfined)
         assertFalse(docsDecision.runNative)
-        assertFalse(docsDecision.runGo)
+        assertFalse(docsDecision.runJvmEnricher)
 
         // Non-PR push, wrong SHA, empty SHA, missing repo fail closed.
         for (diff in listOf(
@@ -279,7 +273,7 @@ class PathRouterTest {
         )) {
             assertTrue(diff is PrDiffResult.FailClosed)
             val d = PathRouter.classify(diff)
-            assertTrue(d.runNative && d.runGo && d.runConfined)
+            assertTrue(d.runNative && d.runJvmEnricher && d.runConfined)
         }
 
         // Empty diff (merge commit with identical tree) produces empty Verified paths.
@@ -288,7 +282,7 @@ class PathRouterTest {
         val emptyDiff = GitDiff.resolvePrMergeDiff("pull_request", emptyPrHead, repo.root)
         assertEquals(PrDiffResult.Verified(emptyList()), emptyDiff)
         val emptyDecision = PathRouter.classify(emptyDiff)
-        assertFalse(emptyDecision.runNative || emptyDecision.runGo || emptyDecision.runConfined)
+        assertFalse(emptyDecision.runNative || emptyDecision.runJvmEnricher || emptyDecision.runConfined)
 
         // Rename out of enforcer triggers enforcer baseline; Unicode+space path triggers confined & enforcer baseline.
         val renamePrHead = repo.commitOnBranch("pr-rename") { r ->
@@ -313,7 +307,6 @@ class PathRouterTest {
             "platform/AGENTS.md",
             "profiler/README.md",
             "profiler-jvmti-ebpf/native/README.md",
-            "profiler/hotspot-agentless/README.md",
             "profiler/jvm-enricher/README.md",
             "portals/runtime/AGENTS.md",
             "CHANGELOG.md",
@@ -321,7 +314,7 @@ class PathRouterTest {
         )
         val docDecision = PathRouter.classifyPaths(nonSourceDocs)
         assertFalse(docDecision.runNative)
-        assertFalse(docDecision.runGo)
+        assertFalse(docDecision.runJvmEnricher)
         assertFalse(docDecision.runConfined)
 
         val enforcerSrcMd = PathRouter.classifyPaths(listOf("enforcer/src/test/resources/fixture.md"))
@@ -345,7 +338,7 @@ class PathRouterTest {
                 "config/detekt/detekt.yml",
                 "tests/consumers/kotlin-api/src/main/kotlin/Consumer.kt",
                 "portals/codegen/src/main/kotlin/Gen.kt",
-                "profiler/hotspot-agentless/main.go",
+                "profiler/jvm-enricher/cmd/mw-jvm-enricher/main.go",
                 "profiler-jvmti-ebpf/native/src/agent.cpp",
                 "profiler-jvmti-ebpf/src/main/kotlin/io/mazewall/profiler/tierE/TierE.kt",
             ),
@@ -465,7 +458,7 @@ class PathRouterTest {
                 "README.md",
                 "infra/dev/Containerfile",
                 "scripts/ci_cache_key.sh",
-                "profiler/hotspot-agentless/main.go",
+                "profiler/jvm-enricher/cmd/mw-jvm-enricher/main.go",
                 "profiler-jvmti-ebpf/README.md",
                 ".github/workflows/_publish-preview.yml",
                 ".github/workflows/_release-sbob-cli.yml",
@@ -496,7 +489,7 @@ class PathRouterTest {
             ),
             tierEOnly.githubOutputPairs(RoutingScope.INTEGRATIONS),
         )
-        assertFalse(tierEOnly.runNative || tierEOnly.runGo || tierEOnly.runJvmEnricher || tierEOnly.runConfined)
+        assertFalse(tierEOnly.runNative || tierEOnly.runJvmEnricher || tierEOnly.runConfined)
         assertEquals(emptyList<BaselineKernelTarget>(), tierEOnly.baselineKernelTasks)
 
         val nativeSrcOnly = PathRouter.classifyPaths(listOf("profiler-jvmti-ebpf/native/src/agent.cpp"))
@@ -518,7 +511,6 @@ class PathRouterTest {
             "portals/runtime/src/main/kotlin/Codec.kt",
             "sbob/core/src/main/kotlin/Core.kt",
             "tests/consumers/kotlin-api/build.gradle",
-            "profiler/hotspot-agentless/main.go",
             "profiler/jvm-enricher/cmd/mw-jvm-enricher/main.go",
             "profiler-jvmti-ebpf/README.md",
         )) {
@@ -578,7 +570,6 @@ class PathRouterTest {
                 ".agents/",
                 "infra/",
                 "scripts/",
-                "profiler/hotspot-agentless/",
                 "profiler/jvm-enricher/",
                 "profiler-jvmti-ebpf/",
                 "profiler-jvmti-ebpf/native/",
@@ -648,7 +639,6 @@ class PathRouterTest {
     fun `jvm-enricher routes strictly to jvm_enricher_run without triggering Kotlin profiler or Go agentless lanes`() {
         val enricherOnly = PathRouter.classifyPaths(listOf("profiler/jvm-enricher/cmd/mw-jvm-enricher/main.go"))
         assertTrue(enricherOnly.runJvmEnricher)
-        assertFalse(enricherOnly.runGo)
         assertFalse(enricherOnly.runNative)
         assertFalse(enricherOnly.runConfined)
         assertEquals(emptyList<BaselineKernelTarget>(), enricherOnly.baselineKernelTasks)
@@ -664,13 +654,13 @@ class PathRouterTest {
             enricherOnly.githubOutputPairs(RoutingScope.INTEGRATIONS).toMap(),
         )
         assertEquals(
-            mapOf("native" to "false", "go" to "false", "jvm_enricher" to "true"),
+            mapOf("native" to "false", "jvm_enricher" to "true"),
             enricherOnly.githubOutputPairs(RoutingScope.NATIVE_GO).toMap(),
         )
 
         val coreOnly = PathRouter.classifyPaths(listOf("profiler/enricher-core/aggregate/aggregator.go"))
         assertTrue(coreOnly.runJvmEnricher)
-        assertFalse(coreOnly.runGo || coreOnly.runNative || coreOnly.runConfined)
+        assertFalse(coreOnly.runNative || coreOnly.runConfined)
         assertEquals(emptyList<BaselineKernelTarget>(), coreOnly.baselineKernelTasks)
         assertEquals(
             mapOf(
@@ -684,11 +674,11 @@ class PathRouterTest {
             coreOnly.githubOutputPairs(RoutingScope.INTEGRATIONS).toMap(),
         )
         assertEquals(
-            mapOf("native" to "false", "go" to "false", "jvm_enricher" to "true"),
+            mapOf("native" to "false", "jvm_enricher" to "true"),
             coreOnly.githubOutputPairs(RoutingScope.NATIVE_GO).toMap(),
         )
 
         val ciTrigger = PathRouter.classifyPaths(listOf("tools/ci/src/main/kotlin/io/mazewall/ci/PathRouter.kt"))
-        assertTrue(ciTrigger.runJvmEnricher && ciTrigger.runGo && ciTrigger.runNative)
+        assertTrue(ciTrigger.runJvmEnricher && ciTrigger.runNative)
     }
 }

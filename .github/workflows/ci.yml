@@ -24,7 +24,6 @@ jobs:
         outputs:
             jar_sha256: ${{ steps.verify.outputs.jar_sha256 }}
             native_run: ${{ steps.plan.outputs.native_run }}
-            go_run: ${{ steps.plan.outputs.go_run }}
             jvm_enricher_run: ${{ steps.plan.outputs.jvm_enricher_run }}
             confined_run: ${{ steps.plan.outputs.confined_run }}
             baseline_run: ${{ steps.plan.outputs.baseline_run }}
@@ -320,10 +319,10 @@ jobs:
             contents: read
         steps:
             - name: Checkout Code
-              if: needs.prepare-ci-tool.outputs.native_run == 'true' || needs.prepare-ci-tool.outputs.go_run == 'true' || needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true'
+              if: needs.prepare-ci-tool.outputs.native_run == 'true' || needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true'
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
-                  fetch-depth: ${{ (needs.prepare-ci-tool.outputs.go_run == 'true' || needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true') && '0' || '1' }}
+                  fetch-depth: ${{ needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true' && '0' || '1' }}
                   persist-credentials: false
             - name: Restore Native Ccache
               id: cache-ccache
@@ -396,7 +395,7 @@ jobs:
                   path: ${{ runner.temp }}/ccache
                   key: native-ccache-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('enforcer/native/**', 'profiler/native/**', 'profiler-jvmti-ebpf/native/**') }}
             - name: Set up Go
-              if: needs.prepare-ci-tool.outputs.go_run == 'true' || needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true'
+              if: needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true'
               # zizmor: ignore[cache-poisoning] -- native-and-agentless is isolated and publishes no artifacts
               uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
               with:
@@ -404,65 +403,11 @@ jobs:
                   cache: false
             - name: Restore Cached govulncheck Binary
               id: cache-govulncheck
-              if: needs.prepare-ci-tool.outputs.go_run == 'true' || needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true'
+              if: needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true'
               uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: ${{ runner.temp }}/go-bin
-                  key: govulncheck-v1-${{ runner.os }}-${{ runner.arch }}-v1.11.0-${{ hashFiles('profiler/hotspot-agentless/go.mod', 'profiler/enricher-core/go.mod', 'profiler/jvm-enricher/go.mod') }}
-            - name: Restore Prepared Go Agentless Deps
-              id: cache-go-deps
-              if: needs.prepare-ci-tool.outputs.go_run == 'true'
-              uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-              with:
-                  path: profiler/hotspot-agentless/build/deps
-                  key: go-agentless-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('profiler/hotspot-agentless/go.mod', 'profiler/hotspot-agentless/go.sum', 'profiler/hotspot-agentless/dependencies.lock.json', 'profiler/hotspot-agentless/patches/**', 'profiler/hotspot-agentless/scripts/rebuild-profiler-ebpf*', 'profiler/hotspot-agentless/scripts/rebuild-profiler-ebpf/**', 'profiler/hotspot-agentless/internal/tooling/**') }}
-            - name: Restore Go Build and Test Cache
-              id: cache-go-build
-              if: needs.prepare-ci-tool.outputs.go_run == 'true'
-              uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-              with:
-                  path: ${{ runner.temp }}/go-build-cache
-                  key: go-build-cache-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('profiler/hotspot-agentless/go.mod', 'profiler/hotspot-agentless/go.sum', 'profiler/hotspot-agentless/dependencies.lock.json', 'profiler/hotspot-agentless/**/*.go', 'profiler/hotspot-agentless/patches/**', 'profiler/hotspot-agentless/**/testdata/**', 'profiler/hotspot-agentless/scripts/rebuild-profiler-ebpf*', 'profiler/hotspot-agentless/scripts/rebuild-profiler-ebpf/**', '!profiler/hotspot-agentless/build/**') }}
-                  restore-keys: |
-                      go-build-cache-v3-${{ runner.os }}-${{ runner.arch }}-
-            - name: Run HotSpot Agentless Go Unit and Vulnerability Gates
-              if: needs.prepare-ci-tool.outputs.go_run == 'true'
-              env:
-                  GO_DEPS_CACHE_HIT: ${{ steps.cache-go-deps.outputs.cache-hit }}
-                  GO_BUILD_CACHE_HIT: ${{ steps.cache-go-build.outputs.cache-hit }}
-                  GOCACHE: ${{ runner.temp }}/go-build-cache
-              run: |
-                  mkdir -p "$GOCACHE"
-                  # Prevent Go's 5-day DiskCache.Trim() from wiping immutable Actions Cache entries older than 5d1h.
-                  printf '%s\n' "$(date +%s)" > "$GOCACHE/trim.txt"
-                  if [ "$GO_BUILD_CACHE_HIT" != "true" ]; then
-                      find "$GOCACHE" -mindepth 2 -maxdepth 2 -exec touch -d '2 hours ago' {} +
-                  fi
-                  if [ "$GO_DEPS_CACHE_HIT" != "true" ] || [ ! -d profiler/hotspot-agentless/build/deps ]; then
-                      GADGET_BUILDER="$(go -C profiler/hotspot-agentless run ./cmd/mw-collector-tools image --key gadget_builder)"
-                      docker --host unix:///var/run/docker.sock pull "$GADGET_BUILDER"
-                  fi
-                  if [ ! -x "$RUNNER_TEMP/go-bin/govulncheck" ]; then
-                      mkdir -p "$RUNNER_TEMP/go-bin"
-                      GOBIN="$RUNNER_TEMP/go-bin" go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
-                  fi
-                  python3 scripts/normalize_git_mtimes.py profiler/hotspot-agentless
-                  make -C profiler/hotspot-agentless unit vuln GOVULNCHECK="$RUNNER_TEMP/go-bin/govulncheck"
-                  if [ "$GO_BUILD_CACHE_HIT" != "true" ]; then
-                      find "$GOCACHE" -mindepth 2 -maxdepth 2 -mmin +60 -exec rm -rf {} +
-                  fi
-            - name: Save Prepared Go Agentless Deps
-              if: success() && needs.prepare-ci-tool.outputs.go_run == 'true' && github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && steps.cache-go-deps.outputs.cache-hit != 'true'
-              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-              with:
-                  path: profiler/hotspot-agentless/build/deps
-                  key: go-agentless-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('profiler/hotspot-agentless/go.mod', 'profiler/hotspot-agentless/go.sum', 'profiler/hotspot-agentless/dependencies.lock.json', 'profiler/hotspot-agentless/patches/**', 'profiler/hotspot-agentless/scripts/rebuild-profiler-ebpf*', 'profiler/hotspot-agentless/scripts/rebuild-profiler-ebpf/**', 'profiler/hotspot-agentless/internal/tooling/**') }}
-            - name: Save Go Build and Test Cache
-              if: success() && needs.prepare-ci-tool.outputs.go_run == 'true' && github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && steps.cache-go-build.outputs.cache-hit != 'true'
-              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-              with:
-                  path: ${{ runner.temp }}/go-build-cache
-                  key: go-build-cache-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('profiler/hotspot-agentless/go.mod', 'profiler/hotspot-agentless/go.sum', 'profiler/hotspot-agentless/dependencies.lock.json', 'profiler/hotspot-agentless/**/*.go', 'profiler/hotspot-agentless/patches/**', 'profiler/hotspot-agentless/**/testdata/**', 'profiler/hotspot-agentless/scripts/rebuild-profiler-ebpf*', 'profiler/hotspot-agentless/scripts/rebuild-profiler-ebpf/**', '!profiler/hotspot-agentless/build/**') }}
+                  key: govulncheck-v1-${{ runner.os }}-${{ runner.arch }}-v1.11.0-${{ hashFiles('profiler/enricher-core/go.mod', 'profiler/jvm-enricher/go.mod') }}
             - name: Restore Prepared JVM Enricher Deps
               id: cache-jvm-enricher-deps
               if: needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true'
@@ -510,11 +455,11 @@ jobs:
                       find "$GOCACHE" -mindepth 2 -maxdepth 2 -mmin +60 -exec rm -rf {} +
                   fi
             - name: Save Cached govulncheck Binary
-              if: success() && (needs.prepare-ci-tool.outputs.go_run == 'true' || needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true') && github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && steps.cache-govulncheck.outputs.cache-hit != 'true'
+              if: success() && needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true' && github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && steps.cache-govulncheck.outputs.cache-hit != 'true'
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: ${{ runner.temp }}/go-bin
-                  key: govulncheck-v1-${{ runner.os }}-${{ runner.arch }}-v1.11.0-${{ hashFiles('profiler/hotspot-agentless/go.mod', 'profiler/enricher-core/go.mod', 'profiler/jvm-enricher/go.mod') }}
+                  key: govulncheck-v1-${{ runner.os }}-${{ runner.arch }}-v1.11.0-${{ hashFiles('profiler/enricher-core/go.mod', 'profiler/jvm-enricher/go.mod') }}
             - name: Save Prepared JVM Enricher Deps
               if: success() && needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true' && github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && steps.cache-jvm-enricher-deps.outputs.cache-hit != 'true'
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

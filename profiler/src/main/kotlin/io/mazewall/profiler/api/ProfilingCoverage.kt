@@ -12,9 +12,6 @@ public enum class ProfileStrategy {
     EBPF,
     HYBRID_NO_URING,
     AUTO,
-
-    /** Explicit external collector; pinned interpreter/Serial runtime, process-wide selected openat entries only. */
-    HOTSPOT_AGENTLESS,
 }
 
 /** Concrete collector mechanism recorded in [ProfilingCoverage] and serialized profile documents. */
@@ -23,7 +20,6 @@ public enum class ProfileCollectorKind {
     STRACE,
     EBPF,
     HYBRID_NO_URING,
-    HOTSPOT_AGENTLESS,
     SUBPROCESS_USER_NOTIF,
     ;
 
@@ -32,7 +28,6 @@ public enum class ProfileCollectorKind {
             USER_NOTIF -> ProfileStrategy.USER_NOTIF
             EBPF -> ProfileStrategy.EBPF
             HYBRID_NO_URING -> ProfileStrategy.HYBRID_NO_URING
-            HOTSPOT_AGENTLESS -> ProfileStrategy.HOTSPOT_AGENTLESS
             STRACE, SUBPROCESS_USER_NOTIF -> null
         }
 }
@@ -42,7 +37,6 @@ internal fun ProfileStrategy.toCollectorKind(): ProfileCollectorKind =
         ProfileStrategy.USER_NOTIF, ProfileStrategy.AUTO -> ProfileCollectorKind.USER_NOTIF
         ProfileStrategy.EBPF -> ProfileCollectorKind.EBPF
         ProfileStrategy.HYBRID_NO_URING -> ProfileCollectorKind.HYBRID_NO_URING
-        ProfileStrategy.HOTSPOT_AGENTLESS -> ProfileCollectorKind.HOTSPOT_AGENTLESS
     }
 
 public enum class IoUringVisibility {
@@ -576,7 +570,6 @@ public class ProfilingCoverage internal constructor(
             environment: ProfileEnvironment,
         ): Boolean =
             listOf(
-                collectorKind != ProfileCollectorKind.HOTSPOT_AGENTLESS,
                 drainComplete,
                 droppedEvents == 0,
                 ioUring != IoUringVisibility.BLIND,
