@@ -342,16 +342,18 @@ internal object CorridorCompilationAdvisor {
             )
         }
 
+    private fun isModeBEligible(ctx: SiteContext): Boolean =
+        ctx.site.tier == SinkSiteTier.APPLICATION &&
+            isModeBNioReadOpenSink(ctx.site) &&
+            ctx.scopedWitnesses.all { witness ->
+                witness.rootKind in modeBEligibleRootKinds &&
+                    witness.confidence == MatchConfidence.OBSERVED &&
+                    witness.syscall.lowercase(java.util.Locale.ROOT) in modeBOpenSyscalls &&
+                    witness.effects == setOf(JvmEffect.JVM_EFFECT_FS_READ)
+            }
+
     private fun classifyScopedObserved(ctx: SiteContext): Decision {
-        val modeBEligible =
-            ctx.site.tier == SinkSiteTier.APPLICATION &&
-                isModeBNioReadOpenSink(ctx.site) &&
-                ctx.scopedWitnesses.all { witness ->
-                    witness.rootKind in modeBEligibleRootKinds &&
-                        witness.confidence == MatchConfidence.OBSERVED &&
-                        witness.syscall.lowercase(java.util.Locale.ROOT) in modeBOpenSyscalls &&
-                        witness.effects == setOf(JvmEffect.JVM_EFFECT_FS_READ)
-                }
+        val modeBEligible = isModeBEligible(ctx)
         val appEligible =
             ctx.site.tier == SinkSiteTier.APPLICATION &&
                 ctx.scopedWitnesses.any { it.rootKind in modeBEligibleRootKinds }

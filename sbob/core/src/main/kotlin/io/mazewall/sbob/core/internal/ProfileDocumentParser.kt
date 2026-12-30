@@ -103,12 +103,18 @@ internal object ProfileDocumentParser {
         return (integrityWarnings + directWarnings).filter(::isTraceHealthWarning).distinct()
     }
 
-    private fun isTraceHealthWarning(warning: String): Boolean {
-        if ("stack_slot_saturation=" in warning) return true
-        if ("bootstrap file was never published" in warning) return true
-        val tornMatch = tornOrUnavailableRegex.find(warning) ?: return false
-        return (tornMatch.groupValues[1].toLongOrNull() ?: 0L) > 0L
-    }
+    private fun isTraceHealthWarning(warning: String): Boolean =
+        "stack_slot_saturation=" in warning ||
+            "bootstrap file was never published" in warning ||
+            (
+                (
+                    tornOrUnavailableRegex
+                .find(warning)
+                ?.groupValues
+                ?.get(1)
+                ?.toLongOrNull() ?: 0L
+                ) > 0L
+            )
 
     private fun decodeConnectProtocols(sbobEvidence: JsonObject?): Map<String, Set<String>> {
         val raw = sbobEvidence?.optObject("connectProtocols", "ProfileDocument v1") ?: return emptyMap()

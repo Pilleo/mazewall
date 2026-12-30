@@ -46,12 +46,8 @@ internal object ProfilerNoiseClassifier {
     }
 
     private fun isReadOnlyCgroupTelemetry(path: Path): Boolean {
-        if (!path.isAbsolute) return false
-        for (i in 0 until path.nameCount) {
-            if (path.getName(i).toString() == "..") return false
-        }
-        if (!isUnder(path, CGROUP_ROOT)) return false
-        val fileName = path.fileName?.toString() ?: return false
-        return fileName in CGROUP_TELEMETRY_FILES
+        val hasParentSegment = (0 until path.nameCount).any { path.getName(it).toString() == ".." }
+        val fileName = path.fileName?.toString()
+        return path.isAbsolute && !hasParentSegment && isUnder(path, CGROUP_ROOT) && fileName != null && fileName in CGROUP_TELEMETRY_FILES
     }
 }

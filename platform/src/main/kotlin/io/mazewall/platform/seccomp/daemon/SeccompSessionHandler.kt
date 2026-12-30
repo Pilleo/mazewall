@@ -148,7 +148,8 @@ public class SeccompSessionHandler(
                 configureListenerNonblocking()
                 val acquired = acquireBuffers().also { acquiredBuffers = it }
                 pool = if (maxInFlight > 1) {
-                    val extra = NativeArena.ofShared().also { allocatedExtraArena = it }
+                    val extra = NativeArena.ofShared()
+                    allocatedExtraArena = extra
                     val notifs = Array(maxInFlight) { idx ->
                         if (idx == 0) acquired.notif else extra.allocate(Layouts.SECCOMP_NOTIF)
                     }

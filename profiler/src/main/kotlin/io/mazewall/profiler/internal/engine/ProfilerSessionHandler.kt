@@ -172,41 +172,51 @@ internal class ProfilerSessionHandler(
         }
 
         context(arena: NativeArena)
+        private fun acquireControlSocketAndSend(
+            event: SyscallEvent<SyscallEventState.Resolved>,
+            postRead: NotifValidated.PostRead,
+        ): NotificationProgress {
+            val current = state as? ProfilerState.ActiveSession
+                ?: return reply(NativeConstants.ECONNRESET, NotifResult.TERMINATE)
+            controlSocketOwnerId = notification.id
+            return encodeAndSendEvent(current, event, postRead)
+        }
+
+        context(arena: NativeArena)
         private fun completePreparation(
             event: SyscallEvent<SyscallEventState.Resolved>,
             preRead: NotifValidated.PreRead,
         ): NotificationProgress {
             val postRead = UserNotifValidation.validatePostRead(ioOps.raw, listenerFd, preRead)
                 ?: return notificationGoneProgress()
-            if (isNoisePath(notification.nr, event)) {
-                state = ProfilerSessionMachine.evaluate(state, ProfilerSessionEvent.NoisePathBypassed).state
-                return reply(0, NotifResult.HANDLED)
+            return when {
+                isNoisePath(notification.nr, event) -> {
+                    state = ProfilerSessionMachine.evaluate(state, ProfilerSessionEvent.NoisePathBypassed).state
+                    reply(0, NotifResult.HANDLED)
+                }
+                controlSocketOwnerId != null -> {
+                    waitingForControlSocketCount++
+                    workPhase = WorkPhase.WaitingForControlSocket(event, postRead)
+                    NotificationProgress.Await
+                }
+                else -> acquireControlSocketAndSend(event, postRead)
             }
-            if (controlSocketOwnerId != null) {
-                waitingForControlSocketCount++
-                workPhase = WorkPhase.WaitingForControlSocket(event, postRead)
-                return NotificationProgress.Await
-            }
-            val current = state as? ProfilerState.ActiveSession ?: return reply(NativeConstants.ECONNRESET, NotifResult.TERMINATE)
-            controlSocketOwnerId = notification.id
-            return encodeAndSendEvent(current, event, postRead)
         }
 
         context(arena: NativeArena)
-        private fun advanceWaitingForControlSocket(waiting: WorkPhase.WaitingForControlSocket): NotificationProgress {
-            if (state is ProfilerState.Terminated || state is ProfilerState.PassThrough) {
-                waitingForControlSocketCount--
-                workPhase = WorkPhase.Completed
-                return reply(NativeConstants.ECONNRESET, NotifResult.TERMINATE)
+        private fun advanceWaitingForControlSocket(waiting: WorkPhase.WaitingForControlSocket): NotificationProgress =
+            when {
+                state is ProfilerState.Terminated || state is ProfilerState.PassThrough -> {
+                    waitingForControlSocketCount--
+                    workPhase = WorkPhase.Completed
+                    reply(NativeConstants.ECONNRESET, NotifResult.TERMINATE)
+                }
+                controlSocketOwnerId != null -> NotificationProgress.Await
+                else -> {
+                    waitingForControlSocketCount--
+                    acquireControlSocketAndSend(waiting.event, waiting.postRead)
+                }
             }
-            if (controlSocketOwnerId != null) {
-                return NotificationProgress.Await
-            }
-            waitingForControlSocketCount--
-            val current = state as? ProfilerState.ActiveSession ?: return reply(NativeConstants.ECONNRESET, NotifResult.TERMINATE)
-            controlSocketOwnerId = notification.id
-            return encodeAndSendEvent(current, waiting.event, waiting.postRead)
-        }
 
         context(arena: NativeArena)
         private fun encodeAndSendEvent(

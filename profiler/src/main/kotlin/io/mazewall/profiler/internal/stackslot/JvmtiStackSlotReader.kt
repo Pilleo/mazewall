@@ -122,21 +122,24 @@ internal class JvmtiStackSlotReader internal constructor(
     context(arena: NativeArena)
     fun readSaturationStats(tid: Tid): StackSlotSaturationStats? {
         val targetPid = targetBinding?.pid
-        if (targetPid != null && !taskExistsProvider(targetPid, tid.value)) return null
-        if (verifyBoundStarttimeReason() != null) return null
-        val header = bootstrap ?: return null
+        val header = bootstrap
+        if (header == null || (targetPid != null && !taskExistsProvider(targetPid, tid.value)) || verifyBoundStarttimeReason() != null) {
+            return null
+        }
         val dictHeader =
             when (val read = safeReadBytes(tid, header.dictAddr, DICT_HEADER_BYTES)) {
                 is VmReadOutcome.Data -> read.bytes.takeIf { it.size == DICT_HEADER_BYTES }
                 VmReadOutcome.Unavailable, is VmReadOutcome.Failed -> null
-            } ?: return null
-        val buf = ByteBuffer.wrap(dictHeader).order(ByteOrder.LITTLE_ENDIAN)
-        return StackSlotSaturationStats(
-            slotOverflows = buf.getInt(DICT_SLOT_OVERFLOW_OFFSET).toLong() and UINT32_MASK,
-            dictEntryOverflows = buf.getInt(DICT_ENTRY_OVERFLOW_OFFSET).toLong() and UINT32_MASK,
-            dictStringOverflows = buf.getInt(DICT_STRING_OVERFLOW_OFFSET).toLong() and UINT32_MASK,
-            truncatedFrames = buf.getInt(DICT_TRUNCATED_FRAME_OFFSET).toLong() and UINT32_MASK,
-        )
+            }
+        return dictHeader?.let { bytes ->
+            val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            StackSlotSaturationStats(
+                slotOverflows = buf.getInt(DICT_SLOT_OVERFLOW_OFFSET).toLong() and UINT32_MASK,
+                dictEntryOverflows = buf.getInt(DICT_ENTRY_OVERFLOW_OFFSET).toLong() and UINT32_MASK,
+                dictStringOverflows = buf.getInt(DICT_STRING_OVERFLOW_OFFSET).toLong() and UINT32_MASK,
+                truncatedFrames = buf.getInt(DICT_TRUNCATED_FRAME_OFFSET).toLong() and UINT32_MASK,
+            )
+        }
     }
 
     private fun verifyBoundStarttimeReason(): String? {
