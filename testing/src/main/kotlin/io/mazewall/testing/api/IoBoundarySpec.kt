@@ -114,6 +114,9 @@ public class IoBoundarySpec private constructor(
          *
          * Rejects blank entries, NUL bytes, relative paths, `"."` / `".."` segments, and bare root `"/"`
          * with [IllegalArgumentException]. Trailing slashes are normalized.
+         *
+         * Path-based syscalls match against the raw path operand prior to kernel symlink resolution;
+         * subsequent FD syscalls inspect `/proc/self/fd/<fd>` after resolution.
          */
         public fun allowReadOnlyPathPrefixes(prefixes: Collection<String>): Builder =
             apply {

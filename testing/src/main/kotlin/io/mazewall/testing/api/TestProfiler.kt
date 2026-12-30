@@ -134,6 +134,11 @@ public object TestProfiler {
      *
      * Use for thread-per-task factories such as `Thread.ofVirtual().factory()` or `StructuredTaskScope`;
      * use `wrap(ExecutorService)` for pooled executors whose threads are reused across tasks.
+     *
+     * Note: when a non-lexical [beginIoBoundary] is nested inside a lexical [assertIoBoundary],
+     * `wrapThreadFactory` still prefers the inherited lexical `ScopedValue` over the thread-local
+     * stack; use [wrap], [wrapRunnable], [wrapCallable], or [coroutineContext] for nested non-lexical
+     * attribution.
      */
     @JvmStatic
     @MazewallExperimental
@@ -327,6 +332,10 @@ public object TestProfiler {
      *
      * Returns a no-op handle (`scopeId = 0L`, `isSkipped = true`) if skipped via [OnUnsupportedPlatform]
      * without `org.opentest4j` on the classpath.
+     *
+     * Note: when nested inside a lexical [assertIoBoundary], [wrapThreadFactory] prefers the
+     * inherited lexical `ScopedValue` over the thread-local stack; [wrap], [wrapRunnable],
+     * [wrapCallable], [currentScopeId], and [coroutineContext] read the thread-local stack first.
      */
     @JvmStatic
     public fun beginIoBoundary(spec: IoBoundarySpec): IoBoundaryHandle {

@@ -452,6 +452,7 @@ private fun prewarmIoEvaluatorPaths(
     payloadReader: PayloadMemoryReader,
     selfTid: Int,
 ) {
+    val roPrefixes = listOf("/opt/prewarm-ro")
     val spec =
         IoBoundarySpec
             .builder()
@@ -462,6 +463,7 @@ private fun prewarmIoEvaluatorPaths(
             .forbidConcurrentFdSharing(true)
             .forbidOrphanedAsyncIo(true)
             .captureStackTraces(true)
+            .allowReadOnlyPathPrefixes(roPrefixes)
             .build()
     val evaluator = IoBoundaryEvaluator(spec)
     val corr = TaskCorrelation(0L, -1L, "prewarm", false, false, emptyList(), "prewarm")
@@ -505,6 +507,21 @@ private fun prewarmIoEvaluatorPaths(
         )
     evaluator.evaluateSyscall(orphanObs)
     val _ = evaluator.totalDbRoundtrips()
+    val roObs =
+        IoSyscallObservation(
+            syscall = Syscall.OPENAT,
+            syscallNumber = 0,
+            fdMeta = null,
+            pathOperand = "/opt/prewarm-ro/file",
+            correlation = corr,
+            offsetMillis = 0.0,
+            afterScopeClose = false,
+            isScopeAffiliated = true,
+        )
+    val _ = FdDescriptorTable.isUnderDirectoryRoot("/opt/prewarm-ro/file", roPrefixes)
+    val _ = IoBoundaryDiskFilter.findForbiddenPath(roObs, writeLike = false, spec = spec, allowedReadOnlyPrefixes = roPrefixes)
+    val _ = IoBoundaryDiskFilter.findOffendingRole(roObs, emptyList(), spec, roPrefixes)
+    val _ = IoBoundaryDiskFilter.isAllowedReadOnlyMmap("/opt/prewarm-ro/file", 0, PREWARM_MMAP_READ, roPrefixes)
     prewarmIoSocketRotation()
     try {
         if (TestSupervisorLauncher.isLinuxOs()) {
@@ -674,6 +691,7 @@ private val PREWARM_CLASSES: List<Class<*>> =
         SupervisorEvent.InspectionExpired::class.java,
         LiveStackCorrelator.ResolvedUnregisteredThread::class.java,
         IoBoundaryEvaluator::class.java,
+        IoBoundaryDiskFilter::class.java,
         IoSocketState::class.java,
         PendingDbCommit::class.java,
         BlindSpotRules::class.java,

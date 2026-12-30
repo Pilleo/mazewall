@@ -15,12 +15,10 @@ import java.util.concurrent.atomic.AtomicReference
 // @ref: docs/architecture/proposal-testing-profiler.md
 
 internal class IoBoundarySessionHooks(
-    val openScope: (ruleMask: Int, forwardFutex: Boolean, handler: InspectedNotifHandler) -> ScopeToken,
-    val closeScope: (token: ScopeToken, primaryFailure: Throwable?) -> Unit,
+    val openScope: (ruleMask: Int, forwardFutex: Boolean, handler: InspectedNotifHandler) -> ActiveRuntimeScopeHandle,
     val snapshotFds: () -> Set<DescriptorKey>,
     val openLayer1Handle: (IoBoundarySpec) -> ScopeHandle?,
     val scanPreExistingIoUring: () -> List<io.mazewall.testing.api.KernelViolation>,
-    val verifyTopOfStack: (ScopeToken) -> Unit,
 )
 
 internal object IoBoundarySession {
@@ -29,28 +27,28 @@ internal object IoBoundarySession {
     fun begin(
         spec: IoBoundarySpec,
         hooks: IoBoundarySessionHooks = defaultHooks(),
-    ): IoBoundaryHandle {
-        val scopeRegistration = ActiveTaskRegistry.openScope()
-        val scopeId = scopeRegistration.scopeId
-        val evaluator =
-            IoBoundaryEvaluator(spec) { ownerId ->
-                ActiveTaskRegistry.isLogicalThreadActiveInScope(scopeId, ownerId)
-            }
-        val classifierConfig = FdClassifierConfig(spec.dbPorts, spec.dbUnixPrefixes)
-        val timing = ScopeTiming()
-        val handler =
-            IoBoundaryEvaluator.createHandler(
-                scopeId = scopeId,
-                classifierConfig = classifierConfig,
-                evaluator = evaluator,
-                spec = spec,
-                startNanos = timing.startNanos,
-                afterClose = timing.afterClose,
-                closeNanos = timing.closeNanos,
-            )
-        return ResourceRetirement.transaction {
+    ): IoBoundaryHandle =
+        ResourceRetirement.transaction {
+            val scopeRegistration = ActiveTaskRegistry.openScope()
+            val scopeId = scopeRegistration.scopeId
             bindCleanup { ActiveTaskRegistry.removeScope(scopeId) }
             bindCleanup { scopeRegistration.close() }
+            val evaluator =
+                IoBoundaryEvaluator(spec) { ownerId ->
+                    ActiveTaskRegistry.isLogicalThreadActiveInScope(scopeId, ownerId)
+                }
+            val classifierConfig = FdClassifierConfig(spec.dbPorts, spec.dbUnixPrefixes)
+            val timing = ScopeTiming()
+            val handler =
+                IoBoundaryEvaluator.createHandler(
+                    scopeId = scopeId,
+                    classifierConfig = classifierConfig,
+                    evaluator = evaluator,
+                    spec = spec,
+                    startNanos = timing.startNanos,
+                    afterClose = timing.afterClose,
+                    closeNanos = timing.closeNanos,
+                )
             if (!spec.allowIoUring) {
                 evaluator.recordPreExistingIoUringViolations(hooks.scanPreExistingIoUring())
             }
@@ -59,20 +57,28 @@ internal object IoBoundarySession {
                 bindCleanup { InternalSnapshotGuard.guarded { layer1Handle.abort() } }
             }
             val beforeFds = if (spec.forbidFdLeaks) hooks.snapshotFds() else emptySet()
-            val token = hooks.openScope(TestProfilerRuntime.RULE_IO_BOUNDARY, false, handler)
+            val activeScope = hooks.openScope(TestProfilerRuntime.RULE_IO_BOUNDARY, false, handler)
+            var committed = false
+            bindCleanup {
+                if (!committed) {
+                    activeScope.close(null)
+                }
+            }
             timing.startNanos.set(System.nanoTime())
-            ActiveIoBoundaryHandle(
-                spec = spec,
-                hooks = hooks,
-                scopeRegistration = scopeRegistration,
-                evaluator = evaluator,
-                layer1Handle = layer1Handle,
-                beforeFds = beforeFds,
-                token = token,
-                timing = timing,
-            )
+            val handle =
+                ActiveIoBoundaryHandle(
+                    spec = spec,
+                    hooks = hooks,
+                    scopeRegistration = scopeRegistration,
+                    evaluator = evaluator,
+                    layer1Handle = layer1Handle,
+                    beforeFds = beforeFds,
+                    activeScope = activeScope,
+                    timing = timing,
+                )
+            committed = true
+            handle
         }
-    }
 
     internal fun awaitOrphanWindow(millis: Long) {
         try {
@@ -92,13 +98,9 @@ internal object IoBoundarySession {
                     handler = handler,
                 )
             },
-            closeScope = { token, primaryFailure ->
-                TestProfilerRuntime.closeActiveHandler(token, primaryFailure)
-            },
             snapshotFds = { TestProfilerRuntime.snapshotLiveDescriptors(ensureSession = true) },
             openLayer1Handle = { spec -> IoBoundaryEvaluator.openLayer1HandleIfNeeded(spec) },
             scanPreExistingIoUring = { ZeroCopySyscallInspector.scanPreExistingIoUringViolations() },
-            verifyTopOfStack = { token -> TestProfilerRuntime.verifyActiveScopeTop(token) },
         )
 }
 
@@ -132,7 +134,7 @@ private class ActiveIoBoundaryHandle(
     private val evaluator: IoBoundaryEvaluator,
     private val layer1Handle: ScopeHandle?,
     private val beforeFds: Set<DescriptorKey>,
-    private val token: ScopeToken,
+    private val activeScope: ActiveRuntimeScopeHandle,
     private val timing: ScopeTiming,
 ) : IoBoundaryHandle {
     private val state = AtomicReference(HandleState.OPEN)
@@ -145,7 +147,7 @@ private class ActiveIoBoundaryHandle(
         check(currentState == HandleState.OPEN) {
             "IoBoundaryHandle for scope '${spec.scopeName}' has already been ${currentState.label}."
         }
-        hooks.verifyTopOfStack(token)
+        activeScope.verifyTopOfStack()
         check(state.compareAndSet(HandleState.OPEN, HandleState.ENDED)) {
             "IoBoundaryHandle for scope '${spec.scopeName}' is no longer open (${state.get().label})."
         }
@@ -154,12 +156,12 @@ private class ActiveIoBoundaryHandle(
 
     override fun abort() {
         if (state.get() != HandleState.OPEN) return
-        hooks.verifyTopOfStack(token)
+        activeScope.verifyTopOfStack()
         if (!state.compareAndSet(HandleState.OPEN, HandleState.ABORTED)) return
         timing.closeNanos.set(System.nanoTime())
         timing.afterClose.set(true)
         val retirement = ResourceRetirement()
-        retirement.attempt { hooks.closeScope(token, null) }
+        retirement.attempt { activeScope.close(null) }
         if (layer1Handle != null) {
             retirement.attempt { InternalSnapshotGuard.guarded { layer1Handle.abort() } }
         }
@@ -171,8 +173,6 @@ private class ActiveIoBoundaryHandle(
     private fun finishEnd() {
         timing.closeNanos.set(System.nanoTime())
         timing.afterClose.set(true)
-        var afterFds: Set<DescriptorKey> = emptySet()
-        var tcpAccounting = TcpScopeAccounting(0L)
         var closeAttempted = false
         ResourceRetirement.runWithCleanup(
             action = {
@@ -180,18 +180,26 @@ private class ActiveIoBoundaryHandle(
                     IoBoundarySession.awaitOrphanWindow(spec.orphanWindow.toMillis())
                 }
                 try {
-                    hooks.closeScope(token, null)
+                    activeScope.close(null)
                 } finally {
                     closeAttempted = true
                 }
-                if (spec.forbidFdLeaks) {
-                    afterFds = hooks.snapshotFds()
+                val afterFds = if (spec.forbidFdLeaks) hooks.snapshotFds() else emptySet()
+                val tcpAccounting = IoBoundaryLayer1Bridge.finishTcpScope(layer1Handle, spec.dbPorts)
+                evaluator.finalizeScope(
+                    tcpBytesDelta = tcpAccounting.bytesDelta,
+                    beforeDescriptors = beforeFds,
+                    afterDescriptors = afterFds,
+                    unmeasurableByteReasons = tcpAccounting.unmeasurableReasons,
+                )
+                val recorded = evaluator.violations()
+                if (recorded.isNotEmpty()) {
+                    throw MazewallAssertionError(spec.scopeName, recorded)
                 }
-                tcpAccounting = IoBoundaryLayer1Bridge.finishTcpScope(layer1Handle, spec.dbPorts)
             },
             cleanup = {
                 if (!closeAttempted) {
-                    attempt { hooks.closeScope(token, null) }
+                    attempt { activeScope.close(null) }
                 }
                 if (layer1Handle != null) {
                     attempt { InternalSnapshotGuard.guarded { layer1Handle.abort() } }
@@ -200,15 +208,5 @@ private class ActiveIoBoundaryHandle(
                 attempt { ActiveTaskRegistry.removeScope(scopeId) }
             },
         )
-        evaluator.finalizeScope(
-            tcpBytesDelta = tcpAccounting.bytesDelta,
-            beforeDescriptors = beforeFds,
-            afterDescriptors = afterFds,
-            unmeasurableByteReasons = tcpAccounting.unmeasurableReasons,
-        )
-        val recorded = evaluator.violations()
-        if (recorded.isNotEmpty()) {
-            throw MazewallAssertionError(spec.scopeName, recorded)
-        }
     }
 }

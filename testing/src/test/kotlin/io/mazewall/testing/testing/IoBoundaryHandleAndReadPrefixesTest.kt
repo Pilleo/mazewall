@@ -12,17 +12,24 @@ import io.mazewall.testing.api.ScopeHandle
 import io.mazewall.testing.api.ScopedBillOfBehavior
 import io.mazewall.testing.api.TestProfiler
 import io.mazewall.testing.api.ViolationRule
+import io.mazewall.testing.internal.testing.ActiveRuntimeScopeHandle
 import io.mazewall.testing.internal.testing.ActiveTaskRegistry
+import io.mazewall.testing.internal.testing.FdDescriptorTable
+import io.mazewall.testing.internal.testing.InspectedNotifContext
 import io.mazewall.testing.internal.testing.InspectedNotifHandler
 import io.mazewall.testing.internal.testing.IoBoundaryEvaluator
 import io.mazewall.testing.internal.testing.IoBoundarySession
 import io.mazewall.testing.internal.testing.IoBoundarySessionHooks
 import io.mazewall.testing.internal.testing.IoEventMeta
 import io.mazewall.testing.internal.testing.IoSyscallObservation
+import io.mazewall.testing.internal.testing.NotifDecision
 import io.mazewall.testing.internal.testing.RuntimeScopeCoordinator
 import io.mazewall.testing.internal.testing.TaskCorrelation
+import io.mazewall.testing.internal.testing.TestProfilerRuntime
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -35,6 +42,11 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 class IoBoundaryHandleAndReadPrefixesTest {
+    @AfterEach
+    fun tearDown() {
+        ActiveTaskRegistry.clearForTest()
+    }
+
     @Test
     fun `allowReadOnlyPathPrefixes exempts read-only open, stat, read, and PROT_READ mmap under prefix while still flagging writes, unlink, rename, and MAP_SHARED PROT_WRITE mmap`() {
         val spec =
@@ -221,25 +233,47 @@ class IoBoundaryHandleAndReadPrefixesTest {
     }
 
     @Test
+    fun `isUnderDirectoryRoot rejects repeated bare roots and normalizes internal redundant slashes`() {
+        assertFalse(FdDescriptorTable.isUnderDirectoryRoot("/", listOf("//")))
+        assertFalse(FdDescriptorTable.isUnderDirectoryRoot("/etc/foo", listOf("//")))
+        assertFalse(FdDescriptorTable.isUnderDirectoryRoot("/etc/foo", listOf("///")))
+        assertTrue(FdDescriptorTable.isUnderDirectoryRoot("/etc/foo", listOf("/etc//")))
+        assertTrue(FdDescriptorTable.isUnderDirectoryRoot("/etc", listOf("/etc//")))
+        assertFalse(FdDescriptorTable.isUnderDirectoryRoot("/etc2/foo", listOf("/etc//")))
+        assertTrue(FdDescriptorTable.isUnderDirectoryRoot("/etc/ssl/cert.pem", listOf("/etc//ssl//")))
+    }
+
+    @Test
     fun `beginIoBoundary enforces strict opener-thread LIFO ordering without corrupting stack on out-of-order end`() {
-        ActiveTaskRegistry.clearForTest()
         val harness = SessionHarness()
-        val spec1 = IoBoundarySpec
-            .builder()
-            .scopeName("outer")
-            .orphanWindow(Duration.ZERO)
-            .build()
-        val spec2 = IoBoundarySpec
-            .builder()
-            .scopeName("inner")
-            .orphanWindow(Duration.ZERO)
-            .build()
+        val spec1 =
+            IoBoundarySpec
+                .builder()
+                .scopeName("outer")
+                .orphanWindow(Duration.ZERO)
+                .build()
+        val spec2 =
+            IoBoundarySpec
+                .builder()
+                .scopeName("inner")
+                .orphanWindow(Duration.ZERO)
+                .build()
 
         val h1 = IoBoundarySession.begin(spec1, harness.hooks)
         val h2 = IoBoundarySession.begin(spec2, harness.hooks)
         assertFalse(h1.isSkipped)
         assertFalse(h2.isSkipped)
         assertEquals(h2.scopeId, TestProfiler.currentScopeId())
+
+        // resetToIdle() must fail closed while an IoBoundaryHandle is open.
+        assertThrows<IllegalStateException> {
+            harness.coordinator.resetToIdle(
+                applyMode = { _, _, _ -> },
+                drainSync = {},
+                setActiveHandler = { harness.activeHandler.set(it) },
+                clearFdTable = {},
+            )
+        }
 
         // Out-of-order end() and abort() on h1 must fail without popping h2 or changing handle state.
         assertThrows<IllegalStateException> { h1.end() }
@@ -263,6 +297,7 @@ class IoBoundaryHandleAndReadPrefixesTest {
                 }
             }
         otherThread.join(5_000L)
+        assertFalse(otherThread.isAlive, "Expected off-thread helper to terminate cleanly")
         assertTrue(wrongThreadEndFailure.get() is IllegalStateException)
         assertTrue(wrongThreadAbortFailure.get() is IllegalStateException)
         assertEquals(h2.scopeId, TestProfiler.currentScopeId())
@@ -273,6 +308,12 @@ class IoBoundaryHandleAndReadPrefixesTest {
         h1.end()
         assertEquals(0L, TestProfiler.currentScopeId())
         assertEquals(2, harness.drainCount.get())
+        harness.coordinator.resetToIdle(
+            applyMode = { _, _, _ -> },
+            drainSync = {},
+            setActiveHandler = { harness.activeHandler.set(it) },
+            clearFdTable = {},
+        )
 
         // Double end() throws; abort()/close() after end() are no-ops.
         assertThrows<IllegalStateException> { h1.end() }
@@ -290,14 +331,14 @@ class IoBoundaryHandleAndReadPrefixesTest {
 
     @Test
     fun `beginIoBoundary propagates TestProfiler wrap executor tasks via currentScopeId`() {
-        ActiveTaskRegistry.clearForTest()
         val harness = SessionHarness()
         val preWrappedPool = TestProfiler.wrap(Executors.newSingleThreadExecutor())
-        val spec = IoBoundarySpec
-            .builder()
-            .scopeName("async-wrap")
-            .orphanWindow(Duration.ZERO)
-            .build()
+        val spec =
+            IoBoundarySpec
+                .builder()
+                .scopeName("async-wrap")
+                .orphanWindow(Duration.ZERO)
+                .build()
         try {
             val handle = IoBoundarySession.begin(spec, harness.hooks)
             try {
@@ -328,7 +369,6 @@ class IoBoundaryHandleAndReadPrefixesTest {
 
     @Test
     fun `beginIoBoundary close after exception aborts cleanly without masking primary failure and is idempotent after end`() {
-        ActiveTaskRegistry.clearForTest()
         val harness = SessionHarness()
         val spec =
             IoBoundarySpec
@@ -379,20 +419,24 @@ class IoBoundaryHandleAndReadPrefixesTest {
         assertTrue(abortFailure.suppressed.any { it === layer1AbortError })
         assertEquals(0L, TestProfiler.currentScopeId())
 
-        // end() on violation throws MazewallAssertionError AND cleans up scope registration cleanly.
-        val violationHarness = SessionHarness()
+        // end() on violation preserves MazewallAssertionError as primary and chains secondary cleanup failure.
+        val cleanupBoom = IllegalStateException("layer1 cleanup boom")
+        val violationHarness = SessionHarness(layer1AbortFailure = cleanupBoom)
         val leakSpec =
             IoBoundarySpec
                 .builder()
                 .scopeName("leak-on-end")
                 .forbidFdLeaks(true)
+                .maxDbBytesTransferred(1024L)
                 .orphanWindow(Duration.ZERO)
                 .build()
         val failingHandle = IoBoundarySession.begin(leakSpec, violationHarness.hooks)
         violationHarness.simulateLeak.set(1)
         val assertionError = assertThrows<MazewallAssertionError> { failingHandle.end() }
         assertTrue(assertionError.violations.any { it.rule == ViolationRule.FD_LEAK_DETECTED })
+        assertTrue(assertionError.suppressed.any { it === cleanupBoom })
         assertEquals(0L, TestProfiler.currentScopeId())
+
         // Skipped handle is a pure no-op.
         val skipped = IoBoundarySession.skippedHandle()
         assertEquals(0L, skipped.scopeId)
@@ -400,6 +444,92 @@ class IoBoundaryHandleAndReadPrefixesTest {
         skipped.end()
         skipped.abort()
         skipped.close()
+    }
+
+    @Test
+    fun `beginIoBoundary closes cleanly on captured session even after sessionRef is cleared`() {
+        val sessionRef = AtomicReference<String?>("live-session")
+        val harness = SessionHarness()
+        val capturedSessionHooks =
+            IoBoundarySessionHooks(
+                openScope = { ruleMask, forwardFutex, handler ->
+                    val captured = checkNotNull(sessionRef.get())
+                    TestProfilerRuntime.openActiveHandlerWithSession(
+                        coordinator = harness.coordinator,
+                        ruleMask = ruleMask,
+                        forwardFutex = forwardFutex,
+                        handler = handler,
+                        applyMode = { _, _, _ -> assertEquals("live-session", captured) },
+                        drainSync = { harness.drainCount.incrementAndGet() },
+                        setActiveHandler = { harness.activeHandler.set(it) },
+                    )
+                },
+                snapshotFds = { emptySet() },
+                openLayer1Handle = { null },
+                scanPreExistingIoUring = { emptyList() },
+            )
+        val spec =
+            IoBoundarySpec
+                .builder()
+                .scopeName("shutdown-while-open")
+                .orphanWindow(Duration.ZERO)
+                .build()
+        val handleForEnd = IoBoundarySession.begin(spec, capturedSessionHooks)
+        sessionRef.set(null)
+        handleForEnd.end()
+        assertEquals(0L, TestProfiler.currentScopeId())
+        assertNull(harness.activeHandler.get())
+        harness.coordinator.resetToIdle(
+            applyMode = { _, _, _ -> },
+            drainSync = {},
+            setActiveHandler = { harness.activeHandler.set(it) },
+            clearFdTable = {},
+        )
+
+        sessionRef.set("live-session")
+        val handleForAbort = IoBoundarySession.begin(spec, capturedSessionHooks)
+        sessionRef.set(null)
+        handleForAbort.abort()
+        assertEquals(0L, TestProfiler.currentScopeId())
+        assertNull(harness.activeHandler.get())
+        harness.coordinator.resetToIdle(
+            applyMode = { _, _, _ -> },
+            drainSync = {},
+            setActiveHandler = { harness.activeHandler.set(it) },
+            clearFdTable = {},
+        )
+    }
+
+    @Test
+    fun `RuntimeScopeCoordinator preserves primary Error when teardown also throws an Error`() {
+        val coordinator = RuntimeScopeCoordinator()
+        val primaryError = AssertionError("primary error")
+        val teardownError = AssertionError("teardown error")
+        val activeHandler = AtomicReference<InspectedNotifHandler?>(null)
+        val thrown =
+            assertThrows<AssertionError> {
+                coordinator.withActiveScope(
+                    ruleMask = 1,
+                    forwardFutex = false,
+                    resetFutexCounts = false,
+                    handler =
+                        object : InspectedNotifHandler {
+                            override fun handle(ctx: InspectedNotifContext): NotifDecision = NotifDecision.Continue
+
+                            override fun onInspectionExpired(notifId: Long) = Unit
+                        },
+                    applyMode = { mask, _, _ ->
+                        if (mask == 0) throw teardownError
+                    },
+                    drainSync = {},
+                    setActiveHandler = { activeHandler.set(it) },
+                ) {
+                    throw primaryError
+                }
+            }
+        assertSame(primaryError, thrown)
+        assertTrue(thrown.suppressed.any { it === teardownError })
+        assertNull(activeHandler.get())
     }
 
     private fun assertFlagged(
@@ -458,25 +588,30 @@ class IoBoundaryHandleAndReadPrefixesTest {
         val hooks =
             IoBoundarySessionHooks(
                 openScope = { ruleMask, forwardFutex, handler ->
-                    coordinator.openActiveScope(
-                        ruleMask = ruleMask,
-                        forwardFutex = forwardFutex,
-                        resetFutexCounts = false,
-                        handler = handler,
-                        applyMode = { _, _, _ -> },
-                        drainSync = { drainCount.incrementAndGet() },
-                        setActiveHandler = { activeHandler.set(it) },
-                    )
-                },
-                closeScope = { token, primaryFailure ->
-                    coordinator.closeActiveScope(
+                    val token =
+                        coordinator.openActiveScope(
+                            ruleMask = ruleMask,
+                            forwardFutex = forwardFutex,
+                            resetFutexCounts = false,
+                            handler = handler,
+                            applyMode = { _, _, _ -> },
+                            drainSync = { drainCount.incrementAndGet() },
+                            setActiveHandler = { activeHandler.set(it) },
+                        )
+                    ActiveRuntimeScopeHandle(
                         token = token,
-                        applyMode = { _, _, _ ->
-                            if (closeFailure != null) throw closeFailure
+                        verifyTop = { tok -> coordinator.verifyTopOfStack(tok) },
+                        closeScope = { tok, primaryFailure ->
+                            coordinator.closeActiveScope(
+                                token = tok,
+                                applyMode = { _, _, _ ->
+                                    if (closeFailure != null) throw closeFailure
+                                },
+                                drainSync = { drainCount.incrementAndGet() },
+                                setActiveHandler = { activeHandler.set(it) },
+                                primaryFailure = primaryFailure,
+                            )
                         },
-                        drainSync = { drainCount.incrementAndGet() },
-                        setActiveHandler = { activeHandler.set(it) },
-                        primaryFailure = primaryFailure,
                     )
                 },
                 snapshotFds = {
@@ -501,7 +636,6 @@ class IoBoundaryHandleAndReadPrefixesTest {
                     }
                 },
                 scanPreExistingIoUring = { emptyList() },
-                verifyTopOfStack = { token -> coordinator.verifyTopOfStack(token) },
             )
     }
 

@@ -490,6 +490,8 @@ internal class FdDescriptorTable(
             }
         }
 
+        private val REPEATED_SLASHES: Regex = Regex("/+")
+
         internal fun isUnderDirectoryRoot(
             path: String,
             roots: List<String>,
@@ -502,12 +504,14 @@ internal class FdDescriptorTable(
                     return false
                 }
             return roots.any { rawRoot ->
-                if (rawRoot.isEmpty() || rawRoot == "/") {
+                val collapsed = if ("//" in rawRoot) REPEATED_SLASHES.replace(rawRoot, "/") else rawRoot
+                val trimmed = collapsed.trimEnd('/')
+                if (trimmed.isEmpty()) {
                     false
                 } else {
-                    val root = if (rawRoot.endsWith('/')) rawRoot else "$rawRoot/"
+                    val root = "$trimmed/"
                     normalized.startsWith(root) ||
-                        (normalized.length == root.length - 1 && root.startsWith(normalized))
+                        (normalized.length == trimmed.length && normalized == trimmed)
                 }
             }
         }

@@ -241,9 +241,10 @@ internal object TestProfilerRuntime {
         forwardFutex: Boolean,
         resetFutexCounts: Boolean = false,
         handler: InspectedNotifHandler,
-    ): ScopeToken {
+    ): ActiveRuntimeScopeHandle {
         val session = ensureStarted()
-        return scopeCoordinator.openActiveScope(
+        return openActiveHandlerWithSession(
+            coordinator = scopeCoordinator,
             ruleMask = ruleMask,
             forwardFutex = forwardFutex,
             resetFutexCounts = resetFutexCounts,
@@ -256,28 +257,16 @@ internal object TestProfilerRuntime {
         )
     }
 
-    fun verifyActiveScopeTop(token: ScopeToken) {
-        scopeCoordinator.verifyTopOfStack(token)
-    }
-
-    fun closeActiveHandler(
-        token: ScopeToken,
-        primaryFailure: Throwable? = null,
-    ) {
-        val session =
-            checkNotNull(sessionRef.get()) {
-                "Cannot close active TestProfiler scope: supervisor session is not running."
-            }
-        scopeCoordinator.closeActiveScope(
-            token = token,
-            applyMode = { mask, futex, reset -> session.setModeAndSync(mask, futex, reset) },
-            drainSync = {
-                val _ = session.queryFutexCounts(emptyList())
-            },
-            setActiveHandler = { session.activeHandler.set(it) },
-            primaryFailure = primaryFailure,
-        )
-    }
+    internal fun openActiveHandlerWithSession(
+        coordinator: RuntimeScopeCoordinator,
+        ruleMask: Int,
+        forwardFutex: Boolean,
+        resetFutexCounts: Boolean = false,
+        handler: InspectedNotifHandler,
+        applyMode: (Int, Boolean, Boolean) -> Unit,
+        drainSync: () -> Unit,
+        setActiveHandler: (InspectedNotifHandler?) -> Unit,
+    ): ActiveRuntimeScopeHandle = coordinator.openActiveScopeHandle(ruleMask, forwardFutex, resetFutexCounts, handler, applyMode, drainSync, setActiveHandler)
 
     fun <T> withExclusiveScope(block: () -> T): T {
         val session = ensureStarted()

@@ -11,6 +11,21 @@ internal class ScopeToken internal constructor(
     internal val openerThread: Thread,
 )
 
+/** Captures the owning session callbacks at open time so close/verify never re-read mutable sessionRef. */
+internal class ActiveRuntimeScopeHandle internal constructor(
+    val token: ScopeToken,
+    private val verifyTop: (ScopeToken) -> Unit,
+    private val closeScope: (ScopeToken, Throwable?) -> Unit,
+) {
+    fun verifyTopOfStack() {
+        verifyTop(token)
+    }
+
+    fun close(primaryFailure: Throwable? = null) {
+        closeScope(token, primaryFailure)
+    }
+}
+
 internal class RuntimeLifecycleGate {
     private val shutdownAfterInstall = AtomicBoolean(false)
 
@@ -64,9 +79,9 @@ internal class RuntimeScopeCoordinator {
             val composed =
                 synchronized(monitor) {
                     stack.addLast(frame)
+                    pushed = true
                     composeLocked()
                 }
-            pushed = true
             setActiveHandler(composed.handler)
             applyMode(composed.ruleMask, composed.forwardFutex, resetFutexCounts)
             return block()
@@ -109,9 +124,9 @@ internal class RuntimeScopeCoordinator {
             val composed =
                 synchronized(monitor) {
                     stack.addLast(frame)
+                    pushedFrame = frame
                     composeLocked()
                 }
-            pushedFrame = frame
             setActiveHandler(composed.handler)
             applyMode(composed.ruleMask, composed.forwardFutex, resetFutexCounts)
             return ScopeToken(frame.id, current)
@@ -121,14 +136,35 @@ internal class RuntimeScopeCoordinator {
         } finally {
             if (primaryFailure != null) {
                 try {
-                    if (pushedFrame != null) {
-                        popMatchingAndRestore(pushedFrame.id, current, applyMode, drainSync, setActiveHandler, primaryFailure)
+                    val frameToPop = pushedFrame
+                    if (frameToPop != null) {
+                        popMatchingAndRestore(frameToPop.id, current, applyMode, drainSync, setActiveHandler, primaryFailure)
                     }
                 } finally {
                     releaseOwnership(current)
                 }
             }
         }
+    }
+
+    /** Opens a non-lexical scope and binds verify/close callbacks to the caller-supplied session instance. */
+    fun openActiveScopeHandle(
+        ruleMask: Int,
+        forwardFutex: Boolean,
+        resetFutexCounts: Boolean = false,
+        handler: InspectedNotifHandler,
+        applyMode: (Int, Boolean, Boolean) -> Unit,
+        drainSync: () -> Unit,
+        setActiveHandler: (InspectedNotifHandler?) -> Unit,
+    ): ActiveRuntimeScopeHandle {
+        val token = openActiveScope(ruleMask, forwardFutex, resetFutexCounts, handler, applyMode, drainSync, setActiveHandler)
+        return ActiveRuntimeScopeHandle(
+            token = token,
+            verifyTop = ::verifyTopOfStack,
+            closeScope = { tok, primaryFailure ->
+                closeActiveScope(tok, applyMode, drainSync, setActiveHandler, primaryFailure)
+            },
+        )
     }
 
     /** Verifies opener thread and strict LIFO top-of-stack match without mutating coordinator state. */
@@ -285,7 +321,9 @@ internal class RuntimeScopeCoordinator {
                 drainSync()
             } catch (t: Error) {
                 teardownFailure = t
-                throw t
+                if (primaryFailure == null) {
+                    throw t
+                }
             } catch (t: Exception) {
                 teardownFailure = t
             } finally {

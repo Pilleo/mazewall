@@ -13,6 +13,11 @@ import org.jetbrains.annotations.ApiStatus
  * checks, and throws [MazewallAssertionError] on violations) or [abort] (rolls back without throwing
  * assertion errors). Calling [end] out of order, from another thread, or after [end]/[abort] throws
  * [IllegalStateException] without corrupting the active scope stack.
+ *
+ * When nested inside a lexical [TestProfiler.assertIoBoundary], [TestProfiler.wrapThreadFactory]
+ * prefers the inherited lexical `ScopedValue` over the non-lexical thread-local stack;
+ * [TestProfiler.wrap], [TestProfiler.wrapRunnable], [TestProfiler.wrapCallable],
+ * [TestProfiler.currentScopeId], and [coroutineContext] read the thread-local stack first.
  */
 @MazewallExperimental
 @ApiStatus.Experimental
