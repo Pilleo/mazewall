@@ -147,4 +147,69 @@ class PortalWorkerOutputTest {
         pump.thread.join(5_000L)
         assertSame(expected, uncaught.get())
     }
+
+    @Test
+    fun `normal overflow preserves first 16 head lines and last 48 tail lines`() {
+        val output = (1..100).joinToString("\n") { "line-$it" }
+        val pump = PortalWorkerOutput(ByteArrayInputStream(output.toByteArray()))
+        assertTrue(pump.ready.await(5, TimeUnit.SECONDS))
+        pump.thread.join(5_000L)
+        val snapshot = pump.snapshot()
+        assertEquals(64, snapshot.lines.size)
+        assertEquals(36L, snapshot.droppedLines)
+        assertEquals((1..16).map { "line-$it" }, snapshot.lines.take(16))
+        assertEquals((53..100).map { "line-$it" }, snapshot.lines.takeLast(48))
+    }
+
+    @Test
+    fun `hotspot fatal error banner preserves SIGSEGV and problematic frame alongside crash tail`() {
+        val lines = mutableListOf<String>()
+        repeat(200) { idx -> lines += "pre-crash-$idx" }
+        lines += "# A fatal error has been detected by the Java Runtime Environment:"
+        lines += "#"
+        lines += "#  SIGSEGV (0xb) at pc=0x00007f00deadbeef, pid=1234, tid=1235"
+        lines += "#"
+        lines += "# JRE version: OpenJDK Runtime Environment (25.0.2)"
+        lines += "# Problematic frame:"
+        lines += "# C  [libcrash.so+0x1234]  crash_now+0x4"
+        repeat(900) { idx -> lines += "# register-or-stack-dump-$idx" }
+        lines += "# An error report file with more information is saved as: /tmp/hs_err_pid1234.log"
+
+        val pump = PortalWorkerOutput(ByteArrayInputStream(lines.joinToString("\n", postfix = "\n").toByteArray()))
+        assertTrue(pump.ready.await(5, TimeUnit.SECONDS))
+        pump.thread.join(5_000L)
+
+        val snapshot = pump.snapshot()
+        assertEquals(64, snapshot.lines.size)
+        assertEquals(lines.size.toLong() - 64L, snapshot.droppedLines)
+        assertEquals("# A fatal error has been detected by the Java Runtime Environment:", snapshot.lines.first())
+        assertTrue(snapshot.lines.any { "#  SIGSEGV" in it }, snapshot.lines.toString())
+        assertTrue(snapshot.lines.any { "# Problematic frame:" in it }, snapshot.lines.toString())
+        assertTrue(snapshot.lines.any { "libcrash.so+0x1234" in it }, snapshot.lines.toString())
+        assertEquals(lines.last(), snapshot.lines.last())
+    }
+
+    @Test
+    fun `internal parent auth pending and worker ready protocol markers are excluded from log sink`() {
+        val received = CopyOnWriteArrayList<PortalWorkerLogEntry>()
+        val output =
+            listOf(
+                "before-markers",
+                "MAZEWALL_PORTAL_PARENT_AUTH_PENDING",
+                "between-markers",
+                "MAZEWALL_PORTAL_WORKER_READY",
+                "after-markers",
+            ).joinToString("\n", postfix = "\n")
+        val pump =
+            PortalWorkerOutput(
+                input = ByteArrayInputStream(output.toByteArray()),
+                logSink = PortalWorkerLogSink { received.add(it) },
+                group = "grp",
+                workerPid = 99L,
+            )
+        assertTrue(pump.ready.await(5, TimeUnit.SECONDS))
+        pump.thread.join(5_000L)
+        assertTrue(pump.readinessObserved)
+        assertEquals(listOf("before-markers", "between-markers", "after-markers"), received.map { it.message })
+    }
 }

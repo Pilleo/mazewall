@@ -80,7 +80,7 @@ internal class DirectPortalWorkerLaunch(
     ): Boolean = child.waitFor(timeout, unit)
 
     override fun onExit(callback: (Int?) -> Unit) {
-        val _ = child.onExit().thenAccept { proc ->
+        val _ = child.onExit().thenAcceptAsync { proc ->
             val code =
                 try {
                     proc.exitValue()
@@ -127,6 +127,6 @@ internal class IsolatedPortalWorkerLaunch(
         }
 
     override fun onExit(callback: (Int?) -> Unit) {
-        val _ = process.onExit().thenAccept { _ -> callback(null) }
+        val _ = process.onExit().thenAcceptAsync { _ -> callback(null) }
     }
 }

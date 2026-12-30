@@ -10,6 +10,7 @@ import io.mazewall.portal.PortalDeathEvent
 import io.mazewall.portal.PortalWorkerCrashReport
 import io.mazewall.portal.PortalWorkerLifecycle
 import io.mazewall.portal.PortalWorkerLifecycleState
+import io.mazewall.portal.SlotRetirementReason
 import java.util.logging.Logger
 
 internal class SlotDestroyer(
@@ -34,8 +35,51 @@ internal class SlotDestroyer(
     ) {
         val _ = slot.retirementLock.withRetirementDeadlineOrInterrupted(deadline) {
             if (slot.fullyRetired) return@withRetirementDeadlineOrInterrupted
-            PortalSlotCrashReporter.captureBeforeRetirement(slot, cgroupController, logger, deadline, onCrashObserved)
+            PortalSlotCrashReporter.captureBeforeRetirement(
+                slot = slot,
+                cgroupController = cgroupController,
+                logger = logger,
+                deadline = deadline,
+                onCrashObserved = onCrashObserved,
+            )
         }
+    }
+
+    /**
+     * Handles asynchronous process exit callbacks under [WorkerSlot.retirementLock] so
+     * [PortalSlotCrashReporter.captureBeforeRetirement] always populates [SlotCrashState.report]
+     * before claiming [SlotCrashState.deathNotified] and emitting [PortalDeathEvent].
+     */
+    fun onProcessExited(
+        slot: WorkerSlot,
+        exitCode: Int?,
+        unexpectedWhileRunning: Boolean,
+    ) {
+        var eventToDispatch: PortalDeathEvent? = null
+        val _ =
+            slot.retirementLock.withRetirementDeadlineOrInterrupted(deadline = null) {
+                if (!slot.fullyRetired) {
+                    if (slot.retirement.process is ProcessLifecycle.Running &&
+                        unexpectedWhileRunning &&
+                        slot !in registries.retiringSlots &&
+                        slot.crash.retirementReason == SlotRetirementReason.SHUTDOWN
+                    ) {
+                        slot.crash.retirementReason = SlotRetirementReason.WORKER_FAILURE
+                    }
+                    PortalSlotCrashReporter.captureBeforeRetirement(
+                        slot = slot,
+                        cgroupController = cgroupController,
+                        logger = logger,
+                        deadline = null,
+                        exitCodeOverride = exitCode,
+                        onCrashObserved = onCrashObserved,
+                    )
+                }
+                if (slot.crash.deathNotified.compareAndSet(false, true)) {
+                    eventToDispatch = PortalSlotCrashReporter.buildDeathEvent(isolationGroup, slot, exitCodeOverride = exitCode)
+                }
+            }
+        eventToDispatch?.let(onDeathObserved)
     }
 
     @IgnorableReturnValue
@@ -49,7 +93,13 @@ internal class SlotDestroyer(
             val failures = mutableListOf<BrokerCleanupFailure>()
             // Sample cgroup, exit status, and buffered output strictly before tearing down cgroup or pump.
             cleanup.attemptStep("worker crash diagnostics", failures) {
-                PortalSlotCrashReporter.captureBeforeRetirement(slot, cgroupController, logger, deadline, onCrashObserved)
+                PortalSlotCrashReporter.captureBeforeRetirement(
+                    slot = slot,
+                    cgroupController = cgroupController,
+                    logger = logger,
+                    deadline = deadline,
+                    onCrashObserved = onCrashObserved,
+                )
             }
             WorkerResourceBundle.retireInto(
                 tracker = slot.retirement,

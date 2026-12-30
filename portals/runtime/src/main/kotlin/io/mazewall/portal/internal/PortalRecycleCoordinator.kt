@@ -18,6 +18,19 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.logging.Level
 import java.util.logging.Logger
 
+private const val MAX_CAUSE_INSPECT_DEPTH = 16
+
+private fun hasInterruptedCause(failure: Throwable): Boolean {
+    var current: Throwable? = failure
+    var depth = 0
+    while (current != null && depth < MAX_CAUSE_INSPECT_DEPTH) {
+        if (current is InterruptedException) return true
+        current = current.cause
+        depth++
+    }
+    return false
+}
+
 internal sealed interface RecycleDecision {
     data object ReturnToPool : RecycleDecision
 
@@ -233,11 +246,23 @@ internal class PortalRecycleCoordinator(
                 }
                 ownership.notifyWorkerStarted(fresh.startedLifecycle)
             } catch (failure: Exception) {
-                logger.log(Level.WARNING, "failed to pre-warm standby portal worker", failure)
+                if (isExpectedShutdownFailure(failure)) {
+                    logger.log(Level.FINE, "standby portal worker pre-warm cancelled during shutdown", failure)
+                } else {
+                    logger.log(Level.WARNING, "failed to pre-warm standby portal worker", failure)
+                }
                 return false
             }
         }
         return true
+    }
+
+    private fun isExpectedShutdownFailure(failure: Exception): Boolean {
+        val lifecycle = getLifecycle()
+        return lifecycle == ProcessBrokerLifecycle.Closing ||
+            lifecycle == ProcessBrokerLifecycle.Closed ||
+            Thread.currentThread().isInterrupted ||
+            hasInterruptedCause(failure)
     }
 
     private fun failCheckoutNotStarted(

@@ -17,11 +17,13 @@ import io.mazewall.portal.PortalSealedSpawnerLaunchClaim
 import io.mazewall.portal.PortalWorkerLifecycle
 import io.mazewall.portal.PortalWorkerLifecycleState
 import io.mazewall.portal.PortalWorkerProfile
+import io.mazewall.portal.PortalWorkerStartupException
 import io.mazewall.portal.spi.PortalChannel
 import io.mazewall.portal.spi.PortalLaunchContract
 import io.mazewall.portal.spi.PortalMeasurementBudget
 import io.mazewall.portal.spi.PortalParentAuthorization
 import io.mazewall.portal.spi.PortalParentResources
+import io.mazewall.portal.spi.PortalPeerClosedException
 import io.mazewall.portal.spi.PortalReadyGate
 import io.mazewall.portal.spi.PortalReadyPhase
 import io.mazewall.portal.spi.PortalStartupDescriptors
@@ -259,7 +261,11 @@ internal fun prepareWorkerScratchDir(
             check(ep != null && context.preparer.usesPreExecLandlock) {
                 "portal ephemeral scratch directory requires a pre-exec Landlock direct worker"
             }
-            attempt.createScratchDir(scratchPolicy, ep)
+            attempt.createScratchDir(
+                policy = scratchPolicy,
+                endpoint = ep,
+                requireNoExecMount = context.policy.nativeLibrary != null,
+            )
         }
     }
 
@@ -281,6 +287,22 @@ internal fun ResourceRetirement.rollbackSpawnFailure(
     attempt.pumpSnapshot()?.let { diagnostics ->
         record(IllegalStateException("portal worker startup diagnostics: $diagnostics"))
     }
+}
+
+internal fun wrapWorkerStartupFailure(
+    failure: Exception,
+    attempt: StartupAttempt,
+    isolationGroup: String,
+): Exception {
+    val lines = attempt.pumpSnapshot()?.lines.orEmpty()
+    val hasWorkerDiagnostic = PortalDiagnosticMessages.extractBestStartupLine(lines) != null
+    val shouldWrap =
+        failure is PortalPeerClosedException ||
+            hasWorkerDiagnostic ||
+            failure.message.orEmpty().contains("portal worker exited")
+    if (!shouldWrap) return failure
+    val message = PortalDiagnosticMessages.formatStartupFailureMessage(isolationGroup, failure, lines)
+    return PortalWorkerStartupException(DirectStartupFailure(message, failure))
 }
 
 internal fun requireWorkerClasspath(workerClasspath: String): String {

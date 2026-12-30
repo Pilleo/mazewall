@@ -15,6 +15,13 @@ import java.time.Duration
 import java.util.Collections
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import java.util.logging.Handler
+import java.util.logging.Level
+import java.util.logging.LogRecord
 import java.util.logging.Logger
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -180,6 +187,129 @@ class PortalRecyclePolicyTest {
             assertEquals(PortalInvocationEvidence.NOT_STARTED, failure.evidence)
         } finally {
             ownership.maintenance.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `standby refill suppresses warning during broker shutdown while keeping warnings while running`() {
+        val records = CopyOnWriteArrayList<LogRecord>()
+        val logger =
+            Logger.getAnonymousLogger().apply {
+                useParentHandlers = false
+                level = Level.ALL
+                addHandler(
+                    object : Handler() {
+                        override fun publish(record: LogRecord) {
+                            records.add(record)
+                        }
+
+                        override fun flush() = Unit
+
+                        override fun close() = Unit
+                    },
+                )
+            }
+        val lifecycle = AtomicReference<ProcessBrokerLifecycle>(ProcessBrokerLifecycle.Running)
+        val spawnEntered = CountDownLatch(1)
+        val allowFail = CountDownLatch(1)
+        val limits = PortalRuntimeLimits
+            .builder()
+            .workers(1)
+            .standbyWorkers(1)
+            .build()
+        val registries =
+            BrokerRegistries(
+                idle = ArrayBlockingQueue(1),
+                trackedSlots = Collections.newSetFromMap(ConcurrentHashMap()),
+                provisionalSlots = Collections.newSetFromMap(ConcurrentHashMap()),
+                provisionalAttempts = Collections.newSetFromMap(ConcurrentHashMap()),
+                acceptedHandoffs = Collections.newSetFromMap(ConcurrentHashMap()),
+                lifecycleGate = Any(),
+            )
+        val destroyer = SlotDestroyer(RealSocketManager, RealPortalCgroupController, registries, logger, onRetiredLifecycle = {})
+        val ownership =
+            WorkerOwnership(
+                policy = PortalBrokerPolicy(),
+                registries = registries,
+                destroyer = destroyer,
+                spawnWorkerFn = { error("unused") },
+                getLifecycle = lifecycle::get,
+                setLifecycle = {},
+                onStartedLifecycle = {},
+                logger = logger,
+            )
+        val shutdownCoordinator =
+            PortalRecycleCoordinator(
+                limits = limits,
+                registries = registries,
+                ownership = ownership,
+                rejectFailedAdmission = {},
+                spawnWorkerFn = {
+                    spawnEntered.countDown()
+                    allowFail.await(5, TimeUnit.SECONDS)
+                    throw IllegalStateException("portal worker acquisition cancelled")
+                },
+                getLifecycle = lifecycle::get,
+                logger = logger,
+            )
+        try {
+            shutdownCoordinator.refillStandby()
+            assertTrue(spawnEntered.await(5, TimeUnit.SECONDS))
+            lifecycle.set(ProcessBrokerLifecycle.Closing)
+            allowFail.countDown()
+            ownership.maintenance.shutdown()
+            assertTrue(ownership.maintenance.awaitTermination(5, TimeUnit.SECONDS))
+            assertTrue(records.none { it.level.intValue() >= Level.WARNING.intValue() }, "unexpected warning during close: $records")
+            assertTrue(records.any { it.level == Level.FINE && it.message.contains("standby") }, records.toString())
+        } finally {
+            allowFail.countDown()
+            ownership.maintenance.shutdownNow()
+        }
+
+        // While Running, a real non-interrupted spawn failure must still log at WARNING.
+        records.clear()
+        val warningLogged = CountDownLatch(1)
+        logger.addHandler(
+            object : Handler() {
+                override fun publish(record: LogRecord) {
+                    if (record.level == Level.WARNING) warningLogged.countDown()
+                }
+
+                override fun flush() = Unit
+
+                override fun close() = Unit
+            },
+        )
+        val runningOwnership =
+            WorkerOwnership(
+                policy = PortalBrokerPolicy(),
+                registries = registries,
+                destroyer = destroyer,
+                spawnWorkerFn = { error("unused") },
+                getLifecycle = { ProcessBrokerLifecycle.Running },
+                setLifecycle = {},
+                onStartedLifecycle = {},
+                logger = logger,
+            )
+        val runningCoordinator =
+            PortalRecycleCoordinator(
+                limits = limits,
+                registries = registries,
+                ownership = runningOwnership,
+                rejectFailedAdmission = {},
+                spawnWorkerFn = { throw IllegalStateException("transient spawn failure") },
+                getLifecycle = { ProcessBrokerLifecycle.Running },
+                logger = logger,
+            )
+        try {
+            runningCoordinator.refillStandby()
+            assertTrue(warningLogged.await(5, TimeUnit.SECONDS), "expected standby refill warning within 5s: $records")
+            assertTrue(
+                records.any { it.level == Level.WARNING && it.message.contains("failed to pre-warm standby") },
+                records.toString(),
+            )
+        } finally {
+            runningOwnership.maintenance.shutdownNow()
         }
     }
 }

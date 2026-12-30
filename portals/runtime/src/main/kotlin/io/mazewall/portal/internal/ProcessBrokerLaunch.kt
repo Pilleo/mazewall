@@ -27,6 +27,7 @@ import io.mazewall.portal.spi.JdkUnixDomainPortalChannel
 import io.mazewall.portal.spi.PortalGenerationCaptures
 import io.mazewall.portal.spi.PortalLaunchContract
 import io.mazewall.portal.spi.PortalMeasurementBudget
+import io.mazewall.portal.spi.PortalPeerClosedException
 import io.mazewall.portal.spi.PortalWorkerArgs
 import io.mazewall.portal.spi.PortalWorkerGeneration
 import io.mazewall.portal.spi.PortalWorkerLaunch
@@ -92,10 +93,16 @@ internal fun spawnWorkerFlow(
     }
     val attempt = StartupAttempt(ep, devEndpoint)
     state.registries.provisionalAttempts.add(attempt)
-    return ResourceRetirement.runWithFailureRollback(
-        action = { acquireWorkerResources(context, state, attempt, ep, devEndpoint, deadline, active) },
-        rollback = { failure -> rollbackSpawnFailure(context, state, attempt, failure) },
-    )
+    return try {
+        ResourceRetirement.runWithFailureRollback(
+            action = { acquireWorkerResources(context, state, attempt, ep, devEndpoint, deadline, active) },
+            rollback = { failure -> rollbackSpawnFailure(context, state, attempt, failure) },
+        )
+    } catch (closed: PortalPeerClosedException) {
+        throw wrapWorkerStartupFailure(closed, attempt, context.isolationGroup)
+    } catch (stateFailure: IllegalStateException) {
+        throw wrapWorkerStartupFailure(stateFailure, attempt, context.isolationGroup)
+    }
 }
 
 // SUPPRESSION-RATIONALE: [ownership-transfer] Opened server socket ownership transfers immediately to StartupAttempt / WorkerSlot.

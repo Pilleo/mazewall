@@ -10,7 +10,6 @@ import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.platform.socket.SocketManager
-import io.mazewall.portal.PortalDeathEvent
 import io.mazewall.portal.PortalInstanceMode
 import io.mazewall.portal.PortalTenantContext
 import io.mazewall.portal.PortalWorkerLifecycle
@@ -303,8 +302,6 @@ internal class WorkerOwnership(
     private val setLifecycle: (ProcessBrokerLifecycle) -> Unit,
     private val onStartedLifecycle: (PortalWorkerLifecycle) -> Unit,
     internal val logger: Logger,
-    private val isolationGroup: String = "default",
-    private val onDeathObserved: (PortalDeathEvent) -> Unit = {},
 ) {
     val maintenance: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor(
         Thread.ofVirtual().name("portal-broker-maintenance", 0).factory(),
@@ -458,7 +455,7 @@ internal class WorkerOwnership(
             stopAdmissionAfterWorkerLoss(requireNotNull(refused.message))
             logger.log(Level.WARNING, "failed to replenish portal worker", refused)
         } catch (failure: Exception) {
-            logger.log(Level.WARNING, "failed to replenish portal worker", failure)
+            logReplenishmentFailure(logger, getLifecycle(), failure)
             if (isProbe) {
                 failHalfOpenProbe(probeTenantId, crashKind, scheduleRetry = true)
                 probeResolved = true
@@ -685,17 +682,11 @@ internal class WorkerOwnership(
         recycleCoordinator?.onSlotPublished(acquired.slot)
         check(registries.idle.offer(acquired.slot)) { "portal idle queue unexpectedly full during publication" }
         acquired.slot.process.onExit { exitCode ->
-            val current = getLifecycle()
-            if (current == ProcessBrokerLifecycle.Running &&
-                acquired.slot.crash.retirementReason == SlotRetirementReason.SHUTDOWN
-            ) {
-                acquired.slot.crash.retirementReason = SlotRetirementReason.WORKER_FAILURE
-            }
-            if (acquired.slot.crash.deathNotified
-                .compareAndSet(false, true)
-            ) {
-                onDeathObserved(PortalSlotCrashReporter.buildDeathEvent(isolationGroup, acquired.slot, exitCodeOverride = exitCode))
-            }
+            destroyer.onProcessExited(
+                slot = acquired.slot,
+                exitCode = exitCode,
+                unexpectedWhileRunning = getLifecycle() == ProcessBrokerLifecycle.Running,
+            )
         }
         onStartedLifecycle(acquired.startedLifecycle)
         return true
@@ -758,4 +749,16 @@ internal class WorkerOwnership(
             registries.provisionalAttempts.isEmpty() &&
             registries.acceptedHandoffs.isEmpty() &&
             cleanup.failure == null
+}
+
+private fun logReplenishmentFailure(
+    logger: Logger,
+    lifecycle: ProcessBrokerLifecycle,
+    failure: Exception,
+) {
+    if (lifecycle == ProcessBrokerLifecycle.Closing || lifecycle == ProcessBrokerLifecycle.Closed) {
+        logger.log(Level.FINE, "portal worker replenishment cancelled during shutdown", failure)
+    } else {
+        logger.log(Level.WARNING, "failed to replenish portal worker", failure)
+    }
 }

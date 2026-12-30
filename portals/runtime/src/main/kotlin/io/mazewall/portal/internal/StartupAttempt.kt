@@ -156,8 +156,9 @@ internal class StartupAttempt(
     fun createScratchDir(
         policy: PortalScratchPolicy.EphemeralDir,
         endpoint: PrivateUnixEndpoint,
+        requireNoExecMount: Boolean = false,
     ): Path =
-        PortalScratchDirectory.create(policy, endpoint) { realDir ->
+        PortalScratchDirectory.create(policy, endpoint, requireNoExecMount = requireNoExecMount) { realDir ->
             retirementLock.withLock { resources = resources.copy(scratchDir = realDir) }
         }
 

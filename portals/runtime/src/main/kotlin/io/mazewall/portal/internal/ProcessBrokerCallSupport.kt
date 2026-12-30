@@ -11,6 +11,7 @@ import io.mazewall.portal.PortalInvocationEvidence
 import io.mazewall.portal.PortalInvocationTiming
 import io.mazewall.portal.PortalMalformedPayloadException
 import io.mazewall.portal.PortalRemoteCallException
+import io.mazewall.portal.PortalTimeoutException
 import io.mazewall.portal.PortalWorkerCrashReport
 import io.mazewall.portal.ProcessBroker
 import io.mazewall.portal.SlotRetirementReason
@@ -186,10 +187,7 @@ internal fun <T> callAdmittedWithDispatch(
                 interrupted = interrupted,
             )
         } catch (expectedRpcFailure: Exception) {
-            val transportFailure = PortalBrokerCallMachine.evaluate(callState, PortalBrokerCallEvent.TransportFailed)
-            check(transportFailure.state == PortalBrokerCallState.Failed)
-            val crash = retireUnreturnedSlot(returnedToPool, slot, expectedRpcFailure, context.captureCrashReportNow, context.scheduleRecycle)
-            throw PortalCallException("portal RPC failed", PortalInvocationEvidence.UNKNOWN_COMPLETION, expectedRpcFailure, crash)
+            handleRpcTransportException(callState, returnedToPool, slot, expectedRpcFailure, context)
         } catch (fatal: Error) {
             retireFatalUnreturnedSlot(returnedToPool, slot, fatal, context.destroySlotNow, context.scheduleRecycle)
         } finally {
@@ -365,14 +363,55 @@ internal fun isPeerDeathTransportFailure(cause: Throwable): Boolean =
         cause is EOFException ||
         (cause is IOException && cause !is PortalReadTimeoutException && cause !is PortalIncompleteFrameException)
 
+internal fun isHostReplyBudgetDenial(cause: Throwable): Boolean = cause is PortalCallException && cause.isHostBudgetDenial
+
 internal fun recycleReasonFor(
     processAlive: Boolean,
     cause: Throwable,
 ): RecycleReason =
-    if (processAlive && cause is PortalReadTimeoutException) {
+    if (processAlive && (cause is PortalReadTimeoutException || isHostReplyBudgetDenial(cause))) {
         RecycleReason.CALLER_TIMEOUT
     } else {
         RecycleReason.WORKER_FAILURE
+    }
+
+private fun handleRpcTransportException(
+    callState: PortalBrokerCallState,
+    returnedToPool: Boolean,
+    slot: WorkerSlot,
+    cause: Exception,
+    context: BrokerCallContext,
+): Nothing {
+    val transportFailure = PortalBrokerCallMachine.evaluate(callState, PortalBrokerCallEvent.TransportFailed)
+    check(transportFailure.state == PortalBrokerCallState.Failed)
+    val crash = retireUnreturnedSlot(returnedToPool, slot, cause, context.captureCrashReportNow, context.scheduleRecycle)
+    throw buildRpcTransportException(cause, crash)
+}
+
+internal fun buildRpcTransportException(
+    cause: Throwable,
+    crash: PortalWorkerCrashReport?,
+): PortalCallException =
+    when (cause) {
+        is PortalReadTimeoutException ->
+            PortalTimeoutException(
+                message = "portal RPC timed out waiting for worker reply",
+                evidence = PortalInvocationEvidence.UNKNOWN_COMPLETION,
+                cause = cause,
+            ).also { timeout -> crash?.let(timeout::attachWorkerCrash) }
+        is PortalIncompleteFrameException ->
+            PortalTimeoutException(
+                message = "portal RPC timed out before completing frame",
+                evidence = PortalInvocationEvidence.UNKNOWN_COMPLETION,
+                cause = cause,
+            ).also { timeout -> crash?.let(timeout::attachWorkerCrash) }
+        else ->
+            PortalCallException(
+                PortalDiagnosticMessages.formatRuntimeCrashMessage(cause, crash),
+                PortalInvocationEvidence.UNKNOWN_COMPLETION,
+                cause,
+                crash,
+            )
     }
 
 private fun retireFatalUnreturnedSlot(

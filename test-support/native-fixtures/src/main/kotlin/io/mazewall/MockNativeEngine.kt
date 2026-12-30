@@ -154,6 +154,7 @@ open class MockNativeFileSystem : NativeFileSystem {
         dirfd.ebadfUnlessDirfd() ?: (onOpenat2?.invoke(dirfd, path, how, size) ?: openResult).testAcquisition()
 
     public var onFstat: ((fd: FileDescriptor<*, FdState.Open, FdOwnership>, statBuf: ManagedSegment) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>)? = null
+    public var onFstatvfs: ((fd: FileDescriptor<*, FdState.Open, FdOwnership>, statvfsBuf: ManagedSegment) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>)? = null
 
     override fun readlink(
         path: ManagedSegment,
@@ -166,6 +167,12 @@ open class MockNativeFileSystem : NativeFileSystem {
         statBuf: ManagedSegment,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
         fd.ebadfUnlessLive() ?: onFstat?.invoke(fd, statBuf) ?: LinuxNative.SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
+
+    override fun fstatvfs(
+        fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+        statvfsBuf: ManagedSegment,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+        fd.ebadfUnlessLive() ?: onFstatvfs?.invoke(fd, statvfsBuf) ?: LinuxNative.SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
 
     override fun mmap(
         addr: Long,

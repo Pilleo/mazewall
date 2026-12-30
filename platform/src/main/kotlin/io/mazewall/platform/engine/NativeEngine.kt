@@ -161,6 +161,13 @@ public interface NativeFileSystem {    /** Optional capability; unsupported engi
     ): SyscallResult<Long, SyscallHandledState.Unhandled> =
         SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
 
+    /** Queries mount flags and filesystem statistics for an open descriptor via `fstatvfs(3)`. */
+    public fun fstatvfs(
+        fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+        statvfsBuf: ManagedSegment,
+    ): SyscallResult<Long, SyscallHandledState.Unhandled> =
+        SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
+
     /**
      * Creates an anonymous memory file descriptor via `memfd_create(2)`.
      * On pre-6.3 kernels where `MFD_NOEXEC_SEAL` fails with `EINVAL`, implementations may fall

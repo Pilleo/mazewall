@@ -242,6 +242,13 @@ class CAbiLayoutOracleTest {
         assertEquals(Layouts.STAT_MODE_OFFSET, actual.getValue("offset.stat.st_mode"))
         assertEquals(Layouts.STAT_UID_OFFSET, actual.getValue("offset.stat.st_uid"))
         assertEquals(Layouts.STAT_SIZE_OFFSET, actual.getValue("offset.stat.st_size"))
+        assertEquals(Layouts.STATVFS_SIZE, actual.getValue("size.statvfs"))
+        assertEquals(Layouts.STATVFS.byteAlignment(), actual.getValue("align.statvfs"))
+        assertEquals(Layouts.STATVFS_FLAG_OFFSET, actual.getValue("offset.statvfs.f_flag"))
+        assertEquals(NativeConstants.ST_RDONLY, actual.getValue("const.ST_RDONLY"))
+        assertEquals(NativeConstants.ST_NOSUID, actual.getValue("const.ST_NOSUID"))
+        assertEquals(NativeConstants.ST_NODEV, actual.getValue("const.ST_NODEV"))
+        assertEquals(NativeConstants.ST_NOEXEC, actual.getValue("const.ST_NOEXEC"))
         assertEquals(
             28L,
             Layouts.statLayoutFor(Arch.AMD64).byteOffset(MemoryLayout.PathElement.groupElement("st_uid")),

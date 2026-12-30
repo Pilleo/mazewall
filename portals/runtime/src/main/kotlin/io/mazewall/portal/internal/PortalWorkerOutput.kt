@@ -25,8 +25,7 @@ internal class PortalWorkerOutput(
 
     @Volatile var readinessObserved = false
         private set
-    private val lines = ArrayDeque<String>()
-    private var droppedLines = 0L
+    private var retainedLines: RetainedLines = RetainedLines.Normal()
     private var truncatedLines = 0L
     private var failure: IOException? = null
     private val sinkFailures = SinkFailureTracker(sinkFailureClockNanos, sinkFailureLogger, sinkFailureThrottleNanos)
@@ -61,7 +60,7 @@ internal class PortalWorkerOutput(
     }
 
     @Synchronized
-    fun snapshot(): PortalWorkerDiagnostics = PortalWorkerDiagnostics(lines.toList(), droppedLines, truncatedLines, failure)
+    fun snapshot(): PortalWorkerDiagnostics = PortalWorkerDiagnostics(retainedLines.snapshot(), retainedLines.droppedLines, truncatedLines, failure)
 
     fun droppedLogLines(): Long = logRateLimiter.droppedCount()
 
@@ -74,20 +73,17 @@ internal class PortalWorkerOutput(
     ) {
         val sanitized = PortalWorkerLogProtocol.stripAnsiAndControl(line)
         val isReady = complete && !truncated && sanitized == READY
+        val isProtocolMarker = isReady || (complete && !truncated && sanitized == PARENT_AUTH_PENDING)
         synchronized(this) {
             if (isReady) {
                 readinessObserved = true
                 ready.countDown()
             }
-            if (lines.size == MAX_LINES) {
-                lines.removeFirst()
-                droppedLines++
-            }
-            lines.addLast(sanitized)
+            retainedLines = appendRetainedLine(retainedLines, sanitized)
             if (truncated) truncatedLines++
         }
         val sink = logSink ?: return
-        if (isReady) return
+        if (isProtocolMarker) return
         val byteCost = sanitized.encodeToByteArray().size
         when (val decision = logRateLimiter.tryAcquire(byteCost)) {
             LogRateLimitDecision.Drop -> Unit
@@ -112,12 +108,104 @@ internal class PortalWorkerOutput(
     }
 
     private companion object {
-        const val MAX_LINES = 64
         const val MAX_LINE = 1024
         const val READY = "MAZEWALL_PORTAL_WORKER_READY"
+        const val PARENT_AUTH_PENDING = "MAZEWALL_PORTAL_PARENT_AUTH_PENDING"
         val DEFAULT_SINK_FAILURE_THROTTLE_NANOS: Long = TimeUnit.SECONDS.toNanos(10L)
         val LOGGER: Logger = Logger.getLogger(PortalWorkerOutput::class.java.name)
     }
+}
+
+/**
+ * Immutable sealed state machine for bounded 64-line head+tail retention: pins the first 16 lines
+ * during normal output and switches to pinning up to 32 lines from the first HotSpot
+ * `# A fatal error` banner so `# SIGSEGV` and `# Problematic frame` survive long `hs_err` dumps.
+ */
+private sealed interface RetainedLines {
+    val droppedLines: Long
+
+    fun snapshot(): List<String>
+
+    data class Normal(
+        val head: List<String> = emptyList(),
+        val tail: List<String> = emptyList(),
+        override val droppedLines: Long = 0L,
+    ) : RetainedLines {
+        override fun snapshot(): List<String> = head + tail
+    }
+
+    data class FatalBanner(
+        val preBanner: List<String>,
+        val fatalHead: List<String>,
+        val tail: List<String>,
+        override val droppedLines: Long,
+    ) : RetainedLines {
+        override fun snapshot(): List<String> = preBanner + fatalHead + tail
+    }
+}
+
+private const val RETAINED_MAX_LINES = 64
+private const val RETAINED_HEAD_LINES = 16
+private const val RETAINED_FATAL_HEAD_LINES = 32
+private const val RETAINED_FATAL_ERROR_MARKER = "# A fatal error"
+
+private fun appendRetainedLine(
+    state: RetainedLines,
+    line: String,
+): RetainedLines =
+    when (state) {
+        is RetainedLines.Normal -> appendNormalLine(state, line)
+        is RetainedLines.FatalBanner -> appendFatalBannerLine(state, line)
+    }
+
+private fun appendNormalLine(
+    state: RetainedLines.Normal,
+    line: String,
+): RetainedLines {
+    if (line.startsWith(RETAINED_FATAL_ERROR_MARKER)) {
+        val preBanner = state.head + state.tail
+        val overflow = (preBanner.size + 1 - RETAINED_MAX_LINES).coerceAtLeast(0)
+        return RetainedLines.FatalBanner(
+            preBanner = preBanner.drop(overflow),
+            fatalHead = listOf(line),
+            tail = emptyList(),
+            droppedLines = state.droppedLines + overflow,
+        )
+    }
+    if (state.head.size < RETAINED_HEAD_LINES) {
+        return state.copy(head = state.head + line)
+    }
+    val tailCap = RETAINED_MAX_LINES - state.head.size
+    val nextTail = state.tail + line
+    val overflow = (nextTail.size - tailCap).coerceAtLeast(0)
+    return state.copy(tail = nextTail.drop(overflow), droppedLines = state.droppedLines + overflow)
+}
+
+private fun appendFatalBannerLine(
+    state: RetainedLines.FatalBanner,
+    line: String,
+): RetainedLines.FatalBanner {
+    if (state.fatalHead.size < RETAINED_FATAL_HEAD_LINES) {
+        val nextFatalHead = state.fatalHead + line
+        val overflow = (state.preBanner.size + nextFatalHead.size - RETAINED_MAX_LINES).coerceAtLeast(0)
+        return state.copy(
+            preBanner = state.preBanner.drop(overflow),
+            fatalHead = nextFatalHead,
+            droppedLines = state.droppedLines + overflow,
+        )
+    }
+    val nextTail = state.tail + line
+    val overflow = (state.preBanner.size + state.fatalHead.size + nextTail.size - RETAINED_MAX_LINES).coerceAtLeast(0)
+    if (overflow == 0) {
+        return state.copy(tail = nextTail)
+    }
+    val preDrop = minOf(overflow, state.preBanner.size)
+    val tailDrop = overflow - preDrop
+    return state.copy(
+        preBanner = state.preBanner.drop(preDrop),
+        tail = nextTail.drop(tailDrop),
+        droppedLines = state.droppedLines + overflow,
+    )
 }
 
 private class SinkFailureTracker(

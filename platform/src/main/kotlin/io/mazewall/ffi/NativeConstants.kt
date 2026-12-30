@@ -166,6 +166,12 @@ public object NativeConstants { // Poll events
     public const val S_IFLNK: Int = 0xA000
     public const val S_IFSOCK: Int = 0xC000
 
+    // statvfs(2)/fstatvfs(3) mount flags (sys/statvfs.h, arch-independent on Linux)
+    public const val ST_RDONLY: Long = 1L
+    public const val ST_NOSUID: Long = 2L
+    public const val ST_NODEV: Long = 4L
+    public const val ST_NOEXEC: Long = 8L
+
     // mmap(2) constants (linux/mman.h, arch-independent on amd64/aarch64)
     public const val PROT_READ: Int = 0x1
     public const val PROT_WRITE: Int = 0x2

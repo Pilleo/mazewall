@@ -309,4 +309,37 @@ class PortalReplyBudgetTest {
             observedProfiles,
         )
     }
+
+    @Test
+    fun `exhaustion reports actual payload required bytes and replyGroupBytes replyRuntimeBytes limits`() {
+        val group = PortalReplyBudget(groupLimit = 1024L, runtimeLimit = 2048L).group()
+        val immediate =
+            assertThrows(PortalCallException::class.java) {
+                group.withReservation(2048, profile = ReplyBudgetProfile.RAW) {}
+            }
+        assertTrue(immediate.isHostBudgetDenial, "expected isHostBudgetDenial=true on immediate exhaustion")
+        val immediateMsg = immediate.message.orEmpty()
+        assertTrue("payloadBytes=2048" in immediateMsg, immediateMsg)
+        assertTrue("requiredBytes=2048" in immediateMsg, immediateMsg)
+        assertTrue("replyGroupBytes=1024" in immediateMsg, immediateMsg)
+        assertTrue("replyRuntimeBytes=2048" in immediateMsg, immediateMsg)
+        assertTrue("profile=RAW" in immediateMsg, immediateMsg)
+
+        val held = group.acquire(1024, profile = ReplyBudgetProfile.RAW)
+        try {
+            val lease = group.newLease(profile = ReplyBudgetProfile.RAW, deadline = Deadline.afterMillis(1L))
+            val timedOut =
+                assertThrows(PortalCallException::class.java) {
+                    lease.acquire(512) { false }
+                }
+            assertTrue(timedOut.isHostBudgetDenial, "expected isHostBudgetDenial=true on reply-wait exhaustion")
+            val msg = timedOut.message.orEmpty()
+            assertTrue("payloadBytes=512" in msg, msg)
+            assertTrue("requiredBytes=512" in msg, msg)
+            assertTrue("replyGroupBytes=1024" in msg, msg)
+            assertTrue("replyRuntimeBytes=2048" in msg, msg)
+        } finally {
+            held.retire()
+        }
+    }
 }
