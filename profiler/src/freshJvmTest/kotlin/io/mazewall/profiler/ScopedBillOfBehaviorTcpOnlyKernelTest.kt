@@ -17,6 +17,7 @@ import io.mazewall.profiler.api.SbobEffect
 import io.mazewall.profiler.api.ScopeOptions
 import io.mazewall.profiler.api.ScopedProfiler
 import io.mazewall.profiler.api.VanishedSocketPolicy
+import io.mazewall.profiler.internal.scoped.JfrSocketWriteRecorder
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.io.File
@@ -49,13 +50,16 @@ class ScopedBillOfBehaviorTcpOnlyKernelTest : BaseIntegrationTest() {
                 val acceptVanish = startEchoServer(pool, vanishServer)
 
                 try {
-                    // 0. Clean no-TCP default scope passes and writes ZERO JFR temp files.
+                    // 0. Clean no-TCP default scope passes, performs ZERO JFR temp dumps, and leaves zero PID-owned temp files.
+                    assertTrue(JfrSocketWriteRecorder.isAvailable(), "Expected jdk.jfr availability for scoped JFR verification")
                     val tmpDir = File(System.getProperty("java.io.tmpdir", "/tmp"))
-                    val beforeJfrFiles = tmpDir.listFiles { _, name -> name.startsWith("mazewall-sbob-jfr-") }?.size ?: 0
+                    val ownJfrPrefix = JfrSocketWriteRecorder.tempFilePrefix
+                    val beforeDumps = JfrSocketWriteRecorder.dumpCount()
+                    assertEquals(0, countTempFilesWithPrefix(tmpDir, ownJfrPrefix))
                     val clean = ScopedProfiler.capture("clean-noop") { }
                     clean.assertNoTcp()
-                    val afterJfrFiles = tmpDir.listFiles { _, name -> name.startsWith("mazewall-sbob-jfr-") }?.size ?: 0
-                    assertEquals(beforeJfrFiles, afterJfrFiles)
+                    assertEquals(beforeDumps, JfrSocketWriteRecorder.dumpCount(), "Clean default scope must perform zero JFR temp dumps")
+                    assertEquals(0, countTempFilesWithPrefix(tmpDir, ownJfrPrefix))
 
                     // 1. Vanished silent close with >60ms pause before close on FIRST JFR scope (no false ringWrapped).
                     Socket(Proxy.NO_PROXY).use { silentFirst ->
@@ -70,8 +74,11 @@ class ScopedBillOfBehaviorTcpOnlyKernelTest : BaseIntegrationTest() {
                         assertFalse(disambiguatedSilent.jfrRingWrapped, "First scope with >60ms delay must not report ringWrapped")
                         disambiguatedSilent.assertNoTcp()
                     }
+                    assertEquals(beforeDumps + 1L, JfrSocketWriteRecorder.dumpCount(), "Expected JFR dump on vanished socket scope")
 
                     verifySocketMatrix(loopback, port, vanishPort)
+                    assertTrue(JfrSocketWriteRecorder.dumpCount() > beforeDumps + 1L, "Expected positive JFR dump count across matrix scopes")
+                    assertEquals(0, countTempFilesWithPrefix(tmpDir, ownJfrPrefix))
                 } finally {
                     acceptMain.cancel(true)
                     acceptVanish.cancel(true)
@@ -83,6 +90,14 @@ class ScopedBillOfBehaviorTcpOnlyKernelTest : BaseIntegrationTest() {
             }
         }
     }
+
+    private fun countTempFilesWithPrefix(
+        tmpDir: File,
+        prefix: String,
+    ): Int =
+        checkNotNull(tmpDir.listFiles { _, name -> name.startsWith(prefix) }) {
+            "Expected readable java.io.tmpdir directory: $tmpDir"
+        }.size
 
     private fun verifySocketMatrix(
         loopback: InetAddress,
