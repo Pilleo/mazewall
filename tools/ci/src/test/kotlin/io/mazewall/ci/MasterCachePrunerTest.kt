@@ -743,4 +743,85 @@ class MasterCachePrunerTest {
         assertEquals(777L, capturedExcludeRunId)
         assertEquals(listOf(1L, 12L), deletedIds.sorted())
     }
+
+    @Test
+    fun `caps single-entry opaque subcaches to one closest entry per kept home window while preserving multi-jar families`() {
+        val shaNewest = "a".repeat(40)
+        val caches =
+            listOf(
+                // Two kept writer homes created 30s apart, >15m old.
+                entry(1L, "gradle-home-v2|Linux-X64|core-quality[b8a35c2f917259958c9abe8f2ff1b5ff]-$shaNewest", 25_000_000L).copy(
+                    createdAt = now.minusSeconds(30L * 60L),
+                    lastAccessedAt = now.minusSeconds(5L * 60L),
+                ),
+                entry(2L, "gradle-home-v2|Linux-X64|integrations-and-consumers[b8a35c2f917259958c9abe8f2ff1b5ff]-$shaNewest", 25_000_000L).copy(
+                    createdAt = now.minusSeconds(29L * 60L + 30L),
+                    lastAccessedAt = now.minusSeconds(4L * 60L),
+                ),
+                // 4 gradle-build-cache-v2 entries ALL inside [-3m, +1m] of the kept windows (two back-to-back merges 2m apart).
+                entry(10L, "gradle-build-cache-v2-${"1".repeat(32)}", 1_800_000_000L).copy(
+                    createdAt = now.minusSeconds(32L * 60L),
+                    lastAccessedAt = now.minusSeconds(32L * 60L),
+                ),
+                entry(11L, "gradle-build-cache-v2-${"2".repeat(32)}", 1_800_000_000L).copy(
+                    createdAt = now.minusSeconds(31L * 60L + 30L),
+                    lastAccessedAt = now.minusSeconds(31L * 60L + 30L),
+                ),
+                entry(12L, "gradle-build-cache-v2-${"3".repeat(32)}", 1_800_000_000L).copy(
+                    createdAt = now.minusSeconds(30L * 60L + 5L),
+                    lastAccessedAt = now.minusSeconds(30L * 60L + 5L),
+                ),
+                entry(13L, "gradle-build-cache-v2-${"4".repeat(32)}", 1_800_000_000L).copy(
+                    createdAt = now.minusSeconds(29L * 60L + 35L),
+                    lastAccessedAt = now.minusSeconds(29L * 60L + 35L),
+                ),
+                // 4 gradle-transforms-v2 entries with the same timing pattern.
+                entry(20L, "gradle-transforms-v2-${"1".repeat(32)}", 900_000_000L).copy(
+                    createdAt = now.minusSeconds(32L * 60L),
+                    lastAccessedAt = now.minusSeconds(32L * 60L),
+                ),
+                entry(21L, "gradle-transforms-v2-${"2".repeat(32)}", 900_000_000L).copy(
+                    createdAt = now.minusSeconds(31L * 60L + 30L),
+                    lastAccessedAt = now.minusSeconds(31L * 60L + 30L),
+                ),
+                entry(22L, "gradle-transforms-v2-${"3".repeat(32)}", 900_000_000L).copy(
+                    createdAt = now.minusSeconds(30L * 60L + 5L),
+                    lastAccessedAt = now.minusSeconds(30L * 60L + 5L),
+                ),
+                entry(23L, "gradle-transforms-v2-${"4".repeat(32)}", 900_000_000L).copy(
+                    createdAt = now.minusSeconds(29L * 60L + 35L),
+                    lastAccessedAt = now.minusSeconds(29L * 60L + 35L),
+                ),
+                // 3 gradle-generated-gradle-jars-v2 entries ALL inside the kept core-quality window (multi-jar family).
+                entry(30L, "gradle-generated-gradle-jars-v2-${"1".repeat(32)}", 100_000_000L).copy(
+                    createdAt = now.minusSeconds(30L * 60L + 10L),
+                    lastAccessedAt = now.minusSeconds(30L * 60L + 10L),
+                ),
+                entry(31L, "gradle-generated-gradle-jars-v2-${"2".repeat(32)}", 100_000_000L).copy(
+                    createdAt = now.minusSeconds(30L * 60L + 8L),
+                    lastAccessedAt = now.minusSeconds(30L * 60L + 8L),
+                ),
+                entry(32L, "gradle-generated-gradle-jars-v2-${"3".repeat(32)}", 100_000_000L).copy(
+                    createdAt = now.minusSeconds(30L * 60L + 5L),
+                    lastAccessedAt = now.minusSeconds(30L * 60L + 5L),
+                ),
+            )
+
+        // Total = 11.15 GB > 6.0 GB HWM; kept total = 5.75 GB <= 6.0 GB.
+        // Only the 2 closest entries in build-cache (12, 13) and transforms (22, 23) stay protected;
+        // older merge duplicates (10, 11, 20, 21) are evicted. All 3 multi-jar entries (30, 31, 32) stay protected.
+        val plan = MasterCachePruner.planPrune(caches, "master", now)
+        val byId = plan.decisions.associateBy { it.entry.id }
+        assertTrue(byId.getValue(10L).delete)
+        assertTrue(byId.getValue(11L).delete)
+        assertFalse(byId.getValue(12L).delete)
+        assertFalse(byId.getValue(13L).delete)
+        assertTrue(byId.getValue(20L).delete)
+        assertTrue(byId.getValue(21L).delete)
+        assertFalse(byId.getValue(22L).delete)
+        assertFalse(byId.getValue(23L).delete)
+        assertFalse(byId.getValue(30L).delete)
+        assertFalse(byId.getValue(31L).delete)
+        assertFalse(byId.getValue(32L).delete)
+    }
 }
