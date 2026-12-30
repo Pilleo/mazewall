@@ -576,7 +576,7 @@ class JvmEffectParityEvaluatorTest {
         val fdDir = procRoot.resolve("fd").also(Files::createDirectories)
         val fdinfoDir = procRoot.resolve("fdinfo").also(Files::createDirectories)
         try {
-            listOf("0", "1", "2", "5", "7", "8", "9", "10").forEach { Files.createFile(fdDir.resolve(it)) }
+            listOf("0", "1", "2", "5", "7", "8", "9", "10", "11").forEach { Files.createFile(fdDir.resolve(it)) }
             val guardActive = AtomicBoolean(true)
             val targets =
                 mapOf(
@@ -592,13 +592,18 @@ class JvmEffectParityEvaluatorTest {
                     "7" to "pos:\t0\nflags:\t0100000\nmnt_id:\t23\n",
                     "8" to "pos:\t0\nmnt_id:\t23\n",
                     "9" to "pos:\t0\nflags:\t0x80000\n",
+                    "11" to "pos:\t0\nflags:\t0100000\nmnt_id:\t23\n",
                 )
             val leaks =
                 io.mazewall.testing.internal.testing.ExecFdLeakScanner.scanChildExecFds(
                     tid = 4321,
                     fdDir = fdDir,
                     fdinfoDir = fdinfoDir,
-                    readLink = { p -> Path.of(targets[p.fileName.toString()] ?: "/dev/null") },
+                    readLink = { p ->
+                        val name = p.fileName.toString()
+                        if (name == "11") throw IOException("simulated readlink failure")
+                        Path.of(targets[name] ?: "/dev/null")
+                    },
                     readFdinfo = { p ->
                         val name = p.fileName.toString()
                         fdinfos[name] ?: throw IOException("simulated EACCES on $name")
@@ -610,11 +615,15 @@ class JvmEffectParityEvaluatorTest {
                     },
                 )
             assertTrue(guardActive.get(), "Expected InternalSnapshotGuard active during child fdinfo scan")
-            assertEquals(listOf(7, 8, 9, 10), leaks.map { it.fd })
+            assertEquals(listOf(7, 8, 9, 10, 11), leaks.map { it.fd })
             assertTrue(leaks[0].detail.contains("/tmp/leaked.log") && leaks[0].detail.contains("O_CLOEXEC"))
             assertTrue(leaks[1].detail.contains("fail-closed"))
             assertTrue(leaks[2].detail.contains("fail-closed"))
             assertTrue(leaks[3].detail.contains("fail-closed"))
+            assertTrue(
+                leaks[4].detail.contains("<unreadable-target>") && leaks[4].detail.contains("kind=unknown"),
+                "Expected unreadable child fd link target to classify as kind=unknown, got: ${leaks[4].detail}",
+            )
             assertEquals(
                 0x88000L,
                 io.mazewall.testing.internal.testing.ExecFdLeakScanner

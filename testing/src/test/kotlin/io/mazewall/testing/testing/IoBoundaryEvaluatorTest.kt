@@ -710,6 +710,38 @@ class IoBoundaryEvaluatorTest {
         }
     }
 
+    @Test
+    fun `external child execve suppresses unregistered JVM stack resolution`() {
+        ActiveTaskRegistry.clearForTest()
+        val native = LinuxNative.snapshot()
+        val reader = PayloadMemoryReader(TraceeMemoryReader.captured(native))
+        val arch = Arch.current()
+        val fdTable = FdDescriptorTable(native)
+        val config = FdClassifierConfig()
+        val spec =
+            IoBoundarySpec
+                .builder()
+                .scopeName("external-child-exec")
+                .forbidProcessExec(true)
+                .captureStackTraces(true)
+                .build()
+        val evaluator = IoBoundaryEvaluator(spec)
+        val startNanos = AtomicLong(System.nanoTime())
+        try {
+            ActiveTaskRegistry.openScope().use { scope ->
+                // Int.MAX_VALUE does not exist under /proc/self/task, so isExternalChildProcess returns true.
+                val ctx = InspectedNotifContext(99L, Int.MAX_VALUE, Syscall.EXECVE, Syscall.EXECVE.numberFor(arch), longArrayOf(0L, 0L, 0L), native, fdTable, reader)
+                IoBoundaryEvaluator.inspectAndEvaluate(ctx, scope.scopeId, config, evaluator, spec, startNanos, afterClose = false)
+                evaluator.onCommit(99L, valid = true)
+            }
+            val violations = evaluator.violations().filter { it.rule == ViolationRule.FORBID_PROCESS_EXEC }
+            assertEquals(1, violations.size, "Expected FORBID_PROCESS_EXEC for external child execve: ${evaluator.violations()}")
+            assertTrue(violations.single().stackTrace.isEmpty(), "Expected empty stack trace for external child execve, got: ${violations.single().stackTrace}")
+        } finally {
+            ActiveTaskRegistry.clearForTest()
+        }
+    }
+
     private fun correlation(
         logicalId: Long,
         isVirtual: Boolean,

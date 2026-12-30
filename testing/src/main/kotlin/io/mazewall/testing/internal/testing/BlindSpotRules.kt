@@ -55,13 +55,14 @@ internal object BlindSpotRules {
         flags: Int,
         prot: Int,
     ): Boolean {
-        val anonOrExec = (flags and MAP_ANONYMOUS) != 0 || (prot and PROT_EXEC) != 0
+        if ((flags and MAP_ANONYMOUS) != 0) return true
         val sharedWrite = isSharedWriteMmap(flags, prot)
         return when {
-            anonOrExec -> true
+            sharedWrite -> path != null && path.startsWith("/tmp/hsperfdata_")
+            (prot and PROT_EXEC) != 0 -> true
             path == null -> false
             path.startsWith("/tmp/hsperfdata_") -> true
-            else -> !sharedWrite && isReadOnlyRuntimeMapping(path)
+            else -> isReadOnlyRuntimeMapping(path)
         }
     }
 

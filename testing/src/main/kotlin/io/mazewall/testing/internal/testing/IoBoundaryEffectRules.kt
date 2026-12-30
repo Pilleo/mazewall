@@ -131,7 +131,8 @@ internal object IoBoundaryEffectRules {
         stackProvider: () -> List<StackTraceElement>,
     ): IoSyscallObservation {
         val ctx = input.ctx
-        val (path, secondaryPath, pathWriteIntent) = readPathMetadata(ctx, input.isExec, input.spec, input.captureObservations)
+        val (path, secondaryPath, pathWriteIntent) =
+            readPathMetadata(ctx, input.isExec, input.afterClose, input.spec, input.captureObservations)
         val isMmap = ctx.syscall == Syscall.MMAP
         val scanExecFds = input.isExec && !input.afterClose && input.isAffiliated && input.spec.forbidLeakedExecFds
         val execFdLeaks =
@@ -150,6 +151,7 @@ internal object IoBoundaryEffectRules {
                 sockType = input.fdResult?.sockType ?: UNKNOWN_DOMAIN_RAW,
                 sockaddrFamily = readSockaddrFamilyIfNeeded(ctx, input.spec, input.captureObservations),
                 socketpairDomain = if (ctx.syscall == Syscall.SOCKETPAIR) ctx.args.getOrElse(0) { UNKNOWN_DOMAIN_RAW.toLong() }.toInt() else UNKNOWN_DOMAIN_RAW,
+                socketpairType = if (ctx.syscall == Syscall.SOCKETPAIR) ctx.args.getOrElse(1) { UNKNOWN_DOMAIN_RAW.toLong() }.toInt() else UNKNOWN_DOMAIN_RAW,
                 execFdLeaks = execFdLeaks,
                 openFlags = openFlags,
                 openFlagsUnreadable = openFlagsUnreadable,
@@ -183,12 +185,13 @@ internal object IoBoundaryEffectRules {
     private fun readPathMetadata(
         ctx: InspectedNotifContext,
         isExec: Boolean,
+        afterClose: Boolean,
         spec: IoBoundarySpec,
         captureObservations: Boolean,
     ): Triple<String?, String?, Boolean> =
         if (isExec) {
             val execPath =
-                if (spec.forbidProcessExec || spec.forbidLeakedExecFds || captureObservations) {
+                if (!afterClose && (captureObservations || spec.forbidProcessExec)) {
                     NativeArena.ofConfined().use { arena ->
                         with(arena) { ctx.payloadReader.readPathOperand(Tid(ctx.tid), ctx.syscall, ctx.args) }
                     }
@@ -385,6 +388,8 @@ internal object IoBoundaryEffectRules {
             isDiskFileKind(FdDescriptorTable.classifyFilePath(obs.pathOperand)) &&
                 !IoBoundaryDiskFilter.isAllowedReadWritePath(obs.pathOperand, allowedReadWritePrefixes) ->
                 obs.pathOperand ?: "<unreadable-path>"
+            obs.syscall in ZeroCopySyscallInspector.DUAL_PATH_DISK_SYSCALLS && obs.secondaryPathOperand == null ->
+                "<unreadable-path>"
             obs.secondaryPathOperand != null &&
                 isDiskFileKind(FdDescriptorTable.classifyFilePath(obs.secondaryPathOperand)) &&
                 !IoBoundaryDiskFilter.isAllowedReadWritePath(obs.secondaryPathOperand, allowedReadWritePrefixes) ->

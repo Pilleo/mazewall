@@ -81,7 +81,7 @@ Active repository implementation modules share internals through JPMS qualified
 exports and `@MazewallInternal` public declarations (excluded from published
 Kotlin ABI snapshots), rather than Kotlin friend access (`-Xfriend-paths`).
 Only the frozen `:profiler-jvmti-ebpf` module retains legacy friend access.
-Published consumers never receive internal visibility. Enforcer, Profiler, and
+Published consumers never receive internal visibility. Enforcer, Profiler, Testing, and
 Portal Runtime expose `platform` on the consumer compile classpath because
 supported signatures refer to its value types. The supported platform types are `MazewallException`, `ThrowingRunnable`, `Pid`,
 `SandboxedPath`, `Tid`, `Arch`, `SeccompAction`, and `Syscall`. Portal's
@@ -91,4 +91,4 @@ the platform packages remain implementation details.
 
 `verifySupportedApiSurface` runs with the normal `check` gate after Kotlin ABI
 validation. It checks implementation namespaces and restricts platform references
-in the Enforcer, Profiler, and Portal snapshots to the supported names above.
+in the Enforcer, Profiler, Testing, and Portal snapshots to the supported names above.

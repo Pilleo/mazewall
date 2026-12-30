@@ -22,6 +22,8 @@ internal object IoBoundaryDiskFilter {
         when {
             isForbiddenDiskPath(obs.pathOperand, writeLike, spec, allowedReadOnlyPrefixes, allowedReadWritePrefixes) ->
                 obs.pathOperand ?: "<unreadable-path>"
+            obs.syscall in ZeroCopySyscallInspector.DUAL_PATH_DISK_SYSCALLS && obs.secondaryPathOperand == null ->
+                "<unreadable-path>"
             obs.secondaryPathOperand != null &&
                 isForbiddenDiskPath(obs.secondaryPathOperand, writeLike, spec, allowedReadOnlyPrefixes, allowedReadWritePrefixes) ->
                 obs.secondaryPathOperand
@@ -199,6 +201,7 @@ internal data class IoEffectMeta(
     val sockType: Int = -1,
     val sockaddrFamily: Int = -1,
     val socketpairDomain: Int = -1,
+    val socketpairType: Int = -1,
     val execFdLeaks: List<IoBoundaryEffectRules.ExecFdLeak> = emptyList(),
     val openFlags: Long? = null,
     val openFlagsUnreadable: Boolean = false,
@@ -221,6 +224,7 @@ internal class IoEventMeta(
     val sockType: Int get() = effectMeta.sockType
     val sockaddrFamily: Int get() = effectMeta.sockaddrFamily
     val socketpairDomain: Int get() = effectMeta.socketpairDomain
+    val socketpairType: Int get() = effectMeta.socketpairType
     val execFdLeaks: List<IoBoundaryEffectRules.ExecFdLeak> get() = effectMeta.execFdLeaks
     val openFlags: Long? get() = effectMeta.openFlags
     val openFlagsUnreadable: Boolean get() = effectMeta.openFlagsUnreadable

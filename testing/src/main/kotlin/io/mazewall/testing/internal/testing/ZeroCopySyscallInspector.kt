@@ -97,6 +97,17 @@ internal object ZeroCopySyscallInspector {
             Syscall.EXECVEAT,
         )
 
+    internal val DUAL_PATH_DISK_SYSCALLS: Set<Syscall> =
+        setOf(
+            Syscall.RENAME,
+            Syscall.RENAMEAT,
+            Syscall.RENAMEAT2,
+            Syscall.LINK,
+            Syscall.LINKAT,
+            Syscall.SYMLINK,
+            Syscall.SYMLINKAT,
+        )
+
     internal val PATH_DISK_SYSCALLS: Set<Syscall> =
         setOf(
             Syscall.OPEN,

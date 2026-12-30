@@ -375,7 +375,10 @@ public fun main() {
             TestProfiler.shutdown()
         }
     if (outcome == null) {
-        println("SKIPPED: Linux seccomp_unotify support is unavailable on this platform")
+        println(
+            "SKIPPED: Linux x86_64/aarch64 seccomp_unotify, SECCOMP_FILTER_FLAG_TSYNC, Landlock ABI v1+, " +
+                "or glibc posix_spawn_file_actions_addchdir_np support is unavailable on this platform",
+        )
         return
     }
     println(

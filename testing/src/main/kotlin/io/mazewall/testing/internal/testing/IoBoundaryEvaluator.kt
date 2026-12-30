@@ -253,6 +253,7 @@ internal class IoBoundaryEvaluator(
         if (!isPath) return false
         val writeLike = isObsWriteLike(obs)
         return isNetworkOrAppDiskKind(FdDescriptorTable.classifyFilePath(obs.pathOperand), writeLike) ||
+            (obs.syscall in ZeroCopySyscallInspector.DUAL_PATH_DISK_SYSCALLS && obs.secondaryPathOperand == null) ||
             (obs.secondaryPathOperand != null && isNetworkOrAppDiskKind(FdDescriptorTable.classifyFilePath(obs.secondaryPathOperand), writeLike))
     }
 
@@ -661,7 +662,11 @@ internal class IoBoundaryEvaluator(
                         fdMeta = fdMeta,
                         captureObservations = captureObservations,
                     ),
-                    lazyStackProvider(ctx, spec, initialCorr, forceCapture = captureObservations),
+                    if (externalChildExec) {
+                        { emptyList() }
+                    } else {
+                        lazyStackProvider(ctx, spec, initialCorr, forceCapture = captureObservations)
+                    },
                 )
             evaluator.evaluateSyscall(observation)
         }

@@ -245,6 +245,121 @@ class SbobReconciliationAndMapperParityTest {
         assertTrue(json.contains("\"netlink:0\":[\"NETLINK\"]"), json)
     }
 
+    @Test
+    fun `TestObservationRecorder emits RAW and SEQPACKET protocols and socketpairType without misclassifying defaults`() {
+        val recorder = TestObservationRecorder(Arch.AMD64)
+        val leafStack = sampleLeafStack()
+        val rawPeer = NetworkEndpoint("127.0.0.1", 0)
+        val seqPeer = NetworkEndpoint("127.0.0.1", 7000)
+
+        recorder.recordAndCommit(
+            obs(Syscall.CONNECT, fdMeta = socketMeta(30, FdKind.OTHER, rawPeer), sockDomain = NativeConstants.AF_INET, sockType = NativeConstants.SOCK_RAW, stack = leafStack),
+        )
+        recorder.recordAndCommit(
+            obs(Syscall.SENDTO, fdMeta = socketMeta(31, FdKind.OTHER, rawPeer), sockDomain = NativeConstants.AF_INET, sockType = NativeConstants.SOCK_RAW, stack = leafStack),
+        )
+        recorder.recordAndCommit(
+            obs(Syscall.CONNECT, fdMeta = socketMeta(32, FdKind.OTHER, seqPeer), sockDomain = NativeConstants.AF_INET6, sockType = NativeConstants.SOCK_SEQPACKET, stack = leafStack),
+        )
+        recorder.recordAndCommit(
+            obs(Syscall.SENDTO, fdMeta = socketMeta(33, FdKind.OTHER, seqPeer), sockDomain = NativeConstants.AF_INET6, sockType = NativeConstants.SOCK_SEQPACKET, stack = leafStack),
+        )
+        recorder.recordAndCommit(
+            obs(Syscall.SOCKETPAIR, socketpairDomain = NativeConstants.AF_UNIX, socketpairType = NativeConstants.SOCK_STREAM, stack = leafStack),
+        )
+        recorder.recordAndCommit(
+            obs(Syscall.SOCKETPAIR, socketpairDomain = NativeConstants.AF_NETLINK, socketpairType = NativeConstants.SOCK_RAW, stack = leafStack),
+        )
+        recorder.recordAndCommit(
+            obs(
+                Syscall.SOCKETPAIR,
+                socketpairDomain = NativeConstants.AF_INET,
+                socketpairType = NativeConstants.SOCK_DGRAM or NativeConstants.SOCK_CLOEXEC,
+                stack = leafStack,
+            ),
+        )
+        recorder.recordAndCommit(
+            obs(
+                Syscall.SOCKETPAIR,
+                socketpairDomain = NativeConstants.AF_INET6,
+                socketpairType = NativeConstants.SOCK_STREAM or NativeConstants.SOCK_NONBLOCK,
+                stack = leafStack,
+            ),
+        )
+        recorder.recordAndCommit(
+            obs(Syscall.SOCKETPAIR, socketpairDomain = NativeConstants.AF_INET, socketpairType = NativeConstants.SOCK_RAW, stack = leafStack),
+        )
+        recorder.recordAndCommit(
+            obs(Syscall.SOCKETPAIR, socketpairDomain = NativeConstants.AF_INET, socketpairType = NativeConstants.SOCK_SEQPACKET, stack = leafStack),
+        )
+        recorder.recordAndCommit(
+            obs(Syscall.SOCKETPAIR, socketpairDomain = NativeConstants.AF_UNSPEC, socketpairType = NativeConstants.SOCK_STREAM, stack = leafStack),
+        )
+        recorder.recordAndCommit(
+            obs(Syscall.SOCKETPAIR, socketpairDomain = NativeConstants.AF_INET, socketpairType = -1, stack = leafStack),
+        )
+
+        val json = recorder.toProfileDocumentJson()
+        val parsed = SinkSiteReconciler.parseProfileDocumentJson(json)
+        assertEquals(12, parsed.size, json)
+
+        assertEquals(emptySet<JvmEffect>(), parsed[0].effects)
+        assertEquals(emptySet<JvmEffect>(), parsed[1].effects)
+        assertEquals(emptySet<JvmEffect>(), parsed[2].effects)
+        assertEquals(emptySet<JvmEffect>(), parsed[3].effects)
+        assertEquals(setOf(JvmEffect.JVM_EFFECT_NET_UNIX_SOCKET), parsed[4].effects)
+        assertEquals(emptySet<JvmEffect>(), parsed[5].effects)
+        assertEquals(emptySet<JvmEffect>(), parsed[6].effects)
+        assertEquals(emptySet<JvmEffect>(), parsed[7].effects)
+        assertEquals(emptySet<JvmEffect>(), parsed[8].effects)
+        assertEquals(emptySet<JvmEffect>(), parsed[9].effects)
+
+        assertTrue(json.contains("\"transportProtocol\":\"RAW\""), json)
+        assertTrue(json.contains("\"transportProtocol\":\"SEQPACKET\""), json)
+        assertTrue(json.contains("\"transportProtocol\":\"UDP\""), json)
+        assertTrue(json.contains("\"transportProtocol\":\"TCP\""), json)
+        assertTrue(json.contains("\"transportProtocol\":\"UNIX\""), json)
+        assertTrue(json.contains("\"transportProtocol\":\"NETLINK\""), json)
+        assertTrue(json.contains("\"127.0.0.1:0\":[\"RAW\"]"), json)
+        assertTrue(json.contains("\"127.0.0.1:7000\":[\"SEQPACKET\"]"), json)
+    }
+
+    @Test
+    fun `TestObservationRecorder uses fdMeta path for AT_EMPTY_PATH empty pathOperand`() {
+        val recorder = TestObservationRecorder(Arch.AMD64)
+        val meta = ObservedFdMetadata(40, FdKind.REGULAR_FILE_APP, false, "/data/granted.bin", null, 0L, 1L, 40L)
+        recorder.recordAndCommit(obs(Syscall.FSTATAT, pathOperand = "", fdMeta = meta, stack = sampleLeafStack()))
+        recorder.recordAndCommit(obs(Syscall.STATX, pathOperand = "", fdMeta = meta, stack = sampleLeafStack()))
+        val parsed = SinkSiteReconciler.parseProfileDocumentJson(recorder.toProfileDocumentJson())
+        assertEquals(2, parsed.size)
+        assertEquals(listOf("/data/granted.bin"), parsed[0].resources)
+        assertEquals(listOf("/data/granted.bin"), parsed[1].resources)
+    }
+
+    @Test
+    fun `TestObservationRecorder latches committed and pending overflow without throwing in record or onCommit`() {
+        val stack = sampleLeafStack()
+        val committedRecorder = TestObservationRecorder(Arch.AMD64, maxRecordedEvents = 2)
+        committedRecorder.record(obs(Syscall.OPENAT, pathOperand = "/tmp/1", openFlags = 0L, stack = stack))
+        committedRecorder.record(obs(Syscall.OPENAT, pathOperand = "/tmp/2", openFlags = 0L, stack = stack))
+        // Third committed event latches overflow without throwing on the inspector thread.
+        committedRecorder.record(obs(Syscall.OPENAT, pathOperand = "/tmp/3", openFlags = 0L, stack = stack))
+        committedRecorder.record(obs(Syscall.OPENAT, pathOperand = "/tmp/4", openFlags = 0L, stack = stack))
+        val committedErr = assertThrows<IllegalStateException> { committedRecorder.toProfileDocumentJson() }
+        assertTrue(committedErr.message.orEmpty().contains("committed events"), committedErr.message)
+
+        val pendingRecorder = TestObservationRecorder(Arch.AMD64, maxRecordedEvents = 2)
+        pendingRecorder.record(obs(Syscall.OPENAT, pathOperand = "/tmp/p1", openFlags = 0L, notifId = 1L, stack = stack))
+        pendingRecorder.record(obs(Syscall.OPENAT, pathOperand = "/tmp/p2", openFlags = 0L, notifId = 2L, stack = stack))
+        // Updating existing notifId stays allowed; new notifId latches overflow without throwing.
+        pendingRecorder.record(obs(Syscall.OPENAT, pathOperand = "/tmp/p1-upd", openFlags = 0L, notifId = 1L, stack = stack))
+        pendingRecorder.record(obs(Syscall.OPENAT, pathOperand = "/tmp/p3", openFlags = 0L, notifId = 3L, stack = stack))
+        pendingRecorder.onCommit(1L, valid = true, abortedByFault = false)
+        pendingRecorder.onCommit(2L, valid = true, abortedByFault = false)
+        val pendingErr = assertThrows<IllegalStateException> { pendingRecorder.toProfileDocumentJson() }
+        assertTrue(pendingErr.message.orEmpty().contains("pending events"), pendingErr.message)
+    }
+
     private fun sampleLeafStack(): List<StackTraceElement> =
         listOf(
             StackTraceElement("sun.nio.fs.UnixNativeDispatcher", "open0", "UnixNativeDispatcher.java", 42),
@@ -456,6 +571,8 @@ class SbobReconciliationAndMapperParityTest {
         sockDomain: Int = -1,
         sockType: Int = -1,
         sockaddrFamily: Int = -1,
+        socketpairDomain: Int = -1,
+        socketpairType: Int = -1,
         notifId: Long = 0L,
         stack: List<StackTraceElement> = emptyList(),
     ): IoSyscallObservation =
@@ -479,6 +596,8 @@ class SbobReconciliationAndMapperParityTest {
                             sockDomain = sockDomain,
                             sockType = sockType,
                             sockaddrFamily = sockaddrFamily,
+                            socketpairDomain = socketpairDomain,
+                            socketpairType = socketpairType,
                             openFlags = openFlags,
                             openFlagsUnreadable = openFlagsUnreadable,
                         ),

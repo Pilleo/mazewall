@@ -317,11 +317,44 @@ class PortalCapabilityBoundaryTest {
             ViolationRule.FORBID_DISK_WRITE,
             obs(Syscall.MMAP, corr, path = "/opt/ro/data.bin", mmapFlags = MAP_SHARED, mmapProt = PROT_READ or PROT_WRITE),
         )
+        // MAP_SHARED | PROT_WRITE | PROT_EXEC fails closed on ambient and granted FDs while staying allowed under scratch.
+        for (execProt in listOf(PROT_WRITE or PROT_EXEC, PROT_READ or PROT_WRITE or PROT_EXEC)) {
+            assertFlagged(
+                spec,
+                ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP,
+                obs(Syscall.MMAP, corr, fdMeta = ambientMeta, mmapFlags = MAP_SHARED, mmapProt = execProt),
+            )
+            assertFlagged(
+                spec,
+                ViolationRule.FORBID_DISK_WRITE,
+                obs(Syscall.MMAP, corr, fdMeta = ambientMeta, mmapFlags = MAP_SHARED, mmapProt = execProt),
+            )
+            assertFlagged(
+                spec,
+                ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP,
+                obs(Syscall.MMAP, corr, fdMeta = grantedMeta, mmapFlags = MAP_SHARED, mmapProt = execProt),
+            )
+            assertFlagged(
+                spec,
+                ViolationRule.FORBID_DISK_WRITE,
+                obs(Syscall.MMAP, corr, fdMeta = grantedMeta, mmapFlags = MAP_SHARED, mmapProt = execProt),
+            )
+            val scratchExec = IoBoundaryEvaluator(spec)
+            scratchExec.evaluateSyscall(obs(Syscall.MMAP, corr, fdMeta = scratchMeta, path = "/tmp/scratch/exec.bin", mmapFlags = MAP_SHARED, mmapProt = execProt))
+            assertTrue(scratchExec.violations().isEmpty(), "Expected scratch MAP_SHARED|PROT_WRITE|PROT_EXEC allowed, got: ${scratchExec.violations()}")
+        }
         assertFlagged(
             spec,
             ViolationRule.FORBID_DISK_WRITE,
             obs(Syscall.WRITE, corr, fdMeta = outsideMeta),
         )
+
+        // Dual-path syscalls with null secondaryPathOperand fail closed on both FORBID_DISK_IO and FORBID_DISK_WRITE.
+        for (sc in listOf(Syscall.RENAMEAT, Syscall.LINKAT, Syscall.SYMLINK, Syscall.SYMLINKAT)) {
+            val nullSecondary = obs(sc, corr, path = "/tmp/scratch/a", secondaryPath = null)
+            assertFlagged(spec, ViolationRule.FORBID_DISK_IO, nullSecondary)
+            assertFlagged(spec, ViolationRule.FORBID_DISK_WRITE, nullSecondary)
+        }
     }
 
     @Test
@@ -351,6 +384,7 @@ class PortalCapabilityBoundaryTest {
                 assertTrue(spec.forbidProcessExec)
                 assertTrue(spec.forbidNativeLibraryLoads)
                 assertTrue(spec.forbidDiskIo)
+                assertTrue(spec.forbidDiskWritesOnly)
                 assertTrue(spec.forbidFdLeaks)
                 assertFalse(spec.allowIoUring)
                 assertFalse(spec.allowFileBackedMmap)
@@ -413,6 +447,7 @@ class PortalCapabilityBoundaryTest {
         const val MAP_PRIVATE = 0x2
         const val PROT_READ = 0x1
         const val PROT_WRITE = 0x2
+        const val PROT_EXEC = 0x4
         const val UNKNOWN_HIGH_OPEN_FLAG = 1L shl 40
     }
 }

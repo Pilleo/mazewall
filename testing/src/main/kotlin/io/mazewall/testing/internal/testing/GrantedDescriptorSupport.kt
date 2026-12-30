@@ -130,8 +130,8 @@ internal object GrantedDescriptorSupport {
     /**
      * Probes `(st_dev, st_ino)` for `/proc/(self|<selfPid>)/fd/<N>` prior to `Continue`.
      * Under same-process `seccomp_unotify`, another thread could theoretically recycle FD `<N>`
-     * between this `fstat` and tracee `openat` completion (TOCTOU); `Capability.ReadFd`
-     * independently re-checks `(st_dev, st_ino)` on the reopened descriptor.
+     * between this `fstat` and tracee `openat` completion (a same-process `Continue` FD-recycle
+     * TOCTOU window that this user-space pre-flight probe cannot atomically eliminate).
      */
     fun probeProcSelfFdIdentityOrNull(
         native: NativeEngine,
@@ -156,6 +156,13 @@ internal object GrantedDescriptorSupport {
         }
     }
 
+    /**
+     * Validates only the leaf [dir] entry (existence, directory type, non-symlink via
+     * `NOFOLLOW_LINKS`) — it does not inspect intermediate ancestor directories or descendants.
+     * Path-based syscalls match raw path operands prior to kernel symlink resolution, so
+     * pre-existing symlinks inside [dir] combined with `O_TRUNC` or metadata mutations
+     * (`truncate`, `chmod`, `chown`, `openat(..., O_WRONLY|O_TRUNC)`) can traverse outward.
+     */
     fun validateScratchDirectoryPrefixes(dir: Path): Set<String> {
         val raw = dir.toString()
         require(raw.isNotBlank()) { "allowScratchDir must not be blank" }

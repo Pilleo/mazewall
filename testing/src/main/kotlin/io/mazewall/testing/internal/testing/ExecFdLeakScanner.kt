@@ -138,7 +138,7 @@ internal object ExecFdLeakScanner {
         val readFailure =
             try {
                 val content = readFdinfo(fdinfoPath)
-                return evaluateChildFdinfoContent(tid, fd, label, fdinfoPath, content)
+                return evaluateChildFdinfoContent(tid, fd, target, fdinfoPath, content)
             } catch (ex: IOException) {
                 ex.javaClass.simpleName
             } catch (ex: SecurityException) {
@@ -155,10 +155,11 @@ internal object ExecFdLeakScanner {
     private fun evaluateChildFdinfoContent(
         tid: Int,
         fd: Int,
-        label: String,
+        target: String?,
         fdinfoPath: Path,
         content: String,
     ): IoBoundaryEffectRules.ExecFdLeak? {
+        val label = target ?: "<unreadable-target>"
         val flags = parseFdinfoFlagsOctal(content)
         return when {
             flags == null ->
@@ -169,7 +170,7 @@ internal object ExecFdLeakScanner {
             (flags and NativeConstants.O_CLOEXEC.toLong()) == 0L ->
                 IoBoundaryEffectRules.ExecFdLeak(
                     fd,
-                    "Child tid=$tid descriptor fd=$fd ($label, kind=${classifyExecFdTarget(label)}) lacks O_CLOEXEC at exec",
+                    "Child tid=$tid descriptor fd=$fd ($label, kind=${target?.let(::classifyExecFdTarget) ?: "unknown"}) lacks O_CLOEXEC at exec",
                 )
             else -> null
         }

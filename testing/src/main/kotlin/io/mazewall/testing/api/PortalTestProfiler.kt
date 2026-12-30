@@ -47,14 +47,20 @@ public object PortalTestProfiler {
      * worker pre-flight checks:
      *
      * - forbids external network, DNS, UDP/datagram sockets, `AF_UNIX`, `bind`/`listen`/`accept`,
-     *   `execve`/`execveat`, native `.so` loads outside `${java.home}`, `io_uring`, FD leaks, and
-     *   ambient disk I/O;
+     *   `execve`/`execveat`, native `.so` loads outside `${java.home}`, `io_uring`, FD leaks,
+     *   ambient disk I/O, and ambient disk writes (`forbidDiskWritesOnly(true)`, guarding
+     *   `/etc/hosts`/`/etc/resolv.conf` writes even if `forbidDnsLookups(false)` is overridden);
      * - keeps `allowFileBackedMmap(false)` so ambient file-backed `mmap(2)` stays forbidden while
      *   read-only `PROT_READ` mappings and `/proc/self/fd/<N>` `O_RDONLY` reopens of
      *   [grantedCapabilities] remain permitted;
-     * - when [allowScratchDir] is non-null, validates that it exists, is a directory, and is not
-     *   a symlink (via `NOFOLLOW_LINKS` under [InternalSnapshotGuard]) and adds both its normalized
-     *   absolute path and real path to [IoBoundarySpec.allowedReadWritePathPrefixes].
+     * - when [allowScratchDir] is non-null, validates that the leaf directory exists, is a
+     *   directory, and is not a symlink (via `NOFOLLOW_LINKS` under [InternalSnapshotGuard];
+     *   intermediate ancestors and descendants are not checked) and adds both its normalized
+     *   absolute path and real path to [IoBoundarySpec.allowedReadWritePathPrefixes]. Because
+     *   path-based syscalls match raw path operands prior to kernel symlink resolution,
+     *   pre-existing symlinks inside [allowScratchDir] combined with `O_TRUNC` or metadata
+     *   mutations (`truncate`, `chmod`, `chown`, `openat(..., O_WRONLY|O_TRUNC)`) can traverse
+     *   outside the scratch prefix.
      *
      * [configure] runs after all derived defaults so callers may customize `scopeName`,
      * `onUnsupportedPlatform`, or individual rules.
@@ -80,6 +86,7 @@ public object PortalTestProfiler {
                 .forbidProcessExec(true)
                 .forbidNativeLibraryLoads(true)
                 .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
+                .forbidDiskWritesOnly(true)
                 .forbidFdLeaks(true)
                 .allowIoUring(false)
                 .allowFileBackedMmap(false)

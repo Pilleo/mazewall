@@ -17,7 +17,7 @@ public data class GrantedDescriptorIdentity(
     public val inode: Long,
 )
 
-@MazewallExperimental
+@OptIn(MazewallExperimental::class)
 internal data class IoBoundaryPathAllowlist(
     val readOnlyPrefixes: Set<String> = emptySet(),
     val readWritePrefixes: Set<String> = emptySet(),
@@ -189,8 +189,11 @@ public class IoBoundarySpec private constructor(
          * Rejects blank entries, NUL bytes, relative paths, `"."` / `".."` segments, and bare root `"/"`
          * with [IllegalArgumentException]. Trailing slashes are normalized. Dual-path syscalls
          * (`rename*`, `link*`, `symlink*`) require both path operands to remain within allowed
-         * prefixes; because operands are checked prior to kernel resolution, relative `symlink*`
-         * targets (even within a scratch directory) fail closed.
+         * prefixes; because path-based checks evaluate raw operands prior to kernel symlink
+         * resolution, relative `symlink*` targets (even within a scratch directory) fail closed,
+         * and pre-existing symlinks inside an allowed prefix combined with `O_TRUNC` or metadata
+         * mutations (`truncate`, `chmod`, `chown`, `openat(..., O_WRONLY|O_TRUNC)`) can traverse
+         * outside the prefix.
          */
         public fun allowReadWritePathPrefixes(prefixes: Collection<String>): Builder =
             apply {
@@ -217,11 +220,11 @@ public class IoBoundarySpec private constructor(
             }
 
         /**
-         * Stats each regular non-symlink file via `O_PATH | O_NOFOLLOW` + `fstat` under
-         * [io.mazewall.testing.internal.testing.InternalSnapshotGuard] and configures the resulting
-         * `(st_dev, st_ino)` identities, replacing any previously configured identities from
-         * [allowGrantedDescriptorIdentities] or [allowGrantedRegularFiles]. Fails closed with
-         * [IllegalArgumentException] on missing files, directories, or symlinks.
+         * Stats each regular non-symlink file via `O_PATH | O_NOFOLLOW` + `fstat` under the
+         * internal snapshot guard and configures the resulting `(st_dev, st_ino)` identities,
+         * replacing any previously configured identities from [allowGrantedDescriptorIdentities]
+         * or [allowGrantedRegularFiles]. Fails closed with [IllegalArgumentException] on missing
+         * files, directories, or symlinks.
          */
         public fun allowGrantedRegularFiles(paths: Collection<Path>): Builder =
             apply {

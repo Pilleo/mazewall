@@ -192,13 +192,33 @@ public final class MazewallBoundaryTxGuard implements TransactionExecutionListen
         if (tx.isNewTransaction()) handles.get().push(TestProfiler.beginIoBoundary(spec));
     }
     @Override public void afterBegin(TransactionExecution tx, Throwable err) {
-        if (tx.isNewTransaction() && err != null && !handles.get().isEmpty()) handles.get().pop().abort();
+        if (tx.isNewTransaction() && err != null) {
+            finishCurrent(true);
+        }
     }
     @Override public void afterCommit(TransactionExecution tx, Throwable err) {
-        if (tx.isNewTransaction() && !handles.get().isEmpty()) handles.get().pop().end();
+        if (tx.isNewTransaction()) {
+            finishCurrent(err != null);
+        }
     }
     @Override public void afterRollback(TransactionExecution tx, Throwable err) {
-        if (tx.isNewTransaction() && !handles.get().isEmpty()) handles.get().pop().end();
+        if (tx.isNewTransaction()) {
+            finishCurrent(err != null);
+        }
+    }
+    private void finishCurrent(boolean abort) {
+        Deque<IoBoundaryHandle> stack = handles.get();
+        if (!stack.isEmpty()) {
+            IoBoundaryHandle handle = stack.pop();
+            if (abort) {
+                handle.abort();
+            } else {
+                handle.end();
+            }
+        }
+        if (stack.isEmpty()) {
+            handles.remove();
+        }
     }
 }
 ```
@@ -410,7 +430,7 @@ assertArrayEquals(previousBytes, Files.readAllBytes(targetPath))
 Compile fail-closed `IoBoundarySpec` ceilings directly from static SBoB effect sets (`specFromAllowedEffects`), library manifests (`specFromLibraryManifest`), or Dependency X-Ray readiness (`specFromXrayReadiness`) — or run live tests against a `SinkSiteManifest` to fail on unmodeled FFM/native escapes or low primary sink coverage (`allowIoUring(false)` is enforced by default, and `forbidDnsLookups(true)` is enabled conservatively whenever `JVM_EFFECT_NET_CONNECT_TCP` is absent):
 
 ```kotlin
-val report = SbobTestProfiler.captureAndReconcile(
+val execution = SbobTestProfiler.captureAndReconcile(
     manifest = sinkSiteManifest,
     spec = SbobTestProfiler.specFromAllowedEffects(setOf(JvmEffect.JVM_EFFECT_FS_READ)),
     failOnOutOfModelEscape = true,
@@ -418,7 +438,7 @@ val report = SbobTestProfiler.captureAndReconcile(
 ) {
     service.readAllowedConfig(configPath)
 }
-println("Primary coverage: ${report.reconciliationReport?.primaryObservedCoveragePercent}%")
+println("Primary coverage: ${execution.reconciliationReport?.primaryObservedCoveragePercent}%")
 ```
 
 ### `PortalTestProfiler`: Loopback Capability Pre-Flight Recipe

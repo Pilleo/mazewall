@@ -3,6 +3,7 @@
 package io.mazewall.testing.internal.sbob
 
 import io.mazewall.ffi.DecodedOpenFlags
+import io.mazewall.ffi.DecodedSocketType
 import io.mazewall.ffi.OpenAccessMode
 import io.mazewall.ffi.OpenFlagBit
 import io.mazewall.ffi.SocketFamily
@@ -18,7 +19,7 @@ import io.mazewall.testing.internal.testing.IoSyscallObservation
 import io.mazewall.testing.internal.testing.ViolationDiagnostics
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicReference
 
 // @ref: docs/architecture/proposal-testing-profiler.md
 
@@ -29,22 +30,41 @@ import java.util.concurrent.CopyOnWriteArrayList
  */
 internal class TestObservationRecorder(
     private val arch: Arch = Arch.current(),
+    private val maxRecordedEvents: Int = MAX_RECORDED_EVENTS,
 ) {
     private val pendingByNotif = ConcurrentHashMap<Long, RecordedEntry>()
-    private val committed = CopyOnWriteArrayList<RecordedEntry>()
+    private val committed = ArrayList<RecordedEntry>()
+    private val overflowMessage = AtomicReference<String?>(null)
+
+    init {
+        require(maxRecordedEvents > 0) { "maxRecordedEvents must be positive: $maxRecordedEvents" }
+    }
 
     internal fun record(obs: IoSyscallObservation) {
+        if (overflowMessage.get() != null) return
         val entry = buildEntry(obs) ?: return
         val notifId = obs.eventMeta.notifId
         if (notifId > 0L) {
-            synchronized(pendingByNotif) {
-                check(pendingByNotif.size < MAX_RECORDED_EVENTS || pendingByNotif.containsKey(notifId)) {
-                    "TestObservationRecorder exceeded max limit of $MAX_RECORDED_EVENTS pending events"
-                }
-                pendingByNotif[notifId] = entry
-            }
+            recordPending(notifId, entry)
         } else {
             appendCommitted(entry)
+        }
+    }
+
+    private fun recordPending(
+        notifId: Long,
+        entry: RecordedEntry,
+    ) {
+        synchronized(pendingByNotif) {
+            if (overflowMessage.get() != null) return
+            if (pendingByNotif.size >= maxRecordedEvents && !pendingByNotif.containsKey(notifId)) {
+                overflowMessage.compareAndSet(
+                    null,
+                    "TestObservationRecorder exceeded max limit of $maxRecordedEvents pending events",
+                )
+                return
+            }
+            pendingByNotif[notifId] = entry
         }
     }
 
@@ -66,7 +86,8 @@ internal class TestObservationRecorder(
     }
 
     internal fun toProfileDocumentJson(): String {
-        val snapshot = committed.toList()
+        overflowMessage.get()?.let { msg -> throw IllegalStateException(msg) }
+        val snapshot = synchronized(committed) { committed.toList() }
         val fsWritePaths = LinkedHashSet<String>()
         val connectProtocols = LinkedHashMap<String, LinkedHashSet<String>>()
         for (entry in snapshot) {
@@ -96,8 +117,13 @@ internal class TestObservationRecorder(
 
     private fun appendCommitted(entry: RecordedEntry) {
         synchronized(committed) {
-            check(committed.size < MAX_RECORDED_EVENTS) {
-                "TestObservationRecorder exceeded max limit of $MAX_RECORDED_EVENTS committed events"
+            if (overflowMessage.get() != null) return
+            if (committed.size >= maxRecordedEvents) {
+                overflowMessage.compareAndSet(
+                    null,
+                    "TestObservationRecorder exceeded max limit of $maxRecordedEvents committed events",
+                )
+                return
             }
             committed.add(entry)
         }
@@ -139,14 +165,14 @@ internal class TestObservationRecorder(
             Syscall.SOCKETPAIR ->
                 RecordedEntry(
                     syscall = obs.syscall.linuxName,
-                    transportProtocol = resolveSocketpairProtocol(obs.eventMeta.socketpairDomain),
+                    transportProtocol = resolveSocketpairProtocol(obs.eventMeta.socketpairDomain, obs.eventMeta.socketpairType),
                     stackTrace = captureFrames(obs),
                 )
             else -> null
         }
 
     private fun buildOpenEntry(obs: IoSyscallObservation): RecordedEntry {
-        val paths = listOfNotNull(obs.pathOperand ?: obs.fdMeta?.path)
+        val paths = listOfNotNull(obs.pathOperand?.takeIf(String::isNotEmpty) ?: obs.fdMeta?.path)
         val rawFlags = obs.eventMeta.openFlags
         val unreadable = obs.eventMeta.openFlagsUnreadable || (obs.syscall == Syscall.OPENAT2 && rawFlags == null)
         val decoded =
@@ -223,7 +249,7 @@ internal class TestObservationRecorder(
     private fun buildFsReadEntry(obs: IoSyscallObservation): RecordedEntry =
         RecordedEntry(
             syscall = obs.syscall.linuxName,
-            paths = listOfNotNull(obs.pathOperand ?: obs.fdMeta?.path),
+            paths = listOfNotNull(obs.pathOperand?.takeIf(String::isNotEmpty) ?: obs.fdMeta?.path),
             stackTrace = captureFrames(obs),
         )
 
@@ -261,13 +287,16 @@ internal class TestObservationRecorder(
             -> null
         }
 
-    private fun resolveSocketpairProtocol(rawDomain: Int): String? =
+    private fun resolveSocketpairProtocol(
+        rawDomain: Int,
+        rawType: Int,
+    ): String? =
         when (SocketFamily.fromRaw(rawDomain)) {
             SocketFamily.Unix -> "UNIX"
+            SocketFamily.Netlink -> "NETLINK"
             SocketFamily.Inet,
             SocketFamily.Inet6,
-            -> "TCP"
-            SocketFamily.Netlink,
+            -> semanticsProtocol(DecodedSocketType.decode(rawType).semantics)
             SocketFamily.Unspec,
             is SocketFamily.Unknown,
             -> null
@@ -277,10 +306,9 @@ internal class TestObservationRecorder(
         when (semantics) {
             SocketSemantics.Stream -> "TCP"
             SocketSemantics.Datagram -> "UDP"
-            SocketSemantics.Raw,
-            SocketSemantics.Seqpacket,
-            is SocketSemantics.Unknown,
-            -> null
+            SocketSemantics.Raw -> "RAW"
+            SocketSemantics.Seqpacket -> "SEQPACKET"
+            is SocketSemantics.Unknown -> null
         }
 
     private fun captureFrames(obs: IoSyscallObservation): List<RecordedFrame> {
