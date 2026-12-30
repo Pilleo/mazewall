@@ -458,6 +458,78 @@ class ActiveTaskAndCorrelatorHardeningTest {
         assertNull(dir.tidFor("carrier-new"))
     }
 
+    @Test
+    fun `caches 15-char truncated ForkJoinPool carrier tid when candidate VT is frozen at native syscall frame`() {
+        ActiveTaskRegistry.clearForTest()
+        val probeCount = AtomicInteger(0)
+        val probeTimeouts = CopyOnWriteArrayList<Long>()
+        val nativeFrame = StackTraceElement("sun.nio.ch.SocketDispatcher", "write0", "SocketDispatcher.java", -2)
+        val sampler: (Thread?, Long) -> List<StackTraceElement> = { _, timeoutMs ->
+            probeCount.incrementAndGet()
+            probeTimeouts += timeoutMs
+            listOf(nativeFrame)
+        }
+        try {
+            val first =
+                ActiveTaskRegistry.matchCarrierForTest(
+                    tid = 201,
+                    osName = "ForkJoinPool-1-",
+                    carrierName = "ForkJoinPool-1-worker-3",
+                    captureStack = true,
+                    stackSampler = sampler,
+                )
+            val resolvedFirst = requireNotNull(first)
+            assertEquals(listOf(nativeFrame), resolvedFirst.stackTrace)
+            assertEquals(1, probeCount.get())
+            assertEquals(listOf(15L), probeTimeouts.toList())
+            assertEquals(
+                "ForkJoinPool-1-worker-3",
+                ActiveTaskRegistry.carrierDirectoryForTest().validatedNameFor(201, "ForkJoinPool-1-"),
+            )
+            assertEquals(201, ActiveTaskRegistry.carrierDirectoryForTest().tidFor("ForkJoinPool-1-worker-3"))
+
+            val second =
+                ActiveTaskRegistry.matchCarrierForTest(
+                    tid = 201,
+                    osName = "ForkJoinPool-1-",
+                    carrierName = "ForkJoinPool-1-worker-3",
+                    captureStack = false,
+                    stackSampler = sampler,
+                )
+            assertNotNull(second)
+            assertEquals(1, probeCount.get(), "Cached carrier hit must be O(1) without re-sampling")
+        } finally {
+            ActiveTaskRegistry.clearForTest()
+        }
+    }
+
+    @Test
+    fun `does not pollute carrier directory on 15-char prefix when candidate VT is running pure Java on sibling unmapped carrier`() {
+        ActiveTaskRegistry.clearForTest()
+        val probeCount = AtomicInteger(0)
+        val javaFrame = StackTraceElement("com.example.App", "compute", "App.kt", 42)
+        val sampler: (Thread?, Long) -> List<StackTraceElement> = { _, _ ->
+            probeCount.incrementAndGet()
+            listOf(javaFrame)
+        }
+        try {
+            val matched =
+                ActiveTaskRegistry.matchCarrierForTest(
+                    tid = 202,
+                    osName = "ForkJoinPool-1-",
+                    carrierName = "ForkJoinPool-1-worker-2",
+                    captureStack = true,
+                    stackSampler = sampler,
+                )
+            assertNotNull(matched)
+            assertEquals(1, probeCount.get())
+            assertNull(ActiveTaskRegistry.carrierDirectoryForTest().tidFor("ForkJoinPool-1-worker-2"))
+            assertNull(ActiveTaskRegistry.carrierDirectoryForTest().validatedNameFor(202, "ForkJoinPool-1-"))
+        } finally {
+            ActiveTaskRegistry.clearForTest()
+        }
+    }
+
     private fun awaitState(
         thread: Thread,
         expected: Thread.State,

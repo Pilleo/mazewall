@@ -55,6 +55,7 @@ internal object ActiveTaskRegistry {
 
     private const val NO_SCOPE_ID = 0L
     private const val MAX_SCOPE_NESTING_DEPTH = 64
+    private const val CANDIDATE_PROBE_TIMEOUT_MS = 15L
     private val NOOP_CLOSEABLE = AutoCloseable { /* no-op for non-positive scopeId */ }
 
     private val nextScopeId = AtomicLong(1L)
@@ -454,18 +455,37 @@ internal object ActiveTaskRegistry {
         }
     }
 
+    internal fun carrierDirectoryForTest(): CarrierDirectory = carriers
+
+    internal fun matchCarrierForTest(
+        tid: Int,
+        osName: String?,
+        carrierName: String?,
+        captureStack: Boolean = true,
+        stackSampler: (Thread?, Long) -> List<StackTraceElement>,
+    ): TaskCorrelation? {
+        val entry = ThreadEntry(WeakReference(Thread.currentThread()), ActiveTaskBinding(1L, 100L, "test-vt", isVirtual = true), null)
+        val matched =
+            matchRunnableVirtualThread(tid, osName, captureStack, listOf(VirtualCandidate(carrierName, entry)), stackSampler) ?: return null
+        val b = matched.entry.binding
+        val stack = if (captureStack) matched.preCapturedStack.orEmpty() else emptyList()
+        return TaskCorrelation(b.scopeId, b.logicalThreadId, b.threadName, true, true, stack, osName, carrierName)
+    }
+
     private fun matchRunnableVirtualThread(
         tid: Int,
         osName: String?,
         captureStack: Boolean,
+        candidatesOverride: List<VirtualCandidate>? = null,
+        stackSampler: (Thread?, Long) -> List<StackTraceElement> = LiveStackCorrelator::captureStackTrace,
     ): MatchedThread? {
-        if (activeVirtualCount.get() <= 0) return null
-        val runnableCandidates = collectRunnableVirtualCandidates()
+        if (candidatesOverride == null && activeVirtualCount.get() <= 0) return null
+        val runnableCandidates = candidatesOverride ?: collectRunnableVirtualCandidates()
         val knownName = carriers.validatedNameFor(tid, osName)
         return if (knownName != null) {
             runnableCandidates.firstOrNull { it.carrierName == knownName }?.let { MatchedThread(it.entry) }
         } else {
-            claimUnmappedCarrierMatch(tid, osName, runnableCandidates, captureStack)
+            VirtualCandidatePicker.claimUnmappedCarrierMatch(tid, osName, runnableCandidates, captureStack, carriers, stackSampler)
         }
     }
 
@@ -484,30 +504,6 @@ internal object ActiveTaskRegistry {
         return candidates
     }
 
-    private fun claimUnmappedCarrierMatch(
-        tid: Int,
-        osName: String?,
-        candidates: List<VirtualCandidate>,
-        captureStack: Boolean,
-    ): MatchedThread? {
-        val matching = candidates.filter { VirtualCandidatePicker.matchesUnmappedCarrier(it, tid, osName, carriers) }
-        if (matching.isEmpty()) return null
-        val selected =
-            if (matching.size > 1) {
-                VirtualCandidatePicker.selectMostActiveCandidate(matching)
-            } else {
-                SelectedCandidate(matching.first(), preCapturedStack = null)
-            }
-        val matchedCarrier = selected.candidate.carrierName
-        if (matchedCarrier != null && osName != null && osName == matchedCarrier) {
-            carriers.record(tid, matchedCarrier)
-        }
-        return MatchedThread(
-            entry = selected.candidate.entry,
-            preCapturedStack = if (captureStack) selected.preCapturedStack else null,
-        )
-    }
-
     private fun resolvePlatformTid(): Int {
         val cached = platformTidCache.get()
         if (cached != null) return cached
@@ -516,14 +512,52 @@ internal object ActiveTaskRegistry {
         return tid
     }
 
-    private fun currentOsTid(): Int =
-        LinuxNative
-            .snapshot()
-            .process
-            .gettid()
-            .value
-
     private object VirtualCandidatePicker {
+        fun claimUnmappedCarrierMatch(
+            tid: Int,
+            osName: String?,
+            candidates: List<VirtualCandidate>,
+            captureStack: Boolean,
+            carriers: CarrierDirectory,
+            stackSampler: (Thread?, Long) -> List<StackTraceElement>,
+        ): MatchedThread? {
+            val matching = candidates.filter { matchesUnmappedCarrier(it, tid, osName, carriers) }
+            if (matching.isEmpty()) return null
+            val selected = selectUnmappedCandidate(matching, osName, carriers, stackSampler)
+            val carrier = selected.candidate.carrierName
+            val verifiedPrefix =
+                carrier != null &&
+                    selected.sampledScore == VirtualStackScoring.SCORE_NATIVE_SYSCALL &&
+                    isUnmappedTruncatedPrefix(carrier, osName, carriers)
+            if (carrier != null && osName != null && (osName == carrier || verifiedPrefix)) carriers.record(tid, carrier)
+            return MatchedThread(selected.candidate.entry, if (captureStack) selected.preCapturedStack else null)
+        }
+
+        private fun selectUnmappedCandidate(
+            matching: List<VirtualCandidate>,
+            osName: String?,
+            carriers: CarrierDirectory,
+            stackSampler: (Thread?, Long) -> List<StackTraceElement>,
+        ): SelectedCandidate {
+            if (matching.size > 1) return selectMostActiveCandidate(matching, stackSampler)
+            val single = matching.first()
+            val carrier = single.carrierName
+            if (carrier == null || !isUnmappedTruncatedPrefix(carrier, osName, carriers)) return SelectedCandidate(single, null, null)
+            val stack = stackSampler(single.entry.threadRef.get(), CANDIDATE_PROBE_TIMEOUT_MS)
+            return SelectedCandidate(single, stack, VirtualStackScoring.stackActivityScore(stack))
+        }
+
+        private fun isUnmappedTruncatedPrefix(
+            carrierName: String,
+            osName: String?,
+            carriers: CarrierDirectory,
+        ): Boolean =
+            osName != null &&
+                osName.length == LiveStackCorrelator.LINUX_COMM_MAX_LEN &&
+                carrierName.length > osName.length &&
+                carrierName.startsWith(osName) &&
+                carriers.tidFor(carrierName) == null
+
         fun matchesUnmappedCarrier(
             candidate: VirtualCandidate,
             tid: Int,
@@ -536,19 +570,22 @@ internal object ActiveTaskRegistry {
             return prefixOk && (mappedTid == null || mappedTid == tid)
         }
 
-        fun selectMostActiveCandidate(candidates: List<VirtualCandidate>): SelectedCandidate {
+        fun selectMostActiveCandidate(
+            candidates: List<VirtualCandidate>,
+            stackSampler: (Thread?, Long) -> List<StackTraceElement> = LiveStackCorrelator::captureStackTrace,
+        ): SelectedCandidate {
             var best: SelectedCandidate? = null
             var bestScore = -1
             for (candidate in candidates) {
-                val stack = LiveStackCorrelator.captureStackTrace(candidate.entry.threadRef.get())
+                val stack = stackSampler(candidate.entry.threadRef.get(), CANDIDATE_PROBE_TIMEOUT_MS)
                 val score = VirtualStackScoring.stackActivityScore(stack)
                 if (score > bestScore) {
                     bestScore = score
-                    best = SelectedCandidate(candidate, stack)
+                    best = SelectedCandidate(candidate, stack, score)
                     if (score == VirtualStackScoring.SCORE_NATIVE_SYSCALL) break
                 }
             }
-            return best ?: SelectedCandidate(candidates.first(), emptyList())
+            return best ?: SelectedCandidate(candidates.first(), emptyList(), null)
         }
     }
 
@@ -631,7 +668,7 @@ internal object ActiveTaskRegistry {
             val consistent =
                 when {
                     osName == null -> true
-                    osName.length >= LINUX_COMM_MAX_LEN -> knownName.startsWith(osName)
+                    osName.length >= LiveStackCorrelator.LINUX_COMM_MAX_LEN -> knownName.startsWith(osName)
                     else -> knownName == osName
                 }
             return if (consistent) {
@@ -657,10 +694,6 @@ internal object ActiveTaskRegistry {
                 nameByTid.clear()
                 tidByName.clear()
             }
-        }
-
-        private companion object {
-            const val LINUX_COMM_MAX_LEN = 15
         }
     }
 
@@ -723,6 +756,7 @@ internal object ActiveTaskRegistry {
     private class SelectedCandidate(
         val candidate: VirtualCandidate,
         val preCapturedStack: List<StackTraceElement>?,
+        val sampledScore: Int? = null,
     )
 
     private class ScopeState(
@@ -756,3 +790,10 @@ private fun <S> hasLiveAncestor(
     }
     return false
 }
+
+private fun currentOsTid(): Int =
+    LinuxNative
+        .snapshot()
+        .process
+        .gettid()
+        .value

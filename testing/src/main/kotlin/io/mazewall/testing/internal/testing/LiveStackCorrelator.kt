@@ -28,6 +28,7 @@ import java.util.concurrent.TimeoutException
  * on a dedicated bypass-registered daemon thread so frozen `seccomp_unotify` targets reveal exact call sites.
  */
 internal object LiveStackCorrelator {
+    internal const val LINUX_COMM_MAX_LEN = 15
     private const val DEFAULT_CAPTURE_TIMEOUT_MS = 50L
     private const val SAMPLE_QUEUE_CAPACITY = 256
     private const val SAMPLER_THREAD_NAME = "mazewall-test-stack-sampler"
@@ -789,7 +790,6 @@ private val THREAD_SLEEP_FRAMES = setOf("java.lang.Thread" to "sleep0", "java.la
 private val NET_POLL_FRAMES =
     setOf("sun.nio.ch.Net" to "poll", "sun.nio.ch.Net" to "poll0", "sun.nio.ch.Net" to "pollConnect", "sun.nio.ch.PollSelectorImpl" to "poll")
 
-private const val LINUX_COMM_MAX_LEN = 15
 private const val COMM_READ_BYTES = 32L
 private const val MIN_THREAD_ENUM_CAPACITY = 32
 private const val THREAD_ENUM_SLACK = 16
