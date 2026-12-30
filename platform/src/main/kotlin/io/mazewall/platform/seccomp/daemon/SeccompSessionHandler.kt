@@ -148,6 +148,8 @@ public class SeccompSessionHandler(
                 configureListenerNonblocking()
                 val acquired = acquireBuffers().also { acquiredBuffers = it }
                 pool = if (maxInFlight > 1) {
+                    // SUPPRESSION-RATIONALE: [ownership-transfer] Rolled back on failure via ResourceRetirement; otherwise owned by NotificationSlotPool and closed in retire().
+                    @Suppress("MissingUseCall")
                     val extra = NativeArena.ofShared()
                     allocatedExtraArena = extra
                     val notifs = Array(maxInFlight) { idx ->
