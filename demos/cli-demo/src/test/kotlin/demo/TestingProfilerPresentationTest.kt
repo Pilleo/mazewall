@@ -30,6 +30,13 @@ class TestingProfilerPresentationTest {
         IsolatedProcessTester.runIsolatedMethod(javaClass.name, "showcaseTrickyBody")
     }
 
+    @Test
+    @DisplayName("09.3 — Catch unwaived FFM openat SBoB blind spot and swallowed-IOException Portal worker escapes")
+    fun sbobAndPortalKernelTestingShowcase() {
+        check(Platform.isSupported()) { "Linux seccomp_unotify support is required for this presentation case" }
+        IsolatedProcessTester.runIsolatedMethod(javaClass.name, "showcaseSbobAndPortalBody")
+    }
+
     fun showcaseBody() {
         val outcome = runConcurrencyRaceDemo()
         assertEquals(outcome.barrierRuns, outcome.barrierLostUpdateHits)
@@ -77,5 +84,32 @@ class TestingProfilerPresentationTest {
                 "safePassed=${outcome.safeWriterPassed} syscall=${outcome.safeFaultSyscall}",
         )
         println("CLEANUP: TestProfiler daemon transitioned to pass-through; temp fixtures and mutexes removed")
+    }
+
+    fun showcaseSbobAndPortalBody() {
+        val outcome =
+            try {
+                runSbobAndPortalKernelTestingDemo()
+            } finally {
+                TestProfiler.shutdown()
+            }
+        check(outcome != null) { "Linux seccomp_unotify support is required for Stage 09.3" }
+        assertEquals(100.0, outcome.sbobCleanCoveragePercent)
+        assertEquals("openat", outcome.sbobEscapeSyscall)
+        assertTrue(outcome.sbobEscapeHasFrozenStack)
+        assertEquals(100.0, outcome.sbobEscapeCoveragePercent)
+        assertEquals("portal-document-payload", outcome.portalCleanPayload)
+        assertTrue(ViolationRule.FORBID_DNS_LOOKUP in outcome.portalHostsViolationRules)
+        assertTrue(ViolationRule.FORBID_DISK_IO in outcome.portalSiblingViolationRules)
+        println(
+            "RESULT: SBoB cleanCoverage=${outcome.sbobCleanCoveragePercent}% " +
+                "escapeSyscall=${outcome.sbobEscapeSyscall} frozenStack=${outcome.sbobEscapeHasFrozenStack} " +
+                "escapeCoverage=${outcome.sbobEscapeCoveragePercent}%",
+        )
+        println(
+            "RESULT: Portal cleanRead='${outcome.portalCleanPayload}' " +
+                "hostsRules=${outcome.portalHostsViolationRules} siblingRules=${outcome.portalSiblingViolationRules}",
+        )
+        println("CLEANUP: TestProfiler daemon transitioned to pass-through; temp fixtures removed")
     }
 }

@@ -92,6 +92,7 @@ class TestProfilerBpfFilterTest {
         val notify = NativeConstants.SECCOMP_RET_USER_NOTIF
         val allow = NativeConstants.SECCOMP_RET_ALLOW
         val protRead = 0x1L
+        val protWrite = 0x2L
         val protExec = 0x4L
         val mapShared = 0x1L
         val mapPrivate = 0x2L
@@ -100,6 +101,10 @@ class TestProfilerBpfFilterTest {
         assertEquals(allow, BpfSimulator.simulate(prog.instructions, mmapNr, arch.audit, longArrayOf(0, 4096, protRead, mapPrivate or mapAnonymous, -1L, 0)))
         assertEquals(allow, BpfSimulator.simulate(prog.instructions, mmapNr, arch.audit, longArrayOf(0, 4096, protRead or protExec, mapPrivate, 3L, 0)))
         assertEquals(allow, BpfSimulator.simulate(prog.instructions, mmapNr, arch.audit, longArrayOf(0, 4096, protRead, mapShared, -1L, 0)))
+        assertEquals(allow, BpfSimulator.simulate(prog.instructions, mmapNr, arch.audit, longArrayOf(0, 4096, protRead or protWrite or protExec, mapPrivate, 3L, 0)))
+        assertEquals(allow, BpfSimulator.simulate(prog.instructions, mmapNr, arch.audit, longArrayOf(0, 4096, protRead or protWrite or protExec, mapShared, -1L, 0)))
+        assertEquals(notify, BpfSimulator.simulate(prog.instructions, mmapNr, arch.audit, longArrayOf(0, 4096, protRead or protWrite or protExec, mapShared, 3L, 0)))
+        assertEquals(notify, BpfSimulator.simulate(prog.instructions, mmapNr, arch.audit, longArrayOf(0, 4096, protWrite or protExec, mapShared, 3L, 0)))
         assertEquals(notify, BpfSimulator.simulate(prog.instructions, mmapNr, arch.audit, longArrayOf(0, 4096, protRead, mapShared, 3L, 0)))
         assertEquals(notify, BpfSimulator.simulate(prog.instructions, mmapNr, arch.audit, longArrayOf(0, 4096, protRead, mapPrivate, 5L, 0)))
     }

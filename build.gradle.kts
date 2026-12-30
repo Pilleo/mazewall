@@ -85,8 +85,7 @@ dependencies {
         "portals:worker",
         "portals:codegen",
         "portals:processor",
-        // :portals:testing shares Gradle project name "testing" with :testing under group io.mazewall,
-        // so it is verified via isolated non-transitive JPMS resolution instead of testRuntimeClasspath.
+        "portals:testing",
         "sbob:annotations",
         "sbob:schema",
         "sbob:core",

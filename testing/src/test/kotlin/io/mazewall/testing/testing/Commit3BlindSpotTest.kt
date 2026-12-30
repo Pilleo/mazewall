@@ -49,6 +49,11 @@ class Commit3BlindSpotTest {
 
         assertFalse(BlindSpotRules.isExemptMmap("/data/app.db", mapShared, protRead or protWrite))
         assertFalse(BlindSpotRules.isExemptMmap("$javaHome/lib/modules", mapShared, protRead or protWrite))
+        assertFalse(BlindSpotRules.isExemptMmap("/data/app.so", mapShared, protWrite or protExec))
+        assertFalse(BlindSpotRules.isExemptMmap("/data/app.so", mapShared, protRead or protWrite or protExec))
+        assertFalse(BlindSpotRules.isExemptMmap("$javaHome/lib/modules", mapShared, protRead or protWrite or protExec))
+        assertTrue(BlindSpotRules.isExemptMmap("/data/jit-code", mapPrivate or mapAnon, protRead or protWrite or protExec))
+        assertTrue(BlindSpotRules.isExemptMmap("/tmp/hsperfdata_user/123", mapShared, protRead or protWrite or protExec))
         assertFalse(BlindSpotRules.isExemptMmap("/data/app.db", mapPrivate, protRead))
         assertFalse(BlindSpotRules.isExemptMmap(null, mapPrivate, protRead))
     }

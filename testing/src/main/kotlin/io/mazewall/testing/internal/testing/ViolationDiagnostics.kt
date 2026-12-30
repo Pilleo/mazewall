@@ -33,7 +33,19 @@ internal object ViolationDiagnostics {
     private const val ASCII_CR = 0x0D
     private const val BYTE_MASK = 0xFF
 
-    private val REMEDIATION_HINTS: Map<ViolationRule, String> =
+    private val TOOLING_HINTS: Map<ViolationRule, String> =
+        mapOf(
+            ViolationRule.CONTENDED_FUTEX_ON_NONBLOCKING_THREAD to
+                "Use async-profiler lock profiling or JFR jdk.JavaMonitorEnter/jdk.VirtualThreadPinned for JVM lock contention attribution.",
+            ViolationRule.FUTEX_CONTENTION_BUDGET_EXCEEDED to
+                "Use async-profiler lock profiling or JFR jdk.JavaMonitorEnter for call-site lock contention attribution.",
+            ViolationRule.UNOBSERVABLE_IO_URING_BYPASS to
+                "seccomp_unotify cannot inspect io_uring SQE/CQE ring buffers; use eBPF tracepoints, Layer 1 ScopedProfiler, or epoll transport.",
+            ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP to
+                "seccomp_unotify cannot observe subsequent page-fault I/O after mmap(2); use perf/eBPF page-fault tracing or read/write syscalls.",
+        )
+
+    private val CORE_IO_HINTS: Map<ViolationRule, String> =
         mapOf(
             ViolationRule.FORBID_EXTERNAL_NETWORK to
                 "Mock or stub external HTTP/TCP clients, or register an expected DB port via IoBoundarySpec.Builder.dbPorts(...).",
@@ -53,6 +65,30 @@ internal object ViolationDiagnostics {
                 "Await and cancel all spawned tasks/futures before returning from the scope so background I/O cannot outlive it.",
             ViolationRule.FD_LEAK_DETECTED to
                 "Close every opened socket, file, or channel in a try-with-resources or Kotlin use { } block before scope exit.",
+        )
+
+    private val EFFECT_PARITY_HINTS: Map<ViolationRule, String> =
+        mapOf(
+            ViolationRule.FORBID_DISK_WRITE to
+                "Avoid disk writes, metadata mutations, links, or MAP_SHARED|PROT_WRITE mmaps inside a read-only boundary.",
+            ViolationRule.FORBID_PROCESS_EXEC to
+                "Avoid spawning external processes (execve/execveat) inside this scope, or pass forbidProcessExec(false).",
+            ViolationRule.LEAKED_NON_CLOEXEC_FD_AT_EXEC to
+                "Open descriptors with O_CLOEXEC/SOCK_CLOEXEC or set FD_CLOEXEC via fcntl before executing child processes.",
+            ViolationRule.FORBID_UNIX_DOMAIN_SOCKET to
+                "Avoid AF_UNIX sockets and socketpair(AF_UNIX) here, or register expected DB paths via dbUnixPrefixes(...).",
+            ViolationRule.FORBID_NETWORK_BIND_LISTEN to
+                "Do not bind or listen on inet server sockets inside this client-only scope; start servers before entering.",
+            ViolationRule.FORBID_NETWORK_ACCEPT to
+                "Do not accept incoming network connections inside this scope; handle server accept outside the boundary.",
+            ViolationRule.FORBID_DATAGRAM_SOCKET to
+                "Use TCP (SOCK_STREAM) instead of UDP/SOCK_DGRAM sockets, or pass forbidDatagramSockets(false).",
+            ViolationRule.FORBID_NATIVE_LIBRARY_LOAD to
+                "Remove external native library loads outside java.home, and avoid relative or '..' paths when opening files.",
+        )
+
+    private val PURITY_AND_RUNTIME_HINTS: Map<ViolationRule, String> =
+        mapOf(
             ViolationRule.BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD to
                 "Offload blocking filesystem I/O off event-loop/carrier threads onto a dedicated blocking executor.",
             ViolationRule.BLOCKING_SOCKET_ON_NONBLOCKING_THREAD to
@@ -73,19 +109,38 @@ internal object ViolationDiagnostics {
                 "Replace file-backed mmap with read/write syscalls in tests or opt in via allowFileBackedMmap(true).",
         )
 
-    private val TOOLING_HINTS: Map<ViolationRule, String> =
-        mapOf(
-            ViolationRule.CONTENDED_FUTEX_ON_NONBLOCKING_THREAD to
-                "Use async-profiler lock profiling or JFR jdk.JavaMonitorEnter/jdk.VirtualThreadPinned for JVM lock contention attribution.",
-            ViolationRule.FUTEX_CONTENTION_BUDGET_EXCEEDED to
-                "Use async-profiler lock profiling or JFR jdk.JavaMonitorEnter for call-site lock contention attribution.",
-            ViolationRule.UNOBSERVABLE_IO_URING_BYPASS to
-                "seccomp_unotify cannot inspect io_uring SQE/CQE ring buffers; use eBPF tracepoints, Layer 1 ScopedProfiler, or epoll transport.",
-            ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP to
-                "seccomp_unotify cannot observe subsequent page-fault I/O after mmap(2); use perf/eBPF page-fault tracing or read/write syscalls.",
-        )
-
-    fun remediationHint(rule: ViolationRule): String = REMEDIATION_HINTS[rule] ?: error("Missing remediation hint for ViolationRule.$rule")
+    fun remediationHint(rule: ViolationRule): String =
+        when (rule) {
+            ViolationRule.FORBID_EXTERNAL_NETWORK,
+            ViolationRule.FORBID_DNS_LOOKUP,
+            ViolationRule.FORBID_DISK_IO,
+            ViolationRule.MAX_DB_ROUNDTRIPS_EXCEEDED,
+            ViolationRule.MAX_DB_BYTES_EXCEEDED,
+            ViolationRule.MAX_ACTIVE_DB_SOCKETS_EXCEEDED,
+            ViolationRule.CONCURRENT_FD_SHARING,
+            ViolationRule.ORPHANED_ASYNC_IO,
+            ViolationRule.FD_LEAK_DETECTED,
+            -> CORE_IO_HINTS.getValue(rule)
+            ViolationRule.FORBID_DISK_WRITE,
+            ViolationRule.FORBID_PROCESS_EXEC,
+            ViolationRule.LEAKED_NON_CLOEXEC_FD_AT_EXEC,
+            ViolationRule.FORBID_UNIX_DOMAIN_SOCKET,
+            ViolationRule.FORBID_NETWORK_BIND_LISTEN,
+            ViolationRule.FORBID_NETWORK_ACCEPT,
+            ViolationRule.FORBID_DATAGRAM_SOCKET,
+            ViolationRule.FORBID_NATIVE_LIBRARY_LOAD,
+            -> EFFECT_PARITY_HINTS.getValue(rule)
+            ViolationRule.BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD,
+            ViolationRule.BLOCKING_SOCKET_ON_NONBLOCKING_THREAD,
+            ViolationRule.BLOCKING_SLEEP_ON_NONBLOCKING_THREAD,
+            ViolationRule.BLOCKING_POLL_ON_NONBLOCKING_THREAD,
+            ViolationRule.CONTENDED_FUTEX_ON_NONBLOCKING_THREAD,
+            ViolationRule.FUTEX_CONTENTION_BUDGET_EXCEEDED,
+            ViolationRule.INSPECTION_TIMEOUT,
+            ViolationRule.UNOBSERVABLE_IO_URING_BYPASS,
+            ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP,
+            -> PURITY_AND_RUNTIME_HINTS.getValue(rule)
+        }
 
     fun formatViolationReport(violation: KernelViolation): String =
         buildString {

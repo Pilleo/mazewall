@@ -290,7 +290,9 @@ jobs:
               run: |
                   ./gradlew -PmazewallPublishVersion=0.1.0-ci -PmazewallStagingRepository="$RUNNER_TEMP/ci-maven" \
                       :platform:publishMavenJavaPublicationToStagingRepository \
+                      :sbob:annotations:publishMavenJavaPublicationToStagingRepository \
                       :sbob:schema:publishMavenJavaPublicationToStagingRepository \
+                      :sbob:core:publishMavenJavaPublicationToStagingRepository \
                       :enforcer:publishMavenJavaPublicationToStagingRepository \
                       :profiler:publishMavenJavaPublicationToStagingRepository \
                       :testing:publishMavenJavaPublicationToStagingRepository \

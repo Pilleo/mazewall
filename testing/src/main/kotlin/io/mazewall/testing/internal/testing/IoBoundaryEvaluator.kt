@@ -15,10 +15,12 @@ import io.mazewall.testing.api.ScopedBillOfBehavior
 import io.mazewall.testing.api.ViolationRule
 import io.mazewall.testing.api.ViolationThread
 import io.mazewall.testing.api.ViolationTiming
+import io.mazewall.testing.internal.sbob.TestObservationRecorder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 // @ref: docs/architecture/proposal-testing-profiler.md
 
@@ -28,9 +30,11 @@ import java.util.concurrent.atomic.AtomicLong
  */
 internal class IoBoundaryEvaluator(
     private val spec: IoBoundarySpec,
+    internal val observationRecorder: TestObservationRecorder? = null,
     private val isOwnerTaskActive: (Long) -> Boolean = { true },
 ) {
     private val allowedReadOnlyPrefixList: List<String> = spec.allowedReadOnlyPathPrefixes.toList()
+    private val allowedReadWritePrefixList: List<String> = spec.allowedReadWritePathPrefixes.toList()
     private val socketStates = ConcurrentHashMap<Long, IoSocketState>()
     private val touchedFds = ConcurrentHashMap.newKeySet<Long>()
     private val committedDbSocketKeys = ConcurrentHashMap.newKeySet<Long>()
@@ -45,6 +49,7 @@ internal class IoBoundaryEvaluator(
             return
         }
         if (!obs.isScopeAffiliated) return
+        observationRecorder?.record(obs)
         if (fdKeys.isNotEmpty()) {
             if (obs.eventMeta.notifId > 0L) {
                 pendingState(obs.eventMeta.notifId).touchedFdKeys.addAll(fdKeys)
@@ -56,6 +61,10 @@ internal class IoBoundaryEvaluator(
         evaluateExternalNetwork(obs, roles)
         evaluateDiskIo(obs, roles)
         evaluateMmap(obs)
+        val writeLike = isObsWriteLike(obs)
+        for (effect in IoBoundaryEffectRules.evaluate(obs, roles, writeLike, spec)) {
+            recordViolation(obs, effect.rule, effect.detail, effect.fdMetaOverride ?: obs.fdMeta)
+        }
         for (role in roles) {
             if (role.meta.kind == FdKind.DB_SOCKET) {
                 evaluateDbSocket(obs, role, socketIdentityKey(role.meta))
@@ -80,16 +89,15 @@ internal class IoBoundaryEvaluator(
     private fun evaluateMmap(obs: IoSyscallObservation) {
         if (obs.syscall != Syscall.MMAP || spec.allowFileBackedMmap) return
         val path = obs.pathOperand ?: obs.fdMeta?.path
-        if (BlindSpotRules.isExemptMmap(path, obs.eventMeta.mmapFlags, obs.eventMeta.mmapProt)) return
-        if (IoBoundaryDiskFilter.isAllowedReadOnlyMmap(path, obs.eventMeta.mmapFlags, obs.eventMeta.mmapProt, allowedReadOnlyPrefixList)) return
-        recordViolation(
-            obs,
-            ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP,
-            "File-backed mmap(2) on ${path ?: "<unreadable-path>"}",
-        )
+        if (!IoBoundaryDiskFilter.isAllowedMmap(obs, path, allowedReadOnlyPrefixList, allowedReadWritePrefixList, spec.allowedGrantedDescriptors)) {
+            recordViolation(obs, ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP, "File-backed mmap(2) on ${path ?: "<unreadable-path>"}")
+        }
     }
 
     private fun recordIoUringBypass(obs: IoSyscallObservation) {
+        if (!obs.afterScopeClose && obs.isScopeAffiliated) {
+            observationRecorder?.record(obs)
+        }
         if (spec.allowIoUring) {
             if (obs.afterScopeClose && spec.forbidOrphanedAsyncIo) {
                 recordViolation(
@@ -122,6 +130,7 @@ internal class IoBoundaryEvaluator(
         valid: Boolean,
         abortedByFault: Boolean = false,
     ) {
+        observationRecorder?.onCommit(notifId, valid, abortedByFault)
         val staged = pendingByNotif.remove(notifId) ?: return
         for (commit in staged.dbCommits.values) {
             val state = socketStates.computeIfAbsent(commit.fdKey) { IoSocketState() }
@@ -151,6 +160,7 @@ internal class IoBoundaryEvaluator(
         syscallNr: Int = -1,
         syscallName: String? = null,
     ) {
+        observationRecorder?.onInspectionExpired(notifId)
         val staged = pendingByNotif.remove(notifId)
         for (commit in staged?.dbCommits?.values.orEmpty()) {
             if (commit.trackedInFlight) socketStates[commit.fdKey]?.decrementInFlight()
@@ -158,7 +168,7 @@ internal class IoBoundaryEvaluator(
         violations.add(buildInspectionExpiredViolation(notifId, tid, syscallNr, syscallName))
     }
 
-    internal fun hasPending(notifId: Long): Boolean = notifId > 0L && pendingByNotif.containsKey(notifId)
+    internal fun hasPending(notifId: Long): Boolean = notifId > 0L && (pendingByNotif.containsKey(notifId) || observationRecorder?.hasPending(notifId) == true)
 
     private fun pendingState(notifId: Long): PendingNotifState = pendingByNotif.computeIfAbsent(notifId) { PendingNotifState() }
 
@@ -238,10 +248,12 @@ internal class IoBoundaryEvaluator(
             }?.meta
 
     private fun hasOrphanPathTarget(obs: IoSyscallObservation): Boolean {
+        if (obs.syscall in ZeroCopySyscallInspector.PROCESS_EXEC_SYSCALLS) return false
         val isPath = obs.syscall in ZeroCopySyscallInspector.PATH_DISK_SYSCALLS || obs.pathOperand != null
         if (!isPath) return false
         val writeLike = isObsWriteLike(obs)
         return isNetworkOrAppDiskKind(FdDescriptorTable.classifyFilePath(obs.pathOperand), writeLike) ||
+            (obs.syscall in ZeroCopySyscallInspector.DUAL_PATH_DISK_SYSCALLS && obs.secondaryPathOperand == null) ||
             (obs.secondaryPathOperand != null && isNetworkOrAppDiskKind(FdDescriptorTable.classifyFilePath(obs.secondaryPathOperand), writeLike))
     }
 
@@ -297,17 +309,17 @@ internal class IoBoundaryEvaluator(
         roles: List<ResolvedFdRole>,
     ) {
         if (!spec.forbidDiskIo) return
-        if (obs.syscall in ZeroCopySyscallInspector.PATH_DISK_SYSCALLS) {
-            val forbiddenPath = IoBoundaryDiskFilter.findForbiddenPath(obs, isObsWriteLike(obs), spec, allowedReadOnlyPrefixList)
-            if (forbiddenPath != null) {
-                recordViolation(obs, ViolationRule.FORBID_DISK_IO, "Disk I/O on $forbiddenPath")
-            }
-        } else if (obs.syscall in ZeroCopySyscallInspector.FD_DISK_SYSCALLS) {
-            val offending = IoBoundaryDiskFilter.findOffendingRole(obs, roles, spec, allowedReadOnlyPrefixList)
-            if (offending != null) {
-                val path = offending.meta.path ?: obs.pathOperand ?: "<unreadable-path>"
-                recordViolation(obs, ViolationRule.FORBID_DISK_IO, "Disk I/O on $path", offending.meta)
-            }
+        val hit =
+            IoBoundaryDiskFilter.findDiskIoViolation(
+                obs,
+                roles,
+                isObsWriteLike(obs),
+                spec,
+                allowedReadOnlyPrefixList,
+                allowedReadWritePrefixList,
+            )
+        if (hit != null) {
+            recordViolation(obs, ViolationRule.FORBID_DISK_IO, hit.first, hit.second)
         }
     }
 
@@ -439,15 +451,19 @@ internal class IoBoundaryEvaluator(
     internal companion object {
         internal fun shouldReadConnectTarget(syscall: Syscall): Boolean =
             syscall == Syscall.CONNECT ||
+                syscall == Syscall.BIND ||
                 syscall == Syscall.SENDTO ||
                 syscall == Syscall.SENDMSG ||
                 syscall == Syscall.SENDMMSG
 
         private val FD_ARG_SYSCALLS =
-            ZeroCopySyscallInspector.BASE_NETWORK_IO_SYSCALLS + ZeroCopySyscallInspector.FD_DISK_SYSCALLS
+            ZeroCopySyscallInspector.BASE_NETWORK_IO_SYSCALLS +
+                ZeroCopySyscallInspector.FD_DISK_SYSCALLS +
+                setOf(Syscall.BIND, Syscall.LISTEN)
 
         fun <T> execute(
             spec: IoBoundarySpec,
+            observationRecorder: TestObservationRecorder? = null,
             block: () -> T,
         ): T {
             val classifierConfig = FdClassifierConfig(spec.dbPorts, spec.dbUnixPrefixes)
@@ -456,9 +472,13 @@ internal class IoBoundaryEvaluator(
             val closeNanos = AtomicLong(0L)
             return ActiveTaskRegistry.runInScope { scopeId ->
                 val evaluator =
-                    IoBoundaryEvaluator(spec) { ownerId ->
-                        ActiveTaskRegistry.isLogicalThreadActiveInScope(scopeId, ownerId)
-                    }
+                    IoBoundaryEvaluator(
+                        spec = spec,
+                        isOwnerTaskActive = { ownerId ->
+                            ActiveTaskRegistry.isLogicalThreadActiveInScope(scopeId, ownerId)
+                        },
+                        observationRecorder = observationRecorder,
+                    )
                 if (!spec.allowIoUring) {
                     evaluator.recordPreExistingIoUringViolations(ZeroCopySyscallInspector.scanPreExistingIoUringViolations())
                 }
@@ -615,36 +635,62 @@ internal class IoBoundaryEvaluator(
                 recordIoUringIfApplicable(ctx, initialCorr, evaluator, spec, offsetMillis, afterClose, isAffiliated)
                 return
             }
+            val captureObservations = evaluator.observationRecorder != null
+            val isExec = ctx.syscall in ZeroCopySyscallInspector.PROCESS_EXEC_SYSCALLS
             val zeroCopyFds = ZeroCopySyscallInspector.inspectZeroCopyIfApplicable(ctx, classifierConfig)
-            val fdMeta = zeroCopyFds?.primaryMeta() ?: inspectFdForNotif(ctx, classifierConfig)
-            val touchedInOrphan = afterClose && (zeroCopyFds?.toUniqueList()?.any { evaluator.isTouchedFd(it) } ?: evaluator.isTouchedFd(fdMeta))
-            if (!isAffiliated && !touchedInOrphan) return
-            val (path, secondaryPath, pathWriteIntent) = ZeroCopySyscallInspector.readPathOperandsIfNeeded(ctx)
-            val isMmap = ctx.syscall == Syscall.MMAP
-            evaluator.evaluateSyscall(
-                IoSyscallObservation(
-                    syscall = ctx.syscall,
-                    syscallNumber = ctx.syscallNumber,
-                    fdMeta = fdMeta,
-                    pathOperand = path,
-                    correlation = initialCorr,
-                    offsetMillis = offsetMillis,
-                    afterScopeClose = afterClose,
-                    isScopeAffiliated = isAffiliated,
-                    eventMeta =
-                        IoEventMeta(
-                            tid = ctx.tid,
-                            notifId = ctx.notifId,
-                            hasPathWriteIntent = pathWriteIntent,
-                            stackProvider = lazyStackProvider(ctx, spec, initialCorr),
-                            mmapFlags = if (isMmap) BlindSpotRules.mmapFlags(ctx.args) else 0,
-                            mmapProt = if (isMmap) BlindSpotRules.mmapProt(ctx.args) else 0,
-                            secondaryPathOperand = secondaryPath,
-                            zeroCopyFds = zeroCopyFds,
-                        ),
-                ),
-            )
+            val fdResult = if (zeroCopyFds == null) inspectFdResultForNotif(ctx, classifierConfig, spec) else null
+            val fdMeta = zeroCopyFds?.primaryMeta() ?: fdResult?.toPublic()
+            val externalChildExec = isExternalChildExec(isExec, afterClose, isAffiliated, spec, ctx.tid, captureObservations)
+            val shouldInspect =
+                isAffiliated ||
+                    isTouchedInOrphan(afterClose, zeroCopyFds, fdMeta, evaluator) ||
+                    externalChildExec
+            if (!shouldInspect) return
+            val observation =
+                IoBoundaryEffectRules.buildObservation(
+                    IoBoundaryEffectRules.ObservationBuildContext(
+                        ctx = ctx,
+                        spec = spec,
+                        initialCorr = initialCorr,
+                        offsetMillis = offsetMillis,
+                        afterClose = afterClose,
+                        isAffiliated = isAffiliated || externalChildExec,
+                        externalChildExec = externalChildExec,
+                        isExec = isExec,
+                        zeroCopyFds = zeroCopyFds,
+                        fdResult = fdResult,
+                        fdMeta = fdMeta,
+                        captureObservations = captureObservations,
+                    ),
+                    if (externalChildExec) {
+                        { emptyList() }
+                    } else {
+                        lazyStackProvider(ctx, spec, initialCorr, forceCapture = captureObservations)
+                    },
+                )
+            evaluator.evaluateSyscall(observation)
         }
+
+        private fun isTouchedInOrphan(
+            afterClose: Boolean,
+            zeroCopyFds: ZeroCopyFdMetadata?,
+            fdMeta: ObservedFdMetadata?,
+            evaluator: IoBoundaryEvaluator,
+        ): Boolean = afterClose && (zeroCopyFds?.toUniqueList()?.any { evaluator.isTouchedFd(it) } ?: evaluator.isTouchedFd(fdMeta))
+
+        private fun isExternalChildExec(
+            isExec: Boolean,
+            afterClose: Boolean,
+            isAffiliated: Boolean,
+            spec: IoBoundarySpec,
+            tid: Int,
+            captureObservations: Boolean,
+        ): Boolean =
+            isExec &&
+                !afterClose &&
+                !isAffiliated &&
+                (spec.forbidProcessExec || spec.forbidLeakedExecFds || captureObservations) &&
+                IoBoundaryEffectRules.isExternalChildProcess(tid)
 
         private fun resolveAffiliation(
             scopeId: Long,
@@ -668,6 +714,7 @@ internal class IoBoundaryEvaluator(
             isAffiliated: Boolean,
         ) {
             if (afterClose && (!isAffiliated || (!spec.forbidOrphanedAsyncIo && spec.allowIoUring))) return
+            val captureObservations = evaluator.observationRecorder != null
             evaluator.recordIoUringBypass(
                 IoSyscallObservation(
                     syscall = ctx.syscall,
@@ -678,7 +725,12 @@ internal class IoBoundaryEvaluator(
                     offsetMillis = offsetMillis,
                     afterScopeClose = afterClose,
                     isScopeAffiliated = if (afterClose) isAffiliated else true,
-                    eventMeta = IoEventMeta(tid = ctx.tid, notifId = ctx.notifId, stackProvider = lazyStackProvider(ctx, spec, initialCorr)),
+                    eventMeta =
+                        IoEventMeta(
+                            tid = ctx.tid,
+                            notifId = ctx.notifId,
+                            stackProvider = lazyStackProvider(ctx, spec, initialCorr, forceCapture = captureObservations),
+                        ),
                 ),
             )
         }
@@ -687,22 +739,30 @@ internal class IoBoundaryEvaluator(
             ctx: InspectedNotifContext,
             spec: IoBoundarySpec,
             initialCorr: TaskCorrelation,
-        ): () -> List<StackTraceElement> =
-            if (spec.captureStackTraces) {
-                {
-                    ActiveTaskRegistry
-                        .resolveAtFreeze(ctx.tid, initialCorr.osThreadName, trappedSyscall = ctx.syscall)
-                        .stackTrace
+            forceCapture: Boolean = false,
+        ): () -> List<StackTraceElement> {
+            if (!spec.captureStackTraces && !forceCapture) return { emptyList() }
+            val cached = AtomicReference<List<StackTraceElement>?>(null)
+            return {
+                cached.get() ?: run {
+                    val captured =
+                        ActiveTaskRegistry
+                            .resolveAtFreeze(ctx.tid, initialCorr.osThreadName, trappedSyscall = ctx.syscall)
+                            .stackTrace
+                    if (cached.compareAndSet(null, captured)) captured else cached.get().orEmpty()
                 }
-            } else {
-                { emptyList() }
             }
+        }
 
-        private fun inspectFdForNotif(
+        private fun inspectFdResultForNotif(
             ctx: InspectedNotifContext,
             classifierConfig: FdClassifierConfig,
-        ): ObservedFdMetadata? {
-            if (ctx.syscall != Syscall.MMAP && ctx.syscall !in FD_ARG_SYSCALLS) return null
+            spec: IoBoundarySpec,
+        ): FdDescriptorTable.ObservedFdMetadataResult? {
+            if (spec.allowedGrantedDescriptors.isNotEmpty() && GrantedDescriptorSupport.isEmptyPathStatSyscall(ctx.syscall, ctx.args)) {
+                return GrantedDescriptorSupport.inspectEmptyPathStatFd(ctx, classifierConfig)
+            }
+            if (ctx.syscall != Syscall.MMAP && ctx.syscall !in FD_ARG_SYSCALLS && !IoBoundaryEffectRules.shouldInspectFd(ctx.syscall)) return null
             val fd = BlindSpotRules.fdArgFor(ctx.syscall, ctx.args)
             val connectTarget =
                 if (shouldReadConnectTarget(ctx.syscall)) {
@@ -712,7 +772,7 @@ internal class IoBoundaryEvaluator(
                 } else {
                     null
                 }
-            return ctx.fdTable.inspectMetadata(fd, classifierConfig, connectTarget)
+            return ctx.fdTable.inspect(fd, classifierConfig, connectTarget, cacheObservedTarget = ctx.syscall != Syscall.BIND)
         }
 
         internal fun computeOffsetMillis(

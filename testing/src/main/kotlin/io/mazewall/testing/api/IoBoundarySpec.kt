@@ -1,11 +1,28 @@
 package io.mazewall.testing.api
 
 import io.mazewall.enforcer.api.MazewallExperimental
+import io.mazewall.testing.internal.testing.GrantedDescriptorSupport
 import org.jetbrains.annotations.ApiStatus
+import java.nio.file.Path
 import java.time.Duration
 import kotlin.time.toJavaDuration
 
 // @ref: docs/architecture/proposal-testing-profiler.md
+
+/** Immutable Linux `(st_dev, st_ino)` identity for a capability-granted read-only regular file descriptor. */
+@MazewallExperimental
+@ApiStatus.Experimental
+public data class GrantedDescriptorIdentity(
+    public val device: Long,
+    public val inode: Long,
+)
+
+@OptIn(MazewallExperimental::class)
+internal data class IoBoundaryPathAllowlist(
+    val readOnlyPrefixes: Set<String> = emptySet(),
+    val readWritePrefixes: Set<String> = emptySet(),
+    val grantedDescriptors: Set<GrantedDescriptorIdentity> = emptySet(),
+)
 
 internal data class IoBoundaryRules(
     val forbidExternalNetwork: Boolean,
@@ -17,6 +34,17 @@ internal data class IoBoundaryRules(
     val forbidFdLeaks: Boolean,
     val allowIoUring: Boolean = false,
     val allowFileBackedMmap: Boolean = false,
+)
+
+internal data class IoBoundaryEffectRules(
+    val forbidDiskWritesOnly: Boolean = false,
+    val forbidProcessExec: Boolean = false,
+    val forbidLeakedExecFds: Boolean = false,
+    val forbidUnixDomainSockets: Boolean = false,
+    val forbidBindListen: Boolean = false,
+    val forbidAccept: Boolean = false,
+    val forbidDatagramSockets: Boolean = false,
+    val forbidNativeLibraryLoads: Boolean = false,
 )
 
 internal data class IoBoundaryBudgets(
@@ -37,7 +65,8 @@ public class IoBoundarySpec private constructor(
     private val rules: IoBoundaryRules,
     private val budgets: IoBoundaryBudgets,
     public val captureStackTraces: Boolean,
-    allowedReadOnlyPathPrefixes: Set<String>,
+    pathAllowlist: IoBoundaryPathAllowlist,
+    private val effectRules: IoBoundaryEffectRules,
 ) {
     /** Defensive immutable copy of configured database TCP ports. */
     public val dbPorts: Set<Int> = java.util.Set.copyOf(dbPorts)
@@ -46,7 +75,13 @@ public class IoBoundarySpec private constructor(
     public val dbUnixPrefixes: Set<String> = java.util.Set.copyOf(dbUnixPrefixes)
 
     /** Defensive immutable copy of normalized absolute read-only path prefixes exempted from disk/mmap checks. */
-    public val allowedReadOnlyPathPrefixes: Set<String> = java.util.Set.copyOf(allowedReadOnlyPathPrefixes)
+    public val allowedReadOnlyPathPrefixes: Set<String> = java.util.Set.copyOf(pathAllowlist.readOnlyPrefixes)
+
+    /** Defensive immutable copy of normalized absolute read/write scratch path prefixes exempted from disk/write/mmap checks. */
+    public val allowedReadWritePathPrefixes: Set<String> = java.util.Set.copyOf(pathAllowlist.readWritePrefixes)
+
+    /** Defensive immutable copy of Linux `(st_dev, st_ino)` identities exempted for read-only descriptor operations. */
+    public val allowedGrantedDescriptors: Set<GrantedDescriptorIdentity> = java.util.Set.copyOf(pathAllowlist.grantedDescriptors)
 
     public val forbidExternalNetwork: Boolean get() = rules.forbidExternalNetwork
     public val forbidDnsLookups: Boolean get() = rules.forbidDnsLookups
@@ -57,6 +92,14 @@ public class IoBoundarySpec private constructor(
     public val forbidFdLeaks: Boolean get() = rules.forbidFdLeaks
     public val allowIoUring: Boolean get() = rules.allowIoUring
     public val allowFileBackedMmap: Boolean get() = rules.allowFileBackedMmap
+    public val forbidDiskWritesOnly: Boolean get() = effectRules.forbidDiskWritesOnly
+    public val forbidProcessExec: Boolean get() = effectRules.forbidProcessExec
+    public val forbidLeakedExecFds: Boolean get() = effectRules.forbidLeakedExecFds
+    public val forbidUnixDomainSockets: Boolean get() = effectRules.forbidUnixDomainSockets
+    public val forbidBindListen: Boolean get() = effectRules.forbidBindListen
+    public val forbidAccept: Boolean get() = effectRules.forbidAccept
+    public val forbidDatagramSockets: Boolean get() = effectRules.forbidDatagramSockets
+    public val forbidNativeLibraryLoads: Boolean get() = effectRules.forbidNativeLibraryLoads
     public val maxDbRoundtrips: Int? get() = budgets.maxDbRoundtrips
     public val maxDbBytesTransferred: Long? get() = budgets.maxDbBytesTransferred
     public val maxActiveDbSockets: Int? get() = budgets.maxActiveDbSockets
@@ -68,6 +111,8 @@ public class IoBoundarySpec private constructor(
         private val dbPorts: MutableSet<Int> = LinkedHashSet()
         private val dbUnixPrefixes: MutableSet<String> = LinkedHashSet()
         private val allowedReadOnlyPathPrefixes: MutableSet<String> = LinkedHashSet()
+        private val allowedReadWritePathPrefixes: MutableSet<String> = LinkedHashSet()
+        private val allowedGrantedDescriptors: MutableSet<GrantedDescriptorIdentity> = LinkedHashSet()
         private var orphanWindow: Duration = Duration.ofMillis(DEFAULT_ORPHAN_WINDOW_MS)
         private var onUnsupportedPlatform: OnUnsupportedPlatform = OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX
         private var forbidExternalNetwork: Boolean = false
@@ -79,6 +124,14 @@ public class IoBoundarySpec private constructor(
         private var forbidFdLeaks: Boolean = false
         private var allowIoUring: Boolean = false
         private var allowFileBackedMmap: Boolean = false
+        private var forbidDiskWritesOnly: Boolean = false
+        private var forbidProcessExec: Boolean = false
+        private var forbidLeakedExecFds: Boolean = false
+        private var forbidUnixDomainSockets: Boolean = false
+        private var forbidBindListen: Boolean = false
+        private var forbidAccept: Boolean = false
+        private var forbidDatagramSockets: Boolean = false
+        private var forbidNativeLibraryLoads: Boolean = false
         private var maxDbRoundtrips: Int? = null
         private var maxDbBytesTransferred: Long? = null
         private var maxActiveDbSockets: Int? = null
@@ -120,13 +173,68 @@ public class IoBoundarySpec private constructor(
          */
         public fun allowReadOnlyPathPrefixes(prefixes: Collection<String>): Builder =
             apply {
-                val normalized = prefixes.map(::normalizeAllowedReadOnlyPathPrefix)
+                val normalized = prefixes.map { normalizeAllowedPathPrefix(it, "allowReadOnlyPathPrefixes") }
                 this.allowedReadOnlyPathPrefixes.clear()
                 this.allowedReadOnlyPathPrefixes.addAll(normalized)
             }
 
         /** Vararg counterpart to [allowReadOnlyPathPrefixes]. */
         public fun allowReadOnlyPathPrefixes(vararg prefixes: String): Builder = allowReadOnlyPathPrefixes(prefixes.toList())
+
+        /**
+         * Configures absolute directory or file prefixes exempted from both read and write disk I/O
+         * checks (`forbidDiskIo`, `forbidDiskWritesOnly`) as well as file-backed `mmap(2)` checks
+         * (including `MAP_SHARED | PROT_WRITE`, even when [allowFileBackedMmap] is `false`).
+         *
+         * Rejects blank entries, NUL bytes, relative paths, `"."` / `".."` segments, and bare root `"/"`
+         * with [IllegalArgumentException]. Trailing slashes are normalized. Dual-path syscalls
+         * (`rename*`, `link*`, `symlink*`) require both path operands to remain within allowed
+         * prefixes; because path-based checks evaluate raw operands prior to kernel symlink
+         * resolution, relative `symlink*` targets (even within a scratch directory) fail closed,
+         * and pre-existing symlinks inside an allowed prefix combined with `O_TRUNC` or metadata
+         * mutations (`truncate`, `chmod`, `chown`, `openat(..., O_WRONLY|O_TRUNC)`) can traverse
+         * outside the prefix.
+         */
+        public fun allowReadWritePathPrefixes(prefixes: Collection<String>): Builder =
+            apply {
+                val normalized = prefixes.map { normalizeAllowedPathPrefix(it, "allowReadWritePathPrefixes") }
+                this.allowedReadWritePathPrefixes.clear()
+                this.allowedReadWritePathPrefixes.addAll(normalized)
+            }
+
+        /** Vararg counterpart to [allowReadWritePathPrefixes]. */
+        public fun allowReadWritePathPrefixes(vararg prefixes: String): Builder = allowReadWritePathPrefixes(prefixes.toList())
+
+        /**
+         * Configures Linux `(st_dev, st_ino)` identities exempted strictly for read-only descriptor
+         * operations (including non-`PROT_WRITE` `mmap(2)`, `AT_EMPTY_PATH` stats, and read-only
+         * `/proc/self/fd/<N>` reopens). Zero `(0, 0)` identities never match at evaluation time.
+         *
+         * Replaces any identities previously configured via [allowGrantedDescriptorIdentities] or
+         * [allowGrantedRegularFiles].
+         */
+        public fun allowGrantedDescriptorIdentities(identities: Collection<GrantedDescriptorIdentity>): Builder =
+            apply {
+                this.allowedGrantedDescriptors.clear()
+                this.allowedGrantedDescriptors.addAll(identities)
+            }
+
+        /**
+         * Stats each regular non-symlink file via `O_PATH | O_NOFOLLOW` + `fstat` under the
+         * internal snapshot guard and configures the resulting `(st_dev, st_ino)` identities,
+         * replacing any previously configured identities from [allowGrantedDescriptorIdentities]
+         * or [allowGrantedRegularFiles]. Fails closed with [IllegalArgumentException] on missing
+         * files, directories, or symlinks.
+         */
+        public fun allowGrantedRegularFiles(paths: Collection<Path>): Builder =
+            apply {
+                val identities = paths.map(GrantedDescriptorSupport::probeRegularFilePathIdentity)
+                this.allowedGrantedDescriptors.clear()
+                this.allowedGrantedDescriptors.addAll(identities)
+            }
+
+        /** Vararg counterpart to [allowGrantedRegularFiles]. */
+        public fun allowGrantedRegularFiles(vararg paths: Path): Builder = allowGrantedRegularFiles(paths.toList())
 
         public fun orphanWindow(duration: Duration): Builder =
             apply {
@@ -175,6 +283,69 @@ public class IoBoundarySpec private constructor(
         @JvmOverloads
         public fun allowFileBackedMmap(enabled: Boolean = true): Builder = apply { this.allowFileBackedMmap = enabled }
 
+        /**
+         * Allows read-only filesystem operations while forbidding disk writes, metadata mutations,
+         * hard/symbolic links, and non-anonymous `MAP_SHARED | PROT_WRITE` mappings (including under
+         * [allowReadOnlyPathPrefixes] and classpath JARs). Does not weaken [allowFileBackedMmap].
+         */
+        @JvmOverloads
+        public fun forbidDiskWritesOnly(enabled: Boolean = true): Builder = apply { this.forbidDiskWritesOnly = enabled }
+
+        /**
+         * Forbids `execve(2)` and `execveat(2)` process execution (including descendant child execs).
+         *
+         * External child-process `execve`/`execveat` events under the shared seccomp filter are
+         * attributed process-wide to any active scope enforcing this rule.
+         */
+        @JvmOverloads
+        public fun forbidProcessExec(enabled: Boolean = true): Builder = apply { this.forbidProcessExec = enabled }
+
+        /**
+         * At `execve(2)` / `execveat(2)`, scans `/proc/self/fd` via `fcntl(F_GETFD)` (affiliated threads)
+         * or `/proc/<tid>/fd` + `/proc/<tid>/fdinfo/<fd>` octal `flags:` (descendant child processes)
+         * for descriptors `> 2` lacking `FD_CLOEXEC`/`O_CLOEXEC`, failing closed on unreadable or
+         * malformed entries.
+         *
+         * External child-process `execve`/`execveat` events under the shared seccomp filter are
+         * attributed process-wide to any active scope enforcing this rule. Note that JDK
+         * `ProcessBuilder` uses `jspawnhelper`, which intentionally inherits OpenJDK's bootstrap IPC
+         * pipe FDs across the first `execve(jspawnhelper)` before closing all FDs `> 2` prior to
+         * executing the target binary; OpenJDK's `FORK` launch mechanism likewise calls
+         * `closeDescriptors()` in C before `execve`.
+         */
+        @JvmOverloads
+        public fun forbidLeakedExecFds(enabled: Boolean = true): Builder = apply { this.forbidLeakedExecFds = enabled }
+
+        /**
+         * Forbids `AF_UNIX` `connect`/`bind`/`sendto`/`sendmsg`/`sendmmsg` and `socketpair(AF_UNIX, ...)`
+         * outside internal supervisor bypass. Client ops matching explicit [dbUnixPrefixes] remain allowed.
+         */
+        @JvmOverloads
+        public fun forbidUnixDomainSockets(enabled: Boolean = true): Builder = apply { this.forbidUnixDomainSockets = enabled }
+
+        /** Forbids `bind(2)` and `listen(2)` on `AF_INET` / `AF_INET6` sockets (failing closed on unknown domain). */
+        @JvmOverloads
+        public fun forbidBindListen(enabled: Boolean = true): Builder = apply { this.forbidBindListen = enabled }
+
+        /** Forbids `accept(2)` and `accept4(2)`. */
+        @JvmOverloads
+        public fun forbidAccept(enabled: Boolean = true): Builder = apply { this.forbidAccept = enabled }
+
+        /**
+         * Forbids non-`SOCK_STREAM` `AF_INET` / `AF_INET6` `connect`/`sendto`/`sendmsg`/`sendmmsg`
+         * (failing closed on unknown domain or `SO_TYPE`).
+         */
+        @JvmOverloads
+        public fun forbidDatagramSockets(enabled: Boolean = true): Builder = apply { this.forbidDatagramSockets = enabled }
+
+        /**
+         * Forbids `open`/`openat`/`openat2` targeting `*.so` or `*.so.<digits>[.<digits>...]` outside
+         * `${java.home}/`. Matches raw path operands before kernel symlink resolution and fails closed
+         * on unreadable paths, relative paths, and `..` traversal segments.
+         */
+        @JvmOverloads
+        public fun forbidNativeLibraryLoads(enabled: Boolean = true): Builder = apply { this.forbidNativeLibraryLoads = enabled }
+
         public fun maxDbRoundtrips(limit: Int): Builder =
             apply {
                 require(limit >= 0) { "maxDbRoundtrips must be non-negative" }
@@ -221,7 +392,23 @@ public class IoBoundarySpec private constructor(
                     ),
                 budgets = IoBoundaryBudgets(maxDbRoundtrips, maxDbBytesTransferred, maxActiveDbSockets),
                 captureStackTraces = captureStackTraces,
-                allowedReadOnlyPathPrefixes = allowedReadOnlyPathPrefixes,
+                pathAllowlist =
+                    IoBoundaryPathAllowlist(
+                        readOnlyPrefixes = allowedReadOnlyPathPrefixes,
+                        readWritePrefixes = allowedReadWritePathPrefixes,
+                        grantedDescriptors = allowedGrantedDescriptors,
+                    ),
+                effectRules =
+                    IoBoundaryEffectRules(
+                        forbidDiskWritesOnly = forbidDiskWritesOnly,
+                        forbidProcessExec = forbidProcessExec,
+                        forbidLeakedExecFds = forbidLeakedExecFds,
+                        forbidUnixDomainSockets = forbidUnixDomainSockets,
+                        forbidBindListen = forbidBindListen,
+                        forbidAccept = forbidAccept,
+                        forbidDatagramSockets = forbidDatagramSockets,
+                        forbidNativeLibraryLoads = forbidNativeLibraryLoads,
+                    ),
             )
     }
 
@@ -229,17 +416,20 @@ public class IoBoundarySpec private constructor(
         private const val DEFAULT_ORPHAN_WINDOW_MS = 50L
         private val REPEATED_SLASHES = Regex("/+")
 
-        internal fun normalizeAllowedReadOnlyPathPrefix(raw: String): String {
-            require(raw.isNotBlank()) { "allowReadOnlyPathPrefixes entry must not be blank" }
-            require('\u0000' !in raw) { "allowReadOnlyPathPrefixes entry must not contain NUL bytes" }
-            require(raw.startsWith('/')) { "allowReadOnlyPathPrefixes entry must start with '/': '$raw'" }
+        internal fun normalizeAllowedPathPrefix(
+            raw: String,
+            label: String,
+        ): String {
+            require(raw.isNotBlank()) { "$label entry must not be blank" }
+            require('\u0000' !in raw) { "$label entry must not contain NUL bytes" }
+            require(raw.startsWith('/')) { "$label entry must start with '/': '$raw'" }
             val segments = raw.split('/')
             require(segments.none { it == "." || it == ".." }) {
-                "allowReadOnlyPathPrefixes entry must not contain '.' or '..' segments: '$raw'"
+                "$label entry must not contain '.' or '..' segments: '$raw'"
             }
             val collapsed = raw.trimEnd('/').let { if ("//" in it) REPEATED_SLASHES.replace(it, "/") else it }
             require(collapsed.isNotEmpty() && collapsed != "/") {
-                "allowReadOnlyPathPrefixes entry must not be bare root '/': '$raw'"
+                "$label entry must not be bare root '/': '$raw'"
             }
             return collapsed
         }

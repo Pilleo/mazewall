@@ -2,8 +2,10 @@
 
 package io.mazewall.testing.internal.testing
 
+import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.testing.api.FdKind
+import io.mazewall.testing.api.GrantedDescriptorIdentity
 import io.mazewall.testing.api.IoBoundarySpec
 import io.mazewall.testing.api.ObservedFdMetadata
 
@@ -15,11 +17,15 @@ internal object IoBoundaryDiskFilter {
         writeLike: Boolean,
         spec: IoBoundarySpec,
         allowedReadOnlyPrefixes: List<String>,
+        allowedReadWritePrefixes: List<String> = emptyList(),
     ): String? =
         when {
-            isForbiddenDiskPath(obs.pathOperand, writeLike, spec, allowedReadOnlyPrefixes) ->
+            isForbiddenDiskPath(obs.pathOperand, writeLike, spec, allowedReadOnlyPrefixes, allowedReadWritePrefixes) ->
                 obs.pathOperand ?: "<unreadable-path>"
-            obs.secondaryPathOperand != null && isForbiddenDiskPath(obs.secondaryPathOperand, writeLike, spec, allowedReadOnlyPrefixes) ->
+            obs.syscall in ZeroCopySyscallInspector.DUAL_PATH_DISK_SYSCALLS && obs.secondaryPathOperand == null ->
+                "<unreadable-path>"
+            obs.secondaryPathOperand != null &&
+                isForbiddenDiskPath(obs.secondaryPathOperand, writeLike, spec, allowedReadOnlyPrefixes, allowedReadWritePrefixes) ->
                 obs.secondaryPathOperand
             else -> null
         }
@@ -29,12 +35,29 @@ internal object IoBoundaryDiskFilter {
         roles: List<ResolvedFdRole>,
         spec: IoBoundarySpec,
         allowedReadOnlyPrefixes: List<String>,
+        allowedReadWritePrefixes: List<String> = emptyList(),
+        allowedGrantedDescriptors: Set<GrantedDescriptorIdentity> = emptySet(),
     ): ResolvedFdRole? =
         roles.firstOrNull { role ->
             val path = role.meta.path ?: if (roles.size == 1) obs.pathOperand else null
             isForbiddenDiskKind(ZeroCopySyscallInspector.classifyDiskFdKind(obs.syscall, role.meta), role.isWriteRole, spec) &&
-                !isAllowedReadOnlyPath(path, role.isWriteRole, allowedReadOnlyPrefixes)
+                !isAllowedReadWritePath(path, allowedReadWritePrefixes) &&
+                !isAllowedReadOnlyPath(path, role.isWriteRole, allowedReadOnlyPrefixes) &&
+                !isAllowedGrantedRead(role.meta, role.isWriteRole, allowedGrantedDescriptors)
         }
+
+    fun isAllowedReadWritePath(
+        path: String?,
+        allowedReadWritePrefixes: List<String>,
+    ): Boolean =
+        path != null &&
+            allowedReadWritePrefixes.isNotEmpty() &&
+            FdDescriptorTable.isUnderDirectoryRoot(path, allowedReadWritePrefixes)
+
+    fun isAllowedReadWriteMmap(
+        path: String?,
+        allowedReadWritePrefixes: List<String>,
+    ): Boolean = isAllowedReadWritePath(path, allowedReadWritePrefixes)
 
     fun isAllowedReadOnlyMmap(
         path: String?,
@@ -45,13 +68,103 @@ internal object IoBoundaryDiskFilter {
         !BlindSpotRules.isSharedWriteMmap(flags, prot) &&
             isAllowedReadOnlyPath(path, isWriteLike = false, allowedReadOnlyPrefixes = allowedReadOnlyPrefixes)
 
+    fun isAllowedGrantedRead(
+        meta: ObservedFdMetadata?,
+        isWriteLike: Boolean,
+        allowedGrantedDescriptors: Set<GrantedDescriptorIdentity>,
+    ): Boolean {
+        if (isWriteLike || meta == null || allowedGrantedDescriptors.isEmpty()) return false
+        val identity = GrantedDescriptorIdentity(device = meta.device, inode = meta.inode)
+        return GrantedDescriptorSupport.isNonZeroIdentity(identity) && identity in allowedGrantedDescriptors
+    }
+
+    fun isAllowedGrantedMmap(
+        fdMeta: ObservedFdMetadata?,
+        prot: Int,
+        allowedGrantedDescriptors: Set<GrantedDescriptorIdentity>,
+    ): Boolean =
+        (prot and NativeConstants.PROT_WRITE) == 0 &&
+            isAllowedGrantedRead(fdMeta, isWriteLike = false, allowedGrantedDescriptors = allowedGrantedDescriptors)
+
+    fun isAllowedMmap(
+        obs: IoSyscallObservation,
+        path: String?,
+        allowedReadOnlyPrefixes: List<String>,
+        allowedReadWritePrefixes: List<String>,
+        allowedGrantedDescriptors: Set<GrantedDescriptorIdentity>,
+    ): Boolean {
+        val flags = obs.eventMeta.mmapFlags
+        val prot = obs.eventMeta.mmapProt
+        return BlindSpotRules.isExemptMmap(path, flags, prot) ||
+            isAllowedReadWriteMmap(path, allowedReadWritePrefixes) ||
+            isAllowedReadOnlyMmap(path, flags, prot, allowedReadOnlyPrefixes) ||
+            isAllowedGrantedMmap(obs.fdMeta, prot, allowedGrantedDescriptors)
+    }
+
+    fun isAllowedGrantedEmptyPathStat(
+        obs: IoSyscallObservation,
+        writeLike: Boolean,
+        allowedGrantedDescriptors: Set<GrantedDescriptorIdentity>,
+    ): Boolean =
+        (obs.syscall == Syscall.FSTATAT || obs.syscall == Syscall.STATX) &&
+            obs.eventMeta.effectMeta.hasAtEmptyPathFlag &&
+            obs.pathOperand == "" &&
+            isAllowedGrantedRead(obs.fdMeta, writeLike, allowedGrantedDescriptors)
+
+    fun findDiskIoViolation(
+        obs: IoSyscallObservation,
+        roles: List<ResolvedFdRole>,
+        writeLike: Boolean,
+        spec: IoBoundarySpec,
+        allowedReadOnlyPrefixes: List<String>,
+        allowedReadWritePrefixes: List<String>,
+    ): Pair<String, ObservedFdMetadata?>? =
+        if (obs.syscall in ZeroCopySyscallInspector.PATH_DISK_SYSCALLS) {
+            val exempt =
+                isAllowedGrantedEmptyPathStat(obs, writeLike, spec.allowedGrantedDescriptors) ||
+                    isAllowedProcSelfFdReopen(obs, writeLike, spec.allowedGrantedDescriptors)
+            if (exempt) {
+                null
+            } else {
+                findForbiddenPath(obs, writeLike, spec, allowedReadOnlyPrefixes, allowedReadWritePrefixes)
+                    ?.let { "Disk I/O on $it" to obs.fdMeta }
+            }
+        } else if (obs.syscall in ZeroCopySyscallInspector.FD_DISK_SYSCALLS) {
+            findOffendingRole(obs, roles, spec, allowedReadOnlyPrefixes, allowedReadWritePrefixes, spec.allowedGrantedDescriptors)
+                ?.let { role -> "Disk I/O on ${role.meta.path ?: obs.pathOperand ?: "<unreadable-path>"}" to role.meta }
+        } else {
+            null
+        }
+
+    fun isAllowedProcSelfFdReopen(
+        obs: IoSyscallObservation,
+        writeLike: Boolean,
+        allowedGrantedDescriptors: Set<GrantedDescriptorIdentity>,
+    ): Boolean {
+        val isOpen = obs.syscall == Syscall.OPEN || obs.syscall == Syscall.OPENAT || obs.syscall == Syscall.OPENAT2
+        val openFlags = obs.eventMeta.openFlags
+        val identity = obs.eventMeta.effectMeta.procSelfFdReopenIdentity
+        return isOpen &&
+            !writeLike &&
+            !obs.eventMeta.openFlagsUnreadable &&
+            GrantedDescriptorSupport.parseProcSelfFdTarget(obs.pathOperand) != null &&
+            openFlags != null &&
+            !PayloadMemoryReader.isWriteOpenFlags(openFlags, failClosed = true) &&
+            identity != null &&
+            allowedGrantedDescriptors.isNotEmpty() &&
+            GrantedDescriptorSupport.isNonZeroIdentity(identity) &&
+            identity in allowedGrantedDescriptors
+    }
+
     private fun isForbiddenDiskPath(
         path: String?,
         isWriteLike: Boolean,
         spec: IoBoundarySpec,
         allowedReadOnlyPrefixes: List<String>,
+        allowedReadWritePrefixes: List<String>,
     ): Boolean =
         isForbiddenDiskKind(FdDescriptorTable.classifyFilePath(path), isWriteLike, spec) &&
+            !isAllowedReadWritePath(path, allowedReadWritePrefixes) &&
             !isAllowedReadOnlyPath(path, isWriteLike, allowedReadOnlyPrefixes)
 
     private fun isAllowedReadOnlyPath(
@@ -83,6 +196,19 @@ internal object IoBoundaryDiskFilter {
         }
 }
 
+internal data class IoEffectMeta(
+    val sockDomain: Int = -1,
+    val sockType: Int = -1,
+    val sockaddrFamily: Int = -1,
+    val socketpairDomain: Int = -1,
+    val socketpairType: Int = -1,
+    val execFdLeaks: List<IoBoundaryEffectRules.ExecFdLeak> = emptyList(),
+    val openFlags: Long? = null,
+    val openFlagsUnreadable: Boolean = false,
+    val procSelfFdReopenIdentity: GrantedDescriptorIdentity? = null,
+    val hasAtEmptyPathFlag: Boolean = false,
+)
+
 internal class IoEventMeta(
     val tid: Int = 0,
     val notifId: Long = 0L,
@@ -92,7 +218,17 @@ internal class IoEventMeta(
     val mmapProt: Int = 0,
     val secondaryPathOperand: String? = null,
     val zeroCopyFds: ZeroCopyFdMetadata? = null,
-)
+    val effectMeta: IoEffectMeta = IoEffectMeta(),
+) {
+    val sockDomain: Int get() = effectMeta.sockDomain
+    val sockType: Int get() = effectMeta.sockType
+    val sockaddrFamily: Int get() = effectMeta.sockaddrFamily
+    val socketpairDomain: Int get() = effectMeta.socketpairDomain
+    val socketpairType: Int get() = effectMeta.socketpairType
+    val execFdLeaks: List<IoBoundaryEffectRules.ExecFdLeak> get() = effectMeta.execFdLeaks
+    val openFlags: Long? get() = effectMeta.openFlags
+    val openFlagsUnreadable: Boolean get() = effectMeta.openFlagsUnreadable
+}
 
 internal class IoSyscallObservation(
     val syscall: Syscall,

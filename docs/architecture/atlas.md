@@ -25,7 +25,7 @@ Auto-generated L1 boundary atlas (structural topology only). Regenerate with `./
 | `:platform` | 5 public, 12 qualified | — |
 | `:enforcer` | 3 public, 5 qualified | `:platform` |
 | `:profiler` | 1 public, 1 qualified | `:enforcer`, `:platform`, `:sbob:schema` |
-| `:testing` | 1 public | `:enforcer`, `:platform`, `:profiler` |
+| `:testing` | 1 public | `:enforcer`, `:platform`, `:profiler`, `:sbob:core` |
 | `:portals:runtime` | 2 public, 2 qualified | `:enforcer`, `:platform` |
 | `:portals:codegen` | automatic | `:platform`, `:portals:runtime`, `:portals:worker` |
 | `:portals:worker` | 1 public | `:enforcer`, `:platform`, `:portals:runtime` |
@@ -76,6 +76,7 @@ flowchart LR
     testing --> enforcer
     testing --> platform
     testing --> profiler
+    testing --> sbob_core
     portals_runtime --> enforcer
     portals_runtime --> platform
     portals_codegen --> platform

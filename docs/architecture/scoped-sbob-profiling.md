@@ -1,12 +1,12 @@
 ---
 status: experimental
-owner_packages: ["io.mazewall.platform", "io.mazewall.profiler.api", "io.mazewall.profiler.internal.scoped"]
-last_verified: 2026-12-26
+owner_packages: ["io.mazewall.platform", "io.mazewall.testing.api", "io.mazewall.testing.internal.scoped"]
+last_verified: 2026-12-30
 ---
 
 # Scoped SBoB Profiling & Transaction I/O Verification
 
-`ScopedProfiler` and `ScopedBillOfBehavior` (`io.mazewall.profiler.api`) provide low-overhead, multi-window Layer 1 OS-boundary verification inside existing `:platform` and `:profiler` modules — with zero new Gradle modules, zero *new* runtime third-party dependencies, no `-javaagent`, and no native `.so` / JVMTI binaries.
+`ScopedProfiler` and `ScopedBillOfBehavior` (`io.mazewall.testing.api`) provide low-overhead, multi-window Layer 1 OS-boundary verification inside `:platform` and `:testing` (`io.mazewall:testing`) — with zero *new* runtime third-party dependencies, no `-javaagent`, and no native `.so` / JVMTI binaries.
 
 Database `ROLLBACK` only undoes SQL changes on one connection. Scoped SBoB lets tests verify what TCP activity crossed the Linux OS boundary inside a transaction or pure-compute block so leaked HTTP/gRPC calls, synchronous broker/cache dual-writes, and second HikariCP socket checkouts fail CI.
 

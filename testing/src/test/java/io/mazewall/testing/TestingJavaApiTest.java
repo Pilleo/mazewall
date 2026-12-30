@@ -256,6 +256,8 @@ class TestingJavaApiTest {
         // Java 25 exhaustive pattern switch over sealed ProfilerAssertionError hierarchy.
         return switch (error) {
             case SbobAssertionError sbob -> sbob.getMessage();
+            case SbobEscapeAssertionError escape ->
+                escape.getReport().getPrimaryTotalCount() + ":" + escape.getReport().getOutOfModelEscapes().size();
             case MazewallAssertionError mazewall -> mazewall.getScopeName();
             case BarrierTimeoutException timeout -> String.valueOf(timeout.getArrivedParties());
             case FaultNotTriggeredException notTriggered ->
@@ -302,5 +304,28 @@ class TestingJavaApiTest {
             configured.abort();
         }
         TestProfiler.resetToIdle();
+    }
+
+    @Test
+    void ioBoundaryJvmEffectParityBuilderMethodsWorkFromJava() {
+        IoBoundarySpec spec = IoBoundarySpec.builder()
+                .scopeName("java-effect-parity")
+                .forbidDiskWritesOnly()
+                .forbidProcessExec()
+                .forbidLeakedExecFds()
+                .forbidUnixDomainSockets()
+                .forbidBindListen()
+                .forbidAccept()
+                .forbidDatagramSockets()
+                .forbidNativeLibraryLoads()
+                .build();
+        assertTrue(spec.getForbidDiskWritesOnly());
+        assertTrue(spec.getForbidProcessExec());
+        assertTrue(spec.getForbidLeakedExecFds());
+        assertTrue(spec.getForbidUnixDomainSockets());
+        assertTrue(spec.getForbidBindListen());
+        assertTrue(spec.getForbidAccept());
+        assertTrue(spec.getForbidDatagramSockets());
+        assertTrue(spec.getForbidNativeLibraryLoads());
     }
 }

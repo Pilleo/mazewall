@@ -8,9 +8,9 @@ See the [stability policy](../STABILITY.md) for compatibility and runtime qualif
 - **Profiler preview** uses synchronous `USER_NOTIF` through `MazewallProfiler.open` and `profile`. Inspect coverage and the profile document before using the observations in policy design. [Profiler quickstart](../profiler/README.md#quick-start)
 - **Experimental subprocess confinement (`MazewallProcess`)** exposes `MazewallProcess`, `ProcessSandboxSpec`, `SandboxedProcess`, `ProcessNetworkPolicy`, `ProcAccess`, and `ProcessDegradedPolicy` in `io.mazewall.enforcer.api` under dual opt-in (`@MazewallExperimental` for Kotlin compiler error enforcement and `@ApiStatus.Experimental` for Java IDE/static-analysis inspection). [Subprocess guide](../enforcer/README.md#confining-external-subprocesses-mazewallprocess-experimental)
 - **Experimental pre-lockdown catalog spawner (`SealedProcessSpawner`)** exposes `SealedProcessSpawner`, `SealedCommandTemplate`, `ArgSegment`, and `ArgSlot` (`EnumChoice`, `BoundedInt`, `Token`, `ScopedPath`) in `io.mazewall.enforcer.api` under dual opt-in (`@MazewallExperimental` + `@ApiStatus.Experimental`) so callers can open a fixed command catalog before `ProcessLockdown.install(...)` while recording `spawnerChannelOpen = true` on `ProcessLockdown.Receipt`. See [the sealed spawner design](architecture/proposal-sealed-process-spawner.md).
-- **Experimental features — `:enforcer`, `:profiler`, `:portals:*`, `:integrations:*`:**
-  - Retained in-repository for active development and evaluation (Landlock, thread-scoped workers, `USER_NOTIF` stacktrace supervision, profiling, and out-of-process portals).
-  - Enforcer, Profiler, and Portal have checked-in ABI baselines and run through `verifySupportedApiSurface`.
+- **Experimental features — `:enforcer`, `:profiler`, `:testing`, `:portals:*`, `:integrations:*`:**
+  - Retained in-repository for active development and evaluation (Landlock, thread-scoped workers, `USER_NOTIF` stacktrace supervision, profiling, OS-boundary test assertions, and out-of-process portals).
+  - Enforcer, Profiler, Testing, and Portal have checked-in ABI baselines and run through `verifySupportedApiSurface`.
 - **Internal — `:platform`, `io.mazewall.ffi.*`, `io.mazewall.seccomp.*`, `io.mazewall.platform.*`, `*.internal.*`:**
   - Private implementation details with no compatibility guarantee.
 
@@ -20,11 +20,12 @@ Supported in-repo experimental contracts across the evaluation modules are limit
 
 - `io.mazewall.enforcer.api` and `io.mazewall.enforcer.api.execution`: `ProcessLockdown`, `InProcessDomain`, `ManagedRuntime`, `SandboxedProcess`, `SealedProcessSpawner`, `ContainmentViolationDetector`, policies, receipts, and diagnostics;
 - `io.mazewall.profiler.api`: profiling options, sessions, results and behavioural evidence;
+- `io.mazewall.testing.api`: Layer 1 `ScopedProfiler`, Layer 2 `TestProfiler`, `SbobTestProfiler`, and optional `PortalTestProfiler`;
 - `io.mazewall.portal`: Portal application types and the generated-code bridges below.
 
 Native engines, syscalls, FFM layouts, descriptor ownership, BPF programs, daemon protocols, attribution, replay and collector types are implementation details. They are not extension points and may change without compatibility notice. The Tier E daemon launcher is an executable JVM entrypoint, not a library API.
 
-The checked-in Kotlin ABI dumps in `enforcer/api`, `profiler/api`, `platform/api`, and the three Portal projects are enforced compatibility baselines. A deliberate public API change must update the relevant dump and this document in the same review.
+The checked-in Kotlin ABI dumps in `enforcer/api`, `profiler/api`, `testing/api`, `platform/api`, and the Portal projects are enforced compatibility baselines. A deliberate public API change must update the relevant dump and this document in the same review.
 
 ### Portal application and generated-code ABI
 
@@ -34,17 +35,19 @@ The checked-in Kotlin ABI dumps in `enforcer/api`, `profiler/api`, `platform/api
 
 These are in-repository baselines for experimental artifacts under the [stability policy](../STABILITY.md). The [packaged upgrade check](../tests/consumers/portal-plugin/README.md#compiled-consumer-upgrade-check) runs preserved Java and Kotlin binaries against a candidate host runtime.
 
-### Profiler (`:profiler`) experimental public API
+### Testing (`:testing`) experimental public API
 
-Snapshot: [profiler.api](/profiler/api/profiler.api) (all Layer 1/Layer 2 testing symbols carry `@MazewallExperimental` and `@ApiStatus.Experimental`).
+Snapshot: [testing.api](/testing/api/testing.api) (all Layer 1/Layer 2, SBoB, and Portal testing symbols carry `@MazewallExperimental` and `@ApiStatus.Experimental`).
 
 | Area | Key public types / entrypoints | Module |
 | --- | --- | --- |
-| **Layer 1 (`ScopedProfiler`)** | `ScopedProfiler`, `ScopeHandle`, `ScopeOptions`, `ScopedBillOfBehavior`, `ScopedCaptureResult`, `SbobEffect`, `VanishedSocketPolicy`, `CallAttribution`, `SocketIdentity`, `NetworkEndpoint`, `IoUringActivityKind` | `:profiler` |
-| **Layer 2 (`TestProfiler`)** | `TestProfiler`, `IoBoundarySpec`, `NonBlockingSpec`, `ContentionBudgetSpec`, `ContentionBudgetResult`, `SyscallBarrier`, `SyscallMatcher`, `SyscallMatchers`, `SyscallMatchContext`, `BarrierReleaseOrder`, `BarrierArrival`, `ObservedFdMetadata`, `FdKind`, `ViolationRule`, `KernelViolation`, `OnUnsupportedPlatform`, `TestProfiler.coroutineContext` (`TestProfilerCoroutinesKt`) | `:profiler` |
-| **Fault injection** | `SyscallFault`, `KernelFaultErrno`, `FaultInjectionArrival`, `FaultInjectionResult` | `:profiler` |
-| **Sealed assertion errors** | `ProfilerAssertionError` (`SbobAssertionError`, `MazewallAssertionError`, `BarrierTimeoutException`, `FaultNotTriggeredException`) | `:profiler` |
-| **Functional interfaces** | `io.mazewall.profiler.api.IntThrowingConsumer` (`:profiler`), `io.mazewall.platform.function.ThrowingRunnable` (`:platform`) | `:profiler` / `:platform` |
+| **Layer 1 (`ScopedProfiler`)** | `ScopedProfiler`, `ScopeHandle`, `ScopeOptions`, `ScopedBillOfBehavior`, `ScopedCaptureResult`, `SbobEffect`, `VanishedSocketPolicy`, `CallAttribution`, `SocketIdentity`, `IoUringActivityKind` (`NetworkEndpoint` in `:profiler`) | `:testing` |
+| **Layer 2 (`TestProfiler`)** | `TestProfiler` (`beginIoBoundary`, `resetToIdle`, `assertIoBoundary`, `assertNonBlockingThreads`, `withBarrier`, `withFault`, `assertContentionBudget`), `IoBoundaryHandle`, `IoBoundarySpec`, `NonBlockingSpec`, `ContentionBudgetSpec`, `ContentionBudgetResult`, `SyscallBarrier`, `SyscallMatcher`, `SyscallMatchers`, `SyscallMatchContext`, `BarrierReleaseOrder`, `BarrierArrival`, `ObservedFdMetadata`, `FdKind`, `GrantedDescriptorIdentity`, `ViolationRule`, `KernelViolation`, `OnUnsupportedPlatform`, `TestProfiler.coroutineContext` (`TestProfilerCoroutinesKt`) | `:testing` |
+| **SBoB reconciliation (`SbobTestProfiler`)** | `SbobTestProfiler` (`specFromAllowedEffects`, `specFromLibraryManifest`, `specFromXrayReadiness`, `assertAllowedEffects`, `assertLibraryManifest`, `captureAndReconcile`), `SbobCapturedExecution` | `:testing` (transitive `:sbob:core`) |
+| **Portal pre-flight (`PortalTestProfiler`)** | `PortalTestProfiler` (`descriptorIdentity`, `workerBoundarySpec`, `assertWorkerIoBoundary`) | `:testing` (optional `requires static io.mazewall.portal.testing`) |
+| **Fault injection** | `SyscallFault`, `KernelFaultErrno`, `FaultInjectionArrival`, `FaultInjectionResult` | `:testing` |
+| **Sealed assertion errors** | `ProfilerAssertionError` (`SbobAssertionError`, `SbobEscapeAssertionError`, `MazewallAssertionError`, `BarrierTimeoutException`, `FaultNotTriggeredException`) | `:testing` |
+| **Functional interfaces** | `IntThrowingConsumer` (`io.mazewall.testing.api`), `io.mazewall.platform.function.ThrowingRunnable` (`:platform`) | `:testing` / `:platform` |
 
 ## Migration from native and platform APIs
 
@@ -78,7 +81,7 @@ Active repository implementation modules share internals through JPMS qualified
 exports and `@MazewallInternal` public declarations (excluded from published
 Kotlin ABI snapshots), rather than Kotlin friend access (`-Xfriend-paths`).
 Only the frozen `:profiler-jvmti-ebpf` module retains legacy friend access.
-Published consumers never receive internal visibility. Enforcer, Profiler, and
+Published consumers never receive internal visibility. Enforcer, Profiler, Testing, and
 Portal Runtime expose `platform` on the consumer compile classpath because
 supported signatures refer to its value types. The supported platform types are `MazewallException`, `ThrowingRunnable`, `Pid`,
 `SandboxedPath`, `Tid`, `Arch`, `SeccompAction`, and `Syscall`. Portal's
@@ -88,4 +91,4 @@ the platform packages remain implementation details.
 
 `verifySupportedApiSurface` runs with the normal `check` gate after Kotlin ABI
 validation. It checks implementation namespaces and restricts platform references
-in the Enforcer, Profiler, and Portal snapshots to the supported names above.
+in the Enforcer, Profiler, Testing, and Portal snapshots to the supported names above.

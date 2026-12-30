@@ -1,6 +1,6 @@
 # Guidelines for AI Coding Agents in mazewall-testing
 
-`:testing` owns Layer 1 (`ScopedProfiler`, `ScopedBillOfBehavior`) and Layer 2 (`TestProfiler`, `IoBoundarySpec`, `NonBlockingSpec`, `ContentionBudgetSpec`, `SyscallBarrier`, `SyscallFault`) OS-boundary testing utilities, plus the out-of-process `TestSupervisorDaemonMain` reactor. It exports only `io.mazewall.testing.api`.
+`:testing` owns Layer 1 (`ScopedProfiler`, `ScopedBillOfBehavior`), Layer 2 (`TestProfiler`, `IoBoundarySpec`, `IoBoundaryHandle`, `NonBlockingSpec`, `ContentionBudgetSpec`, `SyscallBarrier`, `SyscallFault`), `SbobTestProfiler` (transitive `:sbob:core`), and optional `PortalTestProfiler` (`compileOnly` / `requires static io.mazewall.portal.testing`), plus the out-of-process `TestSupervisorDaemonMain` reactor. It exports only `io.mazewall.testing.api`.
 
 ## Core invariants
 
@@ -8,12 +8,14 @@
 - Keep `TestSupervisorDaemonMain` confined under pre-exec read-only Landlock strictly before `PR_SET_DUMPABLE=0` and `DaemonSecurityAttestation.lockAndInstall(...)` (`installReadOnlyLandlock = false`, `lockNonDumpable = true`, `verifyProcTaskStatus = true`).
 - Preserve fail-closed handling: never swallow `EPERM`/`EACCES` or `java.lang.Error`, never use `kotlin.runCatching` in `src/main`, and keep `when`/`switch` over sealed/enum types exhaustive without `else ->`.
 - Treat borrowed file descriptors as non-owning; close only owned descriptors.
-- Keep `jdk.jfr`, `kotlinx-coroutines-core`, and `org.jetbrains.annotations` optional (`compileOnly` / `requires static`); never force them as runtime dependencies or declare `provides` clauses in `module-info.java`.
+- Keep `jdk.jfr`, `kotlinx-coroutines-core`, `org.jetbrains.annotations`, `org.junit.platform.launcher`, `io.mazewall.portal.runtime`, and `io.mazewall.portal.testing` optional (`compileOnly` / `requires static`); never force them as runtime dependencies or declare `provides` clauses in `module-info.java`.
 - Never import `io.mazewall.profiler.internal.engine.*` or other non-exported `:profiler` packages; share only `io.mazewall.profiler.api` and `io.mazewall.profiler.internal.decoder`.
+- Keep `SbobTestProfiler` fail-closed (`allowIoUring(false)` by default, conservative `forbidDnsLookups(true)` when `JVM_EFFECT_NET_CONNECT_TCP` is absent) and reject symlinked or bare-`/` scratch dirs in `PortalTestProfiler`.
 
 ## Verification
 
 - Unit tests: `./gradlew :testing:test`
+- Host quality gate: `./gradlew :testing:unitCheck :testing:detektMain :testing:detektTest :testing:ktlintCheck`
 - Kernel suites: `./gradlew :testing:integrationTest :testing:freshJvmTest`
 - Single-class kernel iteration: `./gradlew :testing:freshJvmTestFocused --tests <Class>`
 - Full module check: `./gradlew :testing:check`

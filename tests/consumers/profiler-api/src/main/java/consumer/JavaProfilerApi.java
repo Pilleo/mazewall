@@ -7,6 +7,7 @@ import io.mazewall.platform.syscall.Syscall;
 import io.mazewall.profiler.api.MazewallProfiler;
 import io.mazewall.profiler.api.ProfiledExecutor;
 import io.mazewall.profiler.api.ProfilingResult;
+import io.mazewall.sbob.schema.JvmEffect;
 import io.mazewall.testing.api.BarrierTimeoutException;
 import io.mazewall.testing.api.ContentionBudgetResult;
 import io.mazewall.testing.api.ContentionBudgetSpec;
@@ -21,6 +22,8 @@ import io.mazewall.testing.api.NonBlockingSpec;
 import io.mazewall.testing.api.OnUnsupportedPlatform;
 import io.mazewall.testing.api.ProfilerAssertionError;
 import io.mazewall.testing.api.SbobAssertionError;
+import io.mazewall.testing.api.SbobEscapeAssertionError;
+import io.mazewall.testing.api.SbobTestProfiler;
 import io.mazewall.testing.api.ScopedBillOfBehavior;
 import io.mazewall.testing.api.ScopedCaptureResult;
 import io.mazewall.testing.api.ScopedProfiler;
@@ -87,10 +90,20 @@ final class JavaProfilerApi {
     static String classifyAssertionError(ProfilerAssertionError error) {
         return switch (error) {
             case SbobAssertionError ignored -> "sbob";
+            case SbobEscapeAssertionError escape ->
+                "sbob-escape:" + escape.getReport().getOutOfModelEscapes().size();
             case MazewallAssertionError ignored -> "mazewall";
             case BarrierTimeoutException ignored -> "barrier-timeout";
             case FaultNotTriggeredException ignored -> "fault-not-triggered";
         };
+    }
+
+    static IoBoundarySpec probeSbobSpec() {
+        return SbobTestProfiler.specFromAllowedEffects(
+                Set.of(JvmEffect.JVM_EFFECT_FS_READ),
+                builder -> builder
+                        .scopeName("consumer-sbob")
+                        .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS));
     }
 
     static String probeIoBoundary() throws Exception {

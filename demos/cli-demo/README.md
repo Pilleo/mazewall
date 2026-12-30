@@ -82,13 +82,14 @@ For executable JUnit assertions, run
 
 ## Experimental: kernel-level testing profiler (`TestProfiler`)
 
-Run the two standalone `TestProfiler` CLI demos in fresh JVMs (requires Linux 5.13+
+Run the standalone `TestProfiler` CLI demos in fresh JVMs (requires Linux 5.13+
 `x86_64` with `SECCOMP_RET_USER_NOTIF`, `SECCOMP_FILTER_FLAG_TSYNC`, Landlock ABI v1+,
 and `process_vm_readv` permitted; see [Testing with Mazewall](../../docs/guides/testing-with-mazewall.md)):
 
 ```bash
 ./gradlew :demos:cli-demo:runConcurrencyRaceExample --console=plain
 ./gradlew :demos:cli-demo:runTrickyKernelTestingExample --console=plain
+./gradlew :demos:cli-demo:runSbobAndPortalKernelTestingExample --console=plain
 ```
 
 - **[ConcurrencyRaceExample.kt](src/main/kotlin/demo/ConcurrencyRaceExample.kt)**
@@ -102,9 +103,15 @@ and `process_vm_readv` permitted; see [Testing with Mazewall](../../docs/guides/
   uncontended per-worker mutexes), zero-copy `sendfile` enforcement plus default fail-closed
   file-backed `mmap` blind-spot guard (`Tooling:` hint), and atomic `.tmp` writer crash
   consistency under injected `KernelFaultErrno.ENOSPC`.
+- **[SbobAndPortalKernelTestingExample.kt](src/main/kotlin/demo/SbobAndPortalKernelTestingExample.kt)**
+  (`runSbobAndPortalKernelTestingExample`): demonstrates `SbobTestProfiler.captureAndReconcile`
+  catching an unwaived FFM `openat` blind spot (frozen Java stack + `primaryObservedCoveragePercent`)
+  and `PortalTestProfiler.assertWorkerIoBoundary` catching swallowed-`IOException` `/etc/hosts`
+  and ambient sibling escapes inside `PortalLoopbackHarness`.
 
-For executable JUnit presentation assertions covering both stage `09.1`
-(`ConcurrencyRaceExample`) and stage `09.2` (`TrickyKernelTestingExample`), run
+For executable JUnit presentation assertions covering stages `09.1`
+(`ConcurrencyRaceExample`), `09.2` (`TrickyKernelTestingExample`), and `09.3`
+(`SbobAndPortalKernelTestingExample`), run
 [TestingProfilerPresentationTest](src/test/kotlin/demo/TestingProfilerPresentationTest.kt):
 
 ```bash
@@ -112,7 +119,8 @@ For executable JUnit presentation assertions covering both stage `09.1`
 ```
 
 For host-safe API/matcher verification without installing seccomp, see
-`TrickyKernelTestingExampleTest` (`src/test/kotlin/demo/TrickyKernelTestingExampleTest.kt`).
+`TrickyKernelTestingExampleTest` (`src/test/kotlin/demo/TrickyKernelTestingExampleTest.kt`)
+and `SbobAndPortalKernelTestingExampleTest` (`src/test/kotlin/demo/SbobAndPortalKernelTestingExampleTest.kt`).
 
 ## Modes
 

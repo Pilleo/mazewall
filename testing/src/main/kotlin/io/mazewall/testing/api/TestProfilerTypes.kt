@@ -45,6 +45,14 @@ public enum class ViolationRule {
     INSPECTION_TIMEOUT,
     UNOBSERVABLE_IO_URING_BYPASS,
     UNOBSERVABLE_FILE_BACKED_MMAP,
+    FORBID_DISK_WRITE,
+    FORBID_PROCESS_EXEC,
+    LEAKED_NON_CLOEXEC_FD_AT_EXEC,
+    FORBID_UNIX_DOMAIN_SOCKET,
+    FORBID_NETWORK_BIND_LISTEN,
+    FORBID_NETWORK_ACCEPT,
+    FORBID_DATAGRAM_SOCKET,
+    FORBID_NATIVE_LIBRARY_LOAD,
 }
 
 /** Classified descriptor kinds derived from kernel `fstat`, socket options, and `/proc/self/fd`. */

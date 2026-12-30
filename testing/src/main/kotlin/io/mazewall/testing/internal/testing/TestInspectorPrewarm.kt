@@ -33,6 +33,7 @@ import io.mazewall.testing.api.FaultInjectionArrival
 import io.mazewall.testing.api.FaultInjectionResult
 import io.mazewall.testing.api.FaultNotTriggeredException
 import io.mazewall.testing.api.FdKind
+import io.mazewall.testing.api.GrantedDescriptorIdentity
 import io.mazewall.testing.api.IoBoundarySpec
 import io.mazewall.testing.api.KernelFaultErrno
 import io.mazewall.testing.api.KernelViolation
@@ -94,6 +95,7 @@ private const val PREWARM_DB_UNIX_PREFIX = "/tmp/prewarm-db"
 private val PRELOAD_PACKAGE_PREFIXES =
     listOf(
         "io/mazewall/testing/internal/testing/",
+        "io/mazewall/testing/internal/sbob/",
         "io/mazewall/testing/api/",
     )
 
@@ -129,6 +131,8 @@ internal fun prewarmInspectorRuntime(
         prewarmIoEvaluatorPaths(native, arch, fdTable, payloadReader, selfTid)
         prewarmNonBlockingEvaluatorPaths(native, arch, fdTable, payloadReader, selfTid)
         prewarmFaultCoordinatorPaths()
+        io.mazewall.testing.internal.sbob.TestObservationRecorder
+            .prewarmSample()
     } finally {
         fdTable.clear()
     }
@@ -507,6 +511,27 @@ private fun prewarmIoEvaluatorPaths(
         )
     evaluator.evaluateSyscall(orphanObs)
     val _ = evaluator.totalDbRoundtrips()
+    prewarmIoDiskAndEffectRules(spec, corr, roPrefixes)
+    prewarmIoSocketRotation()
+    try {
+        if (TestSupervisorLauncher.isLinuxOs()) {
+            ActiveTaskRegistry.runInScope { scopeId ->
+                val effectiveTid = ActiveTaskRegistry.currentPlatformTidOrNull() ?: selfTid
+                prewarmIoHandlerSyscalls(scopeId, spec, native, arch, fdTable, payloadReader, effectiveTid)
+            }
+        } else {
+            prewarmIoHandlerSyscalls(0L, spec, native, arch, fdTable, payloadReader, selfTid)
+        }
+    } finally {
+        fdTable.clear()
+    }
+}
+
+private fun prewarmIoDiskAndEffectRules(
+    spec: IoBoundarySpec,
+    corr: TaskCorrelation,
+    roPrefixes: List<String>,
+) {
     val roObs =
         IoSyscallObservation(
             syscall = Syscall.OPENAT,
@@ -522,19 +547,41 @@ private fun prewarmIoEvaluatorPaths(
     val _ = IoBoundaryDiskFilter.findForbiddenPath(roObs, writeLike = false, spec = spec, allowedReadOnlyPrefixes = roPrefixes)
     val _ = IoBoundaryDiskFilter.findOffendingRole(roObs, emptyList(), spec, roPrefixes)
     val _ = IoBoundaryDiskFilter.isAllowedReadOnlyMmap("/opt/prewarm-ro/file", 0, PREWARM_MMAP_READ, roPrefixes)
-    prewarmIoSocketRotation()
-    try {
-        if (TestSupervisorLauncher.isLinuxOs()) {
-            ActiveTaskRegistry.runInScope { scopeId ->
-                val effectiveTid = ActiveTaskRegistry.currentPlatformTidOrNull() ?: selfTid
-                prewarmIoHandlerSyscalls(scopeId, spec, native, arch, fdTable, payloadReader, effectiveTid)
-            }
-        } else {
-            prewarmIoHandlerSyscalls(0L, spec, native, arch, fdTable, payloadReader, selfTid)
-        }
-    } finally {
-        fdTable.clear()
-    }
+    val _ = IoBoundaryDiskFilter.isAllowedReadWriteMmap("/opt/prewarm-rw/file", listOf("/opt/prewarm-rw"))
+    val _ = IoBoundaryDiskFilter.isAllowedGrantedRead(null, isWriteLike = false, allowedGrantedDescriptors = emptySet())
+    val _ = IoBoundaryDiskFilter.isAllowedGrantedMmap(null, PREWARM_MMAP_READ, emptySet())
+    val _ = IoBoundaryDiskFilter.isAllowedGrantedEmptyPathStat(roObs, writeLike = false, allowedGrantedDescriptors = emptySet())
+    val _ = IoBoundaryDiskFilter.isAllowedProcSelfFdReopen(roObs, writeLike = false, allowedGrantedDescriptors = emptySet())
+    val _ = IoBoundaryDiskFilter.isAllowedMmap(roObs, "/opt/prewarm-rw/file", roPrefixes, listOf("/opt/prewarm-rw"), emptySet())
+    val _ = IoBoundaryDiskFilter.findDiskIoViolation(roObs, emptyList(), writeLike = false, spec, roPrefixes, listOf("/opt/prewarm-rw"))
+    val _ = GrantedDescriptorSupport.isEmptyPathStatSyscall(Syscall.FSTATAT, LongArray(TestSupervisorProtocol.SYSCALL_ARGS_COUNT))
+    val _ = GrantedDescriptorSupport.parseProcSelfFdTarget("/proc/self/fd/0")
+    val _ = GrantedDescriptorSupport.isNonZeroIdentity(GrantedDescriptorIdentity(0L, 0L))
+    val allRulesSpec =
+        IoBoundarySpec
+            .builder()
+            .forbidDiskWritesOnly(true)
+            .forbidProcessExec(true)
+            .forbidLeakedExecFds(true)
+            .forbidUnixDomainSockets(true)
+            .forbidBindListen(true)
+            .forbidAccept(true)
+            .forbidDatagramSockets(true)
+            .forbidNativeLibraryLoads(true)
+            .build()
+    val _ = IoBoundaryEffectRules.shouldInspectFd(Syscall.BIND)
+    val _ = IoBoundaryEffectRules.needsSockaddrFamily(Syscall.BIND, allRulesSpec)
+    val _ = IoBoundaryEffectRules.isExternalChildProcess(0)
+    val _ = IoBoundaryEffectRules.isSharedLibraryPath("/tmp/libprewarm.so.1.2.3")
+    val _ = IoBoundaryEffectRules.isSharedWriteDiskMmap("/tmp/prewarm.dat", PREWARM_MMAP_SHARED, PREWARM_MMAP_WRITE)
+    val _ = IoBoundaryEffectRules.evaluate(roObs, emptyList(), writeLike = false, spec = allRulesSpec)
+    val _ = IoBoundaryEffectRules.inferDomainFromPeer(NetworkEndpoint("127.0.0.1", PREWARM_DB_PORT))
+    val _ = IoBoundaryEffectRules.ExecFdLeak(0, "prewarm")
+    val _ = ExecFdLeakScanner.parseFdinfoFlagsOctal("flags:\t02100000\n")
+    val _ = IoEffectMeta()
+    val _ = FdFlagProbe.Flags(0)
+    val _ = FdFlagProbe.Error(0)
+    val _ = ViolationDiagnostics.remediationHint(ViolationRule.FORBID_DISK_WRITE)
 }
 
 private fun prewarmIoHandlerSyscalls(
@@ -649,6 +696,8 @@ private val PREWARM_CLASSES: List<Class<*>> =
         SocketFdInspector::class.java,
         TraceeMemoryReader::class.java,
         ObservedFdMetadata::class.java,
+        io.mazewall.testing.api.GrantedDescriptorIdentity::class.java,
+        GrantedDescriptorSupport::class.java,
         FdKind::class.java,
         NetworkEndpoint::class.java,
         ConnectResolution.Resolved::class.java,
@@ -692,11 +741,30 @@ private val PREWARM_CLASSES: List<Class<*>> =
         LiveStackCorrelator.ResolvedUnregisteredThread::class.java,
         IoBoundaryEvaluator::class.java,
         IoBoundaryDiskFilter::class.java,
+        IoBoundaryEffectRules::class.java,
+        IoBoundaryEffectRules.ExecFdLeak::class.java,
+        IoBoundaryEffectRules.EffectViolation::class.java,
+        IoBoundaryEffectRules.ObservationBuildContext::class.java,
+        ExecFdLeakScanner::class.java,
+        io.mazewall.ffi.SocketFamily.Unspec::class.java,
+        io.mazewall.ffi.SocketFamily.Unix::class.java,
+        io.mazewall.ffi.SocketFamily.Inet::class.java,
+        io.mazewall.ffi.SocketFamily.Inet6::class.java,
+        io.mazewall.ffi.SocketFamily.Netlink::class.java,
+        io.mazewall.ffi.SocketFamily.Unknown::class.java,
+        io.mazewall.ffi.SocketSemantics.Stream::class.java,
+        io.mazewall.ffi.SocketSemantics.Datagram::class.java,
+        io.mazewall.ffi.SocketSemantics.Raw::class.java,
+        io.mazewall.ffi.SocketSemantics.Seqpacket::class.java,
+        io.mazewall.ffi.SocketSemantics.Unknown::class.java,
+        FdFlagProbe.Flags::class.java,
+        FdFlagProbe.Error::class.java,
         IoSocketState::class.java,
         PendingDbCommit::class.java,
         BlindSpotRules::class.java,
         IoSyscallObservation::class.java,
         IoEventMeta::class.java,
+        IoEffectMeta::class.java,
         NonBlockingPurityEvaluator::class.java,
         NonBlockingObservation::class.java,
         NonBlockingEventMeta::class.java,
@@ -704,4 +772,9 @@ private val PREWARM_CLASSES: List<Class<*>> =
         PendingFaultCandidate::class.java,
         InternalSnapshotGuard::class.java,
         OpenHowFlagDecoder::class.java,
+        io.mazewall.testing.api.SbobEscapeAssertionError::class.java,
+        io.mazewall.testing.internal.sbob.TestObservationRecorder::class.java,
+        io.mazewall.testing.internal.sbob.TestObservationRecorder.OpenEvidence::class.java,
+        io.mazewall.testing.internal.sbob.TestObservationRecorder.RecordedFrame::class.java,
+        io.mazewall.testing.internal.sbob.TestObservationRecorder.RecordedEntry::class.java,
     )

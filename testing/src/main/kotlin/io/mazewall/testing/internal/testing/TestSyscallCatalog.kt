@@ -8,6 +8,7 @@ import io.mazewall.platform.syscall.Syscall
 internal enum class TestSyscallCategory {
     NETWORK_SOCKET,
     FILESYSTEM,
+    PROCESS_EXEC,
     BLOCKING_SYNC,
     SLEEP,
     IO_URING,
@@ -22,9 +23,15 @@ internal enum class TestSyscallCategory {
 internal object TestSyscallCatalog {
     private val categories: Map<Syscall, TestSyscallCategory> =
         mapOf(
+            // Process execution
+            Syscall.EXECVE to TestSyscallCategory.PROCESS_EXEC,
+            Syscall.EXECVEAT to TestSyscallCategory.PROCESS_EXEC,
             // Network & generic FD I/O
             Syscall.SOCKET to TestSyscallCategory.NETWORK_SOCKET,
+            Syscall.SOCKETPAIR to TestSyscallCategory.NETWORK_SOCKET,
             Syscall.CONNECT to TestSyscallCategory.NETWORK_SOCKET,
+            Syscall.BIND to TestSyscallCategory.NETWORK_SOCKET,
+            Syscall.LISTEN to TestSyscallCategory.NETWORK_SOCKET,
             Syscall.ACCEPT to TestSyscallCategory.NETWORK_SOCKET,
             Syscall.ACCEPT4 to TestSyscallCategory.NETWORK_SOCKET,
             Syscall.SENDTO to TestSyscallCategory.NETWORK_SOCKET,
@@ -67,6 +74,18 @@ internal object TestSyscallCatalog {
             Syscall.TRUNCATE to TestSyscallCategory.FILESYSTEM,
             Syscall.FTRUNCATE to TestSyscallCategory.FILESYSTEM,
             Syscall.FALLOCATE to TestSyscallCategory.FILESYSTEM,
+            Syscall.CHMOD to TestSyscallCategory.FILESYSTEM,
+            Syscall.FCHMOD to TestSyscallCategory.FILESYSTEM,
+            Syscall.FCHMODAT to TestSyscallCategory.FILESYSTEM,
+            Syscall.FCHMODAT2 to TestSyscallCategory.FILESYSTEM,
+            Syscall.CHOWN to TestSyscallCategory.FILESYSTEM,
+            Syscall.LCHOWN to TestSyscallCategory.FILESYSTEM,
+            Syscall.FCHOWN to TestSyscallCategory.FILESYSTEM,
+            Syscall.FCHOWNAT to TestSyscallCategory.FILESYSTEM,
+            Syscall.LINK to TestSyscallCategory.FILESYSTEM,
+            Syscall.LINKAT to TestSyscallCategory.FILESYSTEM,
+            Syscall.SYMLINK to TestSyscallCategory.FILESYSTEM,
+            Syscall.SYMLINKAT to TestSyscallCategory.FILESYSTEM,
             Syscall.GETDENTS64 to TestSyscallCategory.FILESYSTEM,
             Syscall.MMAP to TestSyscallCategory.FILESYSTEM,
             // io_uring blind-spot detection
@@ -100,6 +119,8 @@ internal object TestSyscallCatalog {
             Syscall.VMSPLICE,
             Syscall.FTRUNCATE,
             Syscall.FALLOCATE,
+            Syscall.FCHMOD,
+            Syscall.FCHOWN,
         )
 
     private val READ_LIKE: Set<Syscall> =

@@ -59,10 +59,11 @@ internal class FdDescriptorTable(
         fd: Int,
         config: FdClassifierConfig,
         connectTarget: NetworkEndpoint? = null,
+        cacheObservedTarget: Boolean = true,
     ): ObservedFdMetadataResult? {
         if (fd < 0) return null
         val facts = readOrReuseFacts(fd, forcePeerRefresh = connectTarget == null) ?: return null
-        val effectivePeer = resolveEffectivePeer(fd, facts, connectTarget)
+        val effectivePeer = resolveEffectivePeer(fd, facts, connectTarget, cacheObservedTarget)
         val kind = classify(facts, config, effectivePeer)
         val path =
             when {
@@ -79,6 +80,8 @@ internal class FdDescriptorTable(
             soCookie = facts.soCookie,
             device = facts.dev,
             inode = facts.ino,
+            domain = facts.domain,
+            sockType = facts.sockType,
         )
     }
 
@@ -120,6 +123,7 @@ internal class FdDescriptorTable(
         fd: Int,
         facts: RawFdFacts,
         connectTarget: NetworkEndpoint?,
+        cacheObservedTarget: Boolean,
     ): NetworkEndpoint? =
         when {
             facts.fileType != NativeConstants.S_IFSOCK -> {
@@ -127,7 +131,7 @@ internal class FdDescriptorTable(
                 connectTarget ?: facts.peer
             }
             connectTarget != null -> {
-                if (facts.sockType == NativeConstants.SOCK_DGRAM && facts.peer == null) {
+                if (cacheObservedTarget && facts.sockType == NativeConstants.SOCK_DGRAM && facts.peer == null) {
                     lastObservedTarget[fd] = ObservedEndpointMemory(facts.dev, facts.ino, connectTarget)
                 }
                 connectTarget
@@ -318,6 +322,8 @@ internal class FdDescriptorTable(
         val soCookie: Long,
         val device: Long,
         val inode: Long,
+        val domain: Int = -1,
+        val sockType: Int = -1,
     ) {
         fun toPublic(): io.mazewall.testing.api.ObservedFdMetadata =
             io.mazewall.testing.api.ObservedFdMetadata(

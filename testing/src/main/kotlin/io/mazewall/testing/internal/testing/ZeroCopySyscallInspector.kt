@@ -91,6 +91,23 @@ internal object ZeroCopySyscallInspector {
             Syscall.VMSPLICE,
         )
 
+    internal val PROCESS_EXEC_SYSCALLS: Set<Syscall> =
+        setOf(
+            Syscall.EXECVE,
+            Syscall.EXECVEAT,
+        )
+
+    internal val DUAL_PATH_DISK_SYSCALLS: Set<Syscall> =
+        setOf(
+            Syscall.RENAME,
+            Syscall.RENAMEAT,
+            Syscall.RENAMEAT2,
+            Syscall.LINK,
+            Syscall.LINKAT,
+            Syscall.SYMLINK,
+            Syscall.SYMLINKAT,
+        )
+
     internal val PATH_DISK_SYSCALLS: Set<Syscall> =
         setOf(
             Syscall.OPEN,
@@ -108,6 +125,16 @@ internal object ZeroCopySyscallInspector {
             Syscall.MKDIRAT,
             Syscall.RMDIR,
             Syscall.TRUNCATE,
+            Syscall.CHMOD,
+            Syscall.FCHMODAT,
+            Syscall.FCHMODAT2,
+            Syscall.CHOWN,
+            Syscall.LCHOWN,
+            Syscall.FCHOWNAT,
+            Syscall.LINK,
+            Syscall.LINKAT,
+            Syscall.SYMLINK,
+            Syscall.SYMLINKAT,
         )
 
     internal val FD_DISK_SYSCALLS: Set<Syscall> =
@@ -126,6 +153,8 @@ internal object ZeroCopySyscallInspector {
             Syscall.FDATASYNC,
             Syscall.FTRUNCATE,
             Syscall.FALLOCATE,
+            Syscall.FCHMOD,
+            Syscall.FCHOWN,
             Syscall.GETDENTS64,
             Syscall.SENDFILE,
             Syscall.COPY_FILE_RANGE,
@@ -154,6 +183,18 @@ internal object ZeroCopySyscallInspector {
             Syscall.TRUNCATE,
             Syscall.FTRUNCATE,
             Syscall.FALLOCATE,
+            Syscall.CHMOD,
+            Syscall.FCHMOD,
+            Syscall.FCHMODAT,
+            Syscall.FCHMODAT2,
+            Syscall.CHOWN,
+            Syscall.LCHOWN,
+            Syscall.FCHOWN,
+            Syscall.FCHOWNAT,
+            Syscall.LINK,
+            Syscall.LINKAT,
+            Syscall.SYMLINK,
+            Syscall.SYMLINKAT,
             Syscall.SENDFILE,
             Syscall.COPY_FILE_RANGE,
             Syscall.SPLICE,

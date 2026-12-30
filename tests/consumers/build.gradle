@@ -93,7 +93,7 @@ subprojects {
                 configurations.getByName(name).resolvedConfiguration.resolvedArtifacts.sort { it.moduleVersion.id.toString() }.each {
                     logger.lifecycle("${project.name} ${name}: ${it.moduleVersion.id} -> ${it.file}")
                 }
-                def owners = project.name == 'profiler-api' ? ['enforcer', 'platform', 'profiler', 'schema', 'testing'] :
+                def owners = project.name == 'profiler-api' ? ['enforcer', 'platform', 'profiler', 'sbob-annotations', 'sbob-core', 'schema', 'testing'] :
                     (project.name == 'doc-snippets' ? ['enforcer', 'platform', 'profiler', 'schema'] :
                         (project.name == 'portal-maven' ? (name == 'compileClasspath' ? ['enforcer', 'platform', 'portals-runtime', 'portals-processor'] : ['enforcer', 'platform', 'portals-runtime', 'portals-worker']) : ['enforcer', 'platform']))
                 rootProject.verifyPackagedArtifacts(configurations.getByName(name), owners)

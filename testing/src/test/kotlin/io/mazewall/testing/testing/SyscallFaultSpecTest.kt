@@ -251,6 +251,7 @@ class SyscallFaultSpecTest {
             is MazewallAssertionError -> "mazewall"
             is BarrierTimeoutException -> "barrier"
             is SbobAssertionError -> "sbob"
+            is io.mazewall.testing.api.SbobEscapeAssertionError -> "sbob-escape"
             is FaultNotTriggeredException -> "fault"
         }
 
