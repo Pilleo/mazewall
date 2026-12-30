@@ -511,6 +511,27 @@ private fun prewarmIoEvaluatorPaths(
         )
     evaluator.evaluateSyscall(orphanObs)
     val _ = evaluator.totalDbRoundtrips()
+    prewarmIoDiskAndEffectRules(spec, corr, roPrefixes)
+    prewarmIoSocketRotation()
+    try {
+        if (TestSupervisorLauncher.isLinuxOs()) {
+            ActiveTaskRegistry.runInScope { scopeId ->
+                val effectiveTid = ActiveTaskRegistry.currentPlatformTidOrNull() ?: selfTid
+                prewarmIoHandlerSyscalls(scopeId, spec, native, arch, fdTable, payloadReader, effectiveTid)
+            }
+        } else {
+            prewarmIoHandlerSyscalls(0L, spec, native, arch, fdTable, payloadReader, selfTid)
+        }
+    } finally {
+        fdTable.clear()
+    }
+}
+
+private fun prewarmIoDiskAndEffectRules(
+    spec: IoBoundarySpec,
+    corr: TaskCorrelation,
+    roPrefixes: List<String>,
+) {
     val roObs =
         IoSyscallObservation(
             syscall = Syscall.OPENAT,
@@ -561,19 +582,6 @@ private fun prewarmIoEvaluatorPaths(
     val _ = FdFlagProbe.Flags(0)
     val _ = FdFlagProbe.Error(0)
     val _ = ViolationDiagnostics.remediationHint(ViolationRule.FORBID_DISK_WRITE)
-    prewarmIoSocketRotation()
-    try {
-        if (TestSupervisorLauncher.isLinuxOs()) {
-            ActiveTaskRegistry.runInScope { scopeId ->
-                val effectiveTid = ActiveTaskRegistry.currentPlatformTidOrNull() ?: selfTid
-                prewarmIoHandlerSyscalls(scopeId, spec, native, arch, fdTable, payloadReader, effectiveTid)
-            }
-        } else {
-            prewarmIoHandlerSyscalls(0L, spec, native, arch, fdTable, payloadReader, selfTid)
-        }
-    } finally {
-        fdTable.clear()
-    }
 }
 
 private fun prewarmIoHandlerSyscalls(
