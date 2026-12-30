@@ -37,6 +37,7 @@ internal class OwnedProcFdReopenWriteTest {
         Files.createSymbolicLink(rootDir.resolve("escape.txt"), outsideFile)
 
         val opener = OwnedProcFdReopen(native) { path -> Files.readAttributes(path, BasicFileAttributes::class.java) }
+        val observations = HelperSecurityObservation()
         val rootFd = NativeArena.ofConfined().use { arena ->
             when (
                 val res = native.fileSystem.open(
@@ -60,10 +61,27 @@ internal class OwnedProcFdReopenWriteTest {
                 val fl = native.raw.fcntl(owned.handle, NativeConstants.F_GETFL, 0L)
                 assertTrue(fl is LinuxNative.SyscallResult.Success)
                 assertEquals(0L, (fl as LinuxNative.SyscallResult.Success).value and NativeConstants.O_NONBLOCK)
+                assertTrue(observations.observeWritable(owned.handle, native).isNotEmpty())
+                assertThrows(IllegalArgumentException::class.java) {
+                    observations.observeReadable(owned.handle, native)
+                }
             } finally {
                 owned.retire()
             }
             assertTrue(Files.exists(rootDir.resolve("created.txt")))
+
+            val rdwrFlags = NativeConstants.O_RDWR or NativeConstants.O_CREAT or NativeConstants.O_CLOEXEC
+            val rdwrOpened = opener.openWrite(rootFd, "rdwr.txt", rdwrFlags, 0x1A4)
+            assertTrue(rdwrOpened is SupervisorDescriptorResult.Opened, "Expected Opened for O_RDWR, got $rdwrOpened")
+            val rdwrOwned = (rdwrOpened as SupervisorDescriptorResult.Opened).descriptor
+            try {
+                assertTrue(observations.observeWritable(rdwrOwned.handle, native).isNotEmpty())
+                assertThrows(IllegalArgumentException::class.java) {
+                    observations.observeReadable(rdwrOwned.handle, native)
+                }
+            } finally {
+                rdwrOwned.retire()
+            }
 
             val symlinkResult = opener.openWrite(rootFd, "escape.txt", NativeConstants.O_WRONLY or NativeConstants.O_CLOEXEC, 0)
             assertTrue(symlinkResult is SupervisorDescriptorResult.Denied, "Expected Denied for symlink escape, got $symlinkResult")

@@ -153,15 +153,19 @@ internal class SocketHelperProcess internal constructor(
                         check(observations.observeRoot(owner.handle) == capability.identity) { "Transferred helper root differs from manifest" }
                     },
                     { request, owner ->
-                        val key = observations.observeReadable(owner.handle, native)
                         when (request.purpose) {
-                            HelperPurpose.Application, HelperPurpose.ApplicationWrite -> Unit
-                            HelperPurpose.RuntimeSupport ->
+                            HelperPurpose.Application ->
+                                check(observations.observeReadable(owner.handle, native).isNotEmpty())
+                            HelperPurpose.ApplicationWrite ->
+                                check(observations.observeWritable(owner.handle, native).isNotEmpty())
+                            HelperPurpose.RuntimeSupport -> {
+                                val key = observations.observeReadable(owner.handle, native)
                                 check(
                                     key ==
                                         exchange.manifest.capabilities[request.index]
                                             .identity.key,
                                 ) { "Helper support result identity mismatch" }
+                            }
                         }
                     },
                 )

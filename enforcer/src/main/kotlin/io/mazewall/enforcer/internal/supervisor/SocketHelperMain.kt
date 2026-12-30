@@ -268,7 +268,13 @@ internal object SocketHelperMain {
                 }
                 is SupervisorDescriptorResult.Opened -> {
                     result = opened.descriptor
-                    val _ = observations.observeReadable(opened.descriptor.handle, native)
+                    val key =
+                        if (effect.request.purpose == HelperPurpose.ApplicationWrite) {
+                            observations.observeWritable(opened.descriptor.handle, native)
+                        } else {
+                            observations.observeReadable(opened.descriptor.handle, native)
+                        }
+                    check(key.isNotEmpty())
                     transition(ConfinedHelperEvent.Opened(effect.request.binding, effect.request.id, effect.deadline))
                 }
             }
