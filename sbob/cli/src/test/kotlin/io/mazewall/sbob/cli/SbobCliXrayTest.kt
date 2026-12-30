@@ -1,5 +1,6 @@
 package io.mazewall.sbob.cli
 
+import com.github.luben.zstd.ZstdOutputStreamNoFinalizer
 import io.mazewall.sbob.schema.ExitCode
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -244,6 +245,109 @@ class SbobCliXrayTest {
         }
     }
 
+    @Test
+    fun `xray extracts jars and capabilities from real zstd and zstd chunked oci image tar`() {
+        val sampleJar = tempDir.resolve("zstd-sample.jar")
+        writeJar(
+            sampleJar,
+            mapOf(
+                "META-INF/maven/com.demo/zstd-sample/pom.properties" to "groupId=com.demo\nartifactId=zstd-sample\nversion=1.0\n".toByteArray(),
+                "com/demo/ZstdSample.class" to execClass("com/demo/ZstdSample"),
+            ),
+        )
+        val chunkedJar = tempDir.resolve("chunked-sample.jar")
+        writeJar(
+            chunkedJar,
+            mapOf(
+                "META-INF/maven/com.demo/chunked-sample/pom.properties" to "groupId=com.demo\nartifactId=chunked-sample\nversion=2.0\n".toByteArray(),
+                "com/demo/ChunkedSample.class" to execClass("com/demo/ChunkedSample"),
+            ),
+        )
+        val layer0Bytes = zstdBytes(tarBytesOf("app/zstd-sample.jar" to Files.readAllBytes(sampleJar)))
+        val skippablePrefix = byteArrayOf(0x50, 0x2A, 0x4D, 0x18, 0x04, 0x00, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04)
+        val layer1Bytes = skippablePrefix + zstdBytes(tarBytesOf("app/chunked-sample.jar" to Files.readAllBytes(chunkedJar)))
+
+        val layer0Hex = sha256Hex(layer0Bytes)
+        val layer1Hex = sha256Hex(layer1Bytes)
+        val configBytes = """{"architecture":"amd64","os":"linux","config":{}}""".toByteArray(StandardCharsets.UTF_8)
+        val configHex = sha256Hex(configBytes)
+        val manifestBytes =
+            """
+            {"schemaVersion":2,"config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"sha256:$configHex","size":${configBytes.size}},
+             "layers":[
+               {"mediaType":"application/vnd.oci.image.layer.v1.tar+zstd","digest":"sha256:$layer0Hex","size":${layer0Bytes.size}},
+               {"mediaType":"application/vnd.oci.image.layer.v1.tar+zstd","digest":"sha256:$layer1Hex","size":${layer1Bytes.size}}
+             ]}
+            """.trimIndent().toByteArray(StandardCharsets.UTF_8)
+        val manifestHex = sha256Hex(manifestBytes)
+        val indexBytes =
+            """{"schemaVersion":2,"manifests":[{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:$manifestHex","size":${manifestBytes.size},"platform":{"os":"linux","architecture":"amd64"}}]}"""
+                .toByteArray(StandardCharsets.UTF_8)
+
+        val imageTar = tempDir.resolve("oci-zstd.tar")
+        Files.write(
+            imageTar,
+            tarBytesOf(
+                "oci-layout" to """{"imageLayoutVersion":"1.0.0"}""".toByteArray(StandardCharsets.UTF_8),
+                "index.json" to indexBytes,
+                "blobs/sha256/$configHex" to configBytes,
+                "blobs/sha256/$manifestHex" to manifestBytes,
+                "blobs/sha256/$layer0Hex" to layer0Bytes,
+                "blobs/sha256/$layer1Hex" to layer1Bytes,
+            ),
+        )
+
+        val (exitCode, outJson, errText) = runCli("xray", "--image", imageTar.toString(), "--format", "json")
+        assertEquals(0, exitCode, errText)
+        assertTrue(outJson.contains("\"com.demo:zstd-sample\""), outJson)
+        assertTrue(outJson.contains("\"com.demo:chunked-sample\""), outJson)
+        assertTrue(outJson.contains("\"JVM_EFFECT_PROCESS_EXEC\""), outJson)
+    }
+
+    private fun zstdBytes(raw: ByteArray): ByteArray {
+        val out = ByteArrayOutputStream()
+        ZstdOutputStreamNoFinalizer(out).use { it.write(raw) }
+        return out.toByteArray()
+    }
+
+    private fun tarBytesOf(vararg entries: Pair<String, ByteArray>): ByteArray {
+        val out = ByteArrayOutputStream()
+        for ((name, data) in entries) {
+            val header = ByteArray(TAR_BLOCK_SIZE)
+            writeTarAscii(header, 0, TAR_NAME_LEN, name)
+            writeTarAscii(header, TAR_MODE_OFF, TAR_FIELD_LEN, "0000644")
+            writeTarAscii(header, TAR_UID_OFF, TAR_FIELD_LEN, "0000000")
+            writeTarAscii(header, TAR_GID_OFF, TAR_FIELD_LEN, "0000000")
+            writeTarAscii(header, TAR_SIZE_OFF, TAR_SIZE_LEN, data.size.toString(TAR_OCTAL_RADIX).padStart(TAR_SIZE_LEN - 1, '0'))
+            writeTarAscii(header, TAR_MTIME_OFF, TAR_SIZE_LEN, "00000000000")
+            header[TAR_TYPE_OFF] = '0'.code.toByte()
+            writeTarAscii(header, TAR_MAGIC_OFF, TAR_MAGIC_LEN, "ustar")
+            for (i in TAR_CHKSUM_OFF until TAR_CHKSUM_OFF + TAR_FIELD_LEN) {
+                header[i] = ' '.code.toByte()
+            }
+            val sum = header.sumOf { it.toInt() and BYTE_MASK }
+            writeTarAscii(header, TAR_CHKSUM_OFF, TAR_FIELD_LEN, sum.toString(TAR_OCTAL_RADIX).padStart(TAR_MAGIC_LEN, '0') + "\u0000 ")
+            out.write(header)
+            out.write(data)
+            val rem = data.size % TAR_BLOCK_SIZE
+            if (rem != 0) {
+                out.write(ByteArray(TAR_BLOCK_SIZE - rem))
+            }
+        }
+        out.write(ByteArray(TAR_BLOCK_SIZE * 2))
+        return out.toByteArray()
+    }
+
+    private fun writeTarAscii(
+        buf: ByteArray,
+        offset: Int,
+        maxLen: Int,
+        text: String,
+    ) {
+        val bytes = text.toByteArray(StandardCharsets.UTF_8)
+        bytes.copyInto(buf, offset, 0, minOf(bytes.size, maxLen))
+    }
+
     private fun writeEmptyOciLayoutDir(root: Path): Path {
         val blobsDir = Files.createDirectories(root.resolve("blobs/sha256"))
         val configBytes = """{"architecture":"amd64","os":"linux","config":{}}""".toByteArray(StandardCharsets.UTF_8)
@@ -311,5 +415,23 @@ class SbobCliXrayTest {
             }
         }
         Files.write(dest, out.toByteArray())
+    }
+
+    private companion object {
+        const val TAR_BLOCK_SIZE = 512
+        const val TAR_NAME_LEN = 100
+        const val TAR_MODE_OFF = 100
+        const val TAR_UID_OFF = 108
+        const val TAR_GID_OFF = 116
+        const val TAR_FIELD_LEN = 8
+        const val TAR_SIZE_OFF = 124
+        const val TAR_SIZE_LEN = 12
+        const val TAR_MTIME_OFF = 136
+        const val TAR_CHKSUM_OFF = 148
+        const val TAR_TYPE_OFF = 156
+        const val TAR_MAGIC_OFF = 257
+        const val TAR_MAGIC_LEN = 6
+        const val TAR_OCTAL_RADIX = 8
+        const val BYTE_MASK = 0xFF
     }
 }

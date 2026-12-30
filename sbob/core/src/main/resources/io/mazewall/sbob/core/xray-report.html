@@ -42,7 +42,8 @@
     .pill { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; font-size: 0.78rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
     .pill-warn { border-color: var(--amber); color: #fcd34d; }
     .readiness-strip { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 14px; }
-    .readiness-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 0.76rem; font-weight: 700; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; border: 1px solid var(--border); background: var(--panel); color: var(--text); }
+    .readiness-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 0.76rem; font-weight: 700; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; border: 1px solid var(--border); background: var(--panel); color: var(--text); cursor: pointer; }
+    .readiness-pill.active { outline: 2px solid var(--blue); outline-offset: 1px; box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.25); }
     .readiness-tier-0 { background: #052e16; border-color: #22c55e; color: #86efac; }
     .readiness-tier-1 { background: var(--blue-bg); border-color: var(--blue); color: #bae6fd; }
     .readiness-tier-2 { background: #1e293b; border-color: #94a3b8; color: #cbd5e1; }
@@ -97,7 +98,13 @@
       const dataEl = document.getElementById("sbob-xray-data");
       const report = JSON.parse(dataEl.textContent || "{}");
       const root = document.getElementById("app");
-      const state = { query: "", risk: "", effect: "", role: "", gap: "" };
+      const state = { query: "", risk: "", effect: "", role: "", gap: "", control: "" };
+      const controlMap = new Map();
+      const controlStatusMap = new Map();
+      ((report.enforcementReadiness && report.enforcementReadiness.controls) || []).forEach(function (c) {
+        controlMap.set(c.control, new Set(c.blockingArtifacts || []));
+        controlStatusMap.set(c.control, c);
+      });
 
       function el(tag, className, text) {
         const node = document.createElement(tag);
@@ -243,6 +250,7 @@
       }
 
       function matches(art) {
+        if (state.control && !(controlMap.get(state.control) || new Set()).has(art.id)) return false;
         if (state.risk && (art.riskFlags || []).indexOf(state.risk) < 0) return false;
         if (state.effect && (art.effects || []).indexOf(state.effect) < 0) return false;
         if (state.role && (art.roles || []).indexOf(state.role) < 0) return false;
@@ -335,12 +343,16 @@
       const searchInput = el("input", "search");
       searchInput.type = "search";
       searchInput.placeholder = "Filter by coordinate, location, OS effect, risk flag, env var, or system property...";
+      const readinessStripHost = el("div");
       const riskStripHost = el("div");
       const chipHost = el("div");
       controlsContainer.appendChild(searchInput);
       controlsContainer.appendChild(chipHost);
 
       function rerender() {
+        readinessStripHost.textContent = "";
+        const readinessStrip = renderReadinessStrip();
+        if (readinessStrip) readinessStripHost.appendChild(readinessStrip);
         riskStripHost.textContent = "";
         riskStripHost.appendChild(renderRiskStrip(rerender));
         chipHost.textContent = "";
@@ -353,7 +365,17 @@
         listContainer.textContent = "";
         const filtered = (report.artifacts || []).filter(matches);
         if (filtered.length === 0) {
-          listContainer.appendChild(el("div", "empty", (report.artifacts || []).length === 0 ? "No parsed JVM artifacts (inspect guarantee gaps above)." : "No artifacts match the active filters."));
+          let emptyMsg = (report.artifacts || []).length === 0 ? "No parsed JVM artifacts (inspect guarantee gaps above)." : "No artifacts match the active filters.";
+          if (state.control) {
+            const blockerSet = controlMap.get(state.control) || new Set();
+            const matchingControlArtifacts = (report.artifacts || []).filter(function (a) { return blockerSet.has(a.id); });
+            if (matchingControlArtifacts.length === 0) {
+              const c = controlStatusMap.get(state.control);
+              const rationale = c && c.rationale ? c.rationale : "no blocking JVM artifacts";
+              emptyMsg = "0 JVM artifacts block " + state.control + " (" + rationale + ")";
+            }
+          }
+          listContainer.appendChild(el("div", "empty", emptyMsg));
         } else {
           filtered.forEach(function (art) { listContainer.appendChild(renderArtifactCard(art)); });
         }
@@ -364,14 +386,35 @@
         rerender();
       });
 
+      function formatReadinessTooltip(c) {
+        const parts = [];
+        if (c.rationale) parts.push(c.rationale);
+        if (Array.isArray(c.appReachableBlockingArtifacts) || Array.isArray(c.jarOnlyBlockingArtifacts)) {
+          const appCount = (c.appReachableBlockingArtifacts || []).length;
+          const jarCount = (c.jarOnlyBlockingArtifacts || []).length;
+          if (appCount > 0 || jarCount > 0) {
+            parts.push("appReachable=" + appCount + ", jarOnly=" + jarCount);
+          }
+        }
+        return parts.join(" | ");
+      }
+
       function renderReadinessStrip() {
         const readiness = report.enforcementReadiness;
         if (!readiness || !Array.isArray(readiness.controls) || readiness.controls.length === 0) return null;
         const strip = el("section", "readiness-strip");
         strip.setAttribute("aria-label", "Enforcement Readiness");
         readiness.controls.forEach(function (c) {
-          const pill = el("span", "readiness-pill readiness-tier-" + c.rank, c.control + ": R" + c.rank + " " + c.tier);
-          if (c.rationale) pill.title = c.rationale;
+          const isActive = state.control === c.control;
+          const pill = el("button", "readiness-pill readiness-tier-" + c.rank + (isActive ? " active" : ""), c.control + ": R" + c.rank + " " + c.tier);
+          pill.type = "button";
+          pill.setAttribute("aria-pressed", isActive ? "true" : "false");
+          const tip = formatReadinessTooltip(c);
+          if (tip) pill.title = tip;
+          pill.addEventListener("click", function () {
+            state.control = state.control === c.control ? "" : c.control;
+            rerender();
+          });
           strip.appendChild(pill);
         });
         if (readiness.runsAsRootAdvisory === true) {
@@ -381,8 +424,7 @@
       }
 
       root.appendChild(renderHeader());
-      const readinessStrip = renderReadinessStrip();
-      if (readinessStrip) root.appendChild(readinessStrip);
+      root.appendChild(readinessStripHost);
       const posturePanel = renderImageContextPanel();
       if (posturePanel) root.appendChild(posturePanel);
       root.appendChild(renderBanner());

@@ -1,4 +1,4 @@
-package io.mazewall.sbob.spring.internal
+package io.mazewall.sbob.adapters.internal
 
 import io.mazewall.sbob.core.DiscoveredHttpEndpoint
 import io.mazewall.sbob.core.MethodSignature
@@ -18,12 +18,12 @@ import java.lang.classfile.MethodModel
  * Extracts Spring Boot Phase B handler, listener, filter, router, actuator, GraphQL, messaging,
  * async, and scheduled roots plus structural Spring AOT generated-class matching.
  */
-internal object SpringBootAnnotationExtractor {
-    internal class ScanState {
-        val phaseBMethods = sortedSetOf<MethodSignature>()
-        val scopedCandidates = mutableListOf<ScopedEntrypointCandidate>()
-        val endpoints = mutableListOf<DiscoveredHttpEndpoint>()
-        val scheduledMethods = sortedSetOf<MethodSignature>()
+public object SpringBootAnnotationExtractor {
+    public class ScanState {
+        public val phaseBMethods: java.util.SortedSet<MethodSignature> = sortedSetOf()
+        public val scopedCandidates: MutableList<ScopedEntrypointCandidate> = mutableListOf()
+        public val endpoints: MutableList<DiscoveredHttpEndpoint> = mutableListOf()
+        public val scheduledMethods: java.util.SortedSet<MethodSignature> = sortedSetOf()
     }
 
     private const val DESC_SPRING_AI_TOOL = "Lorg/springframework/ai/tool/annotation/Tool;"
@@ -107,7 +107,7 @@ internal object SpringBootAnnotationExtractor {
             "Lorg/springframework/web/servlet/function/RouterFunction;",
         )
 
-    fun scanAll(models: Map<String, ClassModel>): ScanState {
+    public fun scanAll(models: Map<String, ClassModel>): ScanState {
         val state = ScanState()
         for ((className, model) in models) {
             scanClass(model, className, models, state)
@@ -115,7 +115,7 @@ internal object SpringBootAnnotationExtractor {
         return state
     }
 
-    fun isSpringAotGeneratedClassName(internalName: String): Boolean {
+    public fun isSpringAotGeneratedClassName(internalName: String): Boolean {
         val simpleName = internalName.substringAfterLast('/')
         if (cglibProxyRegex.matches(simpleName) || aotAccessorRegex.matches(simpleName)) {
             return true
@@ -124,7 +124,7 @@ internal object SpringBootAnnotationExtractor {
         return aotExactSuffixes.any { suffix -> base.length > suffix.length && base.endsWith(suffix) }
     }
 
-    fun isSpringAotCompanionClassName(internalName: String): Boolean {
+    public fun isSpringAotCompanionClassName(internalName: String): Boolean {
         val base = internalName.substringAfterLast('/').substringBefore('$')
         return aotCompanionSuffixes.any { suffix -> base.length > suffix.length && base.endsWith(suffix) }
     }

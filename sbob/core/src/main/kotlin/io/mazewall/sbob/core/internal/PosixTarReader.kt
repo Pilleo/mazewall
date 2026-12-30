@@ -1,19 +1,23 @@
 package io.mazewall.sbob.core.internal
 
+import io.mazewall.sbob.core.OciLayerDecompressor
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.SbobFailureException
+import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.PushbackInputStream
 import java.nio.charset.StandardCharsets
+import java.util.ServiceConfigurationError
+import java.util.ServiceLoader
 import java.util.zip.GZIPInputStream
 
 // @ref: docs/architecture/proposal-sbob-dependency-xray.md
 
 /**
  * Pure-JDK streaming POSIX tar reader supporting ustar, GNU long-name/long-link, PAX extended
- * headers, unsigned/signed checksum verification, magic-byte gzip detection, and fail-closed
- * zstd rejection with zero external dependencies.
+ * headers, unsigned/signed checksum verification, magic-byte gzip detection, and optional
+ * [OciLayerDecompressor] `ServiceLoader` delegation for zstd / `zstd:chunked` streams.
  */
 internal object PosixTarReader {
     const val BLOCK_SIZE: Int = 512
@@ -46,8 +50,6 @@ internal object PosixTarReader {
     private const val BYTE_MASK: Int = 0xFF
     private const val OCTAL_RADIX = 8
     private const val GZIP_MAGIC_LEN = 2
-    private const val ZSTD_MAGIC_LEN = 4
-    private const val ZSTD_MAGIC_IDX_3 = 3
     private const val MAX_ZERO_BLOCKS = 2
     private const val MAX_META_HEADER_BYTES = 4 * 1024 * 1024
     private const val SKIP_BUFFER_BYTES = 8192
@@ -55,10 +57,17 @@ internal object PosixTarReader {
 
     private const val GZIP_MAGIC_0: Byte = 0x1F.toByte()
     private const val GZIP_MAGIC_1: Byte = 0x8B.toByte()
-    private const val ZSTD_MAGIC_0: Byte = 0x28.toByte()
-    private const val ZSTD_MAGIC_1: Byte = 0xB5.toByte()
-    private const val ZSTD_MAGIC_2: Byte = 0x2F.toByte()
-    private const val ZSTD_MAGIC_3: Byte = 0xFD.toByte()
+    private const val ZSTD_ENCODING = "zstd"
+    private const val ZSTD_MAGIC_LEN = 4
+    private const val ZSTD_MAGIC_0 = 0x28
+    private const val ZSTD_MAGIC_1 = 0xB5
+    private const val ZSTD_MAGIC_2 = 0x2F
+    private const val ZSTD_MAGIC_3 = 0xFD
+    private const val ZSTD_SKIPPABLE_MASK = 0xF0
+    private const val ZSTD_SKIPPABLE_0 = 0x50
+    private const val ZSTD_SKIPPABLE_1 = 0x2A
+    private const val ZSTD_SKIPPABLE_2 = 0x4D
+    private const val ZSTD_SKIPPABLE_3 = 0x18
 
     internal data class TarEntryHeader(
         val path: String,
@@ -142,10 +151,11 @@ internal object PosixTarReader {
         }
     }
 
-    /** Detects tar compression by magic bytes, rejecting zstd fail-closed with conversion guidance. */
-    fun openTarStream(
+    /** Detects tar compression by magic bytes, supporting gzip and optional [OciLayerDecompressor] zstd streams. */
+    internal fun openTarStream(
         raw: InputStream,
         sourceLabel: String,
+        decompressorLookup: (String) -> OciLayerDecompressor? = ZstdSpiSupport::loadLayerDecompressor,
     ): InputStream {
         val pushback = PushbackInputStream(raw, BLOCK_SIZE)
         val peek = ByteArray(BLOCK_SIZE)
@@ -153,11 +163,11 @@ internal object PosixTarReader {
         return when {
             n == 0 -> pushback
             isGzipMagic(peek, n) -> wrapGzip(pushback, peek, n, sourceLabel)
-            isZstdMagic(peek, n) ->
-                throw failTar(
-                    "OCI layer uses zstd compression ($sourceLabel), which is not supported in zero-dependency offline mode; " +
-                        "convert with 'skopeo copy ... --dest-compress-format gzip' or 'docker save' uncompressed",
-                )
+            ZstdSpiSupport.isZstdMagic(peek, n) -> {
+                // SUPPRESSION-RATIONALE: [ownership-transfer] Caller owns the returned decompressing InputStream.
+                @Suppress("MissingUseCall")
+                ZstdSpiSupport.wrapZstd(pushback, peek, n, sourceLabel, decompressorLookup)
+            }
             n == BLOCK_SIZE && (isAllZero(peek) || hasValidChecksum(peek)) -> {
                 pushback.unread(peek, 0, n)
                 pushback
@@ -272,16 +282,6 @@ internal object PosixTarReader {
         n: Int,
     ): Boolean = n >= GZIP_MAGIC_LEN && peek[0] == GZIP_MAGIC_0 && peek[1] == GZIP_MAGIC_1
 
-    private fun isZstdMagic(
-        peek: ByteArray,
-        n: Int,
-    ): Boolean =
-        n >= ZSTD_MAGIC_LEN &&
-            peek[0] == ZSTD_MAGIC_0 &&
-            peek[1] == ZSTD_MAGIC_1 &&
-            peek[2] == ZSTD_MAGIC_2 &&
-            peek[ZSTD_MAGIC_IDX_3] == ZSTD_MAGIC_3
-
     private fun wrapGzip(
         pushback: PushbackInputStream,
         peek: ByteArray,
@@ -297,6 +297,122 @@ internal object PosixTarReader {
                 "Corrupt gzip stream in $sourceLabel: ${ex.message.orEmpty()}",
                 cause = ex,
             )
+        }
+    }
+
+    private object ZstdSpiSupport {
+        fun isZstdMagic(
+            peek: ByteArray,
+            n: Int,
+        ): Boolean {
+            if (n < ZSTD_MAGIC_LEN) return false
+            val b0 = peek[0].toInt() and BYTE_MASK
+            val b1 = peek[1].toInt() and BYTE_MASK
+            val b2 = peek[2].toInt() and BYTE_MASK
+            val b3 = peek[3].toInt() and BYTE_MASK
+            val standard = b0 == ZSTD_MAGIC_0 && b1 == ZSTD_MAGIC_1 && b2 == ZSTD_MAGIC_2 && b3 == ZSTD_MAGIC_3
+            val skippable =
+                (b0 and ZSTD_SKIPPABLE_MASK) == ZSTD_SKIPPABLE_0 &&
+                    b1 == ZSTD_SKIPPABLE_1 &&
+                    b2 == ZSTD_SKIPPABLE_2 &&
+                    b3 == ZSTD_SKIPPABLE_3
+            return standard || skippable
+        }
+
+        fun wrapZstd(
+            pushback: PushbackInputStream,
+            peek: ByteArray,
+            n: Int,
+            sourceLabel: String,
+            decompressorLookup: (String) -> OciLayerDecompressor?,
+        ): InputStream {
+            val provider =
+                decompressorLookup(ZSTD_ENCODING)
+                    ?: throw failTar(
+                        "OCI layer uses zstd compression ($sourceLabel), which is not supported without a zstd " +
+                            "OciLayerDecompressor provider; convert with 'skopeo copy ... --dest-compress-format gzip' " +
+                            "or 'docker save' uncompressed",
+                    )
+            pushback.unread(peek, 0, n)
+            // SUPPRESSION-RATIONALE: [ownership-transfer] Caller owns the returned decompressing InputStream.
+            @Suppress("MissingUseCall")
+            return runZstdIo(sourceLabel) {
+                FailClosedDecompressStream(provider.decompress(pushback, sourceLabel), sourceLabel)
+            }
+        }
+
+        private inline fun <T> runZstdIo(
+            sourceLabel: String,
+            block: () -> T,
+        ): T =
+            try {
+                block()
+            } catch (ex: IOException) {
+                throw failZstd(sourceLabel, ex)
+            } catch (
+                // SUPPRESSION-RATIONALE: [fail-closed] Translate any runtime/IO failure from external OciLayerDecompressor providers to exit 23.
+                @Suppress("TooGenericExceptionCaught")
+                ex: RuntimeException,
+            ) {
+                throw failZstd(sourceLabel, ex)
+            }
+
+        private fun findDecompressor(
+            loader: ClassLoader?,
+            encoding: String,
+        ): OciLayerDecompressor? =
+            try {
+                ServiceLoader
+                    .load(OciLayerDecompressor::class.java, loader)
+                    .firstOrNull { it.encoding.equals(encoding, ignoreCase = true) }
+            } catch (ex: ServiceConfigurationError) {
+                throw SbobFailureException(
+                    ExitCode.ERR_INVALID_CONFIGURATION,
+                    "Invalid OciLayerDecompressor service provider configuration: ${ex.message.orEmpty()}",
+                    cause = ex,
+                )
+            }
+
+        fun loadLayerDecompressor(encoding: String): OciLayerDecompressor? {
+            val ownLoader = OciLayerDecompressor::class.java.classLoader
+            findDecompressor(ownLoader, encoding)?.let { return it }
+            val contextLoader = Thread.currentThread().contextClassLoader
+            return if (contextLoader != null && contextLoader !== ownLoader) {
+                findDecompressor(contextLoader, encoding)
+            } else {
+                null
+            }
+        }
+
+        private fun failZstd(
+            sourceLabel: String,
+            cause: Throwable,
+        ): SbobFailureException =
+            SbobFailureException(
+                ExitCode.ERR_UNSUPPORTED_PACKAGING_LAYOUT,
+                "Failed to decompress zstd stream in $sourceLabel: ${cause.message.orEmpty()}",
+                cause = cause,
+            )
+
+        private class FailClosedDecompressStream(
+            delegate: InputStream,
+            private val sourceLabel: String,
+        ) : FilterInputStream(delegate) {
+            override fun read(): Int = runZstdIo(sourceLabel) { super.read() }
+
+            override fun read(
+                b: ByteArray,
+                off: Int,
+                len: Int,
+            ): Int = runZstdIo(sourceLabel) { super.read(b, off, len) }
+
+            override fun skip(n: Long): Long = runZstdIo(sourceLabel) { super.skip(n) }
+
+            override fun available(): Int = runZstdIo(sourceLabel) { super.available() }
+
+            override fun close() {
+                runZstdIo(sourceLabel) { super.close() }
+            }
         }
     }
 

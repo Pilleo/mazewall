@@ -13,11 +13,8 @@ import io.mazewall.sbob.schema.RuntimeKind
 import io.mazewall.sbob.schema.SbobFailureException
 import io.mazewall.sbob.schema.Sha256
 import java.io.IOException
-import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.SimpleFileVisitor
-import java.nio.file.attribute.BasicFileAttributes
 import java.util.TreeMap
 import java.util.TreeSet
 
@@ -34,7 +31,11 @@ internal object XrayArtifactLoader {
     private const val MAX_NESTED_JAR_DEPTH = 3
     private const val MAX_TOTAL_UNPACKED_BYTES: Long = 1024L * 1024L * 1024L
     private const val MAX_LOOSE_CLASS_BYTES: Long = 16L * 1024L * 1024L
+    private const val MAX_CLASS_PATH_ENTRIES = 512
     private const val MIN_MR_VERSION = 9
+    private const val SPRING_BOOT_CLASSES_HEADER = "Spring-Boot-Classes"
+    private const val SPRING_BOOT_LIB_HEADER = "Spring-Boot-Lib"
+    private const val START_CLASS_HEADER = "Start-Class"
     internal const val MAX_SAMPLE_WITNESSES = 5
     internal val trailingVersionRegex = Regex("-[0-9].*$")
     private val nativeLibRegex = Regex(""".*\.(?:so(?:\.\d+)*|dll|dylib)""", RegexOption.IGNORE_CASE)
@@ -48,6 +49,7 @@ internal object XrayArtifactLoader {
         val maxNestedJarDepth: Int = MAX_NESTED_JAR_DEPTH,
         val maxTotalUnpackedBytes: Long = MAX_TOTAL_UNPACKED_BYTES,
         val maxLooseClassBytes: Long = MAX_LOOSE_CLASS_BYTES,
+        val maxClassPathEntries: Int = MAX_CLASS_PATH_ENTRIES,
     )
 
     internal data class LoadedArtifactUnit(
@@ -61,6 +63,8 @@ internal object XrayArtifactLoader {
         val isMultiRelease: Boolean,
         val applicableMrVersions: List<Int>,
         val initialGaps: List<XrayGuaranteeGap>,
+        val startClass: String? = null,
+        val isAutoAppRootCandidate: Boolean = false,
     )
 
     internal data class LoadResult(
@@ -76,6 +80,7 @@ internal object XrayArtifactLoader {
         var totalUnpackedBytes: Long = 0L,
         val units: MutableList<LoadedArtifactUnit> = mutableListOf(),
         val globalGaps: MutableList<XrayGuaranteeGap> = mutableListOf(),
+        val visitedClassPathFiles: MutableSet<Path> = HashSet(),
     )
 
     private data class UnpackedEntries(
@@ -100,10 +105,12 @@ internal object XrayArtifactLoader {
         budgets: LoaderBudgets = LoaderBudgets(),
     ): LoadResult {
         val ctx = LoadContext(hostJdkFeature, pinnedJdkFeature, launchJarLocation = null, budgets = budgets)
+        val normalizedJar = jarPath.toAbsolutePath().normalize()
+        ctx.visitedClassPathFiles.add(XrayArtifactDiscovery.canonicalPathOrSelf(normalizedJar))
         val location = jarPath.fileName?.toString() ?: jarPath.toString()
-        val bytes = readRegularFileBounded(jarPath, location, ctx) ?: return XrayArtifactIdentityLoader.finalizeUnits(ctx)
-        loadArchiveBytes(bytes, location, isLaunchJar = false, ctx = ctx, depth = 0)
-        return XrayArtifactIdentityLoader.finalizeUnits(ctx)
+        val bytes = readRegularFileBounded(jarPath, location, ctx) ?: return finalizeWithQuarkusRoles(ctx)
+        loadArchiveBytes(bytes, location, isLaunchJar = false, ctx = ctx, depth = 0, classPathBaseDir = normalizedJar.parent)
+        return finalizeWithQuarkusRoles(ctx)
     }
 
     fun loadFromDirectory(
@@ -116,12 +123,12 @@ internal object XrayArtifactLoader {
         val ctx = LoadContext(hostJdkFeature, pinnedJdkFeature, launchJarLocation = null, budgets = budgets)
         val archives = mutableListOf<Pair<String, Path>>()
         val looseClasses = mutableListOf<Pair<String, Path>>()
-        walkDirectoryInto(rootAbs, locationPrefix = null, seenCanonicalFiles = null, archives = archives, looseClasses = looseClasses, ctx = ctx)
+        XrayArtifactDiscovery.walkDirectoryInto(rootAbs, locationPrefix = null, seenCanonicalFiles = HashSet(), archives = archives, looseClasses = looseClasses, ctx = ctx)
         archives.sortedBy { it.first }.forEach { (rel, file) ->
             readRegularFileBounded(file, rel, ctx)?.let { loadArchiveBytes(it, rel, isLaunchJar = false, ctx = ctx, depth = 0) }
         }
-        XrayArtifactIdentityLoader.loadLooseClassTrees(looseClasses.sortedBy { it.first }, ctx)
-        return XrayArtifactIdentityLoader.finalizeUnits(ctx)
+        loadLooseClassTreesAsAppRoots(looseClasses.sortedBy { it.first }, ctx)
+        return finalizeWithQuarkusRoles(ctx)
     }
 
     fun loadFromPaths(
@@ -132,193 +139,19 @@ internal object XrayArtifactLoader {
         budgets: LoaderBudgets = LoaderBudgets(),
     ): LoadResult {
         val ctx = LoadContext(hostJdkFeature, pinnedJdkFeature, launchJarLocation = null, budgets = budgets)
-        val normalizedUnique = deduplicatePaths(files, subjectName, ctx)
-        val nameCounts = normalizedUnique.groupingBy { pathDisplayName(it.second, subjectName) }.eachCount()
+        val normalizedUnique = XrayArtifactDiscovery.deduplicatePaths(files, subjectName, ctx)
+        val nameCounts = normalizedUnique.groupingBy { XrayArtifactDiscovery.pathDisplayName(it.second, subjectName) }.eachCount()
         val archives = mutableListOf<Pair<String, Path>>()
         val looseClasses = mutableListOf<Pair<String, Path>>()
         val seenCanonicalFiles = HashSet<Path>()
         for ((canonical, path) in normalizedUnique) {
-            classifyExplicitPath(canonical, path, nameCounts, subjectName, seenCanonicalFiles, archives, looseClasses, ctx)
+            XrayArtifactDiscovery.classifyExplicitPath(canonical, path, nameCounts, subjectName, seenCanonicalFiles, archives, looseClasses, ctx)
         }
         archives.sortedBy { it.first }.forEach { (label, file) ->
             readRegularFileBounded(file, label, ctx)?.let { loadArchiveBytes(it, label, isLaunchJar = false, ctx = ctx, depth = 0) }
         }
-        XrayArtifactIdentityLoader.loadLooseClassTrees(looseClasses.sortedBy { it.first }, ctx)
-        return XrayArtifactIdentityLoader.finalizeUnits(ctx)
-    }
-
-    private fun deduplicatePaths(
-        files: Collection<Path>,
-        subjectName: String,
-        ctx: LoadContext,
-    ): List<Pair<Path, Path>> {
-        val byCanonical = TreeMap<String, Pair<Path, Path>>()
-        val seenMissing = HashSet<Path>()
-        for (raw in files) {
-            val normalized = raw.toAbsolutePath().normalize()
-            val canonical = canonicalPathOrSelf(normalized)
-            val key = canonical.toString().replace('\\', '/')
-            val existing = byCanonical[key]
-            if (existing == null) {
-                if (Files.exists(normalized)) {
-                    byCanonical[key] = canonical to normalized
-                } else if (seenMissing.add(normalized)) {
-                    val label = pathDisplayName(normalized, subjectName)
-                    val reason =
-                        if (Files.isSymbolicLink(normalized)) {
-                            "Broken or non-regular symlink in scan path list"
-                        } else {
-                            "Scan path does not exist"
-                        }
-                    ctx.globalGaps.add(unanalyzedArtifactGap(label, reason))
-                }
-            } else if (!hasRecognizedExtension(existing.second) && hasRecognizedExtension(normalized)) {
-                byCanonical[key] = canonical to normalized
-            }
-        }
-        return byCanonical.values.toList()
-    }
-
-    private fun classifyExplicitPath(
-        canonical: Path,
-        path: Path,
-        nameCounts: Map<String, Int>,
-        subjectName: String,
-        seenCanonicalFiles: MutableSet<Path>,
-        archives: MutableList<Pair<String, Path>>,
-        looseClasses: MutableList<Pair<String, Path>>,
-        ctx: LoadContext,
-    ) {
-        if (Files.isDirectory(path)) {
-            val dirPrefix =
-                canonical
-                    .toString()
-                    .replace('\\', '/')
-                    .trimEnd('/')
-                    .ifEmpty { "/" }
-            walkDirectoryInto(canonical, dirPrefix, seenCanonicalFiles, archives, looseClasses, ctx)
-            return
-        }
-        if (!Files.isRegularFile(path)) {
-            reportNonRegularExplicitPath(path, subjectName, ctx)
-            return
-        }
-        val displayName = pathDisplayName(path, subjectName)
-        val label = if ((nameCounts[displayName] ?: 0) > 1) canonical.toString().replace('\\', '/') else displayName
-        enqueueExplicitFile(canonical, path, label, seenCanonicalFiles, archives, looseClasses)
-    }
-
-    private fun reportNonRegularExplicitPath(
-        path: Path,
-        subjectName: String,
-        ctx: LoadContext,
-    ) {
-        val reason =
-            if (Files.isSymbolicLink(path)) {
-                "Broken or non-regular symlink in scan path list"
-            } else {
-                "Non-regular path in scan path list"
-            }
-        ctx.globalGaps.add(unanalyzedArtifactGap(pathDisplayName(path, subjectName), reason))
-    }
-
-    private fun enqueueExplicitFile(
-        canonical: Path,
-        path: Path,
-        label: String,
-        seenCanonicalFiles: MutableSet<Path>,
-        archives: MutableList<Pair<String, Path>>,
-        looseClasses: MutableList<Pair<String, Path>>,
-    ) {
-        val canonicalName = canonical.fileName?.toString().orEmpty()
-        val isArchive = hasArchiveExtension(label) || hasArchiveExtension(canonicalName)
-        val isClass = !isArchive && (hasClassExtension(label) || hasClassExtension(canonicalName))
-        if ((isArchive || isClass) && seenCanonicalFiles.add(canonical)) {
-            if (isArchive) archives.add(label to path) else looseClasses.add(label to path)
-        }
-    }
-
-    private fun walkDirectoryInto(
-        dirAbs: Path,
-        locationPrefix: String?,
-        seenCanonicalFiles: MutableSet<Path>?,
-        archives: MutableList<Pair<String, Path>>,
-        looseClasses: MutableList<Pair<String, Path>>,
-        ctx: LoadContext,
-    ) {
-        Files.walkFileTree(
-            dirAbs,
-            object : SimpleFileVisitor<Path>() {
-                override fun visitFile(
-                    file: Path,
-                    attrs: BasicFileAttributes,
-                ): FileVisitResult {
-                    val rel = dirAbs.relativize(file).toString().replace('\\', '/')
-                    if (!hasArchiveExtension(rel) && !hasClassExtension(rel)) return FileVisitResult.CONTINUE
-                    val label = if (locationPrefix != null) "$locationPrefix/$rel" else rel
-                    if (seenCanonicalFiles == null || seenCanonicalFiles.add(canonicalPathOrSelf(file))) {
-                        recordDirectoryEntry(label, file, attrs, archives, looseClasses, ctx)
-                    }
-                    return FileVisitResult.CONTINUE
-                }
-
-                override fun visitFileFailed(
-                    file: Path,
-                    exc: IOException,
-                ): FileVisitResult {
-                    val rel = dirAbs.relativize(file).toString().replace('\\', '/')
-                    val label = if (locationPrefix != null) "$locationPrefix/$rel" else rel
-                    ctx.globalGaps.add(unanalyzedArtifactGap(label, "Unreadable path during directory scan: ${exc.javaClass.simpleName}"))
-                    return FileVisitResult.CONTINUE
-                }
-            },
-        )
-    }
-
-    private fun hasArchiveExtension(name: String): Boolean = name.endsWith(".jar", ignoreCase = true) || name.endsWith(".war", ignoreCase = true)
-
-    private fun hasClassExtension(name: String): Boolean = name.endsWith(".class", ignoreCase = true)
-
-    private fun hasRecognizedExtension(path: Path): Boolean {
-        val name = path.fileName?.toString() ?: return false
-        return hasArchiveExtension(name) || hasClassExtension(name)
-    }
-
-    private fun canonicalPathOrSelf(path: Path): Path =
-        try {
-            path.toRealPath()
-        } catch (_: IOException) {
-            path
-        }
-
-    private fun pathDisplayName(
-        path: Path,
-        subjectName: String,
-    ): String = path.fileName?.toString()?.takeIf { it.isNotEmpty() } ?: path.toString().ifEmpty { subjectName }
-
-    private fun recordDirectoryEntry(
-        rel: String,
-        file: Path,
-        attrs: BasicFileAttributes,
-        archives: MutableList<Pair<String, Path>>,
-        looseClasses: MutableList<Pair<String, Path>>,
-        ctx: LoadContext,
-    ) {
-        val isArchive = hasArchiveExtension(rel)
-        val isClass = hasClassExtension(rel)
-        if (!isArchive && !isClass) return
-        when {
-            attrs.isRegularFile -> {
-                if (isArchive) archives.add(rel to file) else looseClasses.add(rel to file)
-            }
-            attrs.isSymbolicLink -> {
-                if (Files.isRegularFile(file)) {
-                    if (isArchive) archives.add(rel to file) else looseClasses.add(rel to file)
-                } else {
-                    ctx.globalGaps.add(unanalyzedArtifactGap(rel, "Broken or non-regular symlink in scan directory"))
-                }
-            }
-        }
+        loadLooseClassTreesAsAppRoots(looseClasses.sortedBy { it.first }, ctx)
+        return finalizeWithQuarkusRoles(ctx)
     }
 
     fun loadFromStagedImage(
@@ -342,11 +175,11 @@ internal object XrayArtifactLoader {
                 isClass -> looseClasses.add(item.virtualPath to item.hostFile)
             }
         }
-        XrayArtifactIdentityLoader.loadLooseClassTrees(looseClasses, ctx)
-        return XrayArtifactIdentityLoader.finalizeUnits(ctx)
+        loadLooseClassTreesAsAppRoots(looseClasses, ctx)
+        return finalizeWithQuarkusRoles(ctx)
     }
 
-    private fun readRegularFileBounded(
+    internal fun readRegularFileBounded(
         path: Path,
         location: String,
         ctx: LoadContext,
@@ -370,6 +203,7 @@ internal object XrayArtifactLoader {
         isLaunchJar: Boolean,
         ctx: LoadContext,
         depth: Int,
+        classPathBaseDir: Path? = null,
     ) {
         if (depth > ctx.budgets.maxNestedJarDepth) {
             ctx.globalGaps.add(unanalyzedArtifactGap(location, "Nested archive depth exceeded limit (${ctx.budgets.maxNestedJarDepth})"))
@@ -377,14 +211,27 @@ internal object XrayArtifactLoader {
         }
         val unpacked = unpackArchive(rawBytes, location, ctx) ?: return
         val sha256 = Sha256.hex(rawBytes)
+        val manifestAttrs = XrayClassfileValidator.parseManifestAttrs(unpacked.entries["META-INF/MANIFEST.MF"])
+        val customLibPrefix = XrayManifestClassPathSupport.normalizeManifestDirPrefix(manifestAttrs[SPRING_BOOT_LIB_HEADER])
+        val customClassesPrefix = XrayManifestClassPathSupport.normalizeManifestDirPrefix(manifestAttrs[SPRING_BOOT_CLASSES_HEADER])
         val nestedJars = unpacked.entries.entries
-            .filter { (name, _) -> isDirectNestedJar(name) }
+            .filter { (name, _) -> isDirectNestedJar(name, customLibPrefix) }
             .sortedBy { it.key }
         if (nestedJars.isNotEmpty()) {
-            decomposeNestedArchive(nestedJars, unpacked, location, sha256, ctx, depth)
+            decomposeNestedArchive(nestedJars, unpacked, location, sha256, customLibPrefix, customClassesPrefix, ctx, depth)
         } else {
             if (!recordUnpackedBudget(unpacked.entries, location, ctx)) return
             buildUnitFromEntries(unpacked.entries, location, sha256, isLaunchJar, unpacked.fallbackWarning, ctx)
+            if (depth == 0 && classPathBaseDir != null) {
+                XrayManifestClassPathSupport.expandManifestClassPath(
+                    manifestAttrs["Class-Path"],
+                    classPathBaseDir,
+                    ctx,
+                    depth + 1,
+                ) { bytes, relLabel, nextDepth ->
+                    loadArchiveBytes(bytes, relLabel, isLaunchJar = false, ctx = ctx, depth = nextDepth, classPathBaseDir = null)
+                }
+            }
         }
     }
 
@@ -454,16 +301,22 @@ internal object XrayArtifactLoader {
         unpacked: UnpackedEntries,
         location: String,
         sha256: String,
+        customLibPrefix: String?,
+        customClassesPrefix: String?,
         ctx: LoadContext,
         depth: Int,
     ) {
         val outerEntries = TreeMap<String, ByteArray>()
-        unpacked.entries.forEach { (name, bytes) -> if (!isDirectNestedJar(name)) outerEntries[name] = bytes }
+        unpacked.entries.forEach { (name, bytes) -> if (!isDirectNestedJar(name, customLibPrefix)) outerEntries[name] = bytes }
         if (!recordUnpackedBudget(outerEntries, location, ctx)) return
         nestedJars.forEach { (nestedName, nestedBytes) ->
             loadArchiveBytes(nestedBytes, "$location!/$nestedName", isLaunchJar = false, ctx = ctx, depth = depth + 1)
         }
-        val outerClassPrefix = outerClassPrefixes.firstOrNull { p -> outerEntries.keys.any { it.startsWith(p) && it.endsWith(".class", ignoreCase = true) } }
+        val effectiveOuterPrefixes = listOfNotNull(customClassesPrefix) + outerClassPrefixes
+        val outerClassPrefix =
+            effectiveOuterPrefixes.firstOrNull { p ->
+                outerEntries.keys.any { it.startsWith(p) && it.endsWith(".class", ignoreCase = true) }
+            }
         val mainAttrs = XrayClassfileValidator.parseManifestAttrs(outerEntries["META-INF/MANIFEST.MF"])
         val isMultiRelease = mainAttrs["Multi-Release"]?.equals("true", ignoreCase = true) == true
         val mainClass = if (outerClassPrefix != null) mainAttrs["Main-Class"] else null
@@ -482,7 +335,16 @@ internal object XrayArtifactLoader {
         val hasOuterContent = hasEmittableOuterContent(outerClassPrefix, filteredOuter.keys, isMultiRelease)
         if (hasOuterContent) {
             val outerLoc = if (outerClassPrefix != null) "$location!/${outerClassPrefix.removeSuffix("/")}" else "$location!/classes"
-            buildUnitFromEntries(filteredOuter, outerLoc, sha256, isAppOverride = true, unpacked.fallbackWarning, ctx)
+            buildUnitFromEntries(
+                entries = filteredOuter,
+                location = outerLoc,
+                sha256 = sha256,
+                isAppOverride = true,
+                fallbackWarning = unpacked.fallbackWarning,
+                ctx = ctx,
+                effectiveOuterPrefixes = effectiveOuterPrefixes,
+                isAutoAppRootCandidate = outerClassPrefix != null,
+            )
         } else if (unpacked.fallbackWarning != null) {
             ctx.globalGaps.add(zipHygieneFallbackGap(location, unpacked.fallbackWarning))
         }
@@ -526,13 +388,18 @@ internal object XrayArtifactLoader {
         isAppOverride: Boolean,
         fallbackWarning: String?,
         ctx: LoadContext,
+        effectiveOuterPrefixes: List<String> = outerClassPrefixes,
+        isAutoAppRootCandidate: Boolean = false,
     ) {
         val mainAttrs = XrayClassfileValidator.parseManifestAttrs(entries["META-INF/MANIFEST.MF"])
+        val mainClass = mainAttrs["Main-Class"]?.trim()
+        val effectiveIsAppOverride = isAppOverride && mainClass != XrayManifestClassPathSupport.QUARKUS_ENTRY_POINT
+        val startClass = mainAttrs[START_CLASS_HEADER]?.trim()?.takeIf { it.isNotEmpty() }
         val isMultiRelease = mainAttrs["Multi-Release"]?.equals("true", ignoreCase = true) == true
         val partition = EntryPartition()
-        entries.forEach { (rawName, bytes) -> classifyEntry(rawName, bytes, isMultiRelease, ctx, partition) }
+        entries.forEach { (rawName, bytes) -> classifyEntry(rawName, bytes, isMultiRelease, effectiveOuterPrefixes, ctx, partition) }
         val (coords, moduleName) = XrayArtifactIdentityLoader.extractCoordinates(entries, mainAttrs, partition.moduleNameFromInfo)
-        val roles = XrayArtifactIdentityLoader.detectRoles(entries, mainAttrs, coords, isAppOverride)
+        val roles = XrayArtifactIdentityLoader.detectRoles(entries, mainAttrs, coords, effectiveIsAppOverride)
         val unitGaps = mutableListOf<XrayGuaranteeGap>()
         val (id, version, embedded) = XrayArtifactIdentityLoader.resolveIdentity(location, coords, moduleName, roles, unitGaps)
         appendUnitWarnings(id, fallbackWarning, partition.badClassWitnesses, unitGaps)
@@ -547,24 +414,40 @@ internal object XrayArtifactLoader {
                 partition.versionedClasses,
             )
         val identity = UniverseIdentity(RuntimeKind.HOTSPOT_AOT, PackagingLayout.FAT_JAR, location.substringAfterLast('/'), mainAttrs, sha256, sha256, false)
-        ctx.units.add(LoadedArtifactUnit(id, version, sha256, location, embedded, roles, SnapshotUniverse(identity, index), isMultiRelease, partition.mrVersions.toList(), unitGaps))
+        ctx.units.add(
+            LoadedArtifactUnit(
+                id = id,
+                version = version,
+                sha256 = sha256,
+                location = location,
+                embeddedCoordinates = embedded,
+                roles = roles,
+                universe = SnapshotUniverse(identity, index),
+                isMultiRelease = isMultiRelease,
+                applicableMrVersions = partition.mrVersions.toList(),
+                initialGaps = unitGaps,
+                startClass = startClass,
+                isAutoAppRootCandidate = isAutoAppRootCandidate && effectiveIsAppOverride,
+            ),
+        )
     }
 
     private fun classifyEntry(
         rawName: String,
         bytes: ByteArray,
         isMultiRelease: Boolean,
+        effectiveOuterPrefixes: List<String>,
         ctx: LoadContext,
         partition: EntryPartition,
     ) {
-        val isRootMod = rawName == "module-info.class" || outerClassPrefixes.any { rawName.equals("${it}module-info.class", ignoreCase = true) }
+        val isRootMod = rawName == "module-info.class" || effectiveOuterPrefixes.any { rawName.equals("${it}module-info.class", ignoreCase = true) }
         val isClass = rawName.endsWith(".class", ignoreCase = true)
         when {
             isRootMod -> partition.moduleNameFromInfo = partition.moduleNameFromInfo ?: XrayClassfileValidator.parseModuleInfoName(bytes)
             isMultiRelease && rawName.startsWith("META-INF/versions/") && isClass ->
-                handleVersionedClass(rawName, bytes, ctx, partition)
+                handleVersionedClass(rawName, bytes, effectiveOuterPrefixes, ctx, partition)
             isClass && !rawName.startsWith("META-INF/") -> {
-                val stripped = outerClassPrefixes.firstOrNull { rawName.startsWith(it) }?.let { rawName.removePrefix(it) } ?: rawName
+                val stripped = effectiveOuterPrefixes.firstOrNull { rawName.startsWith(it) }?.let { rawName.removePrefix(it) } ?: rawName
                 val internal = stripped.dropLast(".class".length)
                 if (XrayClassfileValidator.validateClassfile(bytes, internal, ctx.hostJdkFeature, partition.badClassWitnesses, rawName)) {
                     partition.classBytes[internal] = bytes
@@ -602,6 +485,7 @@ internal object XrayArtifactLoader {
     private fun handleVersionedClass(
         rawName: String,
         bytes: ByteArray,
+        effectiveOuterPrefixes: List<String>,
         ctx: LoadContext,
         partition: EntryPartition,
     ) {
@@ -619,7 +503,7 @@ internal object XrayArtifactLoader {
             }
             ver > ctx.hostJdkFeature -> partition.badClassWitnesses.add("$rawName (MR v$ver > host JDK ${ctx.hostJdkFeature})")
             else -> {
-                val stripped = outerClassPrefixes.firstOrNull { relPath.startsWith(it) }?.let { relPath.removePrefix(it) } ?: relPath
+                val stripped = effectiveOuterPrefixes.firstOrNull { relPath.startsWith(it) }?.let { relPath.removePrefix(it) } ?: relPath
                 val internal = if (stripped.endsWith(".class", ignoreCase = true)) stripped.dropLast(".class".length) else stripped
                 if (XrayClassfileValidator.validateClassfile(bytes, internal, ctx.hostJdkFeature, partition.badClassWitnesses, rawName)) {
                     partition.versionedClasses.computeIfAbsent(internal) { TreeMap() }[ver] = bytes
@@ -629,8 +513,30 @@ internal object XrayArtifactLoader {
         }
     }
 
-    private fun isDirectNestedJar(name: String): Boolean =
-        name.endsWith(".jar", ignoreCase = true) && nestedLibPrefixes.any { prefix -> name.startsWith(prefix) && !name.removePrefix(prefix).contains('/') }
+    private fun loadLooseClassTreesAsAppRoots(
+        looseClasses: List<Pair<String, Path>>,
+        ctx: LoadContext,
+    ) {
+        val startIndex = ctx.units.size
+        XrayArtifactIdentityLoader.loadLooseClassTrees(looseClasses, ctx)
+        for (i in startIndex until ctx.units.size) {
+            ctx.units[i] = ctx.units[i].copy(isAutoAppRootCandidate = true)
+        }
+    }
+
+    private fun finalizeWithQuarkusRoles(ctx: LoadContext): LoadResult {
+        XrayManifestClassPathSupport.applyQuarkusFastJarRoles(ctx)
+        return XrayArtifactIdentityLoader.finalizeUnits(ctx)
+    }
+
+    private fun isDirectNestedJar(
+        name: String,
+        customLibPrefix: String? = null,
+    ): Boolean {
+        if (!name.endsWith(".jar", ignoreCase = true)) return false
+        val prefixes = if (customLibPrefix != null) listOf(customLibPrefix) + nestedLibPrefixes else nestedLibPrefixes
+        return prefixes.any { prefix -> name.startsWith(prefix) && !name.removePrefix(prefix).contains('/') }
+    }
 
     private fun zipHygieneFallbackGap(
         subject: String,

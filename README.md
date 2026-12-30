@@ -19,7 +19,7 @@ See the [preview scope and compatibility policy](STABILITY.md).
 | A Spring Boot 4.2+ AOT application needs an offline, sealed static capability ceiling with `-javaagent` Stage K0 + Stage K1 ratchet and explicit scoped enclaves. | Use the `io.mazewall.sbob` Gradle plugin, `:sbob:agent`, and `:sbob:spring-boot`. See the [SBoB for Spring Boot guide](docs/guides/sbob-spring-boot.md). |
 | You want CI tests to catch leaked HTTP/gRPC calls, synchronous dual-writes, or 2nd HikariCP sockets inside DB transactions. | Use [`ScopedProfiler`](#quickstart-verify-transaction-tcp-io-scopedbillofbehavior-experimental) (`ScopedProfiler.capture`, `@MazewallExperimental`). Zero `-javaagent`; works under container `RuntimeDefault` seccomp. |
 | You want CI tests to catch external I/O, DNS/disk leaks, native carrier stalls (FFM/JNI), orphaned async writes, check-then-act races, or hidden C++/lock `futex` contention. | Use [`TestProfiler`](docs/guides/testing-with-mazewall.md) (`@MazewallExperimental`, Layer 2 `seccomp_unotify`). See the [Testing with Mazewall guide](docs/guides/testing-with-mazewall.md). |
-| You want to inspect what OS capabilities JARs, class directories, rootfs trees, or OCI/Docker images can invoke — compare candidate libraries side by side, or block capability escalations in CI PRs — completely offline on any OS. | Use [`sbob xray`](docs/architecture/proposal-sbob-dependency-xray.md) / `xraySbob` (nutrition label in `text`, `markdown`, `json`, interactive `html`, app-reachable tracing via `--entry-class`/`--app-package`, union-only `--extra-sinks`), [`sbob xray-compare`](docs/architecture/proposal-sbob-dependency-xray.md#57-library-comparison-sbob-xray-compare), [`sbob xray-diff`](docs/architecture/proposal-sbob-xray-diff.md) / `xrayDiffSbob` (lockfile & PR diff guard with advisory `--policy`, `sarif`, `--github-summary`, `--update-baseline`), and the composite action [`.github/actions/sbob-xray/action.yml`](.github/actions/sbob-xray/action.yml). |
+| You want to inspect what OS capabilities JARs, class directories, rootfs trees, or OCI/Docker images can invoke — compare candidate libraries side by side, or block capability escalations in CI PRs — completely offline on any OS. | Use the [SBoB X-Ray guide](docs/guides/sbob-xray.md) and [60-second X-Ray quickstart](#quickstart-audit-a-jar-image-or-maven-library-in-60-seconds-sbob-xray) (`sbob xray app.jar`, `--gav` comparison, `sbob xray-diff`, `xraySbob` / `xrayDiffSbob`, and [`.github/actions/sbob-xray/action.yml`](.github/actions/sbob-xray/action.yml)). |
 
 Owned workers share the host heap and the process descriptor table. Landlock
 can deny opening a path while a descriptor opened earlier still grants access.
@@ -33,6 +33,32 @@ and replacement paths must stay eligible under the
 [Portal launch rules](docs/architecture/portals.md#architecture).
 Review what the worker receives at startup and in each call, and validate
 replies before using them in the host.
+
+## Quickstart: Audit a JAR, image, or Maven library in 60 seconds (`sbob xray`)
+
+Run offline capability X-Rays on **macOS, Linux, or Windows** with zero code
+changes, no `-javaagent`, and no Linux kernel requirements. Release archives
+(`sbob-cli-<version>-<os>-<arch>.tar.gz` / `.zip`), `jbang sbob@Pilleo/mazewall`,
+and `ghcr.io/pilleo/mazewall/sbob` ship on tagged releases (`v*`); from source, build
+`./gradlew :sbob:cli:cliJlinkImage`.
+
+```bash
+# Scan a Spring Boot / Quarkus fast-jar or OCI/Docker image (incl. .tar.zst layers)
+sbob xray build/libs/app.jar --html-out xray.html
+
+# Compare Maven Central candidates side by side (transitive compile + runtime closure)
+sbob xray-compare \
+  --gav com.fasterxml.jackson.core:jackson-databind:2.18.2 \
+  --gav com.google.code.gson:gson:2.11.0 \
+  --html-out compare.html
+
+# Diff two versions and fail CI (exit 14) on capability escalation
+sbob xray-diff before.jar after.jar --fail-on-escalation --html-out diff.html
+```
+
+See the [SBoB X-Ray guide](docs/guides/sbob-xray.md) for the guarantee banner,
+clickable `R0`–`R6` readiness pills, `--maven-repo` privacy behavior,
+`xray-policy.yaml`, GitHub Actions, Gradle tasks, and exit codes.
 
 ## Quickstart: Process-wide lockdown
 
@@ -492,7 +518,7 @@ and regression checks.
 | Auto-generate a policy from my workload | [profiler/README.md](profiler/README.md) |
 | Test services for I/O leaks, carrier stalls, races, and lock contention | [docs/guides/testing-with-mazewall.md](docs/guides/testing-with-mazewall.md) |
 | Seal and enforce a Spring Boot 4.2+ AOT app with SBoB | [docs/guides/sbob-spring-boot.md](docs/guides/sbob-spring-boot.md) |
-| Audit JARs or OCI images offline with a capability nutrition label, library comparison, and CI diff guard | [`sbob xray`](docs/architecture/proposal-sbob-dependency-xray.md) / `xraySbob`, [`sbob xray-compare`](docs/architecture/proposal-sbob-dependency-xray.md#57-library-comparison-sbob-xray-compare), [`sbob xray-diff`](docs/architecture/proposal-sbob-xray-diff.md) / `xrayDiffSbob`, and [`.github/actions/sbob-xray/action.yml`](.github/actions/sbob-xray/action.yml) |
+| Audit JARs, OCI images, or Maven libraries offline with a capability nutrition label, comparison matrix, and CI diff guard | [docs/guides/sbob-xray.md](docs/guides/sbob-xray.md) |
 | Run the 5-row profile-first Zip-Slip, SSRF, and SQLi-limit demo matrix | [Demo README](demos/vulnerable-web-app/README.md) |
 | Understand the threat model and what it can't stop | [docs/architecture/security-model.md](docs/architecture/security-model.md) |
 | Reproduce the documented demonstrations | [docs/REPRODUCING_RESULTS.md](docs/REPRODUCING_RESULTS.md) |

@@ -1,5 +1,9 @@
 package io.mazewall.build
 
+import org.gradle.api.Project
+import org.gradle.api.tasks.compile.JavaCompile
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 import java.lang.management.ManagementFactory
 
 object BuildPolicy {
@@ -7,6 +11,7 @@ object BuildPolicy {
     const val VERSION = "0.1.0-SNAPSHOT"
     const val TOOLCHAIN_VERSION = 25
     const val RELEASE_VERSION = 25
+    const val COMPAT_JAVA_RELEASE: Int = 17
     const val DEFAULT_TEST_HEAP = "256m"
     const val DEFAULT_TEST_MIN_HEAP = "128m"
     const val DEFAULT_TEST_FORKS = "1"
@@ -79,4 +84,17 @@ object BuildPolicy {
         isCi: Boolean,
         cpus: Int,
     ): Int = if (isCi) (if (cpus >= 8) 2 else 1) else (cpus / 3).coerceIn(2, 4)
+}
+
+fun Project.configureJvmRelease(release: Int) {
+    tasks.withType(JavaCompile::class.java).configureEach {
+        options.release.set(release)
+    }
+    plugins.withId("org.jetbrains.kotlin.jvm") {
+        tasks.withType(KotlinCompile::class.java).configureEach {
+            compilerOptions {
+                jvmTarget.set(JvmTarget.fromTarget(release.toString()))
+            }
+        }
+    }
 }

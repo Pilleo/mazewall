@@ -25,6 +25,7 @@ lincheck = "4.0"
 micronaut = "5.2.11"
 sqliteJdbc = "3.55.0.0"
 javaxAnnotationApi = "1.3.2"
+zstdJni = "1.6.0-3"
 
 [libraries]
 kotlinGradlePlugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
@@ -60,6 +61,7 @@ jazzer-junit = { module = "com.code-intelligence:jazzer-junit", version.ref = "j
 lincheck = { module = "org.jetbrains.lincheck:lincheck", version.ref = "lincheck" }
 sqlite-jdbc = { module = "org.xerial:sqlite-jdbc", version.ref = "sqliteJdbc" }
 javax-annotation-api = { module = "javax.annotation:javax.annotation-api", version.ref = "javaxAnnotationApi" }
+zstd-jni = { module = "com.github.luben:zstd-jni", version.ref = "zstdJni" }
 
 [plugins]
 kotlin = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

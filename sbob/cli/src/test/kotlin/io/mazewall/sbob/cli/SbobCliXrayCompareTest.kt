@@ -133,8 +133,12 @@ class SbobCliXrayCompareTest {
         assertEquals(ExitCode.ERR_INVALID_CONFIGURATION.code, runCli("xray-compare", "--jar", jar.toString()).first)
         assertEquals(ExitCode.ERR_INVALID_CONFIGURATION.code, runCli("xray-compare", "--report", report.toString()).first)
         assertEquals(
-            ExitCode.ERR_INVALID_CONFIGURATION.code,
+            0,
             runCli("xray-compare", "--report", report.toString(), "--report", report.toString(), "--format", "html").first,
+        )
+        assertEquals(
+            ExitCode.ERR_INVALID_CONFIGURATION.code,
+            runCli("xray-compare", "--report", report.toString(), "--report", report.toString(), "--format", "sarif").first,
         )
 
         val dupOut = tempDir.resolve("dup.json")

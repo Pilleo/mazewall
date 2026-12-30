@@ -11,6 +11,21 @@ and [choose a boundary for your operation](https://github.com/Pilleo/mazewall/bl
 
 The articles also cover experimental per-thread sandboxing and Landlock.
 
+## Try in 60 Seconds: Dependency & Container X-Ray (Any OS)
+
+Inspect OS capabilities of JARs, OCI/Docker images, and Maven Central libraries
+offline on macOS, Linux, or Windows (release archives, JBang, and GHCR ship on
+tagged `v*` releases; from source, run `./gradlew :sbob:cli:cliJlinkImage`):
+
+```bash
+sbob xray build/libs/app.jar --html-out xray.html
+sbob xray-compare --gav com.fasterxml.jackson.core:jackson-databind:2.18.2 --gav com.google.code.gson:gson:2.11.0 --html-out compare.html
+sbob xray-diff before.jar after.jar --fail-on-escalation --html-out diff.html
+```
+
+Read the [SBoB Dependency X-Ray Guide](guides/sbob-xray.html) for readiness
+pills (`R0`–`R6`), `--maven-repo`, advisory policies, CI gating, and exit codes.
+
 ## Read the Article Series
 
 1. **[Prologue: The History of Linux Trust Issues (And Why You Should Develop Them Too)](presentation/article0a-history.html)**  
@@ -39,4 +54,4 @@ The articles also cover experimental per-thread sandboxing and Landlock.
 ## Repository
 
 - **Source & Quick Start:** [github.com/Pilleo/mazewall](https://github.com/Pilleo/mazewall)
-- **Design Docs:** [Process Portals](architecture/portals.html) | [Portal Service Isolation](guides/portal-service-isolation.html) | [SBoB for Spring Boot](guides/sbob-spring-boot.html) | [Testing with Mazewall](guides/testing-with-mazewall.html) | [ADR-007: Library Capability Summaries](decisions/ADR-007-library-capability-summaries-over-bytecode-heuristics.html) | [Enforcer BPF](architecture/enforcer-bpf.html) | [Security Model](architecture/security-model.html) | [Architecture Overview](architecture/overview.html) | [Roadmap](plans/ROADMAP.html) | [Documentation Standards](architecture/documentation-standards.html)
+- **Design Docs:** [SBoB Dependency X-Ray](guides/sbob-xray.html) | [Process Portals](architecture/portals.html) | [Portal Service Isolation](guides/portal-service-isolation.html) | [SBoB for Spring Boot](guides/sbob-spring-boot.html) | [Testing with Mazewall](guides/testing-with-mazewall.html) | [ADR-007: Library Capability Summaries](decisions/ADR-007-library-capability-summaries-over-bytecode-heuristics.html) | [Enforcer BPF](architecture/enforcer-bpf.html) | [Security Model](architecture/security-model.html) | [Architecture Overview](architecture/overview.html) | [Roadmap](plans/ROADMAP.html) | [Documentation Standards](architecture/documentation-standards.html)

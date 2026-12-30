@@ -135,7 +135,18 @@ internal object XrayReportJsonCodec {
 
     private val allowedReadinessKeys = setOf("runsAsRootAdvisory", "controls")
     private val allowedReadinessControlKeys =
-        setOf("control", "tier", "rank", "blockingArtifacts", "clinitBlockerCount", "nonClinitBlockerCount", "caveats", "rationale")
+        setOf(
+            "control",
+            "tier",
+            "rank",
+            "blockingArtifacts",
+            "appReachableBlockingArtifacts",
+            "jarOnlyBlockingArtifacts",
+            "clinitBlockerCount",
+            "nonClinitBlockerCount",
+            "caveats",
+            "rationale",
+        )
 
     /** Validates optional `enforcementReadiness` payload strictly; runtime `XrayReport.enforcementReadiness()` recomputes authoritatively. */
     private fun validateEnforcementReadiness(obj: JsonObject) {
@@ -193,6 +204,12 @@ internal object XrayReportJsonCodec {
             }
         }
         val _ = reqStrictStringList(ctrl, "blockingArtifacts", ctx)
+        if ("appReachableBlockingArtifacts" in ctrl) {
+            val _ = reqStrictStringList(ctrl, "appReachableBlockingArtifacts", ctx)
+        }
+        if ("jarOnlyBlockingArtifacts" in ctrl) {
+            val _ = reqStrictStringList(ctrl, "jarOnlyBlockingArtifacts", ctx)
+        }
         val _ = reqNonNegativeInt(ctrl, "clinitBlockerCount", ctx)
         val _ = reqNonNegativeInt(ctrl, "nonClinitBlockerCount", ctx)
         val _ = reqStrictStringList(ctrl, "caveats", ctx)

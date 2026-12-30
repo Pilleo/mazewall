@@ -19,6 +19,7 @@ The `:sbob:*` modules implement static Software Bill of Behavior (SBoB) analysis
 
 ## Architecture specs (`read_if`)
 
+- Dependency X-Ray guide: [docs/guides/sbob-xray.md](../docs/guides/sbob-xray.md)
 - Spring Boot guide: [docs/guides/sbob-spring-boot.md](../docs/guides/sbob-spring-boot.md)
 - Static generator: [docs/architecture/proposal-sbob-static-generator.md](../docs/architecture/proposal-sbob-static-generator.md)
 - Dependency X-Ray (`sbob xray` / `xraySbob`): [docs/architecture/proposal-sbob-dependency-xray.md](../docs/architecture/proposal-sbob-dependency-xray.md)

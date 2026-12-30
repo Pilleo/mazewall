@@ -4,12 +4,19 @@ import java.util.Locale
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
+internal data class OrderedCliInput(
+    val kind: String,
+    val value: String,
+)
+
 internal data class ParsedCliArgs(
     val subcommand: String,
     val singleFlags: Map<String, String>,
     val multiFlags: Map<String, List<String>>,
     val booleanFlags: Set<String>,
     val seenBooleanFlags: Set<String> = booleanFlags,
+    val positionals: List<String> = emptyList(),
+    val orderedInputs: List<OrderedCliInput> = emptyList(),
 ) {
     fun requiredSingle(flag: String): String =
         singleFlags[flag]?.takeIf { it.isNotEmpty() }
@@ -32,6 +39,7 @@ internal object CliArgsParser {
             "classes-dir",
             "dependency-jar",
             "extra-sinks",
+            "maven-repo",
             "metadata-repo",
             "observe-report",
             "profile",
@@ -40,7 +48,14 @@ internal object CliArgsParser {
         )
     private val perCommandRepeatableFlags: Map<String, Set<String>> =
         mapOf(
-            "xray-compare" to setOf("jar"),
+            "xray-compare" to setOf("gav", "jar"),
+        )
+    private val orderedInputFlags = setOf("gav", "jar", "report")
+    private val positionalArityByCommand: Map<String, IntRange> =
+        mapOf(
+            "xray" to 0..1,
+            "xray-diff" to 0..2,
+            "xray-compare" to 0..Int.MAX_VALUE,
         )
     private val switchFlags =
         setOf(
@@ -48,8 +63,8 @@ internal object CliArgsParser {
             "assert-vendor",
             "fail-on-escalation",
             "fail-on-escape",
-            "help",
             "no-builtin-library-summaries",
+            "no-transitive",
             "require-readonly-mount",
             "update-baseline",
         )
@@ -75,6 +90,7 @@ internal object CliArgsParser {
             "waivers",
         )
     private val universeFlags = setOf("jar", "extracted-root", "classpath-dir", "classes-dir", "dependency-jar")
+    private val gavFlags = setOf("gav", "m2-cache", "maven-repo", "no-transitive")
 
     private val allowedFlagsByCommand: Map<String, Set<String>> =
         mapOf(
@@ -97,65 +113,76 @@ internal object CliArgsParser {
                         "trace",
                     )
             ),
-            "xray" to setOf(
-                "allow-partial",
-                "app-package",
-                "dir",
-                "entry-class",
-                "extra-sinks",
-                "format",
-                "html-out",
-                "image",
-                "image-tag",
-                "jar",
-                "json-out",
-                "markdown-out",
-                "max-witnesses",
-                "output",
-                "platform",
-                "rootfs-dir",
-                "target-jdk-home",
-                "text-out",
+            "xray" to (
+                gavFlags +
+                    setOf(
+                        "allow-partial",
+                        "app-package",
+                        "dir",
+                        "entry-class",
+                        "extra-sinks",
+                        "format",
+                        "html-out",
+                        "image",
+                        "image-tag",
+                        "jar",
+                        "json-out",
+                        "markdown-out",
+                        "max-witnesses",
+                        "output",
+                        "platform",
+                        "rootfs-dir",
+                        "target-jdk-home",
+                        "text-out",
+                    )
             ),
-            "xray-diff" to setOf(
-                "allow-partial",
-                "app-package",
-                "baseline",
-                "candidate",
-                "dir",
-                "entry-class",
-                "extra-sinks",
-                "fail-on-escalation",
-                "format",
-                "github-summary",
-                "image",
-                "image-tag",
-                "jar",
-                "json-out",
-                "markdown-out",
-                "max-witnesses",
-                "output",
-                "platform",
-                "policy",
-                "rootfs-dir",
-                "sarif-out",
-                "target-jdk-home",
-                "text-out",
-                "update-baseline",
-                "write-candidate",
+            "xray-diff" to (
+                gavFlags +
+                    setOf(
+                        "allow-partial",
+                        "app-package",
+                        "baseline",
+                        "candidate",
+                        "dir",
+                        "entry-class",
+                        "extra-sinks",
+                        "fail-on-escalation",
+                        "format",
+                        "github-summary",
+                        "html-out",
+                        "image",
+                        "image-tag",
+                        "jar",
+                        "json-out",
+                        "markdown-out",
+                        "max-witnesses",
+                        "output",
+                        "platform",
+                        "policy",
+                        "rootfs-dir",
+                        "sarif-out",
+                        "target-jdk-home",
+                        "text-out",
+                        "update-baseline",
+                        "write-candidate",
+                    )
             ),
-            "xray-compare" to setOf(
-                "allow-partial",
-                "extra-sinks",
-                "format",
-                "jar",
-                "json-out",
-                "markdown-out",
-                "max-witnesses",
-                "output",
-                "report",
-                "target-jdk-home",
-                "text-out",
+            "xray-compare" to (
+                gavFlags +
+                    setOf(
+                        "allow-partial",
+                        "extra-sinks",
+                        "format",
+                        "html-out",
+                        "jar",
+                        "json-out",
+                        "markdown-out",
+                        "max-witnesses",
+                        "output",
+                        "report",
+                        "target-jdk-home",
+                        "text-out",
+                    )
             ),
             "seal-jar" to (generatorFlags + setOf("input-jar", "output-jar")),
             "seal-classpath-dir" to (generatorFlags + setOf("input-dir", "output-dir")),
@@ -183,12 +210,15 @@ internal object CliArgsParser {
 
     private class ParseState(
         val subcommand: String,
-        val allowedFlags: Set<String>?,
+        val allowedFlags: Set<String>,
     ) {
         val singles = linkedMapOf<String, String>()
         val multis = linkedMapOf<String, MutableList<String>>()
         val switches = linkedSetOf<String>()
         val seenSwitches = linkedSetOf<String>()
+        val positionals = mutableListOf<String>()
+        val orderedInputs = mutableListOf<OrderedCliInput>()
+        var endOfOptions: Boolean = false
     }
 
     fun parse(args: List<String>): ParsedCliArgs {
@@ -197,16 +227,50 @@ internal object CliArgsParser {
         }
         val first = args.first()
         if (first == "--help" || first == "-h") {
+            require(args.size == 1) { "Unexpected argument '${args[1]}' after '$first'" }
             return ParsedCliArgs("help", emptyMap(), emptyMap(), setOf("help"))
         }
-        val allowed = allowedFlagsByCommand[first]
+        if (first == "--version" || first == "-V") {
+            require(args.size == 1) { "Unexpected argument '${args[1]}' after '$first'" }
+            return ParsedCliArgs("version", emptyMap(), emptyMap(), setOf("version"))
+        }
+        val allowed = allowedFlagsByCommand[first] ?: throw IllegalArgumentException("Unknown subcommand '$first'")
         val state = ParseState(first, allowed)
         var index = 1
         while (index < args.size) {
             index += consumeToken(args[index], args.getOrNull(index + 1), state)
         }
-        require(allowed != null || "help" in state.switches) { "Unknown subcommand '$first'" }
-        return ParsedCliArgs(state.subcommand, state.singles, state.multis, state.switches, state.seenSwitches.toSet())
+        if ("help" in state.switches) {
+            require(state.positionals.isEmpty()) {
+                "Unexpected positional argument '${state.positionals.first()}' with '--help' for command '$first'"
+            }
+        }
+        validatePositionalArity(first, state.positionals.size)
+        return ParsedCliArgs(
+            state.subcommand,
+            state.singles,
+            state.multis,
+            state.switches,
+            state.seenSwitches.toSet(),
+            state.positionals.toList(),
+            state.orderedInputs.toList(),
+        )
+    }
+
+    private fun validatePositionalArity(
+        subcommand: String,
+        count: Int,
+    ) {
+        val arity = positionalArityByCommand[subcommand] ?: 0..0
+        require(count in arity) {
+            val expected =
+                when (arity.last) {
+                    0 -> "no positional arguments"
+                    Int.MAX_VALUE -> "positional target arguments"
+                    else -> "at most ${arity.last} positional argument(s)"
+                }
+            "Command '$subcommand' accepts $expected (got $count)"
+        }
     }
 
     private fun consumeToken(
@@ -214,10 +278,35 @@ internal object CliArgsParser {
         next: String?,
         state: ParseState,
     ): Int {
-        if (token == "-h") {
-            recordSwitch("help", true, state)
-            return 1
+        val allowsPositionals = (positionalArityByCommand[state.subcommand]?.last ?: 0) > 0
+        return when {
+            state.endOfOptions -> {
+                addPositional(token, state)
+                1
+            }
+            token == "--" -> {
+                require(allowsPositionals) { "Unexpected end-of-options '--' for command '${state.subcommand}'" }
+                state.endOfOptions = true
+                1
+            }
+            token == "-h" -> {
+                recordSwitch("help", true, state)
+                1
+            }
+            !token.startsWith("-") -> {
+                require(allowsPositionals) { "Unexpected positional or malformed argument '$token'" }
+                addPositional(token, state)
+                1
+            }
+            else -> consumeLongOption(token, next, state)
         }
+    }
+
+    private fun consumeLongOption(
+        token: String,
+        next: String?,
+        state: ParseState,
+    ): Int {
         require(token.startsWith("--") && token.length > 2) { "Unexpected positional or malformed argument '$token'" }
         val body = token.removePrefix("--")
         val eqIdx = body.indexOf('=')
@@ -229,11 +318,23 @@ internal object CliArgsParser {
         }
     }
 
+    private fun addPositional(
+        token: String,
+        state: ParseState,
+    ) {
+        require(token.isNotEmpty()) { "Positional target must not be empty" }
+        state.positionals.add(token)
+        if (state.subcommand == "xray-compare") {
+            state.orderedInputs.add(OrderedCliInput("positional", token))
+        }
+    }
+
     private fun consumeAssignedToken(
         name: String,
         value: String,
         state: ParseState,
     ): Int {
+        require(name != "help") { "Flag '--help' does not accept a value" }
         validateFlagAllowed(name, state)
         if (name in switchFlags) {
             recordSwitch(name, parseStrictSwitchValue(name, value), state)
@@ -250,12 +351,12 @@ internal object CliArgsParser {
         state: ParseState,
     ): Int {
         validateFlagAllowed(name, state)
-        if (name in switchFlags) {
+        if (name == "help" || name in switchFlags) {
             recordSwitch(name, true, state)
             return 1
         }
         val value = next ?: throw IllegalArgumentException("Flag '--$name' requires a value")
-        require(value.isNotEmpty() && !value.startsWith("--")) {
+        require(value.isNotEmpty() && !value.startsWith("--") && value != "-h" && value != "-V") {
             "Flag '--$name' requires a non-empty value (got '$value')"
         }
         storeValue(name, value, state)
@@ -269,8 +370,7 @@ internal object CliArgsParser {
         if (name == "help") {
             return
         }
-        val allowed = state.allowedFlags ?: return
-        require(name in allowed) {
+        require(name in state.allowedFlags) {
             "Unknown or unsupported flag '--$name' for command '${state.subcommand}'"
         }
     }
@@ -311,6 +411,9 @@ internal object CliArgsParser {
                 "Duplicate flag '--$name' for command '${state.subcommand}'"
             }
             state.singles[name] = value
+        }
+        if (state.subcommand == "xray-compare" && name in orderedInputFlags) {
+            state.orderedInputs.add(OrderedCliInput(name, value))
         }
     }
 }

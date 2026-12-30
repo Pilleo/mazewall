@@ -22,6 +22,7 @@ com.github.ajalt.mordant:mordant-jvm-jna:3.1.1=ktlint,ktlintRuleset
 com.github.ajalt.mordant:mordant-jvm:3.1.1=ktlint,ktlintRuleset
 com.github.ajalt.mordant:mordant:3.1.1=ktlint,ktlintRuleset
 com.github.ben-manes.caffeine:caffeine:2.9.3=detekt,ktlint,ktlintRuleset
+com.github.luben:zstd-jni:1.6.0-3=testRuntimeClasspath
 com.github.oowekyala.ooxml:nice-xml-messages:3.1=pmdCpd
 com.github.oowekyala:fx-live-templates:1.0=pmdCpd
 com.google.auto.value:auto-value-annotations:1.11.0=detekt,ktlint,ktlintRuleset

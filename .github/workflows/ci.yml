@@ -914,3 +914,12 @@ jobs:
             contents: read
             packages: write
         uses: ./.github/workflows/_publish-preview.yml
+
+    release-sbob-cli:
+        name: Release SBoB CLI & Container Image
+        needs: [build-test-publish]
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        permissions:
+            contents: write
+            packages: write
+        uses: ./.github/workflows/_release-sbob-cli.yml

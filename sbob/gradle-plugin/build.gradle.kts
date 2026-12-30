@@ -56,6 +56,7 @@ dependencies {
     api(project(":sbob:schema"))
     api(project(":sbob:core"))
     api(project(":sbob:graalvm-feature"))
+    implementation(project(":sbob:adapters"))
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
@@ -127,6 +128,7 @@ val sbobConsumerPublishTasks =
         ":sbob:annotations:publishAllPublicationsToSbobConsumerLocalRepository",
         ":sbob:schema:publishAllPublicationsToSbobConsumerLocalRepository",
         ":sbob:core:publishAllPublicationsToSbobConsumerLocalRepository",
+        ":sbob:adapters:publishAllPublicationsToSbobConsumerLocalRepository",
         ":sbob:graalvm-feature:publishAllPublicationsToSbobConsumerLocalRepository",
         ":sbob:gradle-plugin:publishAllPublicationsToSbobConsumerLocalRepository",
     )

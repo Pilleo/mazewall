@@ -54,15 +54,7 @@ class PosixTarAndOciImageReaderTest {
     }
 
     @Test
-    fun `rejects zstd bad checksum path traversal nul byte and oversized entries`() {
-        val zstd = byteArrayOf(0x28.toByte(), 0xB5.toByte(), 0x2F.toByte(), 0xFD.toByte(), 0, 0, 0, 0)
-        val zstdEx =
-            assertThrows(SbobFailureException::class.java) {
-                PosixTarReader.openTarStream(ByteArrayInputStream(zstd), "layer.tar.zst")
-            }
-        assertEquals(ExitCode.ERR_UNSUPPORTED_PACKAGING_LAYOUT, zstdEx.exitCode)
-        assertTrue(zstdEx.message.orEmpty().contains("skopeo copy"))
-
+    fun `rejects bad checksum path traversal nul byte and oversized entries`() {
         val garbage = "not-a-tar-stream".toByteArray(StandardCharsets.UTF_8)
         assertThrows(SbobFailureException::class.java) {
             PosixTarReader.openTarStream(ByteArrayInputStream(garbage), "bad.tar")
@@ -735,29 +727,31 @@ class PosixTarAndOciImageReaderTest {
         }
     }
 
-    private fun tinyJarBytes(entryName: String): ByteArray {
-        val out = ByteArrayOutputStream()
-        ZipOutputStream(out).use { zos ->
-            zos.putNextEntry(ZipEntry(entryName))
-            zos.write("ok".toByteArray(StandardCharsets.UTF_8))
-            zos.closeEntry()
-        }
-        return out.toByteArray()
-    }
-
     private fun gzipBytes(raw: ByteArray): ByteArray {
         val out = ByteArrayOutputStream()
         GZIPOutputStream(out).use { it.write(raw) }
         return out.toByteArray()
     }
 
-    private fun buildTarBytes(block: TarBuilder.() -> Unit): ByteArray {
-        val b = TarBuilder()
-        b.block()
-        return b.finish()
+    internal companion object {
+        fun tinyJarBytes(entryName: String): ByteArray {
+            val out = ByteArrayOutputStream()
+            ZipOutputStream(out).use { zos ->
+                zos.putNextEntry(ZipEntry(entryName))
+                zos.write("ok".toByteArray(StandardCharsets.UTF_8))
+                zos.closeEntry()
+            }
+            return out.toByteArray()
+        }
+
+        fun buildTarBytes(block: TarBuilder.() -> Unit): ByteArray {
+            val b = TarBuilder()
+            b.block()
+            return b.finish()
+        }
     }
 
-    private class TarBuilder {
+    internal class TarBuilder {
         private val out = ByteArrayOutputStream()
 
         fun addEntry(

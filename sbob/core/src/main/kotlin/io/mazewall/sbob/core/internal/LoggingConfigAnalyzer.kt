@@ -24,7 +24,7 @@ import javax.xml.parsers.ParserConfigurationException
  * `logging.properties` descriptors to detect file/network appenders and fail closed on dynamic
  * `<include>` or `${...}` class injection.
  */
-internal object LoggingConfigAnalyzer {
+public object LoggingConfigAnalyzer {
     internal const val MAX_CONFIG_BYTES = 4 * 1024 * 1024
     internal const val MAX_YAML_ALIASES = 50
     internal const val MAX_WALK_DEPTH = 32
@@ -44,6 +44,18 @@ internal object LoggingConfigAnalyzer {
 
     private val log4j2JsonPaths = listOf("log4j2.json", "log4j2-test.json")
     private val log4j2YamlPaths = listOf("log4j2.yaml", "log4j2.yml", "log4j2-test.yaml", "log4j2-test.yml")
+    private val normalizedLoggingOverrideKeys =
+        setOf(
+            "loggingfilename",
+            "loggingfilepath",
+            "loggerconfig",
+            "loggingconfig",
+            "logbackconfigurationfile",
+            "log4j2configurationfile",
+            "log4jconfigurationfile",
+            "javautilloggingconfigfile",
+        )
+
     private val propertiesPaths =
         listOf(
             "log4j2.properties",
@@ -51,6 +63,19 @@ internal object LoggingConfigAnalyzer {
             "logging.properties",
             "META-INF/logging.properties",
         )
+
+    public fun normalizePropertyKey(raw: String): String {
+        val lowered = raw.trim().lowercase(Locale.ROOT)
+        val out = StringBuilder(lowered.length)
+        for (ch in lowered) {
+            if (ch != '.' && ch != '_' && ch != '-') {
+                out.append(ch)
+            }
+        }
+        return out.toString()
+    }
+
+    public fun isLoggingOverrideKey(key: String): Boolean = normalizePropertyKey(key) in normalizedLoggingOverrideKeys
 
     private val fileAppenderClasses =
         setOf(
@@ -148,7 +173,7 @@ internal object LoggingConfigAnalyzer {
             "securerandom" to "ch/qos/logback/core/net/ssl/SecureRandomFactoryBean",
         )
 
-    data class LoggingAnalysisResult(
+    internal data class LoggingAnalysisResult(
         val usesFileAppender: Boolean,
         val referencedClassesInternal: Set<String>,
         val detectedEffects: Set<JvmEffect> =
@@ -208,7 +233,7 @@ internal object LoggingConfigAnalyzer {
             )
     }
 
-    fun analyze(
+    internal fun analyze(
         universe: ClasspathUniverse,
         additionalXmlPaths: List<String> = emptyList(),
     ): LoggingAnalysisResult {

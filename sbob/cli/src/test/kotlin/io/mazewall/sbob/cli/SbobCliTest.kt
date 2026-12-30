@@ -498,10 +498,13 @@ class SbobCliTest {
     fun `handles universal JARs without adapters and fails closed on tampered seals and invalid invocations`(
         @TempDir tmp: Path,
     ) {
-        val universalNestedJar = buildMinimalBoot4AotJar(tmp.resolve("universal-nested.jar"), includeAot = false)
-        assertCliSuccess(
-            listOf("generate", "--jar", universalNestedJar.toString(), "--output-dir", tmp.resolve("out").toString()),
-        )
+        val boot4MissingAotJar = buildMinimalBoot4AotJar(tmp.resolve("boot4-missing-aot.jar"), includeAot = false)
+        val (missingAotCode, _, missingAotErr) =
+            runCli(
+                listOf("generate", "--jar", boot4MissingAotJar.toString(), "--output-dir", tmp.resolve("out").toString()),
+            )
+        assertEquals(ExitCode.ERR_MISSING_ENTRYPOINT_CONTRACT.code, missingAotCode, missingAotErr)
+        assertTrue(missingAotErr.contains("Spring AOT artifact missing"))
 
         val rawJar = buildMinimalBoot4AotJar(tmp.resolve("ok.jar"), includeAot = true)
         val sealedJar = tmp.resolve("sealed.jar")

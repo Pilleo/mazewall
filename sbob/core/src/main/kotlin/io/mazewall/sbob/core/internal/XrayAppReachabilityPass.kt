@@ -51,12 +51,26 @@ internal object XrayAppReachabilityPass {
     ): PassResult {
         val normalizedEntry = options.entryClass?.let(::normalizeEntryClass)
         val normalizedPrefixes = normalizePackagePrefixes(options.appPackagePrefixes)
-        if (normalizedEntry == null && normalizedPrefixes.isEmpty()) {
+        val explicitMode = normalizedEntry != null || normalizedPrefixes.isNotEmpty()
+        val autoAppUnits =
+            if (explicitMode) {
+                emptyList()
+            } else {
+                val candidates = units.filter { it.isAutoAppRootCandidate }
+                val hasLibrary = units.any { io.mazewall.sbob.core.XrayArtifactRole.LIBRARY in it.roles }
+                if (candidates.isNotEmpty() && hasLibrary) candidates else emptyList()
+            }
+        if (!explicitMode && autoAppUnits.isEmpty()) {
             return PassResult(reports, emptyList(), gap = null)
         }
         val merged = mergeUnits(units, pinnedTarget)
         val hierarchy = HierarchyIndex(merged.universe, jdkIndex, sinkCatalog)
-        val roots = collectRoots(normalizedEntry, normalizedPrefixes, merged.universe, hierarchy)
+        val (roots, effectivePrefixes) =
+            if (explicitMode) {
+                collectRoots(normalizedEntry, normalizedPrefixes, merged.universe, hierarchy) to normalizedPrefixes
+            } else {
+                collectAutoRoots(autoAppUnits, merged, hierarchy)
+            }
         val initialInstantiated = collectInitialInstantiated(roots, hierarchy)
         val outcome =
             RtaCallGraphEngine.analyzeSinglePassRaw(
@@ -78,20 +92,80 @@ internal object XrayAppReachabilityPass {
             } else {
                 "unpinned MR-JARs use the highest applicable version slice per artifact"
             }
+        val leadNote =
+            if (explicitMode) {
+                "App-reachability RTA"
+            } else {
+                "Auto-detected app-reachability RTA from ${autoAppUnits.joinToString(", ") { it.id }}"
+            }
         val gap =
             XrayGuaranteeGap(
                 code = XrayGuaranteeGapCode.APP_REACHABILITY_APPROXIMATE,
                 severity = XrayGuaranteeGapSeverity.LIMITATION,
                 subject = "<scan>",
                 why =
-                    "App-reachability RTA seeded ${roots.size} root method(s) across ${units.size} artifact(s) " +
+                    "$leadNote seeded ${roots.size} root method(s) across ${units.size} artifact(s) " +
                         "($sliceNote; duplicate classes use first-wins shadowing in scan order).",
                 whatCannotBeGuaranteed =
                     "PRESENT_IN_JAR_ONLY classifications rely on static Rapid Type Analysis and may miss reflection, " +
                         "dependency injection, ServiceLoader, framework proxy, or native-to-Java entrypoints, " +
                         "and may differ from runtime classpath order for colliding classes or other MR-JAR versions.",
             )
-        return PassResult(annotated, normalizedPrefixes, gap)
+        return PassResult(annotated, effectivePrefixes, gap)
+    }
+
+    private fun collectAutoRoots(
+        autoAppUnits: List<XrayArtifactLoader.LoadedArtifactUnit>,
+        merged: MergedScanUniverse,
+        hierarchy: HierarchyIndex,
+    ): Pair<Set<MethodSignature>, List<String>> {
+        val autoUnitIds = autoAppUnits.map { it.id }.toSet()
+        val roots = sortedSetOf<MethodSignature>()
+        val rawPackages = TreeSet<String>()
+        for (cls in merged.universe.allClassNames) {
+            if (merged.classToUnitId[cls] in autoUnitIds) {
+                addNonAbstractMethods(cls, hierarchy, roots)
+                if ('/' in cls) rawPackages.add(cls.substringBeforeLast('/') + "/")
+            }
+        }
+        for (unit in autoAppUnits) {
+            addAutoStartClassRoot(unit, autoUnitIds, merged, hierarchy, rawPackages, roots)
+        }
+        return roots to collapsePackagePrefixes(rawPackages)
+    }
+
+    private fun addAutoStartClassRoot(
+        unit: XrayArtifactLoader.LoadedArtifactUnit,
+        autoUnitIds: Set<String>,
+        merged: MergedScanUniverse,
+        hierarchy: HierarchyIndex,
+        rawPackages: MutableSet<String>,
+        roots: MutableSet<MethodSignature>,
+    ) {
+        val rawStart = unit.startClass ?: return
+        val startClass =
+            try {
+                normalizeEntryClass(rawStart)
+            } catch (_: SbobFailureException) {
+                return
+            }
+        if ('/' in startClass) rawPackages.add(startClass.substringBeforeLast('/') + "/")
+        if (merged.classToUnitId[startClass] !in autoUnitIds) {
+            val mainSig = MethodSignature(startClass, "main", "([Ljava/lang/String;)V")
+            if (isConcreteMethod(hierarchy, mainSig)) {
+                roots.add(mainSig)
+            }
+        }
+    }
+
+    private fun collapsePackagePrefixes(raw: Set<String>): List<String> {
+        val collapsed = mutableListOf<String>()
+        for (prefix in raw) {
+            if (collapsed.none { prefix.startsWith(it) }) {
+                collapsed.add(prefix)
+            }
+        }
+        return collapsed
     }
 
     internal fun normalizePackagePrefixes(rawPrefixes: List<String>): List<String> {

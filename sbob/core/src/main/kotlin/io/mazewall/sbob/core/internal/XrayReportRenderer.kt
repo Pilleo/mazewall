@@ -13,7 +13,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import java.nio.charset.StandardCharsets
 
 // @ref: docs/architecture/proposal-sbob-dependency-xray.md
 
@@ -323,29 +322,9 @@ internal object XrayReportRenderer {
             put("artifacts", buildJsonArray { report.artifacts.forEach { add(artifactJson(it)) } })
         }.toString()
 
-    fun renderHtml(report: XrayReport): String {
-        val stream =
-            requireNotNull(XrayReportRenderer::class.java.getResourceAsStream(HTML_TEMPLATE_PATH)) {
-                "Missing HTML template resource: $HTML_TEMPLATE_PATH"
-            }
-        val template = stream.use { String(it.readAllBytes(), StandardCharsets.UTF_8) }
-        val escapedJson = escapeJsonForInlineScript(renderJson(report))
-        return template.replace(HTML_DATA_PLACEHOLDER, escapedJson)
-    }
+    fun renderHtml(report: XrayReport): String = XrayHtmlTemplateSupport.renderInlineJsonHtml(HTML_TEMPLATE_PATH, HTML_DATA_PLACEHOLDER, renderJson(report))
 
-    internal fun escapeJsonForInlineScript(json: String): String =
-        buildString(json.length) {
-            for (ch in json) {
-                when (ch) {
-                    '<' -> append("\\u003c")
-                    '>' -> append("\\u003e")
-                    '&' -> append("\\u0026")
-                    '\u2028' -> append("\\u2028")
-                    '\u2029' -> append("\\u2029")
-                    else -> append(ch)
-                }
-            }
-        }
+    internal fun escapeJsonForInlineScript(json: String): String = XrayHtmlTemplateSupport.escapeJsonForInlineScript(json)
 
     private fun appendTextImageContext(
         sb: StringBuilder,

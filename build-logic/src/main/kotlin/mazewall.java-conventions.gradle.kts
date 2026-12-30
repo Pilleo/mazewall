@@ -20,7 +20,7 @@ java {
 }
 
 tasks.withType<JavaCompile>().configureEach {
-    options.release.set(BuildPolicy.RELEASE_VERSION)
+    options.release.convention(BuildPolicy.RELEASE_VERSION)
     val compilerArgs = mutableListOf("-Xlint:all,-processing,-serial,-path")
     if (name == "compileJava") {
         compilerArgs.add("-Werror")

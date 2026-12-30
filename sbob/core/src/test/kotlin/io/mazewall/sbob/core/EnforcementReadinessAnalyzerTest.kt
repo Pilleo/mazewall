@@ -619,4 +619,155 @@ class EnforcementReadinessAnalyzerTest {
             assertTrue("DUPLICATE_CLASS_BYTECODE_DIVERGENCE" in status.caveats)
         }
     }
+
+    @Test
+    fun `derives reachability blocker breakdown without weakening tier and preserves 7-arg ctor and JSON compatibility`() {
+        val compat =
+            ControlReadinessStatus(
+                EnforcementControl.NO_EXEC,
+                ControlReadinessTier.LIBRARY_ONLY_BLOCKED,
+                listOf("com.a:exec"),
+                0,
+                1,
+                emptyList(),
+                "1 library blocker(s).",
+            )
+        assertTrue(compat.appReachableBlockingArtifacts.isEmpty())
+        assertTrue(compat.jarOnlyBlockingArtifacts.isEmpty())
+
+        val report =
+            XrayReport(
+                subjectName = "reach-app",
+                completeness = XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS,
+                imageContext = XrayImageContext(imageFormat = "oci-layout", shellWrappedEntrypoint = true),
+                appPackagePrefixes = listOf("com/acme/"),
+                artifacts =
+                    listOf(
+                        artifact(id = "com.dep:exec-dormant", effects = listOf(JvmEffect.JVM_EFFECT_PROCESS_EXEC)),
+                        XrayArtifactReport(
+                            id = "com.dep:net-active",
+                            sha256 = "1".repeat(64),
+                            location = "net-active.jar",
+                            roles = listOf(XrayArtifactRole.LIBRARY),
+                            effects = listOf(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP),
+                            appReachableEffects = setOf(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP),
+                        ),
+                        artifact(
+                            id = "com.dep:fs-clinit",
+                            effects = listOf(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE),
+                            clinitEffects = listOf(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE),
+                        ),
+                        artifact(id = "com.dep:ffi-dormant", effects = listOf(JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD)),
+                        artifact(
+                            id = "com.dep:ffi-flag",
+                            effects = listOf(JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD),
+                            riskFlags = listOf(XrayRiskFlag.NATIVE_OR_FFI_CODE),
+                        ),
+                        artifact(id = "com.dep:ffi-access", requiresNativeAccess = true),
+                        artifact(id = "com.dep:ffi-bundled", bundledNativeLibraries = listOf("META-INF/native/liba.so")),
+                    ),
+                guaranteeGaps =
+                    listOf(
+                        XrayGuaranteeGap(
+                            XrayGuaranteeGapCode.UNRESOLVED_IMAGE_JVM_PATH,
+                            XrayGuaranteeGapSeverity.WARNING,
+                            "-agentlib:jdwp",
+                            "native agent",
+                            "opaque",
+                        ),
+                    ),
+            )
+
+        val readiness = report.enforcementReadiness()
+        val exec = readiness.statusFor(EnforcementControl.NO_EXEC)
+        assertEquals(ControlReadinessTier.APP_OR_POSTURE_BLOCKED, exec.tier)
+        assertEquals(listOf("<image>:shell-entrypoint"), exec.appReachableBlockingArtifacts)
+        assertEquals(listOf("com.dep:exec-dormant"), exec.jarOnlyBlockingArtifacts)
+
+        val net = readiness.statusFor(EnforcementControl.NO_NETWORK)
+        assertEquals(ControlReadinessTier.LIBRARY_ONLY_BLOCKED, net.tier)
+        assertEquals(listOf("com.dep:net-active"), net.appReachableBlockingArtifacts)
+        assertTrue(net.jarOnlyBlockingArtifacts.isEmpty())
+
+        val fs = readiness.statusFor(EnforcementControl.READ_ONLY_FS)
+        assertEquals(ControlReadinessTier.LIBRARY_ONLY_BLOCKED, fs.tier)
+        assertEquals(listOf("com.dep:fs-clinit"), fs.appReachableBlockingArtifacts)
+        assertTrue(fs.jarOnlyBlockingArtifacts.isEmpty())
+
+        val ffi = readiness.statusFor(EnforcementControl.NO_NATIVE_FFI)
+        assertEquals(ControlReadinessTier.APP_OR_POSTURE_BLOCKED, ffi.tier)
+        assertEquals(
+            listOf("-agentlib:jdwp", "com.dep:ffi-access", "com.dep:ffi-bundled", "com.dep:ffi-flag"),
+            ffi.appReachableBlockingArtifacts,
+        )
+        assertEquals(listOf("com.dep:ffi-dormant"), ffi.jarOnlyBlockingArtifacts)
+
+        val text = report.toText()
+        assertTrue("(appReachable=1, jarOnly=1)" in text, text)
+        assertTrue("(appReachable=1, jarOnly=0)" in text, text)
+        assertTrue("(appReachable=4, jarOnly=1)" in text, text)
+
+        val md = report.toMarkdown()
+        assertTrue("(appReachable=1, jarOnly=1)" in md, md)
+        assertTrue("(appReachable=4, jarOnly=1)" in md, md)
+
+        val json = report.toJson()
+        val parsedJson = Json.parseToJsonElement(json).jsonObject
+        val execCtrl =
+            parsedJson["enforcementReadiness"]!!
+                .jsonObject["controls"]!!
+                .jsonArray
+                .first { it.jsonObject["control"]!!.jsonPrimitive.content == "NO_EXEC" }
+                .jsonObject
+        assertEquals(
+            listOf("<image>:shell-entrypoint"),
+            execCtrl["appReachableBlockingArtifacts"]!!.jsonArray.map { it.jsonPrimitive.content },
+        )
+        assertEquals(
+            listOf("com.dep:exec-dormant"),
+            execCtrl["jarOnlyBlockingArtifacts"]!!.jsonArray.map { it.jsonPrimitive.content },
+        )
+        assertEquals(report, XrayReport.fromJson(json))
+
+        val noReach =
+            report.copy(
+                appPackagePrefixes = emptyList(),
+                artifacts = report.artifacts.map { it.copy(appReachableEffects = emptySet()) },
+            )
+        val noReachText = noReach.toText()
+        assertFalse("(appReachable=" in noReachText)
+        assertTrue(
+            noReach
+                .enforcementReadiness()
+                .statusFor(EnforcementControl.NO_EXEC)
+                .appReachableBlockingArtifacts
+                .isEmpty(),
+        )
+        assertTrue(
+            noReach
+                .enforcementReadiness()
+                .statusFor(EnforcementControl.NO_EXEC)
+                .jarOnlyBlockingArtifacts
+                .isEmpty(),
+        )
+
+        val badBreakdownPayloads =
+            listOf(
+                """"appReachableBlockingArtifacts":null""",
+                """"appReachableBlockingArtifacts":[123]""",
+                """"jarOnlyBlockingArtifacts":null""",
+                """"jarOnlyBlockingArtifacts":"bad"""",
+            )
+        for (badField in badBreakdownPayloads) {
+            val badJson =
+                """{"subjectName":"bad","completeness":"COMPLETE_WITH_STATIC_LIMITATIONS","enforcementReadiness":{"controls":[""" +
+                    """{"control":"NO_EXEC","tier":"STATICALLY_CLEAN","rank":0,"blockingArtifacts":[],"clinitBlockerCount":0,"nonClinitBlockerCount":0,"caveats":[],"rationale":"ok",$badField},""" +
+                    """{"control":"NO_NETWORK","tier":"STATICALLY_CLEAN","rank":0,"blockingArtifacts":[],"clinitBlockerCount":0,"nonClinitBlockerCount":0,"caveats":[],"rationale":"ok"},""" +
+                    """{"control":"READ_ONLY_FS","tier":"STATICALLY_CLEAN","rank":0,"blockingArtifacts":[],"clinitBlockerCount":0,"nonClinitBlockerCount":0,"caveats":[],"rationale":"ok"},""" +
+                    """{"control":"NO_NATIVE_FFI","tier":"STATICALLY_CLEAN","rank":0,"blockingArtifacts":[],"clinitBlockerCount":0,"nonClinitBlockerCount":0,"caveats":[],"rationale":"ok"}""" +
+                    """]},"guaranteeGaps":[],"artifacts":[]}"""
+            val ex = assertThrows(SbobFailureException::class.java) { XrayReport.fromJson(badJson) }
+            assertEquals(ExitCode.ERR_INVALID_INPUT, ex.exitCode, badField)
+        }
+    }
 }

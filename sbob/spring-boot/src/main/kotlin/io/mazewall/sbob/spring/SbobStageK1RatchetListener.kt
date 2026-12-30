@@ -1,5 +1,6 @@
 package io.mazewall.sbob.spring
 
+import io.mazewall.sbob.adapters.internal.SpringLoggingConfigAnalyzer
 import io.mazewall.sbob.agent.SbobAgent
 import io.mazewall.sbob.runtime.JvmRuntimeFlagValidator
 import io.mazewall.sbob.runtime.SbobKernelLockdown
@@ -7,7 +8,6 @@ import io.mazewall.sbob.runtime.StageK1Receipt
 import io.mazewall.sbob.runtime.StageK1Request
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.SbobFailureException
-import io.mazewall.sbob.spring.internal.SpringLoggingConfigAnalyzer
 import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.context.ApplicationContext
 import org.springframework.context.ApplicationListener

@@ -1,6 +1,8 @@
-package io.mazewall.sbob.spring.internal
+package io.mazewall.sbob.adapters.internal
 
 import io.mazewall.sbob.core.ClasspathUniverse
+import io.mazewall.sbob.core.internal.BoundedYamlConfigLoader
+import io.mazewall.sbob.core.internal.LoggingConfigAnalyzer
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.SbobFailureException
 import java.nio.charset.StandardCharsets
@@ -14,8 +16,8 @@ import java.nio.charset.StandardCharsets
  * `:sbob:core` via `FrameworkContribution.additionalLoggingXmlPaths` so XXE-hardened DOM
  * parsing lives in a single implementation.
  */
-internal object SpringLoggingConfigAnalyzer {
-    internal const val MAX_CONFIG_BYTES = 4 * 1024 * 1024
+public object SpringLoggingConfigAnalyzer {
+    public const val MAX_CONFIG_BYTES: Int = 4 * 1024 * 1024
     private const val MAX_WALK_DEPTH = 32
 
     private val configPrefixes =
@@ -28,7 +30,7 @@ internal object SpringLoggingConfigAnalyzer {
             "application",
         )
 
-    val loggingOverrideKeys: List<String> =
+    public val loggingOverrideKeys: List<String> =
         listOf(
             "logging.file.name",
             "logging.file.path",
@@ -46,11 +48,9 @@ internal object SpringLoggingConfigAnalyzer {
             "java.util.logging.config.file",
         )
 
-    fun isLoggingOverrideKey(key: String): Boolean =
-        io.mazewall.sbob.runtime.JvmRuntimeFlagValidator
-            .isLoggingOverrideKey(key)
+    public fun isLoggingOverrideKey(key: String): Boolean = LoggingConfigAnalyzer.isLoggingOverrideKey(key)
 
-    fun writesLogFile(universe: ClasspathUniverse): Boolean {
+    public fun writesLogFile(universe: ClasspathUniverse): Boolean {
         val propertyPaths = configPrefixes.flatMap { prefix -> universe.listResources(prefix) }.distinct()
         return propertyPaths.any { cfgPath ->
             universe.readAllResources(cfgPath).any { raw ->
@@ -59,7 +59,7 @@ internal object SpringLoggingConfigAnalyzer {
         }
     }
 
-    internal fun configWritesLogFile(
+    public fun configWritesLogFile(
         path: String,
         bytes: ByteArray,
     ): Boolean =
@@ -78,7 +78,7 @@ internal object SpringLoggingConfigAnalyzer {
             else -> false
         }
 
-    internal fun yamlWritesLogFile(
+    public fun yamlWritesLogFile(
         yaml: String,
         sourcePath: String = "application.yml",
     ): Boolean {
@@ -113,10 +113,10 @@ internal object SpringLoggingConfigAnalyzer {
             )
         }
         visited[0]++
-        if (visited[0] > io.mazewall.sbob.core.internal.BoundedYamlConfigLoader.MAX_EXPANDED_NODES) {
+        if (visited[0] > BoundedYamlConfigLoader.MAX_EXPANDED_NODES) {
             throw SbobFailureException(
                 ExitCode.ERR_INVALID_CONFIGURATION,
-                "Spring logging YAML '$sourcePath' expanded node count exceeds ${io.mazewall.sbob.core.internal.BoundedYamlConfigLoader.MAX_EXPANDED_NODES}",
+                "Spring logging YAML '$sourcePath' expanded node count exceeds ${BoundedYamlConfigLoader.MAX_EXPANDED_NODES}",
             )
         }
         return when (node) {

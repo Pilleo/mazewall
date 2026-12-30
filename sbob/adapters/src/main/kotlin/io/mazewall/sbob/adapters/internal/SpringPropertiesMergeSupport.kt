@@ -1,4 +1,4 @@
-package io.mazewall.sbob.spring.internal
+package io.mazewall.sbob.adapters.internal
 
 import io.mazewall.sbob.core.ClasspathUniverse
 import io.mazewall.sbob.schema.ExitCode
@@ -18,12 +18,12 @@ import java.util.jar.Manifest
  * Performs UTF-8 loading, deterministic RFC-compatible properties escaping, and fail-closed
  * wrapping of malformed input into [ExitCode.ERR_INVALID_CONFIGURATION].
  */
-internal object SpringPropertiesMergeSupport {
-    const val BOOT_INF_CLASSES = "BOOT-INF/classes/"
-    const val WEB_INF_CLASSES = "WEB-INF/classes/"
-    const val BOOT_SPRING_PROPS_PATH = "${BOOT_INF_CLASSES}spring.properties"
-    const val WEB_SPRING_PROPS_PATH = "${WEB_INF_CLASSES}spring.properties"
-    const val ROOT_SPRING_PROPS_PATH = "spring.properties"
+public object SpringPropertiesMergeSupport {
+    public const val BOOT_INF_CLASSES: String = "BOOT-INF/classes/"
+    public const val WEB_INF_CLASSES: String = "WEB-INF/classes/"
+    public const val BOOT_SPRING_PROPS_PATH: String = "${BOOT_INF_CLASSES}spring.properties"
+    public const val WEB_SPRING_PROPS_PATH: String = "${WEB_INF_CLASSES}spring.properties"
+    public const val ROOT_SPRING_PROPS_PATH: String = "spring.properties"
     private const val WAR_LAUNCHER = "org.springframework.boot.loader.launch.WarLauncher"
     private const val LEGACY_WAR_LAUNCHER = "org.springframework.boot.loader.WarLauncher"
     private const val UTF8_BOM = '\uFEFF'
@@ -36,14 +36,14 @@ internal object SpringPropertiesMergeSupport {
     private const val SHIFT_NIBBLE_1 = 4
     private const val NIBBLE_MASK = 0xF
 
-    val allSpringPropsPaths: List<String> =
+    public val allSpringPropsPaths: List<String> =
         listOf(
             BOOT_SPRING_PROPS_PATH,
             WEB_SPRING_PROPS_PATH,
             ROOT_SPRING_PROPS_PATH,
         )
 
-    fun detectClassesPrefix(entries: Map<String, ByteArray>): String {
+    public fun detectClassesPrefix(entries: Map<String, ByteArray>): String {
         val manifestBytes = entries["META-INF/MANIFEST.MF"]
         if (manifestBytes != null) {
             val mainClass = parseManifestSafe(manifestBytes).mainAttributes.getValue("Main-Class")
@@ -56,7 +56,7 @@ internal object SpringPropertiesMergeSupport {
         return if (hasWebClasses && !hasBootClasses) WEB_INF_CLASSES else BOOT_INF_CLASSES
     }
 
-    fun parseManifestSafe(manifestBytes: ByteArray): Manifest =
+    public fun parseManifestSafe(manifestBytes: ByteArray): Manifest =
         try {
             Manifest(ByteArrayInputStream(manifestBytes))
         } catch (ex: IOException) {
@@ -65,7 +65,7 @@ internal object SpringPropertiesMergeSupport {
             throwInvalidConfig("Malformed META-INF/MANIFEST.MF", ex)
         }
 
-    fun loadPropertiesUtf8(
+    public fun loadPropertiesUtf8(
         bytes: ByteArray,
         source: String,
     ): Properties {
@@ -83,7 +83,7 @@ internal object SpringPropertiesMergeSupport {
         return loadPropertiesFromString(text, source)
     }
 
-    fun loadPropertiesFromString(
+    public fun loadPropertiesFromString(
         rawText: String,
         source: String,
     ): Properties {
@@ -99,7 +99,7 @@ internal object SpringPropertiesMergeSupport {
         return props
     }
 
-    fun mergeSpringAotProperty(
+    public fun mergeSpringAotProperty(
         existing: ByteArray?,
         sourcePath: String = BOOT_SPRING_PROPS_PATH,
     ): ByteArray {
@@ -118,7 +118,7 @@ internal object SpringPropertiesMergeSupport {
         return sortedLines.joinToString("\n", postfix = "\n").toByteArray(StandardCharsets.UTF_8)
     }
 
-    fun checkSpringPropertiesFlag(universe: ClasspathUniverse) {
+    public fun checkSpringPropertiesFlag(universe: ClasspathUniverse) {
         for (path in allSpringPropsPaths) {
             for (bytes in universe.readAllResources(path)) {
                 val props = loadPropertiesUtf8(bytes, path)
@@ -133,7 +133,7 @@ internal object SpringPropertiesMergeSupport {
         }
     }
 
-    internal fun escapeProperty(
+    public fun escapeProperty(
         value: String,
         isKey: Boolean,
     ): String {
