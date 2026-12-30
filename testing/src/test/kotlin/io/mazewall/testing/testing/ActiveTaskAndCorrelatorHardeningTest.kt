@@ -474,7 +474,7 @@ class ActiveTaskAndCorrelatorHardeningTest {
                 ActiveTaskRegistry.matchCarrierForTest(
                     tid = 201,
                     osName = "ForkJoinPool-1-",
-                    carrierName = "ForkJoinPool-1-worker-3",
+                    carrierNames = listOf("ForkJoinPool-1-worker-3"),
                     captureStack = true,
                     stackSampler = sampler,
                 )
@@ -492,7 +492,7 @@ class ActiveTaskAndCorrelatorHardeningTest {
                 ActiveTaskRegistry.matchCarrierForTest(
                     tid = 201,
                     osName = "ForkJoinPool-1-",
-                    carrierName = "ForkJoinPool-1-worker-3",
+                    carrierNames = listOf("ForkJoinPool-1-worker-3"),
                     captureStack = false,
                     stackSampler = sampler,
                 )
@@ -517,7 +517,7 @@ class ActiveTaskAndCorrelatorHardeningTest {
                 ActiveTaskRegistry.matchCarrierForTest(
                     tid = 202,
                     osName = "ForkJoinPool-1-",
-                    carrierName = "ForkJoinPool-1-worker-2",
+                    carrierNames = listOf("ForkJoinPool-1-worker-2"),
                     captureStack = true,
                     stackSampler = sampler,
                 )
@@ -528,6 +528,59 @@ class ActiveTaskAndCorrelatorHardeningTest {
         } finally {
             ActiveTaskRegistry.clearForTest()
         }
+    }
+
+    @Test
+    fun `does not cache 15-char prefix when multiple unmapped candidates match and probes with 15ms timeout`() {
+        ActiveTaskRegistry.clearForTest()
+        val probeCount = AtomicInteger(0)
+        val probeTimeouts = CopyOnWriteArrayList<Long>()
+        val javaFrame = StackTraceElement("com.example.App", "compute", "App.kt", 42)
+        val nativeFrame = StackTraceElement("sun.nio.ch.SocketDispatcher", "write0", "SocketDispatcher.java", -2)
+        val sampler: (Thread?, Long) -> List<StackTraceElement> = { _, timeoutMs ->
+            probeTimeouts += timeoutMs
+            if (probeCount.getAndIncrement() == 0) listOf(javaFrame) else listOf(nativeFrame)
+        }
+        try {
+            val matched =
+                ActiveTaskRegistry.matchCarrierForTest(
+                    tid = 203,
+                    osName = "ForkJoinPool-1-",
+                    carrierNames = listOf("ForkJoinPool-1-worker-2", "ForkJoinPool-1-worker-3"),
+                    captureStack = true,
+                    stackSampler = sampler,
+                )
+            val resolved = requireNotNull(matched)
+            assertEquals("ForkJoinPool-1-worker-3", resolved.carrierThreadName)
+            assertEquals(listOf(nativeFrame), resolved.stackTrace)
+            assertEquals(listOf(15L, 15L), probeTimeouts.toList())
+            assertNull(ActiveTaskRegistry.carrierDirectoryForTest().tidFor("ForkJoinPool-1-worker-2"))
+            assertNull(ActiveTaskRegistry.carrierDirectoryForTest().tidFor("ForkJoinPool-1-worker-3"))
+            assertNull(ActiveTaskRegistry.carrierDirectoryForTest().validatedNameFor(203, "ForkJoinPool-1-"))
+        } finally {
+            ActiveTaskRegistry.clearForTest()
+        }
+    }
+
+    @Test
+    fun `CarrierDirectory recordIfUnmapped writes atomically only when carrier is unmapped`() {
+        val dir = ActiveTaskRegistry.CarrierDirectory()
+        assertTrue(dir.recordIfUnmapped(10, "ForkJoinPool-1-worker-1"))
+        assertEquals(10, dir.tidFor("ForkJoinPool-1-worker-1"))
+        assertEquals("ForkJoinPool-1-worker-1", dir.nameFor(10))
+
+        // Already mapped to tid 10 -> refuse overwrite for tid 20 and preserve tid 20's existing entry.
+        dir.record(20, "ForkJoinPool-1-worker-2")
+        assertFalse(dir.recordIfUnmapped(20, "ForkJoinPool-1-worker-1"))
+        assertEquals(10, dir.tidFor("ForkJoinPool-1-worker-1"))
+        assertEquals("ForkJoinPool-1-worker-2", dir.nameFor(20))
+        assertEquals(20, dir.tidFor("ForkJoinPool-1-worker-2"))
+
+        // Rebinding tid 20 to an unmapped carrier cleans up its previous reverse entry.
+        assertTrue(dir.recordIfUnmapped(20, "ForkJoinPool-1-worker-3"))
+        assertNull(dir.tidFor("ForkJoinPool-1-worker-2"))
+        assertEquals("ForkJoinPool-1-worker-3", dir.nameFor(20))
+        assertEquals(20, dir.tidFor("ForkJoinPool-1-worker-3"))
     }
 
     private fun awaitState(

@@ -47,15 +47,14 @@ internal class ScopeRegistration(
  * Loom-safe registry mapping active scopes and tasks to platform OS `tid`s and mounted `VirtualThread`s.
  *
  * Platform threads cache `gettid()` in a thread-local; Virtual Threads never cache `gettid()` and are
- * attributed while frozen in `seccomp_unotify` using exact `(tid <-> carrierThreadName)` pairing so
- * Linux's 15-char `/proc/<tid>/comm` truncation cannot confuse sibling `ForkJoinPool` carriers.
+ * attributed while frozen in `seccomp_unotify` using exact `(tid <-> carrierThreadName)` pairing—or
+ * single-candidate 15-char prefix caching when `SCORE_NATIVE_SYSCALL` is verified—avoiding sibling confusion.
  */
 internal object ActiveTaskRegistry {
     internal val CURRENT_SCOPE_ID: ScopedValue<Long> = ScopedValue.newInstance()
 
     private const val NO_SCOPE_ID = 0L
     private const val MAX_SCOPE_NESTING_DEPTH = 64
-    private const val CANDIDATE_PROBE_TIMEOUT_MS = 15L
     private val NOOP_CLOSEABLE = AutoCloseable { /* no-op for non-positive scopeId */ }
 
     private val nextScopeId = AtomicLong(1L)
@@ -296,6 +295,7 @@ internal object ActiveTaskRegistry {
     internal fun prewarmCarrierMigrationScoring() {
         val dir = CarrierDirectory()
         dir.record(1, "ForkJoinPool-1-worker-prewarm")
+        val _ = dir.recordIfUnmapped(1, "ForkJoinPool-1-worker-prewarm")
         val _ = dir.validatedNameFor(1, "ForkJoinPool-1-")
         val _ = dir.carrierNamesForOtherTids(2)
         dir.evictIfMatches(1, "ForkJoinPool-1-worker-prewarm")
@@ -306,7 +306,7 @@ internal object ActiveTaskRegistry {
         val candidate = VirtualCandidate("ForkJoinPool-1-worker-prewarm", entry)
         val _ = MatchedThread(entry, null)
         val _ = VirtualCandidatePicker.matchesUnmappedCarrier(candidate, 1, "ForkJoinPool-1-", dir)
-        val _ = VirtualCandidatePicker.selectMostActiveCandidate(listOf(candidate))
+        val _ = VirtualCandidatePicker.selectMostActiveCandidate(listOf(candidate), threadOf = { it.threadRef.get() })
         val syntheticFrames =
             listOf(
                 StackTraceElement("jdk.internal.vm.Continuation", "yield", "Continuation.java", -2),
@@ -343,7 +343,7 @@ internal object ActiveTaskRegistry {
         return removed
     }
 
-    private fun lookupAlivePlatformBinding(tid: Int): MatchedThread? {
+    private fun lookupAlivePlatformBinding(tid: Int): MatchedThread<ThreadEntry>? {
         val entry = platformBindings[tid] ?: return null
         val thread = entry.threadRef.get()
         return if (thread != null && thread.isAlive) {
@@ -460,37 +460,50 @@ internal object ActiveTaskRegistry {
     internal fun matchCarrierForTest(
         tid: Int,
         osName: String?,
-        carrierName: String?,
+        carrierNames: List<String?>,
         captureStack: Boolean = true,
         stackSampler: (Thread?, Long) -> List<StackTraceElement>,
     ): TaskCorrelation? {
-        val entry = ThreadEntry(WeakReference(Thread.currentThread()), ActiveTaskBinding(1L, 100L, "test-vt", isVirtual = true), null)
-        val matched =
-            matchRunnableVirtualThread(tid, osName, captureStack, listOf(VirtualCandidate(carrierName, entry)), stackSampler) ?: return null
+        val candidates =
+            carrierNames.mapIndexed { idx, carrierName ->
+                val entry =
+                    ThreadEntry(WeakReference(Thread.currentThread()), ActiveTaskBinding(1L, 100L + idx, "test-vt-$idx", true), null)
+                VirtualCandidate(carrierName, entry)
+            }
+        val matched = matchRunnableVirtualThread(tid, osName, captureStack, candidates, stackSampler) ?: return null
         val b = matched.entry.binding
         val stack = if (captureStack) matched.preCapturedStack.orEmpty() else emptyList()
-        return TaskCorrelation(b.scopeId, b.logicalThreadId, b.threadName, true, true, stack, osName, carrierName)
+        val matchedCarrier = candidates.firstOrNull { it.entry === matched.entry }?.carrierName
+        return TaskCorrelation(b.scopeId, b.logicalThreadId, b.threadName, true, true, stack, osName, matchedCarrier)
     }
 
     private fun matchRunnableVirtualThread(
         tid: Int,
         osName: String?,
         captureStack: Boolean,
-        candidatesOverride: List<VirtualCandidate>? = null,
+        candidatesOverride: List<VirtualCandidate<ThreadEntry>>? = null,
         stackSampler: (Thread?, Long) -> List<StackTraceElement> = LiveStackCorrelator::captureStackTrace,
-    ): MatchedThread? {
+    ): MatchedThread<ThreadEntry>? {
         if (candidatesOverride == null && activeVirtualCount.get() <= 0) return null
         val runnableCandidates = candidatesOverride ?: collectRunnableVirtualCandidates()
         val knownName = carriers.validatedNameFor(tid, osName)
         return if (knownName != null) {
             runnableCandidates.firstOrNull { it.carrierName == knownName }?.let { MatchedThread(it.entry) }
         } else {
-            VirtualCandidatePicker.claimUnmappedCarrierMatch(tid, osName, runnableCandidates, captureStack, carriers, stackSampler)
+            VirtualCandidatePicker.claimUnmappedCarrierMatch(
+                tid = tid,
+                osName = osName,
+                candidates = runnableCandidates,
+                captureStack = captureStack,
+                carriers = carriers,
+                threadOf = { it.threadRef.get() },
+                stackSampler = stackSampler,
+            )
         }
     }
 
-    private fun collectRunnableVirtualCandidates(): List<VirtualCandidate> {
-        val candidates = ArrayList<VirtualCandidate>()
+    private fun collectRunnableVirtualCandidates(): List<VirtualCandidate<ThreadEntry>> {
+        val candidates = ArrayList<VirtualCandidate<ThreadEntry>>()
         for ((key, entry) in virtualBindings.entries) {
             val thread = entry.threadRef.get()
             if (thread == null) {
@@ -510,83 +523,6 @@ internal object ActiveTaskRegistry {
         val tid = currentOsTid()
         platformTidCache.set(tid)
         return tid
-    }
-
-    private object VirtualCandidatePicker {
-        fun claimUnmappedCarrierMatch(
-            tid: Int,
-            osName: String?,
-            candidates: List<VirtualCandidate>,
-            captureStack: Boolean,
-            carriers: CarrierDirectory,
-            stackSampler: (Thread?, Long) -> List<StackTraceElement>,
-        ): MatchedThread? {
-            val matching = candidates.filter { matchesUnmappedCarrier(it, tid, osName, carriers) }
-            if (matching.isEmpty()) return null
-            val selected = selectUnmappedCandidate(matching, osName, carriers, stackSampler)
-            val carrier = selected.candidate.carrierName
-            val verifiedPrefix =
-                carrier != null &&
-                    selected.sampledScore == VirtualStackScoring.SCORE_NATIVE_SYSCALL &&
-                    isUnmappedTruncatedPrefix(carrier, osName, carriers)
-            if (carrier != null && osName != null && (osName == carrier || verifiedPrefix)) carriers.record(tid, carrier)
-            return MatchedThread(selected.candidate.entry, if (captureStack) selected.preCapturedStack else null)
-        }
-
-        private fun selectUnmappedCandidate(
-            matching: List<VirtualCandidate>,
-            osName: String?,
-            carriers: CarrierDirectory,
-            stackSampler: (Thread?, Long) -> List<StackTraceElement>,
-        ): SelectedCandidate {
-            if (matching.size > 1) return selectMostActiveCandidate(matching, stackSampler)
-            val single = matching.first()
-            val carrier = single.carrierName
-            if (carrier == null || !isUnmappedTruncatedPrefix(carrier, osName, carriers)) return SelectedCandidate(single, null, null)
-            val stack = stackSampler(single.entry.threadRef.get(), CANDIDATE_PROBE_TIMEOUT_MS)
-            return SelectedCandidate(single, stack, VirtualStackScoring.stackActivityScore(stack))
-        }
-
-        private fun isUnmappedTruncatedPrefix(
-            carrierName: String,
-            osName: String?,
-            carriers: CarrierDirectory,
-        ): Boolean =
-            osName != null &&
-                osName.length == LiveStackCorrelator.LINUX_COMM_MAX_LEN &&
-                carrierName.length > osName.length &&
-                carrierName.startsWith(osName) &&
-                carriers.tidFor(carrierName) == null
-
-        fun matchesUnmappedCarrier(
-            candidate: VirtualCandidate,
-            tid: Int,
-            osName: String?,
-            carriers: CarrierDirectory,
-        ): Boolean {
-            val carrier = candidate.carrierName ?: return false
-            val prefixOk = osName == null || carrier.startsWith(osName) || osName.startsWith(carrier)
-            val mappedTid = carriers.tidFor(carrier)
-            return prefixOk && (mappedTid == null || mappedTid == tid)
-        }
-
-        fun selectMostActiveCandidate(
-            candidates: List<VirtualCandidate>,
-            stackSampler: (Thread?, Long) -> List<StackTraceElement> = LiveStackCorrelator::captureStackTrace,
-        ): SelectedCandidate {
-            var best: SelectedCandidate? = null
-            var bestScore = -1
-            for (candidate in candidates) {
-                val stack = stackSampler(candidate.entry.threadRef.get(), CANDIDATE_PROBE_TIMEOUT_MS)
-                val score = VirtualStackScoring.stackActivityScore(stack)
-                if (score > bestScore) {
-                    bestScore = score
-                    best = SelectedCandidate(candidate, stack, score)
-                    if (score == VirtualStackScoring.SCORE_NATIVE_SYSCALL) break
-                }
-            }
-            return best ?: SelectedCandidate(candidates.first(), emptyList(), null)
-        }
     }
 
     internal object VirtualStackScoring {
@@ -625,14 +561,34 @@ internal object ActiveTaskRegistry {
             carrierName: String,
         ) {
             synchronized(lock) {
-                val previousName = nameByTid.put(tid, carrierName)
-                if (previousName != null && previousName != carrierName) {
-                    tidByName.remove(previousName, tid)
+                putLocked(tid, carrierName)
+            }
+        }
+
+        fun recordIfUnmapped(
+            tid: Int,
+            carrierName: String,
+        ): Boolean =
+            synchronized(lock) {
+                if (tidByName[carrierName] != null) {
+                    false
+                } else {
+                    putLocked(tid, carrierName)
+                    true
                 }
-                val previousTid = tidByName.put(carrierName, tid)
-                if (previousTid != null && previousTid != tid) {
-                    nameByTid.remove(previousTid, carrierName)
-                }
+            }
+
+        private fun putLocked(
+            tid: Int,
+            carrierName: String,
+        ) {
+            val previousName = nameByTid.put(tid, carrierName)
+            if (previousName != null && previousName != carrierName) {
+                tidByName.remove(previousName, tid)
+            }
+            val previousTid = tidByName.put(carrierName, tid)
+            if (previousTid != null && previousTid != tid) {
+                nameByTid.remove(previousTid, carrierName)
             }
         }
 
@@ -742,22 +698,6 @@ internal object ActiveTaskRegistry {
             }
         }
     }
-
-    private class VirtualCandidate(
-        val carrierName: String?,
-        val entry: ThreadEntry,
-    )
-
-    private class MatchedThread(
-        val entry: ThreadEntry,
-        val preCapturedStack: List<StackTraceElement>? = null,
-    )
-
-    private class SelectedCandidate(
-        val candidate: VirtualCandidate,
-        val preCapturedStack: List<StackTraceElement>?,
-        val sampledScore: Int? = null,
-    )
 
     private class ScopeState(
         val parentScopeId: Long = NO_SCOPE_ID,

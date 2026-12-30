@@ -152,6 +152,7 @@ class LiveStackCorrelatorTest {
         val scope = ActiveTaskRegistry.openScope()
         val firstCarrierTid = AtomicInteger(-1)
         val migratedReady = CountDownLatch(1)
+        val inSpinLoop = AtomicBoolean(false)
         val entered = CountDownLatch(1)
         val releaseVt = CountDownLatch(1)
         val stopAll = AtomicBoolean(false)
@@ -177,6 +178,7 @@ class LiveStackCorrelatorTest {
                             .value,
                     )
                     migratedReady.countDown()
+                    inSpinLoop.set(true)
                     while (!stopAll.get()) {
                         Thread.onSpinWait()
                     }
@@ -207,10 +209,15 @@ class LiveStackCorrelatorTest {
             assertTrue(blockersReady.await(5L, TimeUnit.SECONDS))
             releaseVt.countDown()
             assertTrue(migratedReady.await(5L, TimeUnit.SECONDS))
+            val spinDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5L)
+            while (!inSpinLoop.get() && System.nanoTime() < spinDeadline) {
+                Thread.onSpinWait()
+            }
+            assertTrue(inSpinLoop.get())
             if (migratedCarrierTid.get() != firstCarrierTid.get()) {
                 val firstProbe = ActiveTaskRegistry.resolveAtFreeze(tid = 888_881, osThreadNameOverride = "ForkJoinPool-1-", captureStack = false)
                 assertTrue(firstProbe.isTaskActive)
-                // Because "ForkJoinPool-1-" is truncated, tid 888_881 must NOT have poisoned CarrierDirectory against tid 888_882.
+                // Because "ForkJoinPool-1-" is truncated and vt is running pure Java, tid 888_881 must NOT poison CarrierDirectory.
                 val secondProbe = ActiveTaskRegistry.resolveAtFreeze(tid = 888_882, osThreadNameOverride = "ForkJoinPool-1-", captureStack = false)
                 assertTrue(secondProbe.isTaskActive)
             }
