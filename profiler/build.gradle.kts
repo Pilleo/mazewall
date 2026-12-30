@@ -10,6 +10,7 @@ import org.gradle.language.jvm.tasks.ProcessResources
 import org.gradle.process.ExecOperations
 import org.gradle.work.DisableCachingByDefault
 import java.io.File
+import java.io.RandomAccessFile
 import java.math.BigDecimal
 import java.nio.file.Files
 import java.nio.file.Path
@@ -368,11 +369,44 @@ abstract class StageStackSlotNativeTask : DefaultTask() {
     }
 }
 
-tasks.register<StageStackSlotNativeTask>("distStackSlotNative") {
+val distStackSlotNative =
+    tasks.register<StageStackSlotNativeTask>("distStackSlotNative") {
+        group = "distribution"
+        description = "Builds and stages libmazewall_stack_slot.so and SHA256SUMS for Architecture B hybrid profiling."
+        stackSlotAgent.set(compileStackSlotNative.flatMap { it.outputLibrary })
+        outputDir.set(layout.buildDirectory.dir("distributions/stack-slot-native"))
+    }
+
+tasks.register<Tar>("packageStackSlotNativeTar") {
     group = "distribution"
-    description = "Builds and stages libmazewall_stack_slot.so and SHA256SUMS for Architecture B hybrid profiling."
-    stackSlotAgent.set(compileStackSlotNative.flatMap { it.outputLibrary })
-    outputDir.set(layout.buildDirectory.dir("distributions/stack-slot-native"))
+    description = "Packages libmazewall_stack_slot.so and SHA256SUMS into a reproducible tar.gz archive."
+    dependsOn(distStackSlotNative)
+    archiveBaseName.set("mazewall-profiler")
+    archiveClassifier.set("linux-x86_64-native")
+    archiveExtension.set("tar.gz")
+    destinationDirectory.set(layout.buildDirectory.dir("distributions"))
+    compression = Compression.GZIP
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+    dirPermissions { unix("0755") }
+    filePermissions { unix("0755") }
+    from(distStackSlotNative.flatMap { it.outputDir })
+    filesMatching("SHA256SUMS") {
+        permissions { unix("0644") }
+    }
+    doLast {
+        val archive = archiveFile.get().asFile
+        RandomAccessFile(archive, "rw").use { raf ->
+            check(raf.length() >= 10L) { "Expected valid GZIP header in ${archive.absolutePath}" }
+            val magic0 = raf.readUnsignedByte()
+            val magic1 = raf.readUnsignedByte()
+            check(magic0 == 0x1F && magic1 == 0x8B) { "Invalid GZIP magic in ${archive.absolutePath}" }
+            raf.seek(4L)
+            raf.write(byteArrayOf(0, 0, 0, 0))
+            raf.seek(9L)
+            raf.writeByte(0xFF)
+        }
+    }
 }
 
 val stackSlotNativeElements =

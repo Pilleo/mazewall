@@ -12,7 +12,6 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import javax.tools.ToolProvider;
 
@@ -181,7 +180,7 @@ public final class LiveStackContextWorkload {
         var routes = new ArrayList<>(List.of(2, 257));
         var identity = new LiveStackBootstrap.LiveDeploymentIdentity(
             LiveStackBootstrap.Profile.CLOSED_V1, LiveStackBootstrap.Variant.ONLY, "source", artifacts,
-            arguments, classpath, "helper", bindings, dependencies, routes, Optional.empty());
+            arguments, classpath, "helper", bindings, dependencies, routes);
         artifacts.clear(); arguments.clear(); classpath.clear(); bindings.clear(); dependencies.clear(); routes.clear();
         require(identity.artifacts().size() == 1 && identity.effectiveVmArguments().size() == 1 &&
             identity.orderedClasspath().size() == 1 && identity.bindingTargets().size() == 1 &&
@@ -190,19 +189,10 @@ public final class LiveStackContextWorkload {
         catch (UnsupportedOperationException expected) { /* immutable value */ }
         try { new LiveStackBootstrap.BindingTarget(3, "agent", 0); throw new AssertionError("invalid binding"); }
         catch (IllegalArgumentException expected) { /* closed bindings */ }
-        {
-            var fixture = new LiveStackBootstrap.RetransformFixture("jar", "instrument", "controller", "target");
-            try {
-                new LiveStackBootstrap.LiveDeploymentIdentity(LiveStackBootstrap.Profile.CLOSED_V1,
-                    LiveStackBootstrap.Variant.ONLY, "source", List.of(), List.of(), List.of(), "helper",
-                    List.of(), List.of(), List.of(257), Optional.of(fixture));
-                throw new AssertionError("non-empty retransformFixture accepted under CLOSED_V1");
-            } catch (IllegalArgumentException expected) { /* RETRANSFORM_TEST_V1 retired */ }
-        }
         try {
             new LiveStackBootstrap.LiveDeploymentIdentity(LiveStackBootstrap.Profile.CLOSED_V1,
                 LiveStackBootstrap.Variant.ONLY, "source", List.of(), List.of(), List.of(), "helper",
-                List.of(), List.of(), List.of(437), Optional.empty());
+                List.of(), List.of(), List.of(437));
             throw new AssertionError("invalid route");
         } catch (IllegalArgumentException expected) { /* closed routes */ }
         try { LiveStackBootstrap.checkDeployment(identity); throw new AssertionError("candidate approved"); }
@@ -274,7 +264,6 @@ public final class LiveStackContextWorkload {
             artifacts.add(new LiveStackBootstrap.ArtifactIdentity(role, path.toString(), hash, build, evidence));
         }
         var profile = LiveStackBootstrap.Profile.CLOSED_V1;
-        Optional<LiveStackBootstrap.RetransformFixture> fixture = Optional.empty();
         var identity = new LiveStackBootstrap.LiveDeploymentIdentity(profile,
             LiveStackBootstrap.Variant.ONLY, source, artifacts,
             java.lang.management.ManagementFactory.getRuntimeMXBean().getInputArguments(),
@@ -290,7 +279,7 @@ public final class LiveStackContextWorkload {
                 new LiveStackBootstrap.DependencyTarget("libjvm", 0x178cb70, "libjvm", 0xaf6980),
                 new LiveStackBootstrap.DependencyTarget("libjvm", 0x178cb88, "libjvm", 0xb0f040),
                 new LiveStackBootstrap.DependencyTarget("libjvm", 0x178cba8, "libjvm", 0xb05e90)),
-            args[0].equals("enrollment_minimum") ? List.of(2) : List.of(2, 257), fixture);
+            args[0].equals("enrollment_minimum") ? List.of(2) : List.of(2, 257));
         Files.writeString(output.resolve("candidate.txt"), identity.toString(), java.nio.file.StandardOpenOption.CREATE_NEW);
         return identity;
     }
@@ -409,7 +398,7 @@ public final class LiveStackContextWorkload {
         if (args[0].equals("deployment_negative")) {
             var different = new LiveStackBootstrap.LiveDeploymentIdentity(identity.profile(), identity.variant(),
                 "different-source", identity.artifacts(), identity.effectiveVmArguments(), identity.orderedClasspath(), identity.helperArtifactId(),
-                identity.bindingTargets(), identity.dependencyTargets(), identity.routeSubset(), identity.retransformFixture());
+                identity.bindingTargets(), identity.dependencyTargets(), identity.routeSubset());
             refused(() -> LiveStackBootstrap.checkDeployment(different), "write-once identity cannot switch source");
             require(java.util.Arrays.equals(process, LiveStackBootstrap.checkDeployment(identity)), "rejected later identity preserves exact checked association");
         }
@@ -713,7 +702,6 @@ public final class LiveStackContextWorkload {
             var classpath = new ArrayList<>(valid.orderedClasspath()); var bindings = new ArrayList<>(valid.bindingTargets());
             var dependencies = new ArrayList<>(valid.dependencyTargets());
             var profile = valid.profile(); var variant = valid.variant(); String helper = valid.helperArtifactId(), source = valid.sourceEvidenceId();
-            Optional<LiveStackBootstrap.RetransformFixture> fixture = Optional.empty();
             switch (test) {
                 case "artifact" -> { var a = artifacts.get(7); artifacts.set(7, new LiveStackBootstrap.ArtifactIdentity(a.role(), a.canonicalPath(), "0".repeat(64), a.buildId(), a.sourceBuildEvidenceId())); }
                 case "source" -> source = "missing";
@@ -724,7 +712,7 @@ public final class LiveStackContextWorkload {
                 case "dependency" -> dependencies.set(1, new LiveStackBootstrap.DependencyTarget("libnio", 0x16100, "libc", 0x127a91));
                 default -> throw new AssertionError(test);
             }
-            var rejected = new LiveStackBootstrap.LiveDeploymentIdentity(profile, variant, source, artifacts, arguments, classpath, helper, bindings, dependencies, valid.routeSubset(), fixture);
+            var rejected = new LiveStackBootstrap.LiveDeploymentIdentity(profile, variant, source, artifacts, arguments, classpath, helper, bindings, dependencies, valid.routeSubset());
             refused(() -> LiveStackBootstrap.checkDeployment(rejected), "deployment " + test); assertUnready(agent);
         }
         System.out.println("deployment: seven invalid candidates refused without consuming initialization");

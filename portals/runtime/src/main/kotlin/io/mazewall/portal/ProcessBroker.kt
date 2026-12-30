@@ -75,6 +75,9 @@ import io.mazewall.portal.wire.PortalAuxiliaryDescriptors
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalRequestWriter
 import io.mazewall.portal.wire.PortalWireBroker
+import io.mazewall.portal.wire.ReplyBudgetProfile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Path
@@ -157,12 +160,6 @@ public class ProcessBroker internal constructor(
     public companion object {
         // The encoded value (zero-copy wrapped in PortalPayload) and the native write buffer.
         private const val OWNED_WIRE_COPIES = 2L
-        private const val INT_BYTES = 4
-        private const val BYTE_MASK = 0xff
-        private const val BYTE_INDEX_3 = 3
-        private const val BYTE_SHIFT_3 = 24
-        private const val BYTE_SHIFT_2 = 16
-        private const val BYTE_SHIFT_1 = 8
 
         /** Legacy system-property injection is test-only and cannot affect production resolution. */
         private fun defaultWorkerClasspath(): String =
@@ -178,11 +175,19 @@ public class ProcessBroker internal constructor(
 
     private val nextId = AtomicInteger(1)
     private val idle = ArrayBlockingQueue<WorkerSlot>(limits.workers)
+    private val rejectFailedAdmission: () -> Unit = {
+        // The runtime's stateful gate owns the public state-loss outcome.
+        if (policy.instanceMode != PortalInstanceMode.STATEFUL_SINGLETON) {
+            (runtimeState.lifecycle as? ProcessBrokerLifecycle.Failed)?.let { failed ->
+                throw PortalCallException(failed.reason, PortalInvocationEvidence.NOT_STARTED)
+            }
+        }
+    }
     private val admission = PortalCallAdmission(limits, policy.replyBytes) {
         rejectFailedAdmission()
         check(runtimeState.lifecycle == ProcessBrokerLifecycle.Running) { "broker not running: ${runtimeState.lifecycle}" }
     }
-    internal val operations = PortalOperationOwner(this, limits, admission, ::rejectFailedAdmission, workerProfile.maxConcurrencyPerWorker)
+    internal val operations = PortalOperationOwner(this, limits, admission, rejectFailedAdmission, workerProfile.maxConcurrencyPerWorker)
     internal val replies = ReplyCalls()
     private val spawned = AtomicInteger(0)
 
@@ -227,8 +232,6 @@ public class ProcessBroker internal constructor(
             multiplexedPool?.signalAvailable()
         },
         logger = logger,
-        isolationGroup = isolationGroup,
-        onDeathObserved = deathDispatcher::publish,
     )
     private val startupHandshake = StartupHandshake(
         workerProfile = workerProfile,
@@ -271,7 +274,7 @@ public class ProcessBroker internal constructor(
         onFailedLifecycle = { failed -> observationRef.updateAndGet { it.copy(workerLifecycle = failed) } },
     )
     private val recycleCoordinator =
-        PortalRecycleCoordinator(limits, registries, workerOwnership, ::rejectFailedAdmission, {
+        PortalRecycleCoordinator(limits, registries, workerOwnership, rejectFailedAdmission, {
             spawnWorker()
         }, { runtimeState.lifecycle }, logger, counters = lifecycleCounters).also(workerOwnership::attachRecycleCoordinator)
     private val elasticScaler =
@@ -279,7 +282,7 @@ public class ProcessBroker internal constructor(
             spawnWorker(scaleFromZero = true)
         }).also(recycleCoordinator::attachElasticScaler)
     private val multiplexedPool: MultiplexedPool? =
-        MultiplexedPool.createOrNull(workerProfile.maxConcurrencyPerWorker, registries, workerOwnership, slotDestroyer, ::rejectFailedAdmission)
+        MultiplexedPool.createOrNull(workerProfile.maxConcurrencyPerWorker, registries, workerOwnership, slotDestroyer, rejectFailedAdmission)
     private val callContext =
         newBrokerCallContext(this, policy, nextId, recycleCoordinator::checkoutWorker, workerOwnership, slotDestroyer, multiplexedPool) { timing ->
             observationRef.updateAndGet { it.copy(invocation = timing) }
@@ -375,14 +378,14 @@ public class ProcessBroker internal constructor(
 
     public fun echo(text: String): String {
         val payload = text.toByteArray(StandardCharsets.UTF_8)
-        return call(PortalMethod.Echo, payload, emptyList()) { reply ->
+        return replies.raw(PortalMethod.Echo, payload, emptyList(), profile = ReplyBudgetProfile.STRUCTURED, decodeReply = { reply ->
             try {
                 io.mazewall.platform.socket.StrictUtf8
                     .decode(reply)
             } catch (invalid: CharacterCodingException) {
                 throw PortalMalformedPayloadException("portal echo reply is not valid UTF-8", cause = invalid)
             }
-        }
+        }) { it }
     }
 
     public fun invoke(
@@ -403,7 +406,15 @@ public class ProcessBroker internal constructor(
         payload: ByteArray,
         vararg granted: Capability.ReadFd,
         decodeReply: (ByteArray) -> T,
-    ): T = call(method, payload, granted.toList(), decodeReply)
+    ): T = invokeValidated(method, payload, *granted, replyProfile = ReplyBudgetProfile.STRUCTURED, decodeReply = decodeReply)
+
+    public override fun <T> invokeValidated(
+        method: PortalMethod,
+        payload: ByteArray,
+        vararg granted: Capability.ReadFd,
+        replyProfile: ReplyBudgetProfile,
+        decodeReply: (ByteArray) -> T,
+    ): T = replies.raw(method, payload, granted.toList(), profile = replyProfile, decodeReply = decodeReply) { it }
 
     /** Generated stub entry point. Admission precedes application getters and encoder allocation. */
     public override fun <T> invokeEncoded(
@@ -411,7 +422,15 @@ public class ProcessBroker internal constructor(
         vararg granted: Capability.ReadFd,
         encode: (PortalRequestWriter) -> Unit,
         decodeReply: (ByteArray) -> T,
-    ): T = replies.encoded(method, granted, encode, decodeReply) { it }
+    ): T = invokeEncoded(method, *granted, replyProfile = ReplyBudgetProfile.STRUCTURED, encode = encode, decodeReply = decodeReply)
+
+    public override fun <T> invokeEncoded(
+        method: PortalMethod,
+        vararg granted: Capability.ReadFd,
+        replyProfile: ReplyBudgetProfile,
+        encode: (PortalRequestWriter) -> Unit,
+        decodeReply: (ByteArray) -> T,
+    ): T = replies.encoded(method, granted, encode, decodeReply, replyProfile) { it }
 
     /** Generated entry for DTO replies. Materialization runs inside reply validation before worker release. */
     @MazewallInternal
@@ -422,9 +441,9 @@ public class ProcessBroker internal constructor(
         decodeReply: (ByteArray) -> (() -> T),
     ): T =
         if (encode == null) {
-            replies.raw(method, ByteArray(0), granted.toList(), raw = false, decodeReply = { decodeReply(it)() }) { it }
+            replies.raw(method, ByteArray(0), granted.toList(), profile = ReplyBudgetProfile.STRUCTURED, decodeReply = { decodeReply(it)() }) { it }
         } else {
-            replies.encoded(method, granted, encode, { decodeReply(it)() }) { it }
+            replies.encoded(method, granted, encode, { decodeReply(it)() }, ReplyBudgetProfile.STRUCTURED) { it }
         }
 
     /** Generated entry for outbound PortalBlob returns (memfd on Linux, inline fallback on CrossPlatformDevOnly). */
@@ -451,15 +470,12 @@ public class ProcessBroker internal constructor(
     public fun newRequestWriter(): PortalRequestWriter = PortalRequestWriter(maxBytes = limits.maxRequestBytes)
 
     public fun checksum(fd: Capability.ReadFd): Int =
-        call(PortalMethod.Checksum, ByteArray(0), listOf(fd)) { payload ->
-            if (payload.size != INT_BYTES) {
-                throw PortalMalformedPayloadException("checksum must be $INT_BYTES bytes, got ${payload.size}")
+        replies.raw(PortalMethod.Checksum, ByteArray(0), listOf(fd), profile = ReplyBudgetProfile.FLAT_SCALAR, decodeReply = { payload ->
+            if (payload.size != Int.SIZE_BYTES) {
+                throw PortalMalformedPayloadException("checksum must be ${Int.SIZE_BYTES} bytes, got ${payload.size}")
             }
-            ((payload[0].toInt() and BYTE_MASK) shl BYTE_SHIFT_3) or
-                ((payload[1].toInt() and BYTE_MASK) shl BYTE_SHIFT_2) or
-                ((payload[2].toInt() and BYTE_MASK) shl BYTE_SHIFT_1) or
-                (payload[BYTE_INDEX_3].toInt() and BYTE_MASK)
-        }
+            ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN).int
+        }) { it }
 
     /** Grants a read-only descriptor below a root authorized at broker startup. */
     @OptIn(ExperimentalStdlibApi::class)
@@ -482,12 +498,7 @@ public class ProcessBroker internal constructor(
     }
 
     internal fun sleep(millis: Int) {
-        val buf = byteArrayOf(
-            (millis ushr BYTE_SHIFT_3).toByte(),
-            (millis ushr BYTE_SHIFT_2).toByte(),
-            (millis ushr BYTE_SHIFT_1).toByte(),
-            millis.toByte(),
-        )
+        val buf = byteArrayOf((millis ushr 24).toByte(), (millis ushr 16).toByte(), (millis ushr 8).toByte(), millis.toByte())
         val _ = call(PortalMethod.Sleep, buf, emptyList())
     }
 
@@ -559,14 +570,7 @@ public class ProcessBroker internal constructor(
         method: PortalMethod,
         payload: ByteArray,
         fds: List<Capability.ReadFd>,
-    ): ByteArray = replies.raw(method, payload, fds, raw = true, decodeReply = { it }) { it }
-
-    internal fun <T> call(
-        method: PortalMethod,
-        payload: ByteArray,
-        fds: List<Capability.ReadFd>,
-        decodeReply: (ByteArray) -> T,
-    ): T = replies.raw(method, payload, fds, raw = false, decodeReply = decodeReply) { it }
+    ): ByteArray = replies.raw(method, payload, fds, profile = ReplyBudgetProfile.RAW, decodeReply = { it }) { it }
 
     /** Owns the reservation across wire validation and result materialization. */
     @OptIn(MazewallExperimental::class)
@@ -576,6 +580,7 @@ public class ProcessBroker internal constructor(
             granted: Array<out Capability.ReadFd>,
             encode: (PortalRequestWriter) -> Unit,
             decodeReply: (ByteArray) -> D,
+            replyProfile: ReplyBudgetProfile = ReplyBudgetProfile.STRUCTURED,
             finish: (D) -> T,
         ): T {
             val allowAuxFds = policy.containmentPolicy.osContainmentActive && PortalAuxiliaryDescriptors.isLinuxHost
@@ -590,7 +595,14 @@ public class ProcessBroker internal constructor(
                     isBrokerRunning = { runtimeState.lifecycle == ProcessBrokerLifecycle.Running },
                 )
             val deadline = PortalInvocationRetirement.deadline(this@ProcessBroker)
-            return invokeEncodedWithAuxiliary(env, granted, deadline, encode, { p, f, a, d, l -> callAdmitted(method, p, f, { finish(decodeReply(it)) }, d, l, a) }) { it }
+            return invokeEncodedWithAuxiliary(
+                env,
+                granted,
+                deadline,
+                encode,
+                { p, f, a, d, l -> callAdmitted(method, p, f, { finish(decodeReply(it)) }, d, l, a) },
+                replyProfile,
+            ) { it }
         }
 
         fun <A, R> submit(
@@ -610,7 +622,7 @@ public class ProcessBroker internal constructor(
                 Callable {
                     invoke {
                         val deadline = checkNotNull(PortalInvocationRetirement.deadline(this@ProcessBroker))
-                        admission.withReplyLease(raw = false, deadline = deadline) { lease ->
+                        admission.withReplyLease(profile = operation.replyProfile, deadline = deadline) { lease ->
                             try {
                                 callAdmitted(operation.method, payload, resources.grants, { operation.decode(it)() }, deadline, lease)
                             } catch (remote: PortalRemoteCallException) {
@@ -625,13 +637,13 @@ public class ProcessBroker internal constructor(
             method: PortalMethod,
             payload: ByteArray,
             fds: List<Capability.ReadFd>,
-            raw: Boolean = false,
+            profile: ReplyBudgetProfile = ReplyBudgetProfile.STRUCTURED,
             decodeReply: (ByteArray) -> D,
             finish: (D) -> T,
         ): T =
             admission.withAdmission(payload.size, fds.size, PortalInvocationRetirement.deadline(this@ProcessBroker)) { deadline ->
                 policy.requestBytes.reserve((OWNED_WIRE_COPIES - 1) * payload.size).retireAfter {
-                    admission.withReplyLease(raw = raw, deadline = deadline) { lease ->
+                    admission.withReplyLease(profile = profile, deadline = deadline) { lease ->
                         callAdmitted(method, payload, fds, { finish(decodeReply(it)) }, deadline, lease)
                     }
                 }
@@ -652,7 +664,7 @@ public class ProcessBroker internal constructor(
                         grants = grants,
                         aborted = { runtimeState.lifecycle != ProcessBrokerLifecycle.Running },
                     ) {
-                        admission.withReplyLease(raw = true, deadline = deadline) { replyLease ->
+                        admission.withReplyLease(profile = ReplyBudgetProfile.RAW, deadline = deadline) { replyLease ->
                             val payload = encode()
                             check(payload.size == exactWireBytes) {
                                 "raw portal encoded request size ${payload.size} did not match reserved $exactWireBytes bytes"
@@ -777,11 +789,4 @@ public class ProcessBroker internal constructor(
         scaleFromZero: Boolean = false,
         active: () -> Boolean = { runtimeState.lifecycle == ProcessBrokerLifecycle.Running },
     ): AcquiredWorker = spawnWorkerWithJfr(isolationGroup, scaleFromZero) { spawnWorkerFlow(spawnContext, spawnState, deadline, active) }
-
-    private fun rejectFailedAdmission() {
-        // The runtime's stateful gate owns the public state-loss outcome.
-        if (policy.instanceMode == PortalInstanceMode.STATEFUL_SINGLETON) return
-        val failed = runtimeState.lifecycle as? ProcessBrokerLifecycle.Failed ?: return
-        throw PortalCallException(failed.reason, PortalInvocationEvidence.NOT_STARTED)
-    }
 }

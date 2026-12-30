@@ -21,7 +21,14 @@ namespace mazewall::profiler {
 
 // Distinguishes the JDK native entry that produced a record. Zero is reserved for records that
 // predate the field, which were always unix_open0.
-enum class OpenBoundaryBinding : std::uint32_t { unspecified = 0, unix_open0 = 1, unix_openat0 = 2 };
+enum class OpenBoundaryBinding : std::uint32_t {
+    unspecified = 0,
+    unix_open0 = 1,
+    unix_openat0 = 2,
+    fis_open0 = 3,
+    fos_open0 = 4,
+    raf_open0 = 5,
+};
 
 struct OpenBoundaryInput {
     std::array<char, 256> path{};
@@ -75,35 +82,53 @@ public:
                               OpenBoundaryBinding binding = OpenBoundaryBinding::unix_open0,
                               std::int32_t dirfd = -1) noexcept {
         const int saved_errno = errno;
-        if (!bridge.initialized) {
-            bridge.initialized = true;
-            const bool start_valid = clock_(bridge.start);
-            const auto tid = tid_();
-            const bool end_valid = clock_(bridge.end);
-            if (!start_valid || !end_valid || bridge.start == 0 || bridge.end < bridge.start)
-                bridge.failures |= clock_failure;
-            if (tid <= 0 || tid > UINT32_MAX) bridge.failures |= identity_failure;
-            else bridge.tid = static_cast<std::uint32_t>(tid);
-        }
-        OpenBoundaryInput input;
-        input.namespace_pid = pid_;
-        input.namespace_tid = bridge.tid;
-        input.bridge_start = bridge.start;
-        input.bridge_end = bridge.end;
-        input.failures = bridge.failures;
-        input.ordinal = ++bridge.ordinal;
-        if (input.ordinal == 0) input.failures |= identity_failure;
-        input.path_pointer = pointer;
-        input.flags = flags;
-        input.mode = mode;
-        input.binding = binding;
-        input.dirfd = dirfd;
+        OpenBoundaryInput input = init_input(bridge, pointer, flags, mode, binding, dirfd);
         if (!reader_(pointer, input.path.data(), input.path_length) || input.path_length == 0 ||
             input.path_length > input.path.size() || input.path[input.path_length - 1] != '\0') {
             input.failures |= input_failure;
             input.path_length = 0;
             input.path.fill(0);
         }
+        errno = saved_errno;
+        return input;
+    }
+
+    OpenBoundaryInput prepare_utf8(OpenBoundaryBridge& bridge, const char* utf8_path, std::size_t utf8_len,
+                                   std::int32_t flags, std::int32_t mode,
+                                   OpenBoundaryBinding binding,
+                                   std::int32_t dirfd = -100) noexcept {
+        const int saved_errno = errno;
+        OpenBoundaryInput input = init_input(bridge, 0, flags, mode, binding, dirfd);
+        if (utf8_path == nullptr || utf8_len == 0 || utf8_len >= input.path.size() ||
+            std::memchr(utf8_path, '\0', utf8_len) != nullptr) {
+            input.failures |= input_failure;
+            input.path_length = 0;
+            input.path.fill(0);
+            errno = saved_errno;
+            return input;
+        }
+        if (utf8_path[0] != '/') {
+            std::array<char, 512> cwd{};
+            if (::getcwd(cwd.data(), cwd.size()) != nullptr) {
+                const std::size_t cwd_len = std::strlen(cwd.data());
+                const bool cwd_is_root = (cwd_len == 1 && cwd[0] == '/');
+                const std::size_t sep_len = cwd_is_root ? 0 : 1;
+                if (cwd_len > 0 && cwd_len + sep_len + utf8_len < input.path.size()) {
+                    std::memcpy(input.path.data(), cwd.data(), cwd_len);
+                    if (!cwd_is_root) input.path[cwd_len] = '/';
+                    std::memcpy(input.path.data() + cwd_len + sep_len, utf8_path, utf8_len);
+                    const std::size_t total = cwd_len + sep_len + utf8_len;
+                    input.path[total] = '\0';
+                    input.path_length = static_cast<std::uint32_t>(total + 1);
+                    errno = saved_errno;
+                    return input;
+                }
+            }
+            input.dirfd = -100;
+        }
+        std::memcpy(input.path.data(), utf8_path, utf8_len);
+        input.path[utf8_len] = '\0';
+        input.path_length = static_cast<std::uint32_t>(utf8_len + 1);
         errno = saved_errno;
         return input;
     }
@@ -215,6 +240,34 @@ public:
     }
 private:
     static constexpr std::uint32_t clock_failure = 1, input_failure = 2, identity_failure = 4, original_absent = 8;
+    OpenBoundaryInput init_input(OpenBoundaryBridge& bridge, std::uint64_t pointer,
+                                 std::int32_t flags, std::int32_t mode,
+                                 OpenBoundaryBinding binding, std::int32_t dirfd) noexcept {
+        if (!bridge.initialized) {
+            bridge.initialized = true;
+            const bool start_valid = clock_(bridge.start);
+            const auto tid = tid_();
+            const bool end_valid = clock_(bridge.end);
+            if (!start_valid || !end_valid || bridge.start == 0 || bridge.end < bridge.start)
+                bridge.failures |= clock_failure;
+            if (tid <= 0 || tid > UINT32_MAX) bridge.failures |= identity_failure;
+            else bridge.tid = static_cast<std::uint32_t>(tid);
+        }
+        OpenBoundaryInput input;
+        input.namespace_pid = pid_;
+        input.namespace_tid = bridge.tid;
+        input.bridge_start = bridge.start;
+        input.bridge_end = bridge.end;
+        input.failures = bridge.failures;
+        input.ordinal = ++bridge.ordinal;
+        if (input.ordinal == 0) input.failures |= identity_failure;
+        input.path_pointer = pointer;
+        input.flags = flags;
+        input.mode = mode;
+        input.binding = binding;
+        input.dirfd = dirfd;
+        return input;
+    }
     static void put(unsigned char* bytes, std::size_t offset, std::uint64_t value, int width = 8) noexcept {
         for (int i = 0; i < width; ++i) bytes[offset + i] = static_cast<unsigned char>(value >> (8 * i));
     }

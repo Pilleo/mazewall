@@ -27,6 +27,7 @@ internal data class PortalBrokerPolicy(
     val nativeImage: PortalNativeImageSpec? = null,
     val nativeLibrary: PortalNativeLibrarySpec? = null,
     val containmentPolicy: PortalContainmentPolicy = PortalContainmentPolicy.LinuxKernelStrict,
+    val additionalJdkModules: Set<String> = emptySet(),
 ) {
     fun validateLaunchPolicy(
         hasWorkerLaunch: Boolean,
@@ -39,6 +40,7 @@ internal data class PortalBrokerPolicy(
         hasOpenFileLimit: Boolean = false,
     ) {
         PortalContainmentPolicy.requireAllowed(containmentPolicy)
+        check(PortalWorkerModulePath.validateAdditionalJdkModules(additionalJdkModules).size == additionalJdkModules.size)
         validateContainmentPolicyCompatibility(
             hasIsolatedEndpoint = hasIsolatedEndpoint,
             hasSealedSpawner = hasSealedSpawner,

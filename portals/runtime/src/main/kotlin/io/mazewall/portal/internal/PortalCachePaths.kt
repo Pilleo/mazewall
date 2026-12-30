@@ -50,13 +50,14 @@ internal object PortalCachePaths {
         return VerifiedWorkerCache.directory(base)
     }
 
-    fun defaultClasspathCache(): Path =
+    fun defaultClasspathCache(strictMode: Boolean = true): Path =
         resolveClasspathCache(
             configuredProperty = System.getProperty(CACHE_DIR_PROPERTY),
             xdgCacheHome = System.getenv("XDG_CACHE_HOME"),
             userHome = System.getProperty("user.home"),
             tmpDir = System.getProperty("java.io.tmpdir"),
-            uid = PosixPathTrust.currentUid(),
+            uid = if (strictMode) PosixPathTrust.currentUid() else currentUidOrZero(),
+            strictMode = strictMode,
         )
 
     fun resolveClasspathCache(
@@ -65,9 +66,13 @@ internal object PortalCachePaths {
         userHome: String?,
         tmpDir: String?,
         uid: Long,
+        strictMode: Boolean = true,
     ): Path {
         val configured = configuredProperty?.takeIf(String::isNotBlank)?.let(Path::of)
         if (configured != null) return configured
+        if (!strictMode) {
+            return resolveDevClasspathCache(xdgCacheHome, userHome, tmpDir, uid)
+        }
         val xdg =
             xdgCacheHome
                 ?.takeIf(String::isNotBlank)
@@ -94,6 +99,44 @@ internal object PortalCachePaths {
             createIfMissing = false,
         )
     }
+
+    private fun resolveDevClasspathCache(
+        xdgCacheHome: String?,
+        userHome: String?,
+        tmpDir: String?,
+        uid: Long,
+    ): Path {
+        val xdg =
+            xdgCacheHome
+                ?.takeIf(String::isNotBlank)
+                ?.let(Path::of)
+                ?.takeIf(Path::isAbsolute)
+                ?.resolve(MAZEWALL_DIR)
+                ?.resolve(CLASSPATH_DIR)
+        if (xdg != null) return VerifiedWorkerCache.canonicalizeExistingPrefix(xdg)
+        val home =
+            userHome
+                ?.takeIf(String::isNotBlank)
+                ?.let(Path::of)
+                ?.takeIf(Path::isAbsolute)
+                ?.resolve(".cache")
+                ?.resolve(MAZEWALL_DIR)
+                ?.resolve(CLASSPATH_DIR)
+        if (home != null) return VerifiedWorkerCache.canonicalizeExistingPrefix(home)
+        require(!tmpDir.isNullOrBlank()) {
+            "java.io.tmpdir must be configured for portal classpath fallback cache directory"
+        }
+        return VerifiedWorkerCache.canonicalizeExistingPrefix(Path.of(tmpDir)).resolve("mazewall-portal-classpath-$uid")
+    }
+
+    private fun currentUidOrZero(): Long =
+        try {
+            PosixPathTrust.currentUid()
+        } catch (_: java.io.IOException) {
+            0L
+        } catch (_: UnsupportedOperationException) {
+            0L
+        }
 
     fun defaultNativeStagingParent(
         configured: Path?,

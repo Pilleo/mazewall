@@ -1,7 +1,7 @@
 ---
 status: active
 owner_packages: ["io.mazewall.profiler.api", "io.mazewall.profiler.internal", "io.mazewall.enforcer.internal.supervisor"]
-last_verified: 2026-12-27
+last_verified: 2026-12-29
 ---
 
 # Architecture B: Unprivileged JVMTI-Slot + `USER_NOTIF` Hybrid & Unified Operator Workflow
@@ -46,8 +46,8 @@ flowchart LR
 
 - **Minimal TLS slot (per platform OS thread):**
   - Fixed-size struct registered once via a single startup handshake (slot pointer + process-local generation + string-table base address).
-  - Double-buffered seqlock (`uint64_t seq`: odd = writing, even = stable) in ABI v2 (`kBootstrapVersion = 2`, `kMaxSlots = 256`, `kMaxFrames = 128`, `mw_stack_slot_v1` stride `1088 B`) holding `binding_kind`, `primary_operand`, and up to 128 compact `(method_entry_id, bci)` entries resolved against a process-local append-only dictionary (`mw_stack_dict_v1`: 24 B header with `slot_overflow_count`, `dict_entry_overflow_count`, `dict_string_overflow_count`, and `truncated_frame_count`, 4096 entries, 1 MiB string pool).
-  - Written **only** by the target's minimal JVMTI agent (`profiler/native/src/stack_slot_agent.cpp`) on 15 admitted JDK native boundaries (the 12 NIO/socket/dispatcher bindings plus `java.io.FileInputStream.open0`, `java.io.FileOutputStream.open0`, and `java.io.RandomAccessFile.open0`) using `GetStackTrace` + exact JNI `(owner, name, descriptor)`.
+  - Double-buffered seqlock (`uint64_t seq`: odd = writing, even = stable) in ABI v3 (`kBootstrapVersion = 3`, `kMaxSlots = 4096` demand-paged via `mmap`, `kMaxFrames = 128`, `mw_stack_slot_v1` stride `1088 B`, `mw_stack_tid_dir_v3` dense TID directory at bootstrap offset 48, coalesced incremental dictionary/string reads) holding `binding_kind`, `primary_operand`, and up to 128 compact `(method_entry_id, bci)` entries resolved against a process-local append-only dictionary (`mw_stack_dict_v1`: 24 B header with `slot_overflow_count`, `dict_entry_overflow_count`, `dict_string_overflow_count`, and `truncated_frame_count`, 4096 entries, 1 MiB string pool).
+  - Written **only** by the target's minimal JVMTI agent (`profiler/native/src/stack_slot_agent.cpp`) on 17 admitted JDK native boundaries (the 12 NIO/socket/dispatcher bindings plus `java.io.FileInputStream.open0`, `java.io.FileOutputStream.open0`, `java.io.RandomAccessFile.open0`, and `sun.nio.ch.UnixDomainSockets.{connect0,bind0}`, matching `SubprocessUserNotifFilter.TRAPPED_SYSCALLS`) using `GetStackTrace` + exact JNI `(owner, name, descriptor)`.
 - **Synchronous supervisor read:**
   - On each `USER_NOTIF` trap for a monitored syscall, `SeccompNotifLoop` records the **kernel-authoritative** syscall number, arguments, and resolved path/fd.
   - It reads the trapped thread's TLS slot via `process_vm_readv` (bounded to the fixed slot size, no unbounded pointer chasing from untrusted memory), checks the seqlock before/after, and re-validates `SECCOMP_IOCTL_NOTIF_ID_VALID` before emitting the record.
@@ -78,7 +78,7 @@ Architecture B preserves every Mazewall security invariant without widening the 
 | **Privilege** | Unprivileged | **Unprivileged** | Unprivileged | Root / `CAP_BPF` + BTF |
 | **Arch** | `x86_64` + `aarch64` | **`x86_64` + `aarch64`** | `x86_64` + `aarch64` | `x86_64` only (USDT/`pt_regs`) |
 | **Stack Fidelity** | `StackTraceElement[]` (no desc/bci) | **Exact `(owner,name,desc,bci)`** | Exact `(owner,name,desc,bci)` | Exact `(owner,name,desc,bci)` |
-| **Unhooked Native/FFM** | 100% kernel truth | **100% kernel truth** | Blind (26 bindings only) | Full (`raw_tp`, `UNKNOWN (0)`) |
+| **Unhooked Native/FFM** | 100% kernel truth | **100% kernel truth** | Blind (29 bindings only) | Full (`raw_tp`, `UNKNOWN (0)`) |
 | **Policy Eligibility** | `true` | Syscalls: **`true`**; stacks: **`false`** | `false` | `false` |
 | **Hot-Path Overhead** | High (trap + slow unwind) | Medium (trap + fixed TLS read) | Low (userspace only) | Low (async ringbuf) |
 | **Est. New Code** | Existing (~60k LOC `:profiler`) | **~600–900 LOC C++ + ~400–600 LOC Kotlin** | Reuses `agent.cpp` + `MZOB` reader | Existing (~62k LOC module) |
@@ -117,5 +117,5 @@ How the three stages consume it:
 ## 6. Phased Adoption & Exit Criteria
 
 1. **Phase 0 (done):** Landed Track 1 (Pure JVMTI unprivileged seeding), Track 2 (`src/tooling` prune), and the two real-kernel E2E tests (non-`--pid=host` container PID-ns + confined seed-to-enforce).
-2. **Phase 1 (promoted to `:profiler`):** Architecture B native agent `libmazewall_stack_slot.so` (`profiler/native/include/stack_slot_abi.h`, `stack_slot_table.hpp`, `src/stack_slot_agent.cpp`, `stack_slot.map`, staged via `:profiler:distStackSlotNative`, built/tested with CTest + ASan/UBSan in `native-and-agentless`, scanned in CodeQL C++ via `mazewall_stack_slot`) and `:profiler` `JvmtiStackSlotReader` + `SubprocessProfileOptions.builder().jvmtiStackSlotAgent(...)` exposed via `MazewallProfiler.profileProcess(...)`, `AgentCollectionMode.JVMTI_USER_NOTIF`, and `jvmti-ebpf-tools agent-run --agent <abs>/libmazewall_stack_slot.so --mode jvmti-usernotif --out <abs>/profile.json -- <java> ...`, verified unprivileged in CI by `:profiler:stackSlotIntegrationTest` (`ProfilerConformanceIntegrationTest`).
+2. **Phase 1 (promoted to `:profiler`):** Architecture B native agent `libmazewall_stack_slot.so` (17 bindings matching `SubprocessUserNotifFilter.TRAPPED_SYSCALLS`; `profiler/native/include/stack_slot_abi.h`, `stack_slot_table.hpp`, `src/stack_slot_agent.cpp`, `stack_slot.map`, staged via `:profiler:distStackSlotNative`, built/tested with CTest + ASan/UBSan in `native-and-agentless`, scanned in CodeQL C++ via `mazewall_stack_slot`) and `:profiler` `JvmtiStackSlotReader` + `SubprocessProfileOptions.builder().jvmtiStackSlotAgent(...)` exposed via `MazewallProfiler.profileProcess(...)`, `io.mazewall.profiler.api.LiveCorridorCli corridor-seed` (zero-eBPF published CLI in `:profiler`), `AgentCollectionMode.JVMTI_USER_NOTIF`, and `jvmti-ebpf-tools agent-run --agent <abs>/libmazewall_stack_slot.so --mode jvmti-usernotif --out <abs>/profile.json -- <java> ...`, verified unprivileged in CI by `:profiler:stackSlotIntegrationTest` (`ProfilerConformanceIntegrationTest`). All 4 stack-capturing profilers satisfy `LegacyIoContract.FIS_FOS_RAF` (`FIS_FOS_ONLY` and `BLIND_ABSENT` pruned) and `S11_FULL_BOB_PARITY` 4-way differential `BillOfBehavior` equivalence, leaving `S6` raw FFM as the sole documented kernel-vs-userspace boundary.
 3. **Phase 2 (done):** Added `--artifacts pinned-artifacts.json` (`mazewall-artifacts/v1`) to `corridor-plan` / `agent-run` and `LiveCorridorBootstrap.renderProbeSpec(...)` in `:enforcer`, keeping existing CLI flags as compatible aliases. See [live-corridor-workflow.md](../guides/live-corridor-workflow.md) for the step-by-step operator guide.

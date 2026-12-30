@@ -36,16 +36,18 @@ internal data class BootstrapHeader(
     val maxSlots: Int,
     val slotsAddr: Long,
     val dictAddr: Long,
+    val tidsDirAddr: Long,
     val slotStride: Int,
     val dictBytes: Int,
     val generation: Long,
 )
 
 internal object StackSlotBootstrapCodec {
-    private const val MAX_ALLOWED_SLOTS = 1024
+    private const val MAX_ALLOWED_SLOTS = 4096
     private const val UINT32_MASK = 0xFFFF_FFFFL
     private const val SLOTS_ALIGN_MASK = 63L
     private const val DICT_ALIGN_MASK = 7L
+    private const val TID_DIR_ALIGN_MASK = 63L
     private const val GROUP_OTHER_PERM_MASK = 0b000_111_111
     private const val PERM_BITS_MASK = 0b111_111_111
     private const val OCTAL_RADIX = 8
@@ -62,6 +64,8 @@ internal object StackSlotBootstrapCodec {
     private const val BS_SLOT_STRIDE_OFFSET = 32
     private const val BS_DICT_BYTES_OFFSET = 36
     private const val BS_GENERATION_OFFSET = 40
+    private const val BS_TIDS_DIR_ADDR_OFFSET = 48
+    private const val BS_RESERVED_OFFSET = 56
 
     fun readBootstrapViaNativeEngine(
         engine: NativeEngine,
@@ -193,17 +197,24 @@ internal object StackSlotBootstrapCodec {
         val maxSlots = buf.getInt(BS_MAX_SLOTS_OFFSET)
         val slotsAddr = buf.getLong(BS_SLOTS_ADDR_OFFSET)
         val dictAddr = buf.getLong(BS_DICT_ADDR_OFFSET)
+        val tidsDirAddr = buf.getLong(BS_TIDS_DIR_ADDR_OFFSET)
+        val reserved = buf.getLong(BS_RESERVED_OFFSET)
         val slotStride = buf.getInt(BS_SLOT_STRIDE_OFFSET)
         val dictBytes = buf.getInt(BS_DICT_BYTES_OFFSET)
         val valid =
             buf.getInt(BS_MAGIC_OFFSET) == JvmtiStackSlotReader.BOOTSTRAP_MAGIC &&
                 buf.getInt(BS_VERSION_OFFSET) == JvmtiStackSlotReader.BOOTSTRAP_VERSION &&
+                reserved == 0L &&
                 pid > 0 &&
                 maxSlots in 1..MAX_ALLOWED_SLOTS &&
                 slotStride == JvmtiStackSlotReader.SLOT_BYTES &&
                 dictBytes == JvmtiStackSlotReader.DICT_TOTAL_BYTES &&
-                validateAddressRegions(slotsAddr, maxSlots, slotStride, dictAddr, dictBytes)
-        return if (valid) BootstrapHeader(pid, maxSlots, slotsAddr, dictAddr, slotStride, dictBytes, buf.getLong(BS_GENERATION_OFFSET)) else null
+                validateAddressRegions(slotsAddr, maxSlots, slotStride, dictAddr, dictBytes, tidsDirAddr)
+        return if (valid) {
+            BootstrapHeader(pid, maxSlots, slotsAddr, dictAddr, tidsDirAddr, slotStride, dictBytes, buf.getLong(BS_GENERATION_OFFSET))
+        } else {
+            null
+        }
     }
 
     private fun validateAddressRegions(
@@ -212,22 +223,44 @@ internal object StackSlotBootstrapCodec {
         slotStride: Int,
         dictAddr: Long,
         dictBytes: Int,
+        tidsDirAddr: Long,
     ): Boolean {
         val maxAddr = JvmtiStackSlotReader.MAX_CANONICAL_USER_ADDR
         val basic =
             (slotsAddr and SLOTS_ALIGN_MASK) == 0L &&
                 (dictAddr and DICT_ALIGN_MASK) == 0L &&
+                (tidsDirAddr and TID_DIR_ALIGN_MASK) == 0L &&
                 slotsAddr in 1L..maxAddr &&
-                dictAddr in 1L..maxAddr
+                dictAddr in 1L..maxAddr &&
+                tidsDirAddr in 1L..maxAddr
         if (!basic) return false
         return try {
             val slotsEnd = Math.addExact(slotsAddr, Math.multiplyExact(maxSlots.toLong(), slotStride.toLong()))
             val dictEnd = Math.addExact(dictAddr, dictBytes.toLong())
-            slotsEnd <= maxAddr && dictEnd <= maxAddr && (slotsEnd <= dictAddr || dictEnd <= slotsAddr)
+            val tidsDirPayloadBytes =
+                Math.addExact(
+                    JvmtiStackSlotReader.TID_DIR_HEADER_BYTES.toLong(),
+                    Math.multiplyExact(maxSlots.toLong(), Int.SIZE_BYTES.toLong()),
+                )
+            val tidsDirBytes = Math.addExact(tidsDirPayloadBytes, TID_DIR_ALIGN_MASK) and TID_DIR_ALIGN_MASK.inv()
+            val tidsDirEnd = Math.addExact(tidsDirAddr, tidsDirBytes)
+            slotsEnd <= maxAddr &&
+                dictEnd <= maxAddr &&
+                tidsDirEnd <= maxAddr &&
+                rangesDisjoint(slotsAddr, slotsEnd, dictAddr, dictEnd) &&
+                rangesDisjoint(slotsAddr, slotsEnd, tidsDirAddr, tidsDirEnd) &&
+                rangesDisjoint(dictAddr, dictEnd, tidsDirAddr, tidsDirEnd)
         } catch (_: ArithmeticException) {
             false
         }
     }
+
+    private fun rangesDisjoint(
+        startA: Long,
+        endA: Long,
+        startB: Long,
+        endB: Long,
+    ): Boolean = endA <= startB || endB <= startA
 
     fun isValidDictString(value: String): Boolean = value.isNotEmpty() && value.none { it.code < ASCII_PRINTABLE_MIN || it.code == ASCII_DEL }
 

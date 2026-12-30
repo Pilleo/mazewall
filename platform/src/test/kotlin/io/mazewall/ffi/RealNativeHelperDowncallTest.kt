@@ -6,6 +6,7 @@ import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.SharedSegment
 import io.mazewall.ffi.memory.readInt
+import io.mazewall.ffi.memory.readLong
 import io.mazewall.ffi.memory.writeByte
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.getFdOrThrow
@@ -156,6 +157,50 @@ class RealNativeHelperDowncallTest {
     fun `aarch64 renameat uses Linux generic syscall number 38`() {
         assertEquals(38, Arch.AARCH64[Syscall.RENAMEAT])
         assertEquals(38, Syscall.RENAMEAT.numberFor(Arch.AARCH64))
+    }
+
+    @Test
+    fun `fstatvfs reads real mount flags and rejects undersized or read-only buffers and closed fds`(
+        @TempDir tempDir: Path,
+    ) {
+        NativeArena.ofConfined().use { arena ->
+            val dirFlags =
+                OpenFlags(
+                    NativeConstants.O_RDONLY or
+                        NativeConstants.O_DIRECTORY or
+                        NativeConstants.O_NOFOLLOW or
+                        NativeConstants.O_CLOEXEC,
+                )
+            val dirFd =
+                RealNativeEngine.fileSystem
+                    .open(arena.allocateFrom(tempDir.toAbsolutePath().toString()), dirFlags)
+                    .getFdOrThrow("open(tempDir)")
+            val closedFd =
+                try {
+                    val statvfsBuf = arena.allocate(Layouts.STATVFS)
+                    assertEquals(0L, RealNativeEngine.fileSystem.fstatvfs(dirFd, statvfsBuf).getOrThrow("fstatvfs(tempDir)"))
+                    val flags = statvfsBuf.readLong(Layouts.STATVFS_FLAG_OFFSET)
+                    assertTrue(flags >= 0L, "expected non-negative statvfs f_flag, got $flags")
+
+                    val undersized = arena.allocate(Layouts.STATVFS_SIZE - 1L)
+                    assertThrows<IllegalArgumentException> {
+                        RealNativeEngine.fileSystem.fstatvfs(dirFd, undersized)
+                    }
+
+                    val readOnly = SharedSegment(Arena.ofAuto().allocate(Layouts.STATVFS_SIZE).asReadOnly())
+                    assertThrows<IllegalArgumentException> {
+                        RealNativeEngine.fileSystem.fstatvfs(dirFd, readOnly)
+                    }
+                    dirFd
+                } finally {
+                    RealNativeEngine.fileSystem.close(dirFd).getOrThrow("close(tempDir)")
+                }
+            val afterClose = RealNativeEngine.fileSystem.fstatvfs(closedFd, arena.allocate(Layouts.STATVFS))
+            assertTrue(
+                afterClose is LinuxNative.SyscallResult.Error && afterClose.errno == NativeConstants.EBADF,
+                "expected EBADF on closed fd, got $afterClose",
+            )
+        }
     }
 
     @Test

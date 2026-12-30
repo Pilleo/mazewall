@@ -41,17 +41,25 @@ stage=(
     :portals:worker:publishAllPublicationsToConsumerBaselineRepository
     :portals:codegen:publishAllPublicationsToConsumerBaselineRepository
 )
-gradle=(timeout --kill-after=15s 10m ./gradlew --no-configuration-cache --console=plain)
+gradle=(
+    timeout --kill-after=15s 10m ./gradlew
+    --no-configuration-cache
+    --console=plain
+    -Porg.gradle.java.installations.auto-detect=false
+    -Porg.gradle.java.installations.paths="$JAVA_HOME"
+)
 if [[ ${MAZEWALL_BENCHMARK_OFFLINE:-0} == 1 ]]; then gradle+=(--offline); fi
 native_arg=()
 native_bin="$root/portals/worker/build/native/portal-native-worker"
-if [[ -x $native_bin ]]; then native_arg=(-PportalNativeWorkerBinary="$native_bin"); fi
-"${gradle[@]}" -I tests/consumers/stage.init.gradle "${repository[@]}" "${stage[@]}" > "$output/stage.log" 2>&1
-"${gradle[@]}" "${fixture[@]}" -PconsumerEvidence="$output/check" portalComparisonSelfCheck --write-locks > "$output/check.log" 2>&1
+if [[ -x $native_bin ]]; then native_arg+=(-PportalNativeWorkerBinary="$native_bin"); fi
+pthread_entry="$root/portals/worker/src/nativeImage/c/portal_native_pthread_entry.c"
+if [[ -f $pthread_entry ]]; then native_arg+=(-PportalPthreadEntryC="$pthread_entry"); fi
+"${gradle[@]}" -I tests/consumers/stage.init.gradle "${repository[@]}" "${stage[@]}" < /dev/null > "$output/stage.log" 2>&1
+"${gradle[@]}" "${fixture[@]}" -PconsumerEvidence="$output/check" portalComparisonSelfCheck --write-locks < /dev/null > "$output/check.log" 2>&1
 sha256sum "$output/fixture/"*lockfile > "$output/locks.sha256"
-"${gradle[@]}" "${fixture[@]}" -PconsumerEvidence="$output/latency" portalComparison > "$output/latency.log" 2>&1
-"${gradle[@]}" "${fixture[@]}" -PconsumerEvidence="$output/memory" -PportalMemoryMatrix portalDigestMemory > "$output/memory.log" 2>&1
-"${gradle[@]}" "${fixture[@]}" -PconsumerEvidence="$output" "${native_arg[@]}" portalWave4Comparison > "$output/wave4.log" 2>&1
+"${gradle[@]}" "${fixture[@]}" -PconsumerEvidence="$output/latency" portalComparison < /dev/null > "$output/latency.log" 2>&1
+"${gradle[@]}" "${fixture[@]}" -PconsumerEvidence="$output/memory" -PportalMemoryMatrix portalDigestMemory < /dev/null > "$output/memory.log" 2>&1
+"${gradle[@]}" "${fixture[@]}" -PconsumerEvidence="$output" "${native_arg[@]}" portalWave4Comparison < /dev/null > "$output/wave4.log" 2>&1
 sha256sum -c "$output/locks.sha256"
 bash benchmarks/portal-comparison/check.sh "$output"
 python3 benchmarks/portal-comparison/summarize.py "$output" > "$output/summary.md"

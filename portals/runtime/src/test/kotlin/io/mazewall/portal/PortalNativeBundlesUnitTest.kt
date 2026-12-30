@@ -228,7 +228,7 @@ class PortalNativeBundlesUnitTest {
                 classpath = "",
                 moduleSplit = split,
                 extraJvmArgs = emptyList(),
-                nativeAdapterModule = adapter,
+                nativeAdapterModules = listOf(adapter),
             )
         assertEquals(listOf(m1, adapterJar), spec.modulePath)
         assertEquals(listOf("io.mazewall.platform", "io.mazewall.enforcer", "com.example.adapter"), spec.nativeAccessModules)
@@ -241,7 +241,7 @@ class PortalNativeBundlesUnitTest {
                 classpath = "",
                 moduleSplit = split,
                 extraJvmArgs = emptyList(),
-                nativeAdapterModule = adapter.copy(moduleName = "ALL-UNNAMED"),
+                nativeAdapterModules = listOf(adapter.copy(moduleName = "ALL-UNNAMED")),
             )
         }
     }

@@ -10,7 +10,7 @@ import kotlin.system.exitProcess
 
 /**
  * Zero-eBPF CLI entrypoint for the live-corridor workflow:
- * `artifacts-lock`, `corridor-plan`, `corridor-seal`, and `version`.
+ * `artifacts-lock`, `corridor-seed`, `corridor-plan`, `corridor-seal`, and `version`.
  */
 @MazewallExperimental
 public object LiveCorridorCli {
@@ -23,6 +23,9 @@ public object LiveCorridorCli {
     internal const val USAGE: String =
         "usage: artifacts-lock --entry <owner#name(desc)ret> [--read-root <dir>] [--live-dir <dir>] " +
             "[--module-jar <role=abs-path>]... --class-jar <role=abs-path>... --out <pinned-artifacts.json>" +
+            " | corridor-seed --agent <abs-libmazewall_stack_slot.so> [--artifacts <pinned-artifacts.json>] " +
+            "[--classpath <abs-entry>]... [--working-dir <abs-dir>] [--timeout-seconds <1..3600>] " +
+            "--out <abs-profile.json> -- <abs-executable> [args...]" +
             " | corridor-plan --profile <doc.json> " +
             "(--artifacts <pinned-artifacts.json> | --entry <owner#name(desc)ret> --pin-jar <[label=]jar>... [--read-root <dir>]) " +
             "[--no-canonical-path] --out <plan.json>" +
@@ -49,6 +52,7 @@ public object LiveCorridorCli {
         try {
             when (args.firstOrNull()) {
                 "artifacts-lock" -> ArtifactsLockCommand.execute(args.drop(1), stdout)
+                "corridor-seed" -> CorridorSeedCommand.execute(args.drop(1), stdout, stderr)
                 "corridor-plan" -> CorridorPlanCommand.execute(args.drop(1), stdout, stderr)
                 "corridor-seal" -> CorridorSealCommand.execute(args.drop(1), stdout, stderr)
                 "version" -> {

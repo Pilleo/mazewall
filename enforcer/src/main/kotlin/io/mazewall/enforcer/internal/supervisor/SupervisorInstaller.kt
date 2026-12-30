@@ -16,6 +16,7 @@ import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.Syscall
 import io.mazewall.seccomp.WxRuntimeGuard
 import java.util.concurrent.ConcurrentHashMap
 import java.util.logging.Logger
@@ -199,6 +200,11 @@ internal object SupervisorInstaller {
         isSubstrateVm: () -> Boolean = WxRuntimeGuard::isSubstrateVm,
     ): SupervisorSession {
         requireReusableInstallations()
+        for (syscall in capturedScoping.dispatch.handlers.keys) {
+            require(syscall != Syscall.EXECVE && syscall != Syscall.EXECVEAT) {
+                "Stacktrace scoping for $syscall is not supported; use MazewallProcess / SealedProcessSpawner for confined subprocess execution"
+            }
+        }
         check(liveInstallations.get().isEmpty()) { "Cannot install Legacy supervision over a Live listener" }
         check(installations.get().all { it.capturedScoping.matches(capturedScoping) }) {
             "Cannot replace the scoping policy of a permanent supervised filter; use a new platform thread"

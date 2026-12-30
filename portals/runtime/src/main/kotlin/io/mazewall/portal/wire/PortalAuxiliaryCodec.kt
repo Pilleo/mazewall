@@ -8,11 +8,14 @@ import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.portal.Capability
 import io.mazewall.portal.PortalBlob
+import io.mazewall.portal.PortalBlobSupport
 import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalInvocationEvidence
 import java.io.InputStream
+import java.nio.file.Path
 
 private const val SNAPSHOT_SCRATCH_BYTES: Int = 8_192
+private const val INLINE_BLOB_FRAMING_OVERHEAD_BYTES: Long = 5L
 
 @MazewallInternal
 public class ReaderAuxiliaryState internal constructor() {
@@ -96,7 +99,11 @@ public class ReaderAuxiliaryState internal constructor() {
 public class WriterAuxiliaryState internal constructor() {
     internal var budget: Int = 0
     internal var reservedBlobs: Int = 0
+    internal var allowDevFileFallback: Boolean = false
     private val entries = ArrayList<PortalAuxiliaryEntry>(0)
+    private val devTempFiles = ArrayList<Path>(0)
+
+    internal fun hasRemainingBudget(): Boolean = PortalAuxiliaryDescriptors.isLinuxHost && entries.size < budget
 
     internal fun canUpgradeSnapshot(maximumBytes: Int): Boolean =
         PortalAuxiliaryDescriptors.isLinuxHost &&
@@ -106,6 +113,15 @@ public class WriterAuxiliaryState internal constructor() {
     internal fun drain(): List<PortalAuxiliaryEntry> {
         if (entries.isEmpty()) return emptyList()
         return entries.toList().also { entries.clear() }
+    }
+
+    internal fun registerDevTempFile(path: Path) {
+        devTempFiles.add(path)
+    }
+
+    internal fun drainDevTempFiles(): List<Path> {
+        if (devTempFiles.isEmpty()) return emptyList()
+        return devTempFiles.toList().also { devTempFiles.clear() }
     }
 
     @OptIn(MazewallExperimental::class)
@@ -156,6 +172,20 @@ public fun PortalCodec.Reader.portalBlob(): PortalBlob =
             val cap = auxiliaryState.consume(this, fdIndex)
             openTrackedBlob(this, cap, sizeBytes)
         }
+        PortalRequestWriter.BLOB_MODE_DEV_FILE -> {
+            val scope = PortalAuxiliaryDescriptors.currentScopeOrNull()
+            val expectedParent = scope?.devBlobDir?.parent
+            if (expectedParent == null) {
+                throw malformed("dev file portal blob transfer is forbidden outside CrossPlatformDevOnly worker scope")
+            }
+            val rawPath = string()
+            val sizeBytes = long()
+            if (sizeBytes < 0L) throw malformed("negative portal blob sizeBytes: $sizeBytes")
+            val path = PortalBlobSupport.validateInboundDevBlobFile(rawPath, sizeBytes, expectedParent)
+            val blob = PortalBlob.fromDevTransferFile(path, sizeBytes, deleteOnClose = false)
+            auxiliaryState.track(blob)
+            blob
+        }
         else -> throw malformed("invalid portal blob mode tag: $mode")
     }
 
@@ -199,40 +229,58 @@ public fun encodeOutboundBlob(
 ): ByteArray {
     var primaryFailure: Throwable? = null
     return try {
-        check(!blob.isClosed) { "portal blob is closed" }
-        if (outboundSlot != null) {
-            val bytesWritten =
-                if (blob.isOutboundWrittenTo(outboundSlot)) {
-                    blob.sizeBytes
-                } else {
-                    check(PortalAuxiliaryDescriptors.currentScopeOrNull()?.wasOutboundSlotClaimed() != true) {
-                        "outbound PortalBlob slot was already written by a different unreturned PortalBlob"
-                    }
-                    blob.writeToOutboundSlot(outboundSlot)
-                }
-            PortalRequestWriter.forReply().apply { long(bytesWritten) }.toByteArray()
-        } else {
-            val limit = PortalRequestWriter.currentReplyByteLimit()
-            if (blob.sizeBytes > limit.toLong()) {
-                throw io.mazewall.portal.PortalMalformedPayloadException(
-                    "outbound PortalBlob size ${blob.sizeBytes} exceeds configured inline reply limit ($limit)",
-                )
-            }
-            blob.inlineBytesCopy()
-        }
+        encodeOutboundBlobBody(outboundSlot, blob)
     } catch (failure: Throwable) {
         primaryFailure = failure
         throw failure
     } finally {
-        val active = primaryFailure
-        if (active == null) {
-            blob.close()
-        } else {
-            val retirement = ResourceRetirement()
-            retirement.attempt { blob.close() }
-            retirement.finishFailure()?.let { secondary ->
-                if (secondary !== active) active.addSuppressed(secondary)
+        closeOutboundBlobSafely(blob, primaryFailure)
+    }
+}
+
+@OptIn(MazewallExperimental::class)
+private fun encodeOutboundBlobBody(
+    outboundSlot: Capability.ReadFd?,
+    blob: PortalBlob,
+): ByteArray {
+    check(!blob.isClosed) { "portal blob is closed" }
+    if (outboundSlot != null) {
+        val bytesWritten =
+            if (blob.isOutboundWrittenTo(outboundSlot)) {
+                blob.sizeBytes
+            } else {
+                check(PortalAuxiliaryDescriptors.currentScopeOrNull()?.wasOutboundSlotClaimed() != true) {
+                    "outbound PortalBlob slot was already written by a different unreturned PortalBlob"
+                }
+                blob.writeToOutboundSlot(outboundSlot)
             }
+        return PortalRequestWriter.forReply().apply { long(bytesWritten) }.toByteArray()
+    }
+    val devBlobDir = PortalAuxiliaryDescriptors.currentScopeOrNull()?.devBlobDir
+    if (devBlobDir != null) {
+        return encodeDevOutboundBlob(devBlobDir, blob)
+    }
+    val limit = PortalRequestWriter.currentReplyByteLimit()
+    if (blob.sizeBytes > limit.toLong()) {
+        throw io.mazewall.portal.PortalMalformedPayloadException(
+            "outbound PortalBlob size ${blob.sizeBytes} exceeds configured inline reply limit ($limit)",
+        )
+    }
+    return blob.inlineBytesCopy()
+}
+
+@OptIn(MazewallExperimental::class)
+private fun closeOutboundBlobSafely(
+    blob: PortalBlob,
+    primaryFailure: Throwable?,
+) {
+    if (primaryFailure == null) {
+        blob.close()
+    } else {
+        val retirement = ResourceRetirement()
+        retirement.attempt { blob.close() }
+        retirement.finishFailure()?.let { secondary ->
+            if (secondary !== primaryFailure) primaryFailure.addSuppressed(secondary)
         }
     }
 }
@@ -260,6 +308,14 @@ public fun PortalRequestWriter.reserveBlobSlots(count: Int): PortalRequestWriter
 @MazewallInternal
 public fun PortalRequestWriter.drainAuxiliaryDescriptors(): List<PortalAuxiliaryEntry> = auxiliaryState.drain()
 
+internal fun PortalRequestWriter.withDevFileBlobFallback(enabled: Boolean): PortalRequestWriter {
+    check(!isFinished && writtenBytes == 0) { "dev file blob fallback must be configured before encoding" }
+    auxiliaryState.allowDevFileFallback = enabled
+    return this
+}
+
+internal fun PortalRequestWriter.drainDevTempFiles(): List<Path> = auxiliaryState.drainDevTempFiles()
+
 @MazewallInternal
 @MazewallExperimental
 public fun PortalRequestWriter.blob(value: PortalBlob) {
@@ -267,17 +323,64 @@ public fun PortalRequestWriter.blob(value: PortalBlob) {
     if (value.isClosed) {
         throw PortalCallException("portal blob is closed", PortalInvocationEvidence.NOT_STARTED)
     }
-    if (value.isInline || auxiliaryState.budget == 0) {
-        val inlineBytes = value.inlineBytesCopy()
-        byte(PortalRequestWriter.BLOB_MODE_INLINE)
-        bytes(inlineBytes)
+    val wantsLinuxMemfd =
+        auxiliaryState.budget > 0 &&
+            PortalAuxiliaryDescriptors.isLinuxHost &&
+            (!value.isInline || value.sizeBytes > PortalBlob.INLINE_THRESHOLD_BYTES.toLong())
+    if (wantsLinuxMemfd) {
+        if (!auxiliaryState.hasRemainingBudget()) {
+            throw PortalCallException(
+                "portal auxiliary descriptor budget exhausted (limit=${auxiliaryState.budget}, reservedBlobs=${auxiliaryState.reservedBlobs})",
+                PortalInvocationEvidence.NOT_STARTED,
+            )
+        }
+        value.materializeForMemfdTransfer()
+        val fdIndex = auxiliaryState.register(value, owned = false)
+        byte(PortalRequestWriter.BLOB_MODE_MEMFD)
+        varint(fdIndex)
+        long(value.sizeBytes)
+        return
+    }
+    val remainingForInline = maxOf(0L, maxBytes.toLong() - writtenBytes.toLong() - INLINE_BLOB_FRAMING_OVERHEAD_BYTES)
+    val devInlineCap = minOf(PortalBlob.INLINE_THRESHOLD_BYTES.toLong(), remainingForInline)
+    if (auxiliaryState.allowDevFileFallback && value.sizeBytes > devInlineCap) {
+        val tempFile = PortalBlobSupport.writeBlobToDevTransferFile(value, dir = null, prefix = PortalBlobSupport.DEV_INBOUND_PREFIX)
+        auxiliaryState.registerDevTempFile(tempFile)
+        byte(PortalRequestWriter.BLOB_MODE_DEV_FILE)
+        string(tempFile.toString())
+        long(value.sizeBytes)
         if (auxiliaryState.reservedBlobs > 0) auxiliaryState.reservedBlobs--
         return
     }
-    val fdIndex = auxiliaryState.register(value, owned = false)
-    byte(PortalRequestWriter.BLOB_MODE_MEMFD)
-    varint(fdIndex)
-    long(value.sizeBytes)
+    val inlineBytes = value.inlineBytesCopy()
+    byte(PortalRequestWriter.BLOB_MODE_INLINE)
+    bytes(inlineBytes)
+    if (auxiliaryState.reservedBlobs > 0) auxiliaryState.reservedBlobs--
+}
+
+@OptIn(MazewallExperimental::class)
+private fun encodeDevOutboundBlob(
+    devBlobDir: Path,
+    blob: PortalBlob,
+): ByteArray {
+    val inlineCap = minOf(PortalBlob.INLINE_THRESHOLD_BYTES.toLong(), maxOf(0L, PortalRequestWriter.currentReplyByteLimit().toLong() - 1L))
+    if (blob.sizeBytes <= inlineCap) {
+        val inline = blob.inlineBytesCopy()
+        val out = ByteArray(1 + inline.size)
+        out[0] = PortalRequestWriter.BLOB_MODE_INLINE
+        inline.copyInto(out, destinationOffset = 1)
+        return out
+    }
+    val filePath =
+        blob.detachDevTempFileIn(devBlobDir)
+            ?: PortalBlobSupport.writeBlobToDevTransferFile(blob, dir = devBlobDir, prefix = PortalBlobSupport.DEV_OUTBOUND_PREFIX)
+    return PortalRequestWriter
+        .forReply()
+        .apply {
+            byte(PortalRequestWriter.BLOB_MODE_DEV_FILE)
+            string(filePath.toString())
+            long(blob.sizeBytes)
+        }.toByteArray()
 }
 
 @OptIn(MazewallExperimental::class)

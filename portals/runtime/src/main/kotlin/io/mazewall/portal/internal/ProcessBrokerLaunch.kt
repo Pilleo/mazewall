@@ -27,6 +27,7 @@ import io.mazewall.portal.spi.JdkUnixDomainPortalChannel
 import io.mazewall.portal.spi.PortalGenerationCaptures
 import io.mazewall.portal.spi.PortalLaunchContract
 import io.mazewall.portal.spi.PortalMeasurementBudget
+import io.mazewall.portal.spi.PortalPeerClosedException
 import io.mazewall.portal.spi.PortalWorkerArgs
 import io.mazewall.portal.spi.PortalWorkerGeneration
 import io.mazewall.portal.spi.PortalWorkerLaunch
@@ -92,10 +93,16 @@ internal fun spawnWorkerFlow(
     }
     val attempt = StartupAttempt(ep, devEndpoint)
     state.registries.provisionalAttempts.add(attempt)
-    return ResourceRetirement.runWithFailureRollback(
-        action = { acquireWorkerResources(context, state, attempt, ep, devEndpoint, deadline, active) },
-        rollback = { failure -> rollbackSpawnFailure(context, state, attempt, failure) },
-    )
+    return try {
+        ResourceRetirement.runWithFailureRollback(
+            action = { acquireWorkerResources(context, state, attempt, ep, devEndpoint, deadline, active) },
+            rollback = { failure -> rollbackSpawnFailure(context, state, attempt, failure) },
+        )
+    } catch (closed: PortalPeerClosedException) {
+        throw wrapWorkerStartupFailure(closed, attempt, context.isolationGroup)
+    } catch (stateFailure: IllegalStateException) {
+        throw wrapWorkerStartupFailure(stateFailure, attempt, context.isolationGroup)
+    }
 }
 
 // SUPPRESSION-RATIONALE: [ownership-transfer] Opened server socket ownership transfers immediately to StartupAttempt / WorkerSlot.
@@ -221,7 +228,16 @@ internal class WorkerLaunchPreparer(
         val moduleSplit = resolveModuleSplit(classpath, canaries)
         val guestClasspath = resolveGuestClasspath(moduleSplit)
         val generation = generationCaptures.measure(deadline, active) { budget ->
-            PortalWorkerModulePath.measureGeneration(classpath, moduleSplit, guestClasspath, rawLaunch, workerLaunch, budget, runtimeLaunch, canaries.nativeLibBundle?.adapterModule)
+            PortalWorkerModulePath.measureGeneration(
+                classpath = classpath,
+                moduleSplit = moduleSplit,
+                guestClasspath = guestClasspath,
+                rawLaunch = rawLaunch,
+                workerLaunch = workerLaunch,
+                budget = budget,
+                runtimeLaunch = runtimeLaunch,
+                nativeAdapterModules = canaries.nativeLibBundle?.adapterModules.orEmpty(),
+            )
         }
         val (mode, expectedGeneration) =
             prepareLaunchMode(endpoint, devEndpoint, classpath, moduleSplit, guestClasspath, generation, canaries, parentSession, deadline, active)
@@ -411,7 +427,10 @@ internal class WorkerLaunchPreparer(
             classpath = inputs.classpath,
             moduleSplit = inputs.moduleSplit,
             extraJvmArgs = launchProfile.jvmArgs,
-            nativeAdapterModule = inputs.canaries.nativeLibBundle?.adapterModule,
+            nativeAdapterModules = inputs.canaries.nativeLibBundle
+                ?.adapterModules
+                .orEmpty(),
+            additionalJdkModules = policy.additionalJdkModules,
             grantNativeAccess = grantNativeAccess,
         )
     }
@@ -497,7 +516,8 @@ internal class WorkerLaunchPreparer(
                 classpath = classpath,
                 moduleSplit = moduleSplit,
                 extraJvmArgs = launchProfile.jvmArgs,
-                nativeAdapterModule = nativeLibBundle?.adapterModule,
+                nativeAdapterModules = nativeLibBundle?.adapterModules.orEmpty(),
+                additionalJdkModules = policy.additionalJdkModules,
             )
         val landlockCanary = canaries.landlock ?: return launchLegacyWorker(spec, deadline, active) to null
         return launchPreExecWorker(
@@ -573,7 +593,7 @@ internal class WorkerLaunchPreparer(
                 landlockCanary = landlockCanary,
                 policyBaseline = PortalWorkerReady.preExecBaselineForAbi(resolvedLaunch.landlockAbi, allowScratchFsWrites = scratchDir != null),
                 resolvedClasspath =
-                    (moduleSplit.modulePath + listOfNotNull(nativeLibBundle?.adapterModule?.jarPath))
+                    (moduleSplit.modulePath + nativeLibBundle?.adapterModules.orEmpty().map { it.jarPath })
                         .joinToString(File.pathSeparator) { it.toString() },
                 workerBundle = workerBundle,
                 aotCache = resolvedAotCache,

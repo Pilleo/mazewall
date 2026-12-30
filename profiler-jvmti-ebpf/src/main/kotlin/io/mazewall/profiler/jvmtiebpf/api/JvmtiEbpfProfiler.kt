@@ -6,6 +6,7 @@ import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.BillOfBehavior
 import io.mazewall.profiler.api.ConnectResolution
 import io.mazewall.profiler.api.EbpfLoad
+import io.mazewall.profiler.api.ExecArgvResolution
 import io.mazewall.profiler.api.ObservationSource
 import io.mazewall.profiler.api.PathResolution
 import io.mazewall.profiler.api.PathResolutionFailure
@@ -145,6 +146,7 @@ public class JvmtiEbpfProfiler private constructor(
                         openHowFlags = openHowFlags,
                     )
                 val trace = TraceEvent.fromSyscallEvent(resolvedEvent)
+                attachAgentEvidence(trace, event)
                 val stackFrames =
                     event.frames
                         .map { frame ->
@@ -217,6 +219,18 @@ public class JvmtiEbpfProfiler private constructor(
                     ),
             )
         return ProfilingResult(outcome.exitCode, billOfBehavior, stackProfile, coverage)
+    }
+
+    private fun attachAgentEvidence(
+        trace: TraceEvent,
+        event: io.mazewall.profiler.jvmtiebpf.agent.AgentEvent,
+    ) {
+        event.transportProtocol?.let { trace.transportProtocol = it }
+        event.execArgv?.let { argv ->
+            if (trace is TraceEvent.Exec) {
+                trace.attachExecArgvEvidence(ExecArgvResolution.Resolved(argv))
+            }
+        }
     }
 
     private fun toPathResolution(

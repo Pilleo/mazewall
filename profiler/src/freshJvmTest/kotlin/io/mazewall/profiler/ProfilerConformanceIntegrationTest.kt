@@ -4,8 +4,10 @@ package io.mazewall.profiler
 
 import io.mazewall.enforcer.api.MazewallProcess
 import io.mazewall.enforcer.api.execution.LiveCorridorFrame
+import io.mazewall.enforcer.api.execution.LiveCorridorPlan
 import io.mazewall.enforcer.api.execution.LiveCorridorRoute
 import io.mazewall.profiler.api.ConnectResolution
+import io.mazewall.profiler.api.LiveCorridorCli
 import io.mazewall.profiler.api.MazewallProfiler
 import io.mazewall.profiler.api.ProfileDocument
 import io.mazewall.profiler.api.ProfileOptions
@@ -18,8 +20,10 @@ import io.mazewall.profiler.compiler.LiveCorridorPlanExporter
 import io.mazewall.profiler.compiler.PinnedJarSpec
 import io.mazewall.profiler.conformance.ConformanceMatrixRecord
 import io.mazewall.profiler.conformance.CoreScenarioPaths
+import io.mazewall.profiler.conformance.FullBobParityExpectations
 import io.mazewall.profiler.conformance.ProfilerFlavourContract
 import io.mazewall.profiler.conformance.appendMatrixRecord
+import io.mazewall.profiler.conformance.assertFourWayJavaWorkloadParity
 import io.mazewall.profiler.conformance.assertProvenanceTruthful
 import io.mazewall.profiler.conformance.assertStructuralParity
 import io.mazewall.profiler.conformance.authorizationSha256
@@ -36,11 +40,16 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.PrintStream
 import java.net.URLClassLoader
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import java.util.jar.JarEntry
+import java.util.jar.JarOutputStream
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
@@ -332,6 +341,33 @@ class ProfilerConformanceIntegrationTest {
     }
 
     @Test
+    @Tag("conformance:arch_b_stack_slot")
+    fun `arch B stack slot scales beyond 256 concurrent platform threads with zero slot overflow`() {
+        val agentSo = requireOrAssumeAgent()
+        val workloadJar = requireWorkloadJar()
+        val dataDir = Files.createDirectories(tempDir.resolve("arch-b-scale")).toRealPath()
+        val scaleFile = Files.writeString(dataDir.resolve("scale.txt"), "scale-ok")
+
+        val doc =
+            runArchBMode(
+                agentSo = agentSo,
+                workloadJar = workloadJar,
+                workingDir = dataDir,
+                modeArgs = listOf(CanonicalScenarioCatalog.MODE_HIGH_THREAD_SCALE, scaleFile.toString(), "300"),
+                extraJvmArgs = listOf("-Xss256k"),
+            )
+        verifyCoverage(ProfilerFlavourContract.ArchBStackSlot, doc)
+        assertTrue(
+            doc.coverage.warnings.none { it.contains("stack_slot_saturation") },
+            "expected zero stack_slot_saturation warnings, got: ${doc.coverage.warnings}",
+        )
+        val counts = parseOriginCounts(doc.coverage.warnings)
+        assertTrue((counts["captured"] ?: 0) >= 300, "expected >= 300 captured events, got: $counts")
+        assertReadAllowedArchBDetails(doc, scaleFile.toString())
+        recordMatrix("S10-scale-300", ProfilerFlavourContract.ArchBStackSlot, evidence = "300 concurrent platform threads zero overflow")
+    }
+
+    @Test
     @Tag("conformance:subprocess_user_notif_plain")
     fun `plain subprocess USER_NOTIF satisfies coverage and raw FFM conformance contract`() {
         val workloadJar = requireWorkloadJar()
@@ -383,6 +419,10 @@ class ProfilerConformanceIntegrationTest {
                     }
                 }
         val userNotifDoc = ProfileDocument.from(userNotifResult)
+        assertTrue(
+            userNotifDoc.coverage.complete,
+            "USER_NOTIF S11 incomplete: warnings=${userNotifDoc.coverage.warnings}, dropped=${userNotifDoc.coverage.droppedEvents}",
+        )
         verifyCoverage(ProfilerFlavourContract.UserNotifInProcess, userNotifDoc)
 
         val archBDoc =
@@ -460,6 +500,303 @@ class ProfilerConformanceIntegrationTest {
             }
         }
         recordMatrix("S4b", ProfilerFlavourContract.UserNotifInProcess, evidence = "overload-nodebug failed closed on export")
+    }
+
+    @Test
+    @Tag("conformance:user_notif_in_process")
+    @Tag("conformance:arch_b_stack_slot")
+    fun `in-process USER_NOTIF and Arch B achieve S11 full-bob-parity with AF_UNIX stack capture`() {
+        val agentSo = requireOrAssumeAgent()
+        val workloadJar = requireWorkloadJar()
+        val scratchDir = Files.createDirectories(tempDir.resolve("s11-parity")).toRealPath()
+        val nioRead = Files.writeString(scratchDir.resolve("nio-read.txt"), "nio-read-ok").toRealPath()
+        val fisRead = Files.writeString(scratchDir.resolve("fis-read.txt"), "fis-read-ok").toRealPath()
+        val rafRead = Files.writeString(scratchDir.resolve("raf-read.txt"), "raf-read-ok").toRealPath()
+        val nioWrite = scratchDir.resolve("nio-write.txt").toAbsolutePath().normalize()
+        val fosWrite = scratchDir.resolve("fos-write.txt").toAbsolutePath().normalize()
+        val rafWrite = scratchDir.resolve("raf-write.txt").toAbsolutePath().normalize()
+        val unixSocket = scratchDir.resolve("s11.sock").toAbsolutePath().normalize()
+
+        val userNotifResult =
+            MazewallProfiler
+                .open(ProfileOptions(strategy = ProfileStrategy.USER_NOTIF, captureStacks = true))
+                .use { profiler ->
+                    profiler.profile {
+                        URLClassLoader(arrayOf(workloadJar.toUri().toURL()), javaClass.classLoader).use { loader ->
+                            val workloadClass = loader.loadClass(CanonicalScenarioCatalog.WORKLOAD_MAIN_CLASS)
+                            val mainMethod = workloadClass.getMethod("main", Array<String>::class.java)
+                            mainMethod.invoke(null, arrayOf(CanonicalScenarioCatalog.MODE_FULL_BOB_PARITY, scratchDir.toString()))
+                        }
+                    }
+                }
+        val userNotifDoc = ProfileDocument.from(userNotifResult)
+        val yamaScope =
+            try {
+                Files
+                    .readString(Path.of("/proc/sys/kernel/yama/ptrace_scope"))
+                    .trim()
+                    .toInt()
+            } catch (_: java.io.IOException) {
+                0
+            } catch (_: NumberFormatException) {
+                0
+            }
+        val hasCapSysPtrace =
+            try {
+                val capEffLine =
+                    Files
+                        .readAllLines(Path.of("/proc/self/status"))
+                        .firstOrNull { it.startsWith("CapEff:") }
+                        ?.removePrefix("CapEff:")
+                        ?.trim()
+                capEffLine != null && (java.lang.Long.parseUnsignedLong(capEffLine, 16) and (1L shl 19)) != 0L
+            } catch (_: java.io.IOException) {
+                false
+            } catch (_: NumberFormatException) {
+                false
+            }
+        val canReadChildExecUnderYama = yamaScope == 0 || hasCapSysPtrace
+        if (canReadChildExecUnderYama) {
+            assertTrue(
+                userNotifDoc.coverage.complete,
+                "USER_NOTIF S11 incomplete: warnings=${userNotifDoc.coverage.warnings}, dropped=${userNotifDoc.coverage.droppedEvents}",
+            )
+            verifyCoverage(ProfilerFlavourContract.UserNotifInProcess, userNotifDoc)
+        } else {
+            assertEquals(
+                io.mazewall.profiler.api.StackAttribution.CAPTURED,
+                userNotifDoc.coverage.stacks,
+                "USER_NOTIF S11 expected stacks captured even under Yama ptrace_scope=$yamaScope",
+            )
+            assertEquals(0, userNotifDoc.coverage.droppedEvents, "USER_NOTIF S11 dropped events")
+            assertTrue(
+                userNotifDoc.coverage.warnings.any { "VmReadDenied" in it },
+                "Expected Yama VmReadDenied warning on child execve under ptrace_scope=$yamaScope: ${userNotifDoc.coverage.warnings}",
+            )
+        }
+
+        Files.deleteIfExists(unixSocket)
+        val archBDoc =
+            runArchBMode(
+                agentSo = agentSo,
+                workloadJar = workloadJar,
+                workingDir = scratchDir,
+                modeArgs = listOf(CanonicalScenarioCatalog.MODE_FULL_BOB_PARITY, scratchDir.toString()),
+            )
+        verifyCoverage(ProfilerFlavourContract.ArchBStackSlot, archBDoc)
+
+        val fullExpectations =
+            FullBobParityExpectations(
+                readFiles = setOf(nioRead.toString(), fisRead.toString(), rafRead.toString()),
+                writeFiles = setOf(nioWrite.toString(), fosWrite.toString(), rafWrite.toString()),
+                unixSocketPath = unixSocket.toString(),
+                execPath = "/bin/true",
+                execArgs = listOf("mw-arg-alpha", "mw-arg-beta"),
+                expectExactDescriptors = false,
+            )
+        if (canReadChildExecUnderYama) {
+            assertFourWayJavaWorkloadParity(
+                referenceContract = ProfilerFlavourContract.UserNotifInProcess,
+                referenceDoc = userNotifDoc,
+                candidateContract = ProfilerFlavourContract.ArchBStackSlot,
+                candidateDoc = archBDoc,
+                expectations = fullExpectations,
+            )
+        } else {
+            assertFourWayJavaWorkloadParity(
+                referenceContract = ProfilerFlavourContract.ArchBStackSlot,
+                referenceDoc = archBDoc,
+                candidateContract = ProfilerFlavourContract.ArchBStackSlot,
+                candidateDoc = archBDoc,
+                expectations = fullExpectations,
+            )
+            assertFourWayJavaWorkloadParity(
+                referenceContract = ProfilerFlavourContract.UserNotifInProcess,
+                referenceDoc = userNotifDoc,
+                candidateContract = ProfilerFlavourContract.ArchBStackSlot,
+                candidateDoc = archBDoc,
+                expectations = fullExpectations.copy(execPath = "", execArgs = emptyList()),
+            )
+        }
+        assertTrue(
+            archBDoc.behavior.stackProfile.entries.any { (event, traces) ->
+                val isUnixEvent =
+                    event.syscallName.equals("CONNECT", ignoreCase = true) ||
+                        event.syscallName.equals("BIND", ignoreCase = true)
+                val endpoint = (event.connectResolution as? ConnectResolution.Resolved)?.endpoint
+                val matchesSocket =
+                    unixSocket.toString() in event.paths ||
+                        endpoint?.host == unixSocket.toString() ||
+                        endpoint?.toString() == "unix:$unixSocket"
+                isUnixEvent &&
+                    matchesSocket &&
+                    traces.any { frames ->
+                        frames.isNotEmpty() &&
+                            frames.none { it.className == "unknown" || it.methodName == "unknown" }
+                    }
+            },
+            "expected AF_UNIX event for $unixSocket to have captured stacks in Arch B " +
+                "(got ${archBDoc.behavior.stackProfile.keys.filter { unixSocket.toString() in it.paths }})",
+        )
+        recordMatrix("S11-full-bob-parity", ProfilerFlavourContract.UserNotifInProcess, evidence = "full-bob-parity vs Arch B")
+        recordMatrix("S11-full-bob-parity", ProfilerFlavourContract.ArchBStackSlot, evidence = "full-bob-parity + AF_UNIX stacks vs USER_NOTIF")
+    }
+
+    @Test
+    @Tag("conformance:arch_b_stack_slot")
+    fun `LiveCorridorCli runs complete zero-eBPF lock-seed-plan-seal pipeline in profiler`() {
+        val agentSo = requireOrAssumeAgent()
+        val workloadJar = requireWorkloadJar()
+        val workDir = Files.createDirectories(tempDir.resolve("cli-pipeline")).toRealPath()
+        val dataDir = Files.createDirectories(workDir.resolve("data"))
+        val allowedFile = Files.writeString(dataDir.resolve("allowed.txt"), "pipeline-ok")
+        val liveDir = workDir.resolve("live")
+        val platformJar = writeStubJar(workDir.resolve("mazewall-platform.jar"))
+        val enforcerJar = writeStubJar(workDir.resolve("mazewall-enforcer.jar"))
+        val stdlibJar = writeStubJar(workDir.resolve("kotlin-stdlib.jar"))
+        val targetAgent = Files.writeString(workDir.resolve("libmazewall_live_stack.so"), "stub-live-agent")
+        val probeAgent = Files.writeString(workDir.resolve("libmazewall_manifest_probe.so"), "stub-probe-agent")
+        val manifestPath = workDir.resolve("pinned-artifacts.json")
+        val profilePath = workDir.resolve("profile.json")
+        val planPath = workDir.resolve("live-corridors.json")
+
+        val lockExit =
+            runCli(
+                "artifacts-lock",
+                "--entry",
+                CanonicalScenarioCatalog.CORE_ENTRY_SPEC,
+                "--read-root",
+                dataDir.toString(),
+                "--live-dir",
+                liveDir.toString(),
+                "--module-jar",
+                "platform=$platformJar",
+                "--module-jar",
+                "enforcer=$enforcerJar",
+                "--module-jar",
+                "kotlin_stdlib=$stdlibJar",
+                "--class-jar",
+                "app=$workloadJar",
+                "--out",
+                manifestPath.toString(),
+            ).first
+        assertEquals(0, lockExit)
+
+        val (seedExit, seedStdout) =
+            runCli(
+                "corridor-seed",
+                "--agent",
+                agentSo.toString(),
+                "--artifacts",
+                manifestPath.toString(),
+                "--working-dir",
+                dataDir.toString(),
+                "--out",
+                profilePath.toString(),
+                "--",
+                javaBinary(),
+                "--enable-native-access=ALL-UNNAMED",
+                "-cp",
+                workloadJar.toString(),
+                CanonicalScenarioCatalog.WORKLOAD_MAIN_CLASS,
+                CanonicalScenarioCatalog.MODE_CORE,
+                allowedFile.toString(),
+                dataDir.toString(),
+            )
+        assertEquals(0, seedExit, "corridor-seed failed: $seedStdout")
+        assertTrue(seedStdout.contains("SEEDED profile=$profilePath"))
+
+        val profileDoc = ProfileDocument.fromJson(Files.readString(profilePath))
+        verifyCoverage(ProfilerFlavourContract.ArchBStackSlot, profileDoc)
+        assertTrue(
+            profileDoc.behavior.stackProfile.keys
+                .any { allowedFile.toString() in it.paths },
+            "expected $allowedFile in seeded stackProfile=${profileDoc.behavior.stackProfile.keys.map { it.paths }}",
+        )
+
+        val (planExit, planStdout) =
+            runCli(
+                "corridor-plan",
+                "--profile",
+                profilePath.toString(),
+                "--artifacts",
+                manifestPath.toString(),
+                "--out",
+                planPath.toString(),
+            )
+        assertEquals(0, planExit, "corridor-plan failed: $planStdout")
+        val reviewSha =
+            planStdout
+                .lineSequence()
+                .firstOrNull { it.startsWith("review_sha256=") }
+                ?.removePrefix("review_sha256=")
+                ?.trim()
+                ?: error("missing review_sha256= in corridor-plan stdout:\n$planStdout")
+
+        val plan = LiveCorridorPlan.fromJson(Files.readString(planPath))
+        assertTrue(
+            plan.corridors.any { it.route == LiveCorridorRoute.OPEN0 },
+            "expected OPEN0 corridor in exported plan",
+        )
+        assertTrue(
+            plan.corridors.any { it.route == LiveCorridorRoute.OPENAT0 },
+            "expected OPENAT0 corridor in exported plan",
+        )
+
+        val (verifyExit, verifyStdout) =
+            runCli(
+                "corridor-plan",
+                "--verify",
+                planPath.toString(),
+                "--artifacts",
+                manifestPath.toString(),
+                "--verify-review",
+            )
+        assertEquals(0, verifyExit, "corridor-plan --verify failed: $verifyStdout")
+
+        val (sealExit, sealStdout) =
+            runCli(
+                "corridor-seal",
+                "--artifacts",
+                manifestPath.toString(),
+                "--plan",
+                planPath.toString(),
+                "--approve-review",
+                reviewSha.take(12),
+                "--target-main",
+                CanonicalScenarioCatalog.WORKLOAD_MAIN_CLASS,
+                "--target-agent",
+                targetAgent.toString(),
+                "--probe-agent",
+                probeAgent.toString(),
+                "--dry-run",
+            )
+        assertEquals(0, sealExit, "corridor-seal --dry-run failed: $sealStdout")
+        assertTrue(sealStdout.contains("corridor_plan=$planPath"))
+        assertTrue(sealStdout.contains("=== CANONICAL PRODUCTION LAUNCH COMMAND ==="))
+        recordMatrix("CLI-pipeline", ProfilerFlavourContract.ArchBStackSlot, authorizationSha256(plan), "zero-eBPF lock-seed-plan-seal dry-run")
+    }
+
+    private fun runCli(vararg args: String): Pair<Int, String> {
+        val stdout = ByteArrayOutputStream()
+        val stderr = ByteArrayOutputStream()
+        val exit =
+            LiveCorridorCli.run(
+                args = arrayOf(*args),
+                stdout = PrintStream(stdout, true, StandardCharsets.UTF_8),
+                stderr = PrintStream(stderr, true, StandardCharsets.UTF_8),
+            )
+        val combined = stdout.toString(StandardCharsets.UTF_8) + stderr.toString(StandardCharsets.UTF_8)
+        return exit to combined
+    }
+
+    private fun writeStubJar(jarPath: Path): Path {
+        JarOutputStream(Files.newOutputStream(jarPath)).use { jar ->
+            jar.putNextEntry(JarEntry("META-INF/MANIFEST.MF"))
+            jar.write("Manifest-Version: 1.0\n".toByteArray(StandardCharsets.UTF_8))
+            jar.closeEntry()
+        }
+        return jarPath
     }
 
     private fun runArchBMode(

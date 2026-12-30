@@ -45,7 +45,7 @@ plugins.withId("java") {
     }
 }
 
-val moduleName = "mazewall-${project.name}"
+val fallbackModuleName = project.name
 val moduleDescription = provider { project.description ?: "mazewall ${project.name} module" }
 val modulePath = project.path
 
@@ -81,9 +81,15 @@ extensions.configure<PublishingExtension> {
         }
     }
     publications.withType<MavenPublication>().configureEach {
+        val pub = this
         pom {
-            name.set(moduleName)
-            description.set(moduleDescription)
+            name.convention(
+                provider {
+                    val effectiveId = pub.artifactId.takeIf(String::isNotBlank) ?: fallbackModuleName
+                    if (effectiveId.startsWith("mazewall-")) effectiveId else "mazewall-$effectiveId"
+                },
+            )
+            description.convention(moduleDescription)
             url.set("https://github.com/Pilleo/mazewall")
             licenses {
                 license {

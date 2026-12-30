@@ -17,10 +17,11 @@ import io.mazewall.platform.subprocess.ElfDynamicDependencies
 import io.mazewall.platform.subprocess.ElfDynamicDependencyParser
 import io.mazewall.portal.PortalNativeImageSpec
 import io.mazewall.portal.PortalRuntimeLimits
+import io.mazewall.portal.spi.ClasspathTrustContext
 import io.mazewall.portal.spi.FileIdentity
 import io.mazewall.portal.spi.PosixPathTrust
 import io.mazewall.portal.spi.RawPortalClasspathValidation
-import io.mazewall.portal.spi.VerifiedWorkerCache
+import io.mazewall.portal.spi.UserPrivateGroupTrust
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
@@ -49,13 +50,8 @@ internal data class NativeImageLaunchResult(
  */
 internal object PortalNativeImageAttestation {
     private const val EXPECTED_INHERITED_FD = "3"
-    private const val MODE_GROUP_WRITE = 0x010
-    private const val MODE_OTHER_WRITE = 0x002
-    private const val MODE_SETUID = 0x800
-    private const val MODE_SETGID = 0x400
     private const val MODE_MASK = 0xFFF
     private const val OCTAL_RADIX = 8
-    private const val FORBIDDEN_MODE_BITS = MODE_GROUP_WRITE or MODE_OTHER_WRITE or MODE_SETUID or MODE_SETGID
 
     internal val ALLOWED_STANDARD_INTERPRETERS: Set<String> =
         setOf(
@@ -80,7 +76,8 @@ internal object PortalNativeImageAttestation {
         spec: PortalNativeImageSpec,
         expectedUid: Long = PosixPathTrust.currentUid(),
         expectedMachine: Int = ElfDynamicDependencyParser.hostMachine(),
-        allowedDependencies: Set<String> = BASELINE_NATIVE_IMAGE_DEPENDENCIES,
+        allowedDependencies: Set<String> = BASELINE_NATIVE_IMAGE_DEPENDENCIES + spec.allowedDependencies,
+        trustContext: ClasspathTrustContext = defaultTrustContext(expectedUid),
     ): VerifiedNativeImage {
         val rawAbsolute = spec.binaryPath.toAbsolutePath()
         RawPortalClasspathValidation.requireNoSymlinkChain(rawAbsolute, "native image binary")
@@ -93,13 +90,23 @@ internal object PortalNativeImageAttestation {
         require(!snapshot.isSymbolicLink && Files.isRegularFile(realPath, NOFOLLOW_LINKS)) {
             "Native image binary must be a regular non-symlink file: $realPath"
         }
+        val permissions = snapshot.mode and PosixPathTrust.PERMISSION_MASK
+        require((permissions and PosixPathTrust.OTHERS_WRITE_BIT) == 0) {
+            "Native image binary must not be world-writable (0${(snapshot.mode and MODE_MASK).toString(OCTAL_RADIX)}): $realPath"
+        }
+        require((snapshot.mode and PosixPathTrust.SETUID_OR_SETGID_MASK) == 0) {
+            "Native image binary must not have setuid or setgid bits set (0${(snapshot.mode and MODE_MASK).toString(OCTAL_RADIX)}): $realPath"
+        }
         require(snapshot.uid == expectedUid || snapshot.uid == 0L) {
             "Native image binary owner (${snapshot.uid}) is neither current UID ($expectedUid) nor root: $realPath"
         }
-        require((snapshot.mode and FORBIDDEN_MODE_BITS) == 0) {
-            "Native image binary has forbidden mode bits (0${(snapshot.mode and MODE_MASK).toString(OCTAL_RADIX)}): $realPath"
+        if ((permissions and PosixPathTrust.GROUP_WRITE_BIT) != 0) {
+            require(UserPrivateGroupTrust.isTrustedUpgGroupWritable(realPath, snapshot, trustContext)) {
+                "Native image binary has forbidden group-writable mode bits outside a single-member UPG " +
+                    "(0${(snapshot.mode and MODE_MASK).toString(OCTAL_RADIX)}): $realPath"
+            }
         }
-        require(VerifiedWorkerCache.isTrustedAncestorChain(realPath.parent, expectedUid)) {
+        require(UserPrivateGroupTrust.isTrustedClasspathAncestorChain(realPath.parent, trustContext)) {
             "Native image binary has an untrusted ancestor directory chain: ${realPath.parent}"
         }
         val before = readIdentity(realPath)
@@ -329,4 +336,16 @@ internal object PortalNativeImageAttestation {
                 .PortalWorkerGeneration(digest, digest, digest),
         )
     }
+
+    private fun defaultTrustContext(expectedUid: Long): ClasspathTrustContext =
+        if (expectedUid == PosixPathTrust.currentUid()) {
+            ClasspathTrustContext.currentProcess()
+        } else {
+            ClasspathTrustContext(
+                currentUid = expectedUid,
+                currentGid = -1L,
+                isSingleMemberUpg = false,
+                hasNoPosixAccessAcl = { false },
+            )
+        }
 }

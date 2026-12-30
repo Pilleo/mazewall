@@ -51,8 +51,7 @@ final class LiveDeploymentHandles {
                             new LiveStackBootstrap.BindingTarget(1, "libnio", 1L),
                             new LiveStackBootstrap.BindingTarget(2, "libnio", 2L)),
                     List.of(),
-                    List.of(2, 257),
-                    Optional.empty());
+                    List.of(2, 257));
             return new LiveDeploymentHandle(identity);
         } catch (IOException failure) {
             throw new UnsupportedOperationException("live deployment: protected startup path resolution failed", failure);

@@ -192,14 +192,19 @@ jobs:
                       --max-workers=2 --build-cache --configuration-cache --console=plain
             - name: Run Demo Checks
               if: github.event_name == 'pull_request' && needs.prepare-ci-tool.outputs.integrations_demos == 'true'
-              run: >-
-                  ./gradlew -PincludeSpringIntegration=true
-                  :demos:cli-demo:check :demos:cli-demo:assemble
-                  :demos:agent-sandbox-demo:check :demos:agent-sandbox-demo:assemble
-                  :demos:vulnerable-web-app:check :demos:vulnerable-web-app:assemble
-                  :demos:sbob-demo:check :demos:sbob-demo:assemble
-                  :demos:portal-document-parser:check :demos:portal-document-parser:assemble
-                  --max-workers=2 --build-cache --configuration-cache --continue --console=plain
+              run: |
+                  set -euo pipefail
+                  if ! command -v clang++ >/dev/null 2>&1; then
+                      sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends clang
+                  fi
+                  ./gradlew -PincludeSpringIntegration=true \
+                      :demos:cli-demo:check :demos:cli-demo:assemble \
+                      :demos:agent-sandbox-demo:check :demos:agent-sandbox-demo:assemble \
+                      :demos:vulnerable-web-app:check :demos:vulnerable-web-app:assemble \
+                      :demos:sbob-demo:check :demos:sbob-demo:assemble \
+                      :demos:portal-document-parser:check :demos:portal-document-parser:assemble \
+                      :demos:live-corridor-demo:check :demos:live-corridor-demo:assemble \
+                      --max-workers=2 --build-cache --configuration-cache --continue --console=plain
             - name: Verify Packaged Consumers on JDK 25
               if: github.event_name == 'pull_request' && needs.prepare-ci-tool.outputs.integrations_consumers == 'true'
               run: |

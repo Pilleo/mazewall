@@ -24,6 +24,7 @@ import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalReplyBudget
 import io.mazewall.portal.wire.PortalRequestWriter
 import io.mazewall.portal.wire.PortalWireBroker
+import io.mazewall.portal.wire.ReplyBudgetProfile
 import java.io.File
 import java.nio.file.Path
 import java.util.Collections
@@ -207,8 +208,38 @@ public object Portals {
         contract: Class<S>,
         implementationClassName: String,
         config: PortalIsolateConfig = PortalIsolateConfig(),
+    ): IsolatedPortal<S> = isolateInternal(contract, implementationClassName, config)
+
+    /**
+     * Launches a Path A static GraalVM Native Image worker configured via [PortalIsolateConfig.nativeImage]
+     * without requiring a dummy guest implementation class name.
+     */
+    @JvmStatic
+    public fun <S : Any> isolate(
+        contract: Class<S>,
+        config: PortalIsolateConfig,
+    ): IsolatedPortal<S> {
+        val _ =
+            requireNotNull(config.nativeImage) {
+                "Portals.isolate(contract, config) without implementationClassName requires PortalIsolateConfig.nativeImage " +
+                    "(Path A PortalNativeImageSpec); for JVM workers, call Portals.isolate(contract, implementationClassName, config)"
+            }
+        return isolateInternal(contract, implementationClassName = null, config = config)
+    }
+
+    private fun <S : Any> isolateInternal(
+        contract: Class<S>,
+        implementationClassName: String?,
+        config: PortalIsolateConfig,
     ): IsolatedPortal<S> {
         PortalContainmentPolicy.requireAllowed(config.containmentPolicy)
+        config.validateRuntimeRequirements()
+        if (implementationClassName != null) {
+            RuntimePortalProtocol.validateImplementationClassName(implementationClassName)
+            require(implementationClassName != contract.name) {
+                "Portals.isolate implementationClassName must differ from contract ${contract.name}"
+            }
+        }
         val typeAdapterClassNames = PortalTypeAdapterRegistry.validateLaunchableAdapterClasses(config.typeAdapters)
         config.options.capacityBudget?.check(
             PortalCapacityPlan.singleGroup(
@@ -220,17 +251,13 @@ public object Portals {
             ),
         )
         val schema = RuntimeSchemaCompiler.compile(contract, config.typeAdapters)
-        RuntimePortalProtocol.validateImplementationClassName(implementationClassName)
-        require(implementationClassName != contract.name) {
-            "Portals.isolate implementationClassName must differ from contract ${contract.name}"
-        }
-        val resolved = resolveWorkerClasspath(contract, config)
+        val resolved = resolveWorkerClasspath(contract, implementationClassName, config)
         val stubConstructor = RuntimeCodecClassGenerator.synthesizeStubConstructor(schema)
         val runtimeLaunch =
             if (config.nativeImage == null) {
                 RuntimePortalLaunchSpec(
                     contractClassName = contract.name,
-                    implementationClassName = implementationClassName,
+                    implementationClassName = requireNotNull(implementationClassName),
                     schemaFingerprint = schema.fingerprint,
                     guestClasspath = resolved?.guestClasspath.orEmpty(),
                     pinnedReadOnlyPaths = resolved?.pinnedReadOnlyPaths.orEmpty(),
@@ -272,6 +299,7 @@ public object Portals {
 
     private fun resolveWorkerClasspath(
         contract: Class<*>,
+        implementationClassName: String?,
         config: PortalIsolateConfig,
     ): ResolvedPortalClasspath? =
         if (config.nativeImage == null) {
@@ -281,6 +309,7 @@ public object Portals {
                 containmentPolicy = config.containmentPolicy,
                 cacheDirectory = config.cacheDirectory,
                 guestJarAllowlist = config.guestJarAllowlist,
+                implementationClassName = implementationClassName,
             )
         } else {
             null
@@ -353,6 +382,7 @@ public object Portals {
                 nativeImage = config.nativeImage,
                 nativeLibrary = config.nativeLibrary,
                 containmentPolicy = config.containmentPolicy,
+                additionalJdkModules = config.additionalJdkModules,
             )
         val modulePathString = resolved?.modulePath.orEmpty().joinToString(File.pathSeparator) { it.toString() }
         return IsolatedBrokerOwner(
@@ -390,9 +420,17 @@ public object Portals {
             payload: ByteArray,
             vararg granted: Capability.ReadFd,
             decodeReply: (ByteArray) -> T,
+        ): T = invokeValidated(method, payload, *granted, replyProfile = ReplyBudgetProfile.STRUCTURED, decodeReply = decodeReply)
+
+        override fun <T> invokeValidated(
+            method: PortalMethod,
+            payload: ByteArray,
+            vararg granted: Capability.ReadFd,
+            replyProfile: ReplyBudgetProfile,
+            decodeReply: (ByteArray) -> T,
         ): T =
             withCallScope(method) { broker ->
-                broker.invokeValidated(method, payload, *granted, decodeReply = decodeReply)
+                broker.invokeValidated(method, payload, *granted, replyProfile = replyProfile, decodeReply = decodeReply)
             }
 
         override fun <T> invokeEncoded(
@@ -400,9 +438,17 @@ public object Portals {
             vararg granted: Capability.ReadFd,
             encode: (PortalRequestWriter) -> Unit,
             decodeReply: (ByteArray) -> T,
+        ): T = invokeEncoded(method, *granted, replyProfile = ReplyBudgetProfile.STRUCTURED, encode = encode, decodeReply = decodeReply)
+
+        override fun <T> invokeEncoded(
+            method: PortalMethod,
+            vararg granted: Capability.ReadFd,
+            replyProfile: ReplyBudgetProfile,
+            encode: (PortalRequestWriter) -> Unit,
+            decodeReply: (ByteArray) -> T,
         ): T =
             withCallScope(method) { broker ->
-                broker.invokeEncoded(method, *granted, encode = encode, decodeReply = decodeReply)
+                broker.invokeEncoded(method, *granted, replyProfile = replyProfile, encode = encode, decodeReply = decodeReply)
             }
 
         override fun <T> invokeReconstructed(

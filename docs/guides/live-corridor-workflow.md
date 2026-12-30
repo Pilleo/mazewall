@@ -2,13 +2,13 @@
 
 This guide walks through the end-to-end 4-step operator CLI workflow for **Live Corridor** using a single pinned-JAR manifest (`pinned-artifacts.json`, schema `mazewall-artifacts/v1`). It pairs unprivileged **Architecture B** observation (`libmazewall_stack_slot.so` + `USER_NOTIF`) with offline `ADR-008` verification, review-receipt approval, and fail-closed Live Corridor enforcement (`libmazewall_live_stack.so`).
 
-The zero-eBPF corridor CLI (`artifacts-lock`, `corridor-plan`, `corridor-seal`, `version`) is published directly in `:profiler` as `io.mazewall.profiler.api.LiveCorridorCli` — no `-PincludeJvmtiEbpfProfiler=true` build flag is required:
+The zero-eBPF corridor CLI (`artifacts-lock`, `corridor-seed`, `corridor-plan`, `corridor-seal`, `version`) is published directly in `:profiler` as `io.mazewall.profiler.api.LiveCorridorCli` — no `-PincludeJvmtiEbpfProfiler=true` build flag is required:
 
 ```bash
 java -cp /path/to/profiler-and-runtime-jars io.mazewall.profiler.api.LiveCorridorCli <subcommand> [options]
 ```
 
-If you also use `agent-run` from the optional `:profiler-jvmti-ebpf` distribution (`jvmti-ebpf-tools`), it delegates the same `artifacts-lock`, `corridor-plan`, and `corridor-seal` subcommands to `:profiler`.
+If you also use `agent-run` from the optional `:profiler-jvmti-ebpf` distribution (`jvmti-ebpf-tools`), it delegates the same `artifacts-lock`, `corridor-seed`, `corridor-plan`, and `corridor-seal` subcommands to `:profiler`.
 
 For architecture and threat-model details, see:
 - [jvmti-ebpf-and-live-corridor.md](../architecture/jvmti-ebpf-and-live-corridor.md)
@@ -33,7 +33,7 @@ java -cp /path/to/profiler-and-runtime-jars io.mazewall.profiler.api.LiveCorrido
 
 `artifacts-lock` refuses to overwrite an existing `--out` file.
 
-## 2. Seed (`agent-run`)
+## 2. Seed (`corridor-seed`)
 
 Build and stage the Architecture B native slot agent (`libmazewall_stack_slot.so` + `SHA256SUMS`) from `:profiler`:
 
@@ -43,16 +43,19 @@ Build and stage the Architecture B native slot agent (`libmazewall_stack_slot.so
 
 The staged artifacts live under `profiler/build/distributions/stack-slot-native/`.
 
-Run the target JVM in unprivileged Architecture B hybrid mode (`--mode jvmti-usernotif`), which pairs `libmazewall_stack_slot.so` seqlock TLS slots with `:profiler`'s `SUBPROCESS_USER_NOTIF` supervisor. All paths passed to `agent-run` must be absolute:
+Run the target JVM in unprivileged Architecture B hybrid mode using the published `:profiler` CLI (`LiveCorridorCli corridor-seed`), which pairs `libmazewall_stack_slot.so` seqlock TLS slots with `:profiler`'s `SUBPROCESS_USER_NOTIF` supervisor and requires zero eBPF or `:profiler-jvmti-ebpf` build flag. All paths passed to `corridor-seed` must be absolute:
 
 ```bash
-jvmti-ebpf-tools agent-run \
+java -cp /path/to/profiler-and-runtime-jars io.mazewall.profiler.api.LiveCorridorCli corridor-seed \
   --agent /abs/path/to/profiler/build/distributions/stack-slot-native/libmazewall_stack_slot.so \
   --artifacts /abs/path/to/pinned-artifacts.json \
-  --mode jvmti-usernotif \
   --out /abs/path/to/profile.json \
   -- /abs/path/to/java -cp /opt/app/app.jar com.example.App
 ```
+
+`corridor-seed` verifies `--artifacts` JAR digests on disk and checks that `--out` does not already exist before spawning the child process, accepts repeatable `--classpath <abs-entry>`, `--working-dir <abs-dir>`, and `--timeout-seconds <1..3600>` (default `60`), and writes `profile.json` atomically.
+
+If you need optional eBPF (`--mode ebpf`) or `jvmti-only` (`--mode jvmti-only`) collection, use `jvmti-ebpf-tools agent-run` from `:profiler-jvmti-ebpf`.
 
 Alternatively, embed Architecture B directly from Kotlin/Java without `:profiler-jvmti-ebpf` using `:profiler`:
 

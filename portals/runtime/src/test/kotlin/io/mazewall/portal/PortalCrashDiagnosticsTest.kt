@@ -7,22 +7,34 @@ import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.portal.SlotRetirementReason
+import io.mazewall.portal.internal.BrokerCallContext
 import io.mazewall.portal.internal.BrokerRegistries
 import io.mazewall.portal.internal.DirectWorkerResources
+import io.mazewall.portal.internal.PortalBrokerPolicy
 import io.mazewall.portal.internal.PortalCgroupController
 import io.mazewall.portal.internal.PortalCgroupHandle
+import io.mazewall.portal.internal.PortalDiagnosticMessages
 import io.mazewall.portal.internal.PortalSlotCrashReporter
 import io.mazewall.portal.internal.PortalWorkerLaunchHandle
 import io.mazewall.portal.internal.PortalWorkerOutput
+import io.mazewall.portal.internal.RecycleReason
 import io.mazewall.portal.internal.SlotDestroyer
+import io.mazewall.portal.internal.StartupAttempt
 import io.mazewall.portal.internal.WorkerSlot
+import io.mazewall.portal.internal.buildRpcTransportException
+import io.mazewall.portal.internal.callAdmittedWithDispatch
 import io.mazewall.portal.internal.isPeerDeathTransportFailure
+import io.mazewall.portal.internal.recycleReasonFor
+import io.mazewall.portal.internal.wrapWorkerStartupFailure
 import io.mazewall.portal.spi.PortalChannel
 import io.mazewall.portal.spi.PortalIncompleteFrameException
 import io.mazewall.portal.spi.PortalPeerClosedException
 import io.mazewall.portal.spi.PortalReadTimeoutException
 import io.mazewall.portal.spi.PortalRemoteFailure
 import io.mazewall.portal.spi.PortalRemoteFailureCodec
+import io.mazewall.portal.wire.PortalMethod
+import io.mazewall.portal.wire.PortalReplyBudget
+import io.mazewall.portal.wire.ReplyBudgetProfile
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayInputStream
 import java.io.EOFException
@@ -355,5 +367,237 @@ class PortalCrashDiagnosticsTest {
         assertEquals("java.lang.IllegalArgumentException", remoteEx.remoteType)
         assertEquals("bad", remoteEx.remoteMessage)
         assertTrue(remoteEx.stackSummary.isEmpty())
+    }
+
+    @Test
+    fun `SlotDestroyer onProcessExited captures crashReport before emitting PortalDeathEvent once and preserves deterministic shutdown`() {
+        val noOpCgroups =
+            object : PortalCgroupController {
+                override fun createAndAttach(
+                    root: Path,
+                    pid: Long,
+                    profile: PortalWorkerProfile,
+                ): PortalCgroupHandle? = error("unused")
+
+                override fun createAndAttachOwned(
+                    root: Path,
+                    pid: Long,
+                    profile: PortalWorkerProfile,
+                ): PortalCgroupHandle = error("unused")
+
+                override fun verifyTaskCount(
+                    handle: PortalCgroupHandle,
+                    maxTasks: Int,
+                ) = error("unused")
+
+                override fun sample(handle: PortalCgroupHandle): PortalCgroupUsage = PortalCgroupUsage(handle.directory.toString(), null, emptyMap(), null)
+
+                override fun release(handle: PortalCgroupHandle) = Unit
+            }
+
+        fun makeSlot(
+            pid: Long,
+            exitCode: Int,
+            stderr: String,
+        ): WorkerSlot {
+            val endpoint = PrivateUnixEndpoint.create(RealProcessLauncher, "mw-onexit-unit-", "portal.sock")
+            val server = RealSocketManager.createUnixServer(endpoint.path)
+            val client = RealSocketManager.connect(endpoint.path)
+            val peer = RealSocketManager.accept(server)
+            RealSocketManager.close(client)
+            val channel = PortalChannel(peer, RealSocketManager)
+            val pump = PortalWorkerOutput(ByteArrayInputStream(stderr.toByteArray(Charsets.UTF_8)))
+            pump.thread.join(2_000L)
+            val process =
+                object : PortalWorkerLaunchHandle {
+                    override val brokerPid: Long = pid
+                    override val workerPid: Long = pid
+                    override val isolatedIdentity = null
+                    override val isAlive: Boolean = false
+                    override val output: InputStream = ByteArrayInputStream(byteArrayOf())
+
+                    override fun exitCodeOrNull(): Int = exitCode
+
+                    override fun terminate(deadline: Deadline?) = Unit
+
+                    override fun awaitExit(
+                        timeout: Long,
+                        unit: TimeUnit,
+                    ): Boolean = true
+                }
+            return WorkerSlot(process, channel, server, pump, DirectWorkerResources(endpoint, null, null))
+        }
+
+        val registries =
+            BrokerRegistries(
+                idle = ArrayBlockingQueue(2),
+                trackedSlots = Collections.newSetFromMap(ConcurrentHashMap()),
+                provisionalSlots = Collections.newSetFromMap(ConcurrentHashMap()),
+                provisionalAttempts = Collections.newSetFromMap(ConcurrentHashMap()),
+                acceptedHandoffs = Collections.newSetFromMap(ConcurrentHashMap()),
+                lifecycleGate = Any(),
+            )
+        val deaths = CopyOnWriteArrayList<PortalDeathEvent>()
+        val crashes = CopyOnWriteArrayList<PortalWorkerCrashReport>()
+        val destroyer =
+            SlotDestroyer(
+                sockets = RealSocketManager,
+                cgroupController = noOpCgroups,
+                registries = registries,
+                logger = Logger.getLogger("PortalCrashDiagnosticsTest"),
+                onRetiredLifecycle = {},
+                onCrashObserved = { crashes.add(it) },
+                isolationGroup = "segv-grp",
+                onDeathObserved = { deaths.add(it) },
+            )
+
+        // (1) Unexpected SIGSEGV where onExit callback runs BEFORE destroySlot: crashReport must be non-null.
+        val crashedSlot = makeSlot(7001L, 139, "# A fatal error has been detected\n#  SIGSEGV (0xb)\n")
+        registries.trackedSlots.add(crashedSlot)
+        destroyer.onProcessExited(crashedSlot, exitCode = 139, unexpectedWhileRunning = true)
+        assertTrue(destroyer.destroySlot(crashedSlot))
+
+        assertEquals(1, deaths.size, "death event must be emitted exactly once")
+        assertEquals(1, crashes.size, "crash report must be observed exactly once")
+        val death = deaths.single()
+        assertEquals(SlotRetirementReason.WORKER_FAILURE, death.reason)
+        assertEquals(139, death.exitCode)
+        assertEquals(11, death.signal)
+        val report = assertNotNull(death.crashReport, "PortalDeathEvent.crashReport must not be null on SIGSEGV")
+        assertEquals(139, report.exitCode)
+        assertEquals(11, report.signal)
+        assertTrue(report.lastOutputLines.any { "SIGSEGV" in it }, report.lastOutputLines.toString())
+
+        // (2) Planned deterministic recycle (slot already in retiringSlots with SHUTDOWN): must NOT become WORKER_FAILURE.
+        deaths.clear()
+        crashes.clear()
+        val recycledSlot = makeSlot(7002L, 0, "")
+        registries.retiringSlots.add(recycledSlot)
+        destroyer.onProcessExited(recycledSlot, exitCode = 0, unexpectedWhileRunning = true)
+        assertTrue(destroyer.destroySlot(recycledSlot))
+
+        assertEquals(1, deaths.size)
+        assertEquals(SlotRetirementReason.SHUTDOWN, deaths.single().reason)
+        assertNull(deaths.single().crashReport)
+        assertTrue(crashes.isEmpty(), "deterministic recycle must not record crash report")
+    }
+
+    @Test
+    fun `sequential RPC timeout throws PortalTimeoutException and host reply budget denial recycles without crash`() {
+        val timeout = buildRpcTransportException(PortalReadTimeoutException(), crash = null)
+        assertTrue(timeout is PortalTimeoutException, "expected PortalTimeoutException, got ${timeout::class.java}")
+        assertEquals(PortalInvocationEvidence.UNKNOWN_COMPLETION, timeout.evidence)
+
+        val partialTimeout = buildRpcTransportException(PortalIncompleteFrameException(), crash = null)
+        assertTrue(partialTimeout is PortalTimeoutException, "expected PortalTimeoutException, got ${partialTimeout::class.java}")
+        assertEquals(PortalInvocationEvidence.UNKNOWN_COMPLETION, partialTimeout.evidence)
+
+        val endpoint = PrivateUnixEndpoint.create(RealProcessLauncher, "mw-seq-timeout-", "portal.sock")
+        val server = RealSocketManager.createUnixServer(endpoint.path)
+        val client = RealSocketManager.connect(endpoint.path)
+        val peer = RealSocketManager.accept(server)
+        val brokerChannel = PortalChannel(peer, RealSocketManager)
+        val workerChannel = PortalChannel(client, RealSocketManager)
+        val pump = PortalWorkerOutput(ByteArrayInputStream(byteArrayOf()))
+        val handle =
+            object : PortalWorkerLaunchHandle {
+                override val brokerPid: Long = 8001L
+                override val workerPid: Long = 8001L
+                override val isolatedIdentity = null
+                override val isAlive: Boolean = true
+                override val output: InputStream = ByteArrayInputStream(byteArrayOf())
+
+                override fun exitCodeOrNull(): Int? = null
+
+                override fun terminate(deadline: Deadline?) = Unit
+
+                override fun awaitExit(
+                    timeout: Long,
+                    unit: TimeUnit,
+                ): Boolean = true
+            }
+        val slot = WorkerSlot(handle, brokerChannel, server, pump, DirectWorkerResources(endpoint, null, null))
+        val recycled = CopyOnWriteArrayList<RecycleReason>()
+        val broker = ProcessBroker()
+        try {
+            val ctx =
+                BrokerCallContext(
+                    broker = broker,
+                    policy = PortalBrokerPolicy(),
+                    nextId = java.util.concurrent.atomic
+                        .AtomicInteger(1),
+                    checkoutWorker = { slot },
+                    returnToPoolOrDestroy = {},
+                    scheduleRecycle = { _, r -> recycled.add(r) },
+                    destroySlotNow = { true },
+                    captureCrashReportNow = { error("alive timeout must not capture crash report") },
+                    recordTiming = {},
+                )
+            val thrown =
+                assertFailsWith<PortalTimeoutException> {
+                    callAdmittedWithDispatch(
+                        context = ctx,
+                        method = PortalMethod.Echo,
+                        payload = byteArrayOf(1, 2),
+                        fds = emptyList(),
+                        decodeReply = { it },
+                        deadline = Deadline.afterMillis(50L),
+                    )
+                }
+            assertEquals(PortalInvocationEvidence.UNKNOWN_COMPLETION, thrown.evidence)
+            assertEquals(listOf(RecycleReason.CALLER_TIMEOUT), recycled.toList())
+        } finally {
+            workerChannel.retire()
+            brokerChannel.retire()
+            RealSocketManager.close(server)
+            endpoint.retire()
+            broker.close()
+        }
+
+        val tinyBudget = PortalReplyBudget(groupLimit = 16L, runtimeLimit = 32L).group()
+        val budgetFailure =
+            assertFailsWith<PortalCallException> {
+                tinyBudget.withReservation(64, profile = ReplyBudgetProfile.RAW) {}
+            }
+        assertEquals(RecycleReason.CALLER_TIMEOUT, recycleReasonFor(processAlive = true, budgetFailure))
+        assertEquals(RecycleReason.WORKER_FAILURE, recycleReasonFor(processAlive = false, budgetFailure))
+    }
+
+    @Test
+    fun `startup and runtime diagnostic messages hoist worker root causes and missing-class hints`() {
+        val attempt = StartupAttempt(endpoint = null)
+        val pump =
+            PortalWorkerOutput(
+                ByteArrayInputStream(
+                    "portal worker startup rejected: java.lang.ClassNotFoundException: com.example.Dep\n".toByteArray(Charsets.UTF_8),
+                ),
+            )
+        pump.thread.join(2_000L)
+        attempt.attachPump(pump)
+
+        val wrapped = wrapWorkerStartupFailure(PortalPeerClosedException(), attempt, "parser-group")
+        assertTrue(wrapped is PortalWorkerStartupException, "expected PortalWorkerStartupException, got $wrapped")
+        val msg = wrapped.message.orEmpty()
+        assertTrue("ClassNotFoundException: com.example.Dep" in msg, msg)
+        assertTrue("guestJarAllowlist" in msg && "META-INF/mazewall/worker-deps.txt" in msg, msg)
+
+        val serviceWrapped = PortalWorkerStartupException(PortalServiceId("doc-parser"), wrapped)
+        assertTrue(serviceWrapped.message.orEmpty().contains("ClassNotFoundException: com.example.Dep"), serviceWrapped.message)
+
+        val runtimeCrash =
+            PortalWorkerCrashReport(
+                pid = 99L,
+                exitCode = 1,
+                signal = null,
+                oomKilled = false,
+                memoryPeakBytes = null,
+                lastOutputLines = listOf("portal worker failed: java.lang.NoClassDefFoundError: org/example/Helper"),
+                truncatedLines = 0L,
+                droppedLines = 0L,
+                reason = "peer closed",
+            )
+        val crashMsg = PortalDiagnosticMessages.formatRuntimeCrashMessage(PortalPeerClosedException(), runtimeCrash)
+        assertTrue("NoClassDefFoundError: org/example/Helper" in crashMsg, crashMsg)
+        assertTrue("guestJarAllowlist" in crashMsg && "META-INF/mazewall/worker-deps.txt" in crashMsg, crashMsg)
     }
 }

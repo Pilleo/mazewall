@@ -26,8 +26,6 @@ public enum class RawFfmContract {
 public enum class LegacyIoContract {
     ALL_KERNEL,
     FIS_FOS_RAF,
-    FIS_FOS_ONLY,
-    BLIND_ABSENT,
 }
 
 /** Contract for virtual-thread stack attribution across profiler flavours. */
@@ -106,7 +104,7 @@ public sealed interface ProfilerFlavourContract {
         override val policyEligibility: PolicyEligibility = PolicyEligibility.OBSERVATIONAL_INCOMPLETE
         override val stackFidelity: StackFidelity = StackFidelity.EXACT_JVMTI_DESCRIPTOR_AND_BCI
         override val rawFfmContract: RawFfmContract = RawFfmContract.BLIND_ABSENT
-        override val legacyIoContract: LegacyIoContract = LegacyIoContract.BLIND_ABSENT
+        override val legacyIoContract: LegacyIoContract = LegacyIoContract.FIS_FOS_RAF
         override val virtualThreadContract: VirtualThreadContract = VirtualThreadContract.NO_CARRIER_LEAK
         override val retransformContract: RetransformContract = RetransformContract.CACHE_INVALIDATED_RESYMBOLIZED
         override val overloadNoDebug: OverloadNoDebugContract = OverloadNoDebugContract.DISAMBIGUATED
@@ -118,7 +116,7 @@ public sealed interface ProfilerFlavourContract {
         override val policyEligibility: PolicyEligibility = PolicyEligibility.OBSERVATIONAL_INCOMPLETE
         override val stackFidelity: StackFidelity = StackFidelity.EXACT_JVMTI_DESCRIPTOR_AND_BCI
         override val rawFfmContract: RawFfmContract = RawFfmContract.PROFILE_COMMAND_DROPPED_SESSION_AMBIENT
-        override val legacyIoContract: LegacyIoContract = LegacyIoContract.FIS_FOS_ONLY
+        override val legacyIoContract: LegacyIoContract = LegacyIoContract.FIS_FOS_RAF
         override val virtualThreadContract: VirtualThreadContract = VirtualThreadContract.NO_CARRIER_LEAK
         override val retransformContract: RetransformContract = RetransformContract.CACHE_INVALIDATED_RESYMBOLIZED
         override val overloadNoDebug: OverloadNoDebugContract = OverloadNoDebugContract.DISAMBIGUATED

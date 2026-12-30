@@ -3,6 +3,7 @@ package io.mazewall.portal.spi
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.portal.PortalDescriptorIdentity
 import io.mazewall.portal.PortalLaunchMarker
+import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -52,10 +53,25 @@ public class PortalLaunchContract internal constructor(
     public fun argument(): String = Base64.getUrlEncoder().withoutPadding().encodeToString(record().toByteArray(Charsets.US_ASCII))
 
     public fun checkMarkers() {
-        present.forEach { (marker, expected) -> require(System.getenv(marker.environmentName) == expected) { "declared child marker does not match launch contract" } }
-        absent.forEach { require(System.getenv(it.environmentName) == null) { "declared absent child marker is present" } }
+        checkMarkers(System.getenv(), System.getProperty("java.library.path"))
+    }
+
+    internal fun checkMarkers(
+        env: Map<String, String>,
+        javaLibraryPath: String?,
+        verifyPinnedDir: (Path) -> Boolean = ::isBrokerPinnedNativeLibDir,
+    ) {
+        present.forEach { (marker, expected) -> require(env[marker.environmentName] == expected) { "declared child marker does not match launch contract" } }
+        absent.forEach { require(env[it.environmentName] == null) { "declared absent child marker is present" } }
         if (requiresStrictDescriptors) {
-            require(System.getenv().size == present.size) { "strict worker environment contains unexpected entries" }
+            val ldLibraryPath = env[LD_LIBRARY_PATH_ENV]
+            val expectedCount =
+                if (ldLibraryPath != null && isAllowedBrokerNativeLibraryEnv(ldLibraryPath, javaLibraryPath, verifyPinnedDir)) {
+                    present.size + 1
+                } else {
+                    present.size
+                }
+            require(env.size == expectedCount) { "strict worker environment contains unexpected entries" }
         }
     }
 
@@ -85,6 +101,7 @@ public class PortalLaunchContract internal constructor(
         public const val MAX_RESOURCES: Int = 32
         public const val MAX_ARGUMENT_BYTES: Int = 16_384
         public const val MAX_MARKER_LENGTH: Int = 128
+        private const val LD_LIBRARY_PATH_ENV = "LD_LIBRARY_PATH"
         private const val HEADER_FIELDS = 4
         private const val PREPARATION_FIELD = 1
         private const val STDIO_FIELD = 2
@@ -132,3 +149,37 @@ internal fun launchDigest(value: String): String =
     java.util.HexFormat
     .of()
     .formatHex(MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8)))
+
+private fun isAllowedBrokerNativeLibraryEnv(
+    ldLibraryPath: String,
+    javaLibraryPath: String?,
+    verifyPinnedDir: (Path) -> Boolean,
+): Boolean {
+    val structurallyValid =
+        ldLibraryPath.isNotBlank() &&
+            ldLibraryPath == javaLibraryPath &&
+            File.pathSeparatorChar !in ldLibraryPath &&
+            '\u0000' !in ldLibraryPath
+    val parsed =
+        if (structurallyValid) {
+            try {
+                Path.of(ldLibraryPath)
+            } catch (_: java.nio.file.InvalidPathException) {
+                null
+            }
+        } else {
+            null
+        }
+    return parsed != null && parsed.isAbsolute && parsed.normalize() == parsed && verifyPinnedDir(parsed)
+}
+
+private const val PINNED_NATIVE_DIR_MODE = 0b101_000_000
+
+private fun isBrokerPinnedNativeLibDir(dir: Path): Boolean {
+    val snapshot = PosixPathTrust.readSnapshot(dir) ?: return false
+    val mode = snapshot.mode and PosixPathTrust.FULL_MODE_MASK
+    return !snapshot.isSymbolicLink &&
+        snapshot.isDirectory &&
+        snapshot.uid == PosixPathTrust.currentUid() &&
+        mode == PINNED_NATIVE_DIR_MODE
+}

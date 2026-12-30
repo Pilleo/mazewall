@@ -51,12 +51,23 @@ public class NonblockingUnixStream(
         onPollFailure: (String) -> Nothing,
     ) {
         NativeArena.ofConfined().use { arena ->
-            val pfd = PollFdSegment.of(arena.allocate(Layouts.POLLFD))
-            pfd.setFd(socket.value)
-            pfd.setEvents(event)
-            while (true) {
-                if (pollOnce(pfd.managed, event, deadline, checkAbort, onTimeout, onPollFailure)) return
-            }
+            awaitReady(event, deadline, checkAbort, onTimeout, onPollFailure, arena.allocate(Layouts.POLLFD))
+        }
+    }
+
+    public fun awaitReady(
+        event: Short,
+        deadline: Deadline?,
+        checkAbort: () -> Unit,
+        onTimeout: () -> Nothing,
+        onPollFailure: (String) -> Nothing,
+        reusablePollFd: ManagedSegment,
+    ) {
+        val pfd = PollFdSegment.of(reusablePollFd)
+        pfd.setFd(socket.value)
+        pfd.setEvents(event)
+        while (true) {
+            if (pollOnce(reusablePollFd, event, deadline, checkAbort, onTimeout, onPollFailure)) return
         }
     }
 

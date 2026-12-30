@@ -2,11 +2,25 @@ package io.mazewall.portal.wire
 
 import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.Deadline
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalInvocationEvidence
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
+
+/**
+ * Reply decode capacity profile selected from the contract return shape:
+ * - [RAW]: `1× payloadLen` (unparsed `ByteArray` / `RawPortal` frames)
+ * - [FLAT_SCALAR]: `2× payloadLen + 4 KiB` (`byte[]`, primitive arrays, primitives, `UUID`, `Instant`, `Enum`, `Unit`)
+ * - [STRUCTURED]: `12× payloadLen + 256 KiB` (`String`, DTOs, collections, `BigDecimal`/`BigInteger`, sealed/adapted graphs)
+ */
+@MazewallInternal
+public enum class ReplyBudgetProfile {
+    RAW,
+    FLAT_SCALAR,
+    STRUCTURED,
+}
 
 /** Covers frame-sized owned receive copies and generated decode across calls, including calls to different groups. */
 internal class PortalReplyBudget(
@@ -32,7 +46,7 @@ internal class PortalReplyBudget(
 
     internal class ReplyLease(
         private val group: Group,
-        private val raw: Boolean,
+        private val profile: ReplyBudgetProfile,
         private val deadline: Deadline?,
         private val evidence: PortalInvocationEvidence,
     ) : Retireable {
@@ -43,7 +57,7 @@ internal class PortalReplyBudget(
             aborted: () -> Boolean = { false },
         ) {
             check(acquired.get() == null) { "portal reply lease already acquired" }
-            val reservation = group.acquire(payloadBytes, raw, deadline, evidence, aborted)
+            val reservation = group.acquire(payloadBytes, profile, deadline, evidence, aborted)
             if (!acquired.compareAndSet(null, reservation)) {
                 reservation.retire()
                 error("portal reply lease already acquired")
@@ -95,24 +109,24 @@ internal class PortalReplyBudget(
         }
 
         fun newLease(
-            raw: Boolean,
+            profile: ReplyBudgetProfile = ReplyBudgetProfile.STRUCTURED,
             deadline: Deadline?,
             evidence: PortalInvocationEvidence = PortalInvocationEvidence.UNKNOWN_COMPLETION,
-        ): ReplyLease = ReplyLease(this, raw, deadline, evidence)
+        ): ReplyLease = ReplyLease(this, profile, deadline, evidence)
 
         fun acquire(
             payloadBytes: Int,
-            raw: Boolean = false,
+            profile: ReplyBudgetProfile = ReplyBudgetProfile.STRUCTURED,
             deadline: Deadline? = null,
             evidence: PortalInvocationEvidence = PortalInvocationEvidence.NOT_STARTED,
             aborted: () -> Boolean = { false },
         ): Reservation {
-            val cost = computeCost(payloadBytes, raw)
+            val cost = computeCost(payloadBytes, profile)
             if (cost.totalBytes > groupLimit || cost.totalBytes > runtimeLimit) {
-                exhausted(evidence)
+                exhausted(evidence, payloadBytes, cost.totalBytes, profile, groupInUse = null, runtimeInUse = null)
             }
             lock.withLock {
-                awaitCapacityLocked(cost.totalBytes, deadline, evidence, aborted)
+                awaitCapacityLocked(payloadBytes, cost.totalBytes, profile, deadline, evidence, aborted)
                 groupBytes += cost.totalBytes
                 runtimeBytes += cost.totalBytes
                 return Reservation(this, cost.totalBytes, cost.decodeBytes)
@@ -120,7 +134,9 @@ internal class PortalReplyBudget(
         }
 
         private fun awaitCapacityLocked(
+            payloadBytes: Int,
             totalBytes: Long,
+            profile: ReplyBudgetProfile,
             deadline: Deadline?,
             evidence: PortalInvocationEvidence,
             aborted: () -> Boolean,
@@ -133,7 +149,9 @@ internal class PortalReplyBudget(
                     throw PortalCallException("portal channel is closing", evidence)
                 }
                 val remainingNanos = deadline?.remainingNanos() ?: 0L
-                if (remainingNanos <= 0L) exhausted(evidence)
+                if (remainingNanos <= 0L) {
+                    exhausted(evidence, payloadBytes, totalBytes, profile, groupInUse = groupBytes, runtimeInUse = runtimeBytes)
+                }
                 awaitSlice(remainingNanos, evidence)
             }
         }
@@ -150,16 +168,39 @@ internal class PortalReplyBudget(
             }
         }
 
-        private fun exhausted(evidence: PortalInvocationEvidence): Nothing = throw PortalCallException("Portal reply decode budget exhausted", evidence)
+        private fun exhausted(
+            evidence: PortalInvocationEvidence,
+            payloadBytes: Int,
+            requiredBytes: Long,
+            profile: ReplyBudgetProfile,
+            groupInUse: Long?,
+            runtimeInUse: Long?,
+        ): Nothing {
+            val usageDetail =
+                if (groupInUse != null && runtimeInUse != null) {
+                    " (groupInUse=$groupInUse, runtimeInUse=$runtimeInUse)"
+                } else {
+                    ""
+                }
+            val exception =
+                PortalCallException(
+                    "Portal reply decode budget exhausted: payloadBytes=$payloadBytes, " +
+                        "requiredBytes=$requiredBytes (profile=$profile), " +
+                        "replyGroupBytes=$groupLimit, replyRuntimeBytes=$runtimeLimit$usageDetail",
+                    evidence,
+                )
+            exception.isHostBudgetDenial = true
+            throw exception
+        }
 
         fun <T> withReservation(
             maxResponseBytes: Int,
-            raw: Boolean = false,
+            profile: ReplyBudgetProfile = ReplyBudgetProfile.STRUCTURED,
             deadline: Deadline? = null,
             evidence: PortalInvocationEvidence = PortalInvocationEvidence.NOT_STARTED,
             action: () -> T,
         ): T {
-            val reservation = acquire(maxResponseBytes, raw, deadline, evidence)
+            val reservation = acquire(maxResponseBytes, profile, deadline, evidence)
             return try {
                 // The binding follows the synchronous call/dispatch thread through materialization.
                 ScopedValue.where(active, Meter(reservation.decodeBytes)).call<T, RuntimeException> { action() }
@@ -193,6 +234,7 @@ internal class PortalReplyBudget(
         private const val WIRE_COPIES = 4L
         private const val DECODE_COPIES = 8L
         private const val STRUCTURE_BYTES = 256L * KIB
+        private const val FLAT_SCALAR_OVERHEAD_BYTES = 4L * KIB
         private const val WAIT_SLICE_NANOS = 50_000_000L
         private val active: ScopedValue<Meter> = ScopedValue.newInstance()
 
@@ -200,16 +242,22 @@ internal class PortalReplyBudget(
 
         internal fun computeCost(
             payloadBytes: Int,
-            raw: Boolean,
+            profile: ReplyBudgetProfile,
         ): ReservationCost {
             require(payloadBytes >= 0) { "portal reply payloadBytes must not be negative: $payloadBytes" }
             val len = payloadBytes.toLong()
-            if (raw) {
-                return ReservationCost(totalBytes = len, decodeBytes = len)
+            return when (profile) {
+                ReplyBudgetProfile.RAW -> ReservationCost(totalBytes = len, decodeBytes = len)
+                ReplyBudgetProfile.FLAT_SCALAR -> {
+                    val decodeBytes = Math.addExact(len, FLAT_SCALAR_OVERHEAD_BYTES)
+                    ReservationCost(totalBytes = Math.addExact(len, decodeBytes), decodeBytes = decodeBytes)
+                }
+                ReplyBudgetProfile.STRUCTURED -> {
+                    val wireBytes = Math.multiplyExact(len, WIRE_COPIES)
+                    val decodeBytes = Math.addExact(Math.multiplyExact(len, DECODE_COPIES), STRUCTURE_BYTES)
+                    ReservationCost(totalBytes = Math.addExact(wireBytes, decodeBytes), decodeBytes = decodeBytes)
+                }
             }
-            val wireBytes = Math.multiplyExact(len, WIRE_COPIES)
-            val decodeBytes = Math.addExact(Math.multiplyExact(len, DECODE_COPIES), STRUCTURE_BYTES)
-            return ReservationCost(totalBytes = Math.addExact(wireBytes, decodeBytes), decodeBytes = decodeBytes)
         }
     }
 }

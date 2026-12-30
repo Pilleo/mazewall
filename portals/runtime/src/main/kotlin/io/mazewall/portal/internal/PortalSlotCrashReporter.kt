@@ -60,6 +60,7 @@ internal object PortalSlotCrashReporter {
         cgroupController: PortalCgroupController,
         logger: Logger,
         deadline: Deadline? = null,
+        exitCodeOverride: Int? = null,
         onCrashObserved: (PortalWorkerCrashReport) -> Unit,
     ) {
         if (slot.crash.recorded.get()) return
@@ -72,13 +73,13 @@ internal object PortalSlotCrashReporter {
                 SlotRetirementReason.SHUTDOWN,
                 -> false
             }
-        if (failureRetirement && slot.crash.awaitGracefulExit && slot.process.exitCodeOrNull() == null) {
+        if (failureRetirement && slot.crash.awaitGracefulExit && slot.process.exitCodeOrNull() == null && exitCodeOverride == null) {
             awaitDyingProcess(slot.process, deadline)
         }
         val cgroupHandle = slot.retirement.cgroup.liveOrNull
         val cgroupUsage = cgroupHandle?.let(cgroupController::sample)
         val memoryPeakBytes = cgroupHandle?.let(cgroupController::sampleMemoryPeakBytes)
-        val exitCode = slot.process.exitCodeOrNull()
+        val exitCode = slot.process.exitCodeOrNull() ?: exitCodeOverride
         if (failureRetirement && exitCode != null) {
             awaitPumpDrain(slot.pump.thread, deadline)
         }

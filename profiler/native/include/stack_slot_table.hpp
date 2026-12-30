@@ -3,6 +3,7 @@
 
 #include "stack_slot_abi.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <cstdint>
@@ -13,6 +14,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -21,6 +23,7 @@
 namespace mazewall::stack_slot {
 
 inline constexpr uint32_t kMaxNestingDepth = 16u;
+inline constexpr std::size_t kSlotsMappingBytes = sizeof(mw_stack_slot_v1) * kMaxSlots;
 
 enum class EnterAction : uint8_t {
     Capture = 0u,
@@ -192,15 +195,23 @@ inline bool write_all_fd(int fd, const void* data, std::size_t len) noexcept {
 class StackSlotTable final {
 public:
     StackSlotTable() noexcept {
+        void* mapped = ::mmap(
+            nullptr,
+            kSlotsMappingBytes,
+            PROT_READ | PROT_WRITE,
+            MAP_PRIVATE | MAP_ANONYMOUS,
+            -1,
+            0);
+        if (mapped == MAP_FAILED) {
+            slots_ = nullptr;
+        } else {
+            // Keep anonymous pages demand-paged (zero RSS until claimed).
+            slots_ = static_cast<mw_stack_slot_v1*>(mapped);
+        }
+        tids_dir_.high_water_slot.store(0u, std::memory_order_relaxed);
+        tids_dir_.reserved = 0u;
         for (uint32_t i = 0; i < kMaxSlots; ++i) {
-            slots_[i].seq.store(0u, std::memory_order_relaxed);
-            slots_[i].tid.store(0, std::memory_order_relaxed);
-            slots_[i].flags = 0u;
-            slots_[i].invocation_id = 0u;
-            slots_[i].symbol_generation = 0u;
-            slots_[i].primary_operand = 0u;
-            slots_[i].binding_kind = MW_BINDING_UNKNOWN;
-            slots_[i].depth = 0u;
+            tids_dir_.tids[i].store(0, std::memory_order_relaxed);
         }
         dict_.entry_count.store(0u, std::memory_order_relaxed);
         dict_.string_bytes_used.store(0u, std::memory_order_relaxed);
@@ -210,20 +221,33 @@ public:
         dict_.truncated_frame_count.store(0u, std::memory_order_relaxed);
     }
 
+    ~StackSlotTable() noexcept {
+        if (slots_ != nullptr) {
+            ::munmap(slots_, kSlotsMappingBytes);
+            slots_ = nullptr;
+        }
+    }
+
     StackSlotTable(const StackSlotTable&) = delete;
     StackSlotTable& operator=(const StackSlotTable&) = delete;
 
+    [[nodiscard]] bool is_valid() const noexcept { return slots_ != nullptr; }
     [[nodiscard]] mw_stack_slot_v1* slots() noexcept { return slots_; }
     [[nodiscard]] const mw_stack_slot_v1* slots() const noexcept { return slots_; }
+    [[nodiscard]] mw_stack_tid_dir_v3* tids_dir() noexcept { return &tids_dir_; }
+    [[nodiscard]] const mw_stack_tid_dir_v3* tids_dir() const noexcept { return &tids_dir_; }
     [[nodiscard]] mw_stack_dict_v1* dict() noexcept { return &dict_; }
     [[nodiscard]] const mw_stack_dict_v1* dict() const noexcept { return &dict_; }
 
     [[nodiscard]] mw_stack_slot_v1* slot_at(uint32_t index) noexcept {
-        return (index < kMaxSlots) ? &slots_[index] : nullptr;
+        if (slots_ == nullptr || index >= kMaxSlots) {
+            return nullptr;
+        }
+        return &slots_[index];
     }
 
     [[nodiscard]] uint32_t index_of(const mw_stack_slot_v1* slot) const noexcept {
-        if (slot == nullptr || slot < slots_ || slot >= slots_ + kMaxSlots) {
+        if (slots_ == nullptr || slot == nullptr || slot < slots_ || slot >= slots_ + kMaxSlots) {
             return kMaxSlots;
         }
         return static_cast<uint32_t>(slot - slots_);
@@ -264,20 +288,21 @@ public:
         b.slot_stride = static_cast<uint32_t>(sizeof(mw_stack_slot_v1));
         b.dict_bytes = static_cast<uint32_t>(sizeof(mw_stack_dict_v1));
         b.generation = current_symbol_generation();
-        b.reserved[0] = 0u;
-        b.reserved[1] = 0u;
+        b.tids_dir_addr = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&tids_dir_));
+        b.reserved = 0u;
         return b;
     }
 
     [[nodiscard]] mw_stack_slot_v1* find_slot(int32_t tid, uint32_t hint = kMaxSlots) noexcept {
-        if (tid <= 0) {
+        if (slots_ == nullptr || tid <= 0) {
             return nullptr;
         }
-        if (hint < kMaxSlots && slots_[hint].tid.load(std::memory_order_acquire) == tid) {
+        if (hint < kMaxSlots && tids_dir_.tids[hint].load(std::memory_order_acquire) == tid) {
             return &slots_[hint];
         }
-        for (uint32_t i = 0; i < kMaxSlots; ++i) {
-            if (slots_[i].tid.load(std::memory_order_acquire) == tid) {
+        const uint32_t limit = std::min(tids_dir_.high_water_slot.load(std::memory_order_acquire), kMaxSlots);
+        for (uint32_t i = 0; i < limit; ++i) {
+            if (tids_dir_.tids[i].load(std::memory_order_acquire) == tid) {
                 return &slots_[i];
             }
         }
@@ -285,7 +310,7 @@ public:
     }
 
     [[nodiscard]] SlotNestingMeta* meta_for_slot(mw_stack_slot_v1* slot) noexcept {
-        if (slot == nullptr || slot < slots_ || slot >= slots_ + kMaxSlots) {
+        if (slots_ == nullptr || slot == nullptr || slot < slots_ || slot >= slots_ + kMaxSlots) {
             return nullptr;
         }
         return &slot_meta_[static_cast<std::size_t>(slot - slots_)];
@@ -308,23 +333,38 @@ public:
     }
 
     [[nodiscard]] mw_stack_slot_v1* acquire_slot(int32_t tid, uint32_t hint = kMaxSlots) noexcept {
-        if (tid <= 0) {
+        if (slots_ == nullptr || tid <= 0) {
             return nullptr;
         }
         // Return existing slot if this thread already owns one.
         if (mw_stack_slot_v1* existing = find_slot(tid, hint); existing != nullptr) {
             return existing;
         }
-        // Claim an unused slot (tid == 0 -> tid).
+        // Claim an unused slot in the dense TID directory (0 -> -1 -> tid)
+        // so unused pages in slots_[] are never faulted.
         for (uint32_t i = 0; i < kMaxSlots; ++i) {
+            if (tids_dir_.tids[i].load(std::memory_order_relaxed) != 0) {
+                continue;
+            }
             int32_t expected = 0;
-            if (slots_[i].tid.compare_exchange_strong(
+            if (tids_dir_.tids[i].compare_exchange_strong(
                     expected,
-                    tid,
+                    -1,
                     std::memory_order_acq_rel,
                     std::memory_order_relaxed)) {
                 slot_meta_[i] = {};
                 clear_slot(slots_[i]);
+                slots_[i].tid.store(tid, std::memory_order_release);
+                const uint32_t target_hw = i + 1u;
+                uint32_t hw = tids_dir_.high_water_slot.load(std::memory_order_relaxed);
+                while (hw < target_hw &&
+                       !tids_dir_.high_water_slot.compare_exchange_weak(
+                           hw,
+                           target_hw,
+                           std::memory_order_acq_rel,
+                           std::memory_order_relaxed)) {
+                }
+                tids_dir_.tids[i].store(tid, std::memory_order_release);
                 return &slots_[i];
             }
         }
@@ -333,15 +373,17 @@ public:
     }
 
     void release_slot(int32_t tid, uint32_t hint = kMaxSlots) noexcept {
-        if (tid <= 0) {
+        if (slots_ == nullptr || tid <= 0) {
             return;
         }
         if (mw_stack_slot_v1* slot = find_slot(tid, hint); slot != nullptr) {
-            if (SlotNestingMeta* meta = meta_for_slot(slot); meta != nullptr) {
-                *meta = {};
+            const uint32_t idx = index_of(slot);
+            if (idx < kMaxSlots) {
+                slot_meta_[idx] = {};
+                clear_slot(*slot);
+                slot->tid.store(0, std::memory_order_release);
+                tids_dir_.tids[idx].store(0, std::memory_order_release);
             }
-            clear_slot(*slot);
-            slot->tid.store(0, std::memory_order_release);
         }
     }
 
@@ -641,7 +683,8 @@ public:
     };
 
 private:
-    alignas(64) mw_stack_slot_v1 slots_[kMaxSlots]{};
+    mw_stack_slot_v1* slots_{nullptr};
+    alignas(64) mw_stack_tid_dir_v3 tids_dir_{};
     // Process-private sidecar outside slots_[] (invisible to process_vm_readv).
     SlotNestingMeta slot_meta_[kMaxSlots]{};
     mw_stack_dict_v1 dict_{};

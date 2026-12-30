@@ -437,8 +437,16 @@ class PortalInboundMemfdTest {
         if (isLinux) {
             val largeLinux = ByteArray(PortalBlob.INLINE_THRESHOLD_BYTES + 1) { (it * 17 + 9).toByte() }
             PortalBlob.fromBytes(largeLinux).use { blob ->
-                assertFalse(blob.isInline)
+                // Lazy on host construction (zero eager FFM under --illegal-native-access=deny);
+                // materializes to a sealed memfd on LinuxFfm dispatch.
+                assertTrue(blob.isInline)
                 assertEquals(largeLinux.size.toLong(), blob.sizeBytes)
+                assertContentEquals(largeLinux, blob.asInputStream().use { it.readBytes() })
+                val writer = PortalRequestWriter().withAuxiliaryFdBudget(1)
+                writer.blob(blob)
+                val aux = writer.drainAuxiliaryDescriptors()
+                assertFalse(blob.isInline)
+                assertEquals(1, aux.size)
                 assertContentEquals(largeLinux, blob.asInputStream().use { it.readBytes() })
             }
             PortalBlob.fromStream(ByteArrayInputStream(largeLinux), (largeLinux.size + 64).toLong()).use { blob ->

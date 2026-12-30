@@ -35,16 +35,22 @@ the backend PID. Both child processes must exit.
 - `summary.csv` reports nearest-rank `p50_ns`, `p95_ns`, and `p99_ns` per route and
   input size for each fork.
 - `wave4/wave4-summary.csv` measures Wave 3/4 routes: `Portals.isolate` copied
-  `byte[]` vs `PortalBlob` (sealed `memfd` at 64 KiB and 1 MiB; `portal_isolate_blob`
+  `byte[]` vs dual-mode `BigBuffer` `PortalBlob` (`inline` over coalesced `writev`
+  at 64 KiB, `<= 256 KiB` threshold, vs sealed `memfd` at 1 MiB; `portal_isolate_blob`
   includes `PortalBlob.fromBytes` and `close` in the timed window),
   `maxConcurrencyPerWorker = 4` multiplexing, `PortalRecyclePolicy.OneShot` (cold vs
   `standbyWorkers = 2` with 2 s inter-call pacing so standby replenishment completes),
   JDK 25 Leyden Tier A `-XX:AOTCache` cold start (training runs `PortalWorkerMain`
-  with no socket arg, exiting `1` on CLI usage after dumping `worker.aot`), and
-  (when `portal-native-worker` is built) GraalVM 25 native worker `Echo` directly over
-  `PortalChannel` (`useEpollWait = false`, bypassing `ProcessBroker`) in persistent
-  and `--isolate-per-call` modes with cold start, RTT (p50/p95/p99), `worker_pss_kib`,
-  and `worker_rss_kib`.
+  with the exact materialized `--module-path` and no socket arg, exiting `1` on CLI
+  usage after dumping `worker.aot`; run with OpenJDK 25 `$JAVA_HOME` to avoid GraalVM
+  `jdk.internal.vm.ci` `jdk.module.addmods` mismatches), (when `portal-native-worker`
+  is built) standalone GraalVM 25 native worker `Echo` directly over `PortalChannel`
+  (`useEpollWait = false`, bypassing `ProcessBroker`) in persistent and
+  `--isolate-per-call` modes, and (when GraalVM `native-image`, `gcc`, and
+  `portal_native_pthread_entry.c` are available) end-to-end Path A
+  `Portals.isolate(..., nativeImage)` + `PortalNativeWorker.run` (`path_a_sha256` at
+  64 B and 4 KiB) with cold start, RTT (p50/p95/p99), `worker_pss_kib`, and
+  `worker_rss_kib`.
 - `summary.md` aggregates all three latency forks, Wave 3/4 rows, and the whole-deployment
   memory matrix into Markdown tables alongside the environment fingerprint.
 - `offered-load.csv` records 48 scheduled arrivals per route, size, rate and

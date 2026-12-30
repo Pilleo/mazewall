@@ -357,7 +357,8 @@ class ContainedExecutorsStateTest {
     @Test
     fun `inherited audit spawn refusal precedes supported effects and preserves fallback`() {
         val scoping = object : StacktraceScopingPolicy {
-            override val handlers: Map<Syscall, ScopingHandler> = emptyMap()
+            override val handlers: Map<Syscall, ScopingHandler> =
+                mapOf(Syscall.EXECVE to { _: Int, _: List<Any>, _: List<StackTraceElement> -> true })
         }
         for (supported in listOf(true, false)) {
             Platform.setProvider(object : PlatformProvider by RealPlatformProvider {
@@ -387,12 +388,38 @@ class ContainedExecutorsStateTest {
     }
 
     @Test
-    fun `conservative audit check rejects absent architecture routes before planner`() {
+    fun `stacktrace scoping rejects EXECVE and EXECVEAT upfront directing to MazewallProcess`() {
+        Platform.setProvider(object : PlatformProvider by RealPlatformProvider {
+            override fun getOsName(): String = "Linux"
+
+            override fun hasKernelSeccompSupport(): Boolean = true
+        })
+        val policy = PolicyDefinition<PolicyScope.ThreadLocalOnly>(defaultAction = SeccompAction.ACT_ALLOW)
+        val env = InstallationEnvironment.capture()
+        for (syscall in listOf(Syscall.EXECVE, Syscall.EXECVEAT)) {
+            val scoping = object : StacktraceScopingPolicy {
+                override val handlers = mapOf(syscall to { _: Int, _: List<Any>, _: List<StackTraceElement> -> true })
+            }
+            val ex = assertFailsWith<IllegalArgumentException> {
+                ContainedExecutors.captureSupportedScoping(policy, scoping, env)
+            }
+            assertTrue(ex.message!!.contains(syscall.name), "Expected $syscall in message: ${ex.message}")
+            assertTrue(ex.message!!.contains("MazewallProcess"), "Expected MazewallProcess guidance in message: ${ex.message}")
+            assertTrue(ex.message!!.contains("SealedProcessSpawner"), "Expected SealedProcessSpawner guidance in message: ${ex.message}")
+            val installerEx = assertFailsWith<IllegalArgumentException> {
+                io.mazewall.enforcer.internal.supervisor.SupervisorInstaller
+                    .installSupervisedFilterForThread(policy, scoping)
+            }
+            assertTrue(installerEx.message!!.contains("MazewallProcess"), "Expected MazewallProcess guidance in message: ${installerEx.message}")
+        }
+    }
+
+    @Test
+    fun `filter planner keeps full policy when state is empty and computes delta when applied`() {
         val policy = PolicyDefinition<PolicyScope.ThreadLocalOnly>(
             defaultAction = SeccompAction.ACT_LOG,
             syscallActions = mapOf(Syscall.EXECVE to SeccompAction.ACT_NOTIFY, Syscall.CLONE to SeccompAction.ACT_ALLOW),
         )
-        assertFailsWith<IllegalArgumentException> { ContainedExecutors.validateSpawnComposition(policy) }
         val state = ContainerState()
         val plan = io.mazewall.enforcer.engine.FilterInstallationPlanner
             .calculateNewFilter(policy, state)
@@ -411,7 +438,6 @@ class ContainedExecutorsStateTest {
             .calculateNewFilter(policy, alreadyApplied.copy(syscallActions = emptyMap()))
         assertEquals(true, delta.needsNewFilter)
         assertEquals(SeccompAction.ACT_ALLOW, delta.toInstall.defaultAction)
-        assertFailsWith<IllegalArgumentException> { ContainedExecutors.validateSpawnComposition(policy) }
     }
 
     @Test

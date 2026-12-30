@@ -1,6 +1,10 @@
 package io.mazewall.portal.spi
 
 import io.mazewall.platform.lifecycle.MazewallInternal
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
 
 /**
  * Shared fail-closed JVM argument and environment injection guards used by both
@@ -118,6 +122,47 @@ public object PortalWorkerLaunchSecurity {
             "Forbidden JVM/loader injection environment variable(s) in $context: ${offending.sorted()}"
         }
     }
+
+    private val JDK_SYMLINKED_RUNTIME_CONFIG_PATHS: List<String> =
+        listOf(
+            "conf/security/java.security",
+            "conf/security/nss.cfg",
+            "conf/security/policy/unlimited/default_local.policy",
+            "conf/security/policy/unlimited/default_US_export.policy",
+            "conf/security/policy/limited/default_local.policy",
+            "conf/security/policy/limited/default_US_export.policy",
+            "conf/security/policy/limited/exempt_local.policy",
+            "conf/logging.properties",
+            "conf/net.properties",
+            "lib/jvm.cfg",
+            "lib/security/blocked.certs",
+            "lib/security/cacerts",
+            "lib/security/public_suffix_list.dat",
+        )
+
+    /**
+     * Distro-packaged OpenJDK builds (e.g. Debian/Ubuntu `/usr/lib/jvm/java-25-openjdk-amd64`)
+     * symlink `conf/security/java.security` and sibling runtime config files into `/etc/java-*`.
+     * Grant read-only access only to the exact regular file targets of those fixed JDK symlinks
+     * (never widening grants to `/etc` or parent directories).
+     */
+    public fun resolveJavaHomeRuntimeConfigTargets(javaHome: Path): List<Path> =
+        JDK_SYMLINKED_RUNTIME_CONFIG_PATHS.mapNotNull { relative ->
+            val candidate = javaHome.resolve(relative)
+            if (!Files.isSymbolicLink(candidate)) {
+                null
+            } else {
+                val target =
+                    try {
+                        candidate.toRealPath()
+                    } catch (_: IOException) {
+                        null
+                    }
+                target?.takeIf { resolved ->
+                    !resolved.startsWith(javaHome) && Files.isRegularFile(resolved, LinkOption.NOFOLLOW_LINKS)
+                }
+            }
+        }
 
     public fun stripInjectionEnvVars(env: Map<String, String>): Map<String, String> =
         if (env.keys.none { it in ENV_JVM_INJECTION_VARS }) {

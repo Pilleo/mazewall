@@ -7,6 +7,7 @@ import io.mazewall.portal.spi.schema.BoundaryTypes.AdapterSpec
 import io.mazewall.portal.spi.schema.BoundaryTypes.Kind
 import io.mazewall.portal.spi.schema.BoundaryTypes.NullableInspector
 import io.mazewall.portal.spi.schema.BoundaryTypes.PathContext
+import io.mazewall.portal.wire.ReplyBudgetProfile
 import java.lang.reflect.Constructor
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
@@ -355,6 +356,28 @@ internal object BoundaryTypeKinds {
             Kind.UriT, Kind.BigIntegerT,
             Kind.IntArrayT, Kind.LongArrayT, Kind.FloatArrayT, Kind.DoubleArrayT,
             -> error("unsupported sealed subtype kind: $kind")
+        }
+
+    fun replyBudgetProfileFor(kind: Kind): ReplyBudgetProfile =
+        when (kind) {
+            Kind.UnitT,
+            Kind.BooleanT, Kind.ByteT, Kind.ShortT, Kind.IntT, Kind.LongT,
+            Kind.FloatT, Kind.DoubleT, Kind.CharT,
+            Kind.BytesT, Kind.IntArrayT, Kind.LongArrayT, Kind.FloatArrayT, Kind.DoubleArrayT,
+            Kind.UuidT, Kind.InstantT,
+            is Kind.EnumT, is Kind.EmptyObjectT,
+            -> ReplyBudgetProfile.FLAT_SCALAR
+
+            is Kind.NullableT -> replyBudgetProfileFor(kind.element)
+            is Kind.OptionalT -> replyBudgetProfileFor(kind.element)
+
+            Kind.StringT, Kind.BigDecimalT, Kind.UriT, Kind.BigIntegerT,
+            Kind.LocalDateT, Kind.LocalTimeT, Kind.LocalDateTimeT,
+            Kind.OffsetDateTimeT, Kind.ZonedDateTimeT, Kind.DurationT, Kind.PeriodT,
+            is Kind.ListT, is Kind.SetT, is Kind.MapT,
+            is Kind.RecordT, is Kind.SealedT, is Kind.AdaptedT,
+            Kind.ReadFd, Kind.Blob, is Kind.InputSnapshot,
+            -> ReplyBudgetProfile.STRUCTURED
         }
 
     fun methodDescriptorString(method: Method): String = method.descriptorString()

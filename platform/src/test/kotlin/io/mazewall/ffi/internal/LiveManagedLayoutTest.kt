@@ -3,7 +3,6 @@ package io.mazewall.ffi.internal
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
-import java.util.Optional
 
 class LiveManagedLayoutTest {
     private fun identity(
@@ -24,7 +23,6 @@ class LiveManagedLayoutTest {
             emptyList(),
             emptyList(),
             listOf(2),
-            Optional.empty(),
         )
     }
 
@@ -89,22 +87,6 @@ class LiveManagedLayoutTest {
                 emptyList(),
                 emptyList(),
                 listOf(56),
-                Optional.empty(),
-            )
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            LiveStackBootstrap.LiveDeploymentIdentity(
-                LiveStackBootstrap.Profile.CLOSED_V1,
-                LiveStackBootstrap.Variant.ONLY,
-                "source",
-                emptyList(),
-                emptyList(),
-                emptyList(),
-                "helper",
-                emptyList(),
-                emptyList(),
-                listOf(OPEN_ROUTE),
-                Optional.of(LiveStackBootstrap.RetransformFixture("j", "i", "c", "t")),
             )
         }
     }

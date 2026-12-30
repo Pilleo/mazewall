@@ -24,6 +24,7 @@ import io.mazewall.portal.spi.openGrantedRead
 import io.mazewall.portal.wire.PortalCallbackChannel
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalReplyBudget
+import io.mazewall.portal.wire.ReplyBudgetProfile
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -298,7 +299,7 @@ internal class PortalHandleAndCallbackTest {
         var released = false
         val budget = PortalReplyBudget(groupLimit = 4L * 1024L * 1024L, runtimeLimit = 4L * 1024L * 1024L).group()
         val deadline = Deadline.afterMillis(5_000L)
-        val lease = budget.newLease(raw = false, deadline = deadline)
+        val lease = budget.newLease(profile = ReplyBudgetProfile.STRUCTURED, deadline = deadline)
         val outcome =
             runCallbackExchange(
                 CallbackExchange(

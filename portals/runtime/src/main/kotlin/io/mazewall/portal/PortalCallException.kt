@@ -26,6 +26,9 @@ public open class PortalCallException(
     @Volatile
     private var attachedCrash: PortalWorkerCrashReport? = workerCrash
 
+    @Volatile
+    internal var isHostBudgetDenial: Boolean = false
+
     public val workerCrash: PortalWorkerCrashReport? get() = attachedCrash
 
     internal fun attachWorkerCrash(report: PortalWorkerCrashReport) {

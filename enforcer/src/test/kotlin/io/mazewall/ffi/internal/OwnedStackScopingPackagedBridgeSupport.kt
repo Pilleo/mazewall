@@ -38,7 +38,6 @@ import java.util.ArrayDeque
 import java.util.Collections
 import java.util.HexFormat
 import java.util.IdentityHashMap
-import java.util.Optional
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -163,7 +162,6 @@ internal fun canonicalRequestValidation() {
         emptyList(),
         emptyList(),
         routes,
-        Optional.empty(),
     )
     val valid = identity(listOf(agent, enforcer), listOf(2, 257), LiveStackBootstrap.Variant.ONLY)
     val equivalentPath = Path.of(path.toString())
@@ -207,7 +205,6 @@ internal fun buildManagedLayoutIdentity(mode: String): Pair<LiveStackBootstrap.L
         emptyList(),
         emptyList(),
         listOf(2),
-        Optional.empty(),
     )
     return identity to classpath
 }
@@ -259,7 +256,6 @@ internal fun protectedOwner(
         emptyList(),
         emptyList(),
         routes,
-        Optional.empty(),
     )
     if (mode != "protected-no-setup") prepareOpenat()
     if (mode == "protected-measure") {
@@ -315,7 +311,6 @@ private fun verifyProtectedCheckedBootstrap(
         identity.bindingTargets(),
         identity.dependencyTargets(),
         identity.routeSubset(),
-        identity.retransformFixture(),
     )
     check(equalIdentity == identity && equalIdentity !== identity)
     val equalHandle = LiveDeploymentHandles.of(equalIdentity)
@@ -407,7 +402,6 @@ internal fun buildCheckedFixtureIdentity(
             LiveStackBootstrap.DependencyTarget("libjvm", 0x178cba8, "libjvm", 0xb05e90),
         ),
         routeSubset,
-        Optional.empty(),
     )
 }
 
@@ -462,7 +456,6 @@ internal fun verifyCheckedFixtureForeignRejections(
         identity.bindingTargets(),
         identity.dependencyTargets(),
         identity.routeSubset(),
-        identity.retransformFixture(),
     )
     val mismatchedContexts = LiveDeploymentHandles.of(changedIdentity).bootstrap(agentPath, LinuxNative.snapshot())
     val mismatch = mismatchedContexts.reserve(WorkerCapacity(1))
@@ -572,7 +565,6 @@ internal fun buildProtectedProducerIdentity(
         listOf(LiveStackBootstrap.BindingTarget(1, "libnio", 0xe950), LiveStackBootstrap.BindingTarget(2, "libnio", 0xe9e0)),
         emptyList(),
         listOf(2, 257),
-        Optional.empty(),
     )
 
 internal fun createProtectedProducerOwner(
@@ -593,7 +585,6 @@ internal fun createProtectedProducerOwner(
         identity.bindingTargets(),
         identity.dependencyTargets(),
         identity.routeSubset(),
-        identity.retransformFixture(),
     )
     check(runCatching { newCheckedRuntimeOwner(agent, LiveDeploymentHandles.of(missingEnforcer)) }.exceptionOrNull() is IllegalArgumentException)
     return if (support == null) {

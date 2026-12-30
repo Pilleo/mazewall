@@ -26,6 +26,7 @@ public data class PortalIsolateConfig(
     public val nativeImage: PortalNativeImageSpec? = null,
     public val nativeLibrary: PortalNativeLibrarySpec? = null,
     public val instanceMode: PortalInstanceMode = PortalInstanceMode.STATELESS,
+    public val additionalJdkModules: Set<String> = emptySet(),
 ) {
         init {
             require(launchProfile.contract().preparationMode == PortalLaunchPreparationMode.STRICT) {
@@ -37,9 +38,47 @@ public data class PortalIsolateConfig(
             require(nativeImage == null || nativeLibrary == null) {
                 "Portals.isolate cannot combine PortalNativeImageSpec (Path A) with PortalNativeLibrarySpec (Path B)"
             }
+            require(nativeImage == null || additionalJdkModules.isEmpty()) {
+                "Portals.isolate cannot combine additionalJdkModules with PortalNativeImageSpec (Path A)"
+            }
+            for (moduleName in additionalJdkModules) {
+                require(moduleName in ALLOWED_ADDITIONAL_JDK_MODULES) {
+                    "Disallowed or unsupported JDK module in PortalIsolateConfig.additionalJdkModules: '$moduleName' " +
+                        "(allowed safe non-network/non-privileged JDK modules: ${ALLOWED_ADDITIONAL_JDK_MODULES.sorted().joinToString()})"
+                }
+            }
+        }
+
+        internal fun validateRuntimeRequirements() {
+            if (containmentPolicy == PortalContainmentPolicy.CrossPlatformDevOnly) {
+                require(cgroupRoot == null && !workerProfile.requiresCgroup) {
+                    "PortalContainmentPolicy.CrossPlatformDevOnly does not support Linux cgroups"
+                }
+            }
+            if (workerProfile.requiresCgroup && cgroupRoot == null && launchProfile.isolatedEndpoint == null) {
+                throw PortalCgroupUnavailableException("limited portal worker profile requires a delegated cgroup root")
+            }
         }
 
         public companion object {
+            /**
+             * Closed allowlist of safe, non-network, non-privileged JDK platform modules that
+             * callers may request via [PortalIsolateConfig.additionalJdkModules].
+             */
+            public val ALLOWED_ADDITIONAL_JDK_MODULES: Set<String> =
+                java.util.Set.copyOf(
+                    setOf(
+                        "java.sql",
+                        "java.xml",
+                        "java.logging",
+                        "java.naming",
+                        "java.desktop",
+                        "java.datatransfer",
+                        "java.prefs",
+                        "java.transaction.xa",
+                    ),
+                )
+
             /** Returns default configuration for [Portals.isolate]. */
             @JvmStatic
             public fun defaults(): PortalIsolateConfig = PortalIsolateConfig()
@@ -66,6 +105,7 @@ public data class PortalIsolateConfig(
             private var nativeImage: PortalNativeImageSpec? = null
             private var nativeLibrary: PortalNativeLibrarySpec? = null
             private var instanceMode: PortalInstanceMode = PortalInstanceMode.STATELESS
+            private var additionalJdkModules: Set<String> = emptySet()
 
             public fun workerClasspath(workerClasspath: List<Path>): Builder = apply { this.workerClasspath = java.util.List.copyOf(workerClasspath) }
 
@@ -97,6 +137,10 @@ public data class PortalIsolateConfig(
 
             public fun instanceMode(instanceMode: PortalInstanceMode): Builder = apply { this.instanceMode = instanceMode }
 
+            public fun additionalJdkModules(additionalJdkModules: Set<String>): Builder = apply { this.additionalJdkModules = java.util.Set.copyOf(additionalJdkModules) }
+
+            public fun addJdkModule(moduleName: String): Builder = apply { this.additionalJdkModules = java.util.Set.copyOf(this.additionalJdkModules + moduleName) }
+
             public fun build(): PortalIsolateConfig =
                 PortalIsolateConfig(
                     workerClasspath = workerClasspath,
@@ -114,6 +158,7 @@ public data class PortalIsolateConfig(
                     nativeImage = nativeImage,
                     nativeLibrary = nativeLibrary,
                     instanceMode = instanceMode,
+                    additionalJdkModules = additionalJdkModules,
                 )
         }
     }

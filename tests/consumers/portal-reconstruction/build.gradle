@@ -41,7 +41,7 @@ def micronautBom = 'io.micronaut:micronaut-core-bom:4.9.8'
 def serdeJackson = 'io.micronaut.serde:micronaut-serde-jackson:2.15.1'
 
 dependencies {
-    portalApiImplementation 'io.mazewall:runtime:0.1.0-SNAPSHOT'
+    portalApiImplementation 'io.mazewall:portals-runtime:0.1.0-SNAPSHOT'
     portalWorkerImplementation platform(micronautBom)
     portalWorkerImplementation serdeJackson
     portalWorkerAnnotationProcessor 'io.micronaut:micronaut-inject-java:4.9.8'

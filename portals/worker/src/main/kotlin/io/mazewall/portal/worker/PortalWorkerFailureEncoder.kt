@@ -5,10 +5,17 @@ import io.mazewall.portal.spi.PortalPayload
 import io.mazewall.portal.spi.PortalRemoteFailure
 import io.mazewall.portal.spi.PortalRemoteFailureCodec
 import io.mazewall.portal.wire.PortalDeclaredExceptionMapper
+import java.io.IOException
+import java.util.Collections
+import java.util.IdentityHashMap
+import java.util.concurrent.ConcurrentHashMap
 
 internal object PortalWorkerFailureEncoder {
     private const val MAX_UNWRAP_DEPTH = 16
     private const val MAX_ERROR_MESSAGE_LENGTH = 4096
+    private const val MAX_TRACKED_INIT_CLASSES = 64
+    private const val COULD_NOT_INIT_PREFIX = "Could not initialize class "
+    private val containmentFailedInitClasses: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     fun buildErrorPayload(
         rawFailure: Throwable,
@@ -18,7 +25,7 @@ internal object PortalWorkerFailureEncoder {
     ): PortalPayload? {
         val declaredFailure = rawFailure as? PortalDeclaredExceptionMapper.DeclaredFailure
         val actualFailure = declaredFailure?.cause ?: rawFailure
-        if (actualFailure !is Exception || actualFailure is PortalMalformedPayloadException) {
+        if (!isRecoverableGuestFailure(actualFailure)) {
             capabilityFailure?.takeIf { it !== actualFailure }?.let(actualFailure::addSuppressed)
             return onFatal(actualFailure)
         }
@@ -26,7 +33,7 @@ internal object PortalWorkerFailureEncoder {
             if (actualFailure !== capabilityFailure) capabilityFailure.addSuppressed(actualFailure)
             return onFatal(capabilityFailure)
         }
-        val rawMessage = actualFailure.message ?: actualFailure::class.java.simpleName
+        val rawMessage = formatRecoverableMessage(actualFailure)
         val declaredIndex = declaredFailure?.declaredIndex ?: PortalRemoteFailureCodec.UNDECLARED_INDEX
         val encoded =
             encodeBoundedFailure(
@@ -37,6 +44,82 @@ internal object PortalWorkerFailureEncoder {
                 maxBytes = maxBytes,
             )
         return PortalPayload.wrapOwned(encoded)
+    }
+
+    /**
+     * Marshals ordinary guest [Exception]s and Seccomp/Landlock-induced JDK class-initialization
+     * failures (such as `sun.nio.ch.Net.<clinit>` hitting `EPERM` and throwing
+     * `ExceptionInInitializerError(IOException)` or a follow-up `NoClassDefFoundError` directly
+     * caused by that `ExceptionInInitializerError`). Genuine VM [Error]s (`OutOfMemoryError`,
+     * `StackOverflowError`, `VirtualMachineError`, arbitrary `AssertionError`/`Error`) and
+     * [PortalMalformedPayloadException] always propagate fatally.
+     */
+    internal fun isRecoverableGuestFailure(failure: Throwable): Boolean =
+        when (failure) {
+            is PortalMalformedPayloadException -> false
+            is Exception -> true
+            is ExceptionInInitializerError ->
+                hasContainmentInitCause(failure).also { recoverable ->
+                    if (recoverable) recordContainmentInitClasses(failure)
+                }
+            is NoClassDefFoundError -> isContainmentNoClassDef(failure)
+            else -> false
+        }
+
+    private fun isContainmentNoClassDef(error: NoClassDefFoundError): Boolean {
+        val initCause = error.cause as? ExceptionInInitializerError
+        val fromCause = initCause != null && hasContainmentInitCause(initCause).also { if (it) recordContainmentInitClasses(initCause) }
+        val className =
+            error.message
+                ?.takeIf { it.startsWith(COULD_NOT_INIT_PREFIX) }
+                ?.removePrefix(COULD_NOT_INIT_PREFIX)
+                ?.trim()
+                ?.takeIf(String::isNotEmpty)
+        return fromCause || (className != null && className in containmentFailedInitClasses)
+    }
+
+    private fun recordContainmentInitClasses(initError: ExceptionInInitializerError) {
+        val seen = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
+        var current: Throwable? = initError
+        var depth = 0
+        while (current != null && depth < MAX_UNWRAP_DEPTH && seen.add(current)) {
+            for (frame in current.stackTrace) {
+                if (frame.methodName == "<clinit>" && containmentFailedInitClasses.size < MAX_TRACKED_INIT_CLASSES) {
+                    containmentFailedInitClasses.add(frame.className)
+                }
+            }
+            current = (current as? ExceptionInInitializerError)?.exception ?: current.cause
+            depth++
+        }
+    }
+
+    private fun hasContainmentInitCause(initError: ExceptionInInitializerError): Boolean {
+        val seen = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
+        seen.add(initError)
+        var current: Throwable? = initError.exception ?: initError.cause
+        var depth = 0
+        while (current != null && depth < MAX_UNWRAP_DEPTH && seen.add(current)) {
+            when (current) {
+                is IOException, is SecurityException -> return true
+                is ExceptionInInitializerError -> current = current.exception ?: current.cause
+                is Error -> return false
+                else -> current = current.cause
+            }
+            depth++
+        }
+        return false
+    }
+
+    private fun formatRecoverableMessage(failure: Throwable): String {
+        val direct = failure.message?.takeIf(String::isNotBlank)
+        if (direct != null) return direct
+        val cause = (failure as? ExceptionInInitializerError)?.exception ?: failure.cause
+        val causeText =
+            cause?.let { c ->
+                val detail = c.message?.takeIf(String::isNotBlank)
+                if (detail != null) "${c::class.java.name}: $detail" else c::class.java.name
+            }
+        return causeText ?: failure::class.java.simpleName
     }
 
     private fun encodeBoundedFailure(

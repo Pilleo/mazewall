@@ -1,9 +1,13 @@
 package io.mazewall.profiler.conformance
 
+import io.mazewall.profiler.api.ConnectResolution
 import io.mazewall.profiler.api.IncompleteProfileException
 import io.mazewall.profiler.api.ProfileDocument
 import io.mazewall.profiler.api.StackAttribution
+import io.mazewall.profiler.compiler.ObservedTransportProtocol
+import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.util.Locale
@@ -42,6 +46,247 @@ public data class CoreScenarioPaths(
     val vthreadFile: String? = null,
     val missingFile: String? = null,
 )
+
+/** Expected observations shared across four-way Java-surface BillOfBehavior parity checks. */
+public data class FullBobParityExpectations(
+    val readFiles: Set<String>,
+    val writeFiles: Set<String>,
+    val unixSocketPath: String,
+    val execPath: String,
+    val execArgs: List<String>,
+    val expectExactDescriptors: Boolean = false,
+)
+
+/**
+ * Verifies four-way Java-surface [io.mazewall.profiler.api.BillOfBehavior] parity between a
+ * [referenceDoc] and a [candidateDoc] produced by [referenceContract] and [candidateContract].
+ */
+public fun assertFourWayJavaWorkloadParity(
+    referenceContract: ProfilerFlavourContract,
+    referenceDoc: ProfileDocument,
+    candidateContract: ProfilerFlavourContract,
+    candidateDoc: ProfileDocument,
+    expectations: FullBobParityExpectations,
+) {
+    val checkRefDescriptors =
+        expectations.expectExactDescriptors &&
+            referenceContract.stackFidelity == StackFidelity.EXACT_JVMTI_DESCRIPTOR_AND_BCI
+    val checkCandDescriptors =
+        expectations.expectExactDescriptors &&
+            candidateContract.stackFidelity == StackFidelity.EXACT_JVMTI_DESCRIPTOR_AND_BCI
+    val checkBothFallback = expectations.expectExactDescriptors && !checkRefDescriptors && !checkCandDescriptors
+
+    verifyFullBobParityDocument(
+        contract = referenceContract,
+        document = referenceDoc,
+        expectations = expectations,
+        requireExactDescriptors = checkRefDescriptors || checkBothFallback,
+    )
+    verifyFullBobParityDocument(
+        contract = candidateContract,
+        document = candidateDoc,
+        expectations = expectations,
+        requireExactDescriptors = checkCandDescriptors || checkBothFallback,
+    )
+}
+
+private fun verifyFullBobParityDocument(
+    contract: ProfilerFlavourContract,
+    document: ProfileDocument,
+    expectations: FullBobParityExpectations,
+    requireExactDescriptors: Boolean,
+) {
+    val behavior = document.behavior
+    verifyFullBobParityFiles(contract, behavior, expectations)
+    verifyFullBobParityNetwork(contract, behavior, expectations)
+    verifyFullBobParityExec(contract, behavior, expectations)
+    verifyFullBobParityStacks(contract, behavior, requireExactDescriptors)
+}
+
+private fun verifyFullBobParityFiles(
+    contract: ProfilerFlavourContract,
+    behavior: io.mazewall.profiler.api.BillOfBehavior,
+    expectations: FullBobParityExpectations,
+) {
+    val stackKeys = behavior.stackProfile.keys
+    for (readPath in expectations.readFiles) {
+        val observed =
+            pathMatchesExact(behavior.opens, readPath) ||
+                stackKeys.any { event -> readPath in event.paths }
+        requireInvariant(observed) {
+            "Flavour ${contract.flavourId} missing read path '$readPath' in opens=${behavior.opens} or stackProfile keys"
+        }
+    }
+
+    for (writePath in expectations.writeFiles) {
+        val exactInWrites = pathMatchesExact(behavior.fsWritePaths, writePath)
+        val parentDir = parsePathOrNull(writePath)?.normalize()?.parent?.toString()
+        val rolledUpWithEventWitness =
+            parentDir != null &&
+                parentDir != "/" &&
+                pathMatchesExact(behavior.fsWritePaths, parentDir) &&
+                stackKeys.any { event -> writePath in event.paths }
+        requireInvariant(exactInWrites || rolledUpWithEventWitness) {
+            "Flavour ${contract.flavourId} missing write path '$writePath' in fsWritePaths=${behavior.fsWritePaths}"
+        }
+    }
+}
+
+private fun verifyFullBobParityNetwork(
+    contract: ProfilerFlavourContract,
+    behavior: io.mazewall.profiler.api.BillOfBehavior,
+    expectations: FullBobParityExpectations,
+) {
+    val stackKeys = behavior.stackProfile.keys
+    val observedProtocols =
+        buildSet {
+            behavior.sbobEvidence.connectProtocols.values
+                .forEach(::addAll)
+            stackKeys.mapNotNullTo(this) { it.transportProtocol }
+        }
+    requireInvariant(ObservedTransportProtocol.TCP in observedProtocols) {
+        "Flavour ${contract.flavourId} missing TCP transport protocol evidence; observed=$observedProtocols"
+    }
+    requireInvariant(ObservedTransportProtocol.UDP in observedProtocols) {
+        "Flavour ${contract.flavourId} missing UDP transport protocol evidence; observed=$observedProtocols"
+    }
+
+    val expectedUnixEndpoint = "unix:${expectations.unixSocketPath}"
+    val unixObserved =
+        behavior.connects.any { ep -> matchesUnixEndpoint(ep, expectations.unixSocketPath, expectedUnixEndpoint) } ||
+            stackKeys.any { event -> isUnixSocketEvent(event, expectations.unixSocketPath, expectedUnixEndpoint) }
+    requireInvariant(unixObserved) {
+        "Flavour ${contract.flavourId} missing AF_UNIX socket path '${expectations.unixSocketPath}' " +
+            "in connects=${behavior.connects} or stackProfile events"
+    }
+}
+
+private fun matchesUnixEndpoint(
+    endpoint: io.mazewall.profiler.api.NetworkEndpoint,
+    unixSocketPath: String,
+    expectedUnixEndpoint: String,
+): Boolean =
+    endpoint.host == unixSocketPath ||
+        endpoint.host == expectedUnixEndpoint ||
+        endpoint.toString() == unixSocketPath ||
+        endpoint.toString() == expectedUnixEndpoint
+
+private fun isUnixSocketEvent(
+    event: io.mazewall.profiler.api.TraceEvent,
+    unixSocketPath: String,
+    expectedUnixEndpoint: String,
+): Boolean {
+    val isSocketEvent =
+        event.syscallName.equals("CONNECT", ignoreCase = true) ||
+            event.syscallName.equals("BIND", ignoreCase = true)
+    if (!isSocketEvent) return false
+    val resolvedEndpoint = (event.connectResolution as? ConnectResolution.Resolved)?.endpoint
+    return (resolvedEndpoint != null && matchesUnixEndpoint(resolvedEndpoint, unixSocketPath, expectedUnixEndpoint)) ||
+        unixSocketPath in event.paths
+}
+
+private fun verifyFullBobParityExec(
+    contract: ProfilerFlavourContract,
+    behavior: io.mazewall.profiler.api.BillOfBehavior,
+    expectations: FullBobParityExpectations,
+) {
+    if (expectations.execPath.isEmpty()) return
+    val matchingExecs = matchingExecPaths(behavior.execs, expectations.execPath)
+    requireInvariant(matchingExecs.isNotEmpty()) {
+        "Flavour ${contract.flavourId} missing exec path '${expectations.execPath}' in execs=${behavior.execs}"
+    }
+    if (expectations.execArgs.isEmpty()) return
+    val observedArgvs =
+        matchingExecs.flatMap { execKey ->
+            behavior.sbobEvidence.execDetails[execKey]
+                ?.resolvedArgvs
+                .orEmpty()
+        }
+    val hasExpectedArgs =
+        observedArgvs.any { argv ->
+            expectations.execArgs.all { expectedArg -> expectedArg in argv }
+        }
+    requireInvariant(hasExpectedArgs) {
+        "Flavour ${contract.flavourId} missing exec args ${expectations.execArgs} for '${expectations.execPath}'; " +
+            "observedArgvs=$observedArgvs"
+    }
+}
+
+private fun verifyFullBobParityStacks(
+    contract: ProfilerFlavourContract,
+    behavior: io.mazewall.profiler.api.BillOfBehavior,
+    requireExactDescriptors: Boolean,
+) {
+    val parityEntries =
+        behavior.stackProfile.entries.filter { (_, traces) ->
+            traces.any { frames ->
+                frames.any { frame ->
+                    "${frame.className}.${frame.methodName}".contains("CanonicalCorridorWorkload.runFullBobParity")
+                }
+            }
+        }
+    requireInvariant(parityEntries.isNotEmpty()) {
+        "Flavour ${contract.flavourId} missing non-empty stack trace containing CanonicalCorridorWorkload.runFullBobParity"
+    }
+    if (!requireExactDescriptors) return
+    val hasExactDescriptor =
+        parityEntries.any { (event, traces) ->
+            val details = event.stackFrameDetails.orEmpty()
+            traces.any { frames ->
+                frames.indices.any { idx ->
+                    val frame = frames[idx]
+                    "${frame.className}.${frame.methodName}" ==
+                        "com.example.mazewall.conformance.CanonicalCorridorWorkload.runFullBobParity" &&
+                        !details.getOrNull(idx)?.descriptor.isNullOrBlank()
+                }
+            }
+        }
+    requireInvariant(hasExactDescriptor) {
+        "Flavour ${contract.flavourId} expected non-null JVM method descriptors on " +
+            "CanonicalCorridorWorkload.runFullBobParity stack frames"
+    }
+}
+
+private fun pathMatchesExact(
+    candidates: Set<String>,
+    target: String,
+): Boolean {
+    val targetNormalized = parsePathOrNull(target)?.normalize()?.toString() ?: target
+    return candidates.any { raw ->
+        if (raw == target) return@any true
+        val normalized = parsePathOrNull(raw)?.normalize()?.toString()
+        normalized != null && normalized == targetNormalized
+    }
+}
+
+private fun parsePathOrNull(raw: String): Path? =
+    try {
+        Path.of(raw)
+    } catch (_: InvalidPathException) {
+        null
+    }
+
+private fun matchingExecPaths(
+    observedExecs: Set<String>,
+    expectedExecPath: String,
+): Set<String> {
+    val expectedReal = realPathStringOrNull(expectedExecPath)
+    return observedExecs.filterTo(linkedSetOf()) { candidate ->
+        if (candidate == expectedExecPath) return@filterTo true
+        if (expectedReal != null && candidate == expectedReal) return@filterTo true
+        val candidateReal = realPathStringOrNull(candidate)
+        expectedReal != null && candidateReal == expectedReal
+    }
+}
+
+private fun realPathStringOrNull(raw: String): String? =
+    try {
+        Path.of(raw).toRealPath().toString()
+    } catch (_: IOException) {
+        null
+    } catch (_: InvalidPathException) {
+        null
+    }
 
 /** Single JSONL record describing one conformance scenario outcome for one flavour. */
 public data class ConformanceMatrixRecord(
@@ -173,9 +418,7 @@ public fun verifyLegacyIo(
     when (contract.legacyIoContract) {
         LegacyIoContract.ALL_KERNEL,
         LegacyIoContract.FIS_FOS_RAF,
-        -> verifyLegacyIoPresent(contract, paths, opens, writes, expectRaf = true)
-        LegacyIoContract.FIS_FOS_ONLY -> verifyLegacyIoPresent(contract, paths, opens, writes, expectRaf = false)
-        LegacyIoContract.BLIND_ABSENT -> verifyLegacyIoAbsent(contract, paths, opens, writes)
+        -> verifyLegacyIoPresent(contract, paths, opens, writes)
     }
 }
 
@@ -184,7 +427,6 @@ private fun verifyLegacyIoPresent(
     paths: CoreScenarioPaths,
     opens: Set<String>,
     writes: Set<String>,
-    expectRaf: Boolean,
 ) {
     paths.fisFile?.let { assertPathIn(contract, it, opens, "FIS", "opens") }
     paths.fosFile?.let { fosPath ->
@@ -193,28 +435,8 @@ private fun verifyLegacyIoPresent(
         }
     }
     paths.rafFile?.let { rafPath ->
-        if (expectRaf) {
-            assertPathIn(contract, rafPath, opens, "RAF", "opens")
-        } else {
-            assertPathAbsent(contract, rafPath, opens, "RAF", "opens")
-        }
+        assertPathIn(contract, rafPath, opens, "RAF", "opens")
     }
-}
-
-private fun verifyLegacyIoAbsent(
-    contract: ProfilerFlavourContract,
-    paths: CoreScenarioPaths,
-    opens: Set<String>,
-    writes: Set<String>,
-) {
-    paths.fisFile?.let { assertPathAbsent(contract, it, opens, "FIS", "opens") }
-    paths.fosFile?.let { fosPath ->
-        requireInvariant(fosPath !in opens && fosPath !in writes) {
-            "Flavour ${contract.flavourId} must be honestly blind to FOS path '$fosPath', " +
-                "but found it in opens or fsWritePaths"
-        }
-    }
-    paths.rafFile?.let { assertPathAbsent(contract, it, opens, "RAF", "opens") }
 }
 
 /** Verifies virtual-thread stack attribution invariants promised by [contract]. */
@@ -379,18 +601,6 @@ private fun assertPathIn(
 ) {
     requireInvariant(path in set) {
         "Flavour ${contract.flavourId} expected $kind path '$path' in $field=$set"
-    }
-}
-
-private fun assertPathAbsent(
-    contract: ProfilerFlavourContract,
-    path: String,
-    set: Set<String>,
-    kind: String,
-    field: String,
-) {
-    requireInvariant(path !in set) {
-        "Flavour ${contract.flavourId} expected $kind path '$path' absent from $field"
     }
 }
 

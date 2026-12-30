@@ -6,11 +6,13 @@ import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalInvocationEvidence
 import io.mazewall.portal.PortalMalformedPayloadException
 import io.mazewall.portal.PortalRemoteCallException
+import io.mazewall.portal.PortalTimeoutException
 import io.mazewall.portal.ProcessBroker
 import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.spi.PortalKind
 import io.mazewall.portal.spi.PortalPayload
 import io.mazewall.portal.wire.PortalReplyBudget
+import io.mazewall.portal.wire.ReplyBudgetProfile
 import java.util.Collections
 import java.util.Optional
 import java.util.WeakHashMap
@@ -180,12 +182,12 @@ private fun <T> reserveBeforeRead(
     when (header.kind) {
         PortalKind.CallbackYield -> {
             if (exchange.deadline.remainingNanos() <= 0L) {
-                throw PortalCallException("portal callback deadline exceeded", PortalInvocationEvidence.UNKNOWN_COMPLETION)
+                throw PortalTimeoutException("portal callback deadline exceeded", PortalInvocationEvidence.UNKNOWN_COMPLETION)
             }
             val reservation =
                 exchange.wire.replyBudget.acquire(
                     payloadBytes = header.payloadLen,
-                    raw = false,
+                    profile = ReplyBudgetProfile.STRUCTURED,
                     deadline = exchange.deadline,
                     evidence = PortalInvocationEvidence.UNKNOWN_COMPLETION,
                     aborted = exchange.wire.isChannelClosed,

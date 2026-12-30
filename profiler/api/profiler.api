@@ -178,6 +178,12 @@ public final class io/mazewall/profiler/api/CorridorSealCommand {
 	public static synthetic fun execute$default (Lio/mazewall/profiler/api/CorridorSealCommand;Ljava/util/List;Ljava/io/PrintStream;Ljava/io/PrintStream;ILjava/lang/Object;)I
 }
 
+public final class io/mazewall/profiler/api/CorridorSeedCommand {
+	public static final field INSTANCE Lio/mazewall/profiler/api/CorridorSeedCommand;
+	public final fun execute (Ljava/util/List;Ljava/io/PrintStream;Ljava/io/PrintStream;)I
+	public static synthetic fun execute$default (Lio/mazewall/profiler/api/CorridorSeedCommand;Ljava/util/List;Ljava/io/PrintStream;Ljava/io/PrintStream;ILjava/lang/Object;)I
+}
+
 public abstract interface class io/mazewall/profiler/api/EbpfLoad {
 }
 

@@ -64,6 +64,7 @@ internal object RuntimeClassfileDescs {
     val CD_CLASS_ARRAY: ClassDesc = ClassDesc.ofDescriptor("[Ljava/lang/Class;")
     val CD_THROWABLE: ClassDesc = ConstantDescs.CD_Throwable
     val CD_BROKER: ClassDesc = ClassDesc.of("io.mazewall.portal.wire.PortalWireBroker")
+    val CD_REPLY_BUDGET_PROFILE: ClassDesc = ClassDesc.of("io.mazewall.portal.wire.ReplyBudgetProfile")
     val CD_METHOD: ClassDesc = ClassDesc.of("io.mazewall.portal.wire.PortalMethod")
     val CD_GENERATED_METHOD: ClassDesc = ClassDesc.of("io.mazewall.portal.wire.PortalMethod\$Generated")
     val CD_CODEC: ClassDesc = ClassDesc.of("io.mazewall.portal.wire.PortalCodec")
@@ -92,8 +93,8 @@ internal object RuntimeClassfileDescs {
     val CD_VOID_WRAPPER: ClassDesc = ClassDesc.of("java.lang.Void")
     val MTD_RETHROW_ORDINAL: MethodTypeDesc = MethodTypeDesc.of(CD_VOID_WRAPPER, CD_REMOTE_CALL_EX, CD_INT, CD_CLASS_ARRAY)
     val MTD_WRAP_DECLARED: MethodTypeDesc = MethodTypeDesc.of(CD_VOID_WRAPPER, CD_THROWABLE, CD_INT)
-    val MTD_BROKER_VALIDATED: MethodTypeDesc = MethodTypeDesc.of(CD_OBJECT, CD_METHOD, CD_BYTE_ARRAY, CD_READ_FD_ARRAY, CD_FUNCTION1)
-    val MTD_BROKER_ENCODED: MethodTypeDesc = MethodTypeDesc.of(CD_OBJECT, CD_METHOD, CD_READ_FD_ARRAY, CD_FUNCTION1, CD_FUNCTION1)
+    val MTD_BROKER_VALIDATED: MethodTypeDesc = MethodTypeDesc.of(CD_OBJECT, CD_METHOD, CD_BYTE_ARRAY, CD_READ_FD_ARRAY, CD_REPLY_BUDGET_PROFILE, CD_FUNCTION1)
+    val MTD_BROKER_ENCODED: MethodTypeDesc = MethodTypeDesc.of(CD_OBJECT, CD_METHOD, CD_READ_FD_ARRAY, CD_REPLY_BUDGET_PROFILE, CD_FUNCTION1, CD_FUNCTION1)
     val MTD_BROKER_RECONSTRUCTED: MethodTypeDesc = MethodTypeDesc.of(CD_OBJECT, CD_METHOD, CD_READ_FD_ARRAY, CD_FUNCTION1, CD_FUNCTION1)
     val MTD_BROKER_OUTBOUND_BLOB: MethodTypeDesc = MethodTypeDesc.of(CD_PORTAL_BLOB, CD_METHOD, CD_READ_FD_ARRAY, CD_FUNCTION1, CD_LONG)
     val MTD_CONSUME_OUTBOUND_BLOB_SLOT: MethodTypeDesc = MethodTypeDesc.of(CD_READ_FD, CD_READER)

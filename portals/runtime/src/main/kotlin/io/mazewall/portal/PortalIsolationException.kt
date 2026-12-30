@@ -32,10 +32,20 @@ public class PortalWorkerArtifactUnavailableException(
     cause: Throwable? = null,
 ) : PortalIsolationException("portal service ${serviceId.value} worker artifact is unavailable: $artifact", cause)
 
-public class PortalWorkerStartupException(
-    serviceId: PortalServiceId,
-    cause: Throwable,
-) : PortalIsolationException("portal service ${serviceId.value} worker failed to start", cause)
+public class PortalWorkerStartupException : PortalIsolationException {
+    public constructor(
+        serviceId: PortalServiceId,
+        cause: Throwable,
+    ) : super(
+            cause.message?.takeIf(String::isNotBlank)?.let { "portal service ${serviceId.value} worker failed to start: $it" }
+                ?: "portal service ${serviceId.value} worker failed to start",
+            cause,
+        )
+
+    internal constructor(
+        detail: io.mazewall.portal.internal.DirectStartupFailure,
+    ) : super(detail.message, detail.cause)
+}
 
 public class PortalRuntimeClosedException : PortalIsolationException("portal runtime is closed")
 

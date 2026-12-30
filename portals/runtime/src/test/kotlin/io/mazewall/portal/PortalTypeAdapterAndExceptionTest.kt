@@ -11,6 +11,7 @@ import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalReplyBudget
 import io.mazewall.portal.wire.PortalRequestWriter
 import io.mazewall.portal.wire.PortalWireBroker
+import io.mazewall.portal.wire.ReplyBudgetProfile
 import jdk.jfr.Recording
 import jdk.jfr.consumer.RecordingFile
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -339,7 +340,7 @@ internal class PortalTypeAdapterAndExceptionTest {
         }
         // Direct meter exhaustion right before PortalTypeAdapterBridge.fromWire must also fail closed.
         assertThrows(PortalMalformedPayloadException::class.java) {
-            tinyBudget.withReservation(maxResponseBytes = 100, raw = true) {
+            tinyBudget.withReservation(maxResponseBytes = 100, profile = ReplyBudgetProfile.RAW) {
                 val meter = checkNotNull(PortalReplyBudget.current())
                 assertTrue(meter.tryCharge(bytes = 60L, work = 60L))
                 @Suppress("UNCHECKED_CAST")
@@ -577,7 +578,8 @@ internal class PortalTypeAdapterAndExceptionTest {
             decodeReply: (ByteArray) -> T,
         ): T {
             val reply = dispatcher.dispatch(impl, method.wire, payload, granted.toList())
-            return budget.withReservation(reserveBytes ?: reply.size, raw = reserveBytes != null) {
+            val profile = if (reserveBytes != null) ReplyBudgetProfile.RAW else ReplyBudgetProfile.STRUCTURED
+            return budget.withReservation(reserveBytes ?: reply.size, profile = profile) {
                 decodeReply(reply)
             }
         }
@@ -591,7 +593,8 @@ internal class PortalTypeAdapterAndExceptionTest {
             val writer = PortalRequestWriter()
             encode(writer)
             val reply = dispatcher.dispatch(impl, method.wire, writer.toByteArray(), granted.toList())
-            return budget.withReservation(reserveBytes ?: reply.size, raw = reserveBytes != null) {
+            val profile = if (reserveBytes != null) ReplyBudgetProfile.RAW else ReplyBudgetProfile.STRUCTURED
+            return budget.withReservation(reserveBytes ?: reply.size, profile = profile) {
                 decodeReply(reply)
             }
         }
@@ -604,7 +607,8 @@ internal class PortalTypeAdapterAndExceptionTest {
         ): T {
             val payload = if (encode == null) ByteArray(0) else PortalRequestWriter().apply(encode).toByteArray()
             val reply = dispatcher.dispatch(impl, method.wire, payload, granted.toList())
-            return budget.withReservation(reserveBytes ?: reply.size, raw = reserveBytes != null) {
+            val profile = if (reserveBytes != null) ReplyBudgetProfile.RAW else ReplyBudgetProfile.STRUCTURED
+            return budget.withReservation(reserveBytes ?: reply.size, profile = profile) {
                 decodeReply(reply)()
             }
         }

@@ -468,10 +468,13 @@ internal class CrossPlatformDevOnlyIntegrationTest {
         val probeJar = compileJar(tempDir, "no-ffm-host-probe.jar", noFfmHostProbeSources(), runtimeCp + listOf(contractJar))
         val javaBin = Path.of(System.getProperty("java.home"), "bin", "java").toString()
         val workerCpArg = (runtimeCp + listOf(contractJar, implJar)).joinToString(File.pathSeparator)
+        val customHostTmp = Files.createDirectory(tempDir.resolve("custom-host-tmp")).toRealPath()
+        val beforeArtifacts = listDevTempArtifacts(customHostTmp)
         val hostProcess =
             ProcessBuilder(
                 javaBin,
                 "--illegal-native-access=deny",
+                "-Djava.io.tmpdir=$customHostTmp",
                 "-cp",
                 (runtimeCp + listOf(contractJar, probeJar)).joinToString(File.pathSeparator),
                 "test.devcontainment.NoFfmDevProbe",
@@ -480,11 +483,13 @@ internal class CrossPlatformDevOnlyIntegrationTest {
                 redirectErrorStream(true)
             }.start()
         val output = hostProcess.inputStream.readAllBytes().decodeToString()
-        assertTrue(hostProcess.waitFor(30L, TimeUnit.SECONDS), "no-FFM host probe timed out:\n$output")
+        assertTrue(hostProcess.waitFor(45L, TimeUnit.SECONDS), "no-FFM host probe timed out:\n$output")
         assertEquals(0, hostProcess.exitValue(), "no-FFM host probe failed under --illegal-native-access=deny:\n$output")
         assertTrue(output.contains("NO_FFM_DEV_OK"), "Missing success marker:\n$output")
         assertFalse(output.contains("WARNING: A restricted method"), "Unexpected restricted native access warning:\n$output")
         assertFalse(output.contains("IllegalCallerException"), "Unexpected IllegalCallerException:\n$output")
+        val leakedArtifacts = listDevTempArtifacts(customHostTmp) - beforeArtifacts
+        assertTrue(leakedArtifacts.isEmpty(), "Leaked dev temp dirs/blob files: $leakedArtifacts")
     }
 
     private fun listDevSocketDirs(tmpRoot: Path): Set<Path> =
@@ -492,6 +497,16 @@ internal class CrossPlatformDevOnlyIntegrationTest {
             stream
                 .filter { Files.isDirectory(it) && it.fileName.toString().startsWith("mzw-") }
                 .toList()
+                .toSet()
+        }
+
+    private fun listDevTempArtifacts(tmpRoot: Path): Set<Path> =
+        Files.list(tmpRoot).use { stream ->
+            stream
+                .filter {
+                    val name = it.fileName.toString()
+                    name.startsWith("mzw-") || name.startsWith("mzw-dev-") || name.startsWith("mzw-blob-")
+                }.toList()
                 .toSet()
         }
 
@@ -616,8 +631,10 @@ internal class CrossPlatformDevOnlyIntegrationTest {
                 import io.mazewall.portal.PortalIsolateConfig;
                 import io.mazewall.portal.PortalRuntimeLimits;
                 import io.mazewall.portal.Portals;
+                import java.io.ByteArrayInputStream;
                 import java.io.File;
                 import java.nio.file.Path;
+                import java.security.MessageDigest;
                 import java.util.Arrays;
                 import java.util.List;
                 import test.outbound.OutboundBlobService;
@@ -638,28 +655,46 @@ internal class CrossPlatformDevOnlyIntegrationTest {
                             if (!"worker-scope-ok".equals(status)) {
                                 throw new AssertionError("Unexpected status: " + status);
                             }
-                            int size = 512 * 1024;
-                            try (PortalBlob b1 = portal.getService().produceBytes(size, 11)) {
-                                if (b1.getSizeBytes() != size) {
-                                    throw new AssertionError("Bad produceBytes size: " + b1.getSizeBytes());
-                                }
+                            int nineMiB = 9 * 1024 * 1024;
+                            try (PortalBlob b1 = portal.getService().produceBytes(nineMiB, 11)) {
+                                verifyPattern(b1, nineMiB, 11, "produceBytes-9MiB");
                             }
-                            try (PortalBlob b2 = portal.getService().produceStream(size, 19)) {
-                                if (b2.getSizeBytes() != size) {
-                                    throw new AssertionError("Bad produceStream size: " + b2.getSizeBytes());
-                                }
+                            try (PortalBlob b2 = portal.getService().produceStream(nineMiB, 19)) {
+                                verifyPattern(b2, nineMiB, 19, "produceStream-9MiB");
                             }
-                            byte[] raw = new byte[64 * 1024];
-                            for (int i = 0; i < raw.length; i++) raw[i] = (byte) (i & 0x7F);
+                            byte[] raw = new byte[nineMiB];
+                            byte[] expectedFlipped = new byte[nineMiB];
+                            for (int i = 0; i < raw.length; i++) {
+                                byte v = (byte) ((i * 17 + 5) & 0xFF);
+                                raw[i] = v;
+                                expectedFlipped[i] = (byte) (v ^ 0x5A);
+                            }
+                            byte[] expectedSha = MessageDigest.getInstance("SHA-256").digest(expectedFlipped);
                             try (PortalBlob in = PortalBlob.fromBytes(raw);
                                  PortalBlob out = portal.getService().echoBlob(in)) {
-                                byte[] actual = out.asInputStream().readAllBytes();
-                                if (actual.length != raw.length || actual[0] != (byte) (raw[0] ^ 0x5A)) {
-                                    throw new AssertionError("Bad echoBlob output");
-                                }
+                                verifySha(out, nineMiB, expectedSha, "echoBlob-fromBytes-9MiB");
+                            }
+                            try (PortalBlob in = PortalBlob.fromStream(new ByteArrayInputStream(raw), nineMiB);
+                                 PortalBlob out = portal.getService().echoBlob(in)) {
+                                verifySha(out, nineMiB, expectedSha, "echoBlob-fromStream-9MiB");
                             }
                         }
                         System.out.println("NO_FFM_DEV_OK");
+                    }
+                    private static void verifyPattern(PortalBlob blob, int size, int seed, String label) throws Exception {
+                        byte[] expected = new byte[size];
+                        for (int i = 0; i < size; i++) expected[i] = (byte) ((i * 31 + seed) ^ (i >>> 12));
+                        verifySha(blob, size, MessageDigest.getInstance("SHA-256").digest(expected), label);
+                    }
+                    private static void verifySha(PortalBlob blob, int size, byte[] expectedSha, String label) throws Exception {
+                        if (blob.getSizeBytes() != size) {
+                            throw new AssertionError(label + " bad size: " + blob.getSizeBytes());
+                        }
+                        byte[] actual = blob.asInputStream().readAllBytes();
+                        byte[] actualSha = MessageDigest.getInstance("SHA-256").digest(actual);
+                        if (!Arrays.equals(expectedSha, actualSha)) {
+                            throw new AssertionError(label + " SHA-256 mismatch");
+                        }
                     }
                 }
                 """.trimIndent(),

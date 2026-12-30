@@ -20,11 +20,13 @@ import io.mazewall.portal.codegen.PortalStubGenerator.MethodKotlinTypes
 import io.mazewall.portal.codegen.PortalStubGenerator.resolveMethodKotlinTypes
 import io.mazewall.portal.codegen.PortalStubGenerator.typeName
 import io.mazewall.portal.spi.PortalGeneratedNames
+import io.mazewall.portal.spi.schema.BoundaryTypes
 import io.mazewall.portal.spi.schema.BoundaryTypes.Kind
 
 @OptIn(com.squareup.kotlinpoet.DelicateKotlinPoetApi::class)
 internal object PortalOperationGenerator {
     private val generatedPortalMethod = ClassName("io.mazewall.portal.wire", "PortalMethod").nestedClass("Generated")
+    private val replyBudgetProfile = ClassName("io.mazewall.portal.wire", "ReplyBudgetProfile")
     private val codecReader = ClassName("io.mazewall.portal.wire", "PortalCodec").nestedClass("Reader")
     private val grantRootId = ClassName("io.mazewall.portal", "PortalGrantRootId")
     private val readFd = ClassName("io.mazewall.portal", "Capability").nestedClass("ReadFd")
@@ -111,7 +113,11 @@ internal object PortalOperationGenerator {
                 initializer.add("%L", argumentExpression(method, parameter))
             }
             initializer.add(") },\n")
+        } else {
+            initializer.add("grants = null,\n")
         }
+        val profile = BoundaryTypes.replyBudgetProfileFor(method.reply.kind)
+        initializer.add("replyProfile = %T.%L,\n", replyBudgetProfile, profile.name)
         initializer.unindent().add(")")
         return PropertySpec
             .builder(name, descriptor)

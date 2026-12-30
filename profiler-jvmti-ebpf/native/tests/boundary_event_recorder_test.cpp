@@ -106,26 +106,50 @@ int main() {
         assert(rc == -2);
         assert(errno == EINPROGRESS);
 
-        // 4. process_fork_and_exec with prog bytes
+        // 4. process_fork_and_exec with prog bytes + arg_block
         const char prog[] = "/bin/echo";
+        const char args[] = {'h', 'e', 'l', 'l', 'o', '\0', 'w', 'o', 'r', 'l', 'd', '\0'};
         auto exec_in = recorder.init_input(bridge, BoundaryEventKind::process_fork_and_exec);
         recorder.set_path1_bytes(exec_in, prog, sizeof(prog) - 1);
+        recorder.set_exec_arg_block(exec_in, args, sizeof(args), 2);
+        assert(exec_in.failures == 0);
+        assert(exec_in.arg1 == 2);
+        assert(exec_in.dirfd2 == 0);
+        assert(exec_in.path2_length == sizeof(args));
         const int pid = mazewall::profiler::invoke_boundary_event(&recorder, exec_in, 104, 10, true, []() { return 777; });
         assert(pid == 777);
+
+        // 5. unix_domain_connect0 with path
+        const char uds_path[] = "/tmp/test.sock";
+        auto uds_conn_in = recorder.init_input(bridge, BoundaryEventKind::unix_domain_connect0);
+        recorder.set_unix_addr(uds_conn_in, uds_path, sizeof(uds_path) - 1);
+        assert(uds_conn_in.failures == 0);
+        assert(uds_conn_in.addr_family == BoundaryEventRecorder::family_unix);
+        assert(uds_conn_in.addr_len == sizeof(uds_path) - 1);
+        mazewall::profiler::invoke_boundary_event(&recorder, uds_conn_in, 105, 10, true, []() { return 0; });
+
+        // 6. unix_domain_bind0 with empty/unnamed path
+        auto uds_bind_in = recorder.init_input(bridge, BoundaryEventKind::unix_domain_bind0);
+        recorder.set_unix_addr(uds_bind_in, nullptr, 0);
+        assert(uds_bind_in.failures == 0);
+        assert(uds_bind_in.addr_family == BoundaryEventRecorder::family_unix);
+        assert(uds_bind_in.addr_len == 0);
+        assert(uds_bind_in.path1_length == 0);
+        mazewall::profiler::invoke_boundary_event(&recorder, uds_bind_in, 106, 10, true, []() {});
 
         const auto out = temp_dir / "events.mzbe";
         assert(recorder.write(out.string(), 0x4d5a, true));
 
         const auto bytes = read_all(out);
-        assert(bytes.size() == BoundaryEventRecorder::header_size + 4 * BoundaryEventRecorder::record_size);
+        assert(bytes.size() == BoundaryEventRecorder::header_size + 6 * BoundaryEventRecorder::record_size);
         assert(std::memcmp(bytes.data(), "MZBE", 4) == 0);
         assert(u32(bytes, 8) == 640);
         assert(u32(bytes, 12) == 8);
         assert(u64(bytes, 16) == 0x4d5a);
-        assert(u64(bytes, 24) == 4); // attempted
-        assert(u64(bytes, 32) == 4); // reserved
-        assert(u64(bytes, 40) == 4); // entered
-        assert(u64(bytes, 48) == 4); // returned
+        assert(u64(bytes, 24) == 6); // attempted
+        assert(u64(bytes, 32) == 6); // reserved
+        assert(u64(bytes, 40) == 6); // entered
+        assert(u64(bytes, 48) == 6); // returned
         assert(u64(bytes, 56) == 0); // overflow
         assert(u64(bytes, 88) == 1); // producer_closed
 
@@ -156,11 +180,68 @@ int main() {
         // Check record 3 (process_fork_and_exec)
         std::size_t r3 = 128 + 3 * 640;
         assert(u32(bytes, r3 + 56) == static_cast<std::uint32_t>(BoundaryEventKind::process_fork_and_exec));
+        assert(u32(bytes, r3 + 68) == 0); // dirfd2 = not truncated
+        assert(u32(bytes, r3 + 72) == 2); // arg1 = argc
+        assert(u32(bytes, r3 + 92) == sizeof(args)); // path2_length
         assert(std::strcmp(reinterpret_cast<const char*>(bytes.data() + r3 + 112), "/bin/echo") == 0);
+        assert(std::memcmp(bytes.data() + r3 + 368, args, sizeof(args)) == 0);
         assert(static_cast<std::int32_t>(u32(bytes, r3 + 60)) == 777);
+
+        // Check record 4 (unix_domain_connect0)
+        std::size_t r4 = 128 + 4 * 640;
+        assert(u32(bytes, r4 + 56) == 11);
+        assert(u32(bytes, r4 + 76) == 1); // AF_UNIX
+        assert(u32(bytes, r4 + 80) == sizeof(uds_path) - 1);
+        assert(std::strcmp(reinterpret_cast<const char*>(bytes.data() + r4 + 112), uds_path) == 0);
+
+        // Check record 5 (unix_domain_bind0)
+        std::size_t r5 = 128 + 5 * 640;
+        assert(u32(bytes, r5 + 56) == 12);
+        assert(u32(bytes, r5 + 76) == 1); // AF_UNIX
+        assert(u32(bytes, r5 + 80) == 0);
+        assert(u32(bytes, r5 + 88) == 0);
 
         // Refuse overwrite (RENAME_NOREPLACE / O_EXCL)
         assert(!recorder.write(out.string(), 0x4d5a, true));
+    }
+
+    // set_unix_addr and set_exec_arg_block edge cases
+    {
+        BoundaryEventRecorder recorder(2, fake_clock, fake_tid, fake_reader);
+        auto* bridge = recorder.reserve_bridge();
+
+        // Embedded NUL in AF_UNIX path -> input_failure
+        auto bad_nul = recorder.init_input(bridge, BoundaryEventKind::unix_domain_connect0);
+        const char with_nul[] = {'/', 'a', '\0', 'b'};
+        recorder.set_unix_addr(bad_nul, with_nul, sizeof(with_nul));
+        assert((bad_nul.failures & BoundaryEventRecorder::input_failure) != 0);
+        assert(bad_nul.path1_length == 0);
+
+        // Overflow (>= 256) in AF_UNIX path -> input_failure
+        auto bad_len = recorder.init_input(bridge, BoundaryEventKind::unix_domain_bind0);
+        std::string too_long(256, 'x');
+        recorder.set_unix_addr(bad_len, too_long.c_str(), too_long.size());
+        assert((bad_len.failures & BoundaryEventRecorder::input_failure) != 0);
+        assert(bad_len.path1_length == 0);
+
+        // Truncated arg_block (> 256) -> dirfd2 = 1, NO input_failure
+        auto trunc_exec = recorder.init_input(bridge, BoundaryEventKind::process_fork_and_exec);
+        std::string big_block(300, 'a');
+        big_block[10] = '\0';
+        recorder.set_exec_arg_block(trunc_exec, big_block.data(), big_block.size(), 5);
+        assert(trunc_exec.failures == 0);
+        assert(trunc_exec.arg1 == 5);
+        assert(trunc_exec.path2_length == 256);
+        assert(trunc_exec.dirfd2 == 1);
+        assert(trunc_exec.path2[10] == '\0');
+
+        // Negative argc clamps to 0
+        auto neg_argc = recorder.init_input(bridge, BoundaryEventKind::process_fork_and_exec);
+        recorder.set_exec_arg_block(neg_argc, nullptr, 0, -3);
+        assert(neg_argc.failures == 0);
+        assert(neg_argc.arg1 == 0);
+        assert(neg_argc.path2_length == 0);
+        assert(neg_argc.dirfd2 == 0);
     }
 
     // Overflow accounting

@@ -44,8 +44,8 @@ class PackagedConsumerMatrixTest {
                     add("profiler")
                 }
                 if (includePortalApi) {
-                    add("runtime")
-                    add("worker")
+                    add("portals-runtime")
+                    add("portals-worker")
                     add("portals-processor")
                 }
             }

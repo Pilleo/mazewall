@@ -8,9 +8,9 @@
 namespace mazewall::stack_slot {
 
 inline constexpr uint32_t kBootstrapMagic = 0x4D575353u;  // "MWSS"
-inline constexpr uint32_t kBootstrapVersion = 2u;
+inline constexpr uint32_t kBootstrapVersion = 3u;
 
-inline constexpr uint32_t kMaxSlots = 256u;
+inline constexpr uint32_t kMaxSlots = 4096u;
 inline constexpr uint32_t kMaxFrames = 128u;
 inline constexpr uint32_t kMaxDictEntries = 4096u;
 inline constexpr uint32_t kMaxDictStringBytes = 1048576u;  // 1 MiB
@@ -41,6 +41,8 @@ enum BindingKind : uint32_t {
     MW_BINDING_FIS_OPEN0 = 13u,
     MW_BINDING_FOS_OPEN0 = 14u,
     MW_BINDING_RAF_OPEN0 = 15u,
+    MW_BINDING_UNIX_DOMAIN_CONNECT0 = 16u,
+    MW_BINDING_UNIX_DOMAIN_BIND0 = 17u,
 };
 
 struct mw_stack_slot_frame_v1 {
@@ -82,17 +84,24 @@ struct mw_stack_dict_v1 {
     char strings[kMaxDictStringBytes];
 };
 
+struct alignas(64) mw_stack_tid_dir_v3 {
+    std::atomic<uint32_t> high_water_slot;  // monotonic count of slots ever claimed [0..kMaxSlots]
+    uint32_t reserved;                      // 0
+    std::atomic<int32_t> tids[kMaxSlots];   // mirror of slots[i].tid: 0 = unused, -1 = claiming, >0 = Linux SYS_gettid
+};
+
 struct mw_stack_slot_bootstrap_v1 {
-    uint32_t magic;        // kBootstrapMagic ("MWSS")
-    uint32_t version;      // kBootstrapVersion (2)
-    uint32_t pid;          // target JVM PID
-    uint32_t max_slots;    // kMaxSlots (256)
-    uint64_t slots_addr;   // virtual address of mw_stack_slot_v1[max_slots]
-    uint64_t dict_addr;    // virtual address of mw_stack_dict_v1
-    uint32_t slot_stride;  // sizeof(mw_stack_slot_v1)
-    uint32_t dict_bytes;   // sizeof(mw_stack_dict_v1)
-    uint64_t generation;   // monotonically increasing generation at bootstrap write
-    uint64_t reserved[2];  // zero
+    uint32_t magic;          // kBootstrapMagic ("MWSS")
+    uint32_t version;        // kBootstrapVersion (3)
+    uint32_t pid;            // target JVM PID
+    uint32_t max_slots;      // kMaxSlots (4096)
+    uint64_t slots_addr;     // virtual address of mw_stack_slot_v1[max_slots]
+    uint64_t dict_addr;      // virtual address of mw_stack_dict_v1
+    uint32_t slot_stride;    // sizeof(mw_stack_slot_v1)
+    uint32_t dict_bytes;     // sizeof(mw_stack_dict_v1)
+    uint64_t generation;     // monotonically increasing generation at bootstrap write
+    uint64_t tids_dir_addr;  // virtual address of mw_stack_tid_dir_v3
+    uint64_t reserved;       // zero
 };
 
 // Lock-free atomic guarantees required for cross-process process_vm_readv reads.
@@ -140,6 +149,13 @@ static_assert(offsetof(mw_stack_dict_v1, truncated_frame_count) == 20);
 static_assert(offsetof(mw_stack_dict_v1, entries) == 24);
 static_assert(offsetof(mw_stack_dict_v1, strings) == 98328);
 
+// Exact layout checks: mw_stack_tid_dir_v3
+static_assert(alignof(mw_stack_tid_dir_v3) == 64, "mw_stack_tid_dir_v3 alignment");
+static_assert(sizeof(mw_stack_tid_dir_v3) == 16448, "mw_stack_tid_dir_v3 size");
+static_assert(offsetof(mw_stack_tid_dir_v3, high_water_slot) == 0);
+static_assert(offsetof(mw_stack_tid_dir_v3, reserved) == 4);
+static_assert(offsetof(mw_stack_tid_dir_v3, tids) == 8);
+
 // Exact layout checks: mw_stack_slot_bootstrap_v1
 static_assert(sizeof(mw_stack_slot_bootstrap_v1) == 64, "mw_stack_slot_bootstrap_v1 size");
 static_assert(offsetof(mw_stack_slot_bootstrap_v1, magic) == 0);
@@ -151,7 +167,8 @@ static_assert(offsetof(mw_stack_slot_bootstrap_v1, dict_addr) == 24);
 static_assert(offsetof(mw_stack_slot_bootstrap_v1, slot_stride) == 32);
 static_assert(offsetof(mw_stack_slot_bootstrap_v1, dict_bytes) == 36);
 static_assert(offsetof(mw_stack_slot_bootstrap_v1, generation) == 40);
-static_assert(offsetof(mw_stack_slot_bootstrap_v1, reserved) == 48);
+static_assert(offsetof(mw_stack_slot_bootstrap_v1, tids_dir_addr) == 48);
+static_assert(offsetof(mw_stack_slot_bootstrap_v1, reserved) == 56);
 
 // Standard-layout sanity check for atomic structs (note: std::atomic is trivially destructible
 // on GCC/libstdc++ for lock-free integer types, and we check size/offset explicitly above).

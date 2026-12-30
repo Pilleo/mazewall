@@ -21,6 +21,7 @@ import io.mazewall.portal.wire.PortalCodec
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalReplyBudget
 import io.mazewall.portal.wire.PortalRequestWriter
+import io.mazewall.portal.wire.ReplyBudgetProfile
 import jdk.jfr.Recording
 import jdk.jfr.consumer.RecordingFile
 import org.junit.jupiter.api.Test
@@ -52,7 +53,7 @@ class PortalConcurrencyAndLoomPinningTest {
                 (0 until 4).map { index ->
                     executor.submit {
                         val deadline = Deadline.afterMillis(5_000L)
-                        admission.withReplyLease(raw = false, deadline = deadline) { lease ->
+                        admission.withReplyLease(profile = ReplyBudgetProfile.STRUCTURED, deadline = deadline) { lease ->
                             lease.acquire(payloadBytes = 128)
                             allEntered.countDown()
                             check(release.await(5, TimeUnit.SECONDS)) { "barrier timed out for call $index" }
@@ -82,7 +83,7 @@ class PortalConcurrencyAndLoomPinningTest {
         Executors.newVirtualThreadPerTaskExecutor().use { executor ->
             val first =
                 executor.submit {
-                    rawBudget.withReservation(maxResponseBytes = 80, raw = true, deadline = Deadline.afterMillis(5_000L)) {
+                    rawBudget.withReservation(maxResponseBytes = 80, profile = ReplyBudgetProfile.RAW, deadline = Deadline.afterMillis(5_000L)) {
                         entered.countDown()
                         check(release.await(5, TimeUnit.SECONDS))
                     }
@@ -91,7 +92,7 @@ class PortalConcurrencyAndLoomPinningTest {
             val second =
                 executor.submit<String> {
                     waited.countDown()
-                    rawBudget.withReservation(maxResponseBytes = 80, raw = true, deadline = Deadline.afterMillis(5_000L)) {
+                    rawBudget.withReservation(maxResponseBytes = 80, profile = ReplyBudgetProfile.RAW, deadline = Deadline.afterMillis(5_000L)) {
                         "acquired-after-release"
                     }
                 }
@@ -105,12 +106,12 @@ class PortalConcurrencyAndLoomPinningTest {
         // Decoded formula: 4 * 100 + (8 * 100 + 256 KiB) = 263_344 bytes.
         val decodedExact = 4L * 100L + (8L * 100L + 256L * 1024L)
         val exactBudget = PortalReplyBudget(groupLimit = decodedExact, runtimeLimit = decodedExact).group()
-        exactBudget.withReservation(maxResponseBytes = 100, raw = false) {
+        exactBudget.withReservation(maxResponseBytes = 100, profile = ReplyBudgetProfile.STRUCTURED) {
             assertTrue(PortalReplyBudget.current() != null)
         }
         val tooSmall = PortalReplyBudget(groupLimit = decodedExact - 1L, runtimeLimit = decodedExact).group()
         assertFailsWith<PortalCallException> {
-            tooSmall.withReservation(maxResponseBytes = 100, raw = false, deadline = Deadline.afterMillis(50L)) {
+            tooSmall.withReservation(maxResponseBytes = 100, profile = ReplyBudgetProfile.STRUCTURED, deadline = Deadline.afterMillis(50L)) {
                 error("must reject oversized decoded reply")
             }
         }
@@ -119,7 +120,7 @@ class PortalConcurrencyAndLoomPinningTest {
     @Test
     fun `sequential runWithMeter calls on the same ReplyLease share one cumulative Meter allowance`() {
         val group = PortalReplyBudget(groupLimit = 1024L, runtimeLimit = 1024L).group()
-        val lease = group.newLease(raw = true, deadline = Deadline.afterMillis(5_000L))
+        val lease = group.newLease(profile = ReplyBudgetProfile.RAW, deadline = Deadline.afterMillis(5_000L))
         try {
             lease.acquire(payloadBytes = 100)
             val firstMeter =
@@ -162,13 +163,24 @@ class PortalConcurrencyAndLoomPinningTest {
     fun `32 concurrent virtual-thread RPCs emit zero VirtualThreadPinned events in PortalIo`() {
         val jfrFile = Files.createTempFile("portal-loom-pin-", ".jfr")
         val payload = ByteArray(1024) { (it and 0x7f).toByte() }
-        // Warm up one RPC and TimeoutException.<clinit> inside a discarded recording so cold VM
-        // class initialization (incl. JFR ThrowableTracer and TimeoutException) is excluded before 0ms capture.
+        // Warm up concurrent virtual-thread RPCs, ConcurrentHashMap$CounterCell under contention,
+        // and TimeoutException.<clinit> inside a discarded recording so cold VM class loading
+        // (incl. JFR ThrowableTracer, TimeoutException, and CounterCell) is excluded before 0ms capture.
         assertTrue(TimeoutException("warmup").message != null)
         Recording().use { warmup ->
             warmup.enable("jdk.VirtualThreadPinned").withThreshold(Duration.ofMillis(0))
             warmup.start()
-            runEchoRoundTrip(0, payload)
+            val scratchMap = java.util.concurrent.ConcurrentHashMap<Int, Int>()
+            Executors.newVirtualThreadPerTaskExecutor().use { warmupExec ->
+                val tasks =
+                    (0 until 8).map { worker ->
+                        warmupExec.submit {
+                            repeat(64) { step -> scratchMap[worker * 64 + step] = step }
+                            if (worker < 4) runEchoRoundTrip(worker, payload)
+                        }
+                    }
+                tasks.forEach { it.get(15, TimeUnit.SECONDS) }
+            }
             warmup.stop()
         }
         val pairs = (0 until 32).map { createSocketPair() }

@@ -36,7 +36,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
 
 /**
@@ -218,7 +217,7 @@ public final class DocumentParserServer implements AutoCloseable {
         if (failure.getWorkerCrash() != null) {
             return 502;
         }
-        if (failure instanceof PortalTimeoutException || isTimeoutFailure(failure)) {
+        if (failure instanceof PortalTimeoutException) {
             return 504;
         }
         if (failure.getEvidence() == PortalInvocationEvidence.UNKNOWN_COMPLETION) {
@@ -228,23 +227,6 @@ public final class DocumentParserServer implements AutoCloseable {
             return 503;
         }
         return 502;
-    }
-
-    private static boolean isTimeoutFailure(Throwable failure) {
-        Throwable current = failure;
-        int depth = 0;
-        while (current != null && depth++ < 16) {
-            String simpleName = current.getClass().getSimpleName().toLowerCase(Locale.ROOT);
-            String msg = current.getMessage() == null ? "" : current.getMessage().toLowerCase(Locale.ROOT);
-            if (current instanceof TimeoutException
-                    || simpleName.contains("timeout")
-                    || msg.contains("timed out")
-                    || msg.contains("timeout")) {
-                return true;
-            }
-            current = current.getCause();
-        }
-        return false;
     }
 
     private static byte[] readBoundedBody(HttpExchange exchange, int limit) throws IOException {

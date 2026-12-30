@@ -425,4 +425,25 @@ public object Layouts {
     public val UCRED_PID_OFFSET: Long = UCRED.byteOffset(MemoryLayout.PathElement.groupElement("pid"))
     public val UCRED_UID_OFFSET: Long = UCRED.byteOffset(MemoryLayout.PathElement.groupElement("uid"))
     public val UCRED_GID_OFFSET: Long = UCRED.byteOffset(MemoryLayout.PathElement.groupElement("gid"))
+
+    /**
+     * Corresponds to `struct statvfs` in `<sys/statvfs.h>` on 64-bit Linux (LP64: x86_64 and aarch64).
+     */
+    public val STATVFS: StructLayout = MemoryLayout.structLayout(
+        NATIVE_LONG.withName("f_bsize"),
+        NATIVE_LONG.withName("f_frsize"),
+        NATIVE_LONG.withName("f_blocks"),
+        NATIVE_LONG.withName("f_bfree"),
+        NATIVE_LONG.withName("f_bavail"),
+        NATIVE_LONG.withName("f_files"),
+        NATIVE_LONG.withName("f_ffree"),
+        NATIVE_LONG.withName("f_favail"),
+        NATIVE_LONG.withName("f_fsid"),
+        NATIVE_LONG.withName("f_flag"),
+        NATIVE_LONG.withName("f_namemax"),
+        NATIVE_INT.withName("f_type"),
+        MemoryLayout.sequenceLayout(5, NATIVE_INT).withName("__f_spare"),
+    )
+    public val STATVFS_SIZE: Long = STATVFS.byteSize()
+    public val STATVFS_FLAG_OFFSET: Long = STATVFS.byteOffset(MemoryLayout.PathElement.groupElement("f_flag"))
 }

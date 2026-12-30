@@ -11,8 +11,10 @@ import io.mazewall.profiler.compiler.LiveCorridorPlanExporter
 import io.mazewall.profiler.compiler.PinnedJarSpec
 import io.mazewall.profiler.conformance.ConformanceMatrixRecord
 import io.mazewall.profiler.conformance.CoreScenarioPaths
+import io.mazewall.profiler.conformance.FullBobParityExpectations
 import io.mazewall.profiler.conformance.ProfilerFlavourContract
 import io.mazewall.profiler.conformance.appendMatrixRecord
+import io.mazewall.profiler.conformance.assertFourWayJavaWorkloadParity
 import io.mazewall.profiler.conformance.assertProvenanceTruthful
 import io.mazewall.profiler.conformance.assertStructuralParity
 import io.mazewall.profiler.conformance.authorizationSha256
@@ -124,7 +126,7 @@ class ProfilerFlavourDifferentialTest {
                         rafFile = legacyReadFile.toString(),
                     ),
                 )
-                recordMatrix("S3", ProfilerFlavourContract.JvmtiOnly, evidence = "legacy-io blind absent")
+                recordMatrix("S3", ProfilerFlavourContract.JvmtiOnly, evidence = "legacy-io fis+fos+raf")
 
                 // S4a: overload-distinct
                 val distinctResult =
@@ -350,6 +352,75 @@ class ProfilerFlavourDifferentialTest {
         val authSha = authorizationSha256(archBPlan)
         recordMatrix("S1-S2-parity", ProfilerFlavourContract.ArchBStackSlot, authSha, "parity with JVMTI_ONLY")
         recordMatrix("S1-S2-parity", ProfilerFlavourContract.JvmtiOnly, authSha, "parity with ArchB-JvmtiUserNotif")
+    }
+
+    @Test
+    @Tag("conformance:arch_b_stack_slot")
+    @Tag("conformance:jvmti_only")
+    fun `Arch B JVMTI_USER_NOTIF and JVMTI_ONLY achieve S11 full-bob-parity with exact descriptors`() {
+        val jvmtiAgent = resolveJvmtiAgentOrSkip()
+        val stackSlotAgent = resolveStackSlotAgentOrSkip()
+        val workloadJar = resolveWorkloadJarOrSkip()
+        val scratchDir = Files.createDirectories(tempDir.resolve("s11-parity")).toRealPath()
+        val nioRead = Files.writeString(scratchDir.resolve("nio-read.txt"), "nio-read-ok").toRealPath()
+        val fisRead = Files.writeString(scratchDir.resolve("fis-read.txt"), "fis-read-ok").toRealPath()
+        val rafRead = Files.writeString(scratchDir.resolve("raf-read.txt"), "raf-read-ok").toRealPath()
+        val nioWrite = scratchDir.resolve("nio-write.txt").toAbsolutePath().normalize()
+        val fosWrite = scratchDir.resolve("fos-write.txt").toAbsolutePath().normalize()
+        val rafWrite = scratchDir.resolve("raf-write.txt").toAbsolutePath().normalize()
+        val unixSocket = scratchDir.resolve("s11.sock").toAbsolutePath().normalize()
+        val command = workloadCommand(workloadJar, CanonicalScenarioCatalog.MODE_FULL_BOB_PARITY, scratchDir.toString())
+
+        val archBDoc =
+            JvmtiEbpfProfiler
+                .open(
+                    AgentOptions(
+                        agentLibrary = stackSlotAgent,
+                        classpathEntries = listOf(workloadJar),
+                        collectionMode = AgentCollectionMode.JVMTI_USER_NOTIF,
+                    ),
+                ).use { profiler ->
+                    val result = profiler.profileCommand(command)
+                    assertEquals(0, result.value, "Arch B JVMTI_USER_NOTIF full-bob-parity workload failed")
+                    ProfileDocument.fromJson(result.toProfileDocumentJson())
+                }
+        verifyCoverage(ProfilerFlavourContract.ArchBStackSlot, archBDoc)
+
+        Files.deleteIfExists(unixSocket)
+        val jvmtiOnlyDoc =
+            JvmtiEbpfProfiler
+                .open(
+                    AgentOptions(
+                        agentLibrary = jvmtiAgent,
+                        classpathEntries = listOf(workloadJar),
+                        captureProfile = "full",
+                        collectionMode = AgentCollectionMode.JVMTI_ONLY,
+                    ),
+                ).use { profiler ->
+                    val result = profiler.profileCommand(command)
+                    assertEquals(0, result.value, "JVMTI_ONLY full-bob-parity workload failed")
+                    ProfileDocument.fromJson(result.toProfileDocumentJson())
+                }
+        verifyCoverage(ProfilerFlavourContract.JvmtiOnly, jvmtiOnlyDoc)
+
+        val expectations =
+            FullBobParityExpectations(
+                readFiles = setOf(nioRead.toString(), fisRead.toString(), rafRead.toString()),
+                writeFiles = setOf(nioWrite.toString(), fosWrite.toString(), rafWrite.toString()),
+                unixSocketPath = unixSocket.toString(),
+                execPath = "/bin/true",
+                execArgs = listOf("mw-arg-alpha", "mw-arg-beta"),
+                expectExactDescriptors = true,
+            )
+        assertFourWayJavaWorkloadParity(
+            referenceContract = ProfilerFlavourContract.ArchBStackSlot,
+            referenceDoc = archBDoc,
+            candidateContract = ProfilerFlavourContract.JvmtiOnly,
+            candidateDoc = jvmtiOnlyDoc,
+            expectations = expectations,
+        )
+        recordMatrix("S11-full-bob-parity", ProfilerFlavourContract.ArchBStackSlot, evidence = "full-bob-parity vs JVMTI_ONLY exact descriptors")
+        recordMatrix("S11-full-bob-parity", ProfilerFlavourContract.JvmtiOnly, evidence = "full-bob-parity vs Arch B exact descriptors")
     }
 
     private fun exportCorridorPlan(

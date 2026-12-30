@@ -4,11 +4,13 @@
 #include <atomic>
 #include <cassert>
 #include <cerrno>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <sys/stat.h>
 #include <thread>
@@ -21,6 +23,13 @@ namespace {
 
 void test_abi_layout() {
     assert(sizeof(mw_stack_slot_bootstrap_v1) == 64);
+    assert(offsetof(mw_stack_slot_bootstrap_v1, tids_dir_addr) == 48);
+    assert(offsetof(mw_stack_slot_bootstrap_v1, reserved) == 56);
+    assert(alignof(mw_stack_tid_dir_v3) == 64);
+    assert(sizeof(mw_stack_tid_dir_v3) == 16448);
+    assert(offsetof(mw_stack_tid_dir_v3, high_water_slot) == 0);
+    assert(offsetof(mw_stack_tid_dir_v3, reserved) == 4);
+    assert(offsetof(mw_stack_tid_dir_v3, tids) == 8);
     assert(sizeof(mw_stack_slot_frame_v1) == 8);
     assert(sizeof(mw_stack_slot_v1) == 1088);
     assert(alignof(mw_stack_slot_v1) == 64);
@@ -47,8 +56,8 @@ void test_abi_layout() {
     assert(offsetof(mw_stack_dict_v1, strings) == 98328);
 
     assert(kBootstrapMagic == 0x4D575353u);
-    assert(kBootstrapVersion == 2u);
-    assert(kMaxSlots == 256u);
+    assert(kBootstrapVersion == 3u);
+    assert(kMaxSlots == 4096u);
     assert(kMaxFrames == 128u);
     assert(kMaxDictEntries == 4096u);
     assert(kMaxDictStringBytes == 1048576u);
@@ -63,10 +72,20 @@ void test_abi_layout() {
     assert(MW_BINDING_FIS_OPEN0 == 13u);
     assert(MW_BINDING_FOS_OPEN0 == 14u);
     assert(MW_BINDING_RAF_OPEN0 == 15u);
+    assert(MW_BINDING_UNIX_DOMAIN_CONNECT0 == 16u);
+    assert(MW_BINDING_UNIX_DOMAIN_BIND0 == 17u);
 }
 
 void test_slot_acquire_publish_clear_release() {
     StackSlotTable table;
+    assert(table.is_valid());
+    assert(table.tids_dir()->high_water_slot.load(std::memory_order_acquire) == 0u);
+    const mw_stack_slot_bootstrap_v1 boot = table.make_bootstrap(12345u);
+    assert(boot.version == 3u);
+    assert(boot.max_slots == 4096u);
+    assert(boot.tids_dir_addr != 0u);
+    assert(boot.tids_dir_addr == static_cast<uint64_t>(reinterpret_cast<uintptr_t>(table.tids_dir())));
+    assert(boot.reserved == 0u);
     assert(table.acquire_slot(0) == nullptr);
     assert(table.acquire_slot(-1) == nullptr);
     assert(table.dict()->slot_overflow_count.load(std::memory_order_acquire) == 0u);
@@ -75,6 +94,8 @@ void test_slot_acquire_publish_clear_release() {
     mw_stack_slot_v1* slot = table.acquire_slot(tid);
     assert(slot != nullptr);
     assert(slot->tid.load(std::memory_order_acquire) == tid);
+    assert(table.tids_dir()->tids[0].load(std::memory_order_acquire) == tid);
+    assert(table.tids_dir()->high_water_slot.load(std::memory_order_acquire) == 1u);
     assert((slot->seq.load(std::memory_order_acquire) & 1u) == 0u);
     assert(slot->flags == 0u);
     assert(slot->primary_operand == 0u);
@@ -145,13 +166,94 @@ void test_slot_acquire_publish_clear_release() {
     assert(slot->primary_operand == 0u);
     assert(slot->binding_kind == MW_BINDING_UNKNOWN);
 
-    // Release clears tid to 0 and makes the slot reusable.
+    // Release clears tid to 0 in both slot and dense dir, and makes slot 0 reusable
+    // without advancing high_water_slot.
     StackSlotTable::publish_slot(*slot, MW_SLOT_FLAG_ACTIVE, 101u, 1u, MW_BINDING_CONNECT0, frames, 1u);
     table.release_slot(tid);
     assert(slot->tid.load(std::memory_order_acquire) == 0);
+    assert(table.tids_dir()->tids[0].load(std::memory_order_acquire) == 0);
+    assert(table.tids_dir()->high_water_slot.load(std::memory_order_acquire) == 1u);
     assert(slot->flags == 0u);
     assert(slot->depth == 0u);
     assert(table.find_slot(tid) == nullptr);
+
+    mw_stack_slot_v1* second = table.acquire_slot(4243);
+    assert(second == slot);
+    assert(table.index_of(second) == 0u);
+    assert(table.tids_dir()->tids[0].load(std::memory_order_acquire) == 4243);
+    assert(table.tids_dir()->high_water_slot.load(std::memory_order_acquire) == 1u);
+    mw_stack_slot_v1* third = table.acquire_slot(4244);
+    assert(third != nullptr && table.index_of(third) == 1u);
+    assert(table.tids_dir()->high_water_slot.load(std::memory_order_acquire) == 2u);
+    table.release_slot(4243);
+    table.release_slot(4244);
+}
+
+void test_concurrent_over_256_threads_dense_tid_dir() {
+    constexpr uint32_t kThreadCount = 300u;
+    StackSlotTable table;
+    assert(table.is_valid());
+
+    std::mutex mu;
+    std::condition_variable cv_all_arrived;
+    std::condition_variable cv_release;
+    uint32_t arrived = 0u;
+    bool go_release = false;
+
+    std::vector<std::thread> threads;
+    threads.reserve(kThreadCount);
+    for (uint32_t i = 0; i < kThreadCount; ++i) {
+        threads.emplace_back([&, i]() {
+            const int32_t tid = static_cast<int32_t>(10000u + i);
+            mw_stack_slot_v1* slot = table.acquire_slot(tid);
+            assert(slot != nullptr);
+            const uint32_t idx = table.index_of(slot);
+            assert(idx < kMaxSlots);
+            assert(table.tids_dir()->tids[idx].load(std::memory_order_acquire) == tid);
+
+            const mw_stack_slot_frame_v1 frames[1] = {{1000u + i, static_cast<int32_t>(i)}};
+            StackSlotTable::publish_slot(
+                *slot, MW_SLOT_FLAG_ACTIVE, i + 1u, 1u, MW_BINDING_OPEN0, frames, 1u, 0xABC000ULL + i);
+
+            {
+                std::unique_lock<std::mutex> lock(mu);
+                ++arrived;
+                if (arrived == kThreadCount) {
+                    cv_all_arrived.notify_one();
+                }
+                cv_release.wait(lock, [&]() { return go_release; });
+            }
+
+            assert(table.find_slot(tid, idx) == slot);
+            assert(table.tids_dir()->tids[idx].load(std::memory_order_acquire) == tid);
+            assert(slot->depth == 1u);
+            assert(slot->frames[0].method_entry_id == 1000u + i);
+            table.release_slot(tid, idx);
+            assert(table.tids_dir()->tids[idx].load(std::memory_order_acquire) == 0);
+        });
+    }
+
+    {
+        std::unique_lock<std::mutex> lock(mu);
+        cv_all_arrived.wait(lock, [&]() { return arrived == kThreadCount; });
+        assert(table.tids_dir()->high_water_slot.load(std::memory_order_acquire) >= kThreadCount);
+        assert(table.dict()->slot_overflow_count.load(std::memory_order_acquire) == 0u);
+        uint32_t active_in_dir = 0u;
+        const uint32_t hw = table.tids_dir()->high_water_slot.load(std::memory_order_acquire);
+        for (uint32_t i = 0; i < hw; ++i) {
+            if (table.tids_dir()->tids[i].load(std::memory_order_acquire) > 0) {
+                ++active_in_dir;
+            }
+        }
+        assert(active_in_dir == kThreadCount);
+        go_release = true;
+        cv_release.notify_all();
+    }
+
+    for (auto& t : threads) {
+        t.join();
+    }
+    assert(table.dict()->slot_overflow_count.load(std::memory_order_acquire) == 0u);
 }
 
 void test_slot_overflow_counter() {
@@ -700,6 +802,7 @@ void test_nesting_depth_cap_still_restores_outer_slot() {
 int main() {
     test_abi_layout();
     test_slot_acquire_publish_clear_release();
+    test_concurrent_over_256_threads_dense_tid_dir();
     test_slot_overflow_counter();
     test_odd_seq_reentrancy_refusal();
     test_virtual_thread_flag();

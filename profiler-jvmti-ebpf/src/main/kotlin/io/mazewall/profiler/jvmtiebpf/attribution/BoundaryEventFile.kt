@@ -23,10 +23,12 @@ import java.nio.file.StandardOpenOption
  *
  * Record (640 bytes): `0 u32 commit` (0 unpublished, 1 entry only, 3 returned), `4 u32 failures`
  * (1 clock, 2 input, 4 identity, 8 original-absent), `8 u64 invocation_id`, `16 u64 ordinal`, `24 u32 pid`,
- * `28 u32 tid`, `32 u64 entry_nanos`, `40 u64 return_nanos`, `48 u64 execution_id`, `56 u32 kind` (1..10),
- * `60 s32 result`, `64 s32 dirfd1`, `68 s32 dirfd2`, `72 u32 arg1`, `76 u32 addr_family` (0|2|10),
- * `80 u32 addr_len` (0|4|16), `84 u32 original_present` (0|1), `88 u32 path1_length`, `92 u32 path2_length`,
- * `96..111 addr_bytes`, `112..367 path1`, `368..623 path2`, `624..639` zero.
+ * `28 u32 tid`, `32 u64 entry_nanos`, `40 u64 return_nanos`, `48 u64 execution_id`, `56 u32 kind` (1..12),
+ * `60 s32 result`, `64 s32 dirfd1`, `68 s32 dirfd2` (sock_type for connect/bind, truncated flag for exec),
+ * `72 u32 arg1`, `76 u32 addr_family` (0|1|2|10), `80 u32 addr_len` (0|4|16 or AF_UNIX path length),
+ * `84 u32 original_present` (0|1), `88 u32 path1_length`, `92 u32 path2_length`,
+ * `96..111 addr_bytes`, `112..367 path1`, `368..623 path2` (NUL-delimited exec `arg_block` for `forkAndExec`),
+ * `624..639` zero.
  */
 internal object BoundaryEventFile {
     internal const val MAGIC_TEXT: String = "MZBE"
@@ -37,6 +39,7 @@ internal object BoundaryEventFile {
     internal const val MAX_PATH_BYTES: Int = 256
     internal const val ADDR_BYTES_SIZE: Int = 16
     internal const val FAMILY_NONE: Int = 0
+    internal const val FAMILY_UNIX: Int = 1
     internal const val FAMILY_IPV4: Int = 2
     internal const val FAMILY_IPV6: Int = 10
 
@@ -101,6 +104,8 @@ internal object BoundaryEventFile {
         NET_CONNECT0(8),
         NET_BIND0(9),
         PROCESS_FORK_AND_EXEC(10),
+        UNIX_DOMAIN_CONNECT0(11),
+        UNIX_DOMAIN_BIND0(12),
         ;
 
         companion object {
@@ -168,9 +173,13 @@ internal object BoundaryEventFile {
         val originalPresent: Boolean,
         val path1: String?,
         val path2: String?,
+        execArgs: List<String> = emptyList(),
+        val execArgsTruncated: Boolean = false,
     ) {
         private val storedAddrBytes: ByteArray = addrBytes.copyOf()
         val addrBytes: ByteArray get() = storedAddrBytes.copyOf()
+        val execArgs: List<String> = java.util.List.copyOf(execArgs)
+        val sockType: Int get() = if (kind == Kind.NET_CONNECT0 || kind == Kind.NET_BIND0) dirfd2 else 0
     }
 
     internal class Contents(
@@ -271,6 +280,17 @@ internal object BoundaryEventFile {
         require(failures.identity || (invocation != null && execution != null)) {
             "record $index lacks an invocation or execution id without an identity failure"
         }
+        val dirfd2 = input.getInt(base + R_DIRFD2)
+        val arg1 = input.getInt(base + R_ARG1)
+        val isExec = kind == Kind.PROCESS_FORK_AND_EXEC
+        val path1 = decodePath(bytes, base + R_PATH1, path1Length, index, "path1")
+        val path2 = if (isExec) null else decodePath(bytes, base + R_PATH2, path2Length, index, "path2")
+        val decodedExecArgs =
+            if (isExec) {
+                decodeExecArgs(bytes, base + R_PATH2, path2Length, arg1, truncated = dirfd2 != 0, index = index)
+            } else {
+                DecodedExecArgs(emptyList(), truncated = false)
+            }
         return Record(
             commit = commit,
             failures = failures,
@@ -284,13 +304,15 @@ internal object BoundaryEventFile {
             kind = kind,
             result = input.getInt(base + R_RESULT).takeIf { commit == Commit.RETURNED },
             dirfd1 = input.getInt(base + R_DIRFD1),
-            dirfd2 = input.getInt(base + R_DIRFD2),
-            arg1 = input.getInt(base + R_ARG1),
+            dirfd2 = dirfd2,
+            arg1 = arg1,
             addrFamily = addrFamily,
             addrBytes = addrBytes,
             originalPresent = originalPresent == 1,
-            path1 = decodePath(bytes, base + R_PATH1, path1Length, index, "path1"),
-            path2 = decodePath(bytes, base + R_PATH2, path2Length, index, "path2"),
+            path1 = path1,
+            path2 = path2,
+            execArgs = decodedExecArgs.args,
+            execArgsTruncated = decodedExecArgs.truncated,
         )
     }
 
@@ -305,6 +327,11 @@ internal object BoundaryEventFile {
             FAMILY_NONE -> {
                 require(length == 0) { "boundary-event record $index has non-zero addr_len $length for family 0" }
                 requireZero(bytes, offset, offset + ADDR_BYTES_SIZE, "record $index absent address")
+                ByteArray(0)
+            }
+            FAMILY_UNIX -> {
+                require(length in 0 until MAX_PATH_BYTES) { "boundary-event record $index has invalid AF_UNIX addr_len $length" }
+                requireZero(bytes, offset, offset + ADDR_BYTES_SIZE, "record $index AF_UNIX addr_bytes")
                 ByteArray(0)
             }
             FAMILY_IPV4 -> {
@@ -347,6 +374,74 @@ internal object BoundaryEventFile {
             null
         }
     }
+
+    private class DecodedExecArgs(
+        val args: List<String>,
+        val truncated: Boolean,
+    )
+
+    private fun decodeExecArgs(
+        bytes: ByteArray,
+        offset: Int,
+        length: Int,
+        argc: Int,
+        truncated: Boolean,
+        index: Int,
+    ): DecodedExecArgs {
+        if (length == 0) {
+            requireZero(bytes, offset, offset + MAX_PATH_BYTES, "record $index absent exec args")
+            return DecodedExecArgs(emptyList(), truncated = truncated || argc > 0)
+        }
+        requireZero(bytes, offset + length, offset + MAX_PATH_BYTES, "record $index exec args remainder")
+        val maxTokens = if (argc > 0) argc else Int.MAX_VALUE
+        val decoder =
+            StandardCharsets.UTF_8
+                .newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+        val args = ArrayList<String>()
+        val end = offset + length
+        var start = offset
+        var isTruncated = truncated
+        while (start < end && args.size < maxTokens) {
+            val nul = findNul(bytes, start, end)
+            if (nul == end) {
+                require(truncated) { "boundary-event exec args in record $index are not NUL-terminated" }
+                isTruncated = true
+                break
+            }
+            val token = decodeUtf8OrNull(decoder, bytes, start, nul - start)
+            if (token == null) {
+                isTruncated = true
+                break
+            }
+            args += token
+            start = nul + 1
+        }
+        return DecodedExecArgs(args, truncated = isTruncated)
+    }
+
+    private fun findNul(
+        bytes: ByteArray,
+        start: Int,
+        end: Int,
+    ): Int {
+        var index = start
+        while (index < end && bytes[index] != 0.toByte()) index++
+        return index
+    }
+
+    private fun decodeUtf8OrNull(
+        decoder: java.nio.charset.CharsetDecoder,
+        bytes: ByteArray,
+        offset: Int,
+        length: Int,
+    ): String? =
+        try {
+            decoder.reset().decode(ByteBuffer.wrap(bytes, offset, length)).toString()
+        } catch (_: CharacterCodingException) {
+            null
+        }
 
     private fun unsignedCounter(
         input: ByteBuffer,

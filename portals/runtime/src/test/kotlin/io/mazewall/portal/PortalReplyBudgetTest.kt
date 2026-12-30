@@ -5,13 +5,21 @@ import io.mazewall.portal.internal.InFlightCall
 import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.spi.PortalKind
 import io.mazewall.portal.spi.PortalPayload
+import io.mazewall.portal.spi.schema.RuntimeCodecClassGenerator
+import io.mazewall.portal.spi.schema.RuntimeSchemaCompiler
 import io.mazewall.portal.wire.PortalCodec
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalReplyBudget
+import io.mazewall.portal.wire.PortalRequestWriter
+import io.mazewall.portal.wire.PortalWireBroker
+import io.mazewall.portal.wire.ReplyBudgetProfile
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import unit.portal.budget.ProfiledDto
+import unit.portal.budget.ProfiledReplyContract
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -134,9 +142,9 @@ class PortalReplyBudgetTest {
     private fun assertInFlightCallWakesBlockedAcquire(triggerWake: (InFlightCall) -> Unit) {
         val budget = PortalReplyBudget(groupLimit = 1024L, runtimeLimit = 1024L)
         val group = budget.group()
-        val held = group.acquire(payloadBytes = 1024, raw = true)
+        val held = group.acquire(payloadBytes = 1024, profile = ReplyBudgetProfile.RAW)
         val deadline = Deadline.afterMillis(10_000L)
-        val lease = group.newLease(raw = true, deadline = deadline)
+        val lease = group.newLease(profile = ReplyBudgetProfile.RAW, deadline = deadline)
         val request = PortalFrame(PortalKind.Request, 1, PortalMethod.Echo, PortalPayload.wrapOwned(ByteArray(0)), 0)
         val call = InFlightCall(request, lease, deadline)
         val enteredAcquire = CountDownLatch(1)
@@ -171,6 +179,167 @@ class PortalReplyBudgetTest {
             held.retire()
             reader.join(5_000L)
         }
-        group.withReservation(1024, raw = true) { assertTrue(PortalReplyBudget.current() != null) }
+        group.withReservation(1024, profile = ReplyBudgetProfile.RAW) { assertTrue(PortalReplyBudget.current() != null) }
+    }
+
+    @Test
+    fun `computeCost differentiates RAW, FLAT_SCALAR, and STRUCTURED profiles`() {
+        val eightMib = 8 * 1024 * 1024
+        val rawCost = PortalReplyBudget.computeCost(eightMib, ReplyBudgetProfile.RAW)
+        assertEquals(eightMib.toLong(), rawCost.totalBytes)
+        assertEquals(eightMib.toLong(), rawCost.decodeBytes)
+
+        val wireBytesForEightMibArray = Int.SIZE_BYTES + eightMib
+        val flatCost = PortalReplyBudget.computeCost(wireBytesForEightMibArray, ReplyBudgetProfile.FLAT_SCALAR)
+        assertEquals(2L * wireBytesForEightMibArray + 4_096L, flatCost.totalBytes)
+        assertEquals(wireBytesForEightMibArray + 4_096L, flatCost.decodeBytes)
+
+        val structuredCost = PortalReplyBudget.computeCost(eightMib, ReplyBudgetProfile.STRUCTURED)
+        assertEquals(12L * eightMib + 256L * 1024L, structuredCost.totalBytes)
+        assertEquals(8L * eightMib + 256L * 1024L, structuredCost.decodeBytes)
+    }
+
+    @Test
+    fun `8 MiB byte array reply fits FLAT_SCALAR inside 20 MiB budget while STRUCTURED rejects`() {
+        val eightMib = ByteArray(8 * 1024 * 1024) { (it and 0xFF).toByte() }
+        val encoded = PortalCodec.encodeBytes(eightMib)
+        val twentyMib = 20L * 1024L * 1024L
+        val group = PortalReplyBudget(groupLimit = twentyMib, runtimeLimit = twentyMib).group()
+
+        val decoded =
+            group.withReservation(encoded.size, profile = ReplyBudgetProfile.FLAT_SCALAR) {
+                val reader = PortalCodec.Reader(encoded)
+                reader.bytes().also { reader.requireExhausted() }
+            }
+        assertArrayEquals(eightMib, decoded)
+
+        assertThrows(PortalCallException::class.java) {
+            group.withReservation(encoded.size, profile = ReplyBudgetProfile.STRUCTURED) {
+                error("96.25 MiB structured reservation must exceed 20 MiB budget")
+            }
+        }
+    }
+
+    @Test
+    fun `synthesized runtime stubs propagate FLAT_SCALAR for byte array and primitives and STRUCTURED for DTOs, lists, and strings`() {
+        val schema = RuntimeSchemaCompiler.compile(ProfiledReplyContract::class.java)
+        val observedProfiles = mutableListOf<ReplyBudgetProfile>()
+        val recordingBroker = object : PortalWireBroker {
+            override fun <T> invokeValidated(
+                method: PortalMethod,
+                payload: ByteArray,
+                vararg granted: Capability.ReadFd,
+                decodeReply: (ByteArray) -> T,
+            ): T = error("expected profiled overload")
+
+            override fun <T> invokeValidated(
+                method: PortalMethod,
+                payload: ByteArray,
+                vararg granted: Capability.ReadFd,
+                replyProfile: ReplyBudgetProfile,
+                decodeReply: (ByteArray) -> T,
+            ): T {
+                observedProfiles += replyProfile
+                return decodeReply(replyBytesFor(method))
+            }
+
+            override fun <T> invokeEncoded(
+                method: PortalMethod,
+                vararg granted: Capability.ReadFd,
+                encode: (PortalRequestWriter) -> Unit,
+                decodeReply: (ByteArray) -> T,
+            ): T = error("expected profiled overload")
+
+            override fun <T> invokeEncoded(
+                method: PortalMethod,
+                vararg granted: Capability.ReadFd,
+                replyProfile: ReplyBudgetProfile,
+                encode: (PortalRequestWriter) -> Unit,
+                decodeReply: (ByteArray) -> T,
+            ): T {
+                observedProfiles += replyProfile
+                return decodeReply(replyBytesFor(method))
+            }
+
+            override fun <T> invokeReconstructed(
+                method: PortalMethod,
+                vararg granted: Capability.ReadFd,
+                encode: ((PortalRequestWriter) -> Unit)?,
+                decodeReply: (ByteArray) -> (() -> T),
+            ): T {
+                observedProfiles += ReplyBudgetProfile.STRUCTURED
+                return decodeReply(replyBytesFor(method))()
+            }
+
+            private fun replyBytesFor(method: PortalMethod): ByteArray {
+                val matched = schema.methods.single { it.id == method.wire }
+                val writer = PortalRequestWriter()
+                when (matched.method.name) {
+                    "bytesReply" -> writer.bytes(byteArrayOf(1, 2, 3))
+                    "intReply" -> writer.int(42)
+                    "stringReply" -> writer.string("hello")
+                    "listReply" -> {
+                        writer.int(1)
+                        writer.int(7)
+                    }
+                    "dtoReply" -> writer.string("ok")
+                    else -> error("unexpected method ${matched.method.name}")
+                }
+                return writer.toByteArray()
+            }
+        }
+        val stub = RuntimeCodecClassGenerator.instantiateStub(
+            ProfiledReplyContract::class.java,
+            RuntimeCodecClassGenerator.synthesizeStubConstructor(schema),
+            recordingBroker,
+        )
+        assertArrayEquals(byteArrayOf(1, 2, 3), stub.bytesReply(byteArrayOf(9)))
+        assertEquals(42, stub.intReply())
+        assertEquals("hello", stub.stringReply())
+        assertEquals(listOf(7), stub.listReply())
+        assertEquals(ProfiledDto("ok"), stub.dtoReply())
+        assertEquals(
+            listOf(
+                ReplyBudgetProfile.FLAT_SCALAR,
+                ReplyBudgetProfile.FLAT_SCALAR,
+                ReplyBudgetProfile.STRUCTURED,
+                ReplyBudgetProfile.STRUCTURED,
+                ReplyBudgetProfile.STRUCTURED,
+            ),
+            observedProfiles,
+        )
+    }
+
+    @Test
+    fun `exhaustion reports actual payload required bytes and replyGroupBytes replyRuntimeBytes limits`() {
+        val group = PortalReplyBudget(groupLimit = 1024L, runtimeLimit = 2048L).group()
+        val immediate =
+            assertThrows(PortalCallException::class.java) {
+                group.withReservation(2048, profile = ReplyBudgetProfile.RAW) {}
+            }
+        assertTrue(immediate.isHostBudgetDenial, "expected isHostBudgetDenial=true on immediate exhaustion")
+        val immediateMsg = immediate.message.orEmpty()
+        assertTrue("payloadBytes=2048" in immediateMsg, immediateMsg)
+        assertTrue("requiredBytes=2048" in immediateMsg, immediateMsg)
+        assertTrue("replyGroupBytes=1024" in immediateMsg, immediateMsg)
+        assertTrue("replyRuntimeBytes=2048" in immediateMsg, immediateMsg)
+        assertTrue("profile=RAW" in immediateMsg, immediateMsg)
+
+        val held = group.acquire(1024, profile = ReplyBudgetProfile.RAW)
+        try {
+            val lease = group.newLease(profile = ReplyBudgetProfile.RAW, deadline = Deadline.afterMillis(1L))
+            val timedOut =
+                assertThrows(PortalCallException::class.java) {
+                    lease.acquire(512) { false }
+                }
+            assertTrue(timedOut.isHostBudgetDenial, "expected isHostBudgetDenial=true on reply-wait exhaustion")
+            val msg = timedOut.message.orEmpty()
+            assertTrue("payloadBytes=512" in msg, msg)
+            assertTrue("requiredBytes=512" in msg, msg)
+            assertTrue("replyGroupBytes=1024" in msg, msg)
+            assertTrue("replyRuntimeBytes=2048" in msg, msg)
+        } finally {
+            held.retire()
+        }
     }
 }
