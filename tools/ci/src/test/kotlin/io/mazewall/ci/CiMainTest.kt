@@ -84,9 +84,9 @@ class CiMainTest {
         assertTrue("CI plan" in allOut)
 
         assertEquals(
-            "native=false\ngo=false\njvm_enricher=false\nig_enricher=false\nrun=false\nrun=false\ntasks=\nverify_baseline=false\n" +
+            "native=false\ngo=false\njvm_enricher=false\nrun=false\nrun=false\ntasks=\nverify_baseline=false\n" +
                 "build_logic=false\nspring_demos=false\ndemos=false\nconsumers=false\ntier_e=false\nany=false\n" +
-                "native_run=false\ngo_run=false\njvm_enricher_run=false\nig_enricher_run=false\nconfined_run=false\n" +
+                "native_run=false\ngo_run=false\njvm_enricher_run=false\nconfined_run=false\n" +
                 "baseline_run=false\nbaseline_tasks=\nbaseline_verify=false\n" +
                 "integrations_build_logic=false\nintegrations_spring_demos=false\nintegrations_demos=false\nintegrations_consumers=false\nintegrations_tier_e=false\nintegrations_any=false\n",
             Files.readString(ghOut),

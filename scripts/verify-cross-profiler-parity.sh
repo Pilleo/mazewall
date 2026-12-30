@@ -7,10 +7,9 @@ DOCKER_BIN="${DOCKER:-docker}"
 DOCKER_HOST_SOCK="${DOCKER_HOST_SOCK:-unix:///var/run/docker.sock}"
 TEMURIN_IMAGE="${TEMURIN_IMAGE:-eclipse-temurin@sha256:119a3d18f160a3e7655a66034d0f43beee31cd7b3b9142d57a5de29772011de6}"
 JVM_ENRICHER_BIN="${JVM_ENRICHER_BIN:-${REPO_ROOT}/profiler/jvm-enricher/build/mw-jvm-enricher}"
-IG_ENRICHER_BIN="${IG_ENRICHER_BIN:-${REPO_ROOT}/profiler/ig-enricher/build/mw-ig-enricher}"
 MERGER_BIN="${MERGER_BIN:-${REPO_ROOT}/profiler/jvm-enricher/build/mw-kubescape-merge}"
 SBOB_CLI="${SBOB_CLI:-${REPO_ROOT}/sbob/cli/build/install/cli/bin/cli}"
-PROFILERS="user-notif,jvm-enricher,ig-enricher"
+PROFILERS="user-notif,jvm-enricher"
 CAPTURE_DURATION="${CAPTURE_DURATION:-10s}"
 WITH_MICROK8S=false
 MICROK8S_NS=""
@@ -28,7 +27,7 @@ for arg in "$@"; do
       ;;
     *)
       echo "Unknown option: ${arg}" >&2
-      echo "Usage: $0 [--profilers=user-notif,jvm-enricher,ig-enricher] [--duration=10s] [--with-microk8s]" >&2
+      echo "Usage: $0 [--profilers=user-notif,jvm-enricher] [--duration=10s] [--with-microk8s]" >&2
       exit 2
       ;;
   esac
@@ -47,10 +46,6 @@ if has_profiler "jvm-enricher" && [[ ! -x "${JVM_ENRICHER_BIN}" ]]; then
   echo "missing binary ${JVM_ENRICHER_BIN}; run 'make -C profiler/jvm-enricher build' first" >&2
   exit 1
 fi
-if has_profiler "ig-enricher" && [[ ! -x "${IG_ENRICHER_BIN}" ]]; then
-  echo "missing binary ${IG_ENRICHER_BIN}; run 'make -C profiler/ig-enricher build' first" >&2
-  exit 1
-fi
 
 TMP_DIR="$(mktemp -d "${REPO_ROOT}/build/cross-profiler-parity-XXXXXX")"
 SRC_DIR="${TMP_DIR}/src/com/acme/parity"
@@ -58,21 +53,20 @@ CLASSES_DIR="${TMP_DIR}/classes"
 CONFIG_DIR="${TMP_DIR}/config"
 OUT_DIR="${TMP_DIR}/out"
 JVM_DELTAS_DIR="${OUT_DIR}/jvm-deltas"
-IG_DELTAS_DIR="${OUT_DIR}/ig-deltas"
 MERGED_DIR="${OUT_DIR}/merged"
 mkdir -p "${SRC_DIR}" "${CLASSES_DIR}" "${CONFIG_DIR}" "${OUT_DIR}" \
-  "${JVM_DELTAS_DIR}" "${IG_DELTAS_DIR}" "${MERGED_DIR}"
+  "${JVM_DELTAS_DIR}" "${MERGED_DIR}"
 echo "mode=production" > "${CONFIG_DIR}/service.conf"
 chmod -R a+rX "${CONFIG_DIR}"
-chmod 0755 "${TMP_DIR}" "${OUT_DIR}" "${JVM_DELTAS_DIR}" "${IG_DELTAS_DIR}" "${MERGED_DIR}"
+chmod 0755 "${TMP_DIR}" "${OUT_DIR}" "${JVM_DELTAS_DIR}" "${MERGED_DIR}"
 
 if [[ "${WITH_MICROK8S}" == "true" ]]; then
   if ! command -v microk8s >/dev/null 2>&1; then
     echo "ERROR: --with-microk8s requested but 'microk8s' is not installed" >&2
     exit 1
   fi
-  if [[ ! -x "${IG_ENRICHER_BIN}" ]]; then
-    echo "missing binary ${IG_ENRICHER_BIN}; run 'make -C profiler/ig-enricher build' first" >&2
+  if [[ ! -x "${JVM_ENRICHER_BIN}" ]]; then
+    echo "missing binary ${JVM_ENRICHER_BIN}; run 'make -C profiler/jvm-enricher build' first" >&2
     exit 1
   fi
 fi
@@ -550,49 +544,9 @@ if has_profiler "jvm-enricher"; then
   fi
   reconcile_artifact "jvm-enricher-single" "${OUT_DIR}/jvm-single.json"
   reconcile_artifact "jvm-enricher-delta" "${JVM_DELTA}"
-  "${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" rm -f "${APP_CID}" >/dev/null 2>&1 || true
-fi
-
-if has_profiler "ig-enricher"; then
-  echo "[parity] Running mw-ig-enricher (single-shot + NDJSON + merged)..."
-  IG_CTR_NAME="mw-parity-ig-$$"
-  APP_CID="$("${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" run -d --name "${IG_CTR_NAME}" \
-    --user "$(id -u):$(id -g)" \
-    --sysctl net.ipv6.conf.all.disable_ipv6=0 \
-    --sysctl net.ipv6.conf.lo.disable_ipv6=0 \
-    -v "${CLASSES_DIR}:/app/classes:ro" \
-    -v "${CONFIG_DIR}:/app/config:ro" \
-    --tmpfs /app/work:rw,mode=1777 \
-    "${TEMURIN_IMAGE}" \
-    java -cp /app/classes com.acme.parity.ParityProbeApp \
-      --iterations 5000 --tcp-port "${TCP_PORT}" --udp-port "${UDP_PORT}")"
-  CONTAINERS+=("${APP_CID}")
-  wait_for_ready "${APP_CID}"
-  APP_PID="$("${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" inspect -f '{{.State.Pid}}' "${APP_CID}")"
-  run_privileged_to_out "${OUT_DIR}" \
-    --privileged --pid=host --cgroupns=host --network=none \
-    -v /sys/fs/cgroup:/sys/fs/cgroup:ro \
-    -v /sys/kernel/btf:/sys/kernel/btf:ro \
-    -v /sys/kernel/tracing:/sys/kernel/tracing:ro \
-    -v /sys/kernel/debug:/sys/kernel/debug:ro \
-    -v "$(dirname "${IG_ENRICHER_BIN}"):/work:ro" \
-    "${TEMURIN_IMAGE}" \
-    sh -c 'mkdir -p /mw-out/ig-deltas && exec "$@"' -- \
-    /work/mw-ig-enricher \
-      --pid "${APP_PID}" \
-      --container-name "${IG_CTR_NAME}" \
-      --duration "${CAPTURE_DURATION}" \
-      --flush-interval 3s \
-      --cooldown-ns 0 \
-      --cooldown-burst 0 \
-      --output /mw-out/ig-single.json \
-      --output-dir /mw-out/ig-deltas \
-      --ndjson-out /mw-out/ig-events.ndjson
-  reconcile_artifact "ig-enricher-single" "${OUT_DIR}/ig-single.json"
-  reconcile_artifact "ig-enricher-ndjson" "${OUT_DIR}/ig-events.ndjson" --container "${IG_CTR_NAME}"
   if [[ -x "${MERGER_BIN}" ]]; then
     "${MERGER_BIN}" \
-      --deltas-dir "${IG_DELTAS_DIR}" \
+      --deltas-dir "${JVM_DELTAS_DIR}" \
       --output-dir "${MERGED_DIR}" \
       --once >/dev/null
     MERGED_JSON="${MERGED_DIR}/jvm-stack-enrichment.v1.json"
@@ -600,7 +554,7 @@ if has_profiler "ig-enricher"; then
       reconcile_artifact "kubescape-merged" "${MERGED_JSON}"
     fi
   fi
-  build_kubescape_crd_from_single_json "${OUT_DIR}/ig-single.json" "default" \
+  build_kubescape_crd_from_single_json "${OUT_DIR}/jvm-single.json" "default" \
     "${OUT_DIR}/kubescape-crd.json" "${OUT_DIR}/kubescape-crd.yaml"
   reconcile_artifact "kubescape-crd" "${OUT_DIR}/kubescape-crd.yaml" --container "app"
   "${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" rm -f "${APP_CID}" >/dev/null 2>&1 || true
@@ -712,28 +666,24 @@ POD_YAML
     echo "ERROR: unable to locate host PID for MicroK8s parity-probe pod" >&2
     exit 1
   fi
-  echo "[parity] Capturing live MicroK8s pod PID=${MK8S_JAVA_PID} via mw-ig-enricher..."
+  echo "[parity] Capturing live MicroK8s pod PID=${MK8S_JAVA_PID} via mw-jvm-enricher..."
   run_privileged_to_out "${OUT_DIR}" \
     --privileged --pid=host --cgroupns=host --network=none \
     -v /sys/fs/cgroup:/sys/fs/cgroup:ro \
     -v /sys/kernel/btf:/sys/kernel/btf:ro \
     -v /sys/kernel/tracing:/sys/kernel/tracing:ro \
-    -v /sys/kernel/debug:/sys/kernel/debug:ro \
-    -v "$(dirname "${IG_ENRICHER_BIN}"):/work:ro" \
+    -v "$(dirname "${JVM_ENRICHER_BIN}"):/work:ro" \
     "${TEMURIN_IMAGE}" \
     sh -c 'mkdir -p /mw-out && exec "$@"' -- \
-    /work/mw-ig-enricher \
+    /work/mw-jvm-enricher \
       --pid "${MK8S_JAVA_PID}" \
-      --container-name "app" \
       --duration "${CAPTURE_DURATION}" \
-      --flush-interval 3s \
-      --cooldown-ns 0 \
+      --cooldown-ms 0 \
       --cooldown-burst 0 \
-      --output /mw-out/mk8s-ig-single.json \
-      --ndjson-out /mw-out/mk8s-ig-events.ndjson
+      --output /mw-out/mk8s-jvm-single.json
 
   MK8S_CRD_INPUT="${OUT_DIR}/mk8s-containerprofile-input.json"
-  build_kubescape_crd_from_single_json "${OUT_DIR}/mk8s-ig-single.json" "${MICROK8S_NS}" "${MK8S_CRD_INPUT}"
+  build_kubescape_crd_from_single_json "${OUT_DIR}/mk8s-jvm-single.json" "${MICROK8S_NS}" "${MK8S_CRD_INPUT}"
   microk8s kubectl create -f "${MK8S_CRD_INPUT}" >/dev/null
   MK8S_CRD_YAML="${OUT_DIR}/kubescape-containerprofile.yaml"
   microk8s kubectl get containerprofile -n "${MICROK8S_NS}" parity-probe-profile -o yaml > "${MK8S_CRD_YAML}"

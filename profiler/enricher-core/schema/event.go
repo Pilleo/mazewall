@@ -1,6 +1,6 @@
 package schema
 
-// Event kind constants shared across mw-jvm-enricher, mw-ig-enricher, and eBPF programs.
+// Event kind constants shared across mw-jvm-enricher and eBPF programs.
 const (
 	EventOpenat  uint16 = 1
 	EventOpenat2 uint16 = 2
@@ -33,7 +33,7 @@ const (
 	StatusArgReadError      = "arg_read_error"
 )
 
-// x86-64 Linux syscall numbers hooked by mw-jvm-enricher and mw-ig-enricher.
+// x86-64 Linux syscall numbers hooked by mw-jvm-enricher.
 const (
 	SysNrConnect   uint32 = 42
 	SysNrBind      uint32 = 49

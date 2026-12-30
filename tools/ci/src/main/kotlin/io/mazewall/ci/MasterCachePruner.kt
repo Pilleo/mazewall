@@ -120,8 +120,6 @@ internal object MasterCachePruner {
         "go-build-cache-v3-",
         "go-jvm-enricher-deps-v1-",
         "go-jvm-enricher-build-cache-v2-",
-        "go-ig-enricher-deps-v1-",
-        "go-ig-enricher-build-cache-v2-",
     )
 
     private val RETIRED_PREFIXES = listOf(
@@ -129,7 +127,9 @@ internal object MasterCachePruner {
         "confined-cc-v1-",
         "setup-go-",
         "go-jvm-enricher-build-cache-v1-",
+        "go-ig-enricher-deps-v1-",
         "go-ig-enricher-build-cache-v1-",
+        "go-ig-enricher-build-cache-v2-",
     )
 
     internal fun opaqueMinKeep(

@@ -4,7 +4,7 @@ Self-contained, non-Gradle runnable walkthrough proving Mazewall's **observe-in-
 
 1. **Seal & Explain (`sbob seal-jar`, `sbob explain`):** Compiles a Spring Boot 4.2 AOT-layout `OrderDemoApp` inside pinned Temurin 25, seals it with `:sbob:spring-boot`'s `SpringBootAotFrameworkAdapter`, prunes unreachable `DeadDiagnosticGadget` (`ProcessBuilder`), and emits `sbob-sinksites.json`.
 2. **Deploy (`chart/` + `values-microk8s.yaml`):** Renders a lean Helm v3 chart into an ephemeral `restricted` Pod Security namespace (`runAsUser: 65532`, `readOnlyRootFilesystem: true`, `capabilities.drop: [ALL]`, `seccompProfile: RuntimeDefault`). The ~6 KB classes JAR is mounted via `ConfigMap` — zero `hostPath`, zero `sudo`, zero `microk8s ctr` image import.
-3. **Observe out-of-band (`mw-ig-enricher`):** Captures the live Pod JVM's syscalls and HotSpot 25 stacks via zero-mount privileged Docker (`docker cp`), leaving zero root-owned files on the host.
+3. **Observe out-of-band (`mw-jvm-enricher`):** Captures the live Pod JVM's syscalls and HotSpot 25 stacks via zero-mount privileged Docker (`docker cp`), leaving zero root-owned files on the host.
 4. **Native Kubescape CRD round-trip:** Projects captured observations into a native `spdx.softwarecomposition.kubescape.io/v1beta1` `ContainerProfile` JSON, creates it on the Kubernetes API server, and fetches it back with `kubectl get containerprofile -o yaml`.
 5. **Reconcile & synthesize (`sbob reconcile --fail-on-escape`):** Parses the API-server YAML via hardened `KubescapeCrdDocumentParser` and asserts:
    - `readOrderConfig` → `OBSERVED` / `MODE_B_LIVE_CANDIDATE`
@@ -16,7 +16,7 @@ Self-contained, non-Gradle runnable walkthrough proving Mazewall's **observe-in-
 
 ```bash
 ./gradlew --max-workers=4 :sbob:cli:installDist :sbob:spring-boot:jar
-make -C profiler/ig-enricher build
+make -C profiler/jvm-enricher build
 ./demos/k8s-sbob-kubescape-demo/run-demo.sh
 ```
 

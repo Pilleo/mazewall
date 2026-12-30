@@ -7,7 +7,7 @@ DOCKER_BIN="${DOCKER:-docker}"
 DOCKER_HOST_SOCK="${DOCKER_HOST_SOCK:-unix:///var/run/docker.sock}"
 TEMURIN_IMAGE="${TEMURIN_IMAGE:-eclipse-temurin@sha256:119a3d18f160a3e7655a66034d0f43beee31cd7b3b9142d57a5de29772011de6}"
 SBOB_CLI="${SBOB_CLI:-${REPO_ROOT}/sbob/cli/build/install/cli/bin/cli}"
-IG_ENRICHER_BIN="${IG_ENRICHER_BIN:-${REPO_ROOT}/profiler/ig-enricher/build/mw-ig-enricher}"
+JVM_ENRICHER_BIN="${JVM_ENRICHER_BIN:-${REPO_ROOT}/profiler/jvm-enricher/build/mw-jvm-enricher}"
 CAPTURE_DURATION="${CAPTURE_DURATION:-10s}"
 KEEP_ARTIFACTS=false
 DEMO_PORT="${DEMO_PORT:-18080}"
@@ -41,8 +41,8 @@ if [[ -z "${ADAPTER_JAR}" ]]; then
   echo "missing Spring Boot adapter jar under sbob/spring-boot/build/libs; run './gradlew :sbob:spring-boot:jar' first" >&2
   exit 1
 fi
-if [[ ! -x "${IG_ENRICHER_BIN}" ]]; then
-  echo "missing binary ${IG_ENRICHER_BIN}; run 'make -C profiler/ig-enricher build' first" >&2
+if [[ ! -x "${JVM_ENRICHER_BIN}" ]]; then
+  echo "missing binary ${JVM_ENRICHER_BIN}; run 'make -C profiler/jvm-enricher build' first" >&2
   exit 1
 fi
 if ! command -v microk8s >/dev/null 2>&1; then
@@ -223,7 +223,7 @@ if [[ "${READY}" != "true" ]]; then
   exit 1
 fi
 
-echo "[demo] Step 4/6: Observing live Pod JVM via out-of-band mw-ig-enricher (zero host :rw mounts)..."
+echo "[demo] Step 4/6: Observing live Pod JVM via out-of-band mw-jvm-enricher (zero host :rw mounts)..."
 APP_PID="$(pgrep -f "com.acme.orders.OrderDemoApp --port ${DEMO_PORT}" | head -n 1 || true)"
 if [[ -z "${APP_PID}" ]]; then
   echo "ERROR: unable to locate host PID for OrderDemoApp pod" >&2
@@ -234,24 +234,21 @@ run_privileged_to_out "${OUT_DIR}" \
   -v /sys/fs/cgroup:/sys/fs/cgroup:ro \
   -v /sys/kernel/btf:/sys/kernel/btf:ro \
   -v /sys/kernel/tracing:/sys/kernel/tracing:ro \
-  -v /sys/kernel/debug:/sys/kernel/debug:ro \
-  -v "$(dirname "${IG_ENRICHER_BIN}"):/work:ro" \
+  -v "$(dirname "${JVM_ENRICHER_BIN}"):/work:ro" \
   "${TEMURIN_IMAGE}" \
   sh -c 'mkdir -p /mw-out && exec "$@"' -- \
-  /work/mw-ig-enricher \
+  /work/mw-jvm-enricher \
     --pid "${APP_PID}" \
-    --container-name "app" \
     --duration "${CAPTURE_DURATION}" \
-    --flush-interval 3s \
-    --cooldown-ns 0 \
+    --cooldown-ms 0 \
     --cooldown-burst 0 \
-    --output /mw-out/ig-single.json
+    --output /mw-out/jvm-single.json
 
 echo "[demo] Step 5/6: Round-tripping native ContainerProfile CRD through MicroK8s API server..."
 CRD_INPUT="${OUT_DIR}/containerprofile-input.json"
 CRD_YAML="${OUT_DIR}/containerprofile.yaml"
 python3 "${DEMO_DIR}/scripts/enricher-to-containerprofile.py" \
-  "${OUT_DIR}/ig-single.json" "${NS}" "order-demo-profile" "${CRD_INPUT}"
+  "${OUT_DIR}/jvm-single.json" "${NS}" "order-demo-profile" "${CRD_INPUT}"
 microk8s kubectl create -f "${CRD_INPUT}" >/dev/null
 microk8s kubectl get containerprofile -n "${NS}" order-demo-profile -o yaml > "${CRD_YAML}"
 

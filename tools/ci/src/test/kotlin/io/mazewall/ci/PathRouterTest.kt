@@ -48,7 +48,6 @@ class PathRouterTest {
                 "native_run" to "false",
                 "go_run" to "false",
                 "jvm_enricher_run" to "false",
-                "ig_enricher_run" to "false",
                 "confined_run" to "false",
                 "baseline_run" to "false",
                 "baseline_tasks" to "",
@@ -151,7 +150,6 @@ class PathRouterTest {
             assertTrue(d.runNative, "Expected native=true for $path")
             assertTrue(d.runGo, "Expected go=true for $path")
             assertTrue(d.runJvmEnricher, "Expected jvm_enricher=true for $path")
-            assertTrue(d.runIgEnricher, "Expected ig_enricher=true for $path")
             assertTrue(d.runConfined, "Expected confined=true for $path")
         }
 
@@ -174,7 +172,6 @@ class PathRouterTest {
             assertFalse(d.runNative, "Expected native=false for $path")
             assertFalse(d.runGo, "Expected go=false for $path")
             assertFalse(d.runJvmEnricher, "Expected jvm_enricher=false for $path")
-            assertFalse(d.runIgEnricher, "Expected ig_enricher=false for $path")
             assertFalse(d.runConfined, "Expected confined=false for $path")
             assertEquals(emptyList<BaselineKernelTarget>(), d.baselineKernelTasks, "Expected no baseline kernel tasks for $path")
             assertFalse(d.runBuildLogic || d.runSpringDemos || d.runConsumers || d.runTierE, "Expected no integration flags for $path")
@@ -667,33 +664,12 @@ class PathRouterTest {
             enricherOnly.githubOutputPairs(RoutingScope.INTEGRATIONS).toMap(),
         )
         assertEquals(
-            mapOf("native" to "false", "go" to "false", "jvm_enricher" to "true", "ig_enricher" to "false"),
+            mapOf("native" to "false", "go" to "false", "jvm_enricher" to "true"),
             enricherOnly.githubOutputPairs(RoutingScope.NATIVE_GO).toMap(),
-        )
-
-        val igEnricherOnly = PathRouter.classifyPaths(listOf("profiler/ig-enricher/cmd/mw-ig-enricher/main.go"))
-        assertTrue(igEnricherOnly.runIgEnricher)
-        assertFalse(igEnricherOnly.runJvmEnricher || igEnricherOnly.runGo || igEnricherOnly.runNative || igEnricherOnly.runConfined)
-        assertEquals(emptyList<BaselineKernelTarget>(), igEnricherOnly.baselineKernelTasks)
-        assertEquals(
-            mapOf(
-                "build_logic" to "false",
-                "spring_demos" to "false",
-                "demos" to "false",
-                "consumers" to "false",
-                "tier_e" to "false",
-                "any" to "false",
-            ),
-            igEnricherOnly.githubOutputPairs(RoutingScope.INTEGRATIONS).toMap(),
-        )
-        assertEquals(
-            mapOf("native" to "false", "go" to "false", "jvm_enricher" to "false", "ig_enricher" to "true"),
-            igEnricherOnly.githubOutputPairs(RoutingScope.NATIVE_GO).toMap(),
         )
 
         val coreOnly = PathRouter.classifyPaths(listOf("profiler/enricher-core/aggregate/aggregator.go"))
         assertTrue(coreOnly.runJvmEnricher)
-        assertTrue(coreOnly.runIgEnricher)
         assertFalse(coreOnly.runGo || coreOnly.runNative || coreOnly.runConfined)
         assertEquals(emptyList<BaselineKernelTarget>(), coreOnly.baselineKernelTasks)
         assertEquals(
@@ -708,11 +684,11 @@ class PathRouterTest {
             coreOnly.githubOutputPairs(RoutingScope.INTEGRATIONS).toMap(),
         )
         assertEquals(
-            mapOf("native" to "false", "go" to "false", "jvm_enricher" to "true", "ig_enricher" to "true"),
+            mapOf("native" to "false", "go" to "false", "jvm_enricher" to "true"),
             coreOnly.githubOutputPairs(RoutingScope.NATIVE_GO).toMap(),
         )
 
         val ciTrigger = PathRouter.classifyPaths(listOf("tools/ci/src/main/kotlin/io/mazewall/ci/PathRouter.kt"))
-        assertTrue(ciTrigger.runIgEnricher && ciTrigger.runJvmEnricher && ciTrigger.runGo && ciTrigger.runNative)
+        assertTrue(ciTrigger.runJvmEnricher && ciTrigger.runGo && ciTrigger.runNative)
     }
 }

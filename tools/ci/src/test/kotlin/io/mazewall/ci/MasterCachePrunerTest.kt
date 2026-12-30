@@ -108,10 +108,10 @@ class MasterCachePrunerTest {
         assertTrue(MasterCachePruner.classifyMasterCacheKey("podman-runner-v2-$hash64a") is CacheFamily.SingleActive)
         assertTrue(MasterCachePruner.classifyMasterCacheKey("actionlint-v1-Linux-X64-v1.7.12") is CacheFamily.SingleActive)
         assertTrue(MasterCachePruner.isKnownMasterCachePrefix("actionlint-v1-Linux-X64-"))
-        assertTrue(MasterCachePruner.classifyMasterCacheKey("go-ig-enricher-deps-v1-Linux-X64-$hash64a") is CacheFamily.SingleActive)
+        assertTrue(MasterCachePruner.classifyMasterCacheKey("go-ig-enricher-deps-v1-Linux-X64-$hash64a") is CacheFamily.Retired)
         assertTrue(MasterCachePruner.classifyMasterCacheKey("go-ig-enricher-build-cache-v1-Linux-X64-$hash64a") is CacheFamily.Retired)
         assertTrue(MasterCachePruner.classifyMasterCacheKey("go-jvm-enricher-build-cache-v1-Linux-X64-$hash64a") is CacheFamily.Retired)
-        assertTrue(MasterCachePruner.classifyMasterCacheKey("go-ig-enricher-build-cache-v2-Linux-X64-$hash64a") is CacheFamily.SingleActive)
+        assertTrue(MasterCachePruner.classifyMasterCacheKey("go-ig-enricher-build-cache-v2-Linux-X64-$hash64a") is CacheFamily.Retired)
         assertTrue(MasterCachePruner.classifyMasterCacheKey("go-jvm-enricher-build-cache-v2-Linux-X64-$hash64a") is CacheFamily.SingleActive)
         assertTrue(MasterCachePruner.classifyMasterCacheKey("mystery-future-cache-v9-abc") is CacheFamily.Unclassified)
     }
