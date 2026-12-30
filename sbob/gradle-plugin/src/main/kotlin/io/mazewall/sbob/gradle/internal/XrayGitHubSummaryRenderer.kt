@@ -154,7 +154,7 @@ internal object XrayGitHubSummaryRenderer {
 
     private fun sanitizeToken(raw: String?): String = sanitizeInline(raw).replace("`", "").trim().ifEmpty { "unknown" }
 
-    private fun sanitizeInline(raw: String?): String {
+    internal fun sanitizeInline(raw: String?): String {
         if (raw == null) return ""
         val withoutOsc = ansiOscRegex.replace(raw, "")
         val withoutCsi = ansiCsiRegex.replace(withoutOsc, "")

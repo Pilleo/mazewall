@@ -231,6 +231,109 @@ class XrayConfigurationCacheFunctionalTest {
         assertTrue(diffRun2.output.contains("Reusing configuration cache."), diffRun2.output)
     }
 
+    @Test
+    fun `default HTML emission xrayCompareSbob and multi-project xrayAggregate work under configuration cache`(
+        @TempDir tmp: Path,
+    ) {
+        val libJar = writeSampleJar(tmp.resolve("libs/lib-a.jar"), "com.acme", "lib-a", "1.0.0", withExec = false)
+        val execJar = writeSampleJar(tmp.resolve("libs/lib-b.jar"), "com.acme", "lib-b", "1.0.0", withExec = true)
+        Files.createDirectories(tmp.resolve("lib"))
+        Files.createDirectories(tmp.resolve("app"))
+
+        Files.writeString(
+            tmp.resolve("settings.gradle.kts"),
+            """
+            rootProject.name = "xray-m2-cc-root"
+            include("lib", "app")
+            """.trimIndent(),
+            StandardCharsets.UTF_8,
+        )
+        Files.writeString(
+            tmp.resolve("build.gradle.kts"),
+            """
+            plugins {
+                id("io.mazewall.sbob")
+            }
+
+            dependencies {
+                sbobXrayCompare(files("${escapePath(libJar)}", "${escapePath(execJar)}"))
+                sbobXrayAggregate(project(":lib"))
+            }
+
+            sbob {
+                xray {
+                    inputJar.set(layout.projectDirectory.file("${escapePath(libJar)}"))
+                    sarifReportFile.set(layout.buildDirectory.file("reports/sbob/xray/xray-report.sarif"))
+                }
+            }
+            """.trimIndent(),
+            StandardCharsets.UTF_8,
+        )
+        Files.writeString(
+            tmp.resolve("lib/build.gradle.kts"),
+            """
+            plugins {
+                java
+                id("io.mazewall.sbob")
+            }
+
+            dependencies {
+                implementation(files("${escapePath(libJar)}"))
+            }
+            """.trimIndent(),
+            StandardCharsets.UTF_8,
+        )
+        Files.writeString(
+            tmp.resolve("app/build.gradle.kts"),
+            """
+            plugins {
+                java
+                id("io.mazewall.sbob")
+            }
+
+            dependencies {
+                implementation(files("${escapePath(execJar)}"))
+            }
+            """.trimIndent(),
+            StandardCharsets.UTF_8,
+        )
+
+        val run1 = runner(tmp, ":xraySbob", ":xrayDiffSbob", "--update-baseline", ":xrayCompareSbob", ":xrayAggregate").build()
+        assertEquals(TaskOutcome.SUCCESS, run1.task(":xraySbob")?.outcome, run1.output)
+        assertEquals(TaskOutcome.SUCCESS, run1.task(":xrayDiffSbob")?.outcome, run1.output)
+        assertEquals(TaskOutcome.SUCCESS, run1.task(":xrayCompareSbob")?.outcome, run1.output)
+        assertEquals(TaskOutcome.SUCCESS, run1.task(":lib:xraySbob")?.outcome, run1.output)
+        assertEquals(TaskOutcome.SUCCESS, run1.task(":app:xraySbob")?.outcome, run1.output)
+        assertEquals(TaskOutcome.SUCCESS, run1.task(":xrayAggregate")?.outcome, run1.output)
+        assertTrue(run1.output.contains("Configuration cache entry stored"), run1.output)
+
+        val reports = tmp.resolve("build/reports/sbob/xray")
+        assertTrue(Files.readString(reports.resolve("xray-report.html")).contains("Content-Security-Policy"))
+        assertTrue(Files.readString(reports.resolve("xray-report.sarif")).contains("mazewall-sbob-xray"))
+        assertTrue(Files.readString(reports.resolve("xray-diff.html")).contains("Content-Security-Policy"))
+        assertTrue(Files.readString(reports.resolve("xray-compare.json")).contains("JVM_EFFECT_PROCESS_EXEC"))
+        assertTrue(Files.readString(reports.resolve("xray-compare.md")).contains("lib-b"))
+        assertTrue(Files.readString(reports.resolve("xray-compare.html")).contains("Content-Security-Policy"))
+        val aggregateJson = Files.readString(reports.resolve("xray-aggregate.json"))
+        assertTrue(aggregateJson.contains("com.acme:lib-a"))
+        assertTrue(aggregateJson.contains("com.acme:lib-b"))
+        assertEquals(1, Regex("\"id\"\\s*:\\s*\"com\\.acme:lib-a\"").findAll(aggregateJson).count(), aggregateJson)
+        assertTrue(Files.isRegularFile(reports.resolve("xray-aggregate.md")))
+        assertTrue(Files.readString(reports.resolve("xray-aggregate.html")).contains("Content-Security-Policy"))
+
+        val run2 = runner(tmp, ":xraySbob", ":xrayCompareSbob", ":xrayAggregate").build()
+        assertEquals(TaskOutcome.UP_TO_DATE, run2.task(":xraySbob")?.outcome, run2.output)
+        assertEquals(TaskOutcome.UP_TO_DATE, run2.task(":xrayCompareSbob")?.outcome, run2.output)
+        assertEquals(TaskOutcome.UP_TO_DATE, run2.task(":xrayAggregate")?.outcome, run2.output)
+        assertTrue(run2.output.contains("Configuration cache entry stored"), run2.output)
+
+        val run3 = runner(tmp, ":xraySbob", ":xrayCompareSbob", ":xrayAggregate").build()
+        assertEquals(TaskOutcome.UP_TO_DATE, run3.task(":xraySbob")?.outcome, run3.output)
+        assertEquals(TaskOutcome.UP_TO_DATE, run3.task(":xrayCompareSbob")?.outcome, run3.output)
+        assertEquals(TaskOutcome.UP_TO_DATE, run3.task(":xrayAggregate")?.outcome, run3.output)
+        assertTrue(run3.output.contains("Reusing configuration cache."), run3.output)
+    }
+
     private fun runner(
         projectDir: Path,
         vararg tasks: String,

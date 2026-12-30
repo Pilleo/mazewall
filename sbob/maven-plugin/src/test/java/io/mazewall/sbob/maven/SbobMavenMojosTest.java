@@ -1,0 +1,417 @@
+package io.mazewall.sbob.maven;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.mazewall.sbob.maven.internal.SbobCliProcessRunner;
+import io.mazewall.sbob.maven.internal.SbobCliRuntimeResolver;
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import org.apache.maven.artifact.Artifact;
+import org.apache.maven.artifact.DefaultArtifact;
+import org.apache.maven.artifact.handler.DefaultArtifactHandler;
+import org.apache.maven.model.Build;
+import org.apache.maven.plugin.MojoExecutionException;
+import org.apache.maven.plugin.MojoFailureException;
+import org.apache.maven.plugin.logging.Log;
+import org.apache.maven.project.MavenProject;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class SbobMavenMojosTest {
+    @TempDir
+    Path tempDir;
+
+    @Test
+    void skipTrueDoesNotInvokeResolverOrProcess() throws Exception {
+        List<List<String>> captured = new ArrayList<>();
+        SbobXrayMojo mojo = new TestXrayMojo(captured, 0);
+        mojo.skip = true;
+        mojo.execute();
+        assertTrue(captured.isEmpty());
+    }
+
+    @Test
+    void xrayMojoBuildsClasspathFileAndDefaultOutputs() throws Exception {
+        List<List<String>> captured = new ArrayList<>();
+        SbobXrayMojo mojo = new TestXrayMojo(captured, 0);
+        mojo.project = createProjectWithArtifacts();
+        mojo.entryClass = "com.example.App";
+        mojo.appPackages = "com.example, org.example.sub\n";
+        mojo.extraSinks = "sinks1.tsv,sinks2.tsv";
+        mojo.maxWitnesses = 5;
+        mojo.targetJdkHome = tempDir.resolve("jdk").toFile();
+        mojo.allowPartial = true;
+        mojo.sarifReportFile = tempDir.resolve("xray.sarif").toFile();
+        mojo.textReportFile = tempDir.resolve("xray.txt").toFile();
+
+        mojo.execute();
+        assertEquals(1, captured.size());
+        List<String> cmd = captured.get(0);
+        assertEquals(List.of("/fake/sbob", "xray"), cmd.subList(0, 2));
+        assertTrue(cmd.contains("--classpath-file"));
+        assertTrue(cmd.contains("--allow-partial"));
+        assertTrue(cmd.contains("--entry-class"));
+        assertTrue(cmd.contains("com.example.App"));
+        assertTrue(cmd.contains("com.example"));
+        assertTrue(cmd.contains("org.example.sub"));
+        assertTrue(cmd.contains("--extra-sinks"));
+        assertTrue(cmd.contains("sinks1.tsv"));
+        assertTrue(cmd.contains("--max-witnesses"));
+        assertTrue(cmd.contains("5"));
+        assertTrue(cmd.contains("--target-jdk-home"));
+        assertTrue(cmd.contains("--sarif-out"));
+        assertTrue(cmd.contains("--text-out"));
+        assertTrue(cmd.stream().anyMatch(s -> s.endsWith("xray-report.json")));
+        assertTrue(cmd.stream().anyMatch(s -> s.endsWith("xray-report.md")));
+        assertTrue(cmd.stream().anyMatch(s -> s.endsWith("xray-report.html")));
+
+        Path cpFile = tempDir.resolve("target/sbob/xray/classpath.txt");
+        String cpContent = Files.readString(cpFile);
+        assertTrue(cpContent.startsWith("# subject=com.example:demo\n"));
+        assertTrue(cpContent.contains("app.jar"));
+        assertTrue(cpContent.contains("compile-dep.jar"));
+        assertTrue(cpContent.contains("runtime-dep.jar"));
+        assertFalse(cpContent.contains("test-dep.jar"));
+    }
+
+    @Test
+    void xrayMojoValidatesMutualExclusionAndExplicitTargets() throws Exception {
+        List<List<String>> captured = new ArrayList<>();
+        SbobXrayMojo mojo = new TestXrayMojo(captured, 0);
+        mojo.targetJar = tempDir.resolve("a.jar").toFile();
+        mojo.gav = "g:a:1.0.0";
+        assertThrows(MojoExecutionException.class, mojo::execute);
+
+        mojo.gav = null;
+        mojo.maxWitnesses = -1;
+        assertThrows(MojoExecutionException.class, mojo::execute);
+
+        mojo.maxWitnesses = null;
+        mojo.execute();
+        assertTrue(captured.get(0).contains("--jar"));
+
+        mojo.targetJar = null;
+        mojo.targetDir = tempDir.toFile();
+        mojo.execute();
+        assertTrue(captured.get(1).contains("--dir"));
+
+        mojo.targetDir = null;
+        mojo.image = tempDir.resolve("img.tar").toFile();
+        mojo.execute();
+        assertTrue(captured.get(2).contains("--image"));
+
+        mojo.image = null;
+        mojo.gav = "com.google.code.gson:gson:2.11.0";
+        mojo.execute();
+        assertTrue(captured.get(3).contains("--gav"));
+    }
+
+    @Test
+    void xrayDiffMojoChecksFlagsAndBuildsArguments() throws Exception {
+        List<List<String>> captured = new ArrayList<>();
+        SbobXrayDiffMojo mojo = new TestDiffMojo(captured, 0);
+        mojo.project = createProjectWithArtifacts();
+        mojo.updateBaseline = true;
+        mojo.failOnEscalation = true;
+        assertThrows(MojoExecutionException.class, mojo::execute);
+
+        mojo.updateBaseline = false;
+        mojo.targetJar = tempDir.resolve("a.jar").toFile();
+        mojo.candidateFile = tempDir.resolve("cand.json").toFile();
+        assertThrows(MojoExecutionException.class, mojo::execute);
+
+        mojo.targetJar = null;
+        mojo.policyFile = tempDir.resolve("policy.yaml").toFile();
+        mojo.diffSarifFile = tempDir.resolve("diff.sarif").toFile();
+        mojo.diffTextFile = tempDir.resolve("diff.txt").toFile();
+        mojo.githubSummaryFile = tempDir.resolve("summary.md").toFile();
+        mojo.writeCandidateFile = tempDir.resolve("raw-cand.json").toFile();
+        mojo.execute();
+        List<String> cmd = captured.get(0);
+        assertEquals("xray-diff", cmd.get(1));
+        assertTrue(cmd.contains("--baseline"));
+        assertTrue(cmd.contains("--candidate"));
+        assertTrue(cmd.contains("--policy"));
+        assertTrue(cmd.contains("--fail-on-escalation"));
+        assertTrue(cmd.contains("--sarif-out"));
+        assertTrue(cmd.contains("--text-out"));
+        assertTrue(cmd.contains("--github-summary"));
+        assertTrue(cmd.contains("--write-candidate"));
+        assertTrue(cmd.stream().anyMatch(s -> s.endsWith("xray-diff.html")));
+    }
+
+    @Test
+    void xrayCompareMojoRoutesReportsJarsAndGavsAndChecksMinimum() throws Exception {
+        List<List<String>> captured = new ArrayList<>();
+        SbobXrayCompareMojo mojo = new TestCompareMojo(captured, 0);
+        mojo.compareTargets = "only-one.jar";
+        assertThrows(MojoExecutionException.class, mojo::execute);
+
+        mojo.compareTargets = "a.json\nb.jar";
+        mojo.compareGavs = "com.google.code.gson:gson:2.11.0";
+        mojo.compareTextFile = tempDir.resolve("cmp.txt").toFile();
+        mojo.execute();
+        List<String> cmd = captured.get(0);
+        assertEquals("xray-compare", cmd.get(1));
+        assertTrue(cmd.contains("--report"));
+        assertTrue(cmd.contains("a.json"));
+        assertTrue(cmd.contains("--jar"));
+        assertTrue(cmd.contains("b.jar"));
+        assertTrue(cmd.contains("--gav"));
+        assertTrue(cmd.contains("com.google.code.gson:gson:2.11.0"));
+        assertTrue(cmd.contains("--text-out"));
+        assertTrue(cmd.stream().anyMatch(s -> s.endsWith("xray-compare.html")));
+    }
+
+    @Test
+    void mapsExitCodesDeterministically() {
+        assertThrows(MojoFailureException.class, () -> AbstractSbobXrayMojo.mapExitCode(14, "xray-diff", "escalated"));
+        assertThrows(MojoFailureException.class, () -> AbstractSbobXrayMojo.mapExitCode(21, "xray", "partial"));
+        assertThrows(MojoExecutionException.class, () -> AbstractSbobXrayMojo.mapExitCode(18, "xray", "bad config"));
+        assertThrows(MojoExecutionException.class, () -> AbstractSbobXrayMojo.mapExitCode(2, "xray", ""));
+    }
+
+    @Test
+    void processRunnerCapturesStdoutAndStderr() throws IOException {
+        Path script = tempDir.resolve("echo.sh");
+        Files.writeString(script, "#!/bin/sh\necho hello-out\necho hello-err >&2\nexit 0\n");
+        script.toFile().setExecutable(true);
+        Log log = new org.apache.maven.plugin.logging.SystemStreamLog();
+        SbobCliProcessRunner.ProcessResult result = new SbobCliProcessRunner()
+                .run(List.of(script.toString()), tempDir, log);
+        assertEquals(0, result.exitCode());
+        assertEquals("hello-out", result.stdoutTail());
+        assertEquals("hello-err", result.stderrTail());
+    }
+
+    @Test
+    void xrayDiffMojoCoversAllCandidateSelectionsAndClasspathFallback() throws Exception {
+        List<List<String>> captured = new ArrayList<>();
+        SbobXrayDiffMojo mojo = new TestDiffMojo(captured, 0);
+        Path targetDir = tempDir.resolve("diff-target");
+        Path classesDir = targetDir.resolve("classes");
+        Files.createDirectories(classesDir);
+        MavenProject project = new MavenProject();
+        project.setGroupId("com.example\n");
+        project.setArtifactId("diff-app\t");
+        Build build = new Build();
+        build.setDirectory(targetDir.toString());
+        build.setOutputDirectory(classesDir.toString());
+        project.setBuild(build);
+        mojo.project = project;
+
+        // Default runtime classpath fallback with outputDirectory and control-char header sanitization
+        mojo.updateBaseline = true;
+        mojo.execute();
+        List<String> cpCmd = captured.get(0);
+        assertTrue(cpCmd.contains("--classpath-file"));
+        assertTrue(cpCmd.contains("--update-baseline"));
+        String cpText = Files.readString(targetDir.resolve("sbob/xray/classpath.txt"));
+        assertTrue(cpText.startsWith("# subject=com.example :diff-app\n"));
+        assertTrue(cpText.contains(classesDir.toAbsolutePath().normalize().toString()));
+
+        // Explicit targetDir, image, gav
+        mojo.updateBaseline = false;
+        mojo.targetDir = tempDir.toFile();
+        mojo.execute();
+        assertTrue(captured.get(1).contains("--dir"));
+
+        mojo.targetDir = null;
+        mojo.image = tempDir.resolve("img.tar").toFile();
+        mojo.execute();
+        assertTrue(captured.get(2).contains("--image"));
+
+        mojo.image = null;
+        mojo.gav = "org.example:lib:1.0";
+        mojo.execute();
+        assertTrue(captured.get(3).contains("--gav"));
+
+        // Explicit targetJar alone, and mutual exclusion between targetJar and gav
+        mojo.gav = null;
+        mojo.targetJar = tempDir.resolve("cand.jar").toFile();
+        mojo.execute();
+        assertTrue(captured.get(4).contains("--jar"));
+
+        mojo.gav = "org.example:lib:1.0";
+        assertThrows(MojoExecutionException.class, mojo::execute);
+    }
+
+    @Test
+    void writeRuntimeClasspathFileRejectsSymlinkAndFiltersMissingArtifacts() throws Exception {
+        Path targetDir = tempDir.resolve("sym-target");
+        Path cpDir = targetDir.resolve("sbob/xray");
+        Files.createDirectories(cpDir);
+        Path realFile = touchFile(tempDir.resolve("real.txt"));
+        Files.createSymbolicLink(cpDir.resolve("classpath.txt"), realFile);
+
+        List<List<String>> captured = new ArrayList<>();
+        SbobXrayMojo mojo = new TestXrayMojo(captured, 0);
+        MavenProject project = new MavenProject();
+        Build build = new Build();
+        build.setDirectory(targetDir.toString());
+        project.setBuild(build);
+        mojo.project = project;
+        assertThrows(MojoExecutionException.class, mojo::execute);
+
+        Files.delete(cpDir.resolve("classpath.txt"));
+        Set<Artifact> artifacts = new LinkedHashSet<>();
+        artifacts.add(null);
+        artifacts.add(artifact("org.x", "no-file", "1.0", "compile", null));
+        artifacts.add(artifact("org.y", "missing", "1.0", "runtime", tempDir.resolve("nope.jar").toFile()));
+        project.setArtifacts(artifacts);
+        mojo.execute();
+        assertTrue(captured.get(0).contains("--classpath-file"));
+        assertEquals(0, AbstractSbobXrayMojo.splitList("  , \n ").size());
+    }
+
+    @Test
+    void writeRuntimeClasspathFileSkipsDanglingSymlinkAndRejectsNewlinePath() throws Exception {
+        Path targetDir = tempDir.resolve("nl-target");
+        Files.createDirectories(targetDir);
+        Path dangling = targetDir.resolve("dangling.jar");
+        Files.createSymbolicLink(dangling, tempDir.resolve("does-not-exist.jar"));
+        Path depDir = targetDir.resolve("dep-classes");
+        Files.createDirectories(depDir);
+
+        List<List<String>> captured = new ArrayList<>();
+        SbobXrayMojo mojo = new TestXrayMojo(captured, 0);
+        MavenProject project = new MavenProject();
+        Build build = new Build();
+        build.setDirectory(targetDir.toString());
+        project.setBuild(build);
+        Set<Artifact> artifacts = new LinkedHashSet<>();
+        artifacts.add(artifact("org.x", "dangling", "1.0", "compile", dangling.toFile()));
+        artifacts.add(artifact("org.y", "dir", "1.0", "runtime", depDir.toFile()));
+        project.setArtifacts(artifacts);
+        mojo.project = project;
+        mojo.execute();
+
+        String cpText = Files.readString(targetDir.resolve("sbob/xray/classpath.txt"));
+        assertFalse(cpText.contains("dangling.jar"));
+        assertTrue(cpText.contains("dep-classes"));
+
+        Path newlineJar = touchFile(targetDir.resolve("bad\nname.jar"));
+        Set<Artifact> nlArtifacts = new LinkedHashSet<>();
+        nlArtifacts.add(artifact("org.z", "nl", "1.0", "compile", newlineJar.toFile()));
+        project.setArtifacts(nlArtifacts);
+        assertThrows(MojoExecutionException.class, mojo::execute);
+    }
+
+    private MavenProject createProjectWithArtifacts() throws IOException {
+        Path targetDir = tempDir.resolve("target");
+        Files.createDirectories(targetDir);
+        Path appJar = touchFile(targetDir.resolve("app.jar"));
+        Path compileDep = touchFile(tempDir.resolve("compile-dep.jar"));
+        Path runtimeDep = touchFile(tempDir.resolve("runtime-dep.jar"));
+        Path testDep = touchFile(tempDir.resolve("test-dep.jar"));
+
+        MavenProject project = new MavenProject();
+        project.setGroupId("com.example");
+        project.setArtifactId("demo");
+        project.setVersion("1.0.0");
+        project.setFile(tempDir.resolve("pom.xml").toFile());
+        Build build = new Build();
+        build.setDirectory(targetDir.toString());
+        build.setOutputDirectory(targetDir.resolve("classes").toString());
+        project.setBuild(build);
+        project.setArtifact(artifact("com.example", "demo", "1.0.0", "compile", appJar.toFile()));
+
+        Set<Artifact> deps = new LinkedHashSet<>();
+        deps.add(artifact("org.a", "c", "1.0", "compile", compileDep.toFile()));
+        deps.add(artifact("org.b", "r", "1.0", "runtime", runtimeDep.toFile()));
+        deps.add(artifact("org.c", "t", "1.0", "test", testDep.toFile()));
+        project.setArtifacts(deps);
+        return project;
+    }
+
+    private static Artifact artifact(String g, String a, String v, String scope, File file) {
+        DefaultArtifact artifact = new DefaultArtifact(g, a, v, scope, "jar", null, new DefaultArtifactHandler("jar"));
+        artifact.setFile(file);
+        return artifact;
+    }
+
+    private static Path touchFile(Path path) throws IOException {
+        Files.createDirectories(path.getParent());
+        Files.writeString(path, "x");
+        return path;
+    }
+
+    private static final class TestXrayMojo extends SbobXrayMojo {
+        private final List<List<String>> captured;
+        private final int exitCode;
+
+        TestXrayMojo(List<List<String>> captured, int exitCode) {
+            this.captured = captured;
+            this.exitCode = exitCode;
+        }
+
+        @Override
+        protected SbobCliRuntimeResolver.ResolvedCliCommand resolveCliCommand() {
+            return new SbobCliRuntimeResolver.ResolvedCliCommand(List.of("/fake/sbob"), "fake");
+        }
+
+        @Override
+        protected SbobCliProcessRunner createProcessRunner() {
+            return fakeRunner(captured, exitCode);
+        }
+    }
+
+    private static final class TestDiffMojo extends SbobXrayDiffMojo {
+        private final List<List<String>> captured;
+        private final int exitCode;
+
+        TestDiffMojo(List<List<String>> captured, int exitCode) {
+            this.captured = captured;
+            this.exitCode = exitCode;
+        }
+
+        @Override
+        protected SbobCliRuntimeResolver.ResolvedCliCommand resolveCliCommand() {
+            return new SbobCliRuntimeResolver.ResolvedCliCommand(List.of("/fake/sbob"), "fake");
+        }
+
+        @Override
+        protected SbobCliProcessRunner createProcessRunner() {
+            return fakeRunner(captured, exitCode);
+        }
+    }
+
+    private static final class TestCompareMojo extends SbobXrayCompareMojo {
+        private final List<List<String>> captured;
+        private final int exitCode;
+
+        TestCompareMojo(List<List<String>> captured, int exitCode) {
+            this.captured = captured;
+            this.exitCode = exitCode;
+        }
+
+        @Override
+        protected SbobCliRuntimeResolver.ResolvedCliCommand resolveCliCommand() {
+            return new SbobCliRuntimeResolver.ResolvedCliCommand(List.of("/fake/sbob"), "fake");
+        }
+
+        @Override
+        protected SbobCliProcessRunner createProcessRunner() {
+            return fakeRunner(captured, exitCode);
+        }
+    }
+
+    private static SbobCliProcessRunner fakeRunner(List<List<String>> captured, int exitCode) {
+        return new SbobCliProcessRunner() {
+            @Override
+            public ProcessResult run(List<String> command, Path workingDirectory, Log log) {
+                captured.add(command);
+                return new ProcessResult(exitCode, "ok", "");
+            }
+        };
+    }
+}

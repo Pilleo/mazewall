@@ -118,6 +118,7 @@ internal object CliArgsParser {
                     setOf(
                         "allow-partial",
                         "app-package",
+                        "classpath-file",
                         "dir",
                         "entry-class",
                         "extra-sinks",
@@ -132,6 +133,7 @@ internal object CliArgsParser {
                         "output",
                         "platform",
                         "rootfs-dir",
+                        "sarif-out",
                         "target-jdk-home",
                         "text-out",
                     )
@@ -143,6 +145,7 @@ internal object CliArgsParser {
                         "app-package",
                         "baseline",
                         "candidate",
+                        "classpath-file",
                         "dir",
                         "entry-class",
                         "extra-sinks",

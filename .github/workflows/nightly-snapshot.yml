@@ -65,6 +65,7 @@ jobs:
                   :sbob:cli:publishMavenJavaPublicationToGitHubPackagesRepository
                   :sbob:gradle-plugin:publishPluginMavenPublicationToGitHubPackagesRepository
                   :sbob:gradle-plugin:publishSbobPluginMarkerMavenPublicationToGitHubPackagesRepository
+                  :sbob:maven-plugin:publishMavenJavaPublicationToGitHubPackagesRepository
                   :sbob:runtime:publishMavenJavaPublicationToGitHubPackagesRepository
                   :sbob:agent:publishMavenJavaPublicationToGitHubPackagesRepository
                   :sbob:spring-boot:publishMavenJavaPublicationToGitHubPackagesRepository

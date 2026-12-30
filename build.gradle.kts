@@ -41,6 +41,7 @@ val assertionReachabilityModules =
         ":sbob:graalvm-feature",
         ":sbob:cli",
         ":sbob:gradle-plugin",
+        ":sbob:maven-plugin",
         ":sbob:runtime",
         ":sbob:agent",
         ":sbob:spring-boot",
@@ -93,7 +94,7 @@ dependencies {
         testRuntimeOnly(project(":$module"))
     }
     sbobRuntimeArchUnit(project(":sbob:runtime"))
-    listOf("sbob:gradle-plugin", "sbob:spring-boot", "sbob:adapters", "sbob:micronaut").forEach { module ->
+    listOf("sbob:gradle-plugin", "sbob:maven-plugin", "sbob:spring-boot", "sbob:adapters", "sbob:micronaut").forEach { module ->
         testRuntimeOnly(project(":$module")) {
             isTransitive = false
         }

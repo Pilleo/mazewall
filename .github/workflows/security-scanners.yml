@@ -62,6 +62,7 @@ jobs:
                       :sbob:spring-boot:compileJava \
                       :sbob:adapters:compileKotlin \
                       :sbob:micronaut:compileJava \
+                      :sbob:maven-plugin:compileJava \
                       --no-daemon --no-build-cache --no-configuration-cache --console=plain
                   ./gradlew -p tools/ci compileKotlin --no-daemon --no-build-cache --no-configuration-cache --console=plain
                   ./gradlew -PincludeJvmtiEbpfProfiler=true \

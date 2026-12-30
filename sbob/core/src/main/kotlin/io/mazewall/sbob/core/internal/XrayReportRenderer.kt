@@ -1,10 +1,13 @@
 package io.mazewall.sbob.core.internal
 
 import io.mazewall.sbob.core.XrayArtifactReport
+import io.mazewall.sbob.core.XrayCompleteness
 import io.mazewall.sbob.core.XrayGuaranteeGap
+import io.mazewall.sbob.core.XrayGuaranteeGapSeverity
 import io.mazewall.sbob.core.XrayImageContext
 import io.mazewall.sbob.core.XrayReachability
 import io.mazewall.sbob.core.XrayReport
+import io.mazewall.sbob.core.XrayRiskFlag
 import io.mazewall.sbob.core.XrayWitness
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -16,7 +19,30 @@ import kotlinx.serialization.json.put
 
 // @ref: docs/architecture/proposal-sbob-dependency-xray.md
 
-/** Deterministic zero-reflection renderers for [XrayReport] (text, markdown, json, and offline HTML). */
+private const val RULE_SCAN_INCOMPLETE = "SBOB_XRAY_SCAN_INCOMPLETE"
+private const val RULE_SCAN_GLOBAL_GAP = "SBOB_XRAY_GLOBAL_GAP"
+private const val RULE_SCAN_IMAGE_POSTURE = "SBOB_XRAY_IMAGE_POSTURE"
+private const val RULE_SCAN_RISK_FLAG = "SBOB_XRAY_RISK_FLAG"
+private const val RULE_SCAN_CLINIT_SINK = "SBOB_XRAY_CLINIT_SINK"
+private const val RULE_SCAN_PRIVILEGED_ROLE = "SBOB_XRAY_PRIVILEGED_ROLE"
+private const val RULE_SCAN_OS_EFFECT = "SBOB_XRAY_OS_EFFECT"
+private const val RULE_SCAN_NATIVE_OR_FFI = "SBOB_XRAY_NATIVE_OR_FFI"
+private const val RULE_SCAN_ENV_ACCESS = "SBOB_XRAY_ENV_ACCESS"
+
+private val scanRuleDescriptions: Map<String, String> =
+    mapOf(
+        RULE_SCAN_INCOMPLETE to "Scan completeness is PARTIAL_UNVERIFIED or one or more artifacts could not be analyzed.",
+        RULE_SCAN_GLOBAL_GAP to "WARNING or INCOMPLETE global X-Ray guarantee gap present in scan.",
+        RULE_SCAN_IMAGE_POSTURE to "Container runtime posture includes root user, shell-wrapped entrypoint, or risky JVM flags.",
+        RULE_SCAN_RISK_FLAG to "Artifact carries a high-signal X-Ray supply-chain risk flag.",
+        RULE_SCAN_CLINIT_SINK to "Artifact executes a high-impact OS sink in a static initializer (<clinit>).",
+        RULE_SCAN_PRIVILEGED_ROLE to "Artifact declares a privileged runtime or build-hook role.",
+        RULE_SCAN_OS_EFFECT to "Artifact contains JVM OS-boundary effect bytecode.",
+        RULE_SCAN_NATIVE_OR_FFI to "Artifact bundles native libraries or requires --enable-native-access.",
+        RULE_SCAN_ENV_ACCESS to "Artifact reads the full environment or performs dynamic environment variable lookups.",
+    )
+
+/** Deterministic zero-reflection renderers for [XrayReport] (text, markdown, json, SARIF 2.1.0, and offline HTML). */
 internal object XrayReportRenderer {
     private const val HTML_TEMPLATE_PATH = "/io/mazewall/sbob/core/xray-report.html"
     private const val HTML_DATA_PLACEHOLDER = "/*__SBOB_XRAY_JSON__*/"
@@ -322,6 +348,35 @@ internal object XrayReportRenderer {
             put("artifacts", buildJsonArray { report.artifacts.forEach { add(artifactJson(it)) } })
         }.toString()
 
+    fun renderSarif(report: XrayReport): String {
+        val inc = report.guaranteeGaps.count { it.severity == XrayGuaranteeGapSeverity.INCOMPLETE }
+        val warn = report.guaranteeGaps.count { it.severity == XrayGuaranteeGapSeverity.WARNING }
+        val lim = report.guaranteeGaps.count { it.severity == XrayGuaranteeGapSeverity.LIMITATION }
+        val properties =
+            buildJsonObject {
+                put("completeness", report.completeness.name)
+                put("analyzedArtifactCount", report.artifacts.size)
+                put("unanalyzedArtifactCount", report.unanalyzedArtifactCount)
+                put("incompleteGapCount", inc)
+                put("warningGapCount", warn)
+                put("limitationGapCount", lim)
+                report.analyzerVersion?.let { put("analyzerVersion", it) }
+                report.catalogSha256?.let { put("catalogSha256", it) }
+                put("disclaimer", XraySarifSupport.GUARANTEE_DISCLAIMER)
+            }
+        val notification =
+            XraySarifSupport.NOTIFICATION_STATIC_LIMITATIONS to
+                "Active gaps: INCOMPLETE=$inc, WARNING=$warn, LIMITATION=$lim. " +
+                "${XraySarifSupport.GUARANTEE_DISCLAIMER} ${XraySarifSupport.CONFINEMENT_NOTE}"
+        return XraySarifSupport.renderDocument(
+            driverName = "mazewall-sbob-xray",
+            ruleDescriptions = scanRuleDescriptions,
+            findings = buildScanSarifFindings(report),
+            properties = properties,
+            notifications = listOf(notification),
+        )
+    }
+
     fun renderHtml(report: XrayReport): String = XrayHtmlTemplateSupport.renderInlineJsonHtml(HTML_TEMPLATE_PATH, HTML_DATA_PLACEHOLDER, renderJson(report))
 
     internal fun escapeJsonForInlineScript(json: String): String = XrayHtmlTemplateSupport.escapeJsonForInlineScript(json)
@@ -494,3 +549,112 @@ internal fun formatWitnessReachability(
         XrayReachability.PRESENT_IN_JAR_ONLY -> if (markdown) " `[jar-only]`" else " [jar-only]"
         null -> ""
     }
+
+private fun buildScanSarifFindings(report: XrayReport): List<SarifFinding> =
+    buildList {
+        if (report.completeness == XrayCompleteness.PARTIAL_UNVERIFIED || report.unanalyzedArtifactCount > 0) {
+            add(
+                SarifFinding(
+                    ruleId = RULE_SCAN_INCOMPLETE,
+                    level = "error",
+                    subject = "<scan>",
+                    message = "Scan completeness is ${report.completeness.name}; unanalyzedArtifactCount=${report.unanalyzedArtifactCount}.",
+                ),
+            )
+        }
+        addScanGlobalGapFindings(report, this)
+        report.imageContext?.let { addScanPostureFinding(it, this) }
+        val appPrefixes = XraySarifSupport.normalizeAppPrefixesForMatch(report.appPackagePrefixes)
+        val hasAppPrefixes = report.appPackagePrefixes.isNotEmpty()
+        report.artifacts.forEach { art -> addScanArtifactSarifFindings(art, hasAppPrefixes, appPrefixes, this) }
+    }
+
+private fun addScanGlobalGapFindings(
+    report: XrayReport,
+    out: MutableList<SarifFinding>,
+) {
+    val artifactIds = report.artifacts.mapTo(HashSet()) { it.id }
+    for (g in report.guaranteeGaps) {
+        val isGlobal = g.subject == "<scan>" || g.subject == "<image>" || g.subject !in artifactIds
+        if (g.severity == XrayGuaranteeGapSeverity.LIMITATION || !isGlobal) continue
+        val level = if (g.severity == XrayGuaranteeGapSeverity.INCOMPLETE) "error" else "warning"
+        out.add(SarifFinding(RULE_SCAN_GLOBAL_GAP, level, g.subject, "${g.code.name}: ${MarkdownSanitizer.sanitizeTerminal(g.why)}"))
+    }
+}
+
+private fun addScanPostureFinding(
+    ctx: XrayImageContext,
+    out: MutableList<SarifFinding>,
+) {
+    val hasErrorPosture = ctx.runsAsRoot || ctx.shellWrappedEntrypoint
+    if (!hasErrorPosture && ctx.detectedJvmFlags.isEmpty()) return
+    val level = if (hasErrorPosture) "error" else "warning"
+    val flags = ctx.detectedJvmFlags.map(MarkdownSanitizer::sanitizeTerminal)
+    out.add(
+        SarifFinding(
+            ruleId = RULE_SCAN_IMAGE_POSTURE,
+            level = level,
+            subject = "<image>",
+            message = "Container runtime posture risk (root=${ctx.runsAsRoot}, shell=${ctx.shellWrappedEntrypoint}, jvmFlags=$flags)",
+        ),
+    )
+}
+
+private fun addScanArtifactSarifFindings(
+    art: XrayArtifactReport,
+    hasAppPrefixes: Boolean,
+    appPrefixes: List<String>,
+    out: MutableList<SarifFinding>,
+) {
+    val safeId = MarkdownSanitizer.sanitizeTerminal(art.id)
+    val privRoles = art.roles.filter { it in XraySarifSupport.privilegedRoles }
+    val nativeParts = (if (art.requiresNativeAccess) listOf("--enable-native-access") else emptyList()) + art.bundledNativeLibraries
+    val envParts =
+        buildList {
+            if (art.readsFullEnv) add("<System.getenv()>")
+            if (art.hasDynamicEnv) add("<dynamic>")
+        }
+    addScanSarifIf(art.riskFlags.isNotEmpty(), out, RULE_SCAN_RISK_FLAG, "error", art, art.riskFlags.mapTo(HashSet()) { it.name }, appPrefixes) {
+        "$safeId risk flags: ${art.riskFlags.joinToString(", ") { it.name }}"
+    }
+    addScanSarifIf(art.clinitEffects.isNotEmpty(), out, RULE_SCAN_CLINIT_SINK, "error", art, setOf(XrayRiskFlag.CLINIT_OS_SINK.name), appPrefixes) {
+        "$safeId <clinit> effects: ${art.clinitEffects.joinToString(", ") { it.name }}"
+    }
+    addScanSarifIf(privRoles.isNotEmpty(), out, RULE_SCAN_PRIVILEGED_ROLE, "error", art, emptySet(), appPrefixes) {
+        "$safeId privileged roles: ${privRoles.joinToString(", ") { it.name }}"
+    }
+    if (art.effects.isNotEmpty()) {
+        val jarOnly =
+            hasAppPrefixes &&
+                art.appReachableEffects.isEmpty() &&
+                art.witnesses.any { it.reachability == XrayReachability.PRESENT_IN_JAR_ONLY } &&
+                art.witnesses.none { it.reachability == null }
+        val level = if (jarOnly) "note" else "warning"
+        val reachSuffix = if (jarOnly) " (jar-only)" else ""
+        addScanSarifIf(true, out, RULE_SCAN_OS_EFFECT, level, art, art.effects.mapTo(HashSet()) { it.name }, appPrefixes) {
+            "$safeId OS effects: ${art.effects.joinToString(", ") { it.name }}$reachSuffix"
+        }
+    }
+    addScanSarifIf(nativeParts.isNotEmpty(), out, RULE_SCAN_NATIVE_OR_FFI, "warning", art, XraySarifSupport.nativeWitnessCategories, appPrefixes) {
+        "$safeId native/FFI surface: ${nativeParts.joinToString(", ", transform = MarkdownSanitizer::sanitizeTerminal)}"
+    }
+    addScanSarifIf(envParts.isNotEmpty(), out, RULE_SCAN_ENV_ACCESS, "warning", art, XraySarifSupport.envWitnessCategories, appPrefixes) {
+        "$safeId environment access: ${envParts.joinToString(", ")}"
+    }
+}
+
+private fun addScanSarifIf(
+    condition: Boolean,
+    out: MutableList<SarifFinding>,
+    ruleId: String,
+    level: String,
+    art: XrayArtifactReport,
+    preferredCategories: Set<String>?,
+    appPrefixes: List<String>,
+    message: () -> String,
+) {
+    if (!condition) return
+    val loc = XraySarifSupport.resolveWitnessLocation(art.witnesses, art.location, preferredCategories, appPrefixes)
+    val msg = MarkdownSanitizer.sanitizeTerminal(message())
+    out.add(SarifFinding(ruleId, level, loc.uri, msg, startLine = loc.startLine, fingerprintSeed = "$ruleId\n${art.id}\n${loc.witnessKey ?: msg}"))
+}

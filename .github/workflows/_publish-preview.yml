@@ -59,6 +59,7 @@ jobs:
                   :sbob:cli:publishMavenJavaPublicationToStagingRepository
                   :sbob:gradle-plugin:publishPluginMavenPublicationToStagingRepository
                   :sbob:gradle-plugin:publishSbobPluginMarkerMavenPublicationToStagingRepository
+                  :sbob:maven-plugin:publishMavenJavaPublicationToStagingRepository
                   :sbob:runtime:publishMavenJavaPublicationToStagingRepository
                   :sbob:agent:publishMavenJavaPublicationToStagingRepository
                   :sbob:spring-boot:publishMavenJavaPublicationToStagingRepository

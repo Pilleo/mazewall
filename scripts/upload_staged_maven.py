@@ -23,6 +23,7 @@ ARTIFACT_COORDS: tuple[tuple[str, str], ...] = (
     ("io/mazewall", "sbob-cli"),
     ("io/mazewall", "sbob-gradle-plugin"),
     ("io/mazewall/sbob", "io.mazewall.sbob.gradle.plugin"),
+    ("io/mazewall/sbob", "sbob-maven-plugin"),
     ("io/mazewall", "sbob-runtime"),
     ("io/mazewall", "sbob-agent"),
     ("io/mazewall", "sbob-spring-boot"),

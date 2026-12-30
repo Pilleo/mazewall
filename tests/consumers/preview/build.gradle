@@ -65,6 +65,14 @@ configurations {
         canBeConsumed = false
         transitive = false
     }
+    sbobMavenPlugin {
+        canBeConsumed = false
+        transitive = false
+    }
+    sbobMavenPluginPom {
+        canBeConsumed = false
+        transitive = false
+    }
 }
 
 dependencies {
@@ -76,6 +84,8 @@ dependencies {
     sbobPluginPreview "io.mazewall:sbob-gradle-plugin:${version}"
     sbobAgentBundle "io.mazewall:sbob-agent:${version}:agent@jar"
     sbobPluginMarker "io.mazewall.sbob:io.mazewall.sbob.gradle.plugin:${version}@pom"
+    sbobMavenPlugin "io.mazewall.sbob:sbob-maven-plugin:${version}@jar"
+    sbobMavenPluginPom "io.mazewall.sbob:sbob-maven-plugin:${version}@pom"
 }
 
 apply from: 'verify-packaged-artifacts.gradle'
@@ -112,6 +122,56 @@ tasks.register('verifyPreviewClasspaths') {
         def expectedMarkerName = "io.mazewall.sbob.gradle.plugin-${version}.pom"
         if (markerFile.name != expectedMarkerName || !markerFile.isFile()) {
             throw new GradleException("sbobPluginMarker: expected ${expectedMarkerName}, got ${markerFile}")
+        }
+        def mavenPluginFile = configurations.sbobMavenPlugin.singleFile
+        def expectedMavenPluginName = "sbob-maven-plugin-${version}.jar"
+        if (mavenPluginFile.name != expectedMavenPluginName || !mavenPluginFile.isFile()) {
+            throw new GradleException("sbobMavenPlugin: expected ${expectedMavenPluginName}, got ${mavenPluginFile}")
+        }
+        if (repoDir != null) {
+            def expectedMavenPluginFile = new File(repoDir, "io/mazewall/sbob/sbob-maven-plugin/${version}/${expectedMavenPluginName}")
+            if (mavenPluginFile.canonicalFile != expectedMavenPluginFile.canonicalFile) {
+                throw new GradleException("sbobMavenPlugin: expected ${expectedMavenPluginFile}, got ${mavenPluginFile}")
+            }
+        }
+        new java.util.jar.JarFile(mavenPluginFile).withCloseable { jar ->
+            if (jar.getJarEntry('META-INF/maven/plugin.xml') == null) {
+                throw new GradleException("sbobMavenPlugin: missing META-INF/maven/plugin.xml in ${mavenPluginFile}")
+            }
+            int checkedClasses = 0
+            jar.entries().each { entry ->
+                if (entry.name.endsWith('.class') && !entry.name.startsWith('META-INF/')) {
+                    jar.getInputStream(entry).withCloseable { input ->
+                        def header = new byte[8]
+                        int read = input.readNBytes(header, 0, 8)
+                        if (read < 8) {
+                            throw new GradleException("sbobMavenPlugin: truncated classfile ${entry.name}")
+                        }
+                        int major = ((header[6] & 0xFF) << 8) | (header[7] & 0xFF)
+                        if (major != 61) {
+                            throw new GradleException("sbobMavenPlugin: expected classfile major 61 (JDK 17) for ${entry.name}, got ${major}")
+                        }
+                        checkedClasses++
+                    }
+                }
+            }
+            if (checkedClasses == 0) {
+                throw new GradleException("sbobMavenPlugin: found no main class entries in ${mavenPluginFile}")
+            }
+        }
+        def mavenPluginPomFile = configurations.sbobMavenPluginPom.singleFile
+        def expectedMavenPluginPomName = "sbob-maven-plugin-${version}.pom"
+        if (mavenPluginPomFile.name != expectedMavenPluginPomName || !mavenPluginPomFile.isFile()) {
+            throw new GradleException("sbobMavenPluginPom: expected ${expectedMavenPluginPomName}, got ${mavenPluginPomFile}")
+        }
+        if (repoDir != null) {
+            def expectedMavenPluginPomFile = new File(repoDir, "io/mazewall/sbob/sbob-maven-plugin/${version}/${expectedMavenPluginPomName}")
+            if (mavenPluginPomFile.canonicalFile != expectedMavenPluginPomFile.canonicalFile) {
+                throw new GradleException("sbobMavenPluginPom: expected ${expectedMavenPluginPomFile}, got ${mavenPluginPomFile}")
+            }
+        }
+        if (!mavenPluginPomFile.getText('UTF-8').contains('<packaging>maven-plugin</packaging>')) {
+            throw new GradleException("sbobMavenPluginPom: missing <packaging>maven-plugin</packaging> in ${mavenPluginPomFile}")
         }
     }
 }
