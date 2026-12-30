@@ -48,8 +48,6 @@ internal object IoBoundaryEffectRules {
     private const val UNIX_ABSTRACT_PREFIX = "unix-abstract:"
     private const val NETLINK_HOST_PREFIX = "netlink:"
     private const val HSPERFDATA_PREFIX = "/tmp/hsperfdata_"
-    private const val IPV4_OCTET_COUNT = 4
-    private const val IPV4_OCTET_MAX = 255
     private const val UNKNOWN_DOMAIN_RAW = -1
 
     private val PROC_SELF_FD: Path = Path.of("/proc/self/fd")
@@ -142,7 +140,9 @@ internal object IoBoundaryEffectRules {
                 input.externalChildExec -> ExecFdLeakScanner.scanChildExecFds(ctx.tid)
                 else -> ExecFdLeakScanner.scanSelfExecFds(ctx.native)
             }
-        val (openFlags, openFlagsUnreadable) = readOpenFlagsIfNeeded(ctx, input.captureObservations)
+        val (openFlags, openFlagsUnreadable) = readOpenFlagsIfNeeded(ctx, input.spec, input.captureObservations)
+        val procSelfFdReopenIdentity =
+            probeProcSelfFdIdentityIfNeeded(ctx, input.spec, path, pathWriteIntent, openFlagsUnreadable)
         val effectMeta =
             IoEffectMeta(
                 sockDomain = input.fdResult?.domain ?: UNKNOWN_DOMAIN_RAW,
@@ -152,6 +152,7 @@ internal object IoBoundaryEffectRules {
                 execFdLeaks = execFdLeaks,
                 openFlags = openFlags,
                 openFlagsUnreadable = openFlagsUnreadable,
+                procSelfFdReopenIdentity = procSelfFdReopenIdentity,
             )
         return IoSyscallObservation(
             syscall = ctx.syscall,
@@ -197,11 +198,32 @@ internal object IoBoundaryEffectRules {
             ZeroCopySyscallInspector.readPathOperandsIfNeeded(ctx)
         }
 
+    private fun probeProcSelfFdIdentityIfNeeded(
+        ctx: InspectedNotifContext,
+        spec: IoBoundarySpec,
+        path: String?,
+        pathWriteIntent: Boolean,
+        openFlagsUnreadable: Boolean,
+    ): io.mazewall.testing.api.GrantedDescriptorIdentity? =
+        if (
+            spec.allowedGrantedDescriptors.isNotEmpty() &&
+            ctx.syscall in NATIVE_LIB_OPEN_SYSCALLS &&
+            !pathWriteIntent &&
+            !openFlagsUnreadable &&
+            path != null
+        ) {
+            GrantedDescriptorSupport.probeProcSelfFdIdentityOrNull(ctx.native, path)
+        } else {
+            null
+        }
+
     private fun readOpenFlagsIfNeeded(
         ctx: InspectedNotifContext,
+        spec: IoBoundarySpec,
         captureObservations: Boolean,
     ): Pair<Long?, Boolean> {
-        if (!captureObservations || ctx.syscall !in NATIVE_LIB_OPEN_SYSCALLS) return null to false
+        val shouldRead = captureObservations || spec.allowedGrantedDescriptors.isNotEmpty()
+        if (!shouldRead || ctx.syscall !in NATIVE_LIB_OPEN_SYSCALLS) return null to false
         val flags =
             NativeArena.ofConfined().use { arena ->
                 with(arena) { ctx.payloadReader.readOpenFlags(Tid(ctx.tid), ctx.syscall, ctx.args) }
@@ -236,7 +258,7 @@ internal object IoBoundaryEffectRules {
     ): List<EffectViolation> {
         val out = ArrayList<EffectViolation>()
         if (spec.forbidDiskWritesOnly) {
-            evaluateDiskWrite(obs, roles, writeLike)?.let(out::add)
+            evaluateDiskWrite(obs, roles, writeLike, spec.allowedReadWritePathPrefixes.toList())?.let(out::add)
         }
         if (spec.forbidProcessExec && obs.syscall in ZeroCopySyscallInspector.PROCESS_EXEC_SYSCALLS) {
             val target = obs.pathOperand ?: "<unreadable-path>"
@@ -303,39 +325,65 @@ internal object IoBoundaryEffectRules {
         obs: IoSyscallObservation,
         roles: List<ResolvedFdRole>,
         writeLike: Boolean,
+        allowedReadWritePrefixes: List<String>,
     ): EffectViolation? =
         when {
-            obs.syscall == Syscall.MMAP -> {
-                val path = obs.pathOperand ?: obs.fdMeta?.path
-                if (isSharedWriteDiskMmap(path, obs.eventMeta.mmapFlags, obs.eventMeta.mmapProt)) {
-                    EffectViolation(
-                        ViolationRule.FORBID_DISK_WRITE,
-                        "Writable shared file-backed mmap(2) on ${path ?: "<unreadable-path>"}",
-                        obs.fdMeta,
-                    )
-                } else {
-                    null
-                }
-            }
+            obs.syscall == Syscall.MMAP -> evaluateDiskWriteMmap(obs, allowedReadWritePrefixes)
             obs.syscall in ZeroCopySyscallInspector.PATH_DISK_SYSCALLS && writeLike ->
-                findWrittenDiskPath(obs)?.let {
+                findWrittenDiskPath(obs, allowedReadWritePrefixes)?.let {
                     EffectViolation(ViolationRule.FORBID_DISK_WRITE, "Disk write via ${obs.syscall.linuxName} on $it")
                 }
             obs.syscall in ZeroCopySyscallInspector.FD_DISK_SYSCALLS ->
-                roles
-                    .firstOrNull { role ->
-                        role.isWriteRole && isDiskFileKind(ZeroCopySyscallInspector.classifyDiskFdKind(obs.syscall, role.meta))
-                    }?.let {
-                        val path = it.meta.path ?: obs.pathOperand ?: "<unreadable-path>"
-                        EffectViolation(ViolationRule.FORBID_DISK_WRITE, "Disk write via ${obs.syscall.linuxName} on $path", it.meta)
-                    }
+                evaluateDiskWriteFd(obs, roles, allowedReadWritePrefixes)
             else -> null
         }
 
-    private fun findWrittenDiskPath(obs: IoSyscallObservation): String? =
+    private fun evaluateDiskWriteMmap(
+        obs: IoSyscallObservation,
+        allowedReadWritePrefixes: List<String>,
+    ): EffectViolation? {
+        val path = obs.pathOperand ?: obs.fdMeta?.path
+        val forbidden =
+            isSharedWriteDiskMmap(path, obs.eventMeta.mmapFlags, obs.eventMeta.mmapProt) &&
+                !IoBoundaryDiskFilter.isAllowedReadWriteMmap(path, allowedReadWritePrefixes)
+        return if (forbidden) {
+            EffectViolation(
+                ViolationRule.FORBID_DISK_WRITE,
+                "Writable shared file-backed mmap(2) on ${path ?: "<unreadable-path>"}",
+                obs.fdMeta,
+            )
+        } else {
+            null
+        }
+    }
+
+    private fun evaluateDiskWriteFd(
+        obs: IoSyscallObservation,
+        roles: List<ResolvedFdRole>,
+        allowedReadWritePrefixes: List<String>,
+    ): EffectViolation? =
+        roles
+            .firstOrNull { role ->
+                val path = role.meta.path ?: if (roles.size == 1) obs.pathOperand else null
+                role.isWriteRole &&
+                    isDiskFileKind(ZeroCopySyscallInspector.classifyDiskFdKind(obs.syscall, role.meta)) &&
+                    !IoBoundaryDiskFilter.isAllowedReadWritePath(path, allowedReadWritePrefixes)
+            }?.let {
+                val path = it.meta.path ?: obs.pathOperand ?: "<unreadable-path>"
+                EffectViolation(ViolationRule.FORBID_DISK_WRITE, "Disk write via ${obs.syscall.linuxName} on $path", it.meta)
+            }
+
+    private fun findWrittenDiskPath(
+        obs: IoSyscallObservation,
+        allowedReadWritePrefixes: List<String>,
+    ): String? =
         when {
-            isDiskFileKind(FdDescriptorTable.classifyFilePath(obs.pathOperand)) -> obs.pathOperand ?: "<unreadable-path>"
-            obs.secondaryPathOperand != null && isDiskFileKind(FdDescriptorTable.classifyFilePath(obs.secondaryPathOperand)) ->
+            isDiskFileKind(FdDescriptorTable.classifyFilePath(obs.pathOperand)) &&
+                !IoBoundaryDiskFilter.isAllowedReadWritePath(obs.pathOperand, allowedReadWritePrefixes) ->
+                obs.pathOperand ?: "<unreadable-path>"
+            obs.secondaryPathOperand != null &&
+                isDiskFileKind(FdDescriptorTable.classifyFilePath(obs.secondaryPathOperand)) &&
+                !IoBoundaryDiskFilter.isAllowedReadWritePath(obs.secondaryPathOperand, allowedReadWritePrefixes) ->
                 obs.secondaryPathOperand
             else -> null
         }
@@ -535,43 +583,46 @@ internal object IoBoundaryEffectRules {
             else -> SocketFamily.Unknown(UNKNOWN_DOMAIN_RAW)
         }
 
-    private fun isStrictIpv4(host: String): Boolean {
-        val parts = host.split('.')
-        if (parts.size != IPV4_OCTET_COUNT) return false
-        return parts.all { octet ->
-            octet.isNotEmpty() &&
-                octet.all { it in '0'..'9' } &&
-                (octet.length == 1 || !octet.startsWith('0')) &&
-                (octet.toIntOrNull() ?: -1) in 0..IPV4_OCTET_MAX
-        }
-    }
-
     private fun isUnixPeer(peer: NetworkEndpoint?): Boolean = peer != null && (peer.host.startsWith(UNIX_HOST_PREFIX) || peer.host.startsWith(UNIX_ABSTRACT_PREFIX))
+}
 
-    private fun formatFamily(domain: SocketFamily): String =
-        when (domain) {
-            SocketFamily.Unspec -> "AF_UNSPEC"
-            SocketFamily.Unix -> "AF_UNIX"
-            SocketFamily.Inet -> "AF_INET"
-            SocketFamily.Inet6 -> "AF_INET6"
-            SocketFamily.Netlink -> "AF_NETLINK"
-            is SocketFamily.Unknown -> "family=${domain.rawFamily}"
-        }
+private const val IPV4_OCTET_COUNT_TOP = 4
+private const val IPV4_OCTET_MAX_TOP = 255
 
-    private fun computeJavaHomeRoots(): List<String> {
-        val raw = System.getProperty("java.home")?.takeIf { it.isNotBlank() } ?: return emptyList()
-        val roots = LinkedHashSet<String>()
-        try {
-            val path = Path.of(raw)
-            roots.add(path.toAbsolutePath().normalize().toString())
-            try {
-                roots.add(path.toRealPath().toString())
-            } catch (_: IOException) {
-                // Keep normalized java.home path if realpath resolution fails.
-            }
-        } catch (_: InvalidPathException) {
-            return emptyList()
-        }
-        return roots.toList()
+private fun isStrictIpv4(host: String): Boolean {
+    val parts = host.split('.')
+    if (parts.size != IPV4_OCTET_COUNT_TOP) return false
+    return parts.all { octet ->
+        octet.isNotEmpty() &&
+            octet.all { it in '0'..'9' } &&
+            (octet.length == 1 || !octet.startsWith('0')) &&
+            (octet.toIntOrNull() ?: -1) in 0..IPV4_OCTET_MAX_TOP
     }
+}
+
+private fun formatFamily(domain: SocketFamily): String =
+    when (domain) {
+        SocketFamily.Unspec -> "AF_UNSPEC"
+        SocketFamily.Unix -> "AF_UNIX"
+        SocketFamily.Inet -> "AF_INET"
+        SocketFamily.Inet6 -> "AF_INET6"
+        SocketFamily.Netlink -> "AF_NETLINK"
+        is SocketFamily.Unknown -> "family=${domain.rawFamily}"
+    }
+
+private fun computeJavaHomeRoots(): List<String> {
+    val raw = System.getProperty("java.home")?.takeIf { it.isNotBlank() } ?: return emptyList()
+    val roots = LinkedHashSet<String>()
+    try {
+        val path = Path.of(raw)
+        roots.add(path.toAbsolutePath().normalize().toString())
+        try {
+            roots.add(path.toRealPath().toString())
+        } catch (_: IOException) {
+            // Keep normalized java.home path if realpath resolution fails.
+        }
+    } catch (_: InvalidPathException) {
+        return emptyList()
+    }
+    return roots.toList()
 }

@@ -281,8 +281,7 @@ tasks.register<ShrinkTestReflectionRatchet>("shrinkTestReflectionRatchet") {
 }
 
 val discoveredJpmsModulePaths = JpmsModuleDiscoveryPolicy.discoverJpmsModulePaths(layout.projectDirectory.asFile.toPath())
-// :portals:testing shares Gradle project name "testing" with :testing under group io.mazewall, so keep it on the isolated non-transitive JPMS configuration.
-val rootClasspathJpmsModulePaths = setOf(":platform", ":sbob:schema", ":enforcer", ":profiler", ":testing", ":portals:runtime", ":portals:worker", ":portals:processor")
+val rootClasspathJpmsModulePaths = setOf(":platform", ":sbob:schema", ":enforcer", ":profiler", ":testing", ":portals:runtime", ":portals:worker", ":portals:processor", ":portals:testing")
 val coreJpmsModulePaths = discoveredJpmsModulePaths.filterTo(linkedSetOf()) { it in rootClasspathJpmsModulePaths }
 val sbobJpmsModulePaths = discoveredJpmsModulePaths.filterTo(linkedSetOf()) { it !in rootClasspathJpmsModulePaths }
 val sbobJpmsModules =

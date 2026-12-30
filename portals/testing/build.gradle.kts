@@ -5,11 +5,16 @@ plugins {
     id("mazewall.publishing-conventions")
 }
 
+// Distinct internal Gradle group prevents (group, project.name) collision with root :testing ("io.mazewall:testing")
+// while MavenPublication pins published coordinates to io.mazewall:portals-testing.
+group = "io.mazewall.portal"
+
 description = "Test-only in-memory loopback harness for Mazewall Portal contracts (never bundled in production runtimes)"
 
 publishing {
     publications {
         create<MavenPublication>("mavenJava") {
+            groupId = "io.mazewall"
             artifactId = "portals-${project.name}"
             from(components["java"])
         }

@@ -82,11 +82,13 @@ dependencies {
     compileOnly(libs.jetbrains.annotations)
     compileOnly(libs.junit.platform.launcher)
     compileOnly(libs.kotlinxCoroutines)
+    compileOnly(project(":portals:testing"))
 
     testImplementation(project(":test-support:shared"))
     testImplementation(project(":test-support:native-fixtures"))
     testImplementation(project(":test-support:enforcer-fixtures"))
     testImplementation(project(":test-support:containers"))
+    testImplementation(project(":portals:testing"))
     testImplementation(kotlin("test"))
     testImplementation(libs.junit.jupiter.api)
     testImplementation(libs.junit.jupiter.params)

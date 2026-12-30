@@ -142,6 +142,19 @@ public final class io/mazewall/testing/api/FdKind : java/lang/Enum {
 	public static fun values ()[Lio/mazewall/testing/api/FdKind;
 }
 
+public final class io/mazewall/testing/api/GrantedDescriptorIdentity {
+	public fun <init> (JJ)V
+	public final fun component1 ()J
+	public final fun component2 ()J
+	public final fun copy (JJ)Lio/mazewall/testing/api/GrantedDescriptorIdentity;
+	public static synthetic fun copy$default (Lio/mazewall/testing/api/GrantedDescriptorIdentity;JJILjava/lang/Object;)Lio/mazewall/testing/api/GrantedDescriptorIdentity;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDevice ()J
+	public final fun getInode ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public abstract interface class io/mazewall/testing/api/IntThrowingConsumer {
 	public abstract fun accept (I)V
 }
@@ -163,7 +176,9 @@ public final class io/mazewall/testing/api/IoBoundarySpec {
 	public static final fun builder ()Lio/mazewall/testing/api/IoBoundarySpec$Builder;
 	public final fun getAllowFileBackedMmap ()Z
 	public final fun getAllowIoUring ()Z
+	public final fun getAllowedGrantedDescriptors ()Ljava/util/Set;
 	public final fun getAllowedReadOnlyPathPrefixes ()Ljava/util/Set;
+	public final fun getAllowedReadWritePathPrefixes ()Ljava/util/Set;
 	public final fun getCaptureStackTraces ()Z
 	public final fun getDbPorts ()Ljava/util/Set;
 	public final fun getDbUnixPrefixes ()Ljava/util/Set;
@@ -194,11 +209,16 @@ public final class io/mazewall/testing/api/IoBoundarySpec$Builder {
 	public final fun allowFileBackedMmap ()Lio/mazewall/testing/api/IoBoundarySpec$Builder;
 	public final fun allowFileBackedMmap (Z)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
 	public static synthetic fun allowFileBackedMmap$default (Lio/mazewall/testing/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun allowGrantedDescriptorIdentities (Ljava/util/Collection;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun allowGrantedRegularFiles (Ljava/util/Collection;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun allowGrantedRegularFiles ([Ljava/nio/file/Path;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
 	public final fun allowIoUring ()Lio/mazewall/testing/api/IoBoundarySpec$Builder;
 	public final fun allowIoUring (Z)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
 	public static synthetic fun allowIoUring$default (Lio/mazewall/testing/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
 	public final fun allowReadOnlyPathPrefixes (Ljava/util/Collection;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
 	public final fun allowReadOnlyPathPrefixes ([Ljava/lang/String;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun allowReadWritePathPrefixes (Ljava/util/Collection;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun allowReadWritePathPrefixes ([Ljava/lang/String;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
 	public final fun build ()Lio/mazewall/testing/api/IoBoundarySpec;
 	public final fun captureStackTraces ()Lio/mazewall/testing/api/IoBoundarySpec$Builder;
 	public final fun captureStackTraces (Z)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
@@ -403,6 +423,21 @@ public final class io/mazewall/testing/api/OnUnsupportedPlatform : java/lang/Enu
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/testing/api/OnUnsupportedPlatform;
 	public static fun values ()[Lio/mazewall/testing/api/OnUnsupportedPlatform;
+}
+
+public final class io/mazewall/testing/api/PortalTestProfiler {
+	public static final field INSTANCE Lio/mazewall/testing/api/PortalTestProfiler;
+	public static final fun assertWorkerIoBoundary (Lio/mazewall/portal/testing/PortalLoopbackHarness;Ljava/util/Collection;Ljava/nio/file/Path;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
+	public static final fun assertWorkerIoBoundary (Lio/mazewall/portal/testing/PortalLoopbackHarness;Ljava/util/Collection;Ljava/nio/file/Path;Ljava/util/function/Consumer;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
+	public static final fun assertWorkerIoBoundary (Lio/mazewall/portal/testing/PortalLoopbackHarness;Ljava/util/Collection;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
+	public static final fun assertWorkerIoBoundary (Lio/mazewall/portal/testing/PortalLoopbackHarness;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
+	public static synthetic fun assertWorkerIoBoundary$default (Lio/mazewall/portal/testing/PortalLoopbackHarness;Ljava/util/Collection;Ljava/nio/file/Path;Ljava/util/function/Consumer;Ljava/util/concurrent/Callable;ILjava/lang/Object;)Ljava/lang/Object;
+	public static final fun descriptorIdentity (Lio/mazewall/portal/Capability$ReadFd;)Lio/mazewall/testing/api/GrantedDescriptorIdentity;
+	public static final fun workerBoundarySpec ()Lio/mazewall/testing/api/IoBoundarySpec;
+	public static final fun workerBoundarySpec (Ljava/util/Collection;)Lio/mazewall/testing/api/IoBoundarySpec;
+	public static final fun workerBoundarySpec (Ljava/util/Collection;Ljava/nio/file/Path;)Lio/mazewall/testing/api/IoBoundarySpec;
+	public static final fun workerBoundarySpec (Ljava/util/Collection;Ljava/nio/file/Path;Ljava/util/function/Consumer;)Lio/mazewall/testing/api/IoBoundarySpec;
+	public static synthetic fun workerBoundarySpec$default (Ljava/util/Collection;Ljava/nio/file/Path;Ljava/util/function/Consumer;ILjava/lang/Object;)Lio/mazewall/testing/api/IoBoundarySpec;
 }
 
 public abstract class io/mazewall/testing/api/ProfilerAssertionError : java/lang/AssertionError {

@@ -1,11 +1,28 @@
 package io.mazewall.testing.api
 
 import io.mazewall.enforcer.api.MazewallExperimental
+import io.mazewall.testing.internal.testing.GrantedDescriptorSupport
 import org.jetbrains.annotations.ApiStatus
+import java.nio.file.Path
 import java.time.Duration
 import kotlin.time.toJavaDuration
 
 // @ref: docs/architecture/proposal-testing-profiler.md
+
+/** Immutable Linux `(st_dev, st_ino)` identity for a capability-granted read-only regular file descriptor. */
+@MazewallExperimental
+@ApiStatus.Experimental
+public data class GrantedDescriptorIdentity(
+    public val device: Long,
+    public val inode: Long,
+)
+
+@MazewallExperimental
+internal data class IoBoundaryPathAllowlist(
+    val readOnlyPrefixes: Set<String> = emptySet(),
+    val readWritePrefixes: Set<String> = emptySet(),
+    val grantedDescriptors: Set<GrantedDescriptorIdentity> = emptySet(),
+)
 
 internal data class IoBoundaryRules(
     val forbidExternalNetwork: Boolean,
@@ -48,7 +65,7 @@ public class IoBoundarySpec private constructor(
     private val rules: IoBoundaryRules,
     private val budgets: IoBoundaryBudgets,
     public val captureStackTraces: Boolean,
-    allowedReadOnlyPathPrefixes: Set<String>,
+    pathAllowlist: IoBoundaryPathAllowlist,
     private val effectRules: IoBoundaryEffectRules,
 ) {
     /** Defensive immutable copy of configured database TCP ports. */
@@ -58,7 +75,13 @@ public class IoBoundarySpec private constructor(
     public val dbUnixPrefixes: Set<String> = java.util.Set.copyOf(dbUnixPrefixes)
 
     /** Defensive immutable copy of normalized absolute read-only path prefixes exempted from disk/mmap checks. */
-    public val allowedReadOnlyPathPrefixes: Set<String> = java.util.Set.copyOf(allowedReadOnlyPathPrefixes)
+    public val allowedReadOnlyPathPrefixes: Set<String> = java.util.Set.copyOf(pathAllowlist.readOnlyPrefixes)
+
+    /** Defensive immutable copy of normalized absolute read/write scratch path prefixes exempted from disk/write/mmap checks. */
+    public val allowedReadWritePathPrefixes: Set<String> = java.util.Set.copyOf(pathAllowlist.readWritePrefixes)
+
+    /** Defensive immutable copy of Linux `(st_dev, st_ino)` identities exempted for read-only descriptor operations. */
+    public val allowedGrantedDescriptors: Set<GrantedDescriptorIdentity> = java.util.Set.copyOf(pathAllowlist.grantedDescriptors)
 
     public val forbidExternalNetwork: Boolean get() = rules.forbidExternalNetwork
     public val forbidDnsLookups: Boolean get() = rules.forbidDnsLookups
@@ -88,6 +111,8 @@ public class IoBoundarySpec private constructor(
         private val dbPorts: MutableSet<Int> = LinkedHashSet()
         private val dbUnixPrefixes: MutableSet<String> = LinkedHashSet()
         private val allowedReadOnlyPathPrefixes: MutableSet<String> = LinkedHashSet()
+        private val allowedReadWritePathPrefixes: MutableSet<String> = LinkedHashSet()
+        private val allowedGrantedDescriptors: MutableSet<GrantedDescriptorIdentity> = LinkedHashSet()
         private var orphanWindow: Duration = Duration.ofMillis(DEFAULT_ORPHAN_WINDOW_MS)
         private var onUnsupportedPlatform: OnUnsupportedPlatform = OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX
         private var forbidExternalNetwork: Boolean = false
@@ -148,13 +173,59 @@ public class IoBoundarySpec private constructor(
          */
         public fun allowReadOnlyPathPrefixes(prefixes: Collection<String>): Builder =
             apply {
-                val normalized = prefixes.map(::normalizeAllowedReadOnlyPathPrefix)
+                val normalized = prefixes.map { normalizeAllowedPathPrefix(it, "allowReadOnlyPathPrefixes") }
                 this.allowedReadOnlyPathPrefixes.clear()
                 this.allowedReadOnlyPathPrefixes.addAll(normalized)
             }
 
         /** Vararg counterpart to [allowReadOnlyPathPrefixes]. */
         public fun allowReadOnlyPathPrefixes(vararg prefixes: String): Builder = allowReadOnlyPathPrefixes(prefixes.toList())
+
+        /**
+         * Configures absolute directory or file prefixes exempted from both read and write disk I/O
+         * checks (`forbidDiskIo`, `forbidDiskWritesOnly`) as well as file-backed `mmap(2)` checks
+         * (including `MAP_SHARED | PROT_WRITE`, even when [allowFileBackedMmap] is `false`).
+         *
+         * Rejects blank entries, NUL bytes, relative paths, `"."` / `".."` segments, and bare root `"/"`
+         * with [IllegalArgumentException]. Trailing slashes are normalized. Dual-path syscalls
+         * (`rename*`, `link*`) require both path operands to remain within allowed prefixes.
+         */
+        public fun allowReadWritePathPrefixes(prefixes: Collection<String>): Builder =
+            apply {
+                val normalized = prefixes.map { normalizeAllowedPathPrefix(it, "allowReadWritePathPrefixes") }
+                this.allowedReadWritePathPrefixes.clear()
+                this.allowedReadWritePathPrefixes.addAll(normalized)
+            }
+
+        /** Vararg counterpart to [allowReadWritePathPrefixes]. */
+        public fun allowReadWritePathPrefixes(vararg prefixes: String): Builder = allowReadWritePathPrefixes(prefixes.toList())
+
+        /**
+         * Configures Linux `(st_dev, st_ino)` identities exempted strictly for read-only descriptor
+         * operations (including non-`PROT_WRITE` `mmap(2)`, `AT_EMPTY_PATH` stats, and read-only
+         * `/proc/self/fd/<N>` reopens). Zero `(0, 0)` identities never match at evaluation time.
+         */
+        public fun allowGrantedDescriptorIdentities(identities: Collection<GrantedDescriptorIdentity>): Builder =
+            apply {
+                this.allowedGrantedDescriptors.clear()
+                this.allowedGrantedDescriptors.addAll(identities)
+            }
+
+        /**
+         * Stats each regular non-symlink file via `O_PATH | O_NOFOLLOW` + `fstat` under
+         * [io.mazewall.testing.internal.testing.InternalSnapshotGuard] and configures the resulting
+         * `(st_dev, st_ino)` identities via [allowGrantedDescriptorIdentities]. Fails closed with
+         * [IllegalArgumentException] on missing files, directories, or symlinks.
+         */
+        public fun allowGrantedRegularFiles(paths: Collection<Path>): Builder =
+            apply {
+                val identities = paths.map(GrantedDescriptorSupport::probeRegularFilePathIdentity)
+                this.allowedGrantedDescriptors.clear()
+                this.allowedGrantedDescriptors.addAll(identities)
+            }
+
+        /** Vararg counterpart to [allowGrantedRegularFiles]. */
+        public fun allowGrantedRegularFiles(vararg paths: Path): Builder = allowGrantedRegularFiles(paths.toList())
 
         public fun orphanWindow(duration: Duration): Builder =
             apply {
@@ -311,7 +382,12 @@ public class IoBoundarySpec private constructor(
                     ),
                 budgets = IoBoundaryBudgets(maxDbRoundtrips, maxDbBytesTransferred, maxActiveDbSockets),
                 captureStackTraces = captureStackTraces,
-                allowedReadOnlyPathPrefixes = allowedReadOnlyPathPrefixes,
+                pathAllowlist =
+                    IoBoundaryPathAllowlist(
+                        readOnlyPrefixes = allowedReadOnlyPathPrefixes,
+                        readWritePrefixes = allowedReadWritePathPrefixes,
+                        grantedDescriptors = allowedGrantedDescriptors,
+                    ),
                 effectRules =
                     IoBoundaryEffectRules(
                         forbidDiskWritesOnly = forbidDiskWritesOnly,
@@ -330,17 +406,20 @@ public class IoBoundarySpec private constructor(
         private const val DEFAULT_ORPHAN_WINDOW_MS = 50L
         private val REPEATED_SLASHES = Regex("/+")
 
-        internal fun normalizeAllowedReadOnlyPathPrefix(raw: String): String {
-            require(raw.isNotBlank()) { "allowReadOnlyPathPrefixes entry must not be blank" }
-            require('\u0000' !in raw) { "allowReadOnlyPathPrefixes entry must not contain NUL bytes" }
-            require(raw.startsWith('/')) { "allowReadOnlyPathPrefixes entry must start with '/': '$raw'" }
+        internal fun normalizeAllowedPathPrefix(
+            raw: String,
+            label: String,
+        ): String {
+            require(raw.isNotBlank()) { "$label entry must not be blank" }
+            require('\u0000' !in raw) { "$label entry must not contain NUL bytes" }
+            require(raw.startsWith('/')) { "$label entry must start with '/': '$raw'" }
             val segments = raw.split('/')
             require(segments.none { it == "." || it == ".." }) {
-                "allowReadOnlyPathPrefixes entry must not contain '.' or '..' segments: '$raw'"
+                "$label entry must not contain '.' or '..' segments: '$raw'"
             }
             val collapsed = raw.trimEnd('/').let { if ("//" in it) REPEATED_SLASHES.replace(it, "/") else it }
             require(collapsed.isNotEmpty() && collapsed != "/") {
-                "allowReadOnlyPathPrefixes entry must not be bare root '/': '$raw'"
+                "$label entry must not be bare root '/': '$raw'"
             }
             return collapsed
         }

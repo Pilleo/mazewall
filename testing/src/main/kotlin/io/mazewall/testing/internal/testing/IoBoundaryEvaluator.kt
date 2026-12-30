@@ -34,6 +34,7 @@ internal class IoBoundaryEvaluator(
     private val isOwnerTaskActive: (Long) -> Boolean = { true },
 ) {
     private val allowedReadOnlyPrefixList: List<String> = spec.allowedReadOnlyPathPrefixes.toList()
+    private val allowedReadWritePrefixList: List<String> = spec.allowedReadWritePathPrefixes.toList()
     private val socketStates = ConcurrentHashMap<Long, IoSocketState>()
     private val touchedFds = ConcurrentHashMap.newKeySet<Long>()
     private val committedDbSocketKeys = ConcurrentHashMap.newKeySet<Long>()
@@ -88,13 +89,9 @@ internal class IoBoundaryEvaluator(
     private fun evaluateMmap(obs: IoSyscallObservation) {
         if (obs.syscall != Syscall.MMAP || spec.allowFileBackedMmap) return
         val path = obs.pathOperand ?: obs.fdMeta?.path
-        if (BlindSpotRules.isExemptMmap(path, obs.eventMeta.mmapFlags, obs.eventMeta.mmapProt)) return
-        if (IoBoundaryDiskFilter.isAllowedReadOnlyMmap(path, obs.eventMeta.mmapFlags, obs.eventMeta.mmapProt, allowedReadOnlyPrefixList)) return
-        recordViolation(
-            obs,
-            ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP,
-            "File-backed mmap(2) on ${path ?: "<unreadable-path>"}",
-        )
+        if (!IoBoundaryDiskFilter.isAllowedMmap(obs, path, allowedReadOnlyPrefixList, allowedReadWritePrefixList, spec.allowedGrantedDescriptors)) {
+            recordViolation(obs, ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP, "File-backed mmap(2) on ${path ?: "<unreadable-path>"}")
+        }
     }
 
     private fun recordIoUringBypass(obs: IoSyscallObservation) {
@@ -311,17 +308,17 @@ internal class IoBoundaryEvaluator(
         roles: List<ResolvedFdRole>,
     ) {
         if (!spec.forbidDiskIo) return
-        if (obs.syscall in ZeroCopySyscallInspector.PATH_DISK_SYSCALLS) {
-            val forbiddenPath = IoBoundaryDiskFilter.findForbiddenPath(obs, isObsWriteLike(obs), spec, allowedReadOnlyPrefixList)
-            if (forbiddenPath != null) {
-                recordViolation(obs, ViolationRule.FORBID_DISK_IO, "Disk I/O on $forbiddenPath")
-            }
-        } else if (obs.syscall in ZeroCopySyscallInspector.FD_DISK_SYSCALLS) {
-            val offending = IoBoundaryDiskFilter.findOffendingRole(obs, roles, spec, allowedReadOnlyPrefixList)
-            if (offending != null) {
-                val path = offending.meta.path ?: obs.pathOperand ?: "<unreadable-path>"
-                recordViolation(obs, ViolationRule.FORBID_DISK_IO, "Disk I/O on $path", offending.meta)
-            }
+        val hit =
+            IoBoundaryDiskFilter.findDiskIoViolation(
+                obs,
+                roles,
+                isObsWriteLike(obs),
+                spec,
+                allowedReadOnlyPrefixList,
+                allowedReadWritePrefixList,
+            )
+        if (hit != null) {
+            recordViolation(obs, ViolationRule.FORBID_DISK_IO, hit.first, hit.second)
         }
     }
 
@@ -640,7 +637,7 @@ internal class IoBoundaryEvaluator(
             val captureObservations = evaluator.observationRecorder != null
             val isExec = ctx.syscall in ZeroCopySyscallInspector.PROCESS_EXEC_SYSCALLS
             val zeroCopyFds = ZeroCopySyscallInspector.inspectZeroCopyIfApplicable(ctx, classifierConfig)
-            val fdResult = if (zeroCopyFds == null) inspectFdResultForNotif(ctx, classifierConfig) else null
+            val fdResult = if (zeroCopyFds == null) inspectFdResultForNotif(ctx, classifierConfig, spec) else null
             val fdMeta = zeroCopyFds?.primaryMeta() ?: fdResult?.toPublic()
             val externalChildExec = isExternalChildExec(isExec, afterClose, isAffiliated, spec, ctx.tid, captureObservations)
             val shouldInspect =
@@ -755,7 +752,11 @@ internal class IoBoundaryEvaluator(
         private fun inspectFdResultForNotif(
             ctx: InspectedNotifContext,
             classifierConfig: FdClassifierConfig,
+            spec: IoBoundarySpec,
         ): FdDescriptorTable.ObservedFdMetadataResult? {
+            if (spec.allowedGrantedDescriptors.isNotEmpty() && GrantedDescriptorSupport.isEmptyPathStatSyscall(ctx.syscall, ctx.args)) {
+                return GrantedDescriptorSupport.inspectEmptyPathStatFd(ctx, classifierConfig)
+            }
             if (ctx.syscall != Syscall.MMAP && ctx.syscall !in FD_ARG_SYSCALLS && !IoBoundaryEffectRules.shouldInspectFd(ctx.syscall)) return null
             val fd = BlindSpotRules.fdArgFor(ctx.syscall, ctx.args)
             val connectTarget =

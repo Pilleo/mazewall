@@ -445,12 +445,7 @@ internal class PayloadMemoryReader(
         flags: Long,
         arch: Arch,
         failClosed: Boolean,
-    ): Boolean {
-        val decoded = DecodedOpenFlags.decode(flags, arch)
-        val explicitWrite = decoded.isWrite || OpenFlagBit.APPEND in decoded.flags
-        val unknownWrite = failClosed && (decoded.hasUnknownBits || decoded.accessMode == OpenAccessMode.UNKNOWN)
-        return explicitWrite || unknownWrite
-    }
+    ): Boolean = isWriteOpenFlags(flags, arch, failClosed)
 
     context(arena: NativeArena)
     private fun readOpenAt2Flags(
@@ -489,6 +484,17 @@ internal class PayloadMemoryReader(
         private const val TLS_MAJOR_VERSION: Byte = 0x03
         private const val TLS_MINOR_MAX: Int = 0x04
         private const val TLS_HEADER_BYTES = 5
+
+        internal fun isWriteOpenFlags(
+            flags: Long,
+            arch: Arch = Arch.current(),
+            failClosed: Boolean = true,
+        ): Boolean {
+            val decoded = DecodedOpenFlags.decode(flags, arch)
+            val explicitWrite = decoded.isWrite || OpenFlagBit.APPEND in decoded.flags
+            val unknownWrite = failClosed && (decoded.hasUnknownBits || decoded.accessMode == OpenAccessMode.UNKNOWN)
+            return explicitWrite || unknownWrite
+        }
 
         fun looksLikeTlsAppData(bytes: ByteArray): Boolean =
             bytes.size >= TLS_HEADER_BYTES &&

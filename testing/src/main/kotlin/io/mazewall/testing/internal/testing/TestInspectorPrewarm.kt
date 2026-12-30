@@ -33,6 +33,7 @@ import io.mazewall.testing.api.FaultInjectionArrival
 import io.mazewall.testing.api.FaultInjectionResult
 import io.mazewall.testing.api.FaultNotTriggeredException
 import io.mazewall.testing.api.FdKind
+import io.mazewall.testing.api.GrantedDescriptorIdentity
 import io.mazewall.testing.api.IoBoundarySpec
 import io.mazewall.testing.api.KernelFaultErrno
 import io.mazewall.testing.api.KernelViolation
@@ -525,6 +526,13 @@ private fun prewarmIoEvaluatorPaths(
     val _ = IoBoundaryDiskFilter.findForbiddenPath(roObs, writeLike = false, spec = spec, allowedReadOnlyPrefixes = roPrefixes)
     val _ = IoBoundaryDiskFilter.findOffendingRole(roObs, emptyList(), spec, roPrefixes)
     val _ = IoBoundaryDiskFilter.isAllowedReadOnlyMmap("/opt/prewarm-ro/file", 0, PREWARM_MMAP_READ, roPrefixes)
+    val _ = IoBoundaryDiskFilter.isAllowedReadWriteMmap("/opt/prewarm-rw/file", listOf("/opt/prewarm-rw"))
+    val _ = IoBoundaryDiskFilter.isAllowedGrantedRead(null, isWriteLike = false, allowedGrantedDescriptors = emptySet())
+    val _ = IoBoundaryDiskFilter.isAllowedGrantedMmap(null, PREWARM_MMAP_READ, emptySet())
+    val _ = IoBoundaryDiskFilter.isAllowedGrantedEmptyPathStat(roObs, writeLike = false, allowedGrantedDescriptors = emptySet())
+    val _ = IoBoundaryDiskFilter.isAllowedProcSelfFdReopen(roObs, writeLike = false, allowedGrantedDescriptors = emptySet())
+    val _ = GrantedDescriptorSupport.parseProcSelfFdTarget("/proc/self/fd/0")
+    val _ = GrantedDescriptorSupport.isNonZeroIdentity(GrantedDescriptorIdentity(0L, 0L))
     val allRulesSpec =
         IoBoundarySpec
             .builder()
@@ -677,6 +685,8 @@ private val PREWARM_CLASSES: List<Class<*>> =
         SocketFdInspector::class.java,
         TraceeMemoryReader::class.java,
         ObservedFdMetadata::class.java,
+        io.mazewall.testing.api.GrantedDescriptorIdentity::class.java,
+        GrantedDescriptorSupport::class.java,
         FdKind::class.java,
         NetworkEndpoint::class.java,
         ConnectResolution.Resolved::class.java,

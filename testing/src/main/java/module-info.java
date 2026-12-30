@@ -8,6 +8,8 @@ module io.mazewall.testing {
     requires static kotlinx.coroutines.core;
     requires static org.jetbrains.annotations;
     requires static org.junit.platform.launcher;
+    requires static io.mazewall.portal.runtime;
+    requires static io.mazewall.portal.testing;
     requires java.logging;
     requires java.management;
 
