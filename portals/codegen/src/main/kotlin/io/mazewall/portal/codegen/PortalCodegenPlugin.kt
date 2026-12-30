@@ -48,8 +48,14 @@ public interface PortalCodegenExtension {
 public interface PortalCodegenConventionsExtension : PortalCodegenExtension {
     public val services: NamedDomainObjectContainer<PortalServiceSpec>
 
+    /** Named Path A GraalVM Native Image worker configurations. */
+    public val nativeWorkers: NamedDomainObjectContainer<PortalNativeWorkerSpec>
+
     /** Opt into the single-project source sets and configure named services. */
     public fun services(action: Action<in NamedDomainObjectContainer<PortalServiceSpec>>)
+
+    /** Configure named Path A GraalVM Native Image workers for entrypoint codegen and native builds. */
+    public fun nativeWorkers(action: Action<in NamedDomainObjectContainer<PortalNativeWorkerSpec>>)
 }
 
 internal abstract class DefaultPortalCodegenExtension(
@@ -57,6 +63,9 @@ internal abstract class DefaultPortalCodegenExtension(
 ) : PortalCodegenConventionsExtension {
     private val namedServices: NamedDomainObjectContainer<PortalServiceSpec> =
         project.objects.domainObjectContainer(PortalServiceSpec::class.java)
+
+    private val namedNativeWorkers: NamedDomainObjectContainer<PortalNativeWorkerSpec> =
+        project.objects.domainObjectContainer(PortalNativeWorkerSpec::class.java)
 
     private val wrappedServices: NamedDomainObjectContainer<PortalServiceSpec> =
         ConventionsSelectingContainer(namedServices, ::selectConventions)
@@ -67,9 +76,16 @@ internal abstract class DefaultPortalCodegenExtension(
     final override val services: NamedDomainObjectContainer<PortalServiceSpec>
         get() = wrappedServices
 
+    final override val nativeWorkers: NamedDomainObjectContainer<PortalNativeWorkerSpec>
+        get() = namedNativeWorkers
+
     override fun services(action: Action<in NamedDomainObjectContainer<PortalServiceSpec>>) {
         selectConventions()
         action.execute(namedServices)
+    }
+
+    override fun nativeWorkers(action: Action<in NamedDomainObjectContainer<PortalNativeWorkerSpec>>) {
+        action.execute(namedNativeWorkers)
     }
 
     private fun selectConventions() {
@@ -479,6 +495,7 @@ public class PortalCodegenPlugin : Plugin<Project> {
             task.registrations.set(extension.registrations)
             task.schemaDescription.set(generate.flatMap { it.diagnosticOutputDir.file("schema.txt") })
         }
+        configurePortalNativeWorkers(project, extension)
         project.pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
             configureKotlinPlugin(project, extension, generate, describe)
         }

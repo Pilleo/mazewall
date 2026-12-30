@@ -35,6 +35,7 @@ dependencies {
     implementation(libs.kotlinpoet)
     implementation(project(":platform"))
     api(project(":portals:runtime"))
+    implementation(project(":portals:processor"))
     implementation(project(":portals:worker"))
     testImplementation(gradleTestKit())
     testImplementation(kotlin("test"))
@@ -158,6 +159,7 @@ tasks.register<Test>("functionalTest") {
             portalJar.from(runtimeProjectJar(":portals:runtime"))
             platformJar.from(runtimeProjectJar(":platform"))
             enforcerJar.from(runtimeProjectJar(":enforcer"))
+            workerJar.from(runtimeProjectJar(":portals:worker"))
             offlineMavenManifest.set(stageTestKitMavenRepo.flatMap { it.manifestFile })
             offlineMavenRepo.set(stageTestKitMavenRepo.flatMap { it.outputRepoDir })
         }

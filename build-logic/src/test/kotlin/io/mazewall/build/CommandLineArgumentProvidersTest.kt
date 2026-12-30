@@ -180,6 +180,7 @@ class CommandLineArgumentProvidersTest {
         val portalJar = touch(tempDir.resolve("portal.jar"))
         val platformJar = touch(tempDir.resolve("platform2.jar"))
         val enforcerJar = touch(tempDir.resolve("enforcer2.jar"))
+        val workerJar = touch(tempDir.resolve("worker2.jar"))
         val codegenArgs =
             objects.newInstance(PortalCodegenFixtureArguments::class.java).apply {
                 this.portalJar.from(portalJar.toFile())
@@ -193,6 +194,17 @@ class CommandLineArgumentProvidersTest {
                 "-Dportal.codegen.portalJar=${portalJar.toAbsolutePath()}",
                 "-Dportal.codegen.platformJar=${platformJar.toAbsolutePath()}",
                 "-Dportal.codegen.enforcerJar=${enforcerJar.toAbsolutePath()}",
+                "-Dportal.codegen.offlineRepo=${offlineRepo.toAbsolutePath()}",
+            ),
+            codegenArgs.asArguments().toList(),
+        )
+        codegenArgs.workerJar.from(workerJar.toFile())
+        assertEquals(
+            listOf(
+                "-Dportal.codegen.portalJar=${portalJar.toAbsolutePath()}",
+                "-Dportal.codegen.platformJar=${platformJar.toAbsolutePath()}",
+                "-Dportal.codegen.enforcerJar=${enforcerJar.toAbsolutePath()}",
+                "-Dportal.codegen.workerJar=${workerJar.toAbsolutePath()}",
                 "-Dportal.codegen.offlineRepo=${offlineRepo.toAbsolutePath()}",
             ),
             codegenArgs.asArguments().toList(),
