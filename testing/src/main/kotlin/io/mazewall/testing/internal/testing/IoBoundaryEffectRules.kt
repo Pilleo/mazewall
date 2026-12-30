@@ -142,7 +142,8 @@ internal object IoBoundaryEffectRules {
             }
         val (openFlags, openFlagsUnreadable) = readOpenFlagsIfNeeded(ctx, input.spec, input.captureObservations)
         val procSelfFdReopenIdentity =
-            probeProcSelfFdIdentityIfNeeded(ctx, input.spec, path, pathWriteIntent, openFlagsUnreadable)
+            probeProcSelfFdIdentityIfNeeded(ctx, input.spec, path, pathWriteIntent, openFlags, openFlagsUnreadable)
+        val hasAtEmptyPathFlag = GrantedDescriptorSupport.isEmptyPathStatSyscall(ctx.syscall, ctx.args)
         val effectMeta =
             IoEffectMeta(
                 sockDomain = input.fdResult?.domain ?: UNKNOWN_DOMAIN_RAW,
@@ -153,6 +154,7 @@ internal object IoBoundaryEffectRules {
                 openFlags = openFlags,
                 openFlagsUnreadable = openFlagsUnreadable,
                 procSelfFdReopenIdentity = procSelfFdReopenIdentity,
+                hasAtEmptyPathFlag = hasAtEmptyPathFlag,
             )
         return IoSyscallObservation(
             syscall = ctx.syscall,
@@ -203,12 +205,14 @@ internal object IoBoundaryEffectRules {
         spec: IoBoundarySpec,
         path: String?,
         pathWriteIntent: Boolean,
+        openFlags: Long?,
         openFlagsUnreadable: Boolean,
     ): io.mazewall.testing.api.GrantedDescriptorIdentity? =
         if (
             spec.allowedGrantedDescriptors.isNotEmpty() &&
             ctx.syscall in NATIVE_LIB_OPEN_SYSCALLS &&
             !pathWriteIntent &&
+            openFlags != null &&
             !openFlagsUnreadable &&
             path != null
         ) {
@@ -228,7 +232,7 @@ internal object IoBoundaryEffectRules {
             NativeArena.ofConfined().use { arena ->
                 with(arena) { ctx.payloadReader.readOpenFlags(Tid(ctx.tid), ctx.syscall, ctx.args) }
             }
-        return flags to (ctx.syscall == Syscall.OPENAT2 && flags == null)
+        return flags to (flags == null)
     }
 
     private fun readSockaddrFamilyIfNeeded(

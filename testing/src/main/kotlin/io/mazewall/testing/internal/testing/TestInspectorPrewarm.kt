@@ -531,6 +531,9 @@ private fun prewarmIoEvaluatorPaths(
     val _ = IoBoundaryDiskFilter.isAllowedGrantedMmap(null, PREWARM_MMAP_READ, emptySet())
     val _ = IoBoundaryDiskFilter.isAllowedGrantedEmptyPathStat(roObs, writeLike = false, allowedGrantedDescriptors = emptySet())
     val _ = IoBoundaryDiskFilter.isAllowedProcSelfFdReopen(roObs, writeLike = false, allowedGrantedDescriptors = emptySet())
+    val _ = IoBoundaryDiskFilter.isAllowedMmap(roObs, "/opt/prewarm-rw/file", roPrefixes, listOf("/opt/prewarm-rw"), emptySet())
+    val _ = IoBoundaryDiskFilter.findDiskIoViolation(roObs, emptyList(), writeLike = false, spec, roPrefixes, listOf("/opt/prewarm-rw"))
+    val _ = GrantedDescriptorSupport.isEmptyPathStatSyscall(Syscall.FSTATAT, LongArray(TestSupervisorProtocol.SYSCALL_ARGS_COUNT))
     val _ = GrantedDescriptorSupport.parseProcSelfFdTarget("/proc/self/fd/0")
     val _ = GrantedDescriptorSupport.isNonZeroIdentity(GrantedDescriptorIdentity(0L, 0L))
     val allRulesSpec =

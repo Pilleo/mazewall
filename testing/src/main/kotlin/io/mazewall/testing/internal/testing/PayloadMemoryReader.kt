@@ -189,6 +189,9 @@ internal class PayloadMemoryReader(
         args: LongArray,
     ): Long =
         when (syscall) {
+            Syscall.SYMLINK,
+            Syscall.SYMLINKAT,
+            -> args.getOrElse(0) { 0L }
             Syscall.RENAME,
             Syscall.LINK,
             -> args.getOrElse(1) { 0L }

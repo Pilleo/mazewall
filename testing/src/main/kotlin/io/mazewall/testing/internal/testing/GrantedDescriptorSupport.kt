@@ -16,6 +16,7 @@ import io.mazewall.platform.engine.asFd
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.close
 import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.syscall.Syscall
@@ -51,6 +52,11 @@ internal object GrantedDescriptorSupport {
         return (flags and NativeConstants.AT_EMPTY_PATH) != 0
     }
 
+    /**
+     * Inspects `args[0]` for `newfstatat`/`statx` carrying `AT_EMPTY_PATH`.
+     * `pathOperand` has not yet been read during `inspectFdResultForNotif`; evaluation still
+     * requires both `hasAtEmptyPathFlag == true` and `pathOperand == ""`.
+     */
     fun inspectEmptyPathStatFd(
         ctx: InspectedNotifContext,
         classifierConfig: FdClassifierConfig,
@@ -92,6 +98,7 @@ internal object GrantedDescriptorSupport {
 
     fun probeRegularFilePathIdentity(path: Path): GrantedDescriptorIdentity {
         val raw = path.toString()
+        require(raw.isNotBlank()) { "allowGrantedRegularFiles entry must not be blank" }
         require('\u0000' !in raw) { "allowGrantedRegularFiles entry must not contain NUL bytes" }
         return InternalSnapshotGuard.guarded {
             val native = LinuxNative.snapshot()
@@ -104,17 +111,28 @@ internal object GrantedDescriptorSupport {
                         )
                     is LinuxNative.SyscallResult.Success -> {
                         val owned = openRes.asFd()
-                        try {
-                            fstatRegularDescriptorIdentity(native, owned, "allowGrantedRegularFiles('$path')")
-                        } finally {
+                        val retirement = ResourceRetirement()
+                        var identity: GrantedDescriptorIdentity? = null
+                        retirement.attempt {
+                            identity = fstatRegularDescriptorIdentity(native, owned, "allowGrantedRegularFiles('$path')")
+                        }
+                        retirement.attempt {
                             owned.close(native.fileSystem)
                         }
+                        retirement.finish()
+                        checkNotNull(identity)
                     }
                 }
             }
         }
     }
 
+    /**
+     * Probes `(st_dev, st_ino)` for `/proc/(self|<selfPid>)/fd/<N>` prior to `Continue`.
+     * Under same-process `seccomp_unotify`, another thread could theoretically recycle FD `<N>`
+     * between this `fstat` and tracee `openat` completion (TOCTOU); `Capability.ReadFd`
+     * independently re-checks `(st_dev, st_ino)` on the reopened descriptor.
+     */
     fun probeProcSelfFdIdentityOrNull(
         native: NativeEngine,
         path: String?,
@@ -139,7 +157,9 @@ internal object GrantedDescriptorSupport {
     }
 
     fun validateScratchDirectoryPrefixes(dir: Path): Set<String> {
-        require('\u0000' !in dir.toString()) { "allowScratchDir must not contain NUL bytes" }
+        val raw = dir.toString()
+        require(raw.isNotBlank()) { "allowScratchDir must not be blank" }
+        require('\u0000' !in raw) { "allowScratchDir must not contain NUL bytes" }
         return InternalSnapshotGuard.guarded {
             require(!Files.isSymbolicLink(dir)) { "allowScratchDir must not be a symlink: '$dir'" }
             require(Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) { "allowScratchDir does not exist: '$dir'" }

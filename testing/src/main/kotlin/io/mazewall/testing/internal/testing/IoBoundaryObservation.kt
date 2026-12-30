@@ -105,6 +105,7 @@ internal object IoBoundaryDiskFilter {
         allowedGrantedDescriptors: Set<GrantedDescriptorIdentity>,
     ): Boolean =
         (obs.syscall == Syscall.FSTATAT || obs.syscall == Syscall.STATX) &&
+            obs.eventMeta.effectMeta.hasAtEmptyPathFlag &&
             obs.pathOperand == "" &&
             isAllowedGrantedRead(obs.fdMeta, writeLike, allowedGrantedDescriptors)
 
@@ -145,7 +146,8 @@ internal object IoBoundaryDiskFilter {
             !writeLike &&
             !obs.eventMeta.openFlagsUnreadable &&
             GrantedDescriptorSupport.parseProcSelfFdTarget(obs.pathOperand) != null &&
-            (openFlags == null || !PayloadMemoryReader.isWriteOpenFlags(openFlags, failClosed = true)) &&
+            openFlags != null &&
+            !PayloadMemoryReader.isWriteOpenFlags(openFlags, failClosed = true) &&
             identity != null &&
             allowedGrantedDescriptors.isNotEmpty() &&
             GrantedDescriptorSupport.isNonZeroIdentity(identity) &&
@@ -201,6 +203,7 @@ internal data class IoEffectMeta(
     val openFlags: Long? = null,
     val openFlagsUnreadable: Boolean = false,
     val procSelfFdReopenIdentity: GrantedDescriptorIdentity? = null,
+    val hasAtEmptyPathFlag: Boolean = false,
 )
 
 internal class IoEventMeta(

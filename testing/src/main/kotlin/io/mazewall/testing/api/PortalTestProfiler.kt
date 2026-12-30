@@ -95,6 +95,9 @@ public object PortalTestProfiler {
      * Executes [block] against [harness] under [workerBoundarySpec] enforced by
      * [TestProfiler.assertIoBoundaryValue]. Returns `null` only if skipped via
      * [OnUnsupportedPlatform].
+     *
+     * [harness] is retained to type-anchor the contract under test and is not inspected for
+     * closed state; a closed harness fails when [block] invokes `harness.service`.
      */
     @JvmStatic
     @JvmOverloads

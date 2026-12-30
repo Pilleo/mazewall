@@ -188,7 +188,9 @@ public class IoBoundarySpec private constructor(
          *
          * Rejects blank entries, NUL bytes, relative paths, `"."` / `".."` segments, and bare root `"/"`
          * with [IllegalArgumentException]. Trailing slashes are normalized. Dual-path syscalls
-         * (`rename*`, `link*`) require both path operands to remain within allowed prefixes.
+         * (`rename*`, `link*`, `symlink*`) require both path operands to remain within allowed
+         * prefixes; because operands are checked prior to kernel resolution, relative `symlink*`
+         * targets (even within a scratch directory) fail closed.
          */
         public fun allowReadWritePathPrefixes(prefixes: Collection<String>): Builder =
             apply {
@@ -204,6 +206,9 @@ public class IoBoundarySpec private constructor(
          * Configures Linux `(st_dev, st_ino)` identities exempted strictly for read-only descriptor
          * operations (including non-`PROT_WRITE` `mmap(2)`, `AT_EMPTY_PATH` stats, and read-only
          * `/proc/self/fd/<N>` reopens). Zero `(0, 0)` identities never match at evaluation time.
+         *
+         * Replaces any identities previously configured via [allowGrantedDescriptorIdentities] or
+         * [allowGrantedRegularFiles].
          */
         public fun allowGrantedDescriptorIdentities(identities: Collection<GrantedDescriptorIdentity>): Builder =
             apply {
@@ -214,7 +219,8 @@ public class IoBoundarySpec private constructor(
         /**
          * Stats each regular non-symlink file via `O_PATH | O_NOFOLLOW` + `fstat` under
          * [io.mazewall.testing.internal.testing.InternalSnapshotGuard] and configures the resulting
-         * `(st_dev, st_ino)` identities via [allowGrantedDescriptorIdentities]. Fails closed with
+         * `(st_dev, st_ino)` identities, replacing any previously configured identities from
+         * [allowGrantedDescriptorIdentities] or [allowGrantedRegularFiles]. Fails closed with
          * [IllegalArgumentException] on missing files, directories, or symlinks.
          */
         public fun allowGrantedRegularFiles(paths: Collection<Path>): Builder =
