@@ -699,7 +699,7 @@ internal class TestSupervisorDaemonMode(
         ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = native.raw.poll(buffers.pollFds, nfds, timeoutMs)
     }
 
-    private companion object {
+    internal companion object {
         private const val LISTENER_SLOT = 0
         private const val SOCKET_SLOT = 1
         private const val PARENT_SLOT_NO_SOCKET = 1
@@ -734,7 +734,7 @@ internal class TestSupervisorDaemonMode(
                 Syscall.FDATASYNC,
             )
 
-        private fun buildForwardRuleMaskByNr(arch: Arch): Map<Int, Int> {
+        internal fun buildForwardRuleMaskByNr(arch: Arch): Map<Int, Int> {
             val map = HashMap<Int, Int>()
             for (entry in TestSyscallCatalog.monitored) {
                 val skip = entry == Syscall.FUTEX || entry == Syscall.FUTEX_WAITV
@@ -746,6 +746,7 @@ internal class TestSupervisorDaemonMode(
                         TestSyscallCategory.NETWORK_SOCKET,
                         TestSyscallCategory.FILESYSTEM,
                         -> TestProfilerRuntime.RULE_IO_BOUNDARY or TestProfilerRuntime.RULE_NON_BLOCKING
+                        TestSyscallCategory.PROCESS_EXEC -> TestProfilerRuntime.RULE_IO_BOUNDARY
                         TestSyscallCategory.IO_URING ->
                             TestProfilerRuntime.RULE_IO_BOUNDARY or TestProfilerRuntime.RULE_NON_BLOCKING or TestProfilerRuntime.RULE_BARRIER
                         TestSyscallCategory.BLOCKING_SYNC,

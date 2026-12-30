@@ -167,12 +167,20 @@ public final class io/mazewall/testing/api/IoBoundarySpec {
 	public final fun getCaptureStackTraces ()Z
 	public final fun getDbPorts ()Ljava/util/Set;
 	public final fun getDbUnixPrefixes ()Ljava/util/Set;
+	public final fun getForbidAccept ()Z
+	public final fun getForbidBindListen ()Z
 	public final fun getForbidConcurrentFdSharing ()Z
+	public final fun getForbidDatagramSockets ()Z
 	public final fun getForbidDiskIo ()Z
+	public final fun getForbidDiskWritesOnly ()Z
 	public final fun getForbidDnsLookups ()Z
 	public final fun getForbidExternalNetwork ()Z
 	public final fun getForbidFdLeaks ()Z
+	public final fun getForbidLeakedExecFds ()Z
+	public final fun getForbidNativeLibraryLoads ()Z
 	public final fun getForbidOrphanedAsyncIo ()Z
+	public final fun getForbidProcessExec ()Z
+	public final fun getForbidUnixDomainSockets ()Z
 	public final fun getIgnoreClasspathJars ()Z
 	public final fun getMaxActiveDbSockets ()Ljava/lang/Integer;
 	public final fun getMaxDbBytesTransferred ()Ljava/lang/Long;
@@ -198,13 +206,25 @@ public final class io/mazewall/testing/api/IoBoundarySpec$Builder {
 	public final fun dbPorts (Ljava/util/Collection;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
 	public final fun dbPorts ([I)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
 	public final fun dbUnixPrefixes (Ljava/util/Collection;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun forbidAccept ()Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun forbidAccept (Z)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public static synthetic fun forbidAccept$default (Lio/mazewall/testing/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun forbidBindListen ()Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun forbidBindListen (Z)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public static synthetic fun forbidBindListen$default (Lio/mazewall/testing/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
 	public final fun forbidConcurrentFdSharing ()Lio/mazewall/testing/api/IoBoundarySpec$Builder;
 	public final fun forbidConcurrentFdSharing (Z)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
 	public static synthetic fun forbidConcurrentFdSharing$default (Lio/mazewall/testing/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun forbidDatagramSockets ()Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun forbidDatagramSockets (Z)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public static synthetic fun forbidDatagramSockets$default (Lio/mazewall/testing/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
 	public final fun forbidDiskIo ()Lio/mazewall/testing/api/IoBoundarySpec$Builder;
 	public final fun forbidDiskIo (Z)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
 	public final fun forbidDiskIo (ZZ)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
 	public static synthetic fun forbidDiskIo$default (Lio/mazewall/testing/api/IoBoundarySpec$Builder;ZZILjava/lang/Object;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun forbidDiskWritesOnly ()Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun forbidDiskWritesOnly (Z)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public static synthetic fun forbidDiskWritesOnly$default (Lio/mazewall/testing/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
 	public final fun forbidDnsLookups ()Lio/mazewall/testing/api/IoBoundarySpec$Builder;
 	public final fun forbidDnsLookups (Z)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
 	public static synthetic fun forbidDnsLookups$default (Lio/mazewall/testing/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
@@ -214,9 +234,21 @@ public final class io/mazewall/testing/api/IoBoundarySpec$Builder {
 	public final fun forbidFdLeaks ()Lio/mazewall/testing/api/IoBoundarySpec$Builder;
 	public final fun forbidFdLeaks (Z)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
 	public static synthetic fun forbidFdLeaks$default (Lio/mazewall/testing/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun forbidLeakedExecFds ()Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun forbidLeakedExecFds (Z)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public static synthetic fun forbidLeakedExecFds$default (Lio/mazewall/testing/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun forbidNativeLibraryLoads ()Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun forbidNativeLibraryLoads (Z)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public static synthetic fun forbidNativeLibraryLoads$default (Lio/mazewall/testing/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
 	public final fun forbidOrphanedAsyncIo ()Lio/mazewall/testing/api/IoBoundarySpec$Builder;
 	public final fun forbidOrphanedAsyncIo (Z)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
 	public static synthetic fun forbidOrphanedAsyncIo$default (Lio/mazewall/testing/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun forbidProcessExec ()Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun forbidProcessExec (Z)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public static synthetic fun forbidProcessExec$default (Lio/mazewall/testing/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun forbidUnixDomainSockets ()Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun forbidUnixDomainSockets (Z)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public static synthetic fun forbidUnixDomainSockets$default (Lio/mazewall/testing/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
 	public final fun ignoreClasspathJars ()Lio/mazewall/testing/api/IoBoundarySpec$Builder;
 	public final fun ignoreClasspathJars (Z)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
 	public static synthetic fun ignoreClasspathJars$default (Lio/mazewall/testing/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
@@ -688,11 +720,19 @@ public final class io/mazewall/testing/api/ViolationRule : java/lang/Enum {
 	public static final field CONCURRENT_FD_SHARING Lio/mazewall/testing/api/ViolationRule;
 	public static final field CONTENDED_FUTEX_ON_NONBLOCKING_THREAD Lio/mazewall/testing/api/ViolationRule;
 	public static final field FD_LEAK_DETECTED Lio/mazewall/testing/api/ViolationRule;
+	public static final field FORBID_DATAGRAM_SOCKET Lio/mazewall/testing/api/ViolationRule;
 	public static final field FORBID_DISK_IO Lio/mazewall/testing/api/ViolationRule;
+	public static final field FORBID_DISK_WRITE Lio/mazewall/testing/api/ViolationRule;
 	public static final field FORBID_DNS_LOOKUP Lio/mazewall/testing/api/ViolationRule;
 	public static final field FORBID_EXTERNAL_NETWORK Lio/mazewall/testing/api/ViolationRule;
+	public static final field FORBID_NATIVE_LIBRARY_LOAD Lio/mazewall/testing/api/ViolationRule;
+	public static final field FORBID_NETWORK_ACCEPT Lio/mazewall/testing/api/ViolationRule;
+	public static final field FORBID_NETWORK_BIND_LISTEN Lio/mazewall/testing/api/ViolationRule;
+	public static final field FORBID_PROCESS_EXEC Lio/mazewall/testing/api/ViolationRule;
+	public static final field FORBID_UNIX_DOMAIN_SOCKET Lio/mazewall/testing/api/ViolationRule;
 	public static final field FUTEX_CONTENTION_BUDGET_EXCEEDED Lio/mazewall/testing/api/ViolationRule;
 	public static final field INSPECTION_TIMEOUT Lio/mazewall/testing/api/ViolationRule;
+	public static final field LEAKED_NON_CLOEXEC_FD_AT_EXEC Lio/mazewall/testing/api/ViolationRule;
 	public static final field MAX_ACTIVE_DB_SOCKETS_EXCEEDED Lio/mazewall/testing/api/ViolationRule;
 	public static final field MAX_DB_BYTES_EXCEEDED Lio/mazewall/testing/api/ViolationRule;
 	public static final field MAX_DB_ROUNDTRIPS_EXCEEDED Lio/mazewall/testing/api/ViolationRule;

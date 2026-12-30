@@ -19,6 +19,17 @@ internal data class IoBoundaryRules(
     val allowFileBackedMmap: Boolean = false,
 )
 
+internal data class IoBoundaryEffectRules(
+    val forbidDiskWritesOnly: Boolean = false,
+    val forbidProcessExec: Boolean = false,
+    val forbidLeakedExecFds: Boolean = false,
+    val forbidUnixDomainSockets: Boolean = false,
+    val forbidBindListen: Boolean = false,
+    val forbidAccept: Boolean = false,
+    val forbidDatagramSockets: Boolean = false,
+    val forbidNativeLibraryLoads: Boolean = false,
+)
+
 internal data class IoBoundaryBudgets(
     val maxDbRoundtrips: Int?,
     val maxDbBytesTransferred: Long?,
@@ -38,6 +49,7 @@ public class IoBoundarySpec private constructor(
     private val budgets: IoBoundaryBudgets,
     public val captureStackTraces: Boolean,
     allowedReadOnlyPathPrefixes: Set<String>,
+    private val effectRules: IoBoundaryEffectRules,
 ) {
     /** Defensive immutable copy of configured database TCP ports. */
     public val dbPorts: Set<Int> = java.util.Set.copyOf(dbPorts)
@@ -57,6 +69,14 @@ public class IoBoundarySpec private constructor(
     public val forbidFdLeaks: Boolean get() = rules.forbidFdLeaks
     public val allowIoUring: Boolean get() = rules.allowIoUring
     public val allowFileBackedMmap: Boolean get() = rules.allowFileBackedMmap
+    public val forbidDiskWritesOnly: Boolean get() = effectRules.forbidDiskWritesOnly
+    public val forbidProcessExec: Boolean get() = effectRules.forbidProcessExec
+    public val forbidLeakedExecFds: Boolean get() = effectRules.forbidLeakedExecFds
+    public val forbidUnixDomainSockets: Boolean get() = effectRules.forbidUnixDomainSockets
+    public val forbidBindListen: Boolean get() = effectRules.forbidBindListen
+    public val forbidAccept: Boolean get() = effectRules.forbidAccept
+    public val forbidDatagramSockets: Boolean get() = effectRules.forbidDatagramSockets
+    public val forbidNativeLibraryLoads: Boolean get() = effectRules.forbidNativeLibraryLoads
     public val maxDbRoundtrips: Int? get() = budgets.maxDbRoundtrips
     public val maxDbBytesTransferred: Long? get() = budgets.maxDbBytesTransferred
     public val maxActiveDbSockets: Int? get() = budgets.maxActiveDbSockets
@@ -79,6 +99,14 @@ public class IoBoundarySpec private constructor(
         private var forbidFdLeaks: Boolean = false
         private var allowIoUring: Boolean = false
         private var allowFileBackedMmap: Boolean = false
+        private var forbidDiskWritesOnly: Boolean = false
+        private var forbidProcessExec: Boolean = false
+        private var forbidLeakedExecFds: Boolean = false
+        private var forbidUnixDomainSockets: Boolean = false
+        private var forbidBindListen: Boolean = false
+        private var forbidAccept: Boolean = false
+        private var forbidDatagramSockets: Boolean = false
+        private var forbidNativeLibraryLoads: Boolean = false
         private var maxDbRoundtrips: Int? = null
         private var maxDbBytesTransferred: Long? = null
         private var maxActiveDbSockets: Int? = null
@@ -175,6 +203,54 @@ public class IoBoundarySpec private constructor(
         @JvmOverloads
         public fun allowFileBackedMmap(enabled: Boolean = true): Builder = apply { this.allowFileBackedMmap = enabled }
 
+        /**
+         * Allows read-only filesystem operations while forbidding disk writes, metadata mutations,
+         * hard/symbolic links, and non-anonymous `MAP_SHARED | PROT_WRITE` mappings (including under
+         * [allowReadOnlyPathPrefixes] and classpath JARs). Does not weaken [allowFileBackedMmap].
+         */
+        @JvmOverloads
+        public fun forbidDiskWritesOnly(enabled: Boolean = true): Builder = apply { this.forbidDiskWritesOnly = enabled }
+
+        /** Forbids `execve(2)` and `execveat(2)` process execution (including descendant child execs). */
+        @JvmOverloads
+        public fun forbidProcessExec(enabled: Boolean = true): Builder = apply { this.forbidProcessExec = enabled }
+
+        /**
+         * At `execve(2)` / `execveat(2)` on an affiliated thread, scans `/proc/self/fd` for descriptors `> 2`
+         * lacking `FD_CLOEXEC`, failing closed on directory or `fcntl(F_GETFD)` errors.
+         */
+        @JvmOverloads
+        public fun forbidLeakedExecFds(enabled: Boolean = true): Builder = apply { this.forbidLeakedExecFds = enabled }
+
+        /**
+         * Forbids `AF_UNIX` `connect`/`bind`/`sendto`/`sendmsg`/`sendmmsg` and `socketpair(AF_UNIX, ...)`
+         * outside internal supervisor bypass. Client ops matching explicit [dbUnixPrefixes] remain allowed.
+         */
+        @JvmOverloads
+        public fun forbidUnixDomainSockets(enabled: Boolean = true): Builder = apply { this.forbidUnixDomainSockets = enabled }
+
+        /** Forbids `bind(2)` and `listen(2)` on `AF_INET` / `AF_INET6` sockets (failing closed on unknown domain). */
+        @JvmOverloads
+        public fun forbidBindListen(enabled: Boolean = true): Builder = apply { this.forbidBindListen = enabled }
+
+        /** Forbids `accept(2)` and `accept4(2)`. */
+        @JvmOverloads
+        public fun forbidAccept(enabled: Boolean = true): Builder = apply { this.forbidAccept = enabled }
+
+        /**
+         * Forbids `SOCK_DGRAM` `AF_INET` / `AF_INET6` `connect`/`sendto`/`sendmsg`/`sendmmsg`
+         * (failing closed if `SO_TYPE` cannot be read on an inet socket).
+         */
+        @JvmOverloads
+        public fun forbidDatagramSockets(enabled: Boolean = true): Builder = apply { this.forbidDatagramSockets = enabled }
+
+        /**
+         * Forbids `open`/`openat`/`openat2` targeting `*.so` or `*.so.<digits>[.<digits>...]` outside
+         * `${java.home}/`. Fails closed on unreadable paths, relative paths, and `..` traversal segments.
+         */
+        @JvmOverloads
+        public fun forbidNativeLibraryLoads(enabled: Boolean = true): Builder = apply { this.forbidNativeLibraryLoads = enabled }
+
         public fun maxDbRoundtrips(limit: Int): Builder =
             apply {
                 require(limit >= 0) { "maxDbRoundtrips must be non-negative" }
@@ -222,6 +298,17 @@ public class IoBoundarySpec private constructor(
                 budgets = IoBoundaryBudgets(maxDbRoundtrips, maxDbBytesTransferred, maxActiveDbSockets),
                 captureStackTraces = captureStackTraces,
                 allowedReadOnlyPathPrefixes = allowedReadOnlyPathPrefixes,
+                effectRules =
+                    IoBoundaryEffectRules(
+                        forbidDiskWritesOnly = forbidDiskWritesOnly,
+                        forbidProcessExec = forbidProcessExec,
+                        forbidLeakedExecFds = forbidLeakedExecFds,
+                        forbidUnixDomainSockets = forbidUnixDomainSockets,
+                        forbidBindListen = forbidBindListen,
+                        forbidAccept = forbidAccept,
+                        forbidDatagramSockets = forbidDatagramSockets,
+                        forbidNativeLibraryLoads = forbidNativeLibraryLoads,
+                    ),
             )
     }
 

@@ -522,6 +522,16 @@ private fun prewarmIoEvaluatorPaths(
     val _ = IoBoundaryDiskFilter.findForbiddenPath(roObs, writeLike = false, spec = spec, allowedReadOnlyPrefixes = roPrefixes)
     val _ = IoBoundaryDiskFilter.findOffendingRole(roObs, emptyList(), spec, roPrefixes)
     val _ = IoBoundaryDiskFilter.isAllowedReadOnlyMmap("/opt/prewarm-ro/file", 0, PREWARM_MMAP_READ, roPrefixes)
+    val _ = IoBoundaryEffectRules.shouldInspectFd(Syscall.BIND)
+    val _ = IoBoundaryEffectRules.needsSockaddrFamily(Syscall.BIND, spec)
+    val _ = IoBoundaryEffectRules.isSharedLibraryPath("/tmp/libprewarm.so.1.2.3")
+    val _ = IoBoundaryEffectRules.isSharedWriteDiskMmap("/tmp/prewarm.dat", PREWARM_MMAP_SHARED, PREWARM_MMAP_WRITE)
+    val _ = IoBoundaryEffectRules.evaluate(roObs, emptyList(), writeLike = false, spec = spec)
+    val _ = IoBoundaryEffectRules.ExecFdLeak(0, "prewarm")
+    val _ = IoEffectMeta()
+    val _ = FdFlagProbe.Flags(0)
+    val _ = FdFlagProbe.Error(0)
+    val _ = ViolationDiagnostics.remediationHint(ViolationRule.FORBID_DISK_WRITE)
     prewarmIoSocketRotation()
     try {
         if (TestSupervisorLauncher.isLinuxOs()) {
@@ -692,11 +702,18 @@ private val PREWARM_CLASSES: List<Class<*>> =
         LiveStackCorrelator.ResolvedUnregisteredThread::class.java,
         IoBoundaryEvaluator::class.java,
         IoBoundaryDiskFilter::class.java,
+        IoBoundaryEffectRules::class.java,
+        IoBoundaryEffectRules.ExecFdLeak::class.java,
+        IoBoundaryEffectRules.EffectViolation::class.java,
+        IoBoundaryEffectRules.ObservationBuildContext::class.java,
+        FdFlagProbe.Flags::class.java,
+        FdFlagProbe.Error::class.java,
         IoSocketState::class.java,
         PendingDbCommit::class.java,
         BlindSpotRules::class.java,
         IoSyscallObservation::class.java,
         IoEventMeta::class.java,
+        IoEffectMeta::class.java,
         NonBlockingPurityEvaluator::class.java,
         NonBlockingObservation::class.java,
         NonBlockingEventMeta::class.java,

@@ -303,4 +303,27 @@ class TestingJavaApiTest {
         }
         TestProfiler.resetToIdle();
     }
+
+    @Test
+    void ioBoundaryJvmEffectParityBuilderMethodsWorkFromJava() {
+        IoBoundarySpec spec = IoBoundarySpec.builder()
+                .scopeName("java-effect-parity")
+                .forbidDiskWritesOnly()
+                .forbidProcessExec()
+                .forbidLeakedExecFds()
+                .forbidUnixDomainSockets()
+                .forbidBindListen()
+                .forbidAccept()
+                .forbidDatagramSockets()
+                .forbidNativeLibraryLoads()
+                .build();
+        assertTrue(spec.getForbidDiskWritesOnly());
+        assertTrue(spec.getForbidProcessExec());
+        assertTrue(spec.getForbidLeakedExecFds());
+        assertTrue(spec.getForbidUnixDomainSockets());
+        assertTrue(spec.getForbidBindListen());
+        assertTrue(spec.getForbidAccept());
+        assertTrue(spec.getForbidDatagramSockets());
+        assertTrue(spec.getForbidNativeLibraryLoads());
+    }
 }

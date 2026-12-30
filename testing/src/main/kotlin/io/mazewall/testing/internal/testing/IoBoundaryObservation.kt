@@ -83,6 +83,14 @@ internal object IoBoundaryDiskFilter {
         }
 }
 
+internal data class IoEffectMeta(
+    val sockDomain: Int = -1,
+    val sockType: Int = -1,
+    val sockaddrFamily: Int = -1,
+    val socketpairDomain: Int = -1,
+    val execFdLeaks: List<IoBoundaryEffectRules.ExecFdLeak> = emptyList(),
+)
+
 internal class IoEventMeta(
     val tid: Int = 0,
     val notifId: Long = 0L,
@@ -92,7 +100,14 @@ internal class IoEventMeta(
     val mmapProt: Int = 0,
     val secondaryPathOperand: String? = null,
     val zeroCopyFds: ZeroCopyFdMetadata? = null,
-)
+    val effectMeta: IoEffectMeta = IoEffectMeta(),
+) {
+    val sockDomain: Int get() = effectMeta.sockDomain
+    val sockType: Int get() = effectMeta.sockType
+    val sockaddrFamily: Int get() = effectMeta.sockaddrFamily
+    val socketpairDomain: Int get() = effectMeta.socketpairDomain
+    val execFdLeaks: List<IoBoundaryEffectRules.ExecFdLeak> get() = effectMeta.execFdLeaks
+}
 
 internal class IoSyscallObservation(
     val syscall: Syscall,

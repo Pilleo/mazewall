@@ -77,6 +77,28 @@ internal class PayloadMemoryReader(
     }
 
     context(arena: NativeArena)
+    fun readSockaddrFamily(
+        tid: Tid,
+        syscall: Syscall,
+        args: LongArray,
+    ): Int {
+        val target = socketTargetPointer(tid, syscall, args)
+        val bytes =
+            target
+                ?.takeIf { (ptr, len) -> ptr != 0L && len >= MIN_SOCKADDR_LEN }
+                ?.let { (ptr, _) -> memoryReader.readBytes(tid, ptr, MIN_SOCKADDR_LEN) }
+                ?.takeIf { it.size >= MIN_SOCKADDR_LEN }
+        return bytes
+            ?.let {
+                ByteBuffer
+                    .wrap(it)
+                    .order(ByteOrder.nativeOrder())
+                    .short
+                    .toInt() and SOCKADDR_FAMILY_MASK
+            } ?: -1
+    }
+
+    context(arena: NativeArena)
     fun readWritePayload(
         tid: Tid,
         syscall: Syscall,
@@ -137,6 +159,11 @@ internal class PayloadMemoryReader(
             Syscall.MKDIR,
             Syscall.RMDIR,
             Syscall.TRUNCATE,
+            Syscall.EXECVE,
+            Syscall.CHMOD,
+            Syscall.CHOWN,
+            Syscall.LCHOWN,
+            Syscall.LINK,
             -> args.getOrElse(0) { 0L }
             Syscall.OPENAT,
             Syscall.OPENAT2,
@@ -146,7 +173,14 @@ internal class PayloadMemoryReader(
             Syscall.RENAMEAT,
             Syscall.RENAMEAT2,
             Syscall.MKDIRAT,
+            Syscall.EXECVEAT,
+            Syscall.FCHMODAT,
+            Syscall.FCHMODAT2,
+            Syscall.FCHOWNAT,
+            Syscall.LINKAT,
+            Syscall.SYMLINK,
             -> args.getOrElse(1) { 0L }
+            Syscall.SYMLINKAT -> args.getOrElse(SYMLINKAT_LINKPATH_ARG_INDEX) { 0L }
             else -> 0L
         }
 
@@ -155,9 +189,12 @@ internal class PayloadMemoryReader(
         args: LongArray,
     ): Long =
         when (syscall) {
-            Syscall.RENAME -> args.getOrElse(1) { 0L }
+            Syscall.RENAME,
+            Syscall.LINK,
+            -> args.getOrElse(1) { 0L }
             Syscall.RENAMEAT,
             Syscall.RENAMEAT2,
+            Syscall.LINKAT,
             -> args.getOrElse(RENAMEAT_NEWPATH_ARG_INDEX) { 0L }
             else -> 0L
         }
@@ -169,7 +206,9 @@ internal class PayloadMemoryReader(
         args: LongArray,
     ): Pair<Long, Int>? =
         when (syscall) {
-            Syscall.CONNECT -> args.getOrElse(1) { 0L } to args.getOrElse(2) { 0L }.toInt()
+            Syscall.CONNECT,
+            Syscall.BIND,
+            -> args.getOrElse(1) { 0L } to args.getOrElse(2) { 0L }.toInt()
             Syscall.SENDTO ->
                 args.getOrElse(SENDTO_ADDR_ARG_INDEX) { 0L } to args.getOrElse(SENDTO_ADDRLEN_ARG_INDEX) { 0L }.toInt()
             Syscall.SENDMSG -> readSendmsgTargetPointer(tid, args.getOrElse(1) { 0L })
@@ -368,6 +407,16 @@ internal class PayloadMemoryReader(
             Syscall.MKDIRAT,
             Syscall.RMDIR,
             Syscall.TRUNCATE,
+            Syscall.CHMOD,
+            Syscall.FCHMODAT,
+            Syscall.FCHMODAT2,
+            Syscall.CHOWN,
+            Syscall.LCHOWN,
+            Syscall.FCHOWNAT,
+            Syscall.LINK,
+            Syscall.LINKAT,
+            Syscall.SYMLINK,
+            Syscall.SYMLINKAT,
             -> true
             Syscall.OPEN -> isWriteFlags(args.getOrElse(1) { 0L }, arch, failClosed)
             Syscall.OPENAT -> isWriteFlags(args.getOrElse(2) { 0L }, arch, failClosed)
@@ -412,7 +461,9 @@ internal class PayloadMemoryReader(
         private const val BITS_PER_BYTE = 8
         private const val OPENAT2_HOW_ARG_INDEX = 2
         private const val OPENAT2_SIZE_ARG_INDEX = 3
+        private const val SYMLINKAT_LINKPATH_ARG_INDEX = 2
         private const val RENAMEAT_NEWPATH_ARG_INDEX = 3
+        private const val SOCKADDR_FAMILY_MASK = 0xFFFF
         private const val HARD_MAX_PAYLOAD_BYTES = 4096
         private const val MAX_IOV_SEGMENTS = 64
         private const val MIN_SOCKADDR_LEN = 2
