@@ -3,39 +3,25 @@
 package io.mazewall.profiler
 
 import io.mazewall.enforcer.api.BaseIntegrationTest
-import io.mazewall.enforcer.api.ContainedExecutors
 import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
 import io.mazewall.enforcer.api.MazewallProcess
-import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.ProcessSandboxSpec
-import io.mazewall.enforcer.state.ContainerState
-import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.engine.LinuxNative
-import io.mazewall.platform.fd.close
 import io.mazewall.platform.process.JavaAgentSelection
 import io.mazewall.platform.process.JvmChildProcess
 import io.mazewall.platform.process.JvmChildSpec
-import io.mazewall.platform.process.RealProcessLauncher
-import io.mazewall.platform.seccomp.BpfInstruction
-import io.mazewall.platform.seccomp.BpfSimulator
 import io.mazewall.platform.seccomp.SeccompNotification
-import io.mazewall.platform.socket.PrivateUnixEndpoint
-import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.subprocess.ChildStdio
 import io.mazewall.platform.subprocess.InheritedChildLaunchSpec
 import io.mazewall.platform.subprocess.InheritedFdChildProcess
 import io.mazewall.platform.subprocess.SubprocessEpollPoller
 import io.mazewall.platform.syscall.Arch
-import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.platform.syscall.SyscallGroups
 import io.mazewall.profiler.api.IoUringVisibility
 import io.mazewall.profiler.api.MazewallProfiler
 import io.mazewall.profiler.api.NetworkEndpoint
 import io.mazewall.profiler.api.ProfileDocument
-import io.mazewall.profiler.api.SbobEffect
-import io.mazewall.profiler.api.ScopedProfiler
 import io.mazewall.profiler.compiler.BobCompiler
 import io.mazewall.profiler.compiler.StraceLogParser
 import io.mazewall.profiler.internal.engine.ProfilerPreparationMain
@@ -52,46 +38,15 @@ import java.net.ServerSocket
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
-import java.time.Duration
 import java.util.concurrent.TimeUnit
 
 /**
- * Dogfooding integration checks verifying Mazewall's own policy assessment/simulation,
- * metamorphic profile-compile-enforce round-trips, child JVM capability ceilings,
- * differential `strace -f` parity, and leak-free `seccomp notify` descriptor handling.
+ * Dogfooding integration checks verifying Mazewall's metamorphic profile-compile-enforce
+ * round-trips, child JVM capability ceilings, differential `strace -f` parity, and leak-free
+ * `seccomp notify` descriptor handling.
  */
 @EnabledIfLinuxAndSupported
 class ProfilerDogfoodingIntegrationTest : BaseIntegrationTest() {
-    @Test
-    fun `ScopedProfiler verifies policy assessment and BPF simulation stay offline with zero io_uring`() {
-        assumeTrue(ScopedProfiler.isSupported(), "ScopedProfiler (Layer 1) unavailable on this host")
-        val arch = Arch.current()
-        val sbob =
-            ScopedProfiler.capture("mazewall-policy-assess-offline") {
-                val policy = ProcessPolicyBuilder
-                    .denyList()
-                    .allowNonThreadClone()
-                    .blockNetwork()
-                    .build()
-                val assessment = ContainedExecutors.assessOnProcess(policy)
-                assertTrue(assessment.toString().isNotEmpty(), "Process assessment must return a summary")
-                val state = ContainerState().withAppliedFilter(policy.definition)
-                val verdict =
-                    BpfSimulator.simulate(
-                        listOf(BpfInstruction.Ret(SeccompAction.ACT_ALLOW)),
-                        Syscall.SOCKET.numberFor(arch),
-                        arch,
-                    )
-                assertEquals(NativeConstants.SECCOMP_RET_ALLOW, verdict)
-                assertTrue(state.filterDepth == 1)
-            }
-        sbob.assertNoTcp()
-        assertTrue(
-            sbob.effects.none { it is SbobEffect.IoUringActivity },
-            "Offline policy assessment must not touch io_uring: ${sbob.effects}",
-        )
-    }
-
     @Test
     fun `MazewallProfiler profileProcess on true binary satisfies structural BoB and FD invariants`() {
         val trueBin = findExecutable("/bin/true", "/usr/bin/true") ?: return

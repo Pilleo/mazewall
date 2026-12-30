@@ -3,7 +3,6 @@ package io.mazewall.profiler
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.BillOfBehavior
-import io.mazewall.profiler.api.ConnectResolution
 import io.mazewall.profiler.api.EbpfLoad
 import io.mazewall.profiler.api.IncompleteProfileException
 import io.mazewall.profiler.api.NetworkEndpoint
@@ -19,6 +18,7 @@ import io.mazewall.profiler.api.ProfilingResult
 import io.mazewall.profiler.api.StackAttribution
 import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.compiler.BobCompiler
+import io.mazewall.profiler.internal.decoder.ConnectResolution
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith

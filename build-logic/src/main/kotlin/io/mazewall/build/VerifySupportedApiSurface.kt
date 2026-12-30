@@ -88,6 +88,21 @@ object SupportedApiSurfacePolicy {
                     "io/mazewall/ffi/",
                     "io/mazewall/seccomp/",
                 ),
+            "testing/api/testing.api" to
+                listOf(
+                    "io/mazewall/testing/internal/",
+                    "io/mazewall/testing/ffi/",
+                    "io/mazewall/profiler/internal/",
+                    "io/mazewall/profiler/ffi/",
+                    "io/mazewall/portal/internal/",
+                    "io/mazewall/portal/spi/",
+                    "io/mazewall/sbob/core/internal/",
+                    "io/mazewall/sbob/schema/internal/",
+                    "io/mazewall/ffi/",
+                    "io/mazewall/seccomp/",
+                    "io/mazewall/landlock/",
+                    "java/lang/foreign/",
+                ),
             "sbob/schema/api/schema.api" to
                 listOf(
                     "io/mazewall/sbob/schema/internal/",

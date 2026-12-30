@@ -17,6 +17,7 @@ ARTIFACT_COORDS: tuple[tuple[str, str], ...] = (
     ("io/mazewall", "schema"),
     ("io/mazewall", "enforcer"),
     ("io/mazewall", "profiler"),
+    ("io/mazewall", "testing"),
     ("io/mazewall", "sbob-annotations"),
     ("io/mazewall", "sbob-core"),
     ("io/mazewall", "sbob-graalvm-feature"),

@@ -29,7 +29,6 @@ import io.mazewall.platform.seccomp.daemon.ReceiveOutcome
 import io.mazewall.platform.seccomp.daemon.UserNotifReceive
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.Syscall
-import io.mazewall.profiler.api.ConnectResolution
 import io.mazewall.profiler.api.ObservationCorrelation
 import io.mazewall.profiler.api.ObservationSource
 import io.mazewall.profiler.api.ProfileObservation
@@ -37,6 +36,8 @@ import io.mazewall.profiler.api.StackFrameDetail
 import io.mazewall.profiler.api.SubprocessIoUringMode
 import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.internal.ProfilerSyscallCatalog
+import io.mazewall.profiler.internal.decoder.ConnectResolution
+import io.mazewall.profiler.internal.decoder.OpenHowFlagDecoder
 import io.mazewall.profiler.internal.stackslot.JvmtiStackSlotReader
 import io.mazewall.profiler.internal.stackslot.SlotBindingKind
 import io.mazewall.profiler.internal.stackslot.StackSlotClassFileLineResolver
@@ -791,9 +792,7 @@ internal class SubprocessUserNotifCollector(
             buildMap {
                 for (syscall in SubprocessUserNotifFilter.TRAPPED_SYSCALLS) {
                     val nr = syscall.numberFor(arch)
-                    if (nr >= 0) {
-                        put(nr, syscall)
-                    }
+                    if (nr >= 0) put(nr, syscall)
                 }
             }
     }

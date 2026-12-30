@@ -1,8 +1,8 @@
 package io.mazewall.profiler.internal
 
-import io.mazewall.profiler.api.ConnectResolution
 import io.mazewall.profiler.api.PathResolution
 import io.mazewall.profiler.api.TraceEvent
+import io.mazewall.profiler.internal.decoder.ConnectResolution
 import java.util.concurrent.atomic.AtomicLong
 
 internal data class ProfilerRetentionLimits(

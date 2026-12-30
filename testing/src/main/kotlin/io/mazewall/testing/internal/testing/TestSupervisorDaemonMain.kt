@@ -1,0 +1,209 @@
+package io.mazewall.testing.internal.testing
+
+import io.mazewall.ffi.Layouts
+import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.memory.ManagedSegment
+import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.readShort
+import io.mazewall.ffi.memory.writeByte
+import io.mazewall.ffi.memory.writeInt
+import io.mazewall.ffi.memory.writeShort
+import io.mazewall.ffi.networking.SeqpacketSocket
+import io.mazewall.ffi.networking.SupervisorSocketUtils
+import io.mazewall.ffi.networking.UnixPeerCredentials
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.getFdOrThrow
+import io.mazewall.platform.fd.FdOwnership
+import io.mazewall.platform.fd.FdState
+import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.close
+import io.mazewall.platform.lifecycle.Deadline
+import io.mazewall.platform.lifecycle.OpenFlags
+import io.mazewall.platform.seccomp.daemon.SeccompDaemonMainShell
+import io.mazewall.platform.socket.NonblockingUnixStream
+import io.mazewall.platform.socket.SocketIo
+import io.mazewall.platform.subprocess.InheritedFdChildProcess
+import io.mazewall.platform.subprocess.ParentPidfd
+import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.PrctlCommand
+import io.mazewall.seccomp.DaemonSecurityAttestation
+import io.mazewall.seccomp.UserNotifDaemonRole
+
+// @ref: docs/architecture/proposal-testing-profiler.md
+
+/**
+ * Out-of-process `seccomp_unotify` daemon entrypoint for Layer 2 `TestProfiler`.
+ * Expects inherited FD 3 under pre-exec read-only Landlock strictly prior to `PR_SET_DUMPABLE=0`.
+ */
+internal object TestSupervisorDaemonMain {
+    internal const val FD3_FLAG: String = "--fd3"
+    internal const val DAEMON_READY_SENTINEL: String = "MAZEWALL_DAEMON_READY"
+    private const val PROC_SELF_COMM: String = "/proc/self/comm"
+    private const val HANDSHAKE_TIMEOUT_MS: Long = 30_000L
+    private const val POLL_ALIGN: Long = 8L
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        run(args)
+    }
+
+    internal fun run(
+        args: Array<String>,
+        onExit: (Int) -> Unit = { kotlin.system.exitProcess(it) },
+    ) {
+        if (args.size != 1 || args[0] != FD3_FLAG) {
+            System.err.println("Usage: TestSupervisorDaemonMain $FD3_FLAG")
+            onExit(1)
+            return
+        }
+        SeccompDaemonMainShell.run(
+            args = args,
+            onExit = onExit,
+            execute = { _, _ -> runTestSupervisor() },
+        )
+    }
+
+    private fun runTestSupervisor() {
+        val native = LinuxNative.snapshot()
+        val pinnedParent = ParentPidfd.pinCurrentParent(native)
+        try {
+            val clientFd =
+                SeqpacketSocket.adoptInheritedStream(
+                    native,
+                    InheritedFdChildProcess.INHERITED_FD,
+                    InheritedFdChildProcess.MIN_UNRESERVED_FD,
+                )
+            try {
+                UnixPeerCredentials.verifyPeer(native, clientFd, pinnedParent.pid.toLong())
+                // Verify pre-exec read-only Landlock strictly BEFORE PR_SET_DUMPABLE=0.
+                verifyPreExecReadOnlyLandlock(native)
+                val parentPgid =
+                    native.process
+                        .getpgid(pinnedParent.pid)
+                        .getOrThrow("getpgid(parent=${pinnedParent.pid})")
+                        .toInt()
+                DaemonSecurityAttestation.lockAndInstall(
+                    engine = native,
+                    arch = Arch.current(),
+                    role = UserNotifDaemonRole.ProfilerDaemon,
+                    hostTargetPid = pinnedParent.pid,
+                    hostTargetPgid = parentPgid,
+                    installReadOnlyLandlock = false,
+                    lockNonDumpable = true,
+                    verifyProcTaskStatus = true,
+                )
+                println(DAEMON_READY_SENTINEL)
+                System.out.flush()
+                val hello = readTestHello(native, clientFd, pinnedParent.pidfd) ?: return
+                val daemonMode = TestSupervisorDaemonMode(native)
+                val listenerFd =
+                    checkNotNull(SupervisorSocketUtils.recvDescriptor(clientFd, FileDescriptorRole.SeccompNotif, native)) {
+                        "Failed to receive seccomp listener FD in TestSupervisorDaemonMain"
+                    }
+                try {
+                    configureNonBlocking(native, listenerFd)
+                    daemonMode.runLoop(
+                        socketFd = clientFd,
+                        listenerFd = listenerFd,
+                        parentPidfd = pinnedParent.pidfd.value,
+                        initialBypassTids = setOf(hello.inspectorTid, hello.samplerTid),
+                        onLoopReady = {
+                            writeReadyAck(native, clientFd)
+                            configureNonBlocking(native, clientFd)
+                        },
+                    )
+                } finally {
+                    if (listenerFd.isLiveForIo()) listenerFd.close(native.fileSystem)
+                }
+            } finally {
+                if (clientFd.isLiveForIo()) clientFd.close(native.fileSystem)
+            }
+        } finally {
+            pinnedParent.close(native)
+        }
+    }
+
+    private fun readTestHello(
+        native: NativeEngine,
+        clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+        parentPidfd: FileDescriptor<FileDescriptorRole.Pid, FdState.Open, FdOwnership.Owned>,
+    ): TestSupervisorHello? =
+        NativeArena.ofConfined().use { arena ->
+            val buf = arena.allocate(TestSupervisorProtocol.HELLO_SIZE_BYTES.toLong())
+            val pfds = arena.allocate(Layouts.POLLFD_SIZE * 2L, POLL_ALIGN)
+            pfds.writeInt(Layouts.POLLFD_FD_OFFSET, clientFd.value)
+            pfds.writeShort(Layouts.POLLFD_EVENTS_OFFSET, NativeConstants.POLLIN)
+            pfds.writeInt(Layouts.POLLFD_SIZE + Layouts.POLLFD_FD_OFFSET, parentPidfd.value)
+            pfds.writeShort(Layouts.POLLFD_SIZE + Layouts.POLLFD_EVENTS_OFFSET, NativeConstants.POLLIN)
+            var parentExited = false
+            SocketIo
+                .readFully(native.memory, clientFd, buf, TestSupervisorProtocol.HELLO_SIZE_BYTES.toLong(), Deadline.afterMillis(HANDSHAKE_TIMEOUT_MS)) { timeoutMs ->
+                    pfds.writeShort(Layouts.POLLFD_REVENTS_OFFSET, 0)
+                    pfds.writeShort(Layouts.POLLFD_SIZE + Layouts.POLLFD_REVENTS_OFFSET, 0)
+                    val res = native.raw.poll(pfds, 2L, timeoutMs)
+                    if (res is LinuxNative.SyscallResult.Success &&
+                        pfds.readShort(Layouts.POLLFD_SIZE + Layouts.POLLFD_REVENTS_OFFSET).toInt() != 0
+                    ) {
+                        parentExited = true
+                        return@readFully LinuxNative.SyscallResult.Error(NativeConstants.EPIPE, rawValue = -1L)
+                    }
+                    res
+                }.let { result ->
+                    if (parentExited) return@use null
+                    result.getOrThrow("read test-supervisor HELLO")
+                }
+            val bytes = ByteArray(TestSupervisorProtocol.HELLO_SIZE_BYTES)
+            ManagedSegment.copy(buf, 0L, bytes, 0, bytes.size)
+            TestSupervisorProtocol.decodeHello(bytes)
+        }
+
+    private fun writeReadyAck(
+        native: NativeEngine,
+        clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+    ) {
+        NativeArena.ofConfined().use { arena ->
+            val ack = arena.allocate(1L)
+            ack.writeByte(0L, TestSupervisorProtocol.READY_ACK_BYTE)
+            SocketIo.writeFully(native.memory, clientFd, ack, 1L).getOrThrow("write test-supervisor READY_ACK")
+        }
+    }
+
+    private fun configureNonBlocking(
+        native: NativeEngine,
+        fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+    ) {
+        val _ = NonblockingUnixStream.setNonblocking(native.raw, fd).getOrThrow("fcntl(F_SETFL, O_NONBLOCK)")
+    }
+
+    /**
+     * Fails closed unless pre-exec read-only Landlock is already active on this process:
+     * `PR_GET_NO_NEW_PRIVS == 1` and `open("/proc/self/comm", O_WRONLY | O_CLOEXEC) == EACCES`.
+     */
+    internal fun verifyPreExecReadOnlyLandlock(native: NativeEngine) {
+        val nnp = native.process.prctl(PrctlCommand.GetNoNewPrivs)
+        check(nnp is LinuxNative.SyscallResult.Success && nnp.value == 1L) {
+            "Pre-exec Landlock attestation failed: PR_GET_NO_NEW_PRIVS is not 1 ($nnp)"
+        }
+        val result =
+            NativeArena.ofConfined().use { arena ->
+                native.fileSystem.open(
+                    arena.allocateFrom(PROC_SELF_COMM),
+                    OpenFlags(NativeConstants.O_WRONLY or NativeConstants.O_CLOEXEC),
+                    0,
+                )
+            }
+        when (result) {
+            is LinuxNative.SyscallResult.Success -> {
+                result.getFdOrThrow("proc self comm write_file probe", FileDescriptorRole.Generic).close(native.fileSystem)
+                error("Pre-exec Landlock attestation failed: write probe unexpectedly succeeded on $PROC_SELF_COMM")
+            }
+            is LinuxNative.SyscallResult.Error -> {
+                check(result.errno == NativeConstants.EACCES) {
+                    "Pre-exec Landlock attestation failed: expected EACCES on $PROC_SELF_COMM but got errno=${result.errno}"
+                }
+            }
+        }
+    }
+}

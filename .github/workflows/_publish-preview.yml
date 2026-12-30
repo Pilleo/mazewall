@@ -67,6 +67,7 @@ jobs:
                   :sbob:micronaut:publishMavenJavaPublicationToStagingRepository
                   :enforcer:publishMavenJavaPublicationToStagingRepository
                   :profiler:publishMavenJavaPublicationToStagingRepository
+                  :testing:publishMavenJavaPublicationToStagingRepository
                   --no-build-cache --no-configuration-cache --no-daemon --console=plain
             - name: Verify Staged Preview Quickstarts
               env:

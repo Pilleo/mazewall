@@ -281,7 +281,8 @@ tasks.register<ShrinkTestReflectionRatchet>("shrinkTestReflectionRatchet") {
 }
 
 val discoveredJpmsModulePaths = JpmsModuleDiscoveryPolicy.discoverJpmsModulePaths(layout.projectDirectory.asFile.toPath())
-val rootClasspathJpmsModulePaths = setOf(":platform", ":sbob:schema", ":enforcer", ":profiler", ":portals:runtime", ":portals:worker", ":portals:processor", ":portals:testing")
+// :portals:testing shares Gradle project name "testing" with :testing under group io.mazewall, so keep it on the isolated non-transitive JPMS configuration.
+val rootClasspathJpmsModulePaths = setOf(":platform", ":sbob:schema", ":enforcer", ":profiler", ":testing", ":portals:runtime", ":portals:worker", ":portals:processor")
 val coreJpmsModulePaths = discoveredJpmsModulePaths.filterTo(linkedSetOf()) { it in rootClasspathJpmsModulePaths }
 val sbobJpmsModulePaths = discoveredJpmsModulePaths.filterTo(linkedSetOf()) { it !in rootClasspathJpmsModulePaths }
 val sbobJpmsModules =
@@ -355,6 +356,7 @@ val verifyJpmsModules =
                     setOf(
                         "io.mazewall.profiler.api",
                     ),
+                "io.mazewall.testing" to setOf("io.mazewall.testing.api"),
                 "io.mazewall.portal.runtime" to setOf("io.mazewall.portal", "io.mazewall.portal.wire"),
                 "io.mazewall.portal.worker" to setOf("io.mazewall.portal.worker"),
                 "io.mazewall.portal.processor" to setOf("io.mazewall.portal.processor"),
@@ -452,7 +454,7 @@ val verifyAgentRouting =
         )
         linkedMarkdownFiles.from(
             fileTree(layout.projectDirectory) {
-                include("*.md", "docs/**/*.md", "enforcer/README.md", "platform/README.md", "profiler/README.md", "portals/**/README.md", "sbob/**/README.md")
+                include("*.md", "docs/**/*.md", "enforcer/README.md", "platform/README.md", "profiler/README.md", "testing/README.md", "portals/**/README.md", "sbob/**/README.md")
                 exclude("**/build/**", "**/.gradle/**", "**/.git/**", "**/vendor/**", "**/node_modules/**")
             },
         )

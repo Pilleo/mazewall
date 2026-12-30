@@ -24,6 +24,7 @@ dependencies {
     testImplementation(project(":platform"))
     implementation(project(":enforcer"))
     implementation(project(":profiler"))
+    implementation(project(":testing"))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
     testImplementation(kotlin("test"))

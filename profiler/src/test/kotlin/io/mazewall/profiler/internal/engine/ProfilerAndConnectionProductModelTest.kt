@@ -7,10 +7,10 @@ import io.mazewall.platform.fd.FdEpoch
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.TestFileDescriptors
 import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.profiler.api.ConnectResolution
 import io.mazewall.profiler.api.PathResolution
 import io.mazewall.profiler.api.SyscallEvent
 import io.mazewall.profiler.api.SyscallEventState
+import io.mazewall.profiler.internal.decoder.ConnectResolution
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue

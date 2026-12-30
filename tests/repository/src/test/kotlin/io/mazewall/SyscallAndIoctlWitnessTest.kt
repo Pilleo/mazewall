@@ -126,6 +126,7 @@ internal class SyscallAndIoctlWitnessTest {
                 "platform",
                 "enforcer",
                 "profiler",
+                "testing",
                 "portals/runtime",
                 "portals/codegen",
                 "portals/worker",

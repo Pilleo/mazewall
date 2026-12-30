@@ -3,8 +3,8 @@ package io.mazewall.profiler.internal.engine
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.MazewallException
 import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.profiler.api.ConnectResolution
-import io.mazewall.profiler.internal.SockaddrDecoder
+import io.mazewall.profiler.internal.decoder.ConnectResolution
+import io.mazewall.profiler.internal.decoder.SockaddrDecoder
 
 /** Remote reads stay in the owned preparation helper; decoding itself is heap-only and pure. */
 internal class ConnectAddressResolver(

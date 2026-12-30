@@ -653,7 +653,7 @@ standard-library:
             - "io.mazewall.profiler.api.HotSpotProfilingSession"
             - "io.mazewall.profiler.api.MazewallProfiler"
             - "io.mazewall.profiler.api.ProfiledExecutor"
-            - "io.mazewall.profiler.api.ScopeHandle"
+            - "io.mazewall.testing.api.ScopeHandle"
             # JDK InputStream/OutputStream/ExecutorService or public SubprocessChannel adapters whose ownership transfers to callers
             - "io.mazewall.enforcer.internal.ContainedExecutorWrapper"
             - "io.mazewall.enforcer.subprocess.RealSandboxedProcess"
@@ -662,7 +662,7 @@ standard-library:
             - "io.mazewall.platform.subprocess.SubprocessPipeInputStream"
             - "io.mazewall.platform.subprocess.SubprocessPipeOutputStream"
             - "io.mazewall.profiler.internal.NativeSocketInputStream"
-            - "io.mazewall.profiler.internal.scoped.ScopedBehaviorEngine.ActiveScopeHandle"
+            - "io.mazewall.testing.internal.scoped.ScopedBehaviorEngine.ActiveScopeHandle"
     MultilineRawStringIndentation:
         active: false
         indentSize: 4

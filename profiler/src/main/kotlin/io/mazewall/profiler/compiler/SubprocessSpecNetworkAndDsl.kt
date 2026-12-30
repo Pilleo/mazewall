@@ -6,10 +6,10 @@ import io.mazewall.enforcer.api.ProcessNetworkPolicy
 import io.mazewall.enforcer.api.ProcessSandboxSpec
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.BillOfBehavior
-import io.mazewall.profiler.api.ConnectResolution
 import io.mazewall.profiler.api.NetworkEndpoint
 import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.api.kotlinStringLiteral
+import io.mazewall.profiler.internal.decoder.ConnectResolution
 import java.net.InetAddress
 import java.nio.file.Path
 

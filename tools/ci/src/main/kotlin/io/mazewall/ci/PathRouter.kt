@@ -20,6 +20,7 @@ internal enum class BaselineKernelTarget(
 ) {
     FULL(":kernelCheck"),
     PROFILER(":profiler:kernelCheck"),
+    TESTING(":testing:kernelCheck"),
     PORTALS_WORKER(":portals:worker:kernelCheck"),
     PORTALS_RUNTIME(":portals:runtime:kernelCheck"),
     SBOB_AGENT(":sbob:agent:kernelCheck"),
@@ -250,6 +251,7 @@ internal object PathRouter {
             listOf(
                 "portals/",
                 "profiler/",
+                "testing/",
                 "profiler-jvmti-ebpf/",
                 "test-support/containers/",
                 "sbob/",
@@ -427,7 +429,8 @@ internal object PathRouter {
             path.startsWith("platform/") ||
             ENFORCER_PREFIXES.any(path::startsWith) ||
             path.startsWith("test-support/") ||
-            isKotlinProfilerPath(path)
+            isKotlinProfilerPath(path) ||
+            path.startsWith("testing/")
         ) {
             return IntegrationsFlags(buildLogic = false, springDemos = true, demos = false, consumers = false, tierE = true)
         }
@@ -480,10 +483,13 @@ internal object PathRouter {
             return listOf(BaselineKernelTarget.FULL)
         }
         if (path.startsWith("sbob/schema/")) {
-            return listOf(BaselineKernelTarget.PROFILER) + SBOB_KERNEL_TARGETS
+            return listOf(BaselineKernelTarget.PROFILER, BaselineKernelTarget.TESTING) + SBOB_KERNEL_TARGETS
+        }
+        if (path.startsWith("testing/")) {
+            return listOf(BaselineKernelTarget.TESTING)
         }
         if (isProfilerKernelPath(path)) {
-            return listOf(BaselineKernelTarget.PROFILER)
+            return listOf(BaselineKernelTarget.PROFILER, BaselineKernelTarget.TESTING)
         }
         if (isPortalsKernelPath(path)) {
             return listOf(BaselineKernelTarget.PORTALS_WORKER, BaselineKernelTarget.PORTALS_RUNTIME)

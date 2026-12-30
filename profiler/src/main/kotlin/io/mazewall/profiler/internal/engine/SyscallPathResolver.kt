@@ -11,6 +11,7 @@ import io.mazewall.profiler.api.SyscallEvent
 import io.mazewall.profiler.api.SyscallEventState
 import io.mazewall.profiler.api.combinePathResolution
 import io.mazewall.profiler.api.pathOperands
+import io.mazewall.profiler.internal.decoder.OpenHowFlagDecoder
 
 private const val STATX_FLAGS_ARG_INDEX = 2
 private const val FSTATAT_FLAGS_ARG_INDEX = 3

@@ -3,6 +3,8 @@ package io.mazewall.profiler.api
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.internal.ProfilerSyscallCatalog
+import io.mazewall.profiler.internal.decoder.ConnectResolution
+import io.mazewall.profiler.internal.decoder.legacyConnectResolution
 import java.util.Locale
 
 private fun defaultOpenFlagsEvidence(

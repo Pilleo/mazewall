@@ -1,4 +1,5 @@
 package io.mazewall.profiler.api
+
 import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.ffi.enforcer.networking.ListenerStartupReporter
@@ -20,6 +21,7 @@ import io.mazewall.profiler.api.*
 import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.internal.ProfilerDaemonManager
 import io.mazewall.profiler.internal.ProfilerRetentionLimits
+import io.mazewall.profiler.internal.decoder.ConnectResolution
 import io.mazewall.profiler.internal.engine.ProfilerInstallerInterface
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout

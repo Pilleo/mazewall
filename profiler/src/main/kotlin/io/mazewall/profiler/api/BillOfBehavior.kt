@@ -20,6 +20,7 @@ import io.mazewall.profiler.internal.ObservedOpenDetailDto
 import io.mazewall.profiler.internal.SbobObservationEvidenceDto
 import io.mazewall.profiler.internal.StackFrameDto
 import io.mazewall.profiler.internal.StackProfileEntryDto
+import io.mazewall.profiler.internal.decoder.ConnectResolution
 import io.mazewall.profiler.internal.engine.TraceEventKey
 import io.mazewall.profiler.internal.engine.behavioralKey
 import io.mazewall.sbob.schema.RuntimeProfileCodec
@@ -543,11 +544,10 @@ public class BillOfBehavior internal constructor(
                 val openEvidence = if (includeOpenFlagsEvidence) (event as? TraceEvent.Open)?.openFlagsEvidence else null
                 val flagValue = openEvidence?.value ?: genericOpenFlags(event, includeOpenFlagsEvidence, openEvidence)
                 val unknownFlags =
-                    (openEvidence as? OpenFlagsEvidence.Incomplete)
-                        ?.unknownSymbols
-                        .orEmpty()
-                        .sorted()
-                        .toSet()
+                    when (openEvidence) {
+                        is OpenFlagsEvidence.Incomplete -> openEvidence.unknownSymbols.toSortedSet()
+                        is OpenFlagsEvidence.Complete, null -> emptySet()
+                    }
                 val resolvedEndpoint = (event.connectResolution as? ConnectResolution.Resolved)?.endpoint
                 val isBind = event.syscallName.equals("BIND", ignoreCase = true)
                 val bindEndpointStr = if (isBind) formatBindEndpoint(resolvedEndpoint) else null

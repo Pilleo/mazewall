@@ -1,7 +1,7 @@
 package io.mazewall.profiler.internal
 
-import io.mazewall.profiler.api.ConnectResolution
 import io.mazewall.profiler.api.NetworkEndpoint
+import io.mazewall.profiler.internal.decoder.ConnectResolution
 import java.io.DataInputStream
 import java.io.DataOutputStream
 

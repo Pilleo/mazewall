@@ -1,0 +1,471 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
+package io.mazewall.testing.testing
+
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.syscall.Syscall
+import io.mazewall.testing.internal.testing.ActiveTaskRegistry
+import io.mazewall.testing.internal.testing.LiveStackCorrelator
+import io.mazewall.testing.internal.testing.RuntimeBarrierReleaseSink
+import io.mazewall.testing.internal.testing.SyscallBarrierCoordinator
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.LockSupport
+
+class ActiveTaskAndCorrelatorHardeningTest {
+    @Test
+    fun `disambiguates 15-char truncated pool using trappedSyscall so Thread sleep and Net poll never blame Java worker`() {
+        ActiveTaskRegistry.clearForTest()
+        val ready = CountDownLatch(3)
+        val stop = AtomicBoolean(false)
+        val lock = Any()
+        val lockHeld = CountDownLatch(1)
+
+        val lockHolder =
+            Thread.ofPlatform().name("lock-holder").start {
+                synchronized(lock) {
+                    lockHeld.countDown()
+                    while (!stop.get()) {
+                        LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(10L))
+                    }
+                }
+            }
+        val javaWorker =
+            Thread.ofPlatform().name("pay-pool-worker-java").start {
+                ready.countDown()
+                var acc = 0L
+                while (!stop.get()) {
+                    acc += System.nanoTime() and 1L
+                }
+                if (acc == -1L) println(acc)
+            }
+        val sleepingWorker =
+            Thread.ofPlatform().name("pay-pool-worker-sleep").start {
+                ready.countDown()
+                while (!stop.get()) {
+                    try {
+                        TimeUnit.SECONDS.sleep(2L)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                }
+            }
+        val blockedWorker =
+            Thread.ofPlatform().name("pay-pool-worker-block").start {
+                lockHeld.await(5L, TimeUnit.SECONDS)
+                ready.countDown()
+                synchronized(lock) {
+                    // Acquired only after test stops lockHolder.
+                }
+            }
+
+        try {
+            assertTrue(ready.await(5L, TimeUnit.SECONDS))
+            awaitState(sleepingWorker, Thread.State.TIMED_WAITING)
+            awaitState(blockedWorker, Thread.State.BLOCKED)
+
+            val sleepCorr =
+                ActiveTaskRegistry.resolveAtFreeze(
+                    tid = 999_901,
+                    osThreadNameOverride = "pay-pool-worker",
+                    captureStack = true,
+                    trappedSyscall = Syscall.CLOCK_NANOSLEEP,
+                )
+            assertEquals("pay-pool-worker-sleep", sleepCorr.threadName)
+            assertTrue(sleepCorr.stackTrace.isNotEmpty())
+
+            val writeCorr =
+                ActiveTaskRegistry.resolveAtFreeze(
+                    tid = 999_902,
+                    osThreadNameOverride = "pay-pool-worker",
+                    captureStack = true,
+                    trappedSyscall = Syscall.WRITE,
+                )
+            assertEquals("pay-pool-worker-java", writeCorr.threadName)
+        } finally {
+            stop.set(true)
+            sleepingWorker.interrupt()
+            LockSupport.unpark(lockHolder)
+            javaWorker.join(5_000L)
+            sleepingWorker.join(5_000L)
+            lockHolder.join(5_000L)
+            blockedWorker.join(5_000L)
+            LiveStackCorrelator.stopSamplerForShutdown()
+            ActiveTaskRegistry.clearForTest()
+        }
+    }
+
+    @Test
+    fun `frame classifier matches className and methodName, preserves user Queue poll, and prefers syscall-family native frames`() {
+        val epollWait = StackTraceElement("sun.nio.ch.EPoll", "wait", "EPoll.java", -2)
+        val nettyEpollWait = StackTraceElement("io.netty.channel.epoll.Native", "epollWaitNow", "Native.java", -2)
+        val kqueuePoll = StackTraceElement("sun.nio.ch.KQueue", "poll", "KQueue.java", -2)
+        val unsafePark = StackTraceElement("jdk.internal.misc.Unsafe", "park", "Unsafe.java", -2)
+        val objectWait0 = StackTraceElement("java.lang.Object", "wait0", "Object.java", -2)
+        val threadSleep = StackTraceElement("java.lang.Thread", "sleepNanos0", "Thread.java", -2)
+        val netPoll = StackTraceElement("sun.nio.ch.Net", "poll", "Net.java", -2)
+        val userQueuePoll = StackTraceElement("java.util.ArrayDeque", "poll", "ArrayDeque.java", 480)
+        val userMyWait = StackTraceElement("com.acme.OrderService", "wait", "OrderService.kt", 42)
+        val fileRead = StackTraceElement("java.io.FileInputStream", "readBytes", "FileInputStream.java", -2)
+        val javaCompute = StackTraceElement("com.acme.OrderService", "compute", "OrderService.kt", 88)
+
+        assertTrue(LiveStackCorrelator.isIdlePlatformWaitFrame(epollWait, Syscall.POLL))
+        assertTrue(LiveStackCorrelator.isIdlePlatformWaitFrame(nettyEpollWait, Syscall.WRITE))
+        assertTrue(LiveStackCorrelator.isIdlePlatformWaitFrame(kqueuePoll, Syscall.POLL))
+        assertTrue(LiveStackCorrelator.isIdlePlatformWaitFrame(unsafePark, Syscall.NANOSLEEP))
+        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(unsafePark, Syscall.FUTEX))
+        assertTrue(LiveStackCorrelator.isIdlePlatformWaitFrame(objectWait0, Syscall.WRITE))
+        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(objectWait0, Syscall.FUTEX))
+
+        // Thread.sleep and Net.poll are idle ONLY for non-matching syscalls; user Queue.poll/MyClass.wait are NEVER idle.
+        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(threadSleep, Syscall.NANOSLEEP))
+        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(threadSleep, Syscall.CLOCK_NANOSLEEP))
+        assertTrue(LiveStackCorrelator.isIdlePlatformWaitFrame(threadSleep, Syscall.WRITE))
+        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(netPoll, Syscall.POLL))
+        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(netPoll, Syscall.PPOLL))
+        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(netPoll, Syscall.SELECT))
+        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(netPoll, Syscall.PSELECT6))
+        assertTrue(LiveStackCorrelator.isIdlePlatformWaitFrame(netPoll, Syscall.WRITE))
+        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(userQueuePoll, Syscall.WRITE))
+        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(userQueuePoll, Syscall.POLL))
+        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(userMyWait, Syscall.WRITE))
+
+        // Thread.State eligibility excludes BLOCKED always and WAITING/TIMED_WAITING unless sleep/futex.
+        assertFalse(LiveStackCorrelator.isThreadStateEligible(Thread.State.BLOCKED, Syscall.WRITE))
+        assertFalse(LiveStackCorrelator.isThreadStateEligible(Thread.State.BLOCKED, Syscall.NANOSLEEP))
+        assertFalse(LiveStackCorrelator.isThreadStateEligible(Thread.State.TIMED_WAITING, Syscall.WRITE))
+        assertTrue(LiveStackCorrelator.isThreadStateEligible(Thread.State.TIMED_WAITING, Syscall.NANOSLEEP))
+        assertFalse(LiveStackCorrelator.isThreadStateEligible(Thread.State.WAITING, Syscall.NANOSLEEP))
+        assertTrue(LiveStackCorrelator.isThreadStateEligible(Thread.State.WAITING, Syscall.FUTEX))
+
+        val workerA = Thread.ofPlatform().name("pool-w-1").unstarted {}
+        val workerB = Thread.ofPlatform().name("pool-w-2").unstarted {}
+
+        // Net.poll on POLL beats Java Queue.poll worker cleanly.
+        val pollPicked =
+            LiveStackCorrelator.selectUniqueActiveCandidate(
+                listOf(
+                    LiveStackCorrelator.ResolvedUnregisteredThread(workerA, listOf(userQueuePoll)),
+                    LiveStackCorrelator.ResolvedUnregisteredThread(workerB, listOf(netPoll)),
+                ),
+                trappedSyscall = Syscall.POLL,
+            )
+        assertSame(workerB, pollPicked?.thread)
+
+        // Thread.sleepNanos0 on NANOSLEEP beats even another native I/O worker cleanly.
+        val sleepPicked =
+            LiveStackCorrelator.selectUniqueActiveCandidate(
+                listOf(
+                    LiveStackCorrelator.ResolvedUnregisteredThread(workerA, listOf(fileRead)),
+                    LiveStackCorrelator.ResolvedUnregisteredThread(workerB, listOf(threadSleep)),
+                ),
+                trappedSyscall = Syscall.NANOSLEEP,
+            )
+        assertSame(workerB, sleepPicked?.thread)
+
+        // Two ambiguous Java workers return null instead of blaming the wrong worker.
+        val ambiguous =
+            LiveStackCorrelator.selectUniqueActiveCandidate(
+                listOf(
+                    LiveStackCorrelator.ResolvedUnregisteredThread(workerA, listOf(userQueuePoll)),
+                    LiveStackCorrelator.ResolvedUnregisteredThread(workerB, listOf(javaCompute)),
+                ),
+                trappedSyscall = Syscall.WRITE,
+            )
+        assertNull(ambiguous)
+    }
+
+    @Test
+    fun `enterTask with non-positive scopeId is a no-op and never masks outer active scopes`() {
+        ActiveTaskRegistry.clearForTest()
+        val selfTid =
+            LinuxNative
+                .snapshot()
+                .process
+                .gettid()
+                .value
+        try {
+            ActiveTaskRegistry.enterTask(0L).use {
+                assertEquals(0L, ActiveTaskRegistry.currentScopeId())
+                assertFalse(ActiveTaskRegistry.resolveAtFreeze(selfTid, captureStack = false).isTaskActive)
+            }
+            ActiveTaskRegistry.enterTask(-7L).use {
+                assertEquals(0L, ActiveTaskRegistry.currentScopeId())
+                assertFalse(ActiveTaskRegistry.resolveAtFreeze(selfTid, captureStack = false).isTaskActive)
+            }
+
+            ActiveTaskRegistry.openScope().use { outer ->
+                ActiveTaskRegistry.enterTask(0L).use {
+                    assertEquals(outer.scopeId, ActiveTaskRegistry.currentScopeId())
+                    val corr = ActiveTaskRegistry.resolveAtFreeze(selfTid, captureStack = false)
+                    assertTrue(corr.isTaskActive)
+                    assertEquals(outer.scopeId, corr.scopeId)
+                }
+                ActiveTaskRegistry.enterTask(-1L).use {
+                    assertEquals(outer.scopeId, ActiveTaskRegistry.currentScopeId())
+                    val corr = ActiveTaskRegistry.resolveAtFreeze(selfTid, captureStack = false)
+                    assertTrue(corr.isTaskActive)
+                    assertEquals(outer.scopeId, corr.scopeId)
+                }
+            }
+        } finally {
+            ActiveTaskRegistry.clearForTest()
+        }
+    }
+
+    @Test
+    fun `evicts dead platformBindings, stale CarrierDirectory reverse entries, and mismatched knownName across tid reuse`() {
+        ActiveTaskRegistry.clearForTest()
+        val dir = ActiveTaskRegistry.CarrierDirectory()
+        dir.record(100, "pool-1-thread-1")
+        assertEquals("pool-1-thread-1", dir.nameFor(100))
+        assertEquals(100, dir.tidFor("pool-1-thread-1"))
+
+        // TID reuse evicts old reverse name -> tid entry.
+        dir.record(100, "ForkJoinPool-1-worker-2")
+        assertNull(dir.tidFor("pool-1-thread-1"))
+        assertEquals("ForkJoinPool-1-worker-2", dir.nameFor(100))
+        assertEquals(100, dir.tidFor("ForkJoinPool-1-worker-2"))
+
+        // Name reuse evicts old tid -> name entry.
+        dir.record(200, "ForkJoinPool-1-worker-2")
+        assertNull(dir.nameFor(100))
+        assertEquals("ForkJoinPool-1-worker-2", dir.nameFor(200))
+        assertEquals(200, dir.tidFor("ForkJoinPool-1-worker-2"))
+
+        // Valid 15-char prefix match retains entry; mismatching osName evicts both directions.
+        assertEquals("ForkJoinPool-1-worker-2", dir.validatedNameFor(200, "ForkJoinPool-1-"))
+        assertNull(dir.validatedNameFor(200, "other-worker-1"))
+        assertNull(dir.nameFor(200))
+        assertNull(dir.tidFor("ForkJoinPool-1-worker-2"))
+
+        // Non-truncated short osName requires exact equality (prevents "worker-10" matching "worker-1").
+        dir.record(300, "worker-10")
+        assertNull(dir.validatedNameFor(300, "worker-1"))
+        assertNull(dir.nameFor(300))
+
+        // Dead platformBindings entry (unclosed enterTask handle on an exited thread) is evicted on resolveAtFreeze.
+        val scope = ActiveTaskRegistry.openScope()
+        val leakedTid = AtomicInteger(-1)
+        val staleCarrierTid = AtomicInteger(-1)
+        try {
+            val leakedWorker =
+                Thread.ofPlatform().name("leaked-worker-1").start {
+                    leakedTid.set(
+                        LinuxNative
+                            .snapshot()
+                            .process
+                            .gettid()
+                            .value,
+                    )
+                    assertNotNull(ActiveTaskRegistry.enterTask(scope.scopeId))
+                }
+            leakedWorker.join(5_000L)
+            assertFalse(leakedWorker.isAlive)
+
+            val afterDeath =
+                ActiveTaskRegistry.resolveAtFreeze(
+                    tid = leakedTid.get(),
+                    osThreadNameOverride = "reused-worker",
+                    captureStack = false,
+                )
+            assertFalse(afterDeath.isTaskActive)
+            assertNotEquals("leaked-worker-1", afterDeath.threadName)
+
+            // Mismatched knownName in ActiveTaskRegistry's carriers is evicted on TID reuse.
+            val staleWorker =
+                Thread.ofPlatform().name("stale-worker-9").start {
+                    staleCarrierTid.set(
+                        LinuxNative
+                            .snapshot()
+                            .process
+                            .gettid()
+                            .value,
+                    )
+                    ActiveTaskRegistry.enterTask(scope.scopeId).use {
+                        // Recorded (staleCarrierTid <-> "stale-worker-9") in CarrierDirectory.
+                    }
+                }
+            staleWorker.join(5_000L)
+            val reusedCorr =
+                ActiveTaskRegistry.resolveAtFreeze(
+                    tid = staleCarrierTid.get(),
+                    osThreadNameOverride = "ForkJoinPool-1-",
+                    captureStack = false,
+                )
+            assertFalse(reusedCorr.isTaskActive)
+            assertNotEquals("stale-worker-9", reusedCorr.threadName)
+            assertNull(reusedCorr.carrierThreadName)
+        } finally {
+            scope.close()
+            ActiveTaskRegistry.clearForTest()
+        }
+    }
+
+    @Test
+    fun `isScopeActive reflects live open and closed scope states including nested scopes`() {
+        ActiveTaskRegistry.clearForTest()
+        try {
+            assertFalse(ActiveTaskRegistry.isScopeActive(0L))
+            assertFalse(ActiveTaskRegistry.isScopeActive(-1L))
+            assertFalse(ActiveTaskRegistry.isScopeActive(999_999L))
+
+            val manual = ActiveTaskRegistry.openScope()
+            assertTrue(ActiveTaskRegistry.isScopeActive(manual.scopeId))
+            manual.close()
+            assertFalse(ActiveTaskRegistry.isScopeActive(manual.scopeId))
+            ActiveTaskRegistry.removeScope(manual.scopeId)
+            assertFalse(ActiveTaskRegistry.isScopeActive(manual.scopeId))
+
+            var outerId = 0L
+            var innerId = 0L
+            ActiveTaskRegistry.runInScope { outer ->
+                outerId = outer
+                assertTrue(ActiveTaskRegistry.isScopeActive(outer))
+                ActiveTaskRegistry.runInScope { inner ->
+                    innerId = inner
+                    assertTrue(ActiveTaskRegistry.isScopeActive(outer))
+                    assertTrue(ActiveTaskRegistry.isScopeActive(inner))
+                }
+                assertTrue(ActiveTaskRegistry.isScopeActive(outer))
+                assertFalse(ActiveTaskRegistry.isScopeActive(innerId))
+            }
+            assertFalse(ActiveTaskRegistry.isScopeActive(outerId))
+            assertFalse(ActiveTaskRegistry.isScopeActive(innerId))
+        } finally {
+            ActiveTaskRegistry.clearForTest()
+        }
+    }
+
+    @Test
+    fun `RuntimeBarrierReleaseSink prestarted worker releases staggered batches and drains cleanly on cancel`() {
+        val released = CopyOnWriteArrayList<Long>()
+        val sink = RuntimeBarrierReleaseSink { batch -> batch.forEach { released += it } }
+        sink.prestartStaggerWorker()
+        sink.scheduleStaggered(delayMillis = 0L, notifIds = longArrayOf(101L, 102L, 103L))
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2L)
+        while (released.size < 3 && System.nanoTime() < deadline) {
+            LockSupport.parkNanos(2_000_000L)
+        }
+        sink.awaitAndDrain()
+        assertEquals(listOf(101L, 102L, 103L), released.toList())
+
+        val unusedReleased = CopyOnWriteArrayList<Long>()
+        val unusedSink = RuntimeBarrierReleaseSink { batch -> batch.forEach { unusedReleased += it } }
+        unusedSink.prestartStaggerWorker()
+        unusedSink.awaitAndDrain()
+        assertTrue(unusedReleased.isEmpty())
+    }
+
+    @Test
+    fun `knownCarrier resolves exact thread identity without mixing active sibling worker stack or logicalThreadId`() {
+        ActiveTaskRegistry.clearForTest()
+        val ready = CountDownLatch(2)
+        val stop = AtomicBoolean(false)
+        val worker1Tid = AtomicInteger(-1)
+        val worker1 =
+            Thread.ofPlatform().name("exact-carrier-pool-1").start {
+                worker1Tid.set(
+                    LinuxNative
+                        .snapshot()
+                        .process
+                        .gettid()
+                        .value,
+                )
+                // Record exact carrier mapping for worker1Tid, then exit task so worker1 is unregistered.
+                ActiveTaskRegistry.runInScope {
+                    assertTrue(ActiveTaskRegistry.currentScopeId() > 0L)
+                }
+                ready.countDown()
+                while (!stop.get()) {
+                    try {
+                        TimeUnit.SECONDS.sleep(2L)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                }
+            }
+        val worker2 =
+            Thread.ofPlatform().name("exact-carrier-pool-2").start {
+                ready.countDown()
+                var acc = 0L
+                while (!stop.get()) {
+                    acc += System.nanoTime() and 1L
+                }
+                if (acc == -1L) println(acc)
+            }
+        try {
+            assertTrue(ready.await(5L, TimeUnit.SECONDS))
+            awaitState(worker1, Thread.State.TIMED_WAITING)
+            val corr =
+                ActiveTaskRegistry.resolveAtFreeze(
+                    tid = worker1Tid.get(),
+                    osThreadNameOverride = "exact-carrier-p",
+                    captureStack = true,
+                    resolveUnregisteredPlatform = true,
+                    trappedSyscall = Syscall.CLOCK_NANOSLEEP,
+                )
+            assertEquals("exact-carrier-pool-1", corr.threadName)
+            assertEquals("exact-carrier-pool-1", corr.carrierThreadName)
+            assertEquals(worker1.threadId(), corr.logicalThreadId)
+            assertNotEquals(worker2.threadId(), corr.logicalThreadId)
+        } finally {
+            stop.set(true)
+            worker1.interrupt()
+            worker1.join(5_000L)
+            worker2.join(5_000L)
+            LiveStackCorrelator.stopSamplerForShutdown()
+            ActiveTaskRegistry.clearForTest()
+        }
+    }
+
+    @Test
+    fun `Continuation doYield is scored as parked and LiveStackCorrelator handles BLOCKED futex, PollSelectorImpl, and evictIfMatches`() {
+        val doYield = StackTraceElement("jdk.internal.vm.Continuation", "doYield", "Continuation.java", -2)
+        val nativeWrite = StackTraceElement("sun.nio.ch.SocketDispatcher", "write0", "SocketDispatcher.java", -2)
+        assertTrue(ActiveTaskRegistry.VirtualStackScoring.isParkedFrame(doYield))
+        val yieldScore = ActiveTaskRegistry.VirtualStackScoring.stackActivityScore(listOf(doYield))
+        val writeScore = ActiveTaskRegistry.VirtualStackScoring.stackActivityScore(listOf(nativeWrite))
+        assertTrue(writeScore > yieldScore, "Native syscall ($writeScore) must outscore Continuation.doYield ($yieldScore)")
+
+        assertTrue(LiveStackCorrelator.isThreadStateEligible(Thread.State.BLOCKED, Syscall.FUTEX))
+        assertTrue(LiveStackCorrelator.isThreadStateEligible(Thread.State.BLOCKED, Syscall.FUTEX_WAITV))
+        assertFalse(LiveStackCorrelator.isThreadStateEligible(Thread.State.BLOCKED, Syscall.WRITE))
+
+        val pollSelector = StackTraceElement("sun.nio.ch.PollSelectorImpl", "poll", "PollSelectorImpl.java", -2)
+        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(pollSelector, Syscall.POLL))
+        assertTrue(LiveStackCorrelator.isIdlePlatformWaitFrame(pollSelector, Syscall.WRITE))
+
+        val dir = ActiveTaskRegistry.CarrierDirectory()
+        dir.record(42, "carrier-old")
+        dir.record(42, "carrier-new")
+        dir.evictIfMatches(42, "carrier-old")
+        assertEquals("carrier-new", dir.nameFor(42))
+        assertEquals(42, dir.tidFor("carrier-new"))
+        dir.evictIfMatches(42, "carrier-new")
+        assertNull(dir.nameFor(42))
+        assertNull(dir.tidFor("carrier-new"))
+    }
+
+    private fun awaitState(
+        thread: Thread,
+        expected: Thread.State,
+    ) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5L)
+        while (System.nanoTime() < deadline) {
+            if (thread.state == expected) return
+            LockSupport.parkNanos(2_000_000L)
+        }
+    }
+}

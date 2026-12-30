@@ -50,6 +50,7 @@ jobs:
                       :platform:compileKotlin :platform:compileJava \
                       :enforcer:compileKotlin :enforcer:compileJava \
                       :profiler:compileKotlin :profiler:compileJava \
+                      :testing:compileKotlin :testing:compileJava \
                       :portals:runtime:compileKotlin :portals:runtime:compileJava \
                       :portals:codegen:compileKotlin \
                       :portals:worker:compileKotlin :portals:worker:compileJava \

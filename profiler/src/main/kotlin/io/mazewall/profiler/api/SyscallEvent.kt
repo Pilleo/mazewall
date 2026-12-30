@@ -1,6 +1,8 @@
 package io.mazewall.profiler.api
 
 import io.mazewall.platform.lifecycle.Tid
+import io.mazewall.profiler.internal.decoder.ConnectResolution
+import io.mazewall.profiler.internal.decoder.legacyConnectResolution
 
 /**
  * States for the syscall event resolution pipeline.

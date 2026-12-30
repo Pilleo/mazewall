@@ -1,6 +1,7 @@
 package io.mazewall.profiler.api
 
 import io.mazewall.platform.lifecycle.Tid
+import io.mazewall.profiler.internal.decoder.ConnectResolution
 import io.mazewall.profiler.internal.engine.SessionEvent
 import io.mazewall.profiler.internal.engine.behavioralKey
 import org.junit.jupiter.api.Assertions.assertEquals

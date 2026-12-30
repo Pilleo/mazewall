@@ -45,6 +45,7 @@ Read the nearest module instructions before changing code:
 - [platform/AGENTS.md](platform/AGENTS.md): FFM layouts, syscall metadata, native-engine isolation.
 - [enforcer/AGENTS.md](enforcer/AGENTS.md): containment, JVM floor, Loom, Landlock, and native safety.
 - [profiler/AGENTS.md](profiler/AGENTS.md): USER_NOTIF, ptrace/Yama, and profiler protocol.
+- [testing/AGENTS.md](testing/AGENTS.md): Layer 1 `ScopedProfiler`, Layer 2 `TestProfiler`, and pre-exec Landlock test supervisor.
 - [portals/runtime/AGENTS.md](portals/runtime/AGENTS.md), [portals/codegen/AGENTS.md](portals/codegen/AGENTS.md), [portals/worker/AGENTS.md](portals/worker/AGENTS.md), [portals/processor/AGENTS.md](portals/processor/AGENTS.md), and [portals/testing/AGENTS.md](portals/testing/AGENTS.md): broker/worker process isolation.
 - [sbob/AGENTS.md](sbob/AGENTS.md): static SBoB analysis, X-Ray scanning, AOT/GraalVM sealing, and runtime agent enforcement.
 

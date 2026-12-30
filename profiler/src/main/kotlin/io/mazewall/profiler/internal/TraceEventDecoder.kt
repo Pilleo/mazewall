@@ -4,8 +4,8 @@ import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.profiler.api.SyscallEvent
 import io.mazewall.profiler.api.SyscallEventState
 import io.mazewall.profiler.api.TraceEvent
-import io.mazewall.profiler.api.legacyConnectResolution
 import io.mazewall.profiler.api.legacyExecArgvResolution
+import io.mazewall.profiler.internal.decoder.legacyConnectResolution
 import java.io.DataInputStream
 import java.io.IOException
 import java.nio.charset.StandardCharsets

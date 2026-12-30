@@ -263,6 +263,7 @@ class SuppressionRationaleArchitectureTest {
                 "platform/src/main",
                 "enforcer/src/main",
                 "profiler/src/main",
+                "testing/src/main",
                 "portals/runtime/src/main",
                 "portals/worker/src/main",
                 "portals/codegen/src/main",
@@ -291,7 +292,7 @@ class SuppressionRationaleArchitectureTest {
                 "io.mazewall.platform.subprocess.SubprocessPipeInputStream",
                 "io.mazewall.platform.subprocess.SubprocessPipeOutputStream",
                 "io.mazewall.profiler.internal.NativeSocketInputStream",
-                "io.mazewall.profiler.internal.scoped.ScopedBehaviorEngine.ActiveScopeHandle",
+                "io.mazewall.testing.internal.scoped.ScopedBehaviorEngine.ActiveScopeHandle",
             )
 
         // Ratchet cap: 6 pure in-memory JDK streams + 15 public *.api AutoCloseable types + 8 JDK/public-interface adapters.

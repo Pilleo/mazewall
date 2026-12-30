@@ -6,6 +6,7 @@ kotlin { jvmToolchain(providers.gradleProperty('consumerJdk').getOrElse('25').to
 
 dependencies {
     implementation "io.mazewall:profiler:${providers.gradleProperty('consumerVersion').get()}"
+    implementation "io.mazewall:testing:${providers.gradleProperty('consumerVersion').get()}"
 }
 
 tasks.named('check') {

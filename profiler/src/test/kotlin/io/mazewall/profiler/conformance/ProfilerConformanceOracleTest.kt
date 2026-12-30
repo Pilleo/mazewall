@@ -11,7 +11,6 @@ import io.mazewall.enforcer.api.execution.PinnedPlanArtifact
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.BillOfBehavior
-import io.mazewall.profiler.api.ConnectResolution
 import io.mazewall.profiler.api.EbpfLoad
 import io.mazewall.profiler.api.IncompleteProfileException
 import io.mazewall.profiler.api.NetworkEndpoint
@@ -27,6 +26,7 @@ import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.compiler.ObservedExecDetail
 import io.mazewall.profiler.compiler.ObservedTransportProtocol
 import io.mazewall.profiler.compiler.SbobObservationEvidence
+import io.mazewall.profiler.internal.decoder.ConnectResolution
 import org.junit.jupiter.api.Assertions.assertDoesNotThrow
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertDoesNotThrow

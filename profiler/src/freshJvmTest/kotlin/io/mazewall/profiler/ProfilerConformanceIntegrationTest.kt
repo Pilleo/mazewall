@@ -6,7 +6,6 @@ import io.mazewall.enforcer.api.MazewallProcess
 import io.mazewall.enforcer.api.execution.LiveCorridorFrame
 import io.mazewall.enforcer.api.execution.LiveCorridorPlan
 import io.mazewall.enforcer.api.execution.LiveCorridorRoute
-import io.mazewall.profiler.api.ConnectResolution
 import io.mazewall.profiler.api.LiveCorridorCli
 import io.mazewall.profiler.api.MazewallProfiler
 import io.mazewall.profiler.api.ProfileDocument
@@ -34,6 +33,7 @@ import io.mazewall.profiler.conformance.verifyOverloadNoDebug
 import io.mazewall.profiler.conformance.verifyRawFfm
 import io.mazewall.profiler.conformance.verifyRetransform
 import io.mazewall.profiler.conformance.verifyVirtualThread
+import io.mazewall.profiler.internal.decoder.ConnectResolution
 import io.mazewall.testing.conformance.CanonicalScenarioCatalog
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assumptions.assumeTrue

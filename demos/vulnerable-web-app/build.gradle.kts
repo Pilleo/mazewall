@@ -50,6 +50,7 @@ dependencies {
     // XStream 1.4.17 for CVE-2021-39144
     implementation("com.thoughtworks.xstream:xstream:$vulnerableXstreamVersion")
 
+    testImplementation(project(":testing"))
     testImplementation(project(":test-support:shared"))
     testImplementation(project(":test-support:enforcer-fixtures"))
     testImplementation("org.springframework.boot:spring-boot-starter-test")

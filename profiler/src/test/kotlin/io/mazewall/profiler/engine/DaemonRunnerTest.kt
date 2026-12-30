@@ -1,12 +1,7 @@
 package io.mazewall.profiler.internal.engine
-import io.mazewall.enforcer.api.MockNativeEngine
-import io.mazewall.ffi.NativeConstants
-import io.mazewall.platform.engine.*
-import io.mazewall.platform.syscall.*
 import io.mazewall.profiler.*
 import io.mazewall.profiler.api.*
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 import java.io.StringReader
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
@@ -86,85 +81,5 @@ class DaemonRunnerTest {
         }
         assertTrue(added.isEmpty())
         assertTrue(removed.isEmpty())
-    }
-
-    @Test
-    fun `invalid test-supervisor args exit non-zero without constructing an engine`() {
-        val exits = mutableListOf<Int>()
-        var constructed = false
-        val runner =
-            RealDaemonRunner(
-                exitFn = exits::add,
-                engineFactory = {
-                    constructed = true
-                    error("engine must not be constructed")
-                },
-            )
-
-        runner.runDaemon(arrayOf("--test-supervisor"))
-        runner.runDaemon(arrayOf("--test-supervisor", "/tmp/legacy.sock"))
-        runner.runDaemon(arrayOf("--test-supervisor", "--fd3", "extra"))
-
-        assertEquals(listOf(1, 1, 1), exits)
-        assertTrue(!constructed)
-    }
-
-    @Test
-    fun `verifyPreExecReadOnlyLandlock accepts NNP=1 with EACCES and fails closed otherwise`() {
-        // Happy path: NNP=1 and open("/proc/self/comm", O_WRONLY|O_CLOEXEC) -> EACCES
-        val happy =
-            MockNativeEngine().apply {
-                process.onPrctl = { cmd ->
-                    if (cmd is PrctlCommand.GetNoNewPrivs) LinuxNative.SyscallResult.Success(1L) else LinuxNative.SyscallResult.Success(0L)
-                }
-                fileSystem.onOpen = { _, _, _ -> LinuxNative.SyscallResult.Error(NativeConstants.EACCES, rawValue = -1L) }
-            }
-        RealDaemonRunner.verifyPreExecReadOnlyLandlock(happy)
-
-        // NNP=0 fails closed
-        val nnpZero =
-            MockNativeEngine().apply {
-                process.onPrctl = { cmd ->
-                    if (cmd is PrctlCommand.GetNoNewPrivs) LinuxNative.SyscallResult.Success(0L) else LinuxNative.SyscallResult.Success(0L)
-                }
-                fileSystem.onOpen = { _, _, _ -> LinuxNative.SyscallResult.Error(NativeConstants.EACCES, rawValue = -1L) }
-            }
-        assertThrows<IllegalStateException> { RealDaemonRunner.verifyPreExecReadOnlyLandlock(nnpZero) }
-
-        // NNP error fails closed
-        val nnpError =
-            MockNativeEngine().apply {
-                process.onPrctl = { LinuxNative.SyscallResult.Error(NativeConstants.EINVAL, rawValue = -1L) }
-                fileSystem.onOpen = { _, _, _ -> LinuxNative.SyscallResult.Error(NativeConstants.EACCES, rawValue = -1L) }
-            }
-        assertThrows<IllegalStateException> { RealDaemonRunner.verifyPreExecReadOnlyLandlock(nnpError) }
-
-        // Unexpected Success(fd) closes fd and fails closed
-        val closedFds = mutableListOf<Int>()
-        val openSucceeded =
-            MockNativeEngine().apply {
-                process.onPrctl = { cmd ->
-                    if (cmd is PrctlCommand.GetNoNewPrivs) LinuxNative.SyscallResult.Success(1L) else LinuxNative.SyscallResult.Success(0L)
-                }
-                fileSystem.onOpen = { _, _, _ -> LinuxNative.SyscallResult.Success(42L) }
-                fileSystem.onClose = { fd ->
-                    closedFds.add(fd.value)
-                    LinuxNative.SyscallResult.Success(0L)
-                }
-            }
-        assertThrows<IllegalStateException> { RealDaemonRunner.verifyPreExecReadOnlyLandlock(openSucceeded) }
-        assertEquals(listOf(42), closedFds)
-
-        // Non-EACCES errno (e.g. ENOENT / EPERM) fails closed
-        for (errno in listOf(NativeConstants.ENOENT, NativeConstants.EPERM)) {
-            val wrongErrno =
-                MockNativeEngine().apply {
-                    process.onPrctl = { cmd ->
-                        if (cmd is PrctlCommand.GetNoNewPrivs) LinuxNative.SyscallResult.Success(1L) else LinuxNative.SyscallResult.Success(0L)
-                    }
-                    fileSystem.onOpen = { _, _, _ -> LinuxNative.SyscallResult.Error(errno, rawValue = -1L) }
-                }
-            assertThrows<IllegalStateException> { RealDaemonRunner.verifyPreExecReadOnlyLandlock(wrongErrno) }
-        }
     }
 }

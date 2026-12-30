@@ -1,0 +1,688 @@
+public final class io/mazewall/testing/api/BarrierArrival {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getElapsedMillis ()J
+	public final fun getMatchedFrame ()Ljava/lang/String;
+	public final fun getPartyIndex ()I
+	public final fun getPayloadSnippet ()Ljava/lang/String;
+	public final fun getSyscallName ()Ljava/lang/String;
+	public final fun getTarget ()Ljava/lang/String;
+	public final fun getThreadName ()Ljava/lang/String;
+	public final fun getTid ()I
+	public fun hashCode ()I
+	public final fun isVirtualThread ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/testing/api/BarrierReleaseOrder : java/lang/Enum {
+	public static final field FIFO_STAGGERED Lio/mazewall/testing/api/BarrierReleaseOrder;
+	public static final field SIMULTANEOUS Lio/mazewall/testing/api/BarrierReleaseOrder;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/testing/api/BarrierReleaseOrder;
+	public static fun values ()[Lio/mazewall/testing/api/BarrierReleaseOrder;
+}
+
+public final class io/mazewall/testing/api/BarrierTimeoutException : io/mazewall/testing/api/ProfilerAssertionError {
+	public final fun getArrivals ()Ljava/util/List;
+	public final fun getArrivedParties ()I
+	public final fun getElapsedMillis ()J
+	public final fun getExpectedParties ()I
+	public final fun getObservedTlsCiphertext ()Z
+	public final fun getTimedOut ()Z
+}
+
+public abstract interface class io/mazewall/testing/api/CallAttribution {
+}
+
+public final class io/mazewall/testing/api/CallAttribution$JfrStackTrace : io/mazewall/testing/api/CallAttribution {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFrames ()Ljava/util/List;
+	public final fun getThreadName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/testing/api/CallAttribution$NativeOrUnmatched : io/mazewall/testing/api/CallAttribution {
+	public static final field INSTANCE Lio/mazewall/testing/api/CallAttribution$NativeOrUnmatched;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/testing/api/ContentionBudgetResult {
+	public final fun getEstimatedOffCpuNanos ()J
+	public final fun getFutexWaitCount ()J
+	public final fun getPerWorkerFutexWaits ()Ljava/util/Map;
+	public final fun getTotalCpuTimeNanos ()J
+	public final fun getTotalWallTimeNanos ()J
+}
+
+public final class io/mazewall/testing/api/ContentionBudgetSpec {
+	public static final field Companion Lio/mazewall/testing/api/ContentionBudgetSpec$Companion;
+	public static final fun builder ()Lio/mazewall/testing/api/ContentionBudgetSpec$Builder;
+	public static final fun create (IIIJ)Lio/mazewall/testing/api/ContentionBudgetSpec;
+	public static final fun create (IIIJLjava/lang/String;)Lio/mazewall/testing/api/ContentionBudgetSpec;
+	public static final fun create (IIIJLjava/lang/String;Lio/mazewall/testing/api/OnUnsupportedPlatform;)Lio/mazewall/testing/api/ContentionBudgetSpec;
+	public static final fun create (IIJ)Lio/mazewall/testing/api/ContentionBudgetSpec;
+	public static final fun create (IJ)Lio/mazewall/testing/api/ContentionBudgetSpec;
+	public static final fun create (J)Lio/mazewall/testing/api/ContentionBudgetSpec;
+	public final fun getMaxFutexWaits ()J
+	public final fun getMeasuredIterations ()I
+	public final fun getOnUnsupportedPlatform ()Lio/mazewall/testing/api/OnUnsupportedPlatform;
+	public final fun getScopeName ()Ljava/lang/String;
+	public final fun getWarmupIterations ()I
+	public final fun getWorkers ()I
+}
+
+public final class io/mazewall/testing/api/ContentionBudgetSpec$Builder {
+	public final fun build ()Lio/mazewall/testing/api/ContentionBudgetSpec;
+	public final fun maxFutexWaits (J)Lio/mazewall/testing/api/ContentionBudgetSpec$Builder;
+	public final fun measuredIterations (I)Lio/mazewall/testing/api/ContentionBudgetSpec$Builder;
+	public final fun onUnsupportedPlatform (Lio/mazewall/testing/api/OnUnsupportedPlatform;)Lio/mazewall/testing/api/ContentionBudgetSpec$Builder;
+	public final fun scopeName (Ljava/lang/String;)Lio/mazewall/testing/api/ContentionBudgetSpec$Builder;
+	public final fun warmupIterations (I)Lio/mazewall/testing/api/ContentionBudgetSpec$Builder;
+	public final fun workers (I)Lio/mazewall/testing/api/ContentionBudgetSpec$Builder;
+}
+
+public final class io/mazewall/testing/api/ContentionBudgetSpec$Companion {
+	public final fun builder ()Lio/mazewall/testing/api/ContentionBudgetSpec$Builder;
+	public final fun create (IIIJ)Lio/mazewall/testing/api/ContentionBudgetSpec;
+	public final fun create (IIIJLjava/lang/String;)Lio/mazewall/testing/api/ContentionBudgetSpec;
+	public final fun create (IIIJLjava/lang/String;Lio/mazewall/testing/api/OnUnsupportedPlatform;)Lio/mazewall/testing/api/ContentionBudgetSpec;
+	public final fun create (IIJ)Lio/mazewall/testing/api/ContentionBudgetSpec;
+	public final fun create (IJ)Lio/mazewall/testing/api/ContentionBudgetSpec;
+	public final fun create (J)Lio/mazewall/testing/api/ContentionBudgetSpec;
+	public static synthetic fun create$default (Lio/mazewall/testing/api/ContentionBudgetSpec$Companion;IIIJLjava/lang/String;Lio/mazewall/testing/api/OnUnsupportedPlatform;ILjava/lang/Object;)Lio/mazewall/testing/api/ContentionBudgetSpec;
+}
+
+public final class io/mazewall/testing/api/FaultInjectionArrival {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getElapsedMillis ()J
+	public final fun getErrno ()I
+	public final fun getErrnoName ()Ljava/lang/String;
+	public final fun getInjectionIndex ()I
+	public final fun getMatchedFrame ()Ljava/lang/String;
+	public final fun getSyscallName ()Ljava/lang/String;
+	public final fun getTarget ()Ljava/lang/String;
+	public final fun getThreadName ()Ljava/lang/String;
+	public final fun getTid ()I
+	public fun hashCode ()I
+	public final fun isVirtualThread ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/testing/api/FaultInjectionResult {
+	public final fun component1 ()Ljava/lang/Object;
+	public final fun component2 ()Ljava/util/List;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getInjected ()Ljava/util/List;
+	public final fun getSkippedOccurrences ()I
+	public final fun getStaleDrops ()I
+	public final fun getValue ()Ljava/lang/Object;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/testing/api/FaultNotTriggeredException : io/mazewall/testing/api/ProfilerAssertionError {
+	public final fun getSkippedOccurrences ()I
+	public final fun getStaleDrops ()I
+}
+
+public final class io/mazewall/testing/api/FdKind : java/lang/Enum {
+	public static final field DB_SOCKET Lio/mazewall/testing/api/FdKind;
+	public static final field DNS_SOCKET Lio/mazewall/testing/api/FdKind;
+	public static final field EVENT_LOOP_SELECTOR Lio/mazewall/testing/api/FdKind;
+	public static final field EXTERNAL_NETWORK_SOCKET Lio/mazewall/testing/api/FdKind;
+	public static final field OTHER Lio/mazewall/testing/api/FdKind;
+	public static final field REGULAR_FILE_APP Lio/mazewall/testing/api/FdKind;
+	public static final field REGULAR_FILE_CLASSPATH Lio/mazewall/testing/api/FdKind;
+	public static final field REGULAR_FILE_ETC_RESOLVER Lio/mazewall/testing/api/FdKind;
+	public static final field REGULAR_FILE_TEMP Lio/mazewall/testing/api/FdKind;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/testing/api/FdKind;
+	public static fun values ()[Lio/mazewall/testing/api/FdKind;
+}
+
+public abstract interface class io/mazewall/testing/api/IntThrowingConsumer {
+	public abstract fun accept (I)V
+}
+
+public final class io/mazewall/testing/api/IoBoundarySpec {
+	public static final field Companion Lio/mazewall/testing/api/IoBoundarySpec$Companion;
+	public static final fun builder ()Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun getAllowFileBackedMmap ()Z
+	public final fun getAllowIoUring ()Z
+	public final fun getCaptureStackTraces ()Z
+	public final fun getDbPorts ()Ljava/util/Set;
+	public final fun getDbUnixPrefixes ()Ljava/util/Set;
+	public final fun getForbidConcurrentFdSharing ()Z
+	public final fun getForbidDiskIo ()Z
+	public final fun getForbidDnsLookups ()Z
+	public final fun getForbidExternalNetwork ()Z
+	public final fun getForbidFdLeaks ()Z
+	public final fun getForbidOrphanedAsyncIo ()Z
+	public final fun getIgnoreClasspathJars ()Z
+	public final fun getMaxActiveDbSockets ()Ljava/lang/Integer;
+	public final fun getMaxDbBytesTransferred ()Ljava/lang/Long;
+	public final fun getMaxDbRoundtrips ()Ljava/lang/Integer;
+	public final fun getOnUnsupportedPlatform ()Lio/mazewall/testing/api/OnUnsupportedPlatform;
+	public final fun getOrphanWindow ()Ljava/time/Duration;
+	public final fun getScopeName ()Ljava/lang/String;
+}
+
+public final class io/mazewall/testing/api/IoBoundarySpec$Builder {
+	public final fun allowFileBackedMmap ()Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun allowFileBackedMmap (Z)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public static synthetic fun allowFileBackedMmap$default (Lio/mazewall/testing/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun allowIoUring ()Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun allowIoUring (Z)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public static synthetic fun allowIoUring$default (Lio/mazewall/testing/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun build ()Lio/mazewall/testing/api/IoBoundarySpec;
+	public final fun captureStackTraces ()Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun captureStackTraces (Z)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public static synthetic fun captureStackTraces$default (Lio/mazewall/testing/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun dbPorts (Ljava/util/Collection;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun dbPorts ([I)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun dbUnixPrefixes (Ljava/util/Collection;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun forbidConcurrentFdSharing ()Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun forbidConcurrentFdSharing (Z)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public static synthetic fun forbidConcurrentFdSharing$default (Lio/mazewall/testing/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun forbidDiskIo ()Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun forbidDiskIo (Z)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun forbidDiskIo (ZZ)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public static synthetic fun forbidDiskIo$default (Lio/mazewall/testing/api/IoBoundarySpec$Builder;ZZILjava/lang/Object;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun forbidDnsLookups ()Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun forbidDnsLookups (Z)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public static synthetic fun forbidDnsLookups$default (Lio/mazewall/testing/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun forbidExternalNetwork ()Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun forbidExternalNetwork (Z)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public static synthetic fun forbidExternalNetwork$default (Lio/mazewall/testing/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun forbidFdLeaks ()Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun forbidFdLeaks (Z)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public static synthetic fun forbidFdLeaks$default (Lio/mazewall/testing/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun forbidOrphanedAsyncIo ()Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun forbidOrphanedAsyncIo (Z)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public static synthetic fun forbidOrphanedAsyncIo$default (Lio/mazewall/testing/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun ignoreClasspathJars ()Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun ignoreClasspathJars (Z)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public static synthetic fun ignoreClasspathJars$default (Lio/mazewall/testing/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun maxActiveDbSockets (I)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun maxDbBytesTransferred (J)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun maxDbRoundtrips (I)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun onUnsupportedPlatform (Lio/mazewall/testing/api/OnUnsupportedPlatform;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun orphanWindow (Ljava/time/Duration;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final synthetic fun orphanWindow-LRDsOJo (J)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun scopeName (Ljava/lang/String;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+}
+
+public final class io/mazewall/testing/api/IoBoundarySpec$Companion {
+	public final fun builder ()Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+}
+
+public final class io/mazewall/testing/api/IoUringActivityKind : java/lang/Enum {
+	public static final field PRE_EXISTING_FD Lio/mazewall/testing/api/IoUringActivityKind;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/testing/api/IoUringActivityKind;
+	public static fun values ()[Lio/mazewall/testing/api/IoUringActivityKind;
+}
+
+public final class io/mazewall/testing/api/KernelFaultErrno : java/lang/Enum {
+	public static final field Companion Lio/mazewall/testing/api/KernelFaultErrno$Companion;
+	public static final field EACCES Lio/mazewall/testing/api/KernelFaultErrno;
+	public static final field EAGAIN Lio/mazewall/testing/api/KernelFaultErrno;
+	public static final field EBUSY Lio/mazewall/testing/api/KernelFaultErrno;
+	public static final field ECONNREFUSED Lio/mazewall/testing/api/KernelFaultErrno;
+	public static final field ECONNRESET Lio/mazewall/testing/api/KernelFaultErrno;
+	public static final field EIO Lio/mazewall/testing/api/KernelFaultErrno;
+	public static final field EMFILE Lio/mazewall/testing/api/KernelFaultErrno;
+	public static final field ENOSPC Lio/mazewall/testing/api/KernelFaultErrno;
+	public static final field EPIPE Lio/mazewall/testing/api/KernelFaultErrno;
+	public static final field ETIMEDOUT Lio/mazewall/testing/api/KernelFaultErrno;
+	public static final fun fromErrno (I)Lio/mazewall/testing/api/KernelFaultErrno;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getErrno ()I
+	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/testing/api/KernelFaultErrno;
+	public static fun values ()[Lio/mazewall/testing/api/KernelFaultErrno;
+}
+
+public final class io/mazewall/testing/api/KernelFaultErrno$Companion {
+	public final fun fromErrno (I)Lio/mazewall/testing/api/KernelFaultErrno;
+}
+
+public final class io/mazewall/testing/api/KernelViolation {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun formatReport ()Ljava/lang/String;
+	public final fun getAfterScopeClose ()Z
+	public final fun getDetail ()Ljava/lang/String;
+	public final fun getFdMetadata ()Lio/mazewall/testing/api/ObservedFdMetadata;
+	public final fun getLogicalThreadId ()J
+	public final fun getOffsetMillis ()D
+	public final fun getRecordedAt ()Ljava/time/Instant;
+	public final fun getRule ()Lio/mazewall/testing/api/ViolationRule;
+	public final fun getStackTrace ()Ljava/util/List;
+	public final fun getSyscallName ()Ljava/lang/String;
+	public final fun getSyscallNumber ()I
+	public final fun getThreadName ()Ljava/lang/String;
+	public final fun getTid ()I
+	public fun hashCode ()I
+	public final fun isVirtualThread ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/testing/api/MazewallAssertionError : io/mazewall/testing/api/ProfilerAssertionError {
+	public final fun getPrimaryViolation ()Lio/mazewall/testing/api/KernelViolation;
+	public final fun getScopeName ()Ljava/lang/String;
+	public final fun getViolations ()Ljava/util/List;
+}
+
+public final class io/mazewall/testing/api/NonBlockingSpec {
+	public static final field Companion Lio/mazewall/testing/api/NonBlockingSpec$Companion;
+	public static final fun builder ()Lio/mazewall/testing/api/NonBlockingSpec$Builder;
+	public final fun getAllowFileBackedMmap ()Z
+	public final fun getAllowIoUring ()Z
+	public final fun getAllowedBlockingCalls ()Ljava/util/Set;
+	public final fun getCaptureStackTraces ()Z
+	public final fun getExcludedThreadNameRegex ()Lkotlin/text/Regex;
+	public final fun getForbidContendedFutex ()Z
+	public final fun getIgnoreClasspathJars ()Z
+	public final fun getIncludeUnboundMatchingThreads ()Z
+	public final fun getOnUnsupportedPlatform ()Lio/mazewall/testing/api/OnUnsupportedPlatform;
+	public final fun getScopeName ()Ljava/lang/String;
+	public final fun getThreadNameRegex ()Lkotlin/text/Regex;
+}
+
+public final class io/mazewall/testing/api/NonBlockingSpec$AllowedBlockingCall {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getClassName ()Ljava/lang/String;
+	public final fun getMethodName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/testing/api/NonBlockingSpec$Builder {
+	public final fun allowBlockingCallsInside (Ljava/lang/Class;Ljava/lang/String;)Lio/mazewall/testing/api/NonBlockingSpec$Builder;
+	public final fun allowBlockingCallsInside (Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/testing/api/NonBlockingSpec$Builder;
+	public final fun allowFileBackedMmap ()Lio/mazewall/testing/api/NonBlockingSpec$Builder;
+	public final fun allowFileBackedMmap (Z)Lio/mazewall/testing/api/NonBlockingSpec$Builder;
+	public static synthetic fun allowFileBackedMmap$default (Lio/mazewall/testing/api/NonBlockingSpec$Builder;ZILjava/lang/Object;)Lio/mazewall/testing/api/NonBlockingSpec$Builder;
+	public final fun allowIoUring ()Lio/mazewall/testing/api/NonBlockingSpec$Builder;
+	public final fun allowIoUring (Z)Lio/mazewall/testing/api/NonBlockingSpec$Builder;
+	public static synthetic fun allowIoUring$default (Lio/mazewall/testing/api/NonBlockingSpec$Builder;ZILjava/lang/Object;)Lio/mazewall/testing/api/NonBlockingSpec$Builder;
+	public final fun build ()Lio/mazewall/testing/api/NonBlockingSpec;
+	public final fun captureStackTraces ()Lio/mazewall/testing/api/NonBlockingSpec$Builder;
+	public final fun captureStackTraces (Z)Lio/mazewall/testing/api/NonBlockingSpec$Builder;
+	public static synthetic fun captureStackTraces$default (Lio/mazewall/testing/api/NonBlockingSpec$Builder;ZILjava/lang/Object;)Lio/mazewall/testing/api/NonBlockingSpec$Builder;
+	public final fun excludedThreadNameRegex (Ljava/lang/String;)Lio/mazewall/testing/api/NonBlockingSpec$Builder;
+	public final fun excludedThreadNameRegex (Lkotlin/text/Regex;)Lio/mazewall/testing/api/NonBlockingSpec$Builder;
+	public final fun forbidContendedFutex ()Lio/mazewall/testing/api/NonBlockingSpec$Builder;
+	public final fun forbidContendedFutex (Z)Lio/mazewall/testing/api/NonBlockingSpec$Builder;
+	public static synthetic fun forbidContendedFutex$default (Lio/mazewall/testing/api/NonBlockingSpec$Builder;ZILjava/lang/Object;)Lio/mazewall/testing/api/NonBlockingSpec$Builder;
+	public final fun ignoreClasspathJars ()Lio/mazewall/testing/api/NonBlockingSpec$Builder;
+	public final fun ignoreClasspathJars (Z)Lio/mazewall/testing/api/NonBlockingSpec$Builder;
+	public static synthetic fun ignoreClasspathJars$default (Lio/mazewall/testing/api/NonBlockingSpec$Builder;ZILjava/lang/Object;)Lio/mazewall/testing/api/NonBlockingSpec$Builder;
+	public final fun includeUnboundMatchingThreads ()Lio/mazewall/testing/api/NonBlockingSpec$Builder;
+	public final fun includeUnboundMatchingThreads (Z)Lio/mazewall/testing/api/NonBlockingSpec$Builder;
+	public static synthetic fun includeUnboundMatchingThreads$default (Lio/mazewall/testing/api/NonBlockingSpec$Builder;ZILjava/lang/Object;)Lio/mazewall/testing/api/NonBlockingSpec$Builder;
+	public final fun onUnsupportedPlatform (Lio/mazewall/testing/api/OnUnsupportedPlatform;)Lio/mazewall/testing/api/NonBlockingSpec$Builder;
+	public final fun scopeName (Ljava/lang/String;)Lio/mazewall/testing/api/NonBlockingSpec$Builder;
+	public final fun threadNameRegex (Ljava/lang/String;)Lio/mazewall/testing/api/NonBlockingSpec$Builder;
+	public final fun threadNameRegex (Lkotlin/text/Regex;)Lio/mazewall/testing/api/NonBlockingSpec$Builder;
+}
+
+public final class io/mazewall/testing/api/NonBlockingSpec$Companion {
+	public final fun builder ()Lio/mazewall/testing/api/NonBlockingSpec$Builder;
+	public final fun getDEFAULT_EXCLUDED_THREAD_NAME_REGEX ()Lkotlin/text/Regex;
+	public final fun getDEFAULT_THREAD_NAME_REGEX ()Lkotlin/text/Regex;
+}
+
+public final class io/mazewall/testing/api/ObservedFdMetadata {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDevice ()J
+	public final fun getFd ()I
+	public final fun getInode ()J
+	public final fun getKind ()Lio/mazewall/testing/api/FdKind;
+	public final fun getNonBlocking ()Z
+	public final fun getPath ()Ljava/lang/String;
+	public final fun getPeer ()Lio/mazewall/profiler/api/NetworkEndpoint;
+	public final fun getSoCookie ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/testing/api/OnUnsupportedPlatform : java/lang/Enum {
+	public static final field FAIL_ALWAYS Lio/mazewall/testing/api/OnUnsupportedPlatform;
+	public static final field SKIP_ALWAYS Lio/mazewall/testing/api/OnUnsupportedPlatform;
+	public static final field SKIP_NON_LINUX_FAIL_LINUX Lio/mazewall/testing/api/OnUnsupportedPlatform;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/testing/api/OnUnsupportedPlatform;
+	public static fun values ()[Lio/mazewall/testing/api/OnUnsupportedPlatform;
+}
+
+public abstract class io/mazewall/testing/api/ProfilerAssertionError : java/lang/AssertionError {
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public final class io/mazewall/testing/api/SbobAssertionError : io/mazewall/testing/api/ProfilerAssertionError {
+	public fun <init> (Ljava/lang/String;)V
+}
+
+public abstract interface class io/mazewall/testing/api/SbobEffect {
+}
+
+public final class io/mazewall/testing/api/SbobEffect$IoUringActivity : io/mazewall/testing/api/SbobEffect {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFd ()I
+	public final fun getKind ()Lio/mazewall/testing/api/IoUringActivityKind;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/testing/api/SbobEffect$TcpTransfer : io/mazewall/testing/api/SbobEffect {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAttribution ()Lio/mazewall/testing/api/CallAttribution;
+	public final fun getBytesDelta ()J
+	public final fun getRemoteHost ()Ljava/lang/String;
+	public final fun getRemotePort ()I
+	public final fun getSocketKey ()Lio/mazewall/testing/api/SocketIdentity;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/testing/api/SbobEffect$VanishedSocket : io/mazewall/testing/api/SbobEffect {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getRemoteHost ()Ljava/lang/String;
+	public final fun getRemotePort ()I
+	public final fun getSocketKey ()Lio/mazewall/testing/api/SocketIdentity;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class io/mazewall/testing/api/ScopeHandle : java/lang/AutoCloseable {
+	public abstract fun abort ()V
+	public fun close ()V
+	public abstract fun end ()Lio/mazewall/testing/api/ScopedBillOfBehavior;
+}
+
+public final class io/mazewall/testing/api/ScopeHandle$DefaultImpls {
+	public static fun close (Lio/mazewall/testing/api/ScopeHandle;)V
+}
+
+public final class io/mazewall/testing/api/ScopeOptions {
+	public static final field Companion Lio/mazewall/testing/api/ScopeOptions$Companion;
+	public static final fun builder ()Lio/mazewall/testing/api/ScopeOptions$Builder;
+	public static final fun defaults ()Lio/mazewall/testing/api/ScopeOptions;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDetectEphemeralViaJfr ()Z
+	public final fun getExcludeInJvmListeningSockets ()Z
+	public final fun getExcludedEndpoints ()Ljava/util/Set;
+	public final fun getVanishedSocketPolicy ()Lio/mazewall/testing/api/VanishedSocketPolicy;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/testing/api/ScopeOptions$Builder {
+	public final fun build ()Lio/mazewall/testing/api/ScopeOptions;
+	public final fun detectEphemeralViaJfr (Z)Lio/mazewall/testing/api/ScopeOptions$Builder;
+	public final fun excludeEndpoint (Lio/mazewall/profiler/api/NetworkEndpoint;)Lio/mazewall/testing/api/ScopeOptions$Builder;
+	public final fun excludeInJvmListeningSockets (Z)Lio/mazewall/testing/api/ScopeOptions$Builder;
+	public final fun excludedEndpoints (Ljava/util/Set;)Lio/mazewall/testing/api/ScopeOptions$Builder;
+	public final fun vanishedSocketPolicy (Lio/mazewall/testing/api/VanishedSocketPolicy;)Lio/mazewall/testing/api/ScopeOptions$Builder;
+}
+
+public final class io/mazewall/testing/api/ScopeOptions$Companion {
+	public final fun builder ()Lio/mazewall/testing/api/ScopeOptions$Builder;
+	public final fun defaults ()Lio/mazewall/testing/api/ScopeOptions;
+}
+
+public final class io/mazewall/testing/api/ScopedBillOfBehavior {
+	public final fun assertMaxActiveSockets (I)Lio/mazewall/testing/api/ScopedBillOfBehavior;
+	public final fun assertMaxActiveSockets (II)Lio/mazewall/testing/api/ScopedBillOfBehavior;
+	public static synthetic fun assertMaxActiveSockets$default (Lio/mazewall/testing/api/ScopedBillOfBehavior;IIILjava/lang/Object;)Lio/mazewall/testing/api/ScopedBillOfBehavior;
+	public final fun assertNoTcp ()Lio/mazewall/testing/api/ScopedBillOfBehavior;
+	public final fun assertNone (Ljava/util/function/Predicate;)Lio/mazewall/testing/api/ScopedBillOfBehavior;
+	public final fun assertOnly (Ljava/util/function/Predicate;)Lio/mazewall/testing/api/ScopedBillOfBehavior;
+	public final fun assertOnlyTcpTo (Ljava/lang/String;I)Lio/mazewall/testing/api/ScopedBillOfBehavior;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEffects ()Ljava/util/List;
+	public final fun getJfrRingWrapped ()Z
+	public final fun getScopeName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/testing/api/ScopedCaptureResult {
+	public final fun component1 ()Ljava/lang/Object;
+	public final fun component2 ()Lio/mazewall/testing/api/ScopedBillOfBehavior;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBehavior ()Lio/mazewall/testing/api/ScopedBillOfBehavior;
+	public final fun getValue ()Ljava/lang/Object;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/testing/api/ScopedProfiler {
+	public static final field INSTANCE Lio/mazewall/testing/api/ScopedProfiler;
+	public static final fun begin (Ljava/lang/String;)Lio/mazewall/testing/api/ScopeHandle;
+	public static final fun begin (Ljava/lang/String;Lio/mazewall/testing/api/ScopeOptions;)Lio/mazewall/testing/api/ScopeHandle;
+	public static synthetic fun begin$default (Ljava/lang/String;Lio/mazewall/testing/api/ScopeOptions;ILjava/lang/Object;)Lio/mazewall/testing/api/ScopeHandle;
+	public static final fun capture (Ljava/lang/String;Lio/mazewall/platform/function/ThrowingRunnable;)Lio/mazewall/testing/api/ScopedBillOfBehavior;
+	public static final fun capture (Ljava/lang/String;Lio/mazewall/testing/api/ScopeOptions;Lio/mazewall/platform/function/ThrowingRunnable;)Lio/mazewall/testing/api/ScopedBillOfBehavior;
+	public static synthetic fun capture$default (Ljava/lang/String;Lio/mazewall/testing/api/ScopeOptions;Lio/mazewall/platform/function/ThrowingRunnable;ILjava/lang/Object;)Lio/mazewall/testing/api/ScopedBillOfBehavior;
+	public static final fun captureValue (Ljava/lang/String;Lio/mazewall/testing/api/ScopeOptions;Ljava/util/concurrent/Callable;)Lio/mazewall/testing/api/ScopedCaptureResult;
+	public static final fun captureValue (Ljava/lang/String;Ljava/util/concurrent/Callable;)Lio/mazewall/testing/api/ScopedCaptureResult;
+	public static synthetic fun captureValue$default (Ljava/lang/String;Lio/mazewall/testing/api/ScopeOptions;Ljava/util/concurrent/Callable;ILjava/lang/Object;)Lio/mazewall/testing/api/ScopedCaptureResult;
+	public static final fun isSupported ()Z
+	public static final fun isSupported (Lio/mazewall/testing/api/ScopeOptions;)Z
+	public static synthetic fun isSupported$default (Lio/mazewall/testing/api/ScopeOptions;ILjava/lang/Object;)Z
+}
+
+public final class io/mazewall/testing/api/SocketIdentity {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getInode ()J
+	public final fun getSoCookie ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/testing/api/SyscallBarrier {
+	public static final field Companion Lio/mazewall/testing/api/SyscallBarrier$Companion;
+	public static final fun builder ()Lio/mazewall/testing/api/SyscallBarrier$Builder;
+	public static final fun create (ILio/mazewall/testing/api/SyscallMatcher;)Lio/mazewall/testing/api/SyscallBarrier;
+	public static final fun create (ILjava/time/Duration;Lio/mazewall/testing/api/SyscallMatcher;)Lio/mazewall/testing/api/SyscallBarrier;
+	public static final fun create (ILjava/time/Duration;Lio/mazewall/testing/api/SyscallMatcher;Lio/mazewall/testing/api/BarrierReleaseOrder;)Lio/mazewall/testing/api/SyscallBarrier;
+	public static final fun create (ILjava/time/Duration;Lio/mazewall/testing/api/SyscallMatcher;Lio/mazewall/testing/api/BarrierReleaseOrder;Ljava/time/Duration;)Lio/mazewall/testing/api/SyscallBarrier;
+	public static final fun create (ILjava/time/Duration;Lio/mazewall/testing/api/SyscallMatcher;Lio/mazewall/testing/api/BarrierReleaseOrder;Ljava/time/Duration;Lio/mazewall/testing/api/OnUnsupportedPlatform;)Lio/mazewall/testing/api/SyscallBarrier;
+	public final fun getMatcher ()Lio/mazewall/testing/api/SyscallMatcher;
+	public final fun getOnUnsupportedPlatform ()Lio/mazewall/testing/api/OnUnsupportedPlatform;
+	public final fun getParties ()I
+	public final fun getReleaseOrder ()Lio/mazewall/testing/api/BarrierReleaseOrder;
+	public final fun getStaggerDelay ()Ljava/time/Duration;
+	public final fun getTimeout ()Ljava/time/Duration;
+}
+
+public final class io/mazewall/testing/api/SyscallBarrier$Builder {
+	public final fun build ()Lio/mazewall/testing/api/SyscallBarrier;
+	public final fun matcher (Lio/mazewall/testing/api/SyscallMatcher;)Lio/mazewall/testing/api/SyscallBarrier$Builder;
+	public final fun onUnsupportedPlatform (Lio/mazewall/testing/api/OnUnsupportedPlatform;)Lio/mazewall/testing/api/SyscallBarrier$Builder;
+	public final fun parties (I)Lio/mazewall/testing/api/SyscallBarrier$Builder;
+	public final fun releaseOrder (Lio/mazewall/testing/api/BarrierReleaseOrder;)Lio/mazewall/testing/api/SyscallBarrier$Builder;
+	public final fun staggerDelay (Ljava/time/Duration;)Lio/mazewall/testing/api/SyscallBarrier$Builder;
+	public final synthetic fun staggerDelay-LRDsOJo (J)Lio/mazewall/testing/api/SyscallBarrier$Builder;
+	public final fun timeout (Ljava/time/Duration;)Lio/mazewall/testing/api/SyscallBarrier$Builder;
+	public final synthetic fun timeout-LRDsOJo (J)Lio/mazewall/testing/api/SyscallBarrier$Builder;
+}
+
+public final class io/mazewall/testing/api/SyscallBarrier$Companion {
+	public final fun builder ()Lio/mazewall/testing/api/SyscallBarrier$Builder;
+	public final fun create (ILio/mazewall/testing/api/SyscallMatcher;)Lio/mazewall/testing/api/SyscallBarrier;
+	public final fun create (ILjava/time/Duration;Lio/mazewall/testing/api/SyscallMatcher;)Lio/mazewall/testing/api/SyscallBarrier;
+	public final fun create (ILjava/time/Duration;Lio/mazewall/testing/api/SyscallMatcher;Lio/mazewall/testing/api/BarrierReleaseOrder;)Lio/mazewall/testing/api/SyscallBarrier;
+	public final fun create (ILjava/time/Duration;Lio/mazewall/testing/api/SyscallMatcher;Lio/mazewall/testing/api/BarrierReleaseOrder;Ljava/time/Duration;)Lio/mazewall/testing/api/SyscallBarrier;
+	public final fun create (ILjava/time/Duration;Lio/mazewall/testing/api/SyscallMatcher;Lio/mazewall/testing/api/BarrierReleaseOrder;Ljava/time/Duration;Lio/mazewall/testing/api/OnUnsupportedPlatform;)Lio/mazewall/testing/api/SyscallBarrier;
+	public static synthetic fun create$default (Lio/mazewall/testing/api/SyscallBarrier$Companion;ILjava/time/Duration;Lio/mazewall/testing/api/SyscallMatcher;Lio/mazewall/testing/api/BarrierReleaseOrder;Ljava/time/Duration;Lio/mazewall/testing/api/OnUnsupportedPlatform;ILjava/lang/Object;)Lio/mazewall/testing/api/SyscallBarrier;
+	public final synthetic fun create-f6PB7jA (IJLio/mazewall/testing/api/SyscallMatcher;Lio/mazewall/testing/api/BarrierReleaseOrder;JLio/mazewall/testing/api/OnUnsupportedPlatform;)Lio/mazewall/testing/api/SyscallBarrier;
+	public static synthetic fun create-f6PB7jA$default (Lio/mazewall/testing/api/SyscallBarrier$Companion;IJLio/mazewall/testing/api/SyscallMatcher;Lio/mazewall/testing/api/BarrierReleaseOrder;JLio/mazewall/testing/api/OnUnsupportedPlatform;ILjava/lang/Object;)Lio/mazewall/testing/api/SyscallBarrier;
+}
+
+public final class io/mazewall/testing/api/SyscallFault {
+	public static final field Companion Lio/mazewall/testing/api/SyscallFault$Companion;
+	public static final fun builder ()Lio/mazewall/testing/api/SyscallFault$Builder;
+	public static final fun create (Lio/mazewall/testing/api/SyscallMatcher;Lio/mazewall/testing/api/KernelFaultErrno;)Lio/mazewall/testing/api/SyscallFault;
+	public static final fun create (Lio/mazewall/testing/api/SyscallMatcher;Lio/mazewall/testing/api/KernelFaultErrno;I)Lio/mazewall/testing/api/SyscallFault;
+	public static final fun create (Lio/mazewall/testing/api/SyscallMatcher;Lio/mazewall/testing/api/KernelFaultErrno;II)Lio/mazewall/testing/api/SyscallFault;
+	public static final fun create (Lio/mazewall/testing/api/SyscallMatcher;Lio/mazewall/testing/api/KernelFaultErrno;IIZ)Lio/mazewall/testing/api/SyscallFault;
+	public static final fun create (Lio/mazewall/testing/api/SyscallMatcher;Lio/mazewall/testing/api/KernelFaultErrno;IIZZ)Lio/mazewall/testing/api/SyscallFault;
+	public static final fun create (Lio/mazewall/testing/api/SyscallMatcher;Lio/mazewall/testing/api/KernelFaultErrno;IIZZZ)Lio/mazewall/testing/api/SyscallFault;
+	public static final fun create (Lio/mazewall/testing/api/SyscallMatcher;Lio/mazewall/testing/api/KernelFaultErrno;IIZZZLio/mazewall/testing/api/OnUnsupportedPlatform;)Lio/mazewall/testing/api/SyscallFault;
+	public final fun getErrno ()I
+	public final fun getErrnoName ()Ljava/lang/String;
+	public final fun getIgnoreJvmAndClasspathReads ()Z
+	public final fun getMatcher ()Lio/mazewall/testing/api/SyscallMatcher;
+	public final fun getMaxInjections ()I
+	public final fun getOnUnsupportedPlatform ()Lio/mazewall/testing/api/OnUnsupportedPlatform;
+	public final fun getOnlyWithinScopeTasks ()Z
+	public final fun getRequireMatched ()Z
+	public final fun getSkipOccurrences ()I
+}
+
+public final class io/mazewall/testing/api/SyscallFault$Builder {
+	public final fun build ()Lio/mazewall/testing/api/SyscallFault;
+	public final fun errno (Lio/mazewall/testing/api/KernelFaultErrno;)Lio/mazewall/testing/api/SyscallFault$Builder;
+	public final fun ignoreJvmAndClasspathReads ()Lio/mazewall/testing/api/SyscallFault$Builder;
+	public final fun ignoreJvmAndClasspathReads (Z)Lio/mazewall/testing/api/SyscallFault$Builder;
+	public static synthetic fun ignoreJvmAndClasspathReads$default (Lio/mazewall/testing/api/SyscallFault$Builder;ZILjava/lang/Object;)Lio/mazewall/testing/api/SyscallFault$Builder;
+	public final fun includeUnboundThreads ()Lio/mazewall/testing/api/SyscallFault$Builder;
+	public final fun includeUnboundThreads (Z)Lio/mazewall/testing/api/SyscallFault$Builder;
+	public static synthetic fun includeUnboundThreads$default (Lio/mazewall/testing/api/SyscallFault$Builder;ZILjava/lang/Object;)Lio/mazewall/testing/api/SyscallFault$Builder;
+	public final fun matcher (Lio/mazewall/testing/api/SyscallMatcher;)Lio/mazewall/testing/api/SyscallFault$Builder;
+	public final fun maxInjections (I)Lio/mazewall/testing/api/SyscallFault$Builder;
+	public final fun onUnsupportedPlatform (Lio/mazewall/testing/api/OnUnsupportedPlatform;)Lio/mazewall/testing/api/SyscallFault$Builder;
+	public final fun rawPositiveErrno (I)Lio/mazewall/testing/api/SyscallFault$Builder;
+	public final fun requireMatched ()Lio/mazewall/testing/api/SyscallFault$Builder;
+	public final fun requireMatched (Z)Lio/mazewall/testing/api/SyscallFault$Builder;
+	public static synthetic fun requireMatched$default (Lio/mazewall/testing/api/SyscallFault$Builder;ZILjava/lang/Object;)Lio/mazewall/testing/api/SyscallFault$Builder;
+	public final fun skipOccurrences (I)Lio/mazewall/testing/api/SyscallFault$Builder;
+}
+
+public final class io/mazewall/testing/api/SyscallFault$Companion {
+	public final fun builder ()Lio/mazewall/testing/api/SyscallFault$Builder;
+	public final fun create (Lio/mazewall/testing/api/SyscallMatcher;Lio/mazewall/testing/api/KernelFaultErrno;)Lio/mazewall/testing/api/SyscallFault;
+	public final fun create (Lio/mazewall/testing/api/SyscallMatcher;Lio/mazewall/testing/api/KernelFaultErrno;I)Lio/mazewall/testing/api/SyscallFault;
+	public final fun create (Lio/mazewall/testing/api/SyscallMatcher;Lio/mazewall/testing/api/KernelFaultErrno;II)Lio/mazewall/testing/api/SyscallFault;
+	public final fun create (Lio/mazewall/testing/api/SyscallMatcher;Lio/mazewall/testing/api/KernelFaultErrno;IIZ)Lio/mazewall/testing/api/SyscallFault;
+	public final fun create (Lio/mazewall/testing/api/SyscallMatcher;Lio/mazewall/testing/api/KernelFaultErrno;IIZZ)Lio/mazewall/testing/api/SyscallFault;
+	public final fun create (Lio/mazewall/testing/api/SyscallMatcher;Lio/mazewall/testing/api/KernelFaultErrno;IIZZZ)Lio/mazewall/testing/api/SyscallFault;
+	public final fun create (Lio/mazewall/testing/api/SyscallMatcher;Lio/mazewall/testing/api/KernelFaultErrno;IIZZZLio/mazewall/testing/api/OnUnsupportedPlatform;)Lio/mazewall/testing/api/SyscallFault;
+	public static synthetic fun create$default (Lio/mazewall/testing/api/SyscallFault$Companion;Lio/mazewall/testing/api/SyscallMatcher;Lio/mazewall/testing/api/KernelFaultErrno;IIZZZLio/mazewall/testing/api/OnUnsupportedPlatform;ILjava/lang/Object;)Lio/mazewall/testing/api/SyscallFault;
+}
+
+public final class io/mazewall/testing/api/SyscallMatchContext {
+	public final fun getFdMetadata ()Lio/mazewall/testing/api/ObservedFdMetadata;
+	public final fun getLooksLikeTlsAppData ()Z
+	public final fun getPathOperand ()Ljava/lang/String;
+	public final fun getPayloadPreview ()Ljava/lang/String;
+	public final fun getStackTrace ()Ljava/util/List;
+	public final fun getSyscallName ()Ljava/lang/String;
+	public final fun isWriteLike ()Z
+}
+
+public abstract interface class io/mazewall/testing/api/SyscallMatcher {
+	public abstract fun matches (Lio/mazewall/testing/api/SyscallMatchContext;)Z
+}
+
+public final class io/mazewall/testing/api/SyscallMatchers {
+	public static final field INSTANCE Lio/mazewall/testing/api/SyscallMatchers;
+	public static final fun fileWriteFromStack (Ljava/lang/String;)Lio/mazewall/testing/api/SyscallMatcher;
+	public static final fun fileWriteFromStack (Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/testing/api/SyscallMatcher;
+	public static synthetic fun fileWriteFromStack$default (Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lio/mazewall/testing/api/SyscallMatcher;
+	public static final fun fileWritePathContaining (Ljava/lang/String;)Lio/mazewall/testing/api/SyscallMatcher;
+	public static final fun openFromStack (Ljava/lang/String;)Lio/mazewall/testing/api/SyscallMatcher;
+	public static final fun openFromStack (Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/testing/api/SyscallMatcher;
+	public static synthetic fun openFromStack$default (Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lio/mazewall/testing/api/SyscallMatcher;
+	public static final fun socketWriteContaining (ILjava/lang/String;)Lio/mazewall/testing/api/SyscallMatcher;
+	public static final fun socketWriteFromStack (ILjava/lang/String;)Lio/mazewall/testing/api/SyscallMatcher;
+	public static final fun socketWriteFromStack (ILjava/lang/String;Ljava/lang/String;)Lio/mazewall/testing/api/SyscallMatcher;
+	public static synthetic fun socketWriteFromStack$default (ILjava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lio/mazewall/testing/api/SyscallMatcher;
+	public static final fun socketWriteToPort (I)Lio/mazewall/testing/api/SyscallMatcher;
+	public static final fun stackFrameMatching (Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/testing/api/SyscallMatcher;
+	public static final fun writeFromStack (Ljava/lang/String;)Lio/mazewall/testing/api/SyscallMatcher;
+	public static final fun writeFromStack (Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/testing/api/SyscallMatcher;
+	public static synthetic fun writeFromStack$default (Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lio/mazewall/testing/api/SyscallMatcher;
+}
+
+public final class io/mazewall/testing/api/TestProfiler {
+	public static final field INSTANCE Lio/mazewall/testing/api/TestProfiler;
+	public static final fun assertContentionBudget (IIIJLio/mazewall/testing/api/IntThrowingConsumer;)Lio/mazewall/testing/api/ContentionBudgetResult;
+	public static final fun assertContentionBudget (IIIJLio/mazewall/testing/api/OnUnsupportedPlatform;Lio/mazewall/testing/api/IntThrowingConsumer;)Lio/mazewall/testing/api/ContentionBudgetResult;
+	public static final fun assertContentionBudget (IIJLio/mazewall/testing/api/IntThrowingConsumer;)Lio/mazewall/testing/api/ContentionBudgetResult;
+	public static final fun assertContentionBudget (IJLio/mazewall/testing/api/IntThrowingConsumer;)Lio/mazewall/testing/api/ContentionBudgetResult;
+	public static final fun assertContentionBudget (JLio/mazewall/testing/api/IntThrowingConsumer;)Lio/mazewall/testing/api/ContentionBudgetResult;
+	public static final fun assertContentionBudget (Lio/mazewall/testing/api/ContentionBudgetSpec;Lio/mazewall/testing/api/IntThrowingConsumer;)Lio/mazewall/testing/api/ContentionBudgetResult;
+	public static synthetic fun assertContentionBudget$default (IIIJLio/mazewall/testing/api/OnUnsupportedPlatform;Lio/mazewall/testing/api/IntThrowingConsumer;ILjava/lang/Object;)Lio/mazewall/testing/api/ContentionBudgetResult;
+	public static final fun assertIoBoundary (Lio/mazewall/testing/api/IoBoundarySpec;Lio/mazewall/platform/function/ThrowingRunnable;)V
+	public static final fun assertIoBoundaryValue (Lio/mazewall/testing/api/IoBoundarySpec;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
+	public static final fun assertNonBlockingThreads (Lio/mazewall/testing/api/NonBlockingSpec;Lio/mazewall/platform/function/ThrowingRunnable;)V
+	public static final fun assertNonBlockingThreadsValue (Lio/mazewall/testing/api/NonBlockingSpec;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
+	public static final fun callInTask (JLjava/util/concurrent/Callable;)Ljava/lang/Object;
+	public static final fun callInTask (Ljava/util/concurrent/Callable;)Ljava/lang/Object;
+	public static final fun currentScopeId ()J
+	public static final fun enterTask ()Ljava/lang/AutoCloseable;
+	public static final fun enterTask (J)Ljava/lang/AutoCloseable;
+	public static synthetic fun enterTask$default (JILjava/lang/Object;)Ljava/lang/AutoCloseable;
+	public static final fun isUserNotifSupported ()Z
+	public static final fun runInTask (JLio/mazewall/platform/function/ThrowingRunnable;)V
+	public static final fun runInTask (Lio/mazewall/platform/function/ThrowingRunnable;)V
+	public static final fun shutdown ()V
+	public static final fun withBarrier (Lio/mazewall/testing/api/SyscallBarrier;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
+	public static final fun withBarrierVoid (Lio/mazewall/testing/api/SyscallBarrier;Lio/mazewall/platform/function/ThrowingRunnable;)V
+	public static final fun withFault (Lio/mazewall/testing/api/SyscallFault;Ljava/util/concurrent/Callable;)Lio/mazewall/testing/api/FaultInjectionResult;
+	public static final fun withFaultVoid (Lio/mazewall/testing/api/SyscallFault;Lio/mazewall/platform/function/ThrowingRunnable;)Ljava/util/List;
+	public static final fun wrap (Ljava/util/concurrent/Executor;)Ljava/util/concurrent/Executor;
+	public static final fun wrap (Ljava/util/concurrent/Executor;J)Ljava/util/concurrent/Executor;
+	public static final fun wrap (Ljava/util/concurrent/ExecutorService;)Ljava/util/concurrent/ExecutorService;
+	public static final fun wrap (Ljava/util/concurrent/ExecutorService;J)Ljava/util/concurrent/ExecutorService;
+	public static final fun wrapCallable (Ljava/util/concurrent/Callable;)Ljava/util/concurrent/Callable;
+	public static final fun wrapCallable (Ljava/util/concurrent/Callable;J)Ljava/util/concurrent/Callable;
+	public static final fun wrapRunnable (Ljava/lang/Runnable;)Ljava/lang/Runnable;
+	public static final fun wrapRunnable (Ljava/lang/Runnable;J)Ljava/lang/Runnable;
+	public static final fun wrapThreadFactory (Ljava/util/concurrent/ThreadFactory;)Ljava/util/concurrent/ThreadFactory;
+	public static final fun wrapThreadFactory (Ljava/util/concurrent/ThreadFactory;J)Ljava/util/concurrent/ThreadFactory;
+}
+
+public final class io/mazewall/testing/api/TestProfilerCoroutinesKt {
+	public static final fun coroutineContext (Lio/mazewall/testing/api/TestProfiler;J)Lkotlin/coroutines/CoroutineContext$Element;
+	public static synthetic fun coroutineContext$default (Lio/mazewall/testing/api/TestProfiler;JILjava/lang/Object;)Lkotlin/coroutines/CoroutineContext$Element;
+}
+
+public final class io/mazewall/testing/api/VanishedSocketPolicy : java/lang/Enum {
+	public static final field FAIL_CLOSED Lio/mazewall/testing/api/VanishedSocketPolicy;
+	public static final field JFR_DISAMBIGUATED Lio/mazewall/testing/api/VanishedSocketPolicy;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/testing/api/VanishedSocketPolicy;
+	public static fun values ()[Lio/mazewall/testing/api/VanishedSocketPolicy;
+}
+
+public final class io/mazewall/testing/api/ViolationRule : java/lang/Enum {
+	public static final field BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD Lio/mazewall/testing/api/ViolationRule;
+	public static final field BLOCKING_POLL_ON_NONBLOCKING_THREAD Lio/mazewall/testing/api/ViolationRule;
+	public static final field BLOCKING_SLEEP_ON_NONBLOCKING_THREAD Lio/mazewall/testing/api/ViolationRule;
+	public static final field BLOCKING_SOCKET_ON_NONBLOCKING_THREAD Lio/mazewall/testing/api/ViolationRule;
+	public static final field CONCURRENT_FD_SHARING Lio/mazewall/testing/api/ViolationRule;
+	public static final field CONTENDED_FUTEX_ON_NONBLOCKING_THREAD Lio/mazewall/testing/api/ViolationRule;
+	public static final field FD_LEAK_DETECTED Lio/mazewall/testing/api/ViolationRule;
+	public static final field FORBID_DISK_IO Lio/mazewall/testing/api/ViolationRule;
+	public static final field FORBID_DNS_LOOKUP Lio/mazewall/testing/api/ViolationRule;
+	public static final field FORBID_EXTERNAL_NETWORK Lio/mazewall/testing/api/ViolationRule;
+	public static final field FUTEX_CONTENTION_BUDGET_EXCEEDED Lio/mazewall/testing/api/ViolationRule;
+	public static final field INSPECTION_TIMEOUT Lio/mazewall/testing/api/ViolationRule;
+	public static final field MAX_ACTIVE_DB_SOCKETS_EXCEEDED Lio/mazewall/testing/api/ViolationRule;
+	public static final field MAX_DB_BYTES_EXCEEDED Lio/mazewall/testing/api/ViolationRule;
+	public static final field MAX_DB_ROUNDTRIPS_EXCEEDED Lio/mazewall/testing/api/ViolationRule;
+	public static final field ORPHANED_ASYNC_IO Lio/mazewall/testing/api/ViolationRule;
+	public static final field UNOBSERVABLE_FILE_BACKED_MMAP Lio/mazewall/testing/api/ViolationRule;
+	public static final field UNOBSERVABLE_IO_URING_BYPASS Lio/mazewall/testing/api/ViolationRule;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/testing/api/ViolationRule;
+	public static fun values ()[Lio/mazewall/testing/api/ViolationRule;
+}
+

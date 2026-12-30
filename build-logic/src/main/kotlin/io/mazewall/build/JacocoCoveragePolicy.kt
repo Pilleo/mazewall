@@ -25,6 +25,7 @@ object JacocoCoveragePolicy {
         mapOf(
             ":enforcer" to "0.82",
             ":profiler" to "0.83",
+            ":testing" to "0.81",
             ":platform" to "0.79",
             ":portals:runtime" to "0.63",
             ":portals:codegen" to "0.81",
@@ -45,6 +46,7 @@ object JacocoCoveragePolicy {
         mapOf(
             ":enforcer" to "0.64",
             ":profiler" to "0.70",
+            ":testing" to "0.68",
             ":platform" to "0.65",
             ":portals:runtime" to "0.54",
             ":portals:codegen" to "0.70",

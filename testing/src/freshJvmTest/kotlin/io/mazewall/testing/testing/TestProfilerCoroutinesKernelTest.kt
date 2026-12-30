@@ -1,0 +1,146 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
+package io.mazewall.testing.testing
+
+import io.mazewall.enforcer.api.BaseIntegrationTest
+import io.mazewall.enforcer.api.IsolatedProcessTester
+import io.mazewall.enforcer.api.NeedsFreshJvm
+import io.mazewall.testing.api.IoBoundarySpec
+import io.mazewall.testing.api.MazewallAssertionError
+import io.mazewall.testing.api.NonBlockingSpec
+import io.mazewall.testing.api.TestProfiler
+import io.mazewall.testing.api.ViolationRule
+import io.mazewall.testing.api.coroutineContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Duration
+
+@NeedsFreshJvm
+class TestProfilerCoroutinesKernelTest : BaseIntegrationTest() {
+    @Test
+    fun `coroutineContext attributes Dispatchers IO writes and orphans while allowing clean Default delay under forbidContendedFutex`() {
+        IsolatedProcessTester.runIsolatedMethod(javaClass.name, "coroutinesKernelBody")
+    }
+
+    fun coroutinesKernelBody() {
+        val tempFile = Files.createTempFile("mazewall-coro-", ".tmp")
+        try {
+            // Pre-warm coroutine dispatchers and timer queue before kernel assertions to avoid one-time startup noise.
+            runBlocking {
+                withContext(Dispatchers.Default) { delay(1L) }
+                withContext(Dispatchers.IO) { delay(1L) }
+            }
+
+            // 1. Mid-scope disk write on Dispatchers.IO is attributed to the assertIoBoundary scope.
+            val diskSpec =
+                IoBoundarySpec
+                    .builder()
+                    .scopeName("coro-disk-io")
+                    .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
+                    .orphanWindow(Duration.ZERO)
+                    .build()
+            val diskErr =
+                assertThrows<MazewallAssertionError> {
+                    TestProfiler.assertIoBoundary(diskSpec) {
+                        runBlocking(TestProfiler.coroutineContext()) {
+                            withContext(Dispatchers.IO) {
+                                Files.writeString(tempFile, "coro-mid-scope-write")
+                            }
+                        }
+                    }
+                }
+            assertTrue(
+                diskErr.violations.any { it.rule == ViolationRule.FORBID_DISK_IO },
+                "Expected FORBID_DISK_IO from Dispatchers.IO coroutine write in ${diskErr.message}",
+            )
+
+            // 2. Detached fire-and-forget launch(Dispatchers.IO) writing after scope return trips ORPHANED_ASYNC_IO.
+            verifyOrphanedAsyncWrite(tempFile)
+
+            // 3. Clean suspending delay() on Dispatchers.Default passes forbidContendedFutex without false positives on worker park.
+            val nonBlockingSpec =
+                NonBlockingSpec
+                    .builder()
+                    .scopeName("coro-nonblocking-futex")
+                    .ignoreClasspathJars(true)
+                    .forbidContendedFutex(true)
+                    .build()
+            TestProfiler.assertNonBlockingThreads(nonBlockingSpec) {
+                runBlocking(TestProfiler.coroutineContext()) {
+                    withContext(Dispatchers.Default) {
+                        repeat(3) {
+                            delay(15L)
+                        }
+                    }
+                }
+            }
+
+            // 4. Blocking file read on Dispatchers.Default inside coroutineContext still trips BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD.
+            val blockingErr =
+                assertThrows<MazewallAssertionError> {
+                    TestProfiler.assertNonBlockingThreads(nonBlockingSpec) {
+                        runBlocking(TestProfiler.coroutineContext()) {
+                            withContext(Dispatchers.Default) {
+                                val bytes = Files.readAllBytes(tempFile)
+                                assertTrue(bytes.isNotEmpty())
+                            }
+                        }
+                    }
+                }
+            assertTrue(
+                blockingErr.violations.any { it.rule == ViolationRule.BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD },
+                "Expected BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD on Dispatchers.Default in ${blockingErr.message}",
+            )
+        } finally {
+            TestProfiler.shutdown()
+            Files.deleteIfExists(tempFile)
+        }
+    }
+
+    private fun verifyOrphanedAsyncWrite(tempFile: Path) {
+        val orphanSpec =
+            IoBoundarySpec
+                .builder()
+                .scopeName("coro-orphan-io")
+                .forbidOrphanedAsyncIo(true)
+                .orphanWindow(Duration.ofMillis(250L))
+                .build()
+        var detachedScope: CoroutineScope? = null
+        var orphanJob: Job? = null
+        val orphanErr =
+            try {
+                assertThrows<MazewallAssertionError> {
+                    TestProfiler.assertIoBoundary(orphanSpec) {
+                        val scope = CoroutineScope(SupervisorJob() + TestProfiler.coroutineContext())
+                        detachedScope = scope
+                        runBlocking(TestProfiler.coroutineContext()) {
+                            orphanJob =
+                                scope.launch(Dispatchers.IO) {
+                                    delay(40L)
+                                    Files.writeString(tempFile, "orphaned-coro-write")
+                                }
+                        }
+                    }
+                }
+            } finally {
+                orphanJob?.let { job -> runBlocking { job.join() } }
+                detachedScope?.cancel()
+            }
+        assertTrue(
+            orphanErr.violations.any { it.rule == ViolationRule.ORPHANED_ASYNC_IO },
+            "Expected ORPHANED_ASYNC_IO from detached launch(Dispatchers.IO) in ${orphanErr.message}",
+        )
+    }
+}

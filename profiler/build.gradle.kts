@@ -500,7 +500,6 @@ dependencies {
     api(project(":sbob:schema"))
     implementation(libs.kotlinxSerialization)
     compileOnly(libs.jetbrains.annotations)
-    compileOnly(libs.kotlinxCoroutines)
 
     testImplementation(project(":test-support:shared"))
     testImplementation(project(":test-support:native-fixtures"))
@@ -511,7 +510,6 @@ dependencies {
     testImplementation(libs.junit.jupiter.api)
     testImplementation(libs.junit.jupiter.params)
     testImplementation(libs.archunit.junit6)
-    testImplementation(libs.kotlinxCoroutines)
     testRuntimeOnly(kotlin("reflect"))
     testRuntimeOnly(libs.junit.jupiter.engine)
     testRuntimeOnly(libs.slf4j.nop)
@@ -535,7 +533,7 @@ pitest {
             "io.mazewall.profiler.compiler.OpenFlagsDecoder*",
             "io.mazewall.profiler.compiler.EndpointClassifier*",
             "io.mazewall.profiler.compiler.MutationTrapAudit*",
-            "io.mazewall.profiler.internal.SockaddrDecoder*",
+            "io.mazewall.profiler.internal.decoder.SockaddrDecoder*",
             "io.mazewall.profiler.internal.TraceEventDecoder*",
             "io.mazewall.profiler.internal.TraceListenerMachine*",
             "io.mazewall.profiler.internal.engine.SubprocessUserNotifFilter*",

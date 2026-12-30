@@ -69,6 +69,7 @@ class OptionalIntegrationAcceptanceTest {
                     "platform",
                     "enforcer",
                     "profiler",
+                    "testing",
                     "portals",
                     "integrations",
                     "build-logic",

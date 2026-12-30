@@ -60,7 +60,7 @@ class PackageCycleArchitectureTest {
                 "io.mazewall.ffi.enforcer..",
             ).should()
             .dependOnClassesThat()
-            .resideInAnyPackage("io.mazewall.profiler..", "io.mazewall.portal..")
+            .resideInAnyPackage("io.mazewall.profiler..", "io.mazewall.testing..", "io.mazewall.portal..")
             .check(allClasses)
     }
 
