@@ -26,6 +26,7 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.StandardSocketOptions
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -301,18 +302,23 @@ class ScopedBillOfBehaviorTcpOnlyKernelTest : BaseIntegrationTest() {
                     ?.trim()
                     ?.toIntOrNull()
                     ?: error("ExternalLoopbackEchoMain did not report a listening port")
-            // 1. Default TCP_INFO: establish client on 127.0.0.1:P with SO_REUSEADDR, then listen on the EXACT
-            //    same 127.0.0.1:P. Bare `local.port in listeningPorts` silently hid this socket; reverse-4-tuple catches it.
-            Socket(Proxy.NO_PROXY).use { spoofWarm ->
-                spoofWarm.reuseAddress = true
-                spoofWarm.soTimeout = 5_000
-                spoofWarm.connect(InetSocketAddress(loopback1, childPort), 5_000)
-                val decoyPort = spoofWarm.localPort
-                roundTrip(spoofWarm, "warmup")
+            // 1. Default TCP_INFO: bind the decoy listener FIRST on an OS-assigned 127.0.0.1:P with SO_REUSEADDR +
+            //    SO_REUSEPORT (preventing TIME_WAIT/ephemeral-port collisions with parallel forks and avoiding TOCTOU),
+            //    then bind+connect the client socket on the EXACT same 127.0.0.1:P. Bare `local.port in listeningPorts`
+            //    silently hid this socket; reverse-4-tuple catches it.
+            ServerSocket().use { decoyListener ->
+                decoyListener.reuseAddress = true
+                decoyListener.setOption(StandardSocketOptions.SO_REUSEPORT, true)
+                decoyListener.bind(InetSocketAddress(loopback1, 0))
+                val decoyPort = decoyListener.localPort
 
-                ServerSocket().use { decoyListener ->
-                    decoyListener.reuseAddress = true
-                    decoyListener.bind(InetSocketAddress(loopback1, decoyPort))
+                Socket(Proxy.NO_PROXY).use { spoofWarm ->
+                    spoofWarm.reuseAddress = true
+                    spoofWarm.setOption(StandardSocketOptions.SO_REUSEPORT, true)
+                    spoofWarm.bind(InetSocketAddress(loopback1, decoyPort))
+                    spoofWarm.soTimeout = 5_000
+                    spoofWarm.connect(InetSocketAddress(loopback1, childPort), 5_000)
+                    roundTrip(spoofWarm, "warmup")
 
                     val sbob =
                         ScopedProfiler.capture("client-bind-collision-tcp-info") {
@@ -328,9 +334,11 @@ class ScopedBillOfBehaviorTcpOnlyKernelTest : BaseIntegrationTest() {
             }
 
             // 2. Ephemeral JFR capture must also detect a short-lived client on 127.0.0.1:P when P is listening at scope end.
-            val ephemeralPort = ServerSocket(0, 1, loopback1).use { it.localPort }
             ServerSocket().use { ephemeralDecoy ->
                 ephemeralDecoy.reuseAddress = true
+                ephemeralDecoy.setOption(StandardSocketOptions.SO_REUSEPORT, true)
+                ephemeralDecoy.bind(InetSocketAddress(loopback1, 0))
+                val ephemeralPort = ephemeralDecoy.localPort
                 val ephemeral =
                     ScopedProfiler.capture(
                         "client-bind-collision-ephemeral",
@@ -338,10 +346,10 @@ class ScopedBillOfBehaviorTcpOnlyKernelTest : BaseIntegrationTest() {
                     ) {
                         Socket(Proxy.NO_PROXY).use { spoofTmp ->
                             spoofTmp.reuseAddress = true
+                            spoofTmp.setOption(StandardSocketOptions.SO_REUSEPORT, true)
                             spoofTmp.bind(InetSocketAddress(loopback1, ephemeralPort))
                             spoofTmp.soTimeout = 5_000
                             spoofTmp.connect(InetSocketAddress(loopback1, childPort), 5_000)
-                            ephemeralDecoy.bind(InetSocketAddress(loopback1, ephemeralPort))
                             roundTrip(spoofTmp, "ephemeral-exfil")
                         }
                     }
