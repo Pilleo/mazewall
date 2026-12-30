@@ -472,12 +472,6 @@ tasks.check {
     dependsOn(integrationTest, freshJvmTest)
 }
 
-tasks.named<ProcessResources>("processTestResources") {
-    from(rootProject.file("profiler/experiments/hotspot-agentless/src/ObservedWorkload.java")) {
-        into("hotspot")
-    }
-}
-
 fun Test.configureHotSpotObservedEnvironment() {
     val observedHotSpotAcceptance = providers.environmentVariable("MW_HOTSPOT_OBSERVED_ACCEPTANCE").orElse("").get() == "true"
     inputs.property("observedHotSpotAcceptance", observedHotSpotAcceptance)

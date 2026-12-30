@@ -29,12 +29,9 @@ func TestTimeoutRetention(t *testing.T) {
 		}
 		return b
 	}
-	canonical, mirror := "profiler/hotspot-agentless", "experiments/hotspot-agentless"
+	canonical := "profiler/hotspot-agentless"
 	for _, n := range []string{"capture_helpers_test.go.txt", "capture_controls_test.go.txt", "capture_protocol_controls_test.go.txt"} {
-		a, b := read(canonical, n), read(mirror, n)
-		if !bytes.Equal(a, b) {
-			t.Fatalf("asset mismatch: %s", n)
-		}
+		a := read(canonical, n)
 		if n == "capture_protocol_controls_test.go.txt" && fmt.Sprintf("%x", sha256.Sum256(a)) != "a071488b43ce0b1496379a4d484b3d056e8140252c5c8f6ec02ad29f15beb10f" {
 			t.Fatal("protocol asset changed")
 		}

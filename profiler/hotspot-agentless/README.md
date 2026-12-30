@@ -268,7 +268,7 @@ errors fail `make vuln`. In `.github/workflows/ci.yml`, `core-quality` pre-pulls
 `make -C profiler/hotspot-agentless unit vuln` unconditionally. On a clean tree
 without cached `build/deps/`, `deps` (`prepare`) requires Docker at
 `unix:///var/run/docker.sock` with the pinned `gadget_builder` image pre-pulled.
-The [experiment harness](../../experiments/hotspot-agentless/README.md)
-remains a local verification harness (`make -C profiler/experiments/hotspot-agentless unit vuln`).
+The former experiment harness under `profiler/experiments/hotspot-agentless`
+was retired and remains preserved in Git history.
 Promotion does not broaden runtime, syscall, virtual-thread or loss guarantees.
 Release licensing/distribution and public API acceptance remain integration gates.
