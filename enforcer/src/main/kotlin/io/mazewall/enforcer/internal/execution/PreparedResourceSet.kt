@@ -86,6 +86,14 @@ internal class PreparedResourceSet private constructor(
         (it.path.resolved == path || path.startsWith(it.path.resolved))
     }
 
+    fun allowsExplicitDirectoryWrite(path: Path): Boolean =
+        grants.any {
+        it.write &&
+        it.purpose == GrantPurpose.Explicit &&
+        it.path.directory &&
+        (it.path.resolved == path || path.startsWith(it.path.resolved))
+    }
+
     @Synchronized
     override fun retire() {
         val cleanup = ResourceRetirement()

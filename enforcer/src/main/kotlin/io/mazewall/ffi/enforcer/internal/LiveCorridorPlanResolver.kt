@@ -2,7 +2,9 @@
 
 package io.mazewall.ffi.enforcer.internal
 
+import io.mazewall.enforcer.api.execution.LiveCorridorAccess
 import io.mazewall.enforcer.api.execution.LiveCorridorFrame
+import io.mazewall.enforcer.api.execution.LiveCorridorRoute
 import io.mazewall.enforcer.api.execution.PinnedPlanArtifact
 import io.mazewall.enforcer.api.execution.ReviewedLiveCorridorPlan
 import io.mazewall.enforcer.internal.execution.OwnedDomain
@@ -31,6 +33,7 @@ internal data class ResolvedLiveCorridorEnrollment(
     val owners: List<Class<*>>,
     val methods: List<java.lang.reflect.Executable>,
     val corridors: List<List<java.lang.reflect.Executable>>,
+    val corridorAccesses: List<LiveCorridorAccess> = corridors.map { LiveCorridorAccess.READ },
 )
 
 /**
@@ -105,6 +108,7 @@ internal object LiveCorridorPlanResolver {
         val loadedClasses = HashMap<String, Class<*>>()
 
         val resolvedCorridors = ArrayList<List<java.lang.reflect.Executable>>(plan.corridors.size)
+        val resolvedAccesses = ArrayList<LiveCorridorAccess>(plan.corridors.size)
         val ownerSet = LinkedHashSet<Class<*>>()
         val methodSet = LinkedHashSet<java.lang.reflect.Executable>()
 
@@ -143,15 +147,33 @@ internal object LiveCorridorPlanResolver {
                     "does not match implementation class ${implementationClass.name}"
             }
             resolvedCorridors.add(java.util.List.copyOf(resolvedFrames))
+            resolvedAccesses.add(corridor.access)
         }
 
         ownerSet.add(implementationClass)
+        enrollNativeBoundaryBindings(ownerSet, methodSet)
         enrollPinnedWorkerTail(ownerSet, methodSet)
         return ResolvedLiveCorridorEnrollment(
             owners = java.util.List.copyOf(ownerSet),
             methods = java.util.List.copyOf(methodSet),
             corridors = java.util.List.copyOf(resolvedCorridors),
+            corridorAccesses = java.util.List.copyOf(resolvedAccesses),
         )
+    }
+
+    private fun enrollNativeBoundaryBindings(
+        ownerSet: LinkedHashSet<Class<*>>,
+        methodSet: LinkedHashSet<java.lang.reflect.Executable>,
+    ) {
+        for (route in LiveCorridorRoute.entries) {
+            val frame = route.boundaryFrame()
+            val cls = Class.forName(frame.owner, false, RESOLVER_CLASS_LOADER)
+            require(cls.classLoader == null && cls.module === JAVA_BASE_MODULE) {
+                "Native boundary class ${frame.owner} loaded from unexpected module ${cls.module.name}"
+            }
+            ownerSet.add(cls)
+            methodSet.add(resolveExecutable(cls, frame, 0))
+        }
     }
 
     private fun enrollPinnedWorkerTail(

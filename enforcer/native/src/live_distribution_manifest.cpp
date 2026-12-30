@@ -307,15 +307,31 @@ bool parse_manifest_v2(const std::vector<std::vector<std::string>>& rows, std::s
     std::size_t binding_count = 0;
     while (pos < rows.size() && rows[pos][0] == "BINDING") {
         const auto* r = row("BINDING", 5);
-        if (!r || binding_count >= parsed.routes.size() || (*r)[1] != std::to_string(binding_count)) return false;
-        const std::uint32_t expected_binding = mazewall::live::route_to_binding(arch, parsed.routes[binding_count]);
-        if (expected_binding == 0u || (*r)[2] != std::to_string(expected_binding) || (*r)[3] != "libnio") return false;
+        if (!r || (*r)[1] != std::to_string(binding_count)) return false;
+        std::uint32_t expected_binding = 0u;
+        const char* expected_role = nullptr;
+        if (binding_count < parsed.routes.size()) {
+            expected_binding = mazewall::live::route_to_binding(arch, parsed.routes[binding_count]);
+            expected_role = "libnio";
+        } else if (binding_count == parsed.routes.size()) {
+            expected_binding = mazewall::live::kBindingFisOpen0;
+            expected_role = "libjava";
+        } else if (binding_count == parsed.routes.size() + 1) {
+            expected_binding = mazewall::live::kBindingFosOpen0;
+            expected_role = "libjava";
+        } else if (binding_count == parsed.routes.size() + 2) {
+            expected_binding = mazewall::live::kBindingRafOpen0;
+            expected_role = "libjava";
+        } else {
+            return false;
+        }
+        if (expected_binding == 0u || (*r)[2] != std::to_string(expected_binding) || (*r)[3] != expected_role) return false;
         std::uintptr_t offset = 0;
         if (!parse_hex_offset((*r)[4], offset)) return false;
-        parsed.bindings.push_back(BindingEntry{expected_binding, role_index.at("libnio"), offset});
+        parsed.bindings.push_back(BindingEntry{expected_binding, role_index.at(expected_role), offset});
         ++binding_count;
     }
-    if (binding_count != parsed.routes.size()) return false;
+    if (binding_count != parsed.routes.size() && binding_count != parsed.routes.size() + 3) return false;
     const auto* dispatch_jni = row("DISPATCH", 5);
     const auto* dispatch_jvmti = row("DISPATCH", 5);
     if (!dispatch_jni || !dispatch_jvmti) return false;

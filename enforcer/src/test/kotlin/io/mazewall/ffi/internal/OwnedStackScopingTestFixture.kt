@@ -1,3 +1,5 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
 package io.mazewall.ffi.internal
 
 import io.mazewall.enforcer.api.ReviewedOperationArtifact
@@ -6,6 +8,7 @@ import io.mazewall.enforcer.api.execution.ManagedRuntime
 import io.mazewall.enforcer.api.execution.PreparedOperationResources
 import io.mazewall.ffi.enforcer.internal.CaptureInputs
 import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
+import io.mazewall.ffi.enforcer.internal.LiveEnrollmentSpec
 import io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap
 import io.mazewall.ffi.enforcer.internal.TrustedHelperAdmission
 import io.mazewall.ffi.enforcer.internal.TrustedHelperSupport
@@ -90,9 +93,11 @@ internal fun captureWithMissingAgent(
         resources,
         Path.of("/no-such-live-agent.so"),
         LiveDeploymentHandles.of(identity),
-        listOf(entry.declaringClass, boundary.declaringClass),
-        listOf(entry, boundary),
-        if (omitCorridor) emptyList() else listOf(listOf(boundary, entry)),
+        LiveEnrollmentSpec(
+            listOf(entry.declaringClass, boundary.declaringClass),
+            listOf(entry, boundary),
+            if (omitCorridor) emptyList() else listOf(listOf(boundary, entry)),
+        ),
         scopingPolicy,
     )
 }

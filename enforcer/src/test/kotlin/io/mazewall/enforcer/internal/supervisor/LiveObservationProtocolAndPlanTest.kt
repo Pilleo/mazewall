@@ -72,13 +72,13 @@ class LiveObservationProtocolAndPlanTest {
             LiveObservationProtocol.parseAuthorizationHeader(authBytes, tamperedDeny, NativeConstants.O_CLOEXEC)
         }
         val tamperedDenyInvocation = denyWire.copyOf().also {
-            ByteBuffer.wrap(it).putLong(LiveObservationProtocol.REQUEST_BYTES + Int.SIZE_BYTES * 5, 1L)
+            ByteBuffer.wrap(it).putLong(LiveObservationProtocol.REQUEST_BYTES + Int.SIZE_BYTES * 6, 1L)
         }
         assertFailsWith<IllegalArgumentException> {
             LiveObservationProtocol.parseAuthorizationHeader(authBytes, tamperedDenyInvocation, NativeConstants.O_CLOEXEC)
         }
         val tamperedDenyPublication = denyWire.copyOf().also {
-            ByteBuffer.wrap(it).putLong(LiveObservationProtocol.REQUEST_BYTES + Int.SIZE_BYTES * 5 + Long.SIZE_BYTES, 1L)
+            ByteBuffer.wrap(it).putLong(LiveObservationProtocol.REQUEST_BYTES + Int.SIZE_BYTES * 6 + Long.SIZE_BYTES, 1L)
         }
         assertFailsWith<IllegalArgumentException> {
             LiveObservationProtocol.parseAuthorizationHeader(authBytes, tamperedDenyPublication, NativeConstants.O_CLOEXEC)
@@ -109,13 +109,13 @@ class LiveObservationProtocolAndPlanTest {
             ),
         )
         val zeroInvocationHeader = headerBytes.copyOf().also {
-            ByteBuffer.wrap(it).putLong(LiveObservationProtocol.REQUEST_BYTES + Int.SIZE_BYTES * 5, 0L)
+            ByteBuffer.wrap(it).putLong(LiveObservationProtocol.REQUEST_BYTES + Int.SIZE_BYTES * 6, 0L)
         }
         assertFailsWith<IllegalArgumentException> {
             LiveObservationProtocol.parseAuthorizationHeader(authBytes, zeroInvocationHeader, NativeConstants.O_CLOEXEC)
         }
         val zeroPublicationHeader = headerBytes.copyOf().also {
-            ByteBuffer.wrap(it).putLong(LiveObservationProtocol.REQUEST_BYTES + Int.SIZE_BYTES * 5 + Long.SIZE_BYTES, 0L)
+            ByteBuffer.wrap(it).putLong(LiveObservationProtocol.REQUEST_BYTES + Int.SIZE_BYTES * 6 + Long.SIZE_BYTES, 0L)
         }
         assertFailsWith<IllegalArgumentException> {
             LiveObservationProtocol.parseAuthorizationHeader(authBytes, zeroPublicationHeader, NativeConstants.O_CLOEXEC)
@@ -150,12 +150,40 @@ class LiveObservationProtocolAndPlanTest {
             openNotif.copy(arch = Arch.AUDIT_ARCH_AARCH64),
             openNotif.copy(nr = Arch.AMD64[Syscall.OPENAT2]),
             openNotif.copy(args = longArrayOf(0L, NativeConstants.O_CLOEXEC.toLong(), 0L, 0L, 0L, 0L)),
-            openNotif.copy(args = longArrayOf(0x2000L, 1L, 0L, 0L, 0L, 0L)),
+            openNotif.copy(args = longArrayOf(0x2000L, NativeConstants.O_DIRECTORY.toLong(), 0L, 0L, 0L, 0L)),
+            openNotif.copy(args = longArrayOf(0x2000L, (NativeConstants.O_WRONLY or NativeConstants.O_TMPFILE).toLong(), 0x1B6L, 0L, 0L, 0L)),
+            openNotif.copy(args = longArrayOf(0x2000L, (NativeConstants.O_WRONLY or NativeConstants.O_PATH).toLong(), 0L, 0L, 0L, 0L)),
             openNotif.copy(args = longArrayOf(0x2000L, 0x1_0000_0000L, 0L, 0L, 0L, 0L)),
-            openNotif.copy(args = longArrayOf(0x2000L, 0L, 42L, 0L, 0L, 0L)),
+            openNotif.copy(args = longArrayOf(0x2000L, (NativeConstants.O_WRONLY or NativeConstants.O_CREAT).toLong(), 0x200L, 0L, 0L, 0L)),
             openNotif.copy(nr = Arch.AMD64[Syscall.OPENAT], args = longArrayOf(5L, 0x2000L, 0L, 0L, 0L, 0L)),
         )
         badNotifs.forEach { bad -> assertNull(LiveObservationProtocol.expectedOpenFlags(bad)) }
+
+        // At the kernel seccomp_notif boundary, non-zero rawMode without O_CREAT or execute bits with O_CREAT must fail closed.
+        val createWriteFlags = (NativeConstants.O_WRONLY or NativeConstants.O_CREAT or NativeConstants.O_TRUNC or NativeConstants.O_CLOEXEC).toLong()
+        assertNull(LiveObservationProtocol.parseLiveOpen(Arch.AUDIT_ARCH_X86_64, Arch.AMD64[Syscall.OPEN], longArrayOf(0x2000L, 0L, 42L, 0L, 0L, 0L)))
+        assertNull(
+            LiveObservationProtocol.parseLiveOpen(
+                Arch.AUDIT_ARCH_X86_64,
+                Arch.AMD64[Syscall.OPENAT],
+                longArrayOf(NativeConstants.AT_FDCWD.toLong(), 0x2000L, createWriteFlags, 0x1EDL, 0L, 0L),
+            ),
+        )
+
+        // O_WRONLY | O_CREAT preserves effective mode.
+        val writeCreate = LiveObservationProtocol.parseLiveOpen(
+            Arch.AUDIT_ARCH_X86_64,
+            Arch.AMD64[Syscall.OPENAT],
+            longArrayOf(
+                NativeConstants.AT_FDCWD.toLong(),
+                0x2000L,
+                (NativeConstants.O_WRONLY or NativeConstants.O_CREAT or NativeConstants.O_TRUNC or NativeConstants.O_CLOEXEC).toLong(),
+                0x1B6L,
+                0L,
+                0L,
+            ),
+        )
+        assertEquals(0x1B6, writeCreate?.openMode)
     }
 
     @Test
@@ -207,6 +235,90 @@ class LiveObservationProtocolAndPlanTest {
             }
             plan.retire()
             assertNull(plan.resolveLiveRead(allowedFile.toString()))
+        } finally {
+            resources.retire()
+        }
+    }
+
+    @Test
+    fun `PreparedHelperReadPlan resolveLiveWrite and protocol 0x45 round-trip enforce writeRoot boundaries`() {
+        val appRoot = Files.createDirectory(directory.resolve("read-root"))
+        val writeRoot = Files.createDirectory(directory.resolve("write-root"))
+        val nestedWrite = Files.createDirectories(writeRoot.resolve("out"))
+        val writeTarget = nestedWrite.resolve("result.txt")
+        val supportFile = Files.writeString(directory.resolve("support.jar"), "support-bytes")
+        val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest("support-bytes".toByteArray()))
+        val pid = Pid(Math.toIntExact(ProcessHandle.current().pid()))
+        val obs = HelperSecurityObservation().observeAncestry(pid, realNative.process.gettid(), HelperSecurityObservation.Lineage.Bootstrap)
+        val worker = WorkerPolicyBuilder
+            .denyList()
+            .allowFsRead(appRoot)
+            .allowFsWrite(writeRoot)
+            .allowFsRead(supportFile)
+            .build()
+        val artifact = CanonicalPolicyArtifact.worker(worker)
+        val resources = PreparedResourceSet.capture(artifact.definition, realNative)
+        try {
+            val policyDigest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(artifact.toJson().toByteArray()))
+            val binding = HelperBinding(pid, obs.identity.startTimeTicks, 8L, resources.generation, policyDigest)
+            val plan = PreparedHelperReadPlan.capture(
+                artifact,
+                resources,
+                binding,
+                listOf(ReviewedHelperSupport(supportFile, digest)),
+                HelperSupportLifetime.NoWriters,
+                realNative,
+                obs.ancestry,
+            )
+            assertEquals(setOf(appRoot.toRealPath(), writeRoot.toRealPath()), plan.protectedRootPaths)
+            assertEquals(writeRoot.toRealPath(), plan.writeRootPath)
+            assertEquals(HelperPurpose.ApplicationWrite, plan.manifest.capabilities[2].purpose)
+            assertEquals(LiveReadTarget(HelperPurpose.ApplicationWrite, 2, "out/result.txt"), plan.resolveLiveWrite(writeTarget.toString()))
+            assertNull(plan.resolveLiveWrite(appRoot.resolve("data.txt").toString()))
+            assertNull(plan.resolveLiveWrite(writeRoot.toString()))
+            assertNull(plan.resolveLiveRead(writeTarget.toString()))
+
+            val deadline = ConfinedDeadline.mint(realNative) { 5_000_000_000 }
+            val writeFlags = NativeConstants.O_WRONLY or NativeConstants.O_CREAT or NativeConstants.O_TRUNC or NativeConstants.O_CLOEXEC
+            val writeReq = ConfinedReadRequest(plan.manifest.binding, 1L, HelperPurpose.ApplicationWrite, 2, "out/result.txt", writeFlags, 0x1B6)
+            val encoded = ConfinedHelperProtocol.encode(ConfinedHelperProtocol.Frame.Read(writeReq, deadline))
+            assertEquals(0x45, encoded[0].toInt() and 0xff)
+            val decoded = ConfinedHelperProtocol.decode(encoded) as ConfinedHelperProtocol.Frame.Read
+            assertEquals(writeReq, decoded.request)
+
+            val writeNotif = SeccompNotification(
+                id = 77L,
+                pid = 999,
+                arch = Arch.AUDIT_ARCH_X86_64,
+                nr = Arch.AMD64[Syscall.OPENAT],
+                args = longArrayOf(NativeConstants.AT_FDCWD.toLong(), 0x3000L, writeFlags.toLong(), 0x1B6L, 0L, 0L),
+            )
+            val authBytes = LiveObservationProtocol.authorizationRequest(writeNotif, 1L, deadline)
+            val verdict = LiveAuthorizationVerdict.AuthorizeRead(
+                HelperPurpose.ApplicationWrite,
+                2,
+                "out/result.txt",
+                writeFlags,
+                invocationId = 3L,
+                publicationId = 4L,
+                openMode = 0x1B6,
+            )
+            val wire = LiveObservationProtocol.authorizationResponse(authBytes, verdict)
+            val header = LiveObservationProtocol.parseAuthorizationHeader(
+                authBytes,
+                wire.copyOfRange(0, LiveObservationProtocol.AUTHORIZATION_HEADER_BYTES),
+                writeFlags,
+            ) as LiveAuthorizationHeader.Authorized
+            assertEquals(0x1B6, header.openMode)
+            assertEquals(
+                verdict,
+                LiveObservationProtocol.parseAuthorizationVerdict(
+                    header,
+                    wire.copyOfRange(LiveObservationProtocol.AUTHORIZATION_HEADER_BYTES, wire.size),
+                ),
+            )
+            plan.retire()
+            assertNull(plan.resolveLiveWrite(writeTarget.toString()))
         } finally {
             resources.retire()
         }

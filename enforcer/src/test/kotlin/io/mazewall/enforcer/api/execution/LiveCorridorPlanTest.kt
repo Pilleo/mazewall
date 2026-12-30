@@ -487,6 +487,60 @@ class LiveCorridorPlanTest {
         }
     }
 
+    @Test
+    fun `FIS_OPEN0 FOS_OPEN0 RAF_OPEN0 routes enforce READ WRITE invariants and backward-compatible JSON round-trip`() {
+        val entry = LiveCorridorFrame("com.example.AppOp", "call", "()Ljava/lang/Object;")
+        assertEquals(
+            LiveCorridorFrame("java.io.FileInputStream", "open0", "(Ljava/lang/String;)V"),
+            LiveCorridorRoute.FIS_OPEN0.boundaryFrame(),
+        )
+        assertEquals(
+            LiveCorridorFrame("java.io.FileOutputStream", "open0", "(Ljava/lang/String;Z)V"),
+            LiveCorridorRoute.FOS_OPEN0.boundaryFrame(),
+        )
+        assertEquals(
+            LiveCorridorFrame("java.io.RandomAccessFile", "open0", "(Ljava/lang/String;I)V"),
+            LiveCorridorRoute.RAF_OPEN0.boundaryFrame(),
+        )
+
+        val fisRead = LiveCorridorEntry(LiveCorridorRoute.FIS_OPEN0, listOf(LiveCorridorRoute.FIS_OPEN0.boundaryFrame(), entry), LiveCorridorAccess.READ)
+        val fosWrite = LiveCorridorEntry(LiveCorridorRoute.FOS_OPEN0, listOf(LiveCorridorRoute.FOS_OPEN0.boundaryFrame(), entry), LiveCorridorAccess.WRITE)
+        val rafRead = LiveCorridorEntry(LiveCorridorRoute.RAF_OPEN0, listOf(LiveCorridorRoute.RAF_OPEN0.boundaryFrame(), entry), LiveCorridorAccess.READ)
+        val rafWrite = LiveCorridorEntry(LiveCorridorRoute.RAF_OPEN0, listOf(LiveCorridorRoute.RAF_OPEN0.boundaryFrame(), entry), LiveCorridorAccess.WRITE)
+        val open0Write = LiveCorridorEntry(LiveCorridorRoute.OPEN0, listOf(LiveCorridorRoute.OPEN0.boundaryFrame(), entry), LiveCorridorAccess.WRITE)
+        val openat0Write = LiveCorridorEntry(LiveCorridorRoute.OPENAT0, listOf(LiveCorridorRoute.OPENAT0.boundaryFrame(), entry), LiveCorridorAccess.WRITE)
+
+        assertFailsWith<IllegalArgumentException> {
+            LiveCorridorEntry(LiveCorridorRoute.FIS_OPEN0, listOf(LiveCorridorRoute.FIS_OPEN0.boundaryFrame(), entry), LiveCorridorAccess.WRITE)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            LiveCorridorEntry(LiveCorridorRoute.FOS_OPEN0, listOf(LiveCorridorRoute.FOS_OPEN0.boundaryFrame(), entry), LiveCorridorAccess.READ)
+        }
+
+        val plan =
+            LiveCorridorPlan(
+                provenance = LiveCorridorProvenance("unit-test", "advisory only"),
+                entry = entry,
+                pinnedArtifacts = listOf(PinnedPlanArtifact("app", "a".repeat(64))),
+                corridors = listOf(fisRead, fosWrite, rafRead, rafWrite, open0Write, openat0Write),
+            )
+        val json = plan.toJson()
+        assertTrue("\"access\":\"WRITE\"" in json)
+        assertTrue("\"access\":\"READ\"" !in json)
+        val decoded = LiveCorridorPlan.fromJson(json)
+        assertEquals(plan.corridors, decoded.corridors)
+        assertEquals(json, decoded.toJson())
+
+        // Backward-compatible decoding: missing "access" defaults to READ, explicit "READ" also accepted
+        val legacyReadJson = samplePlanJson()
+        assertTrue("\"access\"" !in legacyReadJson)
+        val legacyDecoded = LiveCorridorPlan.fromJson(legacyReadJson)
+        assertEquals(LiveCorridorAccess.READ, legacyDecoded.corridors.single().access)
+        val explicitReadJson = legacyReadJson.replace("\"route\":\"OPEN0\"", "\"route\":\"OPEN0\",\"access\":\"READ\"")
+        val explicitDecoded = LiveCorridorPlan.fromJson(explicitReadJson)
+        assertEquals(LiveCorridorAccess.READ, explicitDecoded.corridors.single().access)
+    }
+
     private fun writeDuplicateEntryBridgeJar(path: Path): Path {
         val sourceJar = writeSyntheticJar(tempDir.resolve("dup-source.jar"))
         val tmpJar = tempDir.resolve("dup-raw.jar")

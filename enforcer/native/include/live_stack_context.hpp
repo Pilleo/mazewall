@@ -64,11 +64,17 @@ __attribute__((visibility("hidden"))) void current_thread_exited() noexcept;
 // Actual worker only; the immutable JNI enrollment owner stays pinned until physical exit.
 // Never retain this pointer beyond that worker or expose it to Copy/FFM.
 __attribute__((visibility("hidden"))) void* current_enrollment_owner() noexcept;
-enum class __attribute__((visibility("hidden"))) ArgumentKind : uint32_t { None, Open0, Openat0 };
+enum class __attribute__((visibility("hidden"))) ArgumentKind : uint32_t {
+    None = 0,
+    Open0 = 1,
+    Openat0 = 2,
+    PathDigest = 3,
+};
 struct __attribute__((visibility("hidden"))) Arguments {
     ArgumentKind kind = ArgumentKind::None;
     uint64_t path_bits = 0;
     uint32_t flags_bits = 0, mode_bits = 0, dirfd_bits = 0;
+    uint8_t path_sha256[32]{};
 };
 enum class __attribute__((visibility("hidden"))) MatchResult { Match, Unavailable };
 __attribute__((visibility("hidden"))) MatchResult match_arguments(const mw_live_request_v1&, uint64_t, const Arguments&) noexcept;

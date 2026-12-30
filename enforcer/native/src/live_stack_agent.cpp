@@ -6,7 +6,9 @@
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <dlfcn.h>
 #include <string>
 #include <string_view>
 #include <unistd.h>
@@ -17,16 +19,23 @@
 #include "live_stack_jni.hpp"
 #include "live_startup_binding.hpp"
 #include "open_mode.hpp"
+#include "private_sha256.hpp"
 
 namespace {
 
 using UnixOpen0 = jint(JNICALL*)(JNIEnv*, jclass, jlong, jint, jint);
 using UnixOpenAt0 = jint(JNICALL*)(JNIEnv*, jclass, jint, jlong, jint, jint);
+using FisOpen0 = void(JNICALL*)(JNIEnv*, jobject, jstring);
+using FosOpen0 = void(JNICALL*)(JNIEnv*, jobject, jstring, jboolean);
+using RafOpen0 = void(JNICALL*)(JNIEnv*, jobject, jstring, jint);
 
 std::atomic<bool> live_hooks_ready{false};
 jvmtiEnv* global_jvmti = nullptr;
 std::atomic<UnixOpen0> original_unix_open0{nullptr};
 std::atomic<UnixOpenAt0> original_unix_openat0{nullptr};
+std::atomic<FisOpen0> original_fis_open0{nullptr};
+std::atomic<FosOpen0> original_fos_open0{nullptr};
+std::atomic<RafOpen0> original_raf_open0{nullptr};
 
 struct RawCapture final {
     std::array<jvmtiFrameInfo, 129> frames{};
@@ -52,12 +61,16 @@ RawCapture acquire_stack(jthread thread) noexcept {
 
 class LiveInvocationScope final {
 public:
-    LiveInvocationScope(JNIEnv* env, uint32_t binding, const mazewall::live::Arguments& arguments) noexcept {
+    LiveInvocationScope(JNIEnv* env, uint32_t binding, const mazewall::live::Arguments& arguments, bool valid_arguments = true) noexcept {
         mazewall::live::enter();
         guard_owner_ = mazewall::live::jni::begin_activation();
         const bool live_capture = mazewall::live::jni::probe(env);
         if (env->ExceptionCheck()) return;
         if (!live_capture || !mazewall::live::probe_eligible()) return;
+        if (!valid_arguments) {
+            mazewall::live::jni::publish_capture(binding, nullptr, 0, true, {});
+            return;
+        }
         current_env_ = env;
         if (global_jvmti != nullptr) (void)global_jvmti->GetCurrentThread(&current_thread_);
         const auto raw = acquire_stack(current_thread_);
@@ -81,6 +94,44 @@ private:
     bool guard_owner_ = false;
 };
 
+bool hash_jstring_path(JNIEnv* env, jstring name, uint8_t out_digest[32]) noexcept {
+    if (env == nullptr || name == nullptr || env->ExceptionCheck()) return false;
+    const jsize utf16_len = env->GetStringLength(name);
+    if (utf16_len <= 0 || env->ExceptionCheck()) return false;
+    const jsize utf8_len = env->GetStringUTFLength(name);
+    if (utf8_len <= 0 || utf8_len > 4095 || env->ExceptionCheck()) return false;
+    const char* mutf8 = env->GetStringUTFChars(name, nullptr);
+    if (mutf8 == nullptr || env->ExceptionCheck()) {
+        if (mutf8 != nullptr) env->ReleaseStringUTFChars(name, mutf8);
+        return false;
+    }
+    const auto len = static_cast<std::size_t>(utf8_len);
+    bool valid = true;
+    for (std::size_t i = 0; i < len; ++i) {
+        const auto c = static_cast<unsigned char>(mutf8[i]);
+        if (c == 0x00u) {
+            valid = false;
+            break;
+        }
+        // Reject MUTF-8 overlong NUL (0xC0 0x80).
+        if (c == 0xC0u && i + 1 < len && static_cast<unsigned char>(mutf8[i + 1]) == 0x80u) {
+            valid = false;
+            break;
+        }
+    }
+    if (valid) {
+        mazewall::profiler::integrity::Sha256 sha;
+        std::array<std::uint8_t, 32> digest{};
+        if (sha.update(reinterpret_cast<const std::uint8_t*>(mutf8), len) && sha.finish(digest)) {
+            std::memcpy(out_digest, digest.data(), digest.size());
+        } else {
+            valid = false;
+        }
+    }
+    env->ReleaseStringUTFChars(name, mutf8);
+    return valid;
+}
+
 jint JNICALL proxy_unix_open0(JNIEnv* env, jclass owner, jlong path, jint flags, jint mode) {
     const mazewall::live::Arguments arguments{
         mazewall::live::ArgumentKind::Open0,
@@ -88,6 +139,7 @@ jint JNICALL proxy_unix_open0(JNIEnv* env, jclass owner, jlong path, jint flags,
         static_cast<uint32_t>(flags),
         mazewall::live::effective_open_mode(flags, mode),
         0,
+        {},
     };
     const int entry_errno = errno;
     jint result;
@@ -114,6 +166,7 @@ jint JNICALL proxy_unix_openat0(JNIEnv* env, jclass owner, jint dirfd, jlong pat
         static_cast<uint32_t>(flags),
         mazewall::live::effective_open_mode(flags, mode),
         static_cast<uint32_t>(dirfd),
+        {},
     };
     const int entry_errno = errno;
     jint result;
@@ -133,6 +186,134 @@ jint JNICALL proxy_unix_openat0(JNIEnv* env, jclass owner, jint dirfd, jlong pat
     return result;
 }
 
+void JNICALL proxy_fis_open0(JNIEnv* env, jobject thiz, jstring name) {
+    mazewall::live::Arguments arguments{};
+    const bool valid = hash_jstring_path(env, name, arguments.path_sha256);
+    if (valid) {
+        arguments.kind = mazewall::live::ArgumentKind::PathDigest;
+        arguments.flags_bits = static_cast<uint32_t>(O_RDONLY);
+        arguments.mode_bits = 0u;
+    }
+    const int entry_errno = errno;
+    int original_errno;
+    {
+        LiveInvocationScope invocation(env, mazewall::live::kBindingFisOpen0, arguments, valid);
+        const auto original = original_fis_open0.load(std::memory_order_acquire);
+        const bool exceptional = env->ExceptionCheck();
+        errno = entry_errno;
+        if (!exceptional && original != nullptr) {
+            original(env, thiz, name);
+        }
+        original_errno = errno;
+    }
+    errno = original_errno;
+}
+
+void JNICALL proxy_fos_open0(JNIEnv* env, jobject thiz, jstring name, jboolean append) {
+    mazewall::live::Arguments arguments{};
+    const bool valid = hash_jstring_path(env, name, arguments.path_sha256);
+    if (valid) {
+        const jint flags = O_WRONLY | O_CREAT | (append ? O_APPEND : O_TRUNC);
+        arguments.kind = mazewall::live::ArgumentKind::PathDigest;
+        arguments.flags_bits = static_cast<uint32_t>(flags);
+        arguments.mode_bits = mazewall::live::effective_open_mode(flags, 0666);
+    }
+    const int entry_errno = errno;
+    int original_errno;
+    {
+        LiveInvocationScope invocation(env, mazewall::live::kBindingFosOpen0, arguments, valid);
+        const auto original = original_fos_open0.load(std::memory_order_acquire);
+        const bool exceptional = env->ExceptionCheck();
+        errno = entry_errno;
+        if (!exceptional && original != nullptr) {
+            original(env, thiz, name, append);
+        }
+        original_errno = errno;
+    }
+    errno = original_errno;
+}
+
+void JNICALL proxy_raf_open0(JNIEnv* env, jobject thiz, jstring name, jint raf_mode) {
+    mazewall::live::Arguments arguments{};
+    const bool mode_valid = (raf_mode & ~0xF) == 0 && ((raf_mode & 3) == 1 || (raf_mode & 3) == 2);
+    const bool valid = mode_valid && hash_jstring_path(env, name, arguments.path_sha256);
+    if (valid) {
+        const jint flags = ((raf_mode & 2) != 0 ? (O_RDWR | O_CREAT) : O_RDONLY)
+            | ((raf_mode & 4) != 0 ? O_SYNC : 0)
+            | ((raf_mode & 8) != 0 ? O_DSYNC : 0);
+        arguments.kind = mazewall::live::ArgumentKind::PathDigest;
+        arguments.flags_bits = static_cast<uint32_t>(flags);
+        arguments.mode_bits = mazewall::live::effective_open_mode(flags, 0666);
+    }
+    const int entry_errno = errno;
+    int original_errno;
+    {
+        LiveInvocationScope invocation(env, mazewall::live::kBindingRafOpen0, arguments, valid);
+        const auto original = original_raf_open0.load(std::memory_order_acquire);
+        const bool exceptional = env->ExceptionCheck();
+        errno = entry_errno;
+        if (!exceptional && original != nullptr) {
+            original(env, thiz, name, raf_mode);
+        }
+        original_errno = errno;
+    }
+    errno = original_errno;
+}
+
+void fail_duplicate_bind(JNIEnv* env, const char* message) noexcept {
+    if (env != nullptr) {
+        env->FatalError(message);
+    } else {
+        std::fprintf(stderr, "%s\n", message);
+        std::abort();
+    }
+}
+
+void install_live_proxy(JNIEnv* env, uint32_t selected, void* address, void** new_address) noexcept {
+    if (address == nullptr) return;
+    if (selected == mazewall::live::kBindingOpen0 && address != reinterpret_cast<void*>(proxy_unix_open0)) {
+        UnixOpen0 expected = nullptr;
+        if (original_unix_open0.compare_exchange_strong(
+                expected, reinterpret_cast<UnixOpen0>(address), std::memory_order_acq_rel)) {
+            *new_address = reinterpret_cast<void*>(proxy_unix_open0);
+        } else {
+            fail_duplicate_bind(env, "mazewall-live-stack: duplicate NativeMethodBind for open0 rejected");
+        }
+    } else if (selected == mazewall::live::kBindingOpenat0 && address != reinterpret_cast<void*>(proxy_unix_openat0)) {
+        UnixOpenAt0 expected = nullptr;
+        if (original_unix_openat0.compare_exchange_strong(
+                expected, reinterpret_cast<UnixOpenAt0>(address), std::memory_order_acq_rel)) {
+            *new_address = reinterpret_cast<void*>(proxy_unix_openat0);
+        } else {
+            fail_duplicate_bind(env, "mazewall-live-stack: duplicate NativeMethodBind for openat0 rejected");
+        }
+    } else if (selected == mazewall::live::kBindingFisOpen0 && address != reinterpret_cast<void*>(proxy_fis_open0)) {
+        FisOpen0 expected = nullptr;
+        if (original_fis_open0.compare_exchange_strong(
+                expected, reinterpret_cast<FisOpen0>(address), std::memory_order_acq_rel)) {
+            *new_address = reinterpret_cast<void*>(proxy_fis_open0);
+        } else {
+            fail_duplicate_bind(env, "mazewall-live-stack: duplicate NativeMethodBind for FileInputStream.open0 rejected");
+        }
+    } else if (selected == mazewall::live::kBindingFosOpen0 && address != reinterpret_cast<void*>(proxy_fos_open0)) {
+        FosOpen0 expected = nullptr;
+        if (original_fos_open0.compare_exchange_strong(
+                expected, reinterpret_cast<FosOpen0>(address), std::memory_order_acq_rel)) {
+            *new_address = reinterpret_cast<void*>(proxy_fos_open0);
+        } else {
+            fail_duplicate_bind(env, "mazewall-live-stack: duplicate NativeMethodBind for FileOutputStream.open0 rejected");
+        }
+    } else if (selected == mazewall::live::kBindingRafOpen0 && address != reinterpret_cast<void*>(proxy_raf_open0)) {
+        RafOpen0 expected = nullptr;
+        if (original_raf_open0.compare_exchange_strong(
+                expected, reinterpret_cast<RafOpen0>(address), std::memory_order_acq_rel)) {
+            *new_address = reinterpret_cast<void*>(proxy_raf_open0);
+        } else {
+            fail_duplicate_bind(env, "mazewall-live-stack: duplicate NativeMethodBind for RandomAccessFile.open0 rejected");
+        }
+    }
+}
+
 void JNICALL on_native_method_bind(
     jvmtiEnv* jvmti,
     JNIEnv* env,
@@ -140,7 +321,19 @@ void JNICALL on_native_method_bind(
     jmethodID method,
     void* address,
     void** new_address) noexcept {
-    if (env == nullptr || new_address == nullptr) return;
+    if (new_address == nullptr || address == nullptr) return;
+    if (env == nullptr) {
+        Dl_info dl_info{};
+        if (dladdr(address, &dl_info) == 0 || dl_info.dli_sname == nullptr || dl_info.dli_saddr != address) return;
+        const uint32_t selected = mazewall::live::binding_for_jdk_symbol(dl_info.dli_sname);
+        if (selected != 0u) {
+            mazewall::live::jni::BindingUpdate update(nullptr, jvmti, method, nullptr, selected);
+            if (update.admitted()) {
+                install_live_proxy(nullptr, selected, address, new_address);
+            }
+        }
+        return;
+    }
 
     char* name = nullptr;
     char* descriptor = nullptr;
@@ -157,28 +350,19 @@ void JNICALL on_native_method_bind(
 
     const auto kind = mazewall::live::LiveBindingManifest::classify(owner_descriptor, name, descriptor);
     mazewall::live::jni::observe_helper_binding(env, owner, method);
-    const uint32_t selected = kind == mazewall::live::LiveBindingKind::unix_open0 ? 1u :
-        kind == mazewall::live::LiveBindingKind::unix_openat0 ? 2u : 0u;
+    uint32_t selected = 0u;
+    switch (kind) {
+        case mazewall::live::LiveBindingKind::unix_open0: selected = mazewall::live::kBindingOpen0; break;
+        case mazewall::live::LiveBindingKind::unix_openat0: selected = mazewall::live::kBindingOpenat0; break;
+        case mazewall::live::LiveBindingKind::fis_open0: selected = mazewall::live::kBindingFisOpen0; break;
+        case mazewall::live::LiveBindingKind::fos_open0: selected = mazewall::live::kBindingFosOpen0; break;
+        case mazewall::live::LiveBindingKind::raf_open0: selected = mazewall::live::kBindingRafOpen0; break;
+        case mazewall::live::LiveBindingKind::unsupported: selected = 0u; break;
+    }
     if (selected != 0u) {
         mazewall::live::jni::BindingUpdate update(env, jvmti, method, owner, selected);
-        if (update.admitted() && address != nullptr) {
-            if (selected == 1u && address != reinterpret_cast<void*>(proxy_unix_open0)) {
-                UnixOpen0 expected = nullptr;
-                if (original_unix_open0.compare_exchange_strong(
-                        expected, reinterpret_cast<UnixOpen0>(address), std::memory_order_acq_rel)) {
-                    *new_address = reinterpret_cast<void*>(proxy_unix_open0);
-                } else {
-                    env->FatalError("mazewall-live-stack: duplicate NativeMethodBind for open0 rejected");
-                }
-            } else if (selected == 2u && address != reinterpret_cast<void*>(proxy_unix_openat0)) {
-                UnixOpenAt0 expected = nullptr;
-                if (original_unix_openat0.compare_exchange_strong(
-                        expected, reinterpret_cast<UnixOpenAt0>(address), std::memory_order_acq_rel)) {
-                    *new_address = reinterpret_cast<void*>(proxy_unix_openat0);
-                } else {
-                    env->FatalError("mazewall-live-stack: duplicate NativeMethodBind for openat0 rejected");
-                }
-            }
+        if (update.admitted()) {
+            install_live_proxy(env, selected, address, new_address);
         }
     }
 
@@ -300,8 +484,11 @@ bool mazewall::live::jni::prepare_diagnostics(JNIEnv*, jthread) noexcept {
 }
 
 void* mazewall::live::jni::original(uint32_t binding) noexcept {
-    if (binding == 1u) return reinterpret_cast<void*>(original_unix_open0.load(std::memory_order_acquire));
-    if (binding == 2u) return reinterpret_cast<void*>(original_unix_openat0.load(std::memory_order_acquire));
+    if (binding == mazewall::live::kBindingOpen0) return reinterpret_cast<void*>(original_unix_open0.load(std::memory_order_acquire));
+    if (binding == mazewall::live::kBindingOpenat0) return reinterpret_cast<void*>(original_unix_openat0.load(std::memory_order_acquire));
+    if (binding == mazewall::live::kBindingFisOpen0) return reinterpret_cast<void*>(original_fis_open0.load(std::memory_order_acquire));
+    if (binding == mazewall::live::kBindingFosOpen0) return reinterpret_cast<void*>(original_fos_open0.load(std::memory_order_acquire));
+    if (binding == mazewall::live::kBindingRafOpen0) return reinterpret_cast<void*>(original_raf_open0.load(std::memory_order_acquire));
     return nullptr;
 }
 

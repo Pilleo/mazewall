@@ -65,7 +65,7 @@ public class PinnedManifestEntry(
 }
 
 /**
- * Unified `mazewall-artifacts/v1` manifest binding an entry frame, optional read root and live dir,
+ * Unified `mazewall-artifacts/v1` manifest binding an entry frame, optional read/write roots and live dir,
  * and SHA-256-pinned module-path / classpath JARs across profiling, plan export, and probe generation.
  */
 @MazewallExperimental
@@ -77,6 +77,7 @@ public class PinnedArtifactsManifest(
     modulePath: List<PinnedManifestEntry> = emptyList(),
     classPath: List<PinnedManifestEntry>,
     public val liveDir: Path? = null,
+    public val writeRoot: Path? = null,
 ) {
     public val modulePath: List<PinnedManifestEntry> = java.util.List.copyOf(modulePath)
     public val classPath: List<PinnedManifestEntry> = java.util.List.copyOf(classPath)
@@ -108,6 +109,31 @@ public class PinnedArtifactsManifest(
                 "Manifest liveDir does not satisfy live_manifest_probe path rules: $liveDir"
             }
         }
+        if (writeRoot != null) {
+            val writeRootString = writeRoot.toString()
+            require(
+                !hasControlChars(writeRootString) &&
+                    writeRoot.isAbsolute &&
+                    writeRoot.normalize().toString() == writeRootString,
+            ) {
+                "Manifest writeRoot must be absolute and normalized without NUL/control chars: $writeRootString"
+            }
+            val namedRoots =
+                buildList {
+                    if (readRoot != null) add("readRoot" to readRoot)
+                    add("writeRoot" to writeRoot)
+                    if (liveDir != null) add("liveDir" to liveDir)
+                }
+            for (i in namedRoots.indices) {
+                for (j in i + 1 until namedRoots.size) {
+                    val (nameA, pathA) = namedRoots[i]
+                    val (nameB, pathB) = namedRoots[j]
+                    require(!pathA.startsWith(pathB) && !pathB.startsWith(pathA)) {
+                        "Manifest roots must be strictly non-overlapping: $nameA=$pathA overlaps $nameB=$pathB"
+                    }
+                }
+            }
+        }
     }
 
     public fun toJson(): String = PinnedArtifactsManifestJson.encode(this)
@@ -129,6 +155,7 @@ public class PinnedArtifactsManifest(
             schema == other.schema &&
             entry == other.entry &&
             readRoot == other.readRoot &&
+            writeRoot == other.writeRoot &&
             modulePath == other.modulePath &&
             classPath == other.classPath &&
             liveDir == other.liveDir
@@ -137,6 +164,7 @@ public class PinnedArtifactsManifest(
         var result = schema.hashCode()
         result = 31 * result + entry.hashCode()
         result = 31 * result + (readRoot?.hashCode() ?: 0)
+        result = 31 * result + (writeRoot?.hashCode() ?: 0)
         result = 31 * result + modulePath.hashCode()
         result = 31 * result + classPath.hashCode()
         result = 31 * result + (liveDir?.hashCode() ?: 0)
@@ -145,7 +173,8 @@ public class PinnedArtifactsManifest(
 
     override fun toString(): String =
         "PinnedArtifactsManifest(schema=$schema, entry=$entry, readRoot=${readRoot?.toString() ?: "null"}, " +
-            "modulePath=$modulePath, classPath=$classPath, liveDir=${liveDir?.toString() ?: "null"})"
+            "writeRoot=${writeRoot?.toString() ?: "null"}, modulePath=$modulePath, classPath=$classPath, " +
+            "liveDir=${liveDir?.toString() ?: "null"})"
 
     @MazewallExperimental
     @ApiStatus.Experimental
@@ -209,7 +238,7 @@ public class PinnedArtifactsManifest(
 internal const val SHA256_HEX_CHARS = 64
 private const val HASH_BUFFER_BYTES = 8192
 
-private fun hasControlChars(value: String): Boolean = '\u0000' in value || '\n' in value || '\r' in value
+private fun hasControlChars(value: String): Boolean = value.any(Char::isISOControl)
 
 internal fun isLowercaseSha256Hex(value: String): Boolean =
     value.length == SHA256_HEX_CHARS &&

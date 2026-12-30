@@ -38,6 +38,8 @@ class ArtifactsLockCommandTest {
                     "com.example.lock.LockFixture#readFile(Ljava/nio/file/Path;)[B",
                     "--read-root",
                     "/srv/data",
+                    "--write-root",
+                    "/srv/out",
                     "--live-dir",
                     "/etc/mazewall/live",
                     "--module-jar",
@@ -58,6 +60,7 @@ class ArtifactsLockCommandTest {
         assertEquals("readFile", loaded.entry.name)
         assertEquals("(Ljava/nio/file/Path;)[B", loaded.entry.descriptor)
         assertEquals(Path.of("/srv/data"), loaded.readRoot)
+        assertEquals(Path.of("/srv/out"), loaded.writeRoot)
         assertEquals(Path.of("/etc/mazewall/live"), loaded.liveDir)
         assertEquals(sha256(appJar), loaded.classPath.single().sha256)
         assertEquals(sha256(modJar), loaded.modulePath.single().sha256)
@@ -184,6 +187,9 @@ class ArtifactsLockCommandTest {
         }
         assertFailsWith<IllegalArgumentException> {
             ArtifactsLockCommand.parseArgs(listOf("--entry", "a#b()V", "--class-jar", "app=relative.jar", "--out", outManifest.toString()))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            ArtifactsLockCommand.parseArgs(listOf("--entry", "a#b()V", "--write-root", "relative/out", "--class-jar", "app=$appJar", "--out", outManifest.toString()))
         }
         assertFailsWith<IllegalArgumentException> {
             ArtifactsLockCommand.parseArgs(listOf("--entry", "a#b()V", "--out", outManifest.toString()))

@@ -354,6 +354,87 @@ class PinnedArtifactsManifestTest {
         }
     }
 
+    @Test
+    fun `writeRoot round-trips and enforces absolute normalized control-char and non-overlap invariants`() {
+        val appJar = createFile("app-write.jar", "app-bytes")
+        val appSha = sha256(appJar)
+        val entry = LiveCorridorFrame.parse("com.example.App#run()V")
+        val readRoot = Path.of("/srv/read")
+        val writeRoot = Path.of("/srv/write")
+        val liveDir = Path.of("/etc/mazewall/live-write")
+
+        val withoutWrite =
+            PinnedArtifactsManifest(
+                entry = entry,
+                readRoot = readRoot,
+                classPath = listOf(PinnedManifestEntry("app", appJar, appSha)),
+                liveDir = liveDir,
+            )
+        assertTrue("\"write_root\"" !in withoutWrite.toJson())
+        assertNull(PinnedArtifactsManifest.fromJson(withoutWrite.toJson()).writeRoot)
+
+        val withWrite =
+            PinnedArtifactsManifest(
+                entry = entry,
+                readRoot = readRoot,
+                classPath = listOf(PinnedManifestEntry("app", appJar, appSha)),
+                liveDir = liveDir,
+                writeRoot = writeRoot,
+            )
+        val encoded = withWrite.toJson()
+        assertTrue("\"write_root\":\"/srv/write\"" in encoded)
+        assertEquals(withWrite, PinnedArtifactsManifest.fromJson(encoded))
+        assertEquals(withWrite.hashCode(), PinnedArtifactsManifest.fromJson(encoded).hashCode())
+        assertTrue(withWrite.toString().contains("writeRoot=/srv/write"))
+        val minimal = PinnedArtifactsManifest(entry = entry, classPath = listOf(PinnedManifestEntry("app", appJar, appSha)))
+        assertTrue(minimal.hashCode() != withWrite.hashCode())
+        assertTrue(minimal.toString().contains("writeRoot=null"))
+        assertTrue(
+            minimal.classPath
+                .single()
+                .toString()
+                .contains("role=app"),
+        )
+        assertEquals(minimal.classPath.single().hashCode(), PinnedManifestEntry("app", appJar, appSha).hashCode())
+
+        // Invalid writeRoot shapes
+        for (bad in listOf(
+            Path.of("relative/write"),
+            Path.of("/srv/write/../other"),
+            Path.of("/srv/write\tbad"),
+            Path.of("/srv/write\nbad"),
+        )) {
+            assertFailsWith<IllegalArgumentException>("expected rejection for writeRoot=$bad") {
+                PinnedArtifactsManifest(
+                    entry = entry,
+                    classPath = listOf(PinnedManifestEntry("app", appJar, appSha)),
+                    writeRoot = bad,
+                )
+            }
+        }
+
+        // Overlapping pairs among {readRoot, writeRoot, liveDir}
+        for (triple in listOf(
+            Triple(Path.of("/srv/data"), Path.of("/srv/data"), Path.of("/etc/mazewall/live")),
+            Triple(Path.of("/srv/data"), Path.of("/srv/data/out"), Path.of("/etc/mazewall/live")),
+            Triple(Path.of("/srv/data/in"), Path.of("/srv/data"), Path.of("/etc/mazewall/live")),
+            Triple(Path.of("/srv/read"), Path.of("/etc/mazewall"), Path.of("/etc/mazewall/live")),
+            Triple(Path.of("/srv/read"), Path.of("/etc/mazewall/live/sub"), Path.of("/etc/mazewall/live")),
+            Triple(Path.of("/etc/mazewall"), Path.of("/srv/write"), Path.of("/etc/mazewall/live")),
+        )) {
+            val (r, w, l) = triple
+            assertFailsWith<IllegalArgumentException>("expected overlap rejection for read=$r write=$w live=$l") {
+                PinnedArtifactsManifest(
+                    entry = entry,
+                    readRoot = r,
+                    classPath = listOf(PinnedManifestEntry("app", appJar, appSha)),
+                    liveDir = l,
+                    writeRoot = w,
+                )
+            }
+        }
+    }
+
     private fun createFile(
         name: String,
         content: String,

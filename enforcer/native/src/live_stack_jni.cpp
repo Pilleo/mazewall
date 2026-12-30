@@ -44,8 +44,27 @@ std::mutex preparation_mutex;
 std::mutex binding_mutex;
 enum class PreparationPhase { Unchecked, Checking, Checked, InitializationFailed };
 PreparationPhase preparation_phase = PreparationPhase::Unchecked; // binding_mutex owns phase and publication.
-struct Binding { jclass owner = nullptr; jmethodID method = nullptr; bool valid = false; };
-std::array<Binding, 2> bindings{};
+struct Binding { jclass owner = nullptr; jmethodID method = nullptr; bool valid = false; bool pending_early = false; };
+std::array<Binding, 5> bindings{};
+
+bool bindings_valid_for_mask(JNIEnv* env, uint32_t mask) noexcept {
+    if (!env || mask == 0u || (mask & ~mazewall::live::kAllBindingsMask) != 0u) return false;
+    for (size_t bit = 0; bit < bindings.size(); ++bit) {
+        if ((mask & (1u << bit)) == 0u) continue;
+        if (!bindings[bit].valid || !bindings[bit].owner) return false;
+    }
+    if ((mask & 3u) == 3u) {
+        if (!env->IsSameObject(bindings[0].owner, bindings[1].owner)) return false;
+    }
+    for (size_t bit = 2; bit < bindings.size(); ++bit) {
+        if ((mask & (1u << bit)) == 0u) continue;
+        for (size_t other = 0; other < bindings.size(); ++other) {
+            if (other == bit || (mask & (1u << other)) == 0u) continue;
+            if (env->IsSameObject(bindings[bit].owner, bindings[other].owner)) return false;
+        }
+    }
+    return true;
+}
 
 struct CheckedDeployment {
     jobject identity = nullptr;
@@ -67,8 +86,8 @@ std::atomic<uint64_t> test_allocations{0}, test_fail_allocation{0}, test_owner_r
 std::atomic<uint64_t> test_deployment_refs{0};
 std::atomic<uint64_t> test_mapping_calls{0};
 std::array<uint64_t, MW_LIVE_MAX_CLASSES> test_loaders{}, test_modules{};
-std::array<Binding, 2> test_rebind_bindings{};
-std::array<void*, 2> test_rebind_addresses{};
+std::array<Binding, 5> test_rebind_bindings{};
+std::array<void*, 5> test_rebind_addresses{};
 jthrowable test_throwable = nullptr;
 int test_cleanup_limit = -1;
 bool test_dependency_mismatch = false;
@@ -330,8 +349,13 @@ ProjectionDispatch dispatch_projection(JNIEnv* env, jobjectArray inputs, ParsedP
         const auto binding = mazewall::live::route_to_binding(arch, route);
         const auto bit = mazewall::live::binding_mask_bit(binding);
         if (bit == 0u) return ProjectionDispatch::Invalid;
+    }
+    for (const auto& entry : snapshot->manifest.bindings) {
+        const auto bit = mazewall::live::binding_mask_bit(entry.binding);
+        if (bit == 0u) return ProjectionDispatch::Invalid;
         route_mask |= bit;
     }
+    if (route_mask == 0u || (route_mask & ~mazewall::live::kAllBindingsMask) != 0u) return ProjectionDispatch::Invalid;
     protected_projection.mask = static_cast<int>(route_mask);
     std::vector<std::size_t> local_t4_to_artifact;
     std::vector<std::size_t> local_artifact_to_t4(snapshot->manifest.artifacts.size(), SIZE_MAX);
@@ -383,7 +407,7 @@ jlongArray JNICALL deployment(JNIEnv* env, jclass, jobject identity) noexcept {
                 fail(env, "live deployment: checked association mismatch"); return nullptr;
             }
             std::lock_guard bindings_lock(binding_mutex);
-            if (!helper_intact || !bindings[0].valid || !bindings[1].valid || !targets(env, checked->deployment)) throw Refusal{"live deployment: bindings changed"};
+            if (!helper_intact || !bindings_valid_for_mask(env, checked->mask) || !targets(env, checked->deployment)) throw Refusal{"live deployment: bindings changed"};
         } else {
             const auto* active_snapshot = mazewall::profiler::integrity::startup_snapshot();
             const bool managed = env->CallStaticBooleanMethod(helper_class, managed_identity, identity) == JNI_TRUE;
@@ -423,7 +447,7 @@ jlongArray JNICALL deployment(JNIEnv* env, jclass, jobject identity) noexcept {
             std::vector<std::size_t> artifact_to_t4;
             const auto projection = dispatch_projection(env, inputs, &t4, &measured, &t4_measured_indices, &artifact_to_t4);
             Deployment candidate;
-            std::string mask;
+            int selected_mask = 0;
             if (projection == ProjectionDispatch::ProtectedChecked) {
                 std::string image_problem;
                 candidate.strict_close = true;
@@ -490,14 +514,14 @@ jlongArray JNICALL deployment(JNIEnv* env, jclass, jobject identity) noexcept {
                         }
                     }
                 }
-                mask = std::to_string(t4.mask);
+                selected_mask = t4.mask;
             } else {
                 env->DeleteLocalRef(inputs);
                 fail(env, "live deployment: malformed preparation inputs");
                 return nullptr;
             }
             env->DeleteLocalRef(inputs);
-            if (mask != "1" && mask != "2" && mask != "3") { fail(env, "live deployment: routes"); return nullptr; }
+            if (selected_mask < 1 || selected_mask > 31) { fail(env, "live deployment: routes"); return nullptr; }
             std::string problem;
 #ifdef MAZEWALL_LIVE_JNI_TEST
             ++test_mapping_calls;
@@ -513,7 +537,7 @@ jlongArray JNICALL deployment(JNIEnv* env, jclass, jobject identity) noexcept {
             if (!allocation_point(env)) return nullptr;
             PendingGlobal pin{env, env->NewGlobalRef(identity)}; if (!pin.ref) { out_of_memory(env); return nullptr; }
             if (env->ExceptionCheck()) return nullptr;
-            const auto binding_mask = static_cast<uint32_t>(mask[0] - '0');
+            const auto binding_mask = static_cast<uint32_t>(selected_mask);
             if (!allocation_point(env)) return nullptr;
             auto payload = std::make_unique<CheckedDeployment>();
             payload->ticks = ticks; payload->pid = pid; payload->mask = binding_mask;
@@ -521,18 +545,16 @@ jlongArray JNICALL deployment(JNIEnv* env, jclass, jobject identity) noexcept {
             test_boundary(1); // Outside binding lock: a concurrent observed replacement must reject checking.
             std::unique_lock bindings_lock(binding_mutex);
             const auto observed_serial = replacement_serial();
-            int helper_fact = -1, binding0_fact = -1, binding1_fact = -1, same_owner_fact = -1;
+            int helper_fact = -1, bindings_fact = -1;
             bool refused = serial != observed_serial;
             if (!refused) { helper_fact = helper_intact ? 1 : 0; refused = helper_fact == 0; }
-            if (!refused) { binding0_fact = bindings[0].valid ? 1 : 0; refused = binding0_fact == 0; }
-            if (!refused) { binding1_fact = bindings[1].valid ? 1 : 0; refused = binding1_fact == 0; }
-            if (!refused) { same_owner_fact = env->IsSameObject(bindings[0].owner, bindings[1].owner) ? 1 : 0; refused = same_owner_fact == 0; }
+            if (!refused) { bindings_fact = bindings_valid_for_mask(env, binding_mask) ? 1 : 0; refused = bindings_fact == 0; }
             if (refused) {
                 bindings_lock.unlock();
                 throw Refusal{"live deployment: replacement during checking or missing actual binding expected_serial=" +
                     std::to_string(serial) + " observed_serial=" + std::to_string(observed_serial) +
-                    " helper=" + std::to_string(helper_fact) + " binding0=" + std::to_string(binding0_fact) +
-                    " binding1=" + std::to_string(binding1_fact) + " same_owner=" + std::to_string(same_owner_fact)};
+                    " helper=" + std::to_string(helper_fact) + " bindings_valid=" + std::to_string(bindings_fact) +
+                    " mask=" + std::to_string(binding_mask)};
             }
             if (!targets(env, payload->deployment, &problem)) throw Refusal{"live deployment: " + problem};
             test_boundary(2); // Native-only commit; callbacks cannot expose replacement storage across it.
@@ -663,7 +685,7 @@ ScalarAssociation checked_association(JNIEnv* env) {
     std::lock_guard setup(preparation_mutex);
     std::lock_guard lock(binding_mutex);
     if (!published_helper.load() || preparation_phase != PreparationPhase::Checked || !checked || getpid() != static_cast<pid_t>(checked->pid) ||
-        startup_variant() < 0 || !helper_class || !helper_intact || !bindings[0].valid || !bindings[1].valid || !targets(env, checked->deployment))
+        startup_variant() < 0 || !helper_class || !helper_intact || !bindings_valid_for_mask(env, checked->mask) || !targets(env, checked->deployment))
         throw Refusal{"live enrollment: checked deployment unavailable or changed"};
     return {0, 0, replacement_serial(), checked->cookie, checked->ticks, checked->pid, checked->mask};
 }
@@ -767,7 +789,7 @@ jlongArray JNICALL enroll(JNIEnv* env, jclass, jlong installation, jobjectArray 
         Outcome outcome{Status::Stale, Reason::GenerationInvalid}; uint64_t generation = 0;
         {
             std::lock_guard lock(binding_mutex);
-            if (preparation_phase == PreparationPhase::Checked && helper_intact && replacement_serial() == identity.serial && bindings[0].valid && bindings[1].valid)
+            if (preparation_phase == PreparationPhase::Checked && helper_intact && replacement_serial() == identity.serial && bindings_valid_for_mask(env, identity.mask))
                 outcome = enrollment.commit(&owner, cleanup_enrollment, class_count, method_tokens.data(), method_count, generation);
             if (outcome.ok()) {
                 owner.identity.generation = generation;
@@ -801,7 +823,7 @@ void JNICALL seal(JNIEnv* env, jclass, jlong installation, jlong generation) noe
             throw Refusal{"live Seal: checked generation association mismatch"};
         test_boundary(4);
         std::lock_guard lock(binding_mutex);
-        if (replacement_serial() != found.serial || preparation_phase != PreparationPhase::Checked || !helper_intact || !bindings[0].valid || !bindings[1].valid)
+        if (replacement_serial() != found.serial || preparation_phase != PreparationPhase::Checked || !helper_intact || !bindings_valid_for_mask(env, found.mask))
             throw Refusal{"live Seal: replacement or binding mismatch"};
     } catch (const Refusal& refusal) { fail(env, refusal.message.c_str()); }
       catch (...) { fail(env, "live Seal: native inspection failure"); }
@@ -953,7 +975,7 @@ jlong JNICALL test_control(JNIEnv* env, jclass, jint operation, jlong value, job
         case 3: {
             std::lock_guard bindings_lock(binding_mutex);
             test_rebind_bindings = bindings;
-            for (uint32_t n = 0; n < 2; ++n) test_rebind_addresses[n] = original(n + 1);
+            for (uint32_t n = 0; n < 5; ++n) test_rebind_addresses[n] = original(n + 1);
             std::lock_guard lock(test_mutex); test_pause = value; test_hit = 0; test_released = false; return 0;
         }
         case 4: { std::lock_guard lock(test_mutex); return test_hit; }
@@ -1102,6 +1124,8 @@ bool is_boot_named_module(JNIEnv* env, jobject module, const char* expected_name
 }
 }
 
+bool finalize_early_bindings(JNIEnv* env, jvmtiEnv* jvmti) noexcept;
+
 bool vm_init(JNIEnv* env, jvmtiEnv* jvmti) noexcept {
     if (env == nullptr || jvmti == nullptr || env->ExceptionCheck()) return refuse("pending exception or missing environment");
     if (published_helper.load()) return refuse("duplicate helper initialization");
@@ -1206,6 +1230,7 @@ bool vm_init(JNIEnv* env, jvmtiEnv* jvmti) noexcept {
     const auto prepared_probe = env->CallStaticBooleanMethod(helper_class, helper_methods[0]);
     if (env->ExceptionCheck()) return refuse("probe preparation exception");
     if (prepared_probe != JNI_FALSE) return refuse("probe preparation must return false");
+    if (!finalize_early_bindings(env, jvmti)) return refuse("early native binding verification failed");
     // Publish the complete write-once cache; concurrent bind hooks must not read partial JNI identities.
     published_helper.store(helper_class);
     return true;
@@ -1371,11 +1396,139 @@ void publish_capture(uint32_t binding, const jvmtiFrameInfo* frames, jint count,
         publish(binding, translated.data(), static_cast<uint32_t>(count), Reason::None, arguments);
 }
 
+bool finalize_early_bindings(JNIEnv* env, jvmtiEnv* jvmti) noexcept {
+    if (!env || !jvmti || env->ExceptionCheck()) return false;
+    std::array<jmethodID, 5> pending_methods{};
+    bool any_pending = false;
+    {
+        std::lock_guard lock(binding_mutex);
+        if (preparation_phase != PreparationPhase::Unchecked) return false;
+        for (size_t i = 0; i < bindings.size(); ++i) {
+            if (bindings[i].pending_early) {
+                pending_methods[i] = bindings[i].method;
+                any_pending = true;
+            }
+        }
+    }
+    if (!any_pending) return true;
+
+    std::array<jclass, 5> verified_pins{};
+    auto release_pins = [&]() noexcept {
+        for (auto& pin : verified_pins) {
+            if (pin) {
+                env->DeleteGlobalRef(pin);
+                pin = nullptr;
+            }
+        }
+    };
+
+    jclass object_class = env->FindClass("java/lang/Object");
+    if (!object_class || env->ExceptionCheck()) return false;
+    jobject base_module = env->GetModule(object_class);
+    env->DeleteLocalRef(object_class);
+    if (!base_module || env->ExceptionCheck()) {
+        if (base_module) env->DeleteLocalRef(base_module);
+        return false;
+    }
+
+    bool ok = true;
+    for (size_t i = 0; i < pending_methods.size() && ok; ++i) {
+        jmethodID method = pending_methods[i];
+        if (!method) continue;
+        char* mname = nullptr;
+        char* mdesc = nullptr;
+        char* owner_sig = nullptr;
+        jclass declaring = nullptr;
+        jobject loader = nullptr;
+        jobject module = nullptr;
+        const bool meta_ok =
+            jvmti->GetMethodName(method, &mname, &mdesc, nullptr) == JVMTI_ERROR_NONE &&
+            jvmti->GetMethodDeclaringClass(method, &declaring) == JVMTI_ERROR_NONE &&
+            declaring != nullptr &&
+            jvmti->GetClassSignature(declaring, &owner_sig, nullptr) == JVMTI_ERROR_NONE &&
+            jvmti->GetClassLoader(declaring, &loader) == JVMTI_ERROR_NONE &&
+            loader == nullptr &&
+            mazewall::live::LiveBindingManifest::classify(owner_sig, mname, mdesc) ==
+                mazewall::live::binding_kind_for(static_cast<uint32_t>(i + 1u));
+        if (meta_ok && !env->ExceptionCheck()) {
+            module = env->GetModule(declaring);
+            if (!env->ExceptionCheck() && module && env->IsSameObject(module, base_module)) {
+                verified_pins[i] = static_cast<jclass>(env->NewGlobalRef(declaring));
+                if (!verified_pins[i] || env->ExceptionCheck()) ok = false;
+            } else {
+                ok = false;
+            }
+        } else {
+            ok = false;
+        }
+        if (module) env->DeleteLocalRef(module);
+        if (loader) env->DeleteLocalRef(loader);
+        if (declaring) env->DeleteLocalRef(declaring);
+        if (owner_sig) jvmti->Deallocate(reinterpret_cast<unsigned char*>(owner_sig));
+        if (mdesc) jvmti->Deallocate(reinterpret_cast<unsigned char*>(mdesc));
+        if (mname) jvmti->Deallocate(reinterpret_cast<unsigned char*>(mname));
+    }
+    env->DeleteLocalRef(base_module);
+    if (!ok) {
+        release_pins();
+        return false;
+    }
+
+    std::lock_guard lock(binding_mutex);
+    if (preparation_phase != PreparationPhase::Unchecked) {
+        release_pins();
+        return false;
+    }
+    for (size_t i = 0; i < pending_methods.size(); ++i) {
+        if (!pending_methods[i]) continue;
+        auto& entry = bindings[i];
+        if (!entry.pending_early || entry.method != pending_methods[i] || entry.owner != nullptr || !verified_pins[i]) {
+            release_pins();
+            return false;
+        }
+        entry.owner = verified_pins[i];
+        verified_pins[i] = nullptr;
+        entry.valid = true;
+        entry.pending_early = false;
+    }
+    return true;
+}
+
 BindingUpdate::BindingUpdate(JNIEnv* env, jvmtiEnv* jvmti, jmethodID method, jclass owner, uint32_t binding) noexcept {
+    if (env == nullptr) {
+        bool phase_ok = false;
+        if (jvmti != nullptr && method != nullptr && owner == nullptr && binding >= 1 && binding <= 5) {
+            jvmtiPhase phase = JVMTI_PHASE_DEAD;
+            phase_ok = jvmti->GetPhase(&phase) == JVMTI_ERROR_NONE &&
+                (phase == JVMTI_PHASE_PRIMORDIAL || phase == JVMTI_PHASE_START);
+        }
+        binding_mutex.lock();
+        if (!phase_ok) {
+            admitted_ = false;
+            return;
+        }
+        if (preparation_phase != PreparationPhase::Unchecked || published_helper.load() != nullptr) {
+            replacement();
+            admitted_ = false;
+            return;
+        }
+        auto& entry = bindings[binding - 1];
+        if (!entry.owner && !entry.valid && !entry.pending_early && !entry.method) {
+            entry.method = method;
+            entry.pending_early = true;
+            entry.valid = false;
+            admitted_ = true;
+        } else {
+            entry.valid = false;
+            entry.pending_early = false;
+            admitted_ = false;
+        }
+        return;
+    }
     jclass pin = nullptr;
     bool actual = false;
     jobject loader = nullptr; jclass declaring = nullptr;
-    if (env && jvmti && !env->ExceptionCheck() && binding >= 1 && binding <= 2 &&
+    if (jvmti && !env->ExceptionCheck() && binding >= 1 && binding <= 5 &&
         jvmti->GetClassLoader(owner, &loader) == JVMTI_ERROR_NONE && !loader &&
         jvmti->GetMethodDeclaringClass(method, &declaring) == JVMTI_ERROR_NONE) {
         const auto object = env->FindClass("java/lang/Object");
@@ -1386,7 +1539,8 @@ BindingUpdate::BindingUpdate(JNIEnv* env, jvmtiEnv* jvmti, jmethodID method, jcl
         if (module) env->DeleteLocalRef(module);
         if (base) env->DeleteLocalRef(base);
     }
-    if (env) { if (declaring) env->DeleteLocalRef(declaring); if (loader) env->DeleteLocalRef(loader); }
+    if (declaring) env->DeleteLocalRef(declaring);
+    if (loader) env->DeleteLocalRef(loader);
 #ifdef MAZEWALL_LIVE_JNI_TEST
     ++test_binding_entered;
 #endif
@@ -1395,10 +1549,10 @@ BindingUpdate::BindingUpdate(JNIEnv* env, jvmtiEnv* jvmti, jmethodID method, jcl
         case PreparationPhase::Unchecked: break;
         case PreparationPhase::Checking: case PreparationPhase::Checked: case PreparationPhase::InitializationFailed: replacement(); break;
     }
-    if (binding >= 1 && binding <= 2) {
+    if (binding >= 1 && binding <= 5) {
         auto& entry = bindings[binding - 1];
-        entry.valid = actual && pin && (!entry.owner || (entry.method == method && env->IsSameObject(entry.owner, owner)));
-        if (!entry.owner) { entry.owner = pin; pin = nullptr; }
+        entry.valid = !entry.pending_early && actual && pin && (!entry.owner || (entry.method == method && env->IsSameObject(entry.owner, owner)));
+        if (!entry.owner && !entry.pending_early) { entry.owner = pin; pin = nullptr; }
         entry.method = method;
         admitted_ = entry.valid;
     }

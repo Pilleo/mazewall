@@ -233,13 +233,31 @@ internal class HelperSecurityObservation(
     fun observeReadable(
         descriptor: FileDescriptor<*, FdState.Open, FdOwnership.Owned>,
         native: io.mazewall.platform.engine.NativeEngine,
+    ): String = observeResult(descriptor, native, writable = false)
+
+    fun observeWritable(
+        descriptor: FileDescriptor<*, FdState.Open, FdOwnership.Owned>,
+        native: io.mazewall.platform.engine.NativeEngine,
+    ): String = observeResult(descriptor, native, writable = true)
+
+    private fun observeResult(
+        descriptor: FileDescriptor<*, FdState.Open, FdOwnership.Owned>,
+        native: io.mazewall.platform.engine.NativeEngine,
+        writable: Boolean,
     ): String {
         check(descriptor.isLiveForIo()) { "Helper result owner retired" }
         val flags = native.raw.fcntl(descriptor, NativeConstants.F_GETFL, 0).helperValue("helper result F_GETFL")
         val fdFlags = native.raw.fcntl(descriptor, NativeConstants.F_GETFD, 0).helperValue("helper result F_GETFD")
+        val accessMode = flags and ACCESS_MODE_MASK
+        val accessOk =
+            if (writable) {
+                accessMode == NativeConstants.O_WRONLY.toLong() || accessMode == NativeConstants.O_RDWR.toLong()
+            } else {
+                accessMode == 0L
+            }
         require(
-            flags and ACCESS_MODE_MASK == 0L && flags and NativeConstants.O_PATH.toLong() == 0L && fdFlags and NativeConstants.FD_CLOEXEC.toLong() != 0L,
-        ) { "Helper result must be readonly, readable and CLOEXEC" }
+            accessOk && flags and NativeConstants.O_PATH.toLong() == 0L && fdFlags and NativeConstants.FD_CLOEXEC.toLong() != 0L,
+        ) { "Helper result must be ${if (writable) "writable" else "readonly, readable"} and CLOEXEC" }
         val attributes = Files.readAttributes(Path.of("/proc/self/fd/${descriptor.value}"), BasicFileAttributes::class.java)
         require(attributes.isRegularFile && !attributes.isOther && !attributes.isDirectory && !attributes.isSymbolicLink) { "Helper result must be regular" }
         val key = requireNotNull(attributes.fileKey())

@@ -2,6 +2,7 @@
 
 package io.mazewall.enforcer.internal.artifact
 
+import io.mazewall.enforcer.api.execution.LiveCorridorAccess
 import io.mazewall.enforcer.api.execution.LiveCorridorEntry
 import io.mazewall.enforcer.api.execution.LiveCorridorFrame
 import io.mazewall.enforcer.api.execution.LiveCorridorPlan
@@ -13,6 +14,8 @@ import io.mazewall.enforcer.api.execution.PinnedPlanArtifact
 internal object LiveCorridorPlanJson {
     private val PINNED_REQUIRED_FIELDS = setOf("label", "sha256")
     private val PINNED_OPTIONAL_FIELDS = setOf("canonicalPath")
+    private val CORRIDOR_REQUIRED_FIELDS = setOf("route", "frames")
+    private val CORRIDOR_OPTIONAL_FIELDS = setOf("access")
 
     fun encode(plan: LiveCorridorPlan): String =
         buildArtifactJsonObject {
@@ -109,13 +112,17 @@ internal object LiveCorridorPlanJson {
     private fun encodeCorridor(corridor: LiveCorridorEntry): ArtifactJson.Obj =
         buildArtifactJsonObject {
             put("route", corridor.route.name)
+            if (corridor.access == LiveCorridorAccess.WRITE) {
+                put("access", corridor.access.name)
+            }
             put("frames", ArtifactJson.Arr(corridor.frames.map(::encodeFrame)))
         }
 
     private fun decodeCorridor(obj: ArtifactJson.Obj): LiveCorridorEntry {
-        val checked = obj.fields("route", "frames")
+        val checked = obj.fields(CORRIDOR_REQUIRED_FIELDS, CORRIDOR_OPTIONAL_FIELDS)
         val route = LiveCorridorRoute.valueOf(checked.getValue("route").stringValue())
+        val access = checked["access"]?.stringValue()?.let(LiveCorridorAccess::valueOf) ?: LiveCorridorAccess.READ
         val frames = checked.getValue("frames").arrayValue().map { item -> decodeFrame(item.objectValue()) }
-        return LiveCorridorEntry(route = route, frames = frames)
+        return LiveCorridorEntry(route = route, frames = frames, access = access)
     }
 }

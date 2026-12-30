@@ -28,6 +28,7 @@ internal data class CorridorPlanCliRequest(
     val outputPath: Path,
     val artifactsPath: Path? = null,
     val includeCanonicalPath: Boolean = true,
+    val writeRoot: Path? = null,
 )
 
 internal data class CorridorPlanVerifyCliRequest(
@@ -77,16 +78,19 @@ public object CorridorPlanCommand {
         val entry: LiveCorridorFrame
         val pinJars: List<PinnedJarSpec>
         val readRoot: Path?
+        val writeRoot: Path?
         if (request.artifactsPath != null) {
             val manifest = PinnedArtifactsManifest.load(request.artifactsPath)
             manifest.verifyFilesOnDisk()
             entry = manifest.entry
             pinJars = manifest.classPath.map { PinnedJarSpec(it.role, it.path, request.includeCanonicalPath) }
             readRoot = manifest.readRoot
+            writeRoot = request.writeRoot ?: manifest.writeRoot
         } else {
             entry = LiveCorridorPlanExporter.parseCorridorEntry(requireNotNull(request.entrySpec))
             pinJars = request.pinJars
             readRoot = request.readRoot
+            writeRoot = request.writeRoot
         }
         val profileJson = CorridorCliFiles.decodeStrictUtf8(profileBytes, "Profile document")
         val document = ProfileDocument.fromJson(profileJson)
@@ -95,6 +99,7 @@ public object CorridorPlanCommand {
                 entry = entry,
                 pinnedJars = pinJars,
                 readRoot = readRoot,
+                writeRoot = writeRoot,
             )
         val stackSlotDiagnostics = formatStackSlotDiagnostics(document)
         return when (val result = LiveCorridorPlanExporter.export(document, options)) {
@@ -406,7 +411,7 @@ public object CorridorPlanCommand {
                     rawPins.add(args[index + 1])
                     index += 2
                 }
-                "--profile", "--entry", "--read-root", "--out", "--artifacts" -> {
+                "--profile", "--entry", "--read-root", "--write-root", "--out", "--artifacts" -> {
                     require(index + 1 < args.size) { "missing value for $flag" }
                     require(singleValues.put(flag, args[index + 1]) == null) { "duplicate corridor-plan option: $flag" }
                     index += 2
@@ -417,6 +422,12 @@ public object CorridorPlanCommand {
         val profile = requireNotNull(singleValues["--profile"]) { "corridor-plan requires --profile" }
         val output = requireNotNull(singleValues["--out"]) { "corridor-plan requires --out" }
         val artifactsPath = singleValues["--artifacts"]?.let(Path::of)
+        val writeRoot =
+            singleValues["--write-root"]?.let { raw ->
+                val path = Path.of(raw)
+                require(path.isAbsolute) { "corridor-plan --write-root must be absolute: $path" }
+                path
+            }
         if (artifactsPath != null) {
             require("--entry" !in singleValues && rawPins.isEmpty() && "--read-root" !in singleValues) {
                 "corridor-plan cannot combine --artifacts with --entry, --pin-jar, or --read-root"
@@ -430,6 +441,7 @@ public object CorridorPlanCommand {
                 outputPath = Path.of(output),
                 artifactsPath = artifactsPath,
                 includeCanonicalPath = includeCanonicalPath,
+                writeRoot = writeRoot,
             )
         }
         val entry = requireNotNull(singleValues["--entry"]) { "corridor-plan requires --entry" }
@@ -443,6 +455,7 @@ public object CorridorPlanCommand {
             readRoot = readRoot,
             outputPath = Path.of(output),
             includeCanonicalPath = includeCanonicalPath,
+            writeRoot = writeRoot,
         )
     }
 

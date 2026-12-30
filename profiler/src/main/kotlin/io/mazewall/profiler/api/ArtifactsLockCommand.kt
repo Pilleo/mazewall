@@ -29,6 +29,7 @@ internal data class ArtifactsLockCliRequest(
     val moduleJars: List<RoleJarSpec>,
     val classJars: List<RoleJarSpec>,
     val outputPath: Path,
+    val writeRoot: Path? = null,
 )
 
 /**
@@ -60,6 +61,7 @@ public object ArtifactsLockCommand {
                 modulePath = moduleEntries,
                 classPath = classEntries,
                 liveDir = request.liveDir?.normalize(),
+                writeRoot = request.writeRoot?.normalize(),
             )
         CorridorCliFiles.writeNewFileAtomic(
             output = request.outputPath,
@@ -93,7 +95,7 @@ public object ArtifactsLockCommand {
                     classJars.add(parseRoleJar(flag, args[index + 1]))
                     index += 2
                 }
-                "--entry", "--read-root", "--live-dir", "--out" -> {
+                "--entry", "--read-root", "--write-root", "--live-dir", "--out" -> {
                     require(index + 1 < args.size) { "missing value for $flag" }
                     require(singleValues.put(flag, args[index + 1]) == null) { "duplicate artifacts-lock option: $flag" }
                     index += 2
@@ -111,6 +113,12 @@ public object ArtifactsLockCommand {
                 require(path.isAbsolute) { "artifacts-lock --read-root must be absolute: $path" }
                 path
             }
+        val writeRoot =
+            singleValues["--write-root"]?.let { raw ->
+                val path = Path.of(raw)
+                require(path.isAbsolute) { "artifacts-lock --write-root must be absolute: $path" }
+                path
+            }
         val liveDir =
             singleValues["--live-dir"]?.let { raw ->
                 val path = Path.of(raw)
@@ -124,6 +132,7 @@ public object ArtifactsLockCommand {
             moduleJars = moduleJars,
             classJars = classJars,
             outputPath = output,
+            writeRoot = writeRoot,
         )
     }
 

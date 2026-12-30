@@ -1531,6 +1531,14 @@ public final class io/mazewall/enforcer/api/execution/InvocationHandleCoroutines
 	public static final fun awaitResult (Lio/mazewall/enforcer/api/execution/InvocationHandle;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
+public final class io/mazewall/enforcer/api/execution/LiveCorridorAccess : java/lang/Enum {
+	public static final field READ Lio/mazewall/enforcer/api/execution/LiveCorridorAccess;
+	public static final field WRITE Lio/mazewall/enforcer/api/execution/LiveCorridorAccess;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/enforcer/api/execution/LiveCorridorAccess;
+	public static fun values ()[Lio/mazewall/enforcer/api/execution/LiveCorridorAccess;
+}
+
 public final class io/mazewall/enforcer/api/execution/LiveCorridorBootstrap {
 	public static final field INSTANCE Lio/mazewall/enforcer/api/execution/LiveCorridorBootstrap;
 	public static final fun collectRuntimeSupportPaths (Ljava/nio/file/Path;)Ljava/util/List;
@@ -1543,7 +1551,10 @@ public final class io/mazewall/enforcer/api/execution/LiveCorridorBootstrap {
 
 public final class io/mazewall/enforcer/api/execution/LiveCorridorEntry {
 	public fun <init> (Lio/mazewall/enforcer/api/execution/LiveCorridorRoute;Ljava/util/List;)V
+	public fun <init> (Lio/mazewall/enforcer/api/execution/LiveCorridorRoute;Ljava/util/List;Lio/mazewall/enforcer/api/execution/LiveCorridorAccess;)V
+	public synthetic fun <init> (Lio/mazewall/enforcer/api/execution/LiveCorridorRoute;Ljava/util/List;Lio/mazewall/enforcer/api/execution/LiveCorridorAccess;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAccess ()Lio/mazewall/enforcer/api/execution/LiveCorridorAccess;
 	public final fun getFrames ()Ljava/util/List;
 	public final fun getRoute ()Lio/mazewall/enforcer/api/execution/LiveCorridorRoute;
 	public fun hashCode ()I
@@ -1601,8 +1612,11 @@ public final class io/mazewall/enforcer/api/execution/LiveCorridorProvenance {
 }
 
 public final class io/mazewall/enforcer/api/execution/LiveCorridorRoute : java/lang/Enum {
+	public static final field FIS_OPEN0 Lio/mazewall/enforcer/api/execution/LiveCorridorRoute;
+	public static final field FOS_OPEN0 Lio/mazewall/enforcer/api/execution/LiveCorridorRoute;
 	public static final field OPEN0 Lio/mazewall/enforcer/api/execution/LiveCorridorRoute;
 	public static final field OPENAT0 Lio/mazewall/enforcer/api/execution/LiveCorridorRoute;
+	public static final field RAF_OPEN0 Lio/mazewall/enforcer/api/execution/LiveCorridorRoute;
 	public final fun boundaryFrame ()Lio/mazewall/enforcer/api/execution/LiveCorridorFrame;
 	public final fun getBoundaryDescriptor ()Ljava/lang/String;
 	public final fun getBoundaryName ()Ljava/lang/String;
@@ -1721,8 +1735,8 @@ public final class io/mazewall/enforcer/api/execution/PinnedArtifactsManifest {
 	public static final field Companion Lio/mazewall/enforcer/api/execution/PinnedArtifactsManifest$Companion;
 	public static final field MAX_JSON_BYTES I
 	public static final field SCHEMA_V1 Ljava/lang/String;
-	public fun <init> (Ljava/lang/String;Lio/mazewall/enforcer/api/execution/LiveCorridorFrame;Ljava/nio/file/Path;Ljava/util/List;Ljava/util/List;Ljava/nio/file/Path;)V
-	public synthetic fun <init> (Ljava/lang/String;Lio/mazewall/enforcer/api/execution/LiveCorridorFrame;Ljava/nio/file/Path;Ljava/util/List;Ljava/util/List;Ljava/nio/file/Path;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Lio/mazewall/enforcer/api/execution/LiveCorridorFrame;Ljava/nio/file/Path;Ljava/util/List;Ljava/util/List;Ljava/nio/file/Path;Ljava/nio/file/Path;)V
+	public synthetic fun <init> (Ljava/lang/String;Lio/mazewall/enforcer/api/execution/LiveCorridorFrame;Ljava/nio/file/Path;Ljava/util/List;Ljava/util/List;Ljava/nio/file/Path;Ljava/nio/file/Path;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
 	public static final fun fromJson (Ljava/lang/String;)Lio/mazewall/enforcer/api/execution/PinnedArtifactsManifest;
 	public final fun getClassPath ()Ljava/util/List;
@@ -1731,6 +1745,7 @@ public final class io/mazewall/enforcer/api/execution/PinnedArtifactsManifest {
 	public final fun getModulePath ()Ljava/util/List;
 	public final fun getReadRoot ()Ljava/nio/file/Path;
 	public final fun getSchema ()Ljava/lang/String;
+	public final fun getWriteRoot ()Ljava/nio/file/Path;
 	public fun hashCode ()I
 	public static final fun load (Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/execution/PinnedArtifactsManifest;
 	public final fun toJson ()Ljava/lang/String;

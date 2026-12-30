@@ -10,6 +10,7 @@ import io.mazewall.enforcer.internal.execution.HelperSupportLifetime
 import io.mazewall.enforcer.internal.execution.LiveCorridorRuntimeWarmup
 import io.mazewall.enforcer.internal.execution.ReviewedHelperSupport
 import io.mazewall.ffi.enforcer.internal.LiveCorridorPlanResolver
+import io.mazewall.ffi.enforcer.internal.LiveEnrollmentSpec
 import io.mazewall.ffi.enforcer.internal.TrustedHelperSupport
 import io.mazewall.ffi.enforcer.internal.newCheckedRuntimeOwner
 import io.mazewall.ffi.enforcer.internal.prepareOwnedStackScoping
@@ -52,7 +53,7 @@ public class ProtectedLiveOwner internal constructor(
         plan: ReviewedLiveCorridorPlan,
     ): InProcessDomain {
         val resolved = LiveCorridorPlanResolver.resolve(plan, resources.implementationClass)
-        return prepareDomain(runtime, policy, reviewed, limits, resources, resolved.owners, resolved.methods, resolved.corridors)
+        return prepareDomain(runtime, policy, reviewed, limits, resources, resolved.owners, resolved.methods, resolved.corridors, resolved.corridorAccesses)
     }
 
     private fun prepareDomain(
@@ -64,9 +65,21 @@ public class ProtectedLiveOwner internal constructor(
         owners: List<Class<*>>,
         methods: List<java.lang.reflect.Executable>,
         corridors: List<List<java.lang.reflect.Executable>>,
+        corridorAccesses: List<LiveCorridorAccess>,
     ): InProcessDomain {
         val prepared =
-            when (val res = prepareOwnedStackScoping(runtime, reviewed, limits, resources, agentArtifact, handle, owners, methods, corridors)) {
+            when (
+                val res =
+                    prepareOwnedStackScoping(
+                        runtime,
+                        reviewed,
+                        limits,
+                        resources,
+                        agentArtifact,
+                        handle,
+                        LiveEnrollmentSpec(owners, methods, corridors, corridorAccesses),
+                    )
+            ) {
                 is LiveSetup.Ready -> res.value
                 is LiveSetup.Refused -> error("Live Corridor prepareOwnedStackScoping refused: ${res.failure}")
             }

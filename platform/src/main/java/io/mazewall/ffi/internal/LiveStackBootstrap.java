@@ -30,8 +30,8 @@ final class LiveStackBootstrap {
 
     record BindingTarget(int binding, String artifactRole, long entryOffset) {
         BindingTarget {
-            // JNI binding IDs (1 = UnixNativeDispatcher.open0, 2 = openat0), decoupled from kernel syscall routes.
-            if (binding != 1 && binding != 2) {
+            // JNI binding IDs (1..2 = UnixNativeDispatcher.open0/openat0, 3..5 = FIS/FOS/RAF.open0).
+            if (binding < 1 || binding > 5) {
                 throw new IllegalArgumentException("binding outside supported JNI bindings");
             }
             Objects.requireNonNull(artifactRole);

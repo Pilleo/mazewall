@@ -9,6 +9,7 @@ typedef struct __attribute__((aligned(8))) mw_live_match_request_v1 {
     uint64_t expected_publication;
     uint32_t kind, flags_bits, mode_bits, dirfd_bits;
     uint64_t path_bits, reserved;
+    uint8_t path_sha256[32];
 } mw_live_match_request_v1;
 typedef struct __attribute__((aligned(8))) mw_live_match_result_v1 {
     uint32_t abi_version, struct_bytes, status, reserved;

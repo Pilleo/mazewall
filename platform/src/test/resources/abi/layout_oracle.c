@@ -399,6 +399,7 @@ int main(void) {
     OFFSET(mw_live_match_request_v1, request); OFFSET(mw_live_match_request_v1, expected_publication);
     OFFSET(mw_live_match_request_v1, kind); OFFSET(mw_live_match_request_v1, flags_bits); OFFSET(mw_live_match_request_v1, mode_bits); OFFSET(mw_live_match_request_v1, dirfd_bits);
     OFFSET(mw_live_match_request_v1, path_bits); OFFSET(mw_live_match_request_v1, reserved);
+    OFFSET(mw_live_match_request_v1, path_sha256);
     RECORD(mw_live_match_result_v1);
     OFFSET(mw_live_match_result_v1, abi_version); OFFSET(mw_live_match_result_v1, struct_bytes);
     OFFSET(mw_live_match_result_v1, status); OFFSET(mw_live_match_result_v1, reserved);

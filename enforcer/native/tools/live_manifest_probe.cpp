@@ -1115,6 +1115,30 @@ bool dump_manifest(JNIEnv* env, std::string& err) {
     const std::uintptr_t open0_off = open0_addr - libnio->base;
     const std::uintptr_t openat0_off = openat0_addr - libnio->base;
 
+    // Resolve FileInputStream/FileOutputStream/RandomAccessFile open0 entry offsets in libjava.so
+    void* libjava_handle = ::dlopen(libjava->path.c_str(), RTLD_NOW | RTLD_NOLOAD);
+    if (!libjava_handle) { err = "dlopen RTLD_NOLOAD libjava failed"; return false; }
+    void* fis_open0_sym = ::dlsym(libjava_handle, "Java_java_io_FileInputStream_open0");
+    void* fos_open0_sym = ::dlsym(libjava_handle, "Java_java_io_FileOutputStream_open0");
+    void* raf_open0_sym = ::dlsym(libjava_handle, "Java_java_io_RandomAccessFile_open0");
+    ::dlclose(libjava_handle);
+    if (!fis_open0_sym || !fos_open0_sym || !raf_open0_sym) {
+        err = "missing FIS/FOS/RAF open0 symbols in libjava";
+        return false;
+    }
+    const std::uintptr_t fis_open0_addr = reinterpret_cast<std::uintptr_t>(fis_open0_sym);
+    const std::uintptr_t fos_open0_addr = reinterpret_cast<std::uintptr_t>(fos_open0_sym);
+    const std::uintptr_t raf_open0_addr = reinterpret_cast<std::uintptr_t>(raf_open0_sym);
+    if (!in_exec_range(*libjava, fis_open0_addr)
+            || !in_exec_range(*libjava, fos_open0_addr)
+            || !in_exec_range(*libjava, raf_open0_addr)) {
+        err = "FIS/FOS/RAF open0 symbols outside libjava exec range";
+        return false;
+    }
+    const std::uintptr_t fis_open0_off = fis_open0_addr - libjava->base;
+    const std::uintptr_t fos_open0_off = fos_open0_addr - libjava->base;
+    const std::uintptr_t raf_open0_off = raf_open0_addr - libjava->base;
+
     // Dispatch table offsets in libjvm.so
     const std::uintptr_t jni_addr = reinterpret_cast<std::uintptr_t>(env->functions);
     const std::uintptr_t jvmti_addr = reinterpret_cast<std::uintptr_t>(g_jvmti->functions);
@@ -1478,6 +1502,9 @@ bool dump_manifest(JNIEnv* env, std::string& err) {
     out << "ROUTE\t1\t" << mazewall::live::kRouteX86_64Openat << "\n";
     out << "BINDING\t0\t" << mazewall::live::kBindingOpen0 << "\tlibnio\t" << to_hex_lower(open0_off) << "\n";
     out << "BINDING\t1\t" << mazewall::live::kBindingOpenat0 << "\tlibnio\t" << to_hex_lower(openat0_off) << "\n";
+    out << "BINDING\t2\t" << mazewall::live::kBindingFisOpen0 << "\tlibjava\t" << to_hex_lower(fis_open0_off) << "\n";
+    out << "BINDING\t3\t" << mazewall::live::kBindingFosOpen0 << "\tlibjava\t" << to_hex_lower(fos_open0_off) << "\n";
+    out << "BINDING\t4\t" << mazewall::live::kBindingRafOpen0 << "\tlibjava\t" << to_hex_lower(raf_open0_off) << "\n";
     out << "DISPATCH\t0\tjni\tlibjvm\t" << to_hex_lower(jni_off) << "\n";
     out << "DISPATCH\t1\tjvmti\tlibjvm\t" << to_hex_lower(jvmti_off) << "\n";
     for (std::size_t i = 0; i < deps.size(); ++i) {

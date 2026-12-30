@@ -509,6 +509,12 @@ internal class LiveHelperRelayHarness(
                     reopen.reopenRegular(pin.descriptor, SupervisorOwnedFd(procFd.descriptor, real.fileSystem))
                 }
             }
+            HelperPurpose.ApplicationWrite -> reopen.openWrite(
+                FileDescriptor.withRole(root.handle, FileDescriptorRole.OPath),
+                request.suffix,
+                request.openFlags,
+                request.openMode,
+            )
             HelperPurpose.RuntimeSupport -> reopen.reopenRegular(root, SupervisorOwnedFd(procFd.descriptor, real.fileSystem))
         }
     }

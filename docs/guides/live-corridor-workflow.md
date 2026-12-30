@@ -23,6 +23,7 @@ Pin the entry point, data root, live directory, and SHA-256 digests of every mod
 java -cp /path/to/profiler-and-runtime-jars io.mazewall.profiler.api.LiveCorridorCli artifacts-lock \
   --entry "com.example.App#handle(Ljava/lang/String;)V" \
   --read-root /srv/app/data \
+  --write-root /srv/app/out \
   --live-dir /etc/mazewall/live \
   --module-jar helper=/opt/lib/mazewall-platform.jar \
   --module-jar enforcer=/opt/lib/mazewall-enforcer.jar \
@@ -68,9 +69,9 @@ MazewallProfiler.profileProcess(
 )
 ```
 
-> [!WARNING]
-> **NIO vs legacy `java.io` file opens under Live Corridor enforcement.**
-> Architecture B observes 15 native open bindings (the 12 NIO/socket/dispatcher bindings plus `java.io.FileInputStream.open0`, `java.io.FileOutputStream.open0`, and `java.io.RandomAccessFile.open0`) so legacy `java.io` opens are visible during profiling. However, **Live Corridor (`libmazewall_live_stack.so`) enforces NIO-only opens** (`Files.*` / `FileChannel` via `sun.nio.fs.UnixNativeDispatcher.open0`/`openat0`). Calls through legacy `java.io.FileInputStream`, `FileOutputStream`, or `RandomAccessFile` are reported as unmediated gaps during review and are denied with `EPERM` under Live Corridor enforcement.
+> [!NOTE]
+> **Full file-open parity under Live Corridor enforcement (NIO + legacy `java.io`, read + scoped write).**
+> Live Corridor (`libmazewall_live_stack.so`) enforces all 5 file-open bindings: NIO (`sun.nio.fs.UnixNativeDispatcher.open0`/`openat0` in `libnio`) and legacy `java.io` (`FileInputStream.open0`, `FileOutputStream.open0`, `RandomAccessFile.open0` in `libjava`, verified via 32-byte `PathDigest` SHA-256 matching of `jstring` UTF-8 bytes against `TraceeMemoryReader`). Optional scoped writes are mediated through a non-overlapping `--write-root` (`write_root` in `pinned-artifacts.json` + `LiveCorridorAccess.WRITE` + `HelperPurpose.ApplicationWrite` using `openat2(..., RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV | RESOLVE_NO_MAGICLINKS)` and regular-file `fstat` verification). Network egress (`Net.connect0`) intentionally remains outside Live Corridor's file-FD acquisition boundary (use Landlock TCP, `:portals:*`, or `CLONE_NEWNET`).
 
 Syscall arguments, `dirfd`, and paths are kernel-authoritative (`USER_NOTIF` + `ID_VALID`), while Java frame descriptors captured from tracee TLS slots remain advisory (`policy_eligibility = false`). Unhooked JNI/FFM/native syscalls are still captured unconditionally with unknown stack origin.
 
@@ -87,7 +88,7 @@ java -cp /path/to/profiler-and-runtime-jars io.mazewall.profiler.api.LiveCorrido
 
 This step:
 - Verifies every referenced JAR against its pinned SHA-256 before reading bytecode (zero classloading).
-- Reports `stack_slot_diagnostics` (slot read health, torn/unavailable counts, and unknown-origin syscalls) alongside `unmediated_by_live_corridor` so operators can inspect every gap before approving.
+- Reports `stack_slot_diagnostics` (slot read health, torn/unavailable counts, and unknown-origin syscalls), `write_corridors: <count>` (highlighting `[WRITE]` corridors prominently), and `unmediated_by_live_corridor` so operators can inspect every write capability and gap before approving.
 - Atomically writes:
   - `live-corridors.json` (exact canonical JSON bytes, no trailing newline)
   - `live-corridors.json.sha256` sidecar

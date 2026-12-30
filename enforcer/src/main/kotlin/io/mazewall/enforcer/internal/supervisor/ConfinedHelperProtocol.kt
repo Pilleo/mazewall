@@ -13,7 +13,7 @@ private const val MAX_ANCESTRY_LENGTH = 8192
 private const val MAX_OBJECT_KEY_LENGTH = 512
 private const val MAX_READ_SUFFIX_BYTES = 4095
 private const val MAX_RUNTIME_CAPABILITIES = 64
-private const val MAX_CAPABILITIES = MAX_RUNTIME_CAPABILITIES + 1
+private const val MAX_CAPABILITIES = MAX_RUNTIME_CAPABILITIES + 2
 private const val TIME_NAMESPACE_INDEX = 11
 private const val CHILD_TIME_NAMESPACE_INDEX = 12
 private const val UNSIGNED_INT_MAX = 0xffff_ffffL
@@ -26,6 +26,7 @@ internal enum class HelperPurpose(
 ) {
     Application(1),
     RuntimeSupport(2),
+    ApplicationWrite(3),
 }
 
 internal enum class HelperObjectKind(
@@ -195,12 +196,33 @@ internal data class ConfinedReadRequest(
     val purpose: HelperPurpose,
     val index: Int,
     val suffix: String,
+    val openFlags: Int = 0,
+    val openMode: Int = 0,
 ) {
     init {
         require(id > 0 && suffix.encodeToByteArray(throwOnInvalidSequence = true).size in 1..MAX_READ_SUFFIX_BYTES)
         when (purpose) {
-            HelperPurpose.Application -> require(index == 0 && suffix.split('/').none { it.isEmpty() || it == "." || it == ".." || '\u0000' in it })
-            HelperPurpose.RuntimeSupport -> require(index in 1..MAX_RUNTIME_CAPABILITIES && suffix == ".")
+            HelperPurpose.Application ->
+                require(index == 0 && openFlags == 0 && openMode == 0 && suffix.split('/').none { it.isEmpty() || it == "." || it == ".." || '\u0000' in it })
+            HelperPurpose.RuntimeSupport ->
+                require(index in 1..MAX_RUNTIME_CAPABILITIES && openFlags == 0 && openMode == 0 && suffix == ".")
+            HelperPurpose.ApplicationWrite -> {
+                require(index in 1..(MAX_CAPABILITIES - 1) && suffix.split('/').none { it.isEmpty() || it == "." || it == ".." || '\u0000' in it })
+                require(
+                    io.mazewall.ffi.enforcer.internal.LiveWriteOpenPolicy
+                    .isAllowedWriteOpenFlagsAnySupportedArch(openFlags),
+                ) {
+                    "Disallowed ApplicationWrite openFlags"
+                }
+                require(
+                    (
+                        openMode and io.mazewall.ffi.enforcer.internal.LiveWriteOpenPolicy.MAX_CREATE_MODE
+                    .inv()
+                    ) == 0,
+                ) {
+                    "Disallowed ApplicationWrite openMode"
+                }
+            }
         }
     }
 }
@@ -208,6 +230,8 @@ internal data class ConfinedReadRequest(
 internal object ConfinedHelperProtocol {
     const val HEADER_BYTES = 15
     const val MAX_PAYLOAD_BYTES = 65536
+    private const val TAG_READ = 0x41
+    private const val TAG_READ_WRITE = 0x45
     private const val ZERO_DIGEST = "0000000000000000000000000000000000000000000000000000000000000000"
     private val digest = Regex("[0-9a-f]{64}")
 
@@ -258,6 +282,7 @@ internal object ConfinedHelperProtocol {
         val permitted = when (tag) {
             0x40 -> 120..MAX_PAYLOAD_BYTES
             0x41 -> 130..4224
+            0x45 -> 138..4232
             0x54, 0x50, 0x46 -> 116..116
             0x44, 0x55, 0x56, 0x43 -> 118..118
             0x52, 0x57, 0x58, 0x59 -> 124..124
@@ -351,17 +376,11 @@ internal object ConfinedHelperProtocol {
                 }
                 is Frame.Control -> frame.tag.wire
                 is Frame.Root -> {
-                    require(frame.index in if (frame.tag == RootTag.Complete) 2..65 else 0..64)
+                    require(frame.index in if (frame.tag == RootTag.Complete) 2..MAX_CAPABILITIES else 0..(MAX_CAPABILITIES - 1))
                     output.writeShort(frame.index)
                     frame.tag.wire
                 }
-                is Frame.Read -> {
-                    output.requestId(frame.request.id)
-                    output.writeByte(frame.request.purpose.wire)
-                    output.writeShort(frame.request.index)
-                    output.text(frame.request.suffix, 4095)
-                    0x41
-                }
+                is Frame.Read -> encodeRead(output, frame.request)
                 is Frame.Result -> {
                     output.requestId(frame.id)
                     frame.tag.wire
@@ -402,6 +421,24 @@ internal object ConfinedHelperProtocol {
             .array()
     }
 
+    private fun encodeRead(
+        output: DataOutputStream,
+        request: ConfinedReadRequest,
+    ): Int {
+        output.requestId(request.id)
+        output.writeByte(request.purpose.wire)
+        output.writeShort(request.index)
+        return if (request.purpose == HelperPurpose.ApplicationWrite) {
+            output.writeInt(request.openFlags)
+            output.writeInt(request.openMode)
+            output.text(request.suffix, MAX_READ_SUFFIX_BYTES)
+            TAG_READ_WRITE
+        } else {
+            output.text(request.suffix, MAX_READ_SUFFIX_BYTES)
+            TAG_READ
+        }
+    }
+
     fun decode(bytes: ByteArray): Frame {
         require(bytes.size in HEADER_BYTES..HEADER_BYTES + MAX_PAYLOAD_BYTES)
         val input = ByteBuffer.wrap(bytes)
@@ -434,6 +471,16 @@ internal object ConfinedHelperProtocol {
             0x54, 0x50, 0x46 -> Frame.Control(ControlTag.entries.single { it.wire == tag }, binding, deadline)
             0x44, 0x55, 0x56, 0x43 -> Frame.Root(RootTag.entries.single { it.wire == tag }, binding, input.u16(), deadline)
             0x41 -> Frame.Read(ConfinedReadRequest(binding, input.long, purpose(input.u8()), input.u16(), input.text(4095)), deadline)
+            0x45 -> {
+                val id = input.long
+                val reqPurpose = purpose(input.u8())
+                require(reqPurpose == HelperPurpose.ApplicationWrite) { "Tag 0x45 requires ApplicationWrite purpose" }
+                val idx = input.u16()
+                val flags = input.int
+                val mode = input.int
+                val suffix = input.text(4095)
+                Frame.Read(ConfinedReadRequest(binding, id, reqPurpose, idx, suffix, flags, mode), deadline)
+            }
             0x52, 0x57, 0x58, 0x59 -> Frame.Result(ResultTag.entries.single { it.wire == tag }, binding, input.long, deadline)
             0x53 -> Frame.Denied(binding, input.long, input.int, deadline)
             0x51 -> {
@@ -478,6 +525,7 @@ internal object ConfinedHelperProtocol {
             when (capability.purpose) {
                 HelperPurpose.Application -> require(index == 0 && capability.identity.kind == HelperObjectKind.Directory && capability.contentDigest == ZERO_DIGEST)
                 HelperPurpose.RuntimeSupport -> require(index > 0 && capability.identity.kind == HelperObjectKind.Regular)
+                HelperPurpose.ApplicationWrite -> require(index > 0 && capability.identity.kind == HelperObjectKind.Directory && capability.contentDigest == ZERO_DIGEST)
             }
             writeShort(index)
             writeByte(capability.purpose.wire)

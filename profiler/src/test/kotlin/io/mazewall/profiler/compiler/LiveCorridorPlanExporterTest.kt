@@ -2,9 +2,11 @@
 
 package io.mazewall.profiler.compiler
 
+import io.mazewall.enforcer.api.execution.LiveCorridorAccess
 import io.mazewall.enforcer.api.execution.LiveCorridorFrame
 import io.mazewall.enforcer.api.execution.LiveCorridorPlan
 import io.mazewall.enforcer.api.execution.LiveCorridorRoute
+import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.BillOfBehavior
@@ -304,6 +306,109 @@ class LiveCorridorPlanExporterTest {
         }
         assertFailsWith<IllegalArgumentException> {
             doc.toLiveCorridorPlanJson(entry = entry, pinnedJars = mapOf("app" to appJar), readRoot = Path.of("/srv/other"))
+        }
+    }
+
+    @Test
+    fun `maps FIS FOS RAF routes classifies READ and WRITE roots and highlights WRITE in review report`() {
+        val appJar = compileFixtureJar()
+        val entry = LiveCorridorPlanExporter.parseCorridorEntry("com.example.corridor.FixtureApp#readSecret(Ljava/nio/file/Path;)[B")
+        val fisTrace =
+            arrayOf(
+                StackTraceElement("java.io.FileInputStream", "open0", "FileInputStream.java", -2),
+                StackTraceElement("com.example.corridor.FixtureApp", "readSecret", "FixtureApp.java", 9),
+            )
+        val fosTrace =
+            arrayOf(
+                StackTraceElement("java.io.FileOutputStream", "open0", "FileOutputStream.java", -2),
+                StackTraceElement("com.example.corridor.FixtureApp", "readSecret", "FixtureApp.java", 9),
+            )
+        val rafTrace =
+            arrayOf(
+                StackTraceElement("java.io.RandomAccessFile", "open0", "RandomAccessFile.java", -2),
+                StackTraceElement("com.example.corridor.FixtureApp", "readSecret", "FixtureApp.java", 9),
+            )
+        val fisEvent = TraceEvent.Open(Tid(1), "OPENAT", "/srv/read/in.txt", NativeConstants.O_RDONLY.toLong(), 0)
+        val fosEvent = TraceEvent.Open(Tid(2), "OPENAT", "/srv/write/out.txt", (NativeConstants.O_WRONLY or NativeConstants.O_CREAT).toLong(), 0)
+        val rafWriteEvent = TraceEvent.Open(Tid(3), "OPENAT", "/srv/write/rw.bin", NativeConstants.O_RDWR.toLong(), 0)
+        val refusedWriteInReadRoot = TraceEvent.Open(Tid(4), "OPENAT", "/srv/read/bad.txt", NativeConstants.O_WRONLY.toLong(), 0)
+        val refusedFosInReadRoot = TraceEvent.Open(Tid(5), "OPENAT", "/srv/read/bad-fos.txt", NativeConstants.O_RDONLY.toLong(), 0)
+        val refusedFisInWriteRoot = TraceEvent.Open(Tid(6), "OPENAT", "/srv/write/bad-fis.txt", NativeConstants.O_RDONLY.toLong(), 0)
+        val behavior =
+            BillOfBehavior(
+                opens =
+                    setOf(
+                        "/srv/read/in.txt",
+                        "/srv/write/out.txt",
+                        "/srv/write/rw.bin",
+                        "/srv/read/bad.txt",
+                        "/srv/read/bad-fos.txt",
+                        "/srv/write/bad-fis.txt",
+                    ),
+                syscalls = setOf(Syscall.OPENAT),
+                stackProfile =
+                    linkedMapOf(
+                        fisEvent to listOf(fisTrace),
+                        fosEvent to listOf(fosTrace),
+                        rafWriteEvent to listOf(rafTrace),
+                        refusedWriteInReadRoot to listOf(rafTrace),
+                        refusedFosInReadRoot to listOf(fosTrace),
+                        refusedFisInWriteRoot to listOf(fisTrace),
+                    ),
+            )
+        val document =
+            ProfileDocument.fromJson(
+                ProfilingResult(Unit, behavior, behavior.stackProfile, incompleteCoverage(ProfileStrategy.USER_NOTIF)).toProfileDocumentJson(),
+            )
+        val success =
+            assertIs<LiveCorridorExportResult.Success>(
+                LiveCorridorPlanExporter.export(
+                    document,
+                    LiveCorridorExportOptions(
+                        entry = entry,
+                        pinnedJars = listOf(PinnedJarSpec("app", appJar)),
+                        readRoot = Path.of("/srv/read"),
+                        writeRoot = Path.of("/srv/write"),
+                    ),
+                ),
+            )
+        assertEquals(3, success.plan.corridors.size)
+        assertEquals(
+            LiveCorridorAccess.READ,
+            success.plan.corridors
+            .single { it.route == LiveCorridorRoute.FIS_OPEN0 }
+            .access,
+        )
+        assertEquals(
+            LiveCorridorAccess.WRITE,
+            success.plan.corridors
+            .single { it.route == LiveCorridorRoute.FOS_OPEN0 }
+            .access,
+        )
+        assertEquals(
+            LiveCorridorAccess.WRITE,
+            success.plan.corridors
+            .single { it.route == LiveCorridorRoute.RAF_OPEN0 }
+            .access,
+        )
+        assertEquals(2, success.review.skipped.count { it.reason.contains("readRoot refused") })
+        assertTrue(success.review.skipped.any { it.reason.contains("FIS_OPEN0") })
+
+        val report = success.review.formatReviewReport(success.planSha256)
+        assertTrue(report.contains("write_corridors: 2"), "Missing write_corridors summary: $report")
+        assertTrue(report.contains("[WRITE] route=FOS_OPEN0"), "Missing [WRITE] tag for FOS_OPEN0: $report")
+        assertTrue(report.contains("[WRITE] route=RAF_OPEN0"), "Missing [WRITE] tag for RAF_OPEN0: $report")
+
+        assertFailsWith<IllegalArgumentException> {
+            LiveCorridorPlanExporter.export(
+                document,
+                LiveCorridorExportOptions(
+                    entry = entry,
+                    pinnedJars = listOf(PinnedJarSpec("app", appJar)),
+                    readRoot = Path.of("/srv/data"),
+                    writeRoot = Path.of("/srv/data/out"),
+                ),
+            )
         }
     }
 

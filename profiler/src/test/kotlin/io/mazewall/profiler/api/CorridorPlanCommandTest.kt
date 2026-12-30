@@ -451,6 +451,77 @@ class CorridorPlanCommandTest {
         assertTrue(stderr.toString(StandardCharsets.UTF_8).contains("stack_slot_diagnostics: $countsSuffix"))
     }
 
+    @Test
+    fun `corridor-plan accepts write-root defaulting to manifest writeRoot and marks WRITE in review sidecar`() {
+        val appJar = compileFixtureJar()
+        val appSha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(appJar)))
+        val manifest =
+            PinnedArtifactsManifest(
+                entry = LiveCorridorFrame.parse("com.example.e2e.CorridorFixture#readSecret(Ljava/nio/file/Path;)[B"),
+                readRoot = Path.of("/srv/secret"),
+                classPath = listOf(PinnedManifestEntry("fixture", appJar.toAbsolutePath().normalize(), appSha)),
+                writeRoot = Path.of("/srv/out"),
+            )
+        val manifestPath = tempDir.resolve("write-artifacts.json")
+        Files.writeString(manifestPath, manifest.toJson())
+
+        val fosTrace =
+            arrayOf(
+                StackTraceElement("java.io.FileOutputStream", "open0", "FileOutputStream.java", -2),
+                StackTraceElement("com.example.e2e.CorridorFixture", "readSecret", "CorridorFixture.java", 7),
+            )
+        val writeEvent = TraceEvent.Open(Tid(2), "OPENAT", "/srv/out/result.txt", 1L, 0)
+        val behavior =
+            BillOfBehavior(
+                opens = setOf("/srv/out/result.txt"),
+                syscalls = setOf(Syscall.OPENAT),
+                stackProfile = mapOf(writeEvent to listOf(fosTrace)),
+            )
+        val coverage =
+            ProfilingCoverage(
+                strategy = ProfileStrategy.USER_NOTIF,
+                strategyReason = "test write profile",
+                processWide = true,
+                ioUring = IoUringVisibility.UNSEEN,
+                pathResolution = PathResolutionQuality.RESOLVED,
+                stacks = StackAttribution.CAPTURED,
+                droppedEvents = 0,
+                drainComplete = false,
+                environment = ProfileEnvironment("test", EbpfLoad.Denied("test")),
+                integrity = ProfileIntegrity(complete = false, warnings = listOf("observational")),
+            )
+        val profilePath = tempDir.resolve("write-profile.json")
+        Files.writeString(profilePath, ProfilingResult(Unit, behavior, behavior.stackProfile, coverage).toProfileDocumentJson())
+
+        val planOut = tempDir.resolve("write-plan.json")
+        val stdout = ByteArrayOutputStream()
+        assertEquals(
+            0,
+            CorridorPlanCommand.execute(
+                listOf("--profile", profilePath.toString(), "--artifacts", manifestPath.toString(), "--out", planOut.toString()),
+                stdout = PrintStream(stdout, true, StandardCharsets.UTF_8),
+            ),
+        )
+        val reviewText = Files.readString(tempDir.resolve("write-plan.json.review.txt"))
+        assertTrue(reviewText.contains("write_corridors: 1"), "Expected write_corridors summary: $reviewText")
+        assertTrue(reviewText.contains("[WRITE] route=FOS_OPEN0"), "Expected [WRITE] tag: $reviewText")
+
+        assertFailsWith<IllegalArgumentException> {
+            CorridorPlanCommand.parseArgs(
+                listOf(
+                    "--profile",
+                    profilePath.toString(),
+                    "--artifacts",
+                    manifestPath.toString(),
+                    "--write-root",
+                    "relative/out",
+                    "--out",
+                    tempDir.resolve("bad-write-plan.json").toString(),
+                ),
+            )
+        }
+    }
+
     private fun writeProfileDocument(
         strategy: ProfileStrategy,
         fileName: String,

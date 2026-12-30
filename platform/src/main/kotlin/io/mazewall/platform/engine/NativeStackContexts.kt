@@ -13,6 +13,8 @@ private const val MAX_WORKERS = 256
 private const val MAX_CLASSES = 512
 private const val MAX_METHODS = 4096
 private const val MAX_FRAMES = 128
+private const val PATH_DIGEST_BYTES = 32
+private const val ARGUMENT_KIND_PATH_DIGEST = 3
 
 @MazewallInternal
 public interface NativeStackContextProvider {
@@ -127,6 +129,8 @@ public sealed class LiveMatchArguments {
 
     public abstract fun <R> encode(target: (kind: Int, dirfdBits: Int, pathBits: Long, flagsBits: Int, modeBits: Int) -> R): R
 
+    public abstract fun <R> encodeDigest(target: (kind: Int, dirfdBits: Int, pathBits: Long, flagsBits: Int, modeBits: Int, pathSha256: ByteArray?) -> R): R
+
     final override fun toString(): String = "${javaClass.simpleName}(redacted)"
 
     public class Open0(
@@ -137,6 +141,9 @@ public sealed class LiveMatchArguments {
         override val binding: LiveBinding get() = LiveBinding.Open0
 
         override fun <R> encode(target: (kind: Int, dirfdBits: Int, pathBits: Long, flagsBits: Int, modeBits: Int) -> R): R = target(1, 0, pathBits, flagsBits, modeBits)
+
+        override fun <R> encodeDigest(target: (kind: Int, dirfdBits: Int, pathBits: Long, flagsBits: Int, modeBits: Int, pathSha256: ByteArray?) -> R): R =
+            target(1, 0, pathBits, flagsBits, modeBits, null)
     }
 
     public class Openat0(
@@ -148,6 +155,33 @@ public sealed class LiveMatchArguments {
         override val binding: LiveBinding get() = LiveBinding.Openat0
 
         override fun <R> encode(target: (kind: Int, dirfdBits: Int, pathBits: Long, flagsBits: Int, modeBits: Int) -> R): R = target(2, dirfdBits, pathBits, flagsBits, modeBits)
+
+        override fun <R> encodeDigest(target: (kind: Int, dirfdBits: Int, pathBits: Long, flagsBits: Int, modeBits: Int, pathSha256: ByteArray?) -> R): R =
+            target(2, dirfdBits, pathBits, flagsBits, modeBits, null)
+    }
+
+    public class PathDigest(
+        override val binding: LiveBinding,
+        pathSha256: ByteArray,
+        private val flagsBits: Int,
+        private val modeBits: Int,
+    ) : LiveMatchArguments() {
+        private val digest: ByteArray = pathSha256.copyOf()
+
+        init {
+            require(
+                when (binding) {
+                    LiveBinding.FisOpen0, LiveBinding.FosOpen0, LiveBinding.RafOpen0 -> true
+                    LiveBinding.Open0, LiveBinding.Openat0 -> false
+                },
+            ) { "PathDigest requires FisOpen0, FosOpen0, or RafOpen0 binding" }
+            require(digest.size == PATH_DIGEST_BYTES) { "pathSha256 must be exactly $PATH_DIGEST_BYTES bytes" }
+        }
+
+        override fun <R> encode(target: (kind: Int, dirfdBits: Int, pathBits: Long, flagsBits: Int, modeBits: Int) -> R): R = target(ARGUMENT_KIND_PATH_DIGEST, 0, 0L, flagsBits, modeBits)
+
+        override fun <R> encodeDigest(target: (kind: Int, dirfdBits: Int, pathBits: Long, flagsBits: Int, modeBits: Int, pathSha256: ByteArray?) -> R): R =
+            target(ARGUMENT_KIND_PATH_DIGEST, 0, 0L, flagsBits, modeBits, digest.copyOf())
     }
 }
 
@@ -463,7 +497,7 @@ public data class LiveFrame(
 )
 
 @MazewallInternal
-public enum class LiveBinding { Open0, Openat0 }
+public enum class LiveBinding { Open0, Openat0, FisOpen0, FosOpen0, RafOpen0 }
 
 /** Available is a complete owned copy, never a permission or containment decision. */
 @MazewallInternal

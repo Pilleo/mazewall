@@ -297,8 +297,11 @@ static void test_v2(const char* manifest_path) {
 
         require(binding_mask_bit(kBindingOpen0) == 1u);
         require(binding_mask_bit(kBindingOpenat0) == 2u);
+        require(binding_mask_bit(mazewall::live::kBindingFisOpen0) == 4u);
+        require(binding_mask_bit(mazewall::live::kBindingFosOpen0) == 8u);
+        require(binding_mask_bit(mazewall::live::kBindingRafOpen0) == 16u);
         require(binding_mask_bit(0u) == 0u);
-        require(binding_mask_bit(3u) == 0u);
+        require(binding_mask_bit(6u) == 0u);
 
         // Reject aarch64 runtime manifest while ARM64 CI qualification is gated.
         auto arm_manifest = valid_v2;
