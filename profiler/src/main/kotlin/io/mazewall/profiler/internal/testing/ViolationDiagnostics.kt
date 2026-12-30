@@ -89,26 +89,14 @@ internal object ViolationDiagnostics {
 
     fun formatViolationReport(violation: KernelViolation): String =
         buildString {
+            val isInspectionTimeout = violation.rule == ViolationRule.INSPECTION_TIMEOUT
             val isSynthetic = violation.syscallNumber == SYNTHETIC_SYSCALL_NUMBER
             append('[')
             append(violation.rule)
             append("] (")
             append(formatTimingLabel(violation, isSynthetic))
             append(")\n")
-            if (!isSynthetic) {
-                val threadKind = if (violation.isVirtualThread) "virtual" else "platform"
-                append("  Syscall: ")
-                append(violation.syscallName)
-                append(" (#")
-                append(violation.syscallNumber)
-                append(") | tid=")
-                append(violation.tid)
-                append(" | thread=")
-                append(violation.threadName)
-                append(" [")
-                append(threadKind)
-                append("]\n")
-            }
+            appendViolationHeader(this, violation, isInspectionTimeout, isSynthetic)
             violation.fdMetadata?.let { fd ->
                 append("  FD: ")
                 append(fd)
@@ -237,11 +225,43 @@ internal object ViolationDiagnostics {
                 "FIFO_STAGGERED(stagger=${barrier.staggerDelay.toMillis()}ms, timeout=${barrier.timeout.toMillis()}ms)"
         }
 
+    private fun appendViolationHeader(
+        sb: StringBuilder,
+        violation: KernelViolation,
+        isInspectionTimeout: Boolean,
+        isSynthetic: Boolean,
+    ) {
+        when {
+            isInspectionTimeout && (violation.syscallNumber >= 0 || violation.tid > 0) -> {
+                sb.append("  Syscall: ").append(violation.syscallName)
+                if (violation.syscallNumber >= 0) sb.append(" (#").append(violation.syscallNumber).append(')')
+                if (violation.tid > 0) sb.append(" | tid=").append(violation.tid)
+                sb.append('\n')
+            }
+            !isInspectionTimeout && !isSynthetic -> {
+                val threadKind = if (violation.isVirtualThread) "virtual" else "platform"
+                sb
+                    .append("  Syscall: ")
+                    .append(violation.syscallName)
+                    .append(" (#")
+                    .append(violation.syscallNumber)
+                    .append(") | tid=")
+                    .append(violation.tid)
+                    .append(" | thread=")
+                    .append(violation.threadName)
+                    .append(" [")
+                    .append(threadKind)
+                    .append("]\n")
+            }
+        }
+    }
+
     private fun formatTimingLabel(
         violation: KernelViolation,
         isSynthetic: Boolean,
     ): String =
         when {
+            violation.rule == ViolationRule.INSPECTION_TIMEOUT -> "daemon deadline expired"
             isSynthetic -> "at scope close"
             violation.afterScopeClose -> "+${formatOffsetMillis(violation.offsetMillis)}ms AFTER scope closed"
             else -> "+${formatOffsetMillis(violation.offsetMillis)}ms"

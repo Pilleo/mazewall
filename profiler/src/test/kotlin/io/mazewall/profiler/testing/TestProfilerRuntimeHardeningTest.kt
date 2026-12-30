@@ -10,7 +10,9 @@ import io.mazewall.enforcer.api.MockSocketManager
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
+import io.mazewall.ffi.memory.writeInt
 import io.mazewall.ffi.memory.writeIntUnaligned
+import io.mazewall.ffi.memory.writeLong
 import io.mazewall.ffi.memory.writeLongUnaligned
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.fd.FdOwnership
@@ -399,6 +401,23 @@ class TestProfilerRuntimeHardeningTest {
     fun `prewarmInspectorRuntime completes cleanly under MockNativeEngine and clears fdTable`() {
         val arch = Arch.current()
         val fs = MockNativeFileSystem()
+        val fstatCalls = AtomicInteger(0)
+        val fcntlSetflCalls = AtomicInteger(0)
+        val fdFlags = java.util.concurrent.ConcurrentHashMap<Int, Long>()
+        val fstatEnabled = AtomicBoolean(true)
+        fs.onFstat = { fd, statBuf ->
+            if (!fstatEnabled.get()) {
+                LinuxNative.SyscallResult.Error(NativeConstants.ENOSYS, -1L)
+            } else {
+                fstatCalls.incrementAndGet()
+                val isWarmSock = fd.value.toLong() == WARM_SOCKET_FD
+                val mode = if (isWarmSock) NativeConstants.S_IFSOCK else NativeConstants.S_IFREG
+                statBuf.writeLong(Layouts.STAT_DEV_OFFSET, 1L)
+                statBuf.writeLong(Layouts.STAT_INO_OFFSET, 100L + fd.value.toLong())
+                statBuf.writeInt(Layouts.STAT_MODE_OFFSET, mode)
+                LinuxNative.SyscallResult.Success(0L)
+            }
+        }
         val engine =
             createStubBridgeEngine(
                 arch = arch,
@@ -409,6 +428,26 @@ class TestProfilerRuntimeHardeningTest {
                 hasClientEvent = { false },
                 onWakeupWrite = {},
             )
+        engine.onFcntl = { fd, cmd, arg ->
+            when (cmd) {
+                NativeConstants.F_GETFL -> LinuxNative.SyscallResult.Success(fdFlags.getOrDefault(fd.value, 0L))
+                NativeConstants.F_SETFL -> {
+                    fcntlSetflCalls.incrementAndGet()
+                    fdFlags[fd.value] = arg
+                    LinuxNative.SyscallResult.Success(0L)
+                }
+                else -> LinuxNative.SyscallResult.Error(NativeConstants.EINVAL, -1L)
+            }
+        }
+        engine.networking.onGetsockopt = { _, level, optname, optval, optlen ->
+            if (level == NativeConstants.SOL_SOCKET && optname == NativeConstants.SO_TYPE) {
+                optval.writeInt(0L, NativeConstants.SOCK_DGRAM)
+                optlen.writeInt(0L, Int.SIZE_BYTES)
+                LinuxNative.SyscallResult.Success(0L)
+            } else {
+                LinuxNative.SyscallResult.Error(NativeConstants.ENOPROTOOPT, -1L)
+            }
+        }
         val fdTable =
             io.mazewall.profiler.internal.testing
                 .FdDescriptorTable(engine)
@@ -419,12 +458,19 @@ class TestProfilerRuntimeHardeningTest {
             )
         io.mazewall.profiler.internal.testing
             .prewarmInspectorRuntime(engine, arch, fdTable, payloadReader, engine.process.gettid().value)
-        assertNull(
-            fdTable.inspectMetadata(
-                WARM_SOCKET_FD.toInt(),
-                io.mazewall.profiler.internal.testing
-            .FdClassifierConfig(),
-            ),
+        assertTrue(fstatCalls.get() > 0, "Expected prewarm to populate fdTable via fstat")
+        assertTrue(fcntlSetflCalls.get() > 0, "Expected prewarm to toggle O_NONBLOCK via fcntl(F_SETFL)")
+        fstatEnabled.set(false)
+        val config =
+            io.mazewall.profiler.internal.testing
+                .FdClassifierConfig()
+        assertNull(fdTable.inspectMetadata(WARM_SOCKET_FD.toInt(), config))
+        assertNull(fdTable.inspectMetadata(0, config))
+        assertNull(fdTable.inspectMetadata(1, config))
+        assertEquals(
+            0L,
+            io.mazewall.profiler.internal.testing.ActiveTaskRegistry
+                .currentScopeId(),
         )
     }
 

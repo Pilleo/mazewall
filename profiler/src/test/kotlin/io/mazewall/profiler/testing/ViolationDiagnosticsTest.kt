@@ -389,6 +389,13 @@ class ViolationDiagnosticsTest {
         assertEquals("connect", ioViolation.syscallName)
         assertTrue(ioViolation.detail.contains("tid=4242, syscall=connect, nr=42"), ioViolation.detail)
         assertPureAscii(ioViolation.detail)
+        val ioReport = ViolationDiagnostics.formatViolationReport(ioViolation)
+        assertPureAscii(ioReport)
+        assertTrue(ioReport.contains("(daemon deadline expired)"), ioReport)
+        assertTrue(ioReport.contains("Syscall: connect (#42) | tid=4242"), ioReport)
+        assertFalse(ioReport.contains("thread="), ioReport)
+        assertFalse(ioReport.contains("AFTER scope closed"), ioReport)
+        assertFalse(ioReport.contains(Thread.currentThread().name), ioReport)
 
         val nbEval = io.mazewall.profiler.internal.testing
             .NonBlockingPurityEvaluator(
@@ -399,9 +406,26 @@ class ViolationDiagnosticsTest {
         nbEval.onInspectionExpired(102L, tid = 5151, syscallNr = 257, syscallName = "openat")
         val nbViolation = nbEval.violations().single()
         assertEquals(5151, nbViolation.tid)
+        assertEquals(257, nbViolation.syscallNumber)
         assertEquals("openat", nbViolation.syscallName)
         assertTrue(nbViolation.detail.contains("tid=5151, syscall=openat, nr=257"), nbViolation.detail)
         assertPureAscii(nbViolation.detail)
+        val nbReport = ViolationDiagnostics.formatViolationReport(nbViolation)
+        assertPureAscii(nbReport)
+        assertTrue(nbReport.contains("(daemon deadline expired)"), nbReport)
+        assertTrue(nbReport.contains("Syscall: openat (#257) | tid=5151"), nbReport)
+        assertFalse(nbReport.contains("thread="), nbReport)
+
+        ioEval.onInspectionExpired(105L, tid = 8181, syscallNr = 999, syscallName = null)
+        val unknownNrViolation = ioEval.violations().last()
+        assertTrue(unknownNrViolation.detail.contains("tid=8181, nr=999"), unknownNrViolation.detail)
+        assertFalse(unknownNrViolation.detail.contains("syscall=nr="), unknownNrViolation.detail)
+
+        ioEval.onInspectionExpired(106L, tid = 8282, syscallNr = -5, syscallName = "bad\u00E9name")
+        val badNrViolation = ioEval.violations().last()
+        assertEquals(-1, badNrViolation.syscallNumber)
+        assertPureAscii(badNrViolation.syscallName)
+        assertPureAscii(badNrViolation.detail)
 
         val sink =
             object : io.mazewall.profiler.internal.testing.BarrierReleaseSink {
@@ -431,6 +455,7 @@ class ViolationDiagnosticsTest {
             .contains("notif=103, tid=6161, syscall=write, nr=1"),
         )
         assertPureAscii(barrierErr.message.orEmpty())
+        assertFalse(barrierErr.message.orEmpty().contains(Thread.currentThread().name), barrierErr.message.orEmpty())
 
         val fault =
             io.mazewall.profiler.api.SyscallFault.create(
@@ -449,6 +474,7 @@ class ViolationDiagnosticsTest {
             .contains("notif=104, tid=7171, syscall=read, nr=0"),
         )
         assertPureAscii(faultErr.message.orEmpty())
+        assertFalse(faultErr.message.orEmpty().contains(Thread.currentThread().name), faultErr.message.orEmpty())
     }
 
     @Test

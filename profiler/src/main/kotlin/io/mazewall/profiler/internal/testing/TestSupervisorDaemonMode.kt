@@ -399,7 +399,9 @@ internal class TestSupervisorDaemonMode(
 
     private fun expireDeadlines(ctx: LoopContext) {
         val expired = ctx.ledger.drainExpired(clockNanos())
-        releaseAll(ctx, expired.failClosedInFlight.map { it.notifId })
+        for (item in expired.failClosedInFlight) {
+            sendContinue(ctx, item.notifId)
+        }
         releaseAll(ctx, expired.silentInFlight)
         releaseAll(ctx, expired.heldBarriers)
         if (expired.failClosedInFlight.isNotEmpty() && ctx.io.socketOpen) {

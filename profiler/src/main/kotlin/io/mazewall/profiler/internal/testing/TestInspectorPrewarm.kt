@@ -113,21 +113,25 @@ internal fun prewarmInspectorRuntime(
     val _ = InternalSnapshotGuard.isActive(0L, -1)
     val _ = FdDescriptorTable.classifyFilePath("/dev/null")
     prewarmBlindSpotRules()
-    val _ = fdTable.inspect(0, FdClassifierConfig())
-    val _ = PayloadMemoryReader.looksLikeTlsAppData(ByteArray(TLS_PREWARM_BYTES))
-    val _ = LiveStackCorrelator.captureStackTrace(Thread.currentThread())
-    val _ = StandardCharsets.ISO_8859_1
-    val _ =
-        ByteBuffer
-            .allocate(1)
-            .order(java.nio.ByteOrder.nativeOrder())
-    // Instant.now() initializes InstantSource / Clock, which Class.forName(Instant) alone skips.
-    val _ = Instant.now()
-    prewarmProtocolPaths()
-    prewarmSocketAndMemoryPaths(native, arch, fdTable, payloadReader, selfTid)
-    prewarmIoEvaluatorPaths(native, arch, fdTable, payloadReader, selfTid)
-    prewarmNonBlockingEvaluatorPaths(native, arch, fdTable, payloadReader, selfTid)
-    prewarmFaultCoordinatorPaths()
+    try {
+        val _ = fdTable.inspect(0, FdClassifierConfig())
+        val _ = PayloadMemoryReader.looksLikeTlsAppData(ByteArray(TLS_PREWARM_BYTES))
+        val _ = LiveStackCorrelator.captureStackTrace(Thread.currentThread())
+        val _ = StandardCharsets.ISO_8859_1
+        val _ =
+            ByteBuffer
+                .allocate(1)
+                .order(java.nio.ByteOrder.nativeOrder())
+        // Instant.now() initializes InstantSource / Clock, which Class.forName(Instant) alone skips.
+        val _ = Instant.now()
+        prewarmProtocolPaths()
+        prewarmSocketAndMemoryPaths(native, arch, fdTable, payloadReader, selfTid)
+        prewarmIoEvaluatorPaths(native, arch, fdTable, payloadReader, selfTid)
+        prewarmNonBlockingEvaluatorPaths(native, arch, fdTable, payloadReader, selfTid)
+        prewarmFaultCoordinatorPaths()
+    } finally {
+        fdTable.clear()
+    }
     for (cls in PREWARM_CLASSES) {
         val _ = Class.forName(cls.name, true, cls.classLoader)
     }
@@ -351,6 +355,13 @@ private fun prewarmSocketAndMemoryPaths(
         val _ = fdTable.inspectMetadata(warmSock.value, classifierConfig, NetworkEndpoint("93.184.216.34", PREWARM_HTTPS_PORT))
         val _ = fdTable.inspectMetadata(warmSock.value, classifierConfig, NetworkEndpoint("127.0.0.1", PREWARM_DNS_PORT))
         val _ = fdTable.inspectMetadata(warmSock.value, classifierConfig, NetworkEndpoint("unix:$PREWARM_DB_UNIX_PREFIX.sock", null))
+        val flRes = native.raw.fcntl(warmSock, NativeConstants.F_GETFL, 0L)
+        if (flRes is io.mazewall.platform.engine.LinuxNative.SyscallResult.Success) {
+            val _ = native.raw.fcntl(warmSock, NativeConstants.F_SETFL, flRes.value xor NativeConstants.O_NONBLOCK)
+        }
+        // Call with explicit target first so canReuse is true and refreshSocketNonBlocking hits its cache-update branch.
+        val _ = fdTable.inspectMetadata(warmSock.value, classifierConfig, NetworkEndpoint("127.0.0.1", PREWARM_DB_PORT))
+        val _ = fdTable.inspectMetadata(warmSock.value, classifierConfig, connectTarget = null)
     } finally {
         warmSock.close(native.fileSystem)
         fdTable.clear()
@@ -479,17 +490,30 @@ private fun prewarmIoEvaluatorPaths(
         )
     evaluator.evaluateSyscall(obs)
     evaluator.onCommit(1L, valid = true)
+    // Exercise evaluateOrphan + formatFdTarget + ORPHANED_ASYNC_IO recording regardless of stdin FD type.
+    val orphanObs =
+        IoSyscallObservation(
+            syscall = Syscall.WRITE,
+            syscallNumber = arch[Syscall.WRITE],
+            fdMeta = dbMeta,
+            pathOperand = null,
+            correlation = corr,
+            offsetMillis = 0.0,
+            afterScopeClose = true,
+            isScopeAffiliated = true,
+            eventMeta = IoEventMeta(tid = 0, notifId = PREWARM_ORPHAN_NOTIF_ID),
+        )
+    evaluator.evaluateSyscall(orphanObs)
     val _ = evaluator.totalDbRoundtrips()
     prewarmIoSocketRotation()
-    val runBody: (Long) -> Unit = { scopeId ->
-        val effectiveTid = ActiveTaskRegistry.currentPlatformTidOrNull() ?: selfTid
-        prewarmIoHandlerSyscalls(scopeId, spec, native, arch, fdTable, payloadReader, effectiveTid)
-    }
     try {
         if (TestSupervisorLauncher.isLinuxOs()) {
-            ActiveTaskRegistry.runInScope(runBody)
+            ActiveTaskRegistry.runInScope { scopeId ->
+                val effectiveTid = ActiveTaskRegistry.currentPlatformTidOrNull() ?: selfTid
+                prewarmIoHandlerSyscalls(scopeId, spec, native, arch, fdTable, payloadReader, effectiveTid)
+            }
         } else {
-            runBody(0L)
+            prewarmIoHandlerSyscalls(0L, spec, native, arch, fdTable, payloadReader, selfTid)
         }
     } finally {
         fdTable.clear()
@@ -529,7 +553,7 @@ private fun prewarmIoHandlerSyscalls(
                 Syscall.CONNECT to longArrayOf(0L, sockaddrSeg.address(), PREWARM_SOCKADDR_BYTES.toLong(), 0L, 0L, 0L),
                 Syscall.OPENAT to longArrayOf(0L, pathSeg.address(), 0L, 0L, 0L, 0L),
                 Syscall.RENAMEAT2 to longArrayOf(0L, pathSeg.address(), 0L, pathSeg.address(), 0L, 0L),
-                Syscall.SENDFILE to longArrayOf(0L, 0L, 0L, 0L, 0L, 0L),
+                Syscall.SENDFILE to longArrayOf(0L, 1L, 0L, 0L, 0L, 0L),
                 Syscall.MMAP to longArrayOf(0L, PREWARM_PAGE_BYTES, PREWARM_MMAP_WRITE.toLong(), PREWARM_MMAP_SHARED.toLong(), 0L, 0L),
             )
         for ((idx, pair) in calls.withIndex()) {
@@ -553,7 +577,7 @@ private fun prewarmIoHandlerSyscalls(
                 ),
             )
         handler.onCommit(1L, valid = true, abortedByFault = false)
-        handler.onInspectionExpired(2L, effectiveTid, arch[Syscall.CONNECT], "connect")
+        handler.onInspectionExpired(1L, effectiveTid, arch[Syscall.CONNECT], "connect")
     }
 }
 
