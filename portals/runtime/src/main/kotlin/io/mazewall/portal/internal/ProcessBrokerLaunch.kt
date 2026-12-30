@@ -220,8 +220,12 @@ internal class WorkerLaunchPreparer(
                 canaries = canaries,
                 deadline = deadline,
                 active = active,
-                maxOpenFiles = workerProfile.resources.maxOpenFiles,
-                auditGroup = isolationGroup.takeUnless { it == "default" } ?: "native-image",
+                options =
+                    NativeImagePrepareOptions(
+                        maxOpenFiles = workerProfile.resources.maxOpenFiles,
+                        auditGroup = isolationGroup.takeUnless { it == "default" } ?: "native-image",
+                        expectedSchemaFingerprint = policy.expectedNativeSchemaFingerprint,
+                    ),
             )
         }
         val classpath = requireWorkerClasspath(workerClasspath)

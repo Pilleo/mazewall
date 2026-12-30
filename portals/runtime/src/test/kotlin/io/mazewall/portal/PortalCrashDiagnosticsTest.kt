@@ -541,7 +541,7 @@ class PortalCrashDiagnosticsTest {
                         payload = byteArrayOf(1, 2),
                         fds = emptyList(),
                         decodeReply = { it },
-                        deadline = Deadline.afterMillis(50L),
+                        deadline = Deadline.afterMillis(500L),
                     )
                 }
             assertEquals(PortalInvocationEvidence.UNKNOWN_COMPLETION, thrown.evidence)

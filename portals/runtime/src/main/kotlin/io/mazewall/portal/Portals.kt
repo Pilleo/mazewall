@@ -18,6 +18,7 @@ import io.mazewall.portal.spi.PortalGrantTransfer
 import io.mazewall.portal.spi.RuntimePortalLaunchSpec
 import io.mazewall.portal.spi.RuntimePortalProtocol
 import io.mazewall.portal.spi.schema.BoundaryTypes
+import io.mazewall.portal.spi.schema.PortalGenericTypeResolver
 import io.mazewall.portal.spi.schema.RuntimeCodecClassGenerator
 import io.mazewall.portal.spi.schema.RuntimeSchemaCompiler
 import io.mazewall.portal.wire.PortalMethod
@@ -250,6 +251,9 @@ public object Portals {
                 memoryMaxBytesPerWorker = config.workerProfile.memoryMaxBytes,
             ),
         )
+        if (config.nativeImage != null) {
+            requireNativeImageCompatibleContract(contract)
+        }
         val schema = RuntimeSchemaCompiler.compile(contract, config.typeAdapters)
         val resolved = resolveWorkerClasspath(contract, implementationClassName, config)
         val stubConstructor = RuntimeCodecClassGenerator.synthesizeStubConstructor(schema)
@@ -266,10 +270,21 @@ public object Portals {
             } else {
                 null
             }
+        val expectedNativeSchemaFingerprint = if (config.nativeImage != null) schema.fingerprint else null
         val effectiveLimits = resolveEffectiveLimits(schema, config)
         val issuer = PortalGrantIssuer()
         val denials = PortalDenialReader(config.options.observation != null)
-        val owner = buildIsolatedOwner(contract, config, resolved, runtimeLaunch, effectiveLimits, issuer, denials)
+        val owner =
+            buildIsolatedOwner(
+                contract = contract,
+                config = config,
+                resolved = resolved,
+                runtimeLaunch = runtimeLaunch,
+                expectedNativeSchemaFingerprint = expectedNativeSchemaFingerprint,
+                effectiveLimits = effectiveLimits,
+                issuer = issuer,
+                denials = denials,
+            )
         val wireBroker =
             IsolatedPortalWireBroker(
                 owner = owner,
@@ -357,12 +372,52 @@ public object Portals {
             method.id to if (roots.all { it == null }) emptyList() else roots
         }
 
+    private const val PORTAL_HANDLE_ANNOTATION: String = "io.mazewall.portal.PortalHandle"
+    private const val PORTAL_CALLBACK_ANNOTATION: String = "io.mazewall.portal.PortalCallback"
+
+    private fun requireNativeImageCompatibleContract(contract: Class<*>) {
+        require(!hasAnnotationNamed(contract, PORTAL_HANDLE_ANNOTATION)) {
+            "Portals.isolate with PortalNativeImageSpec (Path A) does not support @PortalHandle contracts: ${contract.name}"
+        }
+        require(!hasAnnotationNamed(contract, PORTAL_CALLBACK_ANNOTATION)) {
+            "Portals.isolate with PortalNativeImageSpec (Path A) does not support @PortalCallback contracts: ${contract.name}"
+        }
+        for (resolved in PortalGenericTypeResolver.resolveContractMethodRawClasses(contract)) {
+            for (returnClass in resolved.returnClasses) {
+                require(!hasAnnotationNamed(returnClass, PORTAL_HANDLE_ANNOTATION)) {
+                    "Portals.isolate with PortalNativeImageSpec (Path A) does not support @PortalHandle return types: " +
+                        "${contract.name}.${resolved.methodName} -> ${returnClass.name}"
+                }
+                require(!hasAnnotationNamed(returnClass, PORTAL_CALLBACK_ANNOTATION)) {
+                    "Portals.isolate with PortalNativeImageSpec (Path A) does not support @PortalCallback return types: " +
+                        "${contract.name}.${resolved.methodName} -> ${returnClass.name}"
+                }
+            }
+            for (paramClass in resolved.parameterClasses) {
+                require(!hasAnnotationNamed(paramClass, PORTAL_HANDLE_ANNOTATION)) {
+                    "Portals.isolate with PortalNativeImageSpec (Path A) does not support @PortalHandle parameters: " +
+                        "${contract.name}.${resolved.methodName}(${paramClass.name})"
+                }
+                require(!hasAnnotationNamed(paramClass, PORTAL_CALLBACK_ANNOTATION)) {
+                    "Portals.isolate with PortalNativeImageSpec (Path A) does not support @PortalCallback parameters: " +
+                        "${contract.name}.${resolved.methodName}(${paramClass.name})"
+                }
+            }
+        }
+    }
+
+    private fun hasAnnotationNamed(
+        type: Class<*>,
+        annotationBinaryName: String,
+    ): Boolean = type.annotations.any { it.annotationClass.java.name == annotationBinaryName }
+
     @OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
     private fun buildIsolatedOwner(
         contract: Class<*>,
         config: PortalIsolateConfig,
         resolved: ResolvedPortalClasspath?,
         runtimeLaunch: RuntimePortalLaunchSpec?,
+        expectedNativeSchemaFingerprint: String?,
         effectiveLimits: PortalRuntimeLimits,
         issuer: PortalGrantIssuer,
         denials: PortalDenialReader,
@@ -383,6 +438,7 @@ public object Portals {
                 nativeLibrary = config.nativeLibrary,
                 containmentPolicy = config.containmentPolicy,
                 additionalJdkModules = config.additionalJdkModules,
+                expectedNativeSchemaFingerprint = expectedNativeSchemaFingerprint,
             )
         val modulePathString = resolved?.modulePath.orEmpty().joinToString(File.pathSeparator) { it.toString() }
         return IsolatedBrokerOwner(

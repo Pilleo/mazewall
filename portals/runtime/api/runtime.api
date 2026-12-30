@@ -658,6 +658,8 @@ public final class io/mazewall/portal/PortalNativeImageSpec {
 	public final fun copy (Ljava/nio/file/Path;Ljava/lang/String;ZLjava/time/Duration;Ljava/util/Set;)Lio/mazewall/portal/PortalNativeImageSpec;
 	public static synthetic fun copy$default (Lio/mazewall/portal/PortalNativeImageSpec;Ljava/nio/file/Path;Ljava/lang/String;ZLjava/time/Duration;Ljava/util/Set;ILjava/lang/Object;)Lio/mazewall/portal/PortalNativeImageSpec;
 	public fun equals (Ljava/lang/Object;)Z
+	public static final fun fromDigestFile (Ljava/nio/file/Path;)Lio/mazewall/portal/PortalNativeImageSpec;
+	public static final fun fromDigestFile (Ljava/nio/file/Path;Ljava/nio/file/Path;)Lio/mazewall/portal/PortalNativeImageSpec;
 	public final fun getAllowedDependencies ()Ljava/util/Set;
 	public final fun getBinaryPath ()Ljava/nio/file/Path;
 	public final fun getIdleTimeout ()Ljava/time/Duration;
@@ -665,6 +667,7 @@ public final class io/mazewall/portal/PortalNativeImageSpec {
 	public final fun getNormalizedSha256 ()Ljava/lang/String;
 	public final fun getSha256 ()Ljava/lang/String;
 	public fun hashCode ()I
+	public final fun toBuilder ()Lio/mazewall/portal/PortalNativeImageSpec$Builder;
 	public fun toString ()Ljava/lang/String;
 }
 
@@ -678,6 +681,8 @@ public final class io/mazewall/portal/PortalNativeImageSpec$Builder {
 
 public final class io/mazewall/portal/PortalNativeImageSpec$Companion {
 	public final fun builder (Ljava/nio/file/Path;Ljava/lang/String;)Lio/mazewall/portal/PortalNativeImageSpec$Builder;
+	public final fun fromDigestFile (Ljava/nio/file/Path;)Lio/mazewall/portal/PortalNativeImageSpec;
+	public final fun fromDigestFile (Ljava/nio/file/Path;Ljava/nio/file/Path;)Lio/mazewall/portal/PortalNativeImageSpec;
 	public final fun getDEFAULT_IDLE_TIMEOUT ()Ljava/time/Duration;
 }
 

@@ -49,14 +49,25 @@ public object PortalWireSchema {
     private const val CODEC_VERSION = "portal-codec-3"
     private const val GENERATED_ID_MODULUS = 1_000_000_000
     private const val GENERATED_ID_OFFSET = 1_000
+    private val FINGERPRINT_REGEX: Regex = Regex("^sha256:[0-9a-f]{64}$")
+
+    @JvmStatic
+    public fun isValidFingerprint(value: String): Boolean = FINGERPRINT_REGEX.matches(value)
+
+    @JvmStatic
+    public fun methodId(
+        serviceBinaryName: String,
+        methodName: String,
+        parameterBinaryNames: List<String>,
+    ): Int {
+        val key = "$serviceBinaryName#$methodName#${parameterBinaryNames.joinToString(",")}"
+        return (key.hashCode() and Int.MAX_VALUE) % GENERATED_ID_MODULUS + GENERATED_ID_OFFSET
+    }
 
     public fun methodId(
         service: Class<*>,
         method: Method,
-    ): Int {
-        val key = service.name + "#" + method.name + "#" + method.parameterTypes.joinToString(",") { it.name }
-        return (key.hashCode() and Int.MAX_VALUE) % GENERATED_ID_MODULUS + GENERATED_ID_OFFSET
-    }
+    ): Int = methodId(service.name, method.name, method.parameterTypes.map { it.name })
 
     public fun describe(
         schema: PortalWireServiceDescriptor,
@@ -141,7 +152,15 @@ public object PortalWireSchema {
         }
     }
 
-    public fun fingerprint(schema: PortalWireServiceDescriptor): String {
+    public fun fingerprint(schema: PortalWireServiceDescriptor): String = fingerprint(schema.service.name, schema.methods, schema.adapterIds)
+
+    @JvmStatic
+    @JvmOverloads
+    public fun fingerprint(
+        serviceBinaryName: String,
+        methods: List<PortalWireMethodDescriptor>,
+        adapterIds: List<String> = emptyList(),
+    ): String {
         val canonical = buildString {
             token(SCHEMA_VERSION)
             token(CODEC_VERSION)
@@ -149,9 +168,9 @@ public object PortalWireSchema {
             token(PortalFrame.MAX_FDS.toString())
             token(PortalCodec.MAX_COLLECTION_ELEMENTS.toString())
             token(PortalRequestWriter.DEFAULT_MAX_TOTAL_ELEMENTS.toString())
-            token(schema.service.name)
-            token(schema.methods.size.toString())
-            schema.methods.forEach { method ->
+            token(serviceBinaryName)
+            token(methods.size.toString())
+            methods.forEach { method ->
                 token(method.id.toString())
                 token(method.name)
                 token(method.parameters.size.toString())
@@ -169,8 +188,8 @@ public object PortalWireSchema {
                 token(exceptions.size.toString())
                 exceptions.forEach { token(it) }
             }
-            if (schema.adapterIds.isNotEmpty()) {
-                val sortedAdapters = schema.adapterIds.sorted()
+            if (adapterIds.isNotEmpty()) {
+                val sortedAdapters = adapterIds.sorted()
                 token("adapters")
                 token(sortedAdapters.size.toString())
                 sortedAdapters.forEach { token(it) }

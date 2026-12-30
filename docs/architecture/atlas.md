@@ -28,7 +28,7 @@ Auto-generated L1 boundary atlas (structural topology only). Regenerate with `./
 | `:portals:runtime` | 2 public, 2 qualified | `:enforcer`, `:platform` |
 | `:portals:codegen` | automatic | `:platform`, `:portals:runtime`, `:portals:worker` |
 | `:portals:worker` | 1 public | `:enforcer`, `:platform`, `:portals:runtime` |
-| `:portals:processor` | 1 public | `:portals:runtime` |
+| `:portals:processor` | 1 public, 1 qualified | `:portals:runtime` |
 | `:portals:testing` | 1 public | `:portals:runtime` |
 | `:sbob:annotations` | 1 public | — |
 | `:sbob:schema` | 1 public | — |

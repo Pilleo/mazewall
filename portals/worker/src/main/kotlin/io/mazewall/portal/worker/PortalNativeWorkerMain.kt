@@ -11,6 +11,7 @@ import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.portal.Capability
 import io.mazewall.portal.spi.PortalChannel
 import io.mazewall.portal.spi.PortalFrame
+import io.mazewall.portal.spi.schema.PortalWireSchema
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalRequestWriter
 import java.nio.file.AccessDeniedException
@@ -44,6 +45,7 @@ public object PortalNativeWorkerMain {
         val auditCanary: Path? = null,
         val logSeccompDenials: Boolean = false,
         val maxOpenFiles: Int? = null,
+        val expectedSchemaFingerprint: String? = null,
     )
 
     /** Hook for test-only native worker entrypoints to handle negative probe wire IDs outside production ELFs. */
@@ -65,9 +67,10 @@ public object PortalNativeWorkerMain {
         args: Array<String>,
         extraBuiltinDispatch: NativeExtraBuiltinDispatch? = null,
         rejectOuterDispatcherWithIsolatePerCall: Boolean = false,
+        compiledSchemaFingerprint: String? = null,
     ) {
         PortalWorkerBootstrapShell.runWithHalt("native portal worker failed") { onChannel ->
-            runWorker(args, extraBuiltinDispatch, rejectOuterDispatcherWithIsolatePerCall, onChannel)
+            runWorker(args, extraBuiltinDispatch, rejectOuterDispatcherWithIsolatePerCall, compiledSchemaFingerprint, onChannel)
         }
     }
 
@@ -95,6 +98,7 @@ public object PortalNativeWorkerMain {
         args: Array<String>,
         extraBuiltinDispatch: NativeExtraBuiltinDispatch?,
         rejectOuterDispatcherWithIsolatePerCall: Boolean,
+        compiledSchemaFingerprint: String?,
         onChannel: (PortalChannel) -> Unit,
     ) {
         val config = parseArgs(args)
@@ -102,6 +106,7 @@ public object PortalNativeWorkerMain {
             validateConfig(
                 config = config,
                 rejectOuterDispatcherWithIsolatePerCall = rejectOuterDispatcherWithIsolatePerCall,
+                compiledSchemaFingerprint = compiledSchemaFingerprint,
             )
         val engine = LinuxNative.snapshot()
         hardenProcessStartup(engine, config.maxOpenFiles)
@@ -135,9 +140,23 @@ public object PortalNativeWorkerMain {
     internal fun validateConfig(
         config: NativeWorkerConfig,
         rejectOuterDispatcherWithIsolatePerCall: Boolean = false,
+        compiledSchemaFingerprint: String? = null,
         isolateProviderLoader: () -> List<NativeIsolateExecutor> = PortalNativeIsolateDispatch::loadServiceProviders,
-    ): PortalNativeIsolateDispatch? =
-        if (config.isolatePerCall) {
+    ): PortalNativeIsolateDispatch? {
+        if (compiledSchemaFingerprint != null) {
+            require(PortalWireSchema.isValidFingerprint(compiledSchemaFingerprint)) {
+                "invalid compiled schema fingerprint (expected sha256:<64 lowercase hex>): '$compiledSchemaFingerprint'"
+            }
+        }
+        val expected = config.expectedSchemaFingerprint
+        if (expected != null && compiledSchemaFingerprint != null) {
+            check(expected == compiledSchemaFingerprint) {
+                "portal schema fingerprint mismatch: host expected $expected, " +
+                    "native worker binary compiled $compiledSchemaFingerprint " +
+                    "(rebuild the native worker binary against the current contract)"
+            }
+        }
+        return if (config.isolatePerCall) {
             if (rejectOuterDispatcherWithIsolatePerCall) {
                 throw UnsupportedOperationException(
                     "--isolate-per-call is not supported with PortalNativeWorker.run(args, dispatcher): " +
@@ -150,6 +169,7 @@ public object PortalNativeWorkerMain {
         } else {
             null
         }
+    }
 
     internal fun verifyContainmentReceipt(
         receipt: io.mazewall.enforcer.api.PreExecWorkerContainmentReceipt,
@@ -226,90 +246,110 @@ public object PortalNativeWorkerMain {
         PortalWorkerBootstrapShell.writeBestEffortError("native portal worker failed", failure)
     }
 
-    internal fun parseArgs(args: Array<String>): NativeWorkerConfig {
+    private class MutableNativeWorkerArgs {
         var inheritedFd: Int? = null
-        var maxRequestBytes = PortalFrame.MAX_PAYLOAD
-        var maxResponseBytes = PortalFrame.MAX_PAYLOAD
-        var maxCapabilities = PortalFrame.MAX_FDS
-        var idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS
-        var allowScratchWrites = false
-        var isolatePerCall = false
+        var maxRequestBytes: Int = PortalFrame.MAX_PAYLOAD
+        var maxResponseBytes: Int = PortalFrame.MAX_PAYLOAD
+        var maxCapabilities: Int = PortalFrame.MAX_FDS
+        var idleTimeoutMs: Long = DEFAULT_IDLE_TIMEOUT_MS
+        var allowScratchWrites: Boolean = false
+        var isolatePerCall: Boolean = false
         var landlockCanary: Path? = null
         var auditCanary: Path? = null
-        var logSeccompDenials = false
+        var logSeccompDenials: Boolean = false
         var maxOpenFiles: Int? = null
-        val seenFlags = mutableSetOf<String>()
+        var expectedSchemaFingerprint: String? = null
 
+        fun toConfig(): NativeWorkerConfig {
+            val fd = requireNotNull(inheritedFd) { "missing required --inherited-fd $EXPECTED_INHERITED_FD" }
+            return NativeWorkerConfig(
+                inheritedFd = fd,
+                maxRequestBytes = maxRequestBytes,
+                maxResponseBytes = maxResponseBytes,
+                maxCapabilities = maxCapabilities,
+                idleTimeoutMs = idleTimeoutMs,
+                allowScratchWrites = allowScratchWrites,
+                isolatePerCall = isolatePerCall,
+                landlockCanary = landlockCanary,
+                auditCanary = auditCanary,
+                logSeccompDenials = logSeccompDenials,
+                maxOpenFiles = maxOpenFiles,
+                expectedSchemaFingerprint = expectedSchemaFingerprint,
+            )
+        }
+    }
+
+    internal fun parseArgs(args: Array<String>): NativeWorkerConfig {
+        val state = MutableNativeWorkerArgs()
+        val seenFlags = mutableSetOf<String>()
         var index = 0
         while (index < args.size) {
             val flag = args[index]
             require(seenFlags.add(flag)) { "duplicate flag: $flag" }
-            when (flag) {
-                "--inherited-fd" -> {
-                    val raw = requireFlagValue(args, index, flag)
-                    inheritedFd = parseBoundedInt(raw, flag, EXPECTED_INHERITED_FD, EXPECTED_INHERITED_FD)
-                    index += 2
-                }
-                "--max-request-bytes" -> {
-                    maxRequestBytes = parseBoundedInt(requireFlagValue(args, index, flag), flag, 1, PortalFrame.MAX_PAYLOAD)
-                    index += 2
-                }
-                "--max-response-bytes" -> {
-                    maxResponseBytes = parseBoundedInt(requireFlagValue(args, index, flag), flag, 1, PortalFrame.MAX_PAYLOAD)
-                    index += 2
-                }
-                "--max-capabilities" -> {
-                    maxCapabilities = parseBoundedInt(requireFlagValue(args, index, flag), flag, 0, PortalFrame.MAX_FDS)
-                    index += 2
-                }
-                "--idle-timeout-ms" -> {
-                    val raw = requireFlagValue(args, index, flag)
-                    val parsed = raw.toLongOrNull() ?: throw IllegalArgumentException("invalid $flag value: '$raw'")
-                    require(parsed > 0L) { "$flag must be positive: $parsed" }
-                    idleTimeoutMs = parsed
-                    index += 2
-                }
-                "--landlock-canary" -> {
-                    landlockCanary = parseCanaryPath(requireFlagValue(args, index, flag), flag)
-                    index += 2
-                }
-                "--audit-canary" -> {
-                    auditCanary = parseCanaryPath(requireFlagValue(args, index, flag), flag)
-                    index += 2
-                }
-                "--log-seccomp-denials" -> {
-                    logSeccompDenials = true
-                    index += 1
-                }
-                "--max-open-files" -> {
-                    maxOpenFiles = parseBoundedInt(requireFlagValue(args, index, flag), flag, 1, Int.MAX_VALUE)
-                    index += 2
-                }
-                "--allow-scratch-writes" -> {
-                    allowScratchWrites = true
-                    index += 1
-                }
-                "--isolate-per-call" -> {
-                    isolatePerCall = true
-                    index += 1
-                }
-                else -> throw IllegalArgumentException("unknown flag: $flag")
-            }
+            index += parseBooleanFlag(flag, state) ?: parseValueFlag(args, index, flag, state)
         }
-        val fd = requireNotNull(inheritedFd) { "missing required --inherited-fd $EXPECTED_INHERITED_FD" }
-        return NativeWorkerConfig(
-            inheritedFd = fd,
-            maxRequestBytes = maxRequestBytes,
-            maxResponseBytes = maxResponseBytes,
-            maxCapabilities = maxCapabilities,
-            idleTimeoutMs = idleTimeoutMs,
-            allowScratchWrites = allowScratchWrites,
-            isolatePerCall = isolatePerCall,
-            landlockCanary = landlockCanary,
-            auditCanary = auditCanary,
-            logSeccompDenials = logSeccompDenials,
-            maxOpenFiles = maxOpenFiles,
-        )
+        return state.toConfig()
+    }
+
+    private fun parseBooleanFlag(
+        flag: String,
+        state: MutableNativeWorkerArgs,
+    ): Int? =
+        when (flag) {
+            "--log-seccomp-denials" -> {
+                state.logSeccompDenials = true
+                1
+            }
+            "--allow-scratch-writes" -> {
+                state.allowScratchWrites = true
+                1
+            }
+            "--isolate-per-call" -> {
+                state.isolatePerCall = true
+                1
+            }
+            else -> null
+        }
+
+    private fun parseValueFlag(
+        args: Array<String>,
+        index: Int,
+        flag: String,
+        state: MutableNativeWorkerArgs,
+    ): Int {
+        fun nextValue(): String = requireFlagValue(args, index, flag)
+        when (flag) {
+            "--inherited-fd" -> state.inheritedFd = parseBoundedInt(nextValue(), flag, EXPECTED_INHERITED_FD, EXPECTED_INHERITED_FD)
+            "--max-request-bytes" -> state.maxRequestBytes = parseBoundedInt(nextValue(), flag, 1, PortalFrame.MAX_PAYLOAD)
+            "--max-response-bytes" -> state.maxResponseBytes = parseBoundedInt(nextValue(), flag, 1, PortalFrame.MAX_PAYLOAD)
+            "--max-capabilities" -> state.maxCapabilities = parseBoundedInt(nextValue(), flag, 0, PortalFrame.MAX_FDS)
+            "--idle-timeout-ms" -> state.idleTimeoutMs = parsePositiveLong(nextValue(), flag)
+            "--landlock-canary" -> state.landlockCanary = parseCanaryPath(nextValue(), flag)
+            "--audit-canary" -> state.auditCanary = parseCanaryPath(nextValue(), flag)
+            "--max-open-files" -> state.maxOpenFiles = parseBoundedInt(nextValue(), flag, 1, Int.MAX_VALUE)
+            "--expected-schema-fingerprint" -> state.expectedSchemaFingerprint = parseExpectedSchemaFingerprint(nextValue(), flag)
+            else -> throw IllegalArgumentException("unknown flag: $flag")
+        }
+        return 2
+    }
+
+    private fun parsePositiveLong(
+        raw: String,
+        flag: String,
+    ): Long {
+        val parsed = raw.toLongOrNull() ?: throw IllegalArgumentException("invalid $flag value: '$raw'")
+        require(parsed > 0L) { "$flag must be positive: $parsed" }
+        return parsed
+    }
+
+    private fun parseExpectedSchemaFingerprint(
+        raw: String,
+        flag: String,
+    ): String {
+        require(PortalWireSchema.isValidFingerprint(raw)) {
+            "invalid $flag value (expected sha256:<64 lowercase hex>): '$raw'"
+        }
+        return raw
     }
 
     private fun parseCanaryPath(

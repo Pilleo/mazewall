@@ -1,6 +1,7 @@
 // @ref: docs/architecture/portals.md
 package io.mazewall.portal
 
+import io.mazewall.portal.internal.PortalNativeImageAttestation
 import java.nio.file.Path
 import java.time.Duration
 import java.util.Locale
@@ -48,6 +49,13 @@ public data class PortalNativeImageSpec(
             }
         }
 
+        /** Creates a mutable [Builder] initialized from this specification. */
+        public fun toBuilder(): Builder =
+            Builder(binaryPath, sha256)
+                .isolatePerCall(isolatePerCall)
+                .idleTimeout(idleTimeout)
+                .allowedDependencies(allowedDependencies)
+
         public companion object {
             public val DEFAULT_IDLE_TIMEOUT: Duration = Duration.ofSeconds(30)
 
@@ -57,6 +65,47 @@ public data class PortalNativeImageSpec(
                 binaryPath: Path,
                 sha256: String,
             ): Builder = Builder(binaryPath, sha256)
+
+            /**
+             * Loads a [PortalNativeImageSpec] using the sibling `<binary>.sha256` sidecar file.
+             *
+             * Enforces symlink-free absolute paths, POSIX owner/UPG trust on the sidecar and its
+             * ancestor chain, a 4 KiB read bound, and strict single-line plain-hex or `sha256sum`
+             * basename matching.
+             */
+            @JvmStatic
+            public fun fromDigestFile(binaryPath: Path): PortalNativeImageSpec {
+                require(binaryPath.toString().indexOf('\u0000') < 0) {
+                    "PortalNativeImageSpec.binaryPath must not contain NUL bytes"
+                }
+                require(binaryPath.isAbsolute) {
+                    "PortalNativeImageSpec.binaryPath must be an absolute path: $binaryPath"
+                }
+                val fileName =
+                    requireNotNull(binaryPath.fileName) {
+                        "PortalNativeImageSpec.binaryPath must name a file: $binaryPath"
+                    }.toString()
+                require(fileName.isNotEmpty() && fileName != "." && fileName != "..") {
+                    "PortalNativeImageSpec.binaryPath must name a valid file: $binaryPath"
+                }
+                return fromDigestFile(binaryPath, binaryPath.resolveSibling("$fileName.sha256"))
+            }
+
+            /**
+             * Loads a [PortalNativeImageSpec] from an explicit SHA-256 [digestFile] sidecar.
+             *
+             * Enforces symlink-free absolute paths, POSIX owner/UPG trust on [digestFile] and its
+             * ancestor chain, a 4 KiB read bound, and strict single-line plain-hex or `sha256sum`
+             * basename matching.
+             */
+            @JvmStatic
+            public fun fromDigestFile(
+                binaryPath: Path,
+                digestFile: Path,
+            ): PortalNativeImageSpec {
+                val sha256 = PortalNativeImageAttestation.readTrustedDigestFile(binaryPath, digestFile)
+                return PortalNativeImageSpec(binaryPath = binaryPath, sha256 = sha256)
+            }
         }
 
         /** Fluent Java/Kotlin builder for [PortalNativeImageSpec]. */

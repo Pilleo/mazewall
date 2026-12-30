@@ -39,9 +39,12 @@ preserving typed Java/Kotlin call ergonomics across an `AF_UNIX` IPC boundary.
   computing structural schema fingerprints, and generating host stubs, worker dispatchers, manifests,
   and digest-addressed `portalWorkerBundle` ZIPs. Does not support `PortalTypeAdapter` (use
   `Portals.isolate` for custom adapters).
-- **`:portals:processor` (`io.mazewall:portals-processor`)** — Pure-Java build-agnostic JSR-269 annotation
-  processor (`@PortalContract` / `PortalContractProcessor`) validating contract interfaces at `javac`
-  time for Maven, Gradle, and Bazel via shared `BoundaryTypes`. Compile-time validator only.
+- **`:portals:processor` (`io.mazewall:portals-processor`)** — Pure-Java zero-dep build-agnostic JSR-269
+  annotation processor for Maven, Gradle, Bazel, and `javac`: `@PortalContract` / `PortalContractProcessor`
+  validates contracts (including `default` methods and all 8 nullable annotations), while
+  `@PortalNativeEntrypoint` / `PortalNativeEntrypointProcessor` emits zero-reflection Path A
+  `PortalNativeDispatcher` + `main(String[])` entrypoints via shared `JavaModelContractAnalyzer` and
+  `PortalNativeDispatcherEmitter` (`io.mazewall.portal.processor.internal` exported to `:portals:codegen`).
 - **`:portals:testing` (`io.mazewall:portals-testing`)** — Test-only in-memory loopback harness
   (`PortalLoopbackHarness`, `PortalLoopbackFault`) running real runtime-synthesized stubs, `PortalCodec`,
   `PortalReplyBudget`, `PortalDeclaredExceptionMapper`, `PortalProtocolViolationContext`,
@@ -239,14 +242,20 @@ Treat every reply byte, frame length, enum ordinal, and remote error from a work
   `NoFollowTreeDelete` (`SecureDirectoryStream` capped at 64 open FDs with O(1) `renameat` hoisting
   and owner `0700` restoration, immune to hostile deep `mkdir(0000)` chains).
 - **Native backends (Path A & Path B):**
-  - *Path A (`PortalNativeImageSpec` + `PortalNativeWorker`):* 2-arg `Portals.isolate(contract, config)`
-    launches an attested static GraalVM 25 Native Image ELF (`UserPrivateGroupTrust` `0775` alignment,
-    ELF64 `PT_DYNAMIC`/`PT_INTERP`/baseline + opt-in `allowedDependencies` `DT_NEEDED` check) over FD-3
-    `AF_UNIX` with `ProcAccess.NONE` pre-exec Landlock and strict W^X `TSYNC` Seccomp
-    (`allowMmapExec = false`). `portals-worker` exposes `PortalNativeWorker.methodId(...)`, Java
-    `read*`/`write*` codec aliases, and bundled `META-INF/mazewall/native/portal_native_pthread_entry.c`.
-    Startup failures surface stderr tails with a `-Wl,--wrap=main` hint on code 32; `PortalNativeWorker.run`
-    fails closed if `isolatePerCall = true` (which requires a `ServiceLoader` `NativeIsolateExecutor`).
+  - *Path A (`PortalNativeImageSpec`, `PortalNativeWorker` & `@PortalNativeEntrypoint`):* 2-arg
+    `Portals.isolate(contract, config)` launches an attested static GraalVM 25 Native Image ELF
+    (`UserPrivateGroupTrust` `0775` alignment, shared `PortalNativeImageElfCheck` `PT_DYNAMIC`/`PT_INTERP`/
+    baseline + opt-in `allowedDependencies` `DT_NEEDED` check) over FD-3 `AF_UNIX` with `ProcAccess.NONE`
+    pre-exec Landlock and strict W^X `TSYNC` Seccomp (`allowMmapExec = false`). `PortalNativeImageSpec`
+    provides `fromDigestFile(binaryPath[, digestFile])` (symlink-free absolute paths, `PosixPathTrust`/UPG,
+    `<= 4 KiB`, strict single-line basename match) and `toBuilder()`. `@PortalNativeEntrypoint` emits
+    zero-reflection Java dispatchers (static enum switches, compile-time `*_METHOD_ID` & `SCHEMA_FINGERPRINT`
+    constants, deferred `Function0` DTO construction before `requireExhausted()`, `PortalAuxiliaryCodec`
+    cleanup, `PortalDeclaredExceptionMapper.wrapDeclared` — zero `reflect-config.json` or
+    `--initialize-at-build-time`). The broker passes `--expected-schema-fingerprint`; `PortalNativeWorker.run`
+    (3-arg) fails closed pre-containment on drift (2-arg hand-written `null` stays compatible) and rejects
+    `typeAdapters`, `@PortalHandle`, `@PortalCallback`, and `isolatePerCall = true` (reserved for
+    `ServiceLoader` `NativeIsolateExecutor`). Bundled `portal_native_pthread_entry.c` + code-32 stderr hints.
   - *Path B (`PortalNativeLibrarySpec`):* Hardened HotSpot `.so` bundle (per-group on
     `PortalRuntimeConfig` or on `PortalIsolateConfig`). Copy-first -> seal (`0500` `.so`, `0400`
     explicit non-open JPMS adapter JARs supporting multi-adapter `additionalAdapterModules`, reporting
@@ -292,6 +301,5 @@ Treat every reply byte, frame length, enum ordinal, and remote error from a work
   `SECCOMP_FILTER_FLAG_LOG` (`PortalDenialSource.SECCOMP`) audit denials. Optional `requires static
   jdk.jfr` emits `WorkerSpawn`, `WorkerRetire`, and `@Threshold("10 ms")` `Rpc` events.
 - **Deferred internal building blocks (not public API):** `@PortalHandle`, `PortalHandleToken`,
-  `PortalHandlePin`, `PortalHandles`, `PortalCallbacks`, and `pipe2` stream helpers are
-  `@MazewallInternal` (deferred to a v5 schema/handle-GC milestone). `PortalDevReattach` was removed
-  in v4 (superseded by `CrossPlatformDevOnly` + `PortalLoopbackHarness`).
+  `PortalHandlePin`, `PortalHandles`, `PortalCallbacks`, and `pipe2` stream helpers remain
+  `@MazewallInternal` (scheduled across remaining v5 milestones).
