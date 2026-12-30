@@ -173,17 +173,27 @@ internal class PreparedHelperReadPlan private constructor(
 
     fun resolveLiveWrite(rawPath: String): LiveReadTarget? =
         rwLock.read {
-            if (closed) return@read null
-            val writeRoot = writeApplication ?: return@read null
-            val candidate = parseAbsoluteNoDotPath(rawPath) ?: return@read null
-            if (!candidate.startsWith(writeRoot.resolved) || candidate == writeRoot.resolved) return@read null
-            if (!resources.allowsExplicitDirectoryWrite(candidate)) return@read null
-            val suffix = writeRoot.resolved.relativize(candidate).toString()
-            val suffixBytes = suffix.encodeToByteArray(throwOnInvalidSequence = true).size
-            val validSuffix = suffixBytes in 1..MAX_LIVE_READ_SUFFIX_BYTES &&
-                suffix.split('/').none { it.isEmpty() || it == "." || it == ".." || '\u0000' in it }
-            if (validSuffix) LiveReadTarget(HelperPurpose.ApplicationWrite, 1 + support.size, suffix) else null
+            if (closed) {
+                null
+            } else {
+                val writeRoot = writeApplication
+                val candidate = parseAbsoluteNoDotPath(rawPath)
+                if (writeRoot != null && candidate != null) resolveApplicationWrite(writeRoot, candidate) else null
+            }
         }
+
+    private fun resolveApplicationWrite(
+        writeRoot: PreparedPath,
+        candidate: Path,
+    ): LiveReadTarget? {
+        if (!candidate.startsWith(writeRoot.resolved) || candidate == writeRoot.resolved) return null
+        if (!resources.allowsExplicitDirectoryWrite(candidate)) return null
+        val suffix = writeRoot.resolved.relativize(candidate).toString()
+        val suffixBytes = suffix.encodeToByteArray(throwOnInvalidSequence = true).size
+        val validSuffix = suffixBytes in 1..MAX_LIVE_READ_SUFFIX_BYTES &&
+            suffix.split('/').none { it.isEmpty() || it == "." || it == ".." || '\u0000' in it }
+        return if (validSuffix) LiveReadTarget(HelperPurpose.ApplicationWrite, 1 + support.size, suffix) else null
+    }
 
     private fun resolveApplicationRead(candidate: Path): LiveReadTarget? {
         if (!candidate.startsWith(application.resolved) || candidate == application.resolved) return null
@@ -258,49 +268,18 @@ internal class PreparedHelperReadPlan private constructor(
             requireReadRoutes(policy)
             resources.requireSource(policy.definition, native)
             resources.validate()
-            val app = resources.grants.filter { it.purpose == PreparedResourceSet.GrantPurpose.Explicit && it.read && it.path.directory }
-            require(app.size == 1) { "Confined helper requires exactly one explicit application read directory" }
-            val appGrant = app.single()
-            requireNoAncestorGrant(resources, appGrant)
-            val writeDirs = resources.grants.filter { it.purpose == PreparedResourceSet.GrantPurpose.Explicit && it.write && it.path.directory }
-            require(writeDirs.size <= 1) { "Confined helper supports at most one explicit application write directory" }
-            val writeGrant = writeDirs.singleOrNull()
-            if (writeGrant != null) {
-                require(
-                    !writeGrant.path.resolved.startsWith(appGrant.path.resolved) &&
-                        !appGrant.path.resolved.startsWith(writeGrant.path.resolved),
-                ) { "Application read and write roots must not overlap" }
-                requireNoAncestorGrant(resources, writeGrant)
-            }
+            val appGrant = selectAppReadGrant(resources)
+            val writeGrant = selectWriteGrant(resources, appGrant)
             val recipe = validatedSupport(support)
             val owned = mutableListOf<PreparedPath>()
             val capture = {
-                val pins = recipe.entries.map { expected ->
-                    val pin = (owner?.open(expected.path) ?: PreparedPath.open(expected.path, native)).also { owned.add(it) }
-                    require(!pin.directory && resources.allowsRead(pin.resolved)) { "Helper runtime support must be an authorized exact regular file" }
-                    require(!pin.resolved.startsWith(app.single().path.resolved)) { "Application subtree cannot double as runtime support" }
-                    require(
-                        resources.grants.none { grant ->
-                        grant.write &&
-                            (
-                                grant.path.resolved == pin.resolved ||
-                                (
-                                    grant.path.directory &&
-                                pin.resolved.startsWith(grant.path.resolved)
-                                ) ||
-                                Files.isSameFile(grant.path.descriptorPath(), pin.descriptorPath())
-                            )
-                    },
-                    ) { "Writable source grant contradicts helper runtime support" }
-                    require(owned.dropLast(1).none { Files.isSameFile(it.descriptorPath(), pin.descriptorPath()) }) { "Duplicate helper support object" }
-                    require(PreparedResourceSet.contentDigest(pin) == expected.sha256) { "Helper support differs from reviewed bytes" }
-                    pin to expected.sha256
-                }
+                val pins = captureSupportPins(recipe, appGrant, resources, native, owner, owned)
                 val observation = HelperSecurityObservation()
                 val writeCapability =
-                    writeGrant?.let { grant ->
-                        listOf(HelperCapability(1 + pins.size, HelperPurpose.ApplicationWrite, observation.observeRoot(grant.path.descriptor), "0".repeat(64)))
-                    } ?: emptyList()
+                    writeGrant
+                        ?.let { grant ->
+                            listOf(HelperCapability(1 + pins.size, HelperPurpose.ApplicationWrite, observation.observeRoot(grant.path.descriptor), "0".repeat(64)))
+                        }.orEmpty()
                 val capabilities =
                     listOf(HelperCapability(0, HelperPurpose.Application, observation.observeRoot(appGrant.path.descriptor), "0".repeat(64))) +
                         pins.mapIndexed { index, (pin, digest) -> HelperCapability(index + 1, HelperPurpose.RuntimeSupport, observation.observeRoot(pin.descriptor), digest) } +
@@ -319,6 +298,58 @@ internal class PreparedHelperReadPlan private constructor(
             }
             return if (owner == null) ResourceRetirement.runWithRollback(capture, { retire(owned) }) else capture()
         }
+
+        private fun selectAppReadGrant(resources: PreparedResourceSet): PreparedResourceSet.Grant {
+            val app = resources.grants.filter { it.purpose == PreparedResourceSet.GrantPurpose.Explicit && it.read && it.path.directory }
+            require(app.size == 1) { "Confined helper requires exactly one explicit application read directory" }
+            val appGrant = app.single()
+            requireNoAncestorGrant(resources, appGrant)
+            return appGrant
+        }
+
+        private fun selectWriteGrant(
+            resources: PreparedResourceSet,
+            appGrant: PreparedResourceSet.Grant,
+        ): PreparedResourceSet.Grant? {
+            val writeDirs = resources.grants.filter { it.purpose == PreparedResourceSet.GrantPurpose.Explicit && it.write && it.path.directory }
+            require(writeDirs.size <= 1) { "Confined helper supports at most one explicit application write directory" }
+            val writeGrant = writeDirs.singleOrNull()
+            if (writeGrant != null) {
+                require(
+                    !writeGrant.path.resolved.startsWith(appGrant.path.resolved) &&
+                        !appGrant.path.resolved.startsWith(writeGrant.path.resolved),
+                ) { "Application read and write roots must not overlap" }
+                requireNoAncestorGrant(resources, writeGrant)
+            }
+            return writeGrant
+        }
+
+        private fun captureSupportPins(
+            recipe: ReviewedHelperSupportRecipe,
+            appGrant: PreparedResourceSet.Grant,
+            resources: PreparedResourceSet,
+            native: NativeEngine,
+            owner: HelperSupportCapture?,
+            owned: MutableList<PreparedPath>,
+        ): List<Pair<PreparedPath, String>> =
+            recipe.entries.map { expected ->
+                val pin = (owner?.open(expected.path) ?: PreparedPath.open(expected.path, native)).also { owned.add(it) }
+                require(!pin.directory && resources.allowsRead(pin.resolved)) { "Helper runtime support must be an authorized exact regular file" }
+                require(!pin.resolved.startsWith(appGrant.path.resolved)) { "Application subtree cannot double as runtime support" }
+                require(
+                    resources.grants.none { grant ->
+                        grant.write &&
+                            (
+                                grant.path.resolved == pin.resolved ||
+                                    (grant.path.directory && pin.resolved.startsWith(grant.path.resolved)) ||
+                                    Files.isSameFile(grant.path.descriptorPath(), pin.descriptorPath())
+                                )
+                    },
+                ) { "Writable source grant contradicts helper runtime support" }
+                require(owned.dropLast(1).none { Files.isSameFile(it.descriptorPath(), pin.descriptorPath()) }) { "Duplicate helper support object" }
+                require(PreparedResourceSet.contentDigest(pin) == expected.sha256) { "Helper support differs from reviewed bytes" }
+                pin to expected.sha256
+            }
 
         private fun requireNoAncestorGrant(
             resources: PreparedResourceSet,

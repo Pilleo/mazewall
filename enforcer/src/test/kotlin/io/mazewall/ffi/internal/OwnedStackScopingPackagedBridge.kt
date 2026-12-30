@@ -26,6 +26,7 @@ import io.mazewall.enforcer.internal.supervisor.SupervisorDaemonManager
 import io.mazewall.ffi.enforcer.internal.CheckedBootstrapRequest
 import io.mazewall.ffi.enforcer.internal.CheckedObservations
 import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
+import io.mazewall.ffi.enforcer.internal.LiveEnrollmentSpec
 import io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap
 import io.mazewall.ffi.enforcer.internal.TrustedHelperSupport
 import io.mazewall.ffi.enforcer.internal.newCheckedRuntimeOwner
@@ -332,9 +333,7 @@ internal object OwnedStackScopingPackagedBridge {
                 setup.resources,
                 agent,
                 LiveDeploymentHandles.of(identity),
-                owners,
-                methods,
-                corridors,
+                LiveEnrollmentSpec(owners, methods, corridors),
             ),
         )
         runState.transferred = true
@@ -511,9 +510,7 @@ internal object OwnedStackScopingPackagedBridge {
                 setup.resources,
                 agent,
                 LiveDeploymentHandles.of(identity),
-                owners,
-                methods,
-                corridors,
+                LiveEnrollmentSpec(owners, methods, corridors),
             ),
         )
         runState.transferred = true
@@ -706,9 +703,7 @@ internal object OwnedStackScopingPackagedBridge {
                         request.limits,
                         request.resources,
                         checkedRequest,
-                        request.owners,
-                        request.methods,
-                        request.corridors,
+                        LiveEnrollmentSpec(request.owners, request.methods, request.corridors),
                         DefaultStacktraceScopingPolicy,
                         observations,
                     ),
@@ -871,9 +866,11 @@ internal object OwnedStackScopingPackagedBridge {
                 setup.resources,
                 Path.of("/no-such-live-agent.so"),
                 LiveDeploymentHandles.of(identity),
-                listOf(entry.declaringClass, boundary.declaringClass),
-                listOf(entry, boundary),
-                listOf(listOf(boundary, entry)),
+                LiveEnrollmentSpec(
+                    listOf(entry.declaringClass, boundary.declaringClass),
+                    listOf(entry, boundary),
+                    listOf(listOf(boundary, entry)),
+                ),
                 DefaultStacktraceScopingPolicy,
             )
             check(result is Refused && result.failure.status == LiveFailureStatus.Unsupported)

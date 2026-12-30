@@ -25,11 +25,8 @@ internal fun prepareOwnedStackScoping(
     resources: PreparedOperationResources,
     agentArtifact: Path,
     identity: LiveDeploymentHandle,
-    owners: List<Class<*>>,
-    methods: List<java.lang.reflect.Executable>,
-    corridors: List<List<java.lang.reflect.Executable>>,
+    enrollment: LiveEnrollmentSpec,
     scopingPolicy: StacktraceScopingPolicy = DefaultStacktraceScopingPolicy,
-    corridorAccesses: List<LiveCorridorAccess> = corridors.map { LiveCorridorAccess.READ },
 ): LiveSetup<io.mazewall.enforcer.api.execution.PreparedStackScoping> =
     OwnedStackScopingBootstrap.prepare(
         runtime,
@@ -38,72 +35,9 @@ internal fun prepareOwnedStackScoping(
         resources,
         agentArtifact,
         identity,
-        owners,
-        methods,
-        corridors,
+        enrollment,
         scopingPolicy,
-        corridorAccesses,
     )
-
-internal fun requireSupportedLiveArchitecture(
-    arch: io.mazewall.platform.syscall.Arch = io.mazewall.platform.syscall.Arch
-    .current(),
-) {
-    if (arch != io.mazewall.platform.syscall.Arch.AMD64) {
-        throw UnsupportedOperationException(
-            "Live stack scoping currently supports Linux x86_64 (AMD64) only; got ${arch.name}",
-        )
-    }
-}
-
-internal fun openRouteFor(arch: io.mazewall.platform.syscall.Arch): Int? =
-    when (arch) {
-        io.mazewall.platform.syscall.Arch.AMD64 ->
-            io.mazewall.platform.syscall.Syscall.OPEN
-                .numberFor(arch)
-        io.mazewall.platform.syscall.Arch.AARCH64 -> null
-    }
-
-internal fun openatRouteFor(arch: io.mazewall.platform.syscall.Arch): Int =
-    io.mazewall.platform.syscall.Syscall.OPENAT
-        .numberFor(arch)
-
-internal fun expectedRouteSubsetFor(arch: io.mazewall.platform.syscall.Arch): List<Int> = listOfNotNull(openRouteFor(arch), openatRouteFor(arch))
-
-internal fun resolveCheckedRoute(
-    route: Int,
-    arch: io.mazewall.platform.syscall.Arch,
-): io.mazewall.platform.syscall.Syscall =
-    when (route) {
-        openRouteFor(arch) -> io.mazewall.platform.syscall.Syscall.OPEN
-        openatRouteFor(arch) -> io.mazewall.platform.syscall.Syscall.OPENAT
-        else -> error("Unsupported route $route for ${arch.name}")
-    }
-
-internal class CheckedObservations(
-    val beforeClaim: () -> Unit,
-    val afterClaim: () -> Unit,
-    val afterReserve: () -> Unit,
-    val beforeNotification: () -> Unit,
-)
-
-/** Independently reviewed support and trusted-host custody premise; neither is OS proof. */
-internal class TrustedHelperSupport private constructor(
-    val recipe: io.mazewall.enforcer.internal.execution.ReviewedHelperSupportRecipe,
-) {
-    companion object {
-        fun reviewed(
-            support: List<io.mazewall.enforcer.internal.execution.ReviewedHelperSupport>,
-            lifetime: io.mazewall.enforcer.internal.execution.HelperSupportLifetime,
-        ): TrustedHelperSupport {
-            require(lifetime == io.mazewall.enforcer.internal.execution.HelperSupportLifetime.NoWriters)
-            return TrustedHelperSupport(
-                io.mazewall.enforcer.internal.execution.ReviewedHelperSupportRecipe
-                .capture(support),
-            )
-        }
-    }
-}
 
 internal class CheckedBootstrapRequest(
     internal val path: Path,
@@ -429,11 +363,8 @@ internal class OwnedStackScopingBootstrap private constructor(
             resources: PreparedOperationResources,
             agentArtifact: Path,
             identity: LiveDeploymentHandle,
-            owners: List<Class<*>>,
-            methods: List<java.lang.reflect.Executable>,
-            corridors: List<List<java.lang.reflect.Executable>>,
+            enrollment: LiveEnrollmentSpec,
             scopingPolicy: StacktraceScopingPolicy = DefaultStacktraceScopingPolicy,
-            corridorAccesses: List<LiveCorridorAccess> = corridors.map { LiveCorridorAccess.READ },
         ): LiveSetup<io.mazewall.enforcer.api.execution.PreparedStackScoping> {
             requireSupportedLiveArchitecture()
             val checked = runtime.checkedOperations
@@ -445,19 +376,27 @@ internal class OwnedStackScopingBootstrap private constructor(
                     limits,
                     resources,
                     request,
-                    owners,
-                    methods,
-                    corridors,
+                    enrollment,
                     scopingPolicy,
                     CheckedObservations({}, {}, {}, {}),
-                    corridorAccesses,
                 )
             }
             val preparation = runtime.admitScopingPreparation()
             var delegated = false
             val (inputs, contexts) = ResourceRetirement.runWithCleanup(
                 action = {
-                    val captured = captureInputs(identity, artifact, limits, resources, owners, methods, corridors, scopingPolicy, corridorAccesses)
+                    val captured =
+                        captureInputs(
+                            identity,
+                            artifact,
+                            limits,
+                            resources,
+                            enrollment.owners,
+                            enrollment.methods,
+                            enrollment.corridors,
+                            scopingPolicy,
+                            enrollment.corridorAccesses,
+                        )
                     require(resources.allowExecutableMappings == runtime.allowExecutableMappings) { "Resource executableMappings differs from owner" }
                     require(resources.native.engineIdentity === preparation.environment.native.engineIdentity) { "Resources belong to a different native runtime" }
                     captured to identity.bootstrap(agentArtifact, preparation.environment.native).also { delegated = true }
@@ -475,12 +414,10 @@ internal class OwnedStackScopingBootstrap private constructor(
             limits: DomainLimits,
             resources: PreparedOperationResources,
             request: CheckedBootstrapRequest,
-            owners: List<Class<*>>,
-            methods: List<java.lang.reflect.Executable>,
-            corridors: List<List<java.lang.reflect.Executable>>,
+            enrollment: LiveEnrollmentSpec,
             scopingPolicy: StacktraceScopingPolicy,
             observations: CheckedObservations,
-        ): LiveSetup<io.mazewall.enforcer.api.execution.PreparedStackScoping> = prepareChecked(runtime, artifact, limits, resources, request, owners, methods, corridors, scopingPolicy, observations)
+        ): LiveSetup<io.mazewall.enforcer.api.execution.PreparedStackScoping> = prepareChecked(runtime, artifact, limits, resources, request, enrollment, scopingPolicy, observations)
 
         private fun prepareChecked(
             runtime: ManagedRuntime,
@@ -488,19 +425,27 @@ internal class OwnedStackScopingBootstrap private constructor(
             limits: DomainLimits,
             resources: PreparedOperationResources,
             request: CheckedBootstrapRequest,
-            owners: List<Class<*>>,
-            methods: List<java.lang.reflect.Executable>,
-            corridors: List<List<java.lang.reflect.Executable>>,
+            enrollment: LiveEnrollmentSpec,
             scopingPolicy: StacktraceScopingPolicy,
             observations: CheckedObservations,
-            corridorAccesses: List<LiveCorridorAccess> = corridors.map { LiveCorridorAccess.READ },
         ): LiveSetup<io.mazewall.enforcer.api.execution.PreparedStackScoping> {
             val preparation = runtime.admitScopingPreparation()
             var reservedReady = false
             var capturedInputs: CaptureInputs? = null
             val reserved = ResourceRetirement.runWithCleanup(
                 action = {
-                    val inputs = captureInputs(request.identity, artifact, limits, resources, owners, methods, corridors, scopingPolicy, corridorAccesses)
+                    val inputs =
+                        captureInputs(
+                            request.identity,
+                            artifact,
+                            limits,
+                            resources,
+                            enrollment.owners,
+                            enrollment.methods,
+                            enrollment.corridors,
+                            scopingPolicy,
+                            enrollment.corridorAccesses,
+                        )
                     capturedInputs = inputs
                     require(resources.allowExecutableMappings == runtime.allowExecutableMappings) { "Resource executableMappings differs from owner" }
                     require(resources.native.engineIdentity === preparation.environment.native.engineIdentity) { "Resources belong to a different native runtime" }

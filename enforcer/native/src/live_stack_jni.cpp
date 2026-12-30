@@ -44,7 +44,7 @@ std::mutex preparation_mutex;
 std::mutex binding_mutex;
 enum class PreparationPhase { Unchecked, Checking, Checked, InitializationFailed };
 PreparationPhase preparation_phase = PreparationPhase::Unchecked; // binding_mutex owns phase and publication.
-struct Binding { jclass owner = nullptr; jmethodID method = nullptr; bool valid = false; };
+struct Binding { jclass owner = nullptr; jmethodID method = nullptr; bool valid = false; bool pending_early = false; };
 std::array<Binding, 5> bindings{};
 
 bool bindings_valid_for_mask(JNIEnv* env, uint32_t mask) noexcept {
@@ -1124,6 +1124,8 @@ bool is_boot_named_module(JNIEnv* env, jobject module, const char* expected_name
 }
 }
 
+bool finalize_early_bindings(JNIEnv* env, jvmtiEnv* jvmti) noexcept;
+
 bool vm_init(JNIEnv* env, jvmtiEnv* jvmti) noexcept {
     if (env == nullptr || jvmti == nullptr || env->ExceptionCheck()) return refuse("pending exception or missing environment");
     if (published_helper.load()) return refuse("duplicate helper initialization");
@@ -1228,6 +1230,7 @@ bool vm_init(JNIEnv* env, jvmtiEnv* jvmti) noexcept {
     const auto prepared_probe = env->CallStaticBooleanMethod(helper_class, helper_methods[0]);
     if (env->ExceptionCheck()) return refuse("probe preparation exception");
     if (prepared_probe != JNI_FALSE) return refuse("probe preparation must return false");
+    if (!finalize_early_bindings(env, jvmti)) return refuse("early native binding verification failed");
     // Publish the complete write-once cache; concurrent bind hooks must not read partial JNI identities.
     published_helper.store(helper_class);
     return true;
@@ -1393,11 +1396,139 @@ void publish_capture(uint32_t binding, const jvmtiFrameInfo* frames, jint count,
         publish(binding, translated.data(), static_cast<uint32_t>(count), Reason::None, arguments);
 }
 
+bool finalize_early_bindings(JNIEnv* env, jvmtiEnv* jvmti) noexcept {
+    if (!env || !jvmti || env->ExceptionCheck()) return false;
+    std::array<jmethodID, 5> pending_methods{};
+    bool any_pending = false;
+    {
+        std::lock_guard lock(binding_mutex);
+        if (preparation_phase != PreparationPhase::Unchecked) return false;
+        for (size_t i = 0; i < bindings.size(); ++i) {
+            if (bindings[i].pending_early) {
+                pending_methods[i] = bindings[i].method;
+                any_pending = true;
+            }
+        }
+    }
+    if (!any_pending) return true;
+
+    std::array<jclass, 5> verified_pins{};
+    auto release_pins = [&]() noexcept {
+        for (auto& pin : verified_pins) {
+            if (pin) {
+                env->DeleteGlobalRef(pin);
+                pin = nullptr;
+            }
+        }
+    };
+
+    jclass object_class = env->FindClass("java/lang/Object");
+    if (!object_class || env->ExceptionCheck()) return false;
+    jobject base_module = env->GetModule(object_class);
+    env->DeleteLocalRef(object_class);
+    if (!base_module || env->ExceptionCheck()) {
+        if (base_module) env->DeleteLocalRef(base_module);
+        return false;
+    }
+
+    bool ok = true;
+    for (size_t i = 0; i < pending_methods.size() && ok; ++i) {
+        jmethodID method = pending_methods[i];
+        if (!method) continue;
+        char* mname = nullptr;
+        char* mdesc = nullptr;
+        char* owner_sig = nullptr;
+        jclass declaring = nullptr;
+        jobject loader = nullptr;
+        jobject module = nullptr;
+        const bool meta_ok =
+            jvmti->GetMethodName(method, &mname, &mdesc, nullptr) == JVMTI_ERROR_NONE &&
+            jvmti->GetMethodDeclaringClass(method, &declaring) == JVMTI_ERROR_NONE &&
+            declaring != nullptr &&
+            jvmti->GetClassSignature(declaring, &owner_sig, nullptr) == JVMTI_ERROR_NONE &&
+            jvmti->GetClassLoader(declaring, &loader) == JVMTI_ERROR_NONE &&
+            loader == nullptr &&
+            mazewall::live::LiveBindingManifest::classify(owner_sig, mname, mdesc) ==
+                mazewall::live::binding_kind_for(static_cast<uint32_t>(i + 1u));
+        if (meta_ok && !env->ExceptionCheck()) {
+            module = env->GetModule(declaring);
+            if (!env->ExceptionCheck() && module && env->IsSameObject(module, base_module)) {
+                verified_pins[i] = static_cast<jclass>(env->NewGlobalRef(declaring));
+                if (!verified_pins[i] || env->ExceptionCheck()) ok = false;
+            } else {
+                ok = false;
+            }
+        } else {
+            ok = false;
+        }
+        if (module) env->DeleteLocalRef(module);
+        if (loader) env->DeleteLocalRef(loader);
+        if (declaring) env->DeleteLocalRef(declaring);
+        if (owner_sig) jvmti->Deallocate(reinterpret_cast<unsigned char*>(owner_sig));
+        if (mdesc) jvmti->Deallocate(reinterpret_cast<unsigned char*>(mdesc));
+        if (mname) jvmti->Deallocate(reinterpret_cast<unsigned char*>(mname));
+    }
+    env->DeleteLocalRef(base_module);
+    if (!ok) {
+        release_pins();
+        return false;
+    }
+
+    std::lock_guard lock(binding_mutex);
+    if (preparation_phase != PreparationPhase::Unchecked) {
+        release_pins();
+        return false;
+    }
+    for (size_t i = 0; i < pending_methods.size(); ++i) {
+        if (!pending_methods[i]) continue;
+        auto& entry = bindings[i];
+        if (!entry.pending_early || entry.method != pending_methods[i] || entry.owner != nullptr || !verified_pins[i]) {
+            release_pins();
+            return false;
+        }
+        entry.owner = verified_pins[i];
+        verified_pins[i] = nullptr;
+        entry.valid = true;
+        entry.pending_early = false;
+    }
+    return true;
+}
+
 BindingUpdate::BindingUpdate(JNIEnv* env, jvmtiEnv* jvmti, jmethodID method, jclass owner, uint32_t binding) noexcept {
+    if (env == nullptr) {
+        bool phase_ok = false;
+        if (jvmti != nullptr && method != nullptr && owner == nullptr && binding >= 1 && binding <= 5) {
+            jvmtiPhase phase = JVMTI_PHASE_DEAD;
+            phase_ok = jvmti->GetPhase(&phase) == JVMTI_ERROR_NONE &&
+                (phase == JVMTI_PHASE_PRIMORDIAL || phase == JVMTI_PHASE_START);
+        }
+        binding_mutex.lock();
+        if (!phase_ok) {
+            admitted_ = false;
+            return;
+        }
+        if (preparation_phase != PreparationPhase::Unchecked || published_helper.load() != nullptr) {
+            replacement();
+            admitted_ = false;
+            return;
+        }
+        auto& entry = bindings[binding - 1];
+        if (!entry.owner && !entry.valid && !entry.pending_early && !entry.method) {
+            entry.method = method;
+            entry.pending_early = true;
+            entry.valid = false;
+            admitted_ = true;
+        } else {
+            entry.valid = false;
+            entry.pending_early = false;
+            admitted_ = false;
+        }
+        return;
+    }
     jclass pin = nullptr;
     bool actual = false;
     jobject loader = nullptr; jclass declaring = nullptr;
-    if (env && jvmti && !env->ExceptionCheck() && binding >= 1 && binding <= 5 &&
+    if (jvmti && !env->ExceptionCheck() && binding >= 1 && binding <= 5 &&
         jvmti->GetClassLoader(owner, &loader) == JVMTI_ERROR_NONE && !loader &&
         jvmti->GetMethodDeclaringClass(method, &declaring) == JVMTI_ERROR_NONE) {
         const auto object = env->FindClass("java/lang/Object");
@@ -1408,7 +1539,8 @@ BindingUpdate::BindingUpdate(JNIEnv* env, jvmtiEnv* jvmti, jmethodID method, jcl
         if (module) env->DeleteLocalRef(module);
         if (base) env->DeleteLocalRef(base);
     }
-    if (env) { if (declaring) env->DeleteLocalRef(declaring); if (loader) env->DeleteLocalRef(loader); }
+    if (declaring) env->DeleteLocalRef(declaring);
+    if (loader) env->DeleteLocalRef(loader);
 #ifdef MAZEWALL_LIVE_JNI_TEST
     ++test_binding_entered;
 #endif
@@ -1419,8 +1551,8 @@ BindingUpdate::BindingUpdate(JNIEnv* env, jvmtiEnv* jvmti, jmethodID method, jcl
     }
     if (binding >= 1 && binding <= 5) {
         auto& entry = bindings[binding - 1];
-        entry.valid = actual && pin && (!entry.owner || (entry.method == method && env->IsSameObject(entry.owner, owner)));
-        if (!entry.owner) { entry.owner = pin; pin = nullptr; }
+        entry.valid = !entry.pending_early && actual && pin && (!entry.owner || (entry.method == method && env->IsSameObject(entry.owner, owner)));
+        if (!entry.owner && !entry.pending_early) { entry.owner = pin; pin = nullptr; }
         entry.method = method;
         admitted_ = entry.valid;
     }

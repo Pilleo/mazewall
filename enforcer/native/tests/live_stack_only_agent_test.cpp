@@ -661,6 +661,50 @@ void verify_exports(const char* library_path) {
     }
 }
 
+jvmtiPhase mock_early_phase = JVMTI_PHASE_PRIMORDIAL;
+jvmtiError JNICALL mock_get_phase(jvmtiEnv*, jvmtiPhase* phase_ptr) {
+    if (!phase_ptr) return JVMTI_ERROR_NULL_POINTER;
+    *phase_ptr = mock_early_phase;
+    return JVMTI_ERROR_NONE;
+}
+
+void early_bind_phase() {
+    using mazewall::live::LiveBindingKind;
+    assert(mazewall::live::binding_for_jdk_symbol("Java_sun_nio_fs_UnixNativeDispatcher_open0") == mazewall::live::kBindingOpen0);
+    assert(mazewall::live::binding_for_jdk_symbol("Java_sun_nio_fs_UnixNativeDispatcher_openat0") == mazewall::live::kBindingOpenat0);
+    assert(mazewall::live::binding_for_jdk_symbol("Java_java_io_FileInputStream_open0") == mazewall::live::kBindingFisOpen0);
+    assert(mazewall::live::binding_for_jdk_symbol("Java_java_io_FileOutputStream_open0") == mazewall::live::kBindingFosOpen0);
+    assert(mazewall::live::binding_for_jdk_symbol("Java_java_io_RandomAccessFile_open0") == mazewall::live::kBindingRafOpen0);
+    assert(mazewall::live::binding_for_jdk_symbol("Java_java_io_RandomAccessFile_initIDs") == 0u);
+    assert(mazewall::live::binding_kind_for(mazewall::live::kBindingOpen0) == LiveBindingKind::unix_open0);
+    assert(mazewall::live::binding_kind_for(mazewall::live::kBindingOpenat0) == LiveBindingKind::unix_openat0);
+    assert(mazewall::live::binding_kind_for(mazewall::live::kBindingFisOpen0) == LiveBindingKind::fis_open0);
+    assert(mazewall::live::binding_kind_for(mazewall::live::kBindingFosOpen0) == LiveBindingKind::fos_open0);
+    assert(mazewall::live::binding_kind_for(mazewall::live::kBindingRafOpen0) == LiveBindingKind::raf_open0);
+    assert(mazewall::live::binding_kind_for(99u) == LiveBindingKind::unsupported);
+
+    jvmtiInterface_1_ jvmti_table{};
+    jvmti_table.GetPhase = mock_get_phase;
+    jvmtiEnv jvmti{&jvmti_table};
+    auto method = reinterpret_cast<jmethodID>(0x5555);
+    isolated([&] {
+        mock_early_phase = JVMTI_PHASE_LIVE;
+        mazewall::live::jni::BindingUpdate live_refused(nullptr, &jvmti, method, nullptr, mazewall::live::kBindingRafOpen0);
+        assert(!live_refused.admitted());
+    });
+    isolated([&] {
+        mock_early_phase = JVMTI_PHASE_PRIMORDIAL;
+        {
+            mazewall::live::jni::BindingUpdate first(nullptr, &jvmti, method, nullptr, mazewall::live::kBindingRafOpen0);
+            assert(first.admitted());
+        }
+        {
+            mazewall::live::jni::BindingUpdate duplicate(nullptr, &jvmti, method, nullptr, mazewall::live::kBindingRafOpen0);
+            assert(!duplicate.admitted());
+        }
+    });
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -674,7 +718,7 @@ int main(int argc, char** argv) {
     assert(argc == 2);
     if (std::strcmp(argv[1], "options") == 0) options();
     else if (std::strcmp(argv[1], "startup") == 0) startup();
-    else if (std::strcmp(argv[1], "bind-exclusion") == 0) bind_exclusion();
+    else if (std::strcmp(argv[1], "bind-exclusion") == 0) { bind_exclusion(); early_bind_phase(); }
     else if (std::strcmp(argv[1], "guard") == 0) guard_outcomes();
     else if (std::strncmp(argv[1], "guard-component", 15) == 0) {
         component_openat = std::strcmp(argv[1], "guard-component-openat0") == 0;

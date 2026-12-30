@@ -10,6 +10,7 @@ import io.mazewall.enforcer.internal.execution.HelperSupportLifetime
 import io.mazewall.enforcer.internal.execution.LiveCorridorRuntimeWarmup
 import io.mazewall.enforcer.internal.execution.ReviewedHelperSupport
 import io.mazewall.ffi.enforcer.internal.LiveCorridorPlanResolver
+import io.mazewall.ffi.enforcer.internal.LiveEnrollmentSpec
 import io.mazewall.ffi.enforcer.internal.TrustedHelperSupport
 import io.mazewall.ffi.enforcer.internal.newCheckedRuntimeOwner
 import io.mazewall.ffi.enforcer.internal.prepareOwnedStackScoping
@@ -76,10 +77,7 @@ public class ProtectedLiveOwner internal constructor(
                         resources,
                         agentArtifact,
                         handle,
-                        owners,
-                        methods,
-                        corridors,
-                        corridorAccesses = corridorAccesses,
+                        LiveEnrollmentSpec(owners, methods, corridors, corridorAccesses),
                     )
             ) {
                 is LiveSetup.Ready -> res.value

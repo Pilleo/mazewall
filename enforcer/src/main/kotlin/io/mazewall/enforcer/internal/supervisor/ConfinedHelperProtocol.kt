@@ -230,6 +230,8 @@ internal data class ConfinedReadRequest(
 internal object ConfinedHelperProtocol {
     const val HEADER_BYTES = 15
     const val MAX_PAYLOAD_BYTES = 65536
+    private const val TAG_READ = 0x41
+    private const val TAG_READ_WRITE = 0x45
     private const val ZERO_DIGEST = "0000000000000000000000000000000000000000000000000000000000000000"
     private val digest = Regex("[0-9a-f]{64}")
 
@@ -378,20 +380,7 @@ internal object ConfinedHelperProtocol {
                     output.writeShort(frame.index)
                     frame.tag.wire
                 }
-                is Frame.Read -> {
-                    output.requestId(frame.request.id)
-                    output.writeByte(frame.request.purpose.wire)
-                    output.writeShort(frame.request.index)
-                    if (frame.request.purpose == HelperPurpose.ApplicationWrite) {
-                        output.writeInt(frame.request.openFlags)
-                        output.writeInt(frame.request.openMode)
-                        output.text(frame.request.suffix, 4095)
-                        0x45
-                    } else {
-                        output.text(frame.request.suffix, 4095)
-                        0x41
-                    }
-                }
+                is Frame.Read -> encodeRead(output, frame.request)
                 is Frame.Result -> {
                     output.requestId(frame.id)
                     frame.tag.wire
@@ -430,6 +419,24 @@ internal object ConfinedHelperProtocol {
             .putLong(frame.deadline.nanos)
             .put(payload.toByteArray())
             .array()
+    }
+
+    private fun encodeRead(
+        output: DataOutputStream,
+        request: ConfinedReadRequest,
+    ): Int {
+        output.requestId(request.id)
+        output.writeByte(request.purpose.wire)
+        output.writeShort(request.index)
+        return if (request.purpose == HelperPurpose.ApplicationWrite) {
+            output.writeInt(request.openFlags)
+            output.writeInt(request.openMode)
+            output.text(request.suffix, MAX_READ_SUFFIX_BYTES)
+            TAG_READ_WRITE
+        } else {
+            output.text(request.suffix, MAX_READ_SUFFIX_BYTES)
+            TAG_READ
+        }
     }
 
     fun decode(bytes: ByteArray): Frame {

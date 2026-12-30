@@ -25,6 +25,7 @@ internal object LiveWriteOpenPolicy {
     private const val O_DSYNC_BIT: Int = 0x1000
     private const val O_SYNC_BIT: Int = 0x101000
     const val MAX_CREATE_MODE: Int = 0x1B6 // 0666
+    const val HEX_RADIX: Int = 16
 
     fun allowedOptionalWriteFlags(arch: Arch): Int {
         val archFlags = NativeConstants.openFlagsFor(arch)
@@ -43,11 +44,12 @@ internal object LiveWriteOpenPolicy {
         arch: Arch = Arch.current(),
     ): Boolean {
         val accessMode = rawFlags and O_ACCMODE
-        if (accessMode != NativeConstants.O_WRONLY && accessMode != NativeConstants.O_RDWR) return false
         val archFlags = NativeConstants.openFlagsFor(arch)
-        if ((rawFlags and archFlags.directory) != 0) return false
-        if ((rawFlags and archFlags.tmpfile) == archFlags.tmpfile) return false
-        if ((rawFlags and NativeConstants.O_PATH) != 0) return false
+        val hasValidAccess = accessMode == NativeConstants.O_WRONLY || accessMode == NativeConstants.O_RDWR
+        val hasForbiddenSpecial =
+            (rawFlags and archFlags.directory) != 0 ||
+                (rawFlags and archFlags.tmpfile) == archFlags.tmpfile ||
+                (rawFlags and NativeConstants.O_PATH) != 0
         var remaining = rawFlags and O_ACCMODE.inv()
         if ((remaining and O_SYNC_BIT) == O_SYNC_BIT) {
             remaining = remaining and O_SYNC_BIT.inv()
@@ -61,7 +63,7 @@ internal object LiveWriteOpenPolicy {
                 NativeConstants.O_CLOEXEC or
                 archFlags.nofollow or
                 archFlags.largefile
-        return (remaining and simpleAllowed.inv()) == 0
+        return hasValidAccess && !hasForbiddenSpecial && (remaining and simpleAllowed.inv()) == 0
     }
 
     fun isAllowedWriteOpenFlagsAnySupportedArch(rawFlags: Int): Boolean = isAllowedWriteOpenFlags(rawFlags, Arch.AMD64) || isAllowedWriteOpenFlags(rawFlags, Arch.AARCH64)
@@ -150,7 +152,7 @@ internal class OwnedProcFdReopen(
             "Expected a nonempty beneath-root write suffix without parent traversal"
         }
         require(LiveWriteOpenPolicy.isAllowedWriteOpenFlags(requestedFlags)) {
-            "Disallowed write open flags: 0x${requestedFlags.toUInt().toString(16)}"
+            "Disallowed write open flags: 0x${requestedFlags.toUInt().toString(LiveWriteOpenPolicy.HEX_RADIX)}"
         }
         check(root.isLiveForIo()) { "Write root has retired" }
         val archFlags = NativeConstants.openFlagsFor(Arch.current())

@@ -67,6 +67,26 @@ enum class TargetArch {
     return 0u;
 }
 
+[[nodiscard]] constexpr std::uint32_t binding_for_jdk_symbol(std::string_view symbol) noexcept {
+    if (symbol == "Java_sun_nio_fs_UnixNativeDispatcher_open0") return kBindingOpen0;
+    if (symbol == "Java_sun_nio_fs_UnixNativeDispatcher_openat0") return kBindingOpenat0;
+    if (symbol == "Java_java_io_FileInputStream_open0") return kBindingFisOpen0;
+    if (symbol == "Java_java_io_FileOutputStream_open0") return kBindingFosOpen0;
+    if (symbol == "Java_java_io_RandomAccessFile_open0") return kBindingRafOpen0;
+    return 0u;
+}
+
+[[nodiscard]] constexpr LiveBindingKind binding_kind_for(std::uint32_t binding) noexcept {
+    switch (binding) {
+        case kBindingOpen0: return LiveBindingKind::unix_open0;
+        case kBindingOpenat0: return LiveBindingKind::unix_openat0;
+        case kBindingFisOpen0: return LiveBindingKind::fis_open0;
+        case kBindingFosOpen0: return LiveBindingKind::fos_open0;
+        case kBindingRafOpen0: return LiveBindingKind::raf_open0;
+        default: return LiveBindingKind::unsupported;
+    }
+}
+
 /**
  * Minimal exact HotSpot JDK binding classifier for Live Corridor (`libmazewall_live_stack.so`).
  * Kept strictly separate from the observational profiler's `binding_manifest.hpp` so adding

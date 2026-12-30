@@ -6,7 +6,9 @@
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <dlfcn.h>
 #include <string>
 #include <string_view>
 #include <unistd.h>
@@ -258,6 +260,60 @@ void JNICALL proxy_raf_open0(JNIEnv* env, jobject thiz, jstring name, jint raf_m
     errno = original_errno;
 }
 
+void fail_duplicate_bind(JNIEnv* env, const char* message) noexcept {
+    if (env != nullptr) {
+        env->FatalError(message);
+    } else {
+        std::fprintf(stderr, "%s\n", message);
+        std::abort();
+    }
+}
+
+void install_live_proxy(JNIEnv* env, uint32_t selected, void* address, void** new_address) noexcept {
+    if (address == nullptr) return;
+    if (selected == mazewall::live::kBindingOpen0 && address != reinterpret_cast<void*>(proxy_unix_open0)) {
+        UnixOpen0 expected = nullptr;
+        if (original_unix_open0.compare_exchange_strong(
+                expected, reinterpret_cast<UnixOpen0>(address), std::memory_order_acq_rel)) {
+            *new_address = reinterpret_cast<void*>(proxy_unix_open0);
+        } else {
+            fail_duplicate_bind(env, "mazewall-live-stack: duplicate NativeMethodBind for open0 rejected");
+        }
+    } else if (selected == mazewall::live::kBindingOpenat0 && address != reinterpret_cast<void*>(proxy_unix_openat0)) {
+        UnixOpenAt0 expected = nullptr;
+        if (original_unix_openat0.compare_exchange_strong(
+                expected, reinterpret_cast<UnixOpenAt0>(address), std::memory_order_acq_rel)) {
+            *new_address = reinterpret_cast<void*>(proxy_unix_openat0);
+        } else {
+            fail_duplicate_bind(env, "mazewall-live-stack: duplicate NativeMethodBind for openat0 rejected");
+        }
+    } else if (selected == mazewall::live::kBindingFisOpen0 && address != reinterpret_cast<void*>(proxy_fis_open0)) {
+        FisOpen0 expected = nullptr;
+        if (original_fis_open0.compare_exchange_strong(
+                expected, reinterpret_cast<FisOpen0>(address), std::memory_order_acq_rel)) {
+            *new_address = reinterpret_cast<void*>(proxy_fis_open0);
+        } else {
+            fail_duplicate_bind(env, "mazewall-live-stack: duplicate NativeMethodBind for FileInputStream.open0 rejected");
+        }
+    } else if (selected == mazewall::live::kBindingFosOpen0 && address != reinterpret_cast<void*>(proxy_fos_open0)) {
+        FosOpen0 expected = nullptr;
+        if (original_fos_open0.compare_exchange_strong(
+                expected, reinterpret_cast<FosOpen0>(address), std::memory_order_acq_rel)) {
+            *new_address = reinterpret_cast<void*>(proxy_fos_open0);
+        } else {
+            fail_duplicate_bind(env, "mazewall-live-stack: duplicate NativeMethodBind for FileOutputStream.open0 rejected");
+        }
+    } else if (selected == mazewall::live::kBindingRafOpen0 && address != reinterpret_cast<void*>(proxy_raf_open0)) {
+        RafOpen0 expected = nullptr;
+        if (original_raf_open0.compare_exchange_strong(
+                expected, reinterpret_cast<RafOpen0>(address), std::memory_order_acq_rel)) {
+            *new_address = reinterpret_cast<void*>(proxy_raf_open0);
+        } else {
+            fail_duplicate_bind(env, "mazewall-live-stack: duplicate NativeMethodBind for RandomAccessFile.open0 rejected");
+        }
+    }
+}
+
 void JNICALL on_native_method_bind(
     jvmtiEnv* jvmti,
     JNIEnv* env,
@@ -265,7 +321,19 @@ void JNICALL on_native_method_bind(
     jmethodID method,
     void* address,
     void** new_address) noexcept {
-    if (env == nullptr || new_address == nullptr) return;
+    if (new_address == nullptr || address == nullptr) return;
+    if (env == nullptr) {
+        Dl_info dl_info{};
+        if (dladdr(address, &dl_info) == 0 || dl_info.dli_sname == nullptr || dl_info.dli_saddr != address) return;
+        const uint32_t selected = mazewall::live::binding_for_jdk_symbol(dl_info.dli_sname);
+        if (selected != 0u) {
+            mazewall::live::jni::BindingUpdate update(nullptr, jvmti, method, nullptr, selected);
+            if (update.admitted()) {
+                install_live_proxy(nullptr, selected, address, new_address);
+            }
+        }
+        return;
+    }
 
     char* name = nullptr;
     char* descriptor = nullptr;
@@ -293,48 +361,8 @@ void JNICALL on_native_method_bind(
     }
     if (selected != 0u) {
         mazewall::live::jni::BindingUpdate update(env, jvmti, method, owner, selected);
-        if (update.admitted() && address != nullptr) {
-            if (selected == mazewall::live::kBindingOpen0 && address != reinterpret_cast<void*>(proxy_unix_open0)) {
-                UnixOpen0 expected = nullptr;
-                if (original_unix_open0.compare_exchange_strong(
-                        expected, reinterpret_cast<UnixOpen0>(address), std::memory_order_acq_rel)) {
-                    *new_address = reinterpret_cast<void*>(proxy_unix_open0);
-                } else {
-                    env->FatalError("mazewall-live-stack: duplicate NativeMethodBind for open0 rejected");
-                }
-            } else if (selected == mazewall::live::kBindingOpenat0 && address != reinterpret_cast<void*>(proxy_unix_openat0)) {
-                UnixOpenAt0 expected = nullptr;
-                if (original_unix_openat0.compare_exchange_strong(
-                        expected, reinterpret_cast<UnixOpenAt0>(address), std::memory_order_acq_rel)) {
-                    *new_address = reinterpret_cast<void*>(proxy_unix_openat0);
-                } else {
-                    env->FatalError("mazewall-live-stack: duplicate NativeMethodBind for openat0 rejected");
-                }
-            } else if (selected == mazewall::live::kBindingFisOpen0 && address != reinterpret_cast<void*>(proxy_fis_open0)) {
-                FisOpen0 expected = nullptr;
-                if (original_fis_open0.compare_exchange_strong(
-                        expected, reinterpret_cast<FisOpen0>(address), std::memory_order_acq_rel)) {
-                    *new_address = reinterpret_cast<void*>(proxy_fis_open0);
-                } else {
-                    env->FatalError("mazewall-live-stack: duplicate NativeMethodBind for FileInputStream.open0 rejected");
-                }
-            } else if (selected == mazewall::live::kBindingFosOpen0 && address != reinterpret_cast<void*>(proxy_fos_open0)) {
-                FosOpen0 expected = nullptr;
-                if (original_fos_open0.compare_exchange_strong(
-                        expected, reinterpret_cast<FosOpen0>(address), std::memory_order_acq_rel)) {
-                    *new_address = reinterpret_cast<void*>(proxy_fos_open0);
-                } else {
-                    env->FatalError("mazewall-live-stack: duplicate NativeMethodBind for FileOutputStream.open0 rejected");
-                }
-            } else if (selected == mazewall::live::kBindingRafOpen0 && address != reinterpret_cast<void*>(proxy_raf_open0)) {
-                RafOpen0 expected = nullptr;
-                if (original_raf_open0.compare_exchange_strong(
-                        expected, reinterpret_cast<RafOpen0>(address), std::memory_order_acq_rel)) {
-                    *new_address = reinterpret_cast<void*>(proxy_raf_open0);
-                } else {
-                    env->FatalError("mazewall-live-stack: duplicate NativeMethodBind for RandomAccessFile.open0 rejected");
-                }
-            }
+        if (update.admitted()) {
+            install_live_proxy(env, selected, address, new_address);
         }
     }
 

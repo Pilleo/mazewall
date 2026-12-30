@@ -29,6 +29,16 @@ import java.security.MessageDigest
 internal object LiveTaskAuthorizer {
     private const val MAX_LIVE_PATH_BYTES = 4096
 
+    private class AuthorizationContext(
+        val tid: Tid,
+        val lease: TaskLease,
+        val bootstrap: OwnedStackScopingBootstrap,
+        val plan: PreparedHelperReadPlan,
+        val native: NativeEngine,
+        val secondSnapshot: (TaskLease, LiveSnapshot) -> LiveSnapshot?,
+        val isCurrent: () -> Boolean,
+    )
+
     fun authorize(
         request: LiveObservationRequest,
         lease: TaskLease,
@@ -41,33 +51,57 @@ internal object LiveTaskAuthorizer {
     ): LiveAuthorizationVerdict {
         val route = parseLiveOpenRoute(request.arch, request.nr, request.args, bootstrap.routes)
         val first = if (route != null) firstSnapshot(lease) else null
-        if (route == null || first == null) return LiveAuthorizationVerdict.Deny
-        val rawPath = readTraceePath(native, Tid(request.tid), route.pathAddr) ?: return LiveAuthorizationVerdict.Deny
+        val rawPath = if (route != null && first != null) readTraceePath(native, Tid(request.tid), route.pathAddr) else null
+        return if (route == null || first == null || rawPath == null) {
+            LiveAuthorizationVerdict.Deny
+        } else {
+            val ctx = AuthorizationContext(Tid(request.tid), lease, bootstrap, plan, native, secondSnapshot, isCurrent)
+            authorizeMatched(route, first, rawPath, ctx)
+        }
+    }
+
+    private fun authorizeMatched(
+        route: ParsedLiveOpen,
+        first: LiveSnapshot,
+        rawPath: String,
+        ctx: AuthorizationContext,
+    ): LiveAuthorizationVerdict {
         val expectedArgs = matchArgumentsFor(first.binding, route, rawPath)
-        if (expectedArgs == null || matchLiveArguments(lease, first, expectedArgs) != LiveArgumentMatch.Match) {
-            return LiveAuthorizationVerdict.Deny
+        val argsMatch = expectedArgs != null && matchLiveArguments(ctx.lease, first, expectedArgs) == LiveArgumentMatch.Match
+        val target = if (argsMatch) resolveAuthorizedTarget(route, rawPath, ctx.bootstrap.corridorAccessesFor(first), ctx.plan) else null
+        return if (expectedArgs != null && target != null) {
+            finalizeAuthorization(route, first, rawPath, expectedArgs, target, ctx)
+        } else {
+            LiveAuthorizationVerdict.Deny
         }
-        val accesses = bootstrap.corridorAccessesFor(first)
-        val target = resolveAuthorizedTarget(route, rawPath, accesses, plan) ?: return LiveAuthorizationVerdict.Deny
-        val narrowed = isTargetNarrowed(target.purpose, route, Tid(request.tid), rawPath, first, bootstrap)
-        val revalidated = if (narrowed) secondSnapshot(lease, first) else null
-        if (!isRevalidatedMatch(lease, first, revalidated, expectedArgs, isCurrent)) {
-            return LiveAuthorizationVerdict.Deny
+    }
+
+    private fun finalizeAuthorization(
+        route: ParsedLiveOpen,
+        first: LiveSnapshot,
+        rawPath: String,
+        expectedArgs: LiveMatchArguments,
+        target: LiveReadTarget,
+        ctx: AuthorizationContext,
+    ): LiveAuthorizationVerdict {
+        val narrowed = isTargetNarrowed(target.purpose, route, ctx.tid, rawPath, first, ctx.bootstrap)
+        val revalidated = if (narrowed) ctx.secondSnapshot(ctx.lease, first) else null
+        val revalidatedOk = isRevalidatedMatch(ctx.lease, first, revalidated, expectedArgs, ctx.isCurrent)
+        val pathStable = !isPathDigestBinding(first.binding) || readTraceePath(ctx.native, ctx.tid, route.pathAddr) == rawPath
+        return if (revalidatedOk && pathStable) {
+            val authorizedMode = if (target.purpose == HelperPurpose.ApplicationWrite) route.openMode and LiveWriteOpenPolicy.MAX_CREATE_MODE else 0
+            LiveAuthorizationVerdict.AuthorizeRead(
+                target.purpose,
+                target.index,
+                target.suffix,
+                route.openFlags,
+                first.invocation.value,
+                first.publication.value,
+                openMode = authorizedMode,
+            )
+        } else {
+            LiveAuthorizationVerdict.Deny
         }
-        if (isPathDigestBinding(first.binding)) {
-            val rawPath2 = readTraceePath(native, Tid(request.tid), route.pathAddr)
-            if (rawPath2 != rawPath) return LiveAuthorizationVerdict.Deny
-        }
-        val authorizedMode = if (target.purpose == HelperPurpose.ApplicationWrite) route.openMode and LiveWriteOpenPolicy.MAX_CREATE_MODE else 0
-        return LiveAuthorizationVerdict.AuthorizeRead(
-            target.purpose,
-            target.index,
-            target.suffix,
-            route.openFlags,
-            first.invocation.value,
-            first.publication.value,
-            openMode = authorizedMode,
-        )
     }
 
     private fun resolveAuthorizedTarget(
