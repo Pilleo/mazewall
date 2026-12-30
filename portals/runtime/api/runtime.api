@@ -131,7 +131,8 @@ public final class io/mazewall/portal/PortalClasspath {
 	public static final fun resolve (Ljava/lang/Class;Ljava/util/List;Lio/mazewall/portal/PortalContainmentPolicy;)Lio/mazewall/portal/ResolvedPortalClasspath;
 	public static final fun resolve (Ljava/lang/Class;Ljava/util/List;Lio/mazewall/portal/PortalContainmentPolicy;Ljava/nio/file/Path;)Lio/mazewall/portal/ResolvedPortalClasspath;
 	public static final fun resolve (Ljava/lang/Class;Ljava/util/List;Lio/mazewall/portal/PortalContainmentPolicy;Ljava/nio/file/Path;Ljava/util/Set;)Lio/mazewall/portal/ResolvedPortalClasspath;
-	public static synthetic fun resolve$default (Ljava/lang/Class;Ljava/util/List;Lio/mazewall/portal/PortalContainmentPolicy;Ljava/nio/file/Path;Ljava/util/Set;ILjava/lang/Object;)Lio/mazewall/portal/ResolvedPortalClasspath;
+	public static final fun resolve (Ljava/lang/Class;Ljava/util/List;Lio/mazewall/portal/PortalContainmentPolicy;Ljava/nio/file/Path;Ljava/util/Set;Ljava/lang/String;)Lio/mazewall/portal/ResolvedPortalClasspath;
+	public static synthetic fun resolve$default (Ljava/lang/Class;Ljava/util/List;Lio/mazewall/portal/PortalContainmentPolicy;Ljava/nio/file/Path;Ljava/util/Set;Ljava/lang/String;ILjava/lang/Object;)Lio/mazewall/portal/ResolvedPortalClasspath;
 	public static final fun snapshotDirectory (Ljava/nio/file/Path;)Ljava/nio/file/Path;
 	public static final fun snapshotDirectory (Ljava/nio/file/Path;Ljava/nio/file/Path;)Ljava/nio/file/Path;
 	public static final fun snapshotDirectory (Ljava/nio/file/Path;Ljava/nio/file/Path;Lio/mazewall/portal/PortalContainmentPolicy;)Ljava/nio/file/Path;

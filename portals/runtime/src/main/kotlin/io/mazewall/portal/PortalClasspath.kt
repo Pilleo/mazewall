@@ -8,16 +8,20 @@ import io.mazewall.portal.internal.PortalWorkerModulePath
 import io.mazewall.portal.spi.ClasspathTrustContext
 import io.mazewall.portal.spi.FileIdentity
 import io.mazewall.portal.spi.LazyPortalCacheRoot
+import io.mazewall.portal.spi.PortalClasspathModules
 import io.mazewall.portal.spi.PortalClasspathResolutionState
 import io.mazewall.portal.spi.PortalClasspathSnapshots
 import io.mazewall.portal.spi.PosixPathTrust
 import io.mazewall.portal.spi.RawPortalClasspathValidation
+import io.mazewall.portal.spi.RuntimePortalProtocol
 import io.mazewall.portal.spi.UserPrivateGroupTrust
 import io.mazewall.portal.spi.VerifiedWorkerCache
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.net.URI
 import java.net.URISyntaxException
+import java.net.URLClassLoader
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
@@ -48,12 +52,14 @@ public data class ResolvedPortalClasspath internal constructor(
  *   trusted Mazewall runtime module JARs onto `--module-path` and (b) guest JARs matched by an
  *   explicit caller allowlist or `META-INF/mazewall/worker-deps.txt` onto `--guest-classpath`,
  *   pinned `0400` inside [VerifiedWorkerCache].
+ * - **Non-Boot classpaths (`mvn test`, `java -cp`, `bootRun`):** Applies the same fail-closed
+ *   `guestJarAllowlist` + `META-INF/mazewall/worker-deps.txt` filter to regular `.jar` entries
+ *   and locates `implementationClassName` via pure filesystem/ZIP probes (zero host classloading).
  * - **Merged Shadow/Shade uber-JARs:** Fails fast with an actionable diagnostic explaining the
  *   JPMS `--module-path` vs. `--guest-classpath` native-access trust split and remediation steps.
  */
 public object PortalClasspath {
     public const val WORKER_DEPS_RESOURCE: String = PortalClasspathSnapshots.WORKER_DEPS_RESOURCE
-    private const val WORKER_MAIN_CLASS: String = "io.mazewall.portal.worker.PortalWorkerMain"
 
     /**
      * Returns the default owner-only `0700` cache directory for portal classpath snapshots.
@@ -70,6 +76,7 @@ public object PortalClasspath {
         userHome: String?,
         tmpDir: String?,
         uid: Long,
+        strictMode: Boolean = true,
     ): Path =
         PortalCachePaths.resolveClasspathCache(
             configuredProperty = configuredProperty,
@@ -77,12 +84,14 @@ public object PortalClasspath {
             userHome = userHome,
             tmpDir = tmpDir,
             uid = uid,
+            strictMode = strictMode,
         )
 
     /**
      * Resolves `--module-path` and `--guest-classpath` entries for [contract], snapshotting
-     * exploded directories and selectively extracting Spring Boot `BOOT-INF/lib/` archives into
-     * [cacheDirectory] backed by [VerifiedWorkerCache].
+     * exploded directories, selectively extracting Spring Boot `BOOT-INF/lib/` archives into
+     * [cacheDirectory] backed by [VerifiedWorkerCache], and locating [implementationClassName]
+     * (when supplied) via pure filesystem/ZIP inspection with zero host classloading.
      */
     @JvmStatic
     @JvmOverloads
@@ -92,13 +101,24 @@ public object PortalClasspath {
         containmentPolicy: PortalContainmentPolicy = PortalContainmentPolicy.LinuxKernelStrict,
         cacheDirectory: Path? = null,
         guestJarAllowlist: Set<String> = emptySet(),
+        implementationClassName: String? = null,
     ): ResolvedPortalClasspath {
+        implementationClassName?.let(RuntimePortalProtocol::validateImplementationClassName)
         val state = newState(containmentPolicy, cacheDirectory, guestJarAllowlist, contract.classLoader)
         configured.forEach { classifyConfiguredEntry(it, state) }
-        if (state.trustedByModule.keys != PortalWorkerModulePath.REQUIRED_MODULES) {
-            autoDiscoveredCandidates(contract).forEach { processCandidate(it, state, includeGuests = true) }
-        }
+        val candidates = autoDiscoveredCandidates(contract)
         ensureContractCodeSource(contract, state)
+        if (implementationClassName != null) {
+            ensureImplementationCodeSource(implementationClassName, candidates, state)
+        }
+        if (state.processedSpringBootArchives.isEmpty()) {
+            discoverClassLoaderWorkerDeps(contract.classLoader, state)
+        }
+        val needModules = state.trustedByModule.keys != PortalWorkerModulePath.REQUIRED_MODULES
+        val needNonBootAllowlistedGuests = state.processedSpringBootArchives.isEmpty() && state.effectiveAllowlist().isNotEmpty()
+        if (needModules || needNonBootAllowlistedGuests) {
+            candidates.forEach { processCandidate(it, state, includeGuests = true) }
+        }
         requireAllModulesPresent(state)
         val validatedModules = RawPortalClasspathValidation.validateWorkerRuntimeClasspath(state.trustedByModule.values.toList(), containmentPolicy)
         val validatedGuests = RawPortalClasspathValidation.validateHandlerClasspath(state.guestEntries, containmentPolicy)
@@ -138,8 +158,9 @@ public object PortalClasspath {
     ): Path {
         val strictMode = PortalClasspathSnapshots.isStrictPolicy(containmentPolicy)
         val trust = if (strictMode) ClasspathTrustContext.currentProcess() else null
-        val cache = VerifiedWorkerCache.directory(cacheDirectory)
-        return PortalClasspathSnapshots.snapshotDirectory(directory, cache, strictMode, trust, PosixPathTrust.currentUid()).path
+        val cache = VerifiedWorkerCache.directory(cacheDirectory, strictMode)
+        val uid = resolveCurrentUid(strictMode)
+        return PortalClasspathSnapshots.snapshotDirectory(directory, cache, strictMode, trust, uid).path
     }
 
     /**
@@ -179,34 +200,43 @@ public object PortalClasspath {
         val strictMode = PortalClasspathSnapshots.isStrictPolicy(containmentPolicy)
         val trust = if (strictMode) ClasspathTrustContext.currentProcess() else null
         val allowlist = guestJarAllowlist.mapTo(LinkedHashSet()) { PortalClasspathSnapshots.validateAllowlistEntry(it, "guestJarAllowlist") }
+        val effectiveCache = cacheDirectory ?: PortalCachePaths.defaultClasspathCache(strictMode)
         return PortalClasspathResolutionState(
             strictMode = strictMode,
             trust = trust,
-            currentUid = PosixPathTrust.currentUid(),
-            cache = LazyPortalCacheRoot(cacheDirectory ?: defaultCacheDirectory()),
+            currentUid = resolveCurrentUid(strictMode),
+            cache = LazyPortalCacheRoot(effectiveCache, strictMode),
             explicitAllowlist = allowlist,
             contractClassLoader = contractClassLoader,
         )
     }
 
+    private fun resolveCurrentUid(strictMode: Boolean): Long =
+        if (strictMode) {
+            PosixPathTrust.currentUid()
+        } else {
+            try {
+                PosixPathTrust.currentUid()
+            } catch (_: IOException) {
+                -1L
+            } catch (_: UnsupportedOperationException) {
+                -1L
+            }
+        }
+
     private fun classifyConfiguredEntry(
         entry: Path,
         state: PortalClasspathResolutionState,
     ) {
-        PortalClasspathSnapshots.validateRawEntryChars(entry, "workerClasspath")
-        val rawAbsolute = entry.toAbsolutePath()
-        RawPortalClasspathValidation.requireNoSymlinkChain(rawAbsolute, "workerClasspath")
-        val normalized = rawAbsolute.normalize()
-        RawPortalClasspathValidation.requireNoSymlinkChain(normalized, "workerClasspath")
-
+        val normalized = PortalClasspathModules.resolvePathForPolicy(entry, state.strictMode, "workerClasspath")
         if (Files.isDirectory(normalized, NOFOLLOW_LINKS)) {
             val snapshot = PortalClasspathSnapshots.snapshotDirectory(normalized, state.cache.requireDir(), state.strictMode, state.trust, state.currentUid)
             val moduleName = PortalClasspathSnapshots.readTrustedModuleName(snapshot.path)
             if (moduleName != null) {
                 state.addTrustedModule(moduleName, snapshot.path, snapshot.identity)
             } else {
-                state.guestEntries.add(snapshot.path)
-                state.pinned[snapshot.path] = snapshot.identity
+                state.discoveredAllowlist.addAll(PortalClasspathModules.readWorkerDepsFromDirectory(normalized, state.strictMode))
+                addGuestIfAbsent(state, snapshot.path, snapshot.identity)
             }
             return
         }
@@ -223,7 +253,8 @@ public object PortalClasspath {
             state.addTrustedModule(moduleName, normalized)
         } else {
             PortalClasspathSnapshots.rejectIfMergedUberJar(normalized)
-            state.guestEntries.add(normalized)
+            state.discoveredAllowlist.addAll(PortalClasspathModules.readWorkerDepsFromJar(normalized))
+            addGuestIfAbsent(state, normalized, identity = null)
         }
     }
 
@@ -244,27 +275,42 @@ public object PortalClasspath {
         state: PortalClasspathResolutionState,
         includeGuests: Boolean,
     ) {
-        val path = candidate.path
+        val path = PortalClasspathModules.canonicalizeIfExistsForPolicy(candidate.path, state.strictMode) ?: return
         if (Files.isRegularFile(path, NOFOLLOW_LINKS) && PortalClasspathSnapshots.isJarFileName(path)) {
-            if (PortalClasspathSnapshots.isSpringBootArchive(path)) {
-                val extractGuests =
-                    includeGuests &&
-                        (state.trustedByModule.keys != PortalWorkerModulePath.REQUIRED_MODULES || state.explicitAllowlist.isNotEmpty())
-                PortalClasspathSnapshots.extractFromSpringBootArchive(path, state, includeGuests = extractGuests)
-            } else {
-                val moduleName = PortalClasspathSnapshots.readTrustedModuleName(path)
-                if (moduleName != null) {
-                    state.addTrustedModule(moduleName, path, allowDuplicate = true)
-                } else {
-                    PortalClasspathSnapshots.rejectIfMergedUberJar(path)
-                }
-            }
+            processJarCandidate(path, state, includeGuests)
         } else if (candidate.fromAnchor && Files.isDirectory(path, NOFOLLOW_LINKS)) {
             val snapshot = PortalClasspathSnapshots.snapshotDirectory(path, state.cache.requireDir(), state.strictMode, state.trust, state.currentUid)
             val moduleName = PortalClasspathSnapshots.readTrustedModuleName(snapshot.path)
             if (moduleName != null) {
                 state.addTrustedModule(moduleName, snapshot.path, snapshot.identity, allowDuplicate = true)
             }
+        }
+    }
+
+    private fun processJarCandidate(
+        path: Path,
+        state: PortalClasspathResolutionState,
+        includeGuests: Boolean,
+    ) {
+        if (PortalClasspathSnapshots.isSpringBootArchive(path)) {
+            val extractGuests =
+                includeGuests &&
+                    (state.trustedByModule.keys != PortalWorkerModulePath.REQUIRED_MODULES || state.effectiveAllowlist().isNotEmpty())
+            PortalClasspathSnapshots.extractFromSpringBootArchive(path, state, includeGuests = extractGuests)
+            return
+        }
+        val moduleName = PortalClasspathSnapshots.readTrustedModuleName(path)
+        if (moduleName != null) {
+            state.addTrustedModule(moduleName, path, allowDuplicate = true)
+            return
+        }
+        PortalClasspathSnapshots.rejectIfMergedUberJar(path)
+        val fileName = path.fileName?.toString()
+        if (includeGuests &&
+            fileName != null &&
+            PortalClasspathSnapshots.matchesAllowlist(fileName, state.effectiveAllowlist())
+        ) {
+            addGuestIfAbsent(state, path, identity = null)
         }
     }
 
@@ -276,85 +322,97 @@ public object PortalClasspath {
         val springBootArchive = PortalClasspathSnapshots.parseSpringBootArchivePath(uri)
         if (springBootArchive != null) {
             PortalClasspathSnapshots.extractFromSpringBootArchive(springBootArchive, state, includeGuests = true)
+        } else {
+            val path = uriToPathOrNull(uri)?.let { PortalClasspathModules.canonicalizeIfExistsForPolicy(it, state.strictMode) }
+            if (path != null) addGuestCodeSource(path, state)
+        }
+    }
+
+    private fun ensureImplementationCodeSource(
+        implementationClassName: String,
+        candidates: List<DiscoveredCandidate>,
+        state: PortalClasspathResolutionState,
+    ) {
+        val classResourcePath = "${implementationClassName.replace('.', '/')}.class"
+        if (state.guestEntries.any { PortalClasspathModules.jarContainsClassEntry(it, classResourcePath) }) {
             return
         }
-        val path = uriToPathOrNull(uri) ?: return
+        val matchedPath =
+            candidates
+                .asSequence()
+                .filterIsInstance<DiscoveredCandidate.PathEntry>()
+                .mapNotNull { PortalClasspathModules.canonicalizeIfExistsForPolicy(it.path, state.strictMode) }
+                .firstOrNull { containsImplementationClass(it, classResourcePath, state.strictMode) }
+        if (matchedPath != null) {
+            addGuestCodeSource(matchedPath, state)
+        }
+    }
+
+    private fun addGuestCodeSource(
+        path: Path,
+        state: PortalClasspathResolutionState,
+    ) {
         if (Files.isDirectory(path, NOFOLLOW_LINKS)) {
             val snapshot = PortalClasspathSnapshots.snapshotDirectory(path, state.cache.requireDir(), state.strictMode, state.trust, state.currentUid)
             addGuestIfAbsent(state, snapshot.path, snapshot.identity)
+            state.discoveredAllowlist.addAll(PortalClasspathModules.readWorkerDepsFromDirectory(path, state.strictMode))
             snapshotSiblingBuildDirectories(path, state)
         } else if (Files.isRegularFile(path, NOFOLLOW_LINKS) && PortalClasspathSnapshots.isJarFileName(path)) {
             if (PortalClasspathSnapshots.isSpringBootArchive(path)) {
                 PortalClasspathSnapshots.extractFromSpringBootArchive(path, state, includeGuests = true)
             } else {
                 PortalClasspathSnapshots.rejectIfMergedUberJar(path)
-                addGuestIfAbsent(state, path, identity = null)
+                if (PortalClasspathSnapshots.readTrustedModuleName(path) == null) {
+                    state.discoveredAllowlist.addAll(PortalClasspathModules.readWorkerDepsFromJar(path))
+                    addGuestIfAbsent(state, path, identity = null)
+                }
             }
         }
     }
 
-    internal fun candidateBuildSiblingDirectories(contractOutputDir: Path): List<Path> {
-        val normalized = contractOutputDir.toAbsolutePath().normalize()
-        val sourceSet = normalized.fileName?.toString()?.takeIf(String::isNotBlank)
-        val langDir = normalized.parent
-        val lang = langDir?.fileName?.toString()
-        val classesDir = langDir?.parent
-        val buildRoot = classesDir?.parent
-        val isStandardLayout =
-            sourceSet != null &&
-                (lang == "java" || lang == "kotlin") &&
-                classesDir?.fileName?.toString() == "classes" &&
-                buildRoot != null
-        return if (!isStandardLayout) {
-            emptyList()
-        } else {
-            listOf(
-                buildRoot.resolve("classes").resolve("kotlin").resolve(sourceSet),
-                buildRoot.resolve("classes").resolve("java").resolve(sourceSet),
-                buildRoot.resolve("resources").resolve(sourceSet),
-            ).filter { it != normalized }
+    private fun discoverClassLoaderWorkerDeps(
+        classLoader: ClassLoader?,
+        state: PortalClasspathResolutionState,
+    ) {
+        if (classLoader == null) return
+        try {
+            val resources = classLoader.getResources(WORKER_DEPS_RESOURCE)
+            while (resources.hasMoreElements()) {
+                resources.nextElement().openStream().use { stream ->
+                    state.discoveredAllowlist.addAll(PortalClasspathSnapshots.parseWorkerDepsAllowlist(stream))
+                }
+            }
+        } catch (_: IOException) {
+            // Unreadable optional classpath resources are ignored; explicit entries still fail closed.
         }
     }
+
+    internal fun candidateBuildSiblingDirectories(contractOutputDir: Path): List<Path> = buildSiblingGroup(contractOutputDir)?.siblings.orEmpty()
 
     private fun snapshotSiblingBuildDirectories(
         contractOutputDir: Path,
         state: PortalClasspathResolutionState,
     ) {
-        val siblings = candidateBuildSiblingDirectories(contractOutputDir)
-        if (siblings.isEmpty()) return
-        val normalized = contractOutputDir.toAbsolutePath().normalize()
-        val buildRoot = normalized.parent?.parent?.parent ?: return
-        if (!isTrustedExistingDirectory(buildRoot, state)) return
-        for (sibling in siblings) {
-            if (!isTrustedExistingDirectory(sibling, state)) continue
-            val snapshot = PortalClasspathSnapshots.snapshotDirectory(sibling, state.cache.requireDir(), state.strictMode, state.trust, state.currentUid)
+        val group = buildSiblingGroup(contractOutputDir) ?: return
+        if (!isTrustedExistingDirectory(group.verifiedRoot, state)) return
+        val eligibleSiblings =
+            group.siblings
+                .asSequence()
+                .filter { isTrustedExistingDirectory(it, state) }
+                .mapNotNull { PortalClasspathModules.canonicalizeIfExistsForPolicy(it, state.strictMode) }
+                .filterNot(PortalClasspathModules::directoryContainsTrustedRuntimeMarkers)
+        for (canonicalSibling in eligibleSiblings) {
+            state.discoveredAllowlist.addAll(PortalClasspathModules.readWorkerDepsFromDirectory(canonicalSibling, state.strictMode))
+            val snapshot =
+                PortalClasspathSnapshots.snapshotDirectory(
+                    canonicalSibling,
+                    state.cache.requireDir(),
+                    state.strictMode,
+                    state.trust,
+                    state.currentUid,
+                )
             addGuestIfAbsent(state, snapshot.path, snapshot.identity)
         }
-    }
-
-    private fun isTrustedExistingDirectory(
-        dir: Path,
-        state: PortalClasspathResolutionState,
-    ): Boolean {
-        val rawAbsolute = dir.toAbsolutePath()
-        val normalized = rawAbsolute.normalize()
-        val basicOk =
-            Files.isDirectory(dir, NOFOLLOW_LINKS) &&
-                !hasSymlinkInChain(rawAbsolute) &&
-                !hasSymlinkInChain(normalized)
-        val strictOk =
-            !state.strictMode ||
-                (state.trust != null && UserPrivateGroupTrust.isTrustedClasspathAncestorChain(normalized, state.trust))
-        return basicOk && strictOk
-    }
-
-    private fun hasSymlinkInChain(path: Path): Boolean {
-        var current: Path? = path
-        while (current != null) {
-            if (Files.isSymbolicLink(current)) return true
-            current = current.parent
-        }
-        return false
     }
 
     private fun addGuestIfAbsent(
@@ -375,8 +433,15 @@ public object PortalClasspath {
     private fun requireAllModulesPresent(state: PortalClasspathResolutionState) {
         val missing = PortalWorkerModulePath.REQUIRED_MODULES - state.trustedByModule.keys
         require(missing.isEmpty()) {
+            val workerHint =
+                if (PortalWorkerModulePath.WORKER_MODULE in missing) {
+                    " Add the worker dependency: Gradle runtimeOnly(\"io.mazewall:portals-worker:<version>\") " +
+                        "(or project(\":portals:worker\")) / Maven <artifactId>portals-worker</artifactId> (<scope>runtime</scope>)."
+                } else {
+                    ""
+                }
             "Portals.isolate could not locate required worker runtime module JARs (${missing.sorted().joinToString()}); " +
-                "include them in PortalIsolateConfig.workerClasspath or ship them as separate named JPMS module JARs"
+                "include them in PortalIsolateConfig.workerClasspath or ship them as separate named JPMS module JARs.$workerHint"
         }
     }
 
@@ -391,6 +456,7 @@ public object PortalClasspath {
                 uriToPathOrNull(uri)?.let { candidates.add(DiscoveredCandidate.PathEntry(it, fromAnchor = true)) }
             }
         }
+        addClassLoaderUrls(contract?.classLoader, candidates)
         splitPathProperty("jdk.module.path", candidates)
         splitPathProperty("java.class.path", candidates)
         if (System.getProperty("io.mazewall.test") == "true") {
@@ -399,21 +465,25 @@ public object PortalClasspath {
         return candidates
     }
 
-    private fun anchorClasses(contract: Class<*>?): List<Class<*>> {
-        val anchors =
-            mutableListOf<Class<*>>(
-                Portals::class.java,
-                io.mazewall.platform.engine.NativeEngine::class.java,
-                io.mazewall.enforcer.api.ProcessLockdown::class.java,
-                Unit::class.java,
-            )
-        if (contract != null) anchors.add(contract)
-        try {
-            anchors.add(Class.forName(WORKER_MAIN_CLASS, false, Portals::class.java.classLoader))
-        } catch (_: ClassNotFoundException) {
-            // Optional when :portals:worker is supplied externally via module/class path.
+    private fun addClassLoaderUrls(
+        classLoader: ClassLoader?,
+        out: MutableList<DiscoveredCandidate>,
+    ) {
+        if (classLoader !is URLClassLoader) return
+        for (url in classLoader.urLs) {
+            val uri =
+                try {
+                    url.toURI()
+                } catch (_: URISyntaxException) {
+                    continue
+                }
+            val springBootArchive = PortalClasspathSnapshots.parseSpringBootArchivePath(uri)
+            if (springBootArchive != null) {
+                out.add(DiscoveredCandidate.SpringBootArchive(springBootArchive))
+            } else {
+                uriToPathOrNull(uri)?.let { out.add(DiscoveredCandidate.PathEntry(it, fromAnchor = false)) }
+            }
         }
-        return anchors
     }
 
     private fun splitPathProperty(
@@ -426,21 +496,152 @@ public object PortalClasspath {
             .filter(String::isNotBlank)
             .forEach { out.add(DiscoveredCandidate.PathEntry(Path.of(it), fromAnchor = false)) }
     }
-
-    private fun codeSourceUriOrNull(type: Class<*>): URI? =
-        try {
-            type.protectionDomain
-                ?.codeSource
-                ?.location
-                ?.toURI()
-        } catch (_: URISyntaxException) {
-            null
-        }
-
-    private fun uriToPathOrNull(uri: URI): Path? =
-        try {
-            Path.of(uri)
-        } catch (_: IllegalArgumentException) {
-            null
-        }
 }
+
+private data class BuildSiblingGroup(
+    val verifiedRoot: Path,
+    val siblings: List<Path>,
+)
+
+private fun containsImplementationClass(
+    path: Path,
+    classResourcePath: String,
+    strictMode: Boolean,
+): Boolean =
+    when {
+        Files.isDirectory(path, NOFOLLOW_LINKS) -> {
+            val classFile = path.resolve(classResourcePath)
+            if (strictMode) Files.isRegularFile(classFile, NOFOLLOW_LINKS) else Files.isRegularFile(classFile)
+        }
+        Files.isRegularFile(path, NOFOLLOW_LINKS) && PortalClasspathSnapshots.isJarFileName(path) ->
+            !PortalClasspathSnapshots.isSpringBootArchive(path) &&
+                PortalClasspathSnapshots.readTrustedModuleName(path) == null &&
+                PortalClasspathModules.jarContainsClassEntry(path, classResourcePath)
+        else -> false
+    }
+
+private fun buildSiblingGroup(outputDir: Path): BuildSiblingGroup? {
+    val normalized = outputDir.toAbsolutePath().normalize()
+    return gradleSiblingGroup(normalized)
+        ?: mavenSiblingGroup(normalized)
+        ?: intellijSiblingGroup(normalized)
+}
+
+private fun gradleSiblingGroup(normalized: Path): BuildSiblingGroup? {
+    val sourceSet = normalized.fileName?.toString()?.takeIf(String::isNotBlank)
+    val parent = normalized.parent
+    val parentName = parent?.fileName?.toString()
+    val buildRoot =
+        when {
+            (parentName == "java" || parentName == "kotlin") && parent.parent?.fileName?.toString() == "classes" ->
+                parent.parent?.parent
+            parentName == "resources" -> parent.parent
+            else -> null
+        }
+    if (sourceSet == null || buildRoot == null) return null
+    val sourceSets =
+        when (sourceSet) {
+            "main" -> listOf("main", "test")
+            "test" -> listOf("test", "main")
+            else -> listOf(sourceSet)
+        }
+    val siblings =
+        buildList {
+            for (set in sourceSets) {
+                add(buildRoot.resolve("classes").resolve("kotlin").resolve(set))
+                add(buildRoot.resolve("classes").resolve("java").resolve(set))
+                add(buildRoot.resolve("resources").resolve(set))
+            }
+        }.filter { it != normalized }
+    return BuildSiblingGroup(verifiedRoot = buildRoot, siblings = siblings)
+}
+
+private fun mavenSiblingGroup(normalized: Path): BuildSiblingGroup? {
+    val leaf = normalized.fileName?.toString()
+    val targetRoot = normalized.parent
+    val isMaven = (leaf == "classes" || leaf == "test-classes") && targetRoot?.fileName?.toString() == "target"
+    if (!isMaven) return null
+    val siblings =
+        listOf(
+            targetRoot.resolve("classes"),
+            targetRoot.resolve("test-classes"),
+        ).filter { it != normalized }
+    return BuildSiblingGroup(verifiedRoot = targetRoot, siblings = siblings)
+}
+
+private fun intellijSiblingGroup(normalized: Path): BuildSiblingGroup? {
+    val moduleName = normalized.fileName?.toString()?.takeIf(String::isNotBlank)
+    val bucket = normalized.parent
+    val bucketName = bucket?.fileName?.toString()
+    val outRoot = bucket?.parent
+    val isIntellij = moduleName != null && (bucketName == "production" || bucketName == "test") && outRoot?.fileName?.toString() == "out"
+    if (!isIntellij) return null
+    val siblings =
+        listOf(
+            outRoot.resolve("production").resolve(moduleName),
+            outRoot.resolve("test").resolve(moduleName),
+        ).filter { it != normalized }
+    return BuildSiblingGroup(verifiedRoot = outRoot, siblings = siblings)
+}
+
+private fun isTrustedExistingDirectory(
+    dir: Path,
+    state: PortalClasspathResolutionState,
+): Boolean {
+    if (!state.strictMode) {
+        val canonical = PortalClasspathModules.canonicalizeIfExistsForPolicy(dir, strictMode = false) ?: return false
+        return Files.isDirectory(canonical, NOFOLLOW_LINKS)
+    }
+    val rawAbsolute = dir.toAbsolutePath()
+    val normalized = rawAbsolute.normalize()
+    val basicOk =
+        Files.isDirectory(dir, NOFOLLOW_LINKS) &&
+            !hasSymlinkInChain(rawAbsolute) &&
+            !hasSymlinkInChain(normalized)
+    val strictOk =
+        state.trust != null && UserPrivateGroupTrust.isTrustedClasspathAncestorChain(normalized, state.trust)
+    return basicOk && strictOk
+}
+
+private fun hasSymlinkInChain(path: Path): Boolean {
+    var current: Path? = path
+    while (current != null) {
+        if (Files.isSymbolicLink(current)) return true
+        current = current.parent
+    }
+    return false
+}
+
+private fun anchorClasses(contract: Class<*>?): List<Class<*>> {
+    val anchors =
+        mutableListOf<Class<*>>(
+            Portals::class.java,
+            io.mazewall.platform.engine.NativeEngine::class.java,
+            io.mazewall.enforcer.api.ProcessLockdown::class.java,
+            Unit::class.java,
+        )
+    if (contract != null) anchors.add(contract)
+    try {
+        anchors.add(Class.forName("io.mazewall.portal.worker.PortalWorkerMain", false, Portals::class.java.classLoader))
+    } catch (_: ClassNotFoundException) {
+        // Optional when :portals:worker is supplied externally via module/class path.
+    }
+    return anchors
+}
+
+private fun codeSourceUriOrNull(type: Class<*>): URI? =
+    try {
+        type.protectionDomain
+            ?.codeSource
+            ?.location
+            ?.toURI()
+    } catch (_: URISyntaxException) {
+        null
+    }
+
+private fun uriToPathOrNull(uri: URI): Path? =
+    try {
+        Path.of(uri)
+    } catch (_: IllegalArgumentException) {
+        null
+    }

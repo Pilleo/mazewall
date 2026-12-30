@@ -2,6 +2,7 @@ package io.mazewall.portal.internal
 
 import io.mazewall.platform.process.JavaAgentSelection
 import io.mazewall.platform.process.JvmChildSpec
+import io.mazewall.portal.spi.PortalClasspathSnapshots
 import io.mazewall.portal.spi.PortalGenerationMeasurement
 import io.mazewall.portal.spi.PortalMeasurementBudget
 import io.mazewall.portal.spi.PortalWorkerArgs
@@ -13,10 +14,6 @@ import io.mazewall.portal.spi.RuntimePortalLaunchSpec
 import io.mazewall.portal.spi.RuntimePortalProtocol
 import io.mazewall.portal.spi.WorkerBundleMaterializer
 import java.io.File
-import java.lang.module.FindException
-import java.lang.module.ModuleFinder
-import java.nio.file.Files
-import java.nio.file.LinkOption
 import java.nio.file.Path
 
 internal data class WorkerClasspathSplit(
@@ -56,8 +53,8 @@ internal object PortalWorkerModulePath {
         val moduleEntries = ArrayList<Path>()
         val guestEntries = ArrayList<Path>()
         for (entry in entries) {
-            val moduleName = readExplicitModuleName(entry)
-            if (moduleName != null && moduleName in REQUIRED_MODULES) {
+            val moduleName = PortalClasspathSnapshots.readTrustedModuleName(entry)
+            if (moduleName != null) {
                 require(seenTrusted.put(moduleName, entry) == null) {
                     "duplicate trusted Mazewall runtime module '$moduleName': $entry"
                 }
@@ -211,23 +208,5 @@ internal object PortalWorkerModulePath {
             mainModule = if (moduleSplit != null) WORKER_MODULE else null,
             extraJvmArgs = if (grantNativeAccess) extraJvmArgs else extraJvmArgs + listOf("--illegal-native-access=deny"),
         )
-    }
-
-    private fun readExplicitModuleName(entry: Path): String? {
-        val isJar =
-            Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS) &&
-                entry.fileName.toString().endsWith(".jar", ignoreCase = true)
-        if (!isJar) return null
-        return try {
-            val descriptor =
-                ModuleFinder
-                    .of(entry)
-                    .findAll()
-                    .singleOrNull()
-                    ?.descriptor()
-            descriptor?.takeUnless { it.isAutomatic }?.name()
-        } catch (_: FindException) {
-            null
-        }
     }
 }

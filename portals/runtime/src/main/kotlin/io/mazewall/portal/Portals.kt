@@ -210,6 +210,7 @@ public object Portals {
         config: PortalIsolateConfig = PortalIsolateConfig(),
     ): IsolatedPortal<S> {
         PortalContainmentPolicy.requireAllowed(config.containmentPolicy)
+        config.validateRuntimeRequirements()
         val typeAdapterClassNames = PortalTypeAdapterRegistry.validateLaunchableAdapterClasses(config.typeAdapters)
         config.options.capacityBudget?.check(
             PortalCapacityPlan.singleGroup(
@@ -225,7 +226,7 @@ public object Portals {
         require(implementationClassName != contract.name) {
             "Portals.isolate implementationClassName must differ from contract ${contract.name}"
         }
-        val resolved = resolveWorkerClasspath(contract, config)
+        val resolved = resolveWorkerClasspath(contract, implementationClassName, config)
         val stubConstructor = RuntimeCodecClassGenerator.synthesizeStubConstructor(schema)
         val runtimeLaunch =
             if (config.nativeImage == null) {
@@ -273,6 +274,7 @@ public object Portals {
 
     private fun resolveWorkerClasspath(
         contract: Class<*>,
+        implementationClassName: String,
         config: PortalIsolateConfig,
     ): ResolvedPortalClasspath? =
         if (config.nativeImage == null) {
@@ -282,6 +284,7 @@ public object Portals {
                 containmentPolicy = config.containmentPolicy,
                 cacheDirectory = config.cacheDirectory,
                 guestJarAllowlist = config.guestJarAllowlist,
+                implementationClassName = implementationClassName,
             )
         } else {
             null

@@ -6,6 +6,9 @@ import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.portal.Capability
 import io.mazewall.portal.PortalBlob
+import io.mazewall.portal.PortalContainmentPolicy
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.Locale
 
 /** Tracks a single broker-side auxiliary descriptor attached to an outbound portal request. */
@@ -26,12 +29,27 @@ public data class PortalAuxiliaryEntry(
 public object PortalAuxiliaryDescriptors {
     private val activeScope: ScopedValue<WorkerScope> = ScopedValue.newInstance()
 
+    @Volatile
+    private var devBlobDirectory: Path? = null
+
     internal val isLinuxHost: Boolean =
         System.getProperty("os.name").lowercase(Locale.ROOT).contains("linux")
 
     @MazewallInternal
+    public fun enableDevBlobDirectory(directory: Path) {
+        PortalContainmentPolicy.requireAllowed(PortalContainmentPolicy.CrossPlatformDevOnly)
+        devBlobDirectory = directory.toAbsolutePath().toRealPath()
+    }
+
+    @MazewallInternal
+    public fun clearDevBlobDirectory() {
+        devBlobDirectory = null
+    }
+
+    @MazewallInternal
     public class WorkerScope internal constructor(
         internal val supportsFdTransfer: Boolean = true,
+        internal val devBlobDir: Path? = if (!supportsFdTransfer) devBlobDirectory else null,
     ) {
         private val lock = Any()
         private val opened = ArrayList<PortalBlob>()
@@ -120,6 +138,30 @@ public object PortalAuxiliaryDescriptors {
             if (entry.owned) {
                 retirement.attempt { entry.blob.close() }
             }
+        }
+        val secondary = retirement.finishFailure()
+        if (secondary != null && secondary !== primary) {
+            primary.addSuppressed(secondary)
+        }
+    }
+
+    internal fun closeDevTempFiles(paths: List<Path>) {
+        if (paths.isEmpty()) return
+        val retirement = ResourceRetirement()
+        for (path in paths) {
+            retirement.attempt { val _ = Files.deleteIfExists(path) }
+        }
+        retirement.finish()
+    }
+
+    internal fun closeDevTempFilesSafely(
+        paths: List<Path>,
+        primary: Throwable,
+    ) {
+        if (paths.isEmpty()) return
+        val retirement = ResourceRetirement()
+        for (path in paths) {
+            retirement.attempt { val _ = Files.deleteIfExists(path) }
         }
         val secondary = retirement.finishFailure()
         if (secondary != null && secondary !== primary) {

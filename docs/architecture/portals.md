@@ -61,10 +61,12 @@ preserving typed Java/Kotlin call ergonomics across an `AF_UNIX` IPC boundary.
 - **`CrossPlatformDevOnly`** (`osContainmentActive = false`): opt-in local development mode wired
   end-to-end across `PortalRuntimeConfig`, `PortalIsolateConfig`, `RawPortal`, and `ProcessBroker`
   via sealed `PortalBrokerTransport.JdkUnixDev` + `JdkUnixDomainPortalChannel` (`Selector`-backed
-  deadlines, `--dev-uncontained-socket` in a `0700` temp dir, zero Linux FFM syscalls). Provides
-  process/heap separation ONLY (no Seccomp, Landlock, or cgroups) and fails closed on kernel-only
-  features. Re-asserted at both broker `start()` and worker `main()`; hard-refused with
-  `PortalIsolationException` when `MAZEWALL_REQUIRE_KERNEL_CONTAINMENT=true`.
+  deadlines, `--dev-uncontained-socket` in a `0700` temp dir, zero Linux FFM syscalls). Canonicalizes
+  symlinked cache/classpath/snapshot paths (`toRealPath()`) and tolerates `0775` owner ancestors for
+  macOS (`/var -> /private/var`), Nix, Bazel, and Ubuntu UPG dev checkouts. Provides process/heap
+  separation ONLY (no Seccomp, Landlock, or cgroups) and fails closed on kernel-only features
+  (validating policy before cgroup-root availability). Re-asserted at both broker `start()` and worker
+  `main()`; hard-refused with `PortalIsolationException` when `MAZEWALL_REQUIRE_KERNEL_CONTAINMENT=true`.
 
 ### Direct Pre-Exec Launch & Permanent Baseline
 
@@ -135,15 +137,20 @@ preserving typed Java/Kotlin call ergonomics across an `AF_UNIX` IPC boundary.
   non-null inbound parameter and a direct non-null outbound return (nested blobs inside DTOs,
   collections, maps, or `Optional` remain rejected; `OUTBOUND_BLOB` hashes into schema fingerprints).
   - *Inbound (`BigBuffer`):* 1-byte wire mode tag (`0` = `BLOB_MODE_INLINE` inside `writev` when
-    `<= 256 KiB`, `CrossPlatformDevOnly`, or `auxBudget == 0`; `1` = `BLOB_MODE_MEMFD` sealed `memfd`
-    verified via `F_GET_SEALS` + `fstat`). Mandatory `Kind.Blob` slots reserve auxiliary FDs before
-    opportunistic `> 64 KiB` `@PortalInputSnapshotAdapter` upgrades (`total FDs <= 8`).
+    `<= 256 KiB` or `auxBudget == 0`; `1` = `BLOB_MODE_MEMFD` sealed `memfd` verified via
+    `F_GET_SEALS` + `fstat`, materialized lazily on `LinuxFfm` dispatch so `PortalBlob.fromBytes`
+    never calls Linux FFM under `--illegal-native-access=deny`; `2` = `BLOB_MODE_DEV_FILE` broker-owned
+    `0600` temp file strictly inside `CrossPlatformDevOnly` for `> 256 KiB` / `> 8 MiB` parity,
+    cleaned up deterministically in `finally`). Mandatory `Kind.Blob` slots reserve auxiliary FDs
+    before opportunistic `> 64 KiB` `@PortalInputSnapshotAdapter` upgrades (`total FDs <= 8`).
   - *Outbound (`PortalWireBroker.invokeOutboundBlob`):* On `LinuxFfm`, the broker mints a writable
     sealable `memfd`, sends a dup inbound (`total FDs <= 8`), receives the 8-byte `bytesWritten`
     reply (`fdCount == 0`), applies `F_SEAL_WRITE` before reading/mapping any byte (`EBUSY` retires
     the worker with `PortalMalformedPayloadException`), and verifies post-seal `fstat.size == bytesWritten`.
-    Under `CrossPlatformDevOnly`, `invokeOutboundBlob` falls back to inline reply bytes capped at
-    `maxResponseBytes`. `memfd` pages charge against broker/worker cgroup `memory.max`.
+    Under `CrossPlatformDevOnly`, `invokeOutboundBlob` transfers `<= 256 KiB` inline (`BLOB_MODE_INLINE`)
+    and `> 256 KiB` (up to `maxBulkOutputBytes`, including `> 8 MiB`) via `0600` temp files inside the
+    active `CrossPlatformDevEndpoint` directory (`BLOB_MODE_DEV_FILE`), atomically moved to a
+    caller-owned `OwnedTempFile` and deleted on `close()`. `memfd` pages charge against cgroup `memory.max`.
 
 ## Receiver-Side Trust Contract
 
@@ -203,11 +210,17 @@ Treat every reply byte, frame length, enum ordinal, and remote error from a work
   stateless public no-arg concrete classes, `fromWire` metered inside `PortalReplyBudget`).
 - **Zero-plumbing `PortalClasspath` & `PortalCachePaths`:** `PortalCachePaths` unifies default cache
   resolution across `PortalRuntimeConfig`, `PortalClasspath`, and `PortalNativeLibraryBundle`. Before
-  Landlock installs, `PortalClasspath` packs exploded IDE/Gradle/Maven output dirs (including sibling
-  Java/Kotlin/resource outputs) and Spring Boot `BOOT-INF/classes/` + allow-listed `BOOT-INF/lib/`
-  entries (supporting version-resilient prefixes, 512 MiB extraction cap, duplicate-entry rejection)
-  into content-addressed `0400` snapshots in `VerifiedWorkerCache` (`0700` non-UPG dirs, `createLink`
-  atomic publish, `(st_dev, st_ino)` pins). Merged Shadow/Shade uber-JARs fail fast with remediation.
+  Landlock installs, `PortalClasspath` packs exploded IDE/Gradle/Maven output dirs (covering Gradle
+  `classes/{java,kotlin}/{main,test}` + `resources/{main,test}`, Maven `target/{classes,test-classes}`,
+  and IntelliJ `out/{production,test}/<mod>` under verified roots), locates `implementationClassName`
+  across multi-module exploded dirs/JARs via pure filesystem/ZIP probes (zero host classloading or
+  `<clinit>`), applies uniform fail-closed `guestJarAllowlist` + `META-INF/mazewall/worker-deps.txt`
+  filtering to both regular classpaths (`mvn test`, `java -cp`, `bootRun`) and Spring Boot
+  `BOOT-INF/classes/` + `BOOT-INF/lib/` (version-resilient prefixes, 512 MiB cap, duplicate-entry
+  rejection) into content-addressed `0400` snapshots in `VerifiedWorkerCache` (`0700` non-UPG dirs,
+  `createLink` atomic publish, `(st_dev, st_ino)` pins). Full and partial Shadow/Shade uber-JARs
+  (including JARs retaining a trusted `module-info.class` alongside foreign packages verified via both
+  `ModuleDescriptor.packages()` and ZIP `.class` entries) fail fast with artifact-exclusion remediation.
 - **Codegen-free `RawPortal`:** `(toolId, ByteArray, List<Capability.ReadFd>) -> ByteArray` over
   `--raw-classpath` (`RawPortalClasspathValidation`: ZIP magic, symlink-free raw paths, non-UPG/UPG
   write checks with `system.posix_acl_access == ENODATA`) with `warmUp()`, `health()`, `diagnostics()`,

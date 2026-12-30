@@ -290,9 +290,18 @@ public object PortalCodec {
         ): ByteArray {
             val n = int()
             if (n !in 0..MAX_PAYLOAD_BYTES || n > buf.size - pos) {
-                throw malformed("portal codec underrun")
+                val detail =
+                    if (n > MAX_PAYLOAD_BYTES) {
+                        "portal codec underrun: ${shape.label} length $n exceeds limit of $MAX_PAYLOAD_BYTES bytes (consider using PortalBlob for payloads > 8 MiB)"
+                    } else {
+                        "portal codec underrun"
+                    }
+                throw malformed(detail)
             }
-            if (n > maxBytes) throw malformed("portal ${shape.label} exceeds $maxBytes bytes")
+            if (n > maxBytes) {
+                val hint = if (maxBytes >= MAX_PAYLOAD_BYTES) " (consider using PortalBlob for payloads > 8 MiB)" else ""
+                throw malformed("portal ${shape.label} exceeds $maxBytes bytes$hint")
+            }
             val allocated = NODE_CHARGE + Math.multiplyExact(n.toLong(), shape.bytesPerInputByte)
             val work = if (shape == PayloadShape.DECIMAL) Math.addExact(allocated, Math.multiplyExact(n.toLong(), n.toLong())) else allocated
             charge(allocated, work)
@@ -510,8 +519,9 @@ private fun validatePrimitiveArrayCount(
             "portal collection count $count exceeds ${PortalCodec.MAX_COLLECTION_ELEMENTS}"
         count > remainingCollectionElements ->
             "portal aggregate collection count exceeds ${PortalRequestWriter.DEFAULT_MAX_TOTAL_ELEMENTS}"
-        Math.multiplyExact(count.toLong(), elementBytes.toLong()) > PortalCodec.MAX_PAYLOAD_BYTES.toLong() ||
-            Math.multiplyExact(count.toLong(), elementBytes.toLong()) > availableBytes.toLong() ->
+        Math.multiplyExact(count.toLong(), elementBytes.toLong()) > PortalCodec.MAX_PAYLOAD_BYTES.toLong() ->
+            "portal codec underrun: primitive array exceeds ${PortalCodec.MAX_PAYLOAD_BYTES} bytes (consider using PortalBlob for payloads > 8 MiB)"
+        Math.multiplyExact(count.toLong(), elementBytes.toLong()) > availableBytes.toLong() ->
             "portal codec underrun"
         else -> null
     }

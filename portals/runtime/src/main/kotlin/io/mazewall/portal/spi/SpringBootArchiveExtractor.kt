@@ -143,8 +143,8 @@ internal object SpringBootArchiveExtractor {
         ZipFile(normalized.toFile()).use { zip ->
             val allowlist = readEffectiveAllowlist(zip, state, includeGuests)
             val bootInfEntries = collectValidatedBootInfEntries(zip, normalized)
-            val bootInfDir by lazy { VerifiedWorkerCache.directory(state.cache.requireDir().resolve("boot-inf")) }
-            val bootInfClassesDir by lazy { VerifiedWorkerCache.directory(state.cache.requireDir().resolve("boot-inf-classes")) }
+            val bootInfDir by lazy { VerifiedWorkerCache.directory(state.cache.requireDir().resolve("boot-inf"), state.strictMode) }
+            val bootInfClassesDir by lazy { VerifiedWorkerCache.directory(state.cache.requireDir().resolve("boot-inf-classes"), state.strictMode) }
             val budget = CumulativeExtractionBudget(maxTotalExtractedBytes, normalized)
             for ((fileName, entry) in bootInfEntries.libJars) {
                 processBootInfJarEntry(
@@ -324,11 +324,7 @@ internal object SpringBootArchiveExtractor {
         strictMode: Boolean,
         trust: ClasspathTrustContext?,
     ): Path {
-        PortalClasspathSnapshots.validateRawEntryChars(archivePath, "springBootArchive")
-        val rawAbsolute = archivePath.toAbsolutePath()
-        RawPortalClasspathValidation.requireNoSymlinkChain(rawAbsolute, "springBootArchive")
-        val normalized = rawAbsolute.normalize()
-        RawPortalClasspathValidation.requireNoSymlinkChain(normalized, "springBootArchive")
+        val normalized = PortalClasspathModules.resolvePathForPolicy(archivePath, strictMode, "springBootArchive")
         require(Files.isRegularFile(normalized, NOFOLLOW_LINKS)) {
             "Spring Boot archive must be a regular non-symlink file: $normalized"
         }
@@ -346,16 +342,17 @@ internal object SpringBootArchiveExtractor {
         state: PortalClasspathResolutionState,
         includeGuests: Boolean,
     ): Set<String> {
-        val result = LinkedHashSet<String>(state.explicitAllowlist)
+        val result = LinkedHashSet<String>(state.effectiveAllowlist())
         if (!includeGuests) return result
         val embedded = zip.getEntry(BOOT_INF_CLASSES_WORKER_DEPS) ?: zip.getEntry(PortalClasspathSnapshots.WORKER_DEPS_RESOURCE)
-        val stream =
-            if (embedded != null) {
-                zip.getInputStream(embedded)
-            } else {
-                state.contractClassLoader?.getResourceAsStream(PortalClasspathSnapshots.WORKER_DEPS_RESOURCE)
+        if (embedded != null) {
+            zip.getInputStream(embedded).use { result.addAll(PortalClasspathSnapshots.parseWorkerDepsAllowlist(it)) }
+        } else {
+            val resources = state.contractClassLoader?.getResources(PortalClasspathSnapshots.WORKER_DEPS_RESOURCE)
+            while (resources != null && resources.hasMoreElements()) {
+                resources.nextElement().openStream().use { result.addAll(PortalClasspathSnapshots.parseWorkerDepsAllowlist(it)) }
             }
-        stream?.use { result.addAll(PortalClasspathSnapshots.parseWorkerDepsAllowlist(it)) }
+        }
         return result
     }
 
@@ -420,8 +417,16 @@ internal object SpringBootArchiveExtractor {
         var committed = false
         try {
             val hexDigest = streamZipEntryToFile(zip, entry, staging, budget)
-            val moduleName = if (requireModule) PortalClasspathSnapshots.readTrustedModuleName(staging) else ""
-            if (moduleName == null) return null
+            val moduleName =
+                if (requireModule) {
+                    PortalClasspathSnapshots.readTrustedModuleName(staging)
+                        ?: run {
+                            PortalClasspathSnapshots.rejectIfMergedUberJar(staging)
+                            return null
+                        }
+                } else {
+                    ""
+                }
             val destination = targetDir.resolve("$hexDigest.jar")
             val snapshot = PortalClasspathSnapshots.publishReadOnlyJar(staging, destination, hexDigest, currentUid)
             committed = true

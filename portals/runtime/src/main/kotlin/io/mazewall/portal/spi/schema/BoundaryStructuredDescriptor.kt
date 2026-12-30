@@ -17,6 +17,22 @@ internal object BoundaryStructuredDescriptor {
         require(!type.isArray) {
             "portal boundary ${context.path}: forbids array type ${type.name}; only byte[], int[], long[], float[], and double[] are allowed"
         }
+        require(type != java.io.InputStream::class.java && !java.io.InputStream::class.java.isAssignableFrom(type)) {
+            "portal boundary ${context.path}: forbids type ${type.name}; " +
+                "annotate with @PortalInputSnapshotAdapter or use PortalBlob"
+        }
+        require(type != java.nio.file.Path::class.java && !java.nio.file.Path::class.java.isAssignableFrom(type)) {
+            "portal boundary ${context.path}: forbids type ${type.name}; " +
+                "use Capability.ReadFd + PortalGrantRoots instead of raw filesystem paths"
+        }
+        require(type != java.io.File::class.java && !java.io.File::class.java.isAssignableFrom(type)) {
+            "portal boundary ${context.path}: forbids type ${type.name}; " +
+                "use Capability.ReadFd + PortalGrantRoots instead of raw filesystem paths"
+        }
+        require(!type.name.startsWith("java.time.")) {
+            "portal boundary ${context.path}: forbids type ${type.name}; " +
+                "unsupported java.time type — register a PortalTypeAdapter"
+        }
         require(!type.isInterface && !type.isPrimitive) { "portal boundary ${context.path}: forbids type ${type.name}" }
         require(!Modifier.isAbstract(type.modifiers)) { "portal boundary ${context.path}: abstract DTO ${type.name} is not constructible" }
         require(!isJdkForbidden(type)) {

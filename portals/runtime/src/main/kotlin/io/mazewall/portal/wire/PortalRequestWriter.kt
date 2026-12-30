@@ -23,7 +23,7 @@ public class PortalRequestWriter
     ) {
     init {
         require(maxBytes in 0..PortalCodec.MAX_PAYLOAD_BYTES) {
-            "portal writer maxBytes $maxBytes exceeds protocol bound ${PortalCodec.MAX_PAYLOAD_BYTES}"
+            "portal writer maxBytes $maxBytes exceeds protocol bound ${PortalCodec.MAX_PAYLOAD_BYTES}$BLOB_PAYLOAD_HINT"
         }
         require(maxCollectionElements in 0..PortalCodec.MAX_COLLECTION_ELEMENTS) {
             "portal writer maxCollectionElements $maxCollectionElements exceeds ${PortalCodec.MAX_COLLECTION_ELEMENTS}"
@@ -145,7 +145,7 @@ public class PortalRequestWriter
         checkWriterOpen(finished)
         val total = INT_BYTES.toLong() + value.size.toLong()
         if (total > remainingBytes.toLong()) {
-            limitExceeded("encoded byte array requires $total bytes, exceeding remaining budget of $remainingBytes bytes")
+            limitExceeded("encoded byte array requires $total bytes, exceeding remaining budget of $remainingBytes bytes$BLOB_PAYLOAD_HINT")
         }
         ensureCapacity(total.toInt())
         writeIntAt(buffer, position, value.size)
@@ -215,12 +215,12 @@ public class PortalRequestWriter
         checkWriterOpen(finished)
         val lowerBound = INT_BYTES.toLong() + value.length.toLong()
         if (lowerBound > remainingBytes.toLong()) {
-            limitExceeded("encoded string requires at least $lowerBound bytes, exceeding remaining budget of $remainingBytes bytes")
+            limitExceeded("encoded string requires at least $lowerBound bytes, exceeding remaining budget of $remainingBytes bytes$BLOB_PAYLOAD_HINT")
         }
         val maxDataBytes = remainingBytes - INT_BYTES
         val utf8Bytes = measureUtf8Bytes(value, maxDataBytes)
         if (utf8Bytes < 0) {
-            limitExceeded("encoded string UTF-8 length exceeds remaining budget of $maxDataBytes bytes")
+            limitExceeded("encoded string UTF-8 length exceeds remaining budget of $maxDataBytes bytes$BLOB_PAYLOAD_HINT")
         }
         ensureCapacity(INT_BYTES + utf8Bytes)
         writeIntAt(buffer, position, utf8Bytes)
@@ -387,7 +387,7 @@ public class PortalRequestWriter
         }
         val minBytesRequired = INT_BYTES.toLong() + declaredSize.toLong() * minBytesPerElement
         if (minBytesRequired > remainingBytes.toLong()) {
-            limitExceeded("encoded $kindLabel requires at least $minBytesRequired bytes, exceeding remaining budget of $remainingBytes bytes")
+            limitExceeded("encoded $kindLabel requires at least $minBytesRequired bytes, exceeding remaining budget of $remainingBytes bytes$BLOB_PAYLOAD_HINT")
         }
         return declaredSize
     }
@@ -397,7 +397,7 @@ public class PortalRequestWriter
         require(additional >= 0) { "negative encoded length $additional" }
         val required = position.toLong() + additional.toLong()
         if (required > maxBytes.toLong()) {
-            limitExceeded("encoded portal payload requires $required bytes, exceeding limit of $maxBytes bytes")
+            limitExceeded("encoded portal payload requires $required bytes, exceeding limit of $maxBytes bytes$BLOB_PAYLOAD_HINT")
         }
         if (required > buffer.size.toLong()) {
             val doubled = buffer.size.toLong() * 2L
@@ -420,6 +420,8 @@ public class PortalRequestWriter
         internal const val SNAPSHOT_MODE_MEMFD: Byte = 1
         internal const val BLOB_MODE_INLINE: Byte = 0
         internal const val BLOB_MODE_MEMFD: Byte = 1
+        internal const val BLOB_MODE_DEV_FILE: Byte = 2
+        private const val BLOB_PAYLOAD_HINT: String = " (consider using PortalBlob for payloads > 8 MiB)"
         private const val DEFAULT_INITIAL_CAPACITY: Int = 256
         private const val SNAPSHOT_SCRATCH_BYTES: Int = 8_192
         private const val SHORT_BYTES: Int = 2
@@ -441,7 +443,7 @@ public class PortalRequestWriter
             block: () -> T,
         ): T {
             require(maxBytes in 0..PortalCodec.MAX_PAYLOAD_BYTES) {
-                "portal reply limit $maxBytes exceeds protocol bound ${PortalCodec.MAX_PAYLOAD_BYTES}"
+                "portal reply limit $maxBytes exceeds protocol bound ${PortalCodec.MAX_PAYLOAD_BYTES}$BLOB_PAYLOAD_HINT"
             }
             return ScopedValue.where(replyByteLimit, maxBytes).call<T, Throwable> { block() }
         }
