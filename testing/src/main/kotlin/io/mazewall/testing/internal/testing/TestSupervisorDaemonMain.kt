@@ -97,7 +97,12 @@ internal object TestSupervisorDaemonMain {
                 println(DAEMON_READY_SENTINEL)
                 System.out.flush()
                 val hello = readTestHello(native, clientFd, pinnedParent.pidfd) ?: return
-                val daemonMode = TestSupervisorDaemonMode(native)
+                val daemonMode =
+                    TestSupervisorDaemonMode(
+                        native = native,
+                        parentPid = pinnedParent.pid,
+                        initialJimageFd = hello.jimageFd,
+                    )
                 val listenerFd =
                     checkNotNull(SupervisorSocketUtils.recvDescriptor(clientFd, FileDescriptorRole.SeccompNotif, native)) {
                         "Failed to receive seccomp listener FD in TestSupervisorDaemonMain"

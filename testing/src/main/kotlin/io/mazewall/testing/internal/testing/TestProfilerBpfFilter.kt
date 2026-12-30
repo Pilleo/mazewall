@@ -1,6 +1,7 @@
 package io.mazewall.testing.internal.testing
 
 import io.mazewall.ffi.Layouts
+import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
@@ -43,10 +44,23 @@ internal object TestProfilerBpfFilter {
     private const val PROT_EXEC = 0x4
     private const val FD_NEGATIVE_SIGN_BIT = Int.MIN_VALUE
 
-    fun compile(arch: Arch): BpfProgram<BpfStatus.Verified> {
+    fun compile(
+        arch: Arch,
+        jimageFd: Int = -1,
+    ): BpfProgram<BpfStatus.Verified> {
         val futexRule = buildFutexRule(arch)
         val mmapRule = buildMmapRule(arch)
-        val customRules = listOfNotNull(futexRule, mmapRule)
+        val jimageRules =
+            if (jimageFd >= 0) {
+                listOfNotNull(
+                    buildJimageCloseRule(arch, jimageFd),
+                    buildJimageDupRule(arch, jimageFd),
+                    buildJimageCloseRangeRule(jimageFd),
+                )
+            } else {
+                emptyList()
+            }
+        val customRules = listOfNotNull(futexRule, mmapRule) + jimageRules
         val notifyNumbers =
             TestSyscallCatalog.monitored
                 .asSequence()
@@ -122,6 +136,67 @@ internal object TestProfilerBpfFilter {
             mark(checkFdLabel)
             loadAbsolute(fdOffset)
             jumpIfSet(FD_NEGATIVE_SIGN_BIT, jt = allowLabel)
+            notifyUser()
+            mark(allowLabel)
+            allow()
+        }
+    }
+
+    private fun buildJimageCloseRule(
+        arch: Arch,
+        jimageFd: Int,
+    ): BpfCustomRule? {
+        val closeNr = Syscall.CLOSE.numberFor(arch)
+        if (closeNr < 0) return null
+        val fdOffset = Layouts.SECCOMP_DATA_ARGS_OFFSET.toInt()
+        return BpfCustomRule(syscallNumbers = listOf(closeNr), label = "test_jimage_close") {
+            val notifyLabel = nextLabel("jimage_close_notify")
+            val allowLabel = nextLabel("jimage_close_allow")
+            loadAbsolute(fdOffset)
+            jumpIfEqual(jimageFd, jt = notifyLabel, jf = allowLabel)
+            mark(notifyLabel)
+            notifyUser()
+            mark(allowLabel)
+            allow()
+        }
+    }
+
+    private fun buildJimageDupRule(
+        arch: Arch,
+        jimageFd: Int,
+    ): BpfCustomRule? {
+        val dupNumbers =
+            listOf(JimageFdTracker.dup2SyscallNumber(arch), JimageFdTracker.dup3SyscallNumber(arch))
+                .filter { it >= 0 }
+        if (dupNumbers.isEmpty()) return null
+        val newFdOffset = Layouts.SECCOMP_DATA_ARGS_OFFSET.toInt() + ARG_STRIDE_BYTES
+        return BpfCustomRule(syscallNumbers = dupNumbers, label = "test_jimage_dup") {
+            val notifyLabel = nextLabel("jimage_dup_notify")
+            val allowLabel = nextLabel("jimage_dup_allow")
+            loadAbsolute(newFdOffset)
+            jumpIfEqual(jimageFd, jt = notifyLabel, jf = allowLabel)
+            mark(notifyLabel)
+            notifyUser()
+            mark(allowLabel)
+            allow()
+        }
+    }
+
+    private fun buildJimageCloseRangeRule(jimageFd: Int): BpfCustomRule {
+        val firstOffset = Layouts.SECCOMP_DATA_ARGS_OFFSET.toInt()
+        val lastOffset = Layouts.SECCOMP_DATA_ARGS_OFFSET.toInt() + ARG_STRIDE_BYTES
+        val flagsOffset = Layouts.SECCOMP_DATA_ARGS_OFFSET.toInt() + 2 * ARG_STRIDE_BYTES
+        return BpfCustomRule(syscallNumbers = listOf(NativeConstants.SYS_CLOSE_RANGE.toInt()), label = "test_jimage_close_range") {
+            val notifyLabel = nextLabel("jimage_cr_notify")
+            val allowLabel = nextLabel("jimage_cr_allow")
+            loadAbsolute(flagsOffset)
+            jumpIfSet(NativeConstants.CLOSE_RANGE_CLOEXEC, jt = allowLabel)
+            loadAbsolute(firstOffset)
+            jumpIfGreaterThan(jimageFd, jt = allowLabel)
+            loadAbsolute(lastOffset)
+            jumpIfGreaterThan(jimageFd, jt = notifyLabel)
+            jumpIfEqual(jimageFd, jt = notifyLabel, jf = allowLabel)
+            mark(notifyLabel)
             notifyUser()
             mark(allowLabel)
             allow()

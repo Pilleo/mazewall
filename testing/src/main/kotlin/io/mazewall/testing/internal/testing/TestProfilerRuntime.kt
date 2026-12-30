@@ -420,11 +420,13 @@ internal object TestProfilerRuntime {
             lifecycleGate.ensureUsable()
             val supervisor = TestSupervisorLauncher.launch(native)
             val inspector = TestInspectorBridge(native, arch)
+            val discoveredJimage = JimageFdDiscovery.discover(native)
+            val jimageFd = discoveredJimage?.fd ?: -1
             val clientFd =
                 try {
                     lifecycleGate.ensureUsable()
                     val inspectorTid = inspector.startAndCaptureTid()
-                    val fd = installFilterAndHandshake(native, arch, supervisor.parentSock, inspectorTid, samplerTid)
+                    val fd = installFilterAndHandshake(native, arch, supervisor.parentSock, inspectorTid, samplerTid, jimageFd)
                     tsyncInstalled = true
                     fd
                 } finally {
@@ -433,7 +435,7 @@ internal object TestProfilerRuntime {
                         supervisor.retire()
                     }
                 }
-            return completePostTsyncStartup(native, supervisor, inspector, clientFd, lifecycleGate, shutdownHookHandle, ::shutdown)
+            return completePostTsyncStartup(native, supervisor, inspector, clientFd, lifecycleGate, shutdownHookHandle, ::shutdown, discoveredJimage)
         } finally {
             if (!tsyncInstalled && samplerStarted) {
                 LiveStackCorrelator.stopSamplerForShutdown()
@@ -452,15 +454,11 @@ internal object TestProfilerRuntime {
         clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         inspectorTid: Int,
         samplerTid: Int,
+        jimageFd: Int,
     ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> =
-        installTwoStepFilterAndHandshake(
-            native = native,
-            arch = arch,
-            clientFd = clientFd,
-            inspectorTid = inspectorTid,
-            samplerTid = samplerTid,
-            onListenerUnavailable = { msg -> cachedListenerFailure = msg },
-        )
+        installTwoStepFilterAndHandshake(native, arch, clientFd, inspectorTid, samplerTid, jimageFd) { msg ->
+            cachedListenerFailure = msg
+        }
 }
 
 private const val HANDSHAKE_TIMEOUT_MS = 10_000L
@@ -479,10 +477,11 @@ private fun installTwoStepFilterAndHandshake(
     clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
     inspectorTid: Int,
     samplerTid: Int,
+    jimageFd: Int,
     onListenerUnavailable: (String) -> Unit,
 ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
-    sendHello(native, clientFd, inspectorTid, samplerTid)
-    val testFilter = TestProfilerBpfFilter.compile(arch)
+    sendHello(native, clientFd, inspectorTid, samplerTid, jimageFd)
+    val testFilter = TestProfilerBpfFilter.compile(arch, jimageFd)
     val dummyAllow = TestProfilerBpfFilter.compileDummyAllow(arch)
     val handshake = TsyncHandshakeState()
     val futexNr = Syscall.FUTEX.numberFor(arch).toLong()
@@ -737,8 +736,9 @@ private fun sendHello(
     clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
     inspectorTid: Int,
     samplerTid: Int,
+    jimageFd: Int,
 ) {
-    val helloBytes = TestSupervisorProtocol.encodeHello(TestSupervisorHello(inspectorTid, samplerTid))
+    val helloBytes = TestSupervisorProtocol.encodeHello(TestSupervisorHello(inspectorTid, samplerTid, jimageFd))
     NativeArena.ofConfined().use { arena ->
         val helloSeg = arena.allocate(helloBytes.size.toLong())
         ManagedSegment.copy(helloBytes, 0, helloSeg, 0L, helloBytes.size)

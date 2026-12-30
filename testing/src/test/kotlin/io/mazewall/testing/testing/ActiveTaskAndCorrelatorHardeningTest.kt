@@ -583,6 +583,38 @@ class ActiveTaskAndCorrelatorHardeningTest {
         assertEquals(20, dir.tidFor("ForkJoinPool-1-worker-3"))
     }
 
+    @Test
+    fun `lookupAlivePlatformBinding and boundPlatformThreads skip closed entries`() {
+        ActiveTaskRegistry.clearForTest()
+        val selfTid =
+            LinuxNative
+                .snapshot()
+                .process
+                .gettid()
+                .value
+        val current = Thread.currentThread()
+        try {
+            ActiveTaskRegistry.runInScope { scopeId ->
+                val outer = ActiveTaskRegistry.enterTask(scopeId)
+                assertTrue(current in ActiveTaskRegistry.boundPlatformThreads())
+                val activeCorr = ActiveTaskRegistry.resolveAtFreeze(selfTid, captureStack = false, resolveUnregisteredPlatform = false)
+                assertTrue(activeCorr.isTaskActive)
+                assertEquals(scopeId, activeCorr.scopeId)
+
+                outer.close()
+                // runInScope's own owner binding stays active until the scope exits.
+                val enclosingCorr = ActiveTaskRegistry.resolveAtFreeze(selfTid, captureStack = false, resolveUnregisteredPlatform = false)
+                assertTrue(enclosingCorr.isTaskActive)
+                assertEquals(scopeId, enclosingCorr.scopeId)
+            }
+            assertFalse(current in ActiveTaskRegistry.boundPlatformThreads())
+            val closedCorr = ActiveTaskRegistry.resolveAtFreeze(selfTid, captureStack = false, resolveUnregisteredPlatform = false)
+            assertFalse(closedCorr.isTaskActive)
+        } finally {
+            ActiveTaskRegistry.clearForTest()
+        }
+    }
+
     private fun awaitState(
         thread: Thread,
         expected: Thread.State,

@@ -19,14 +19,18 @@ import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.close
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.Syscall
+import io.mazewall.testing.internal.testing.JimageFdDiscovery
+import io.mazewall.testing.internal.testing.JimageFdTracker
 import io.mazewall.testing.internal.testing.SupervisorCommand
 import io.mazewall.testing.internal.testing.SupervisorEvent
 import io.mazewall.testing.internal.testing.TestSupervisorDaemonMode
 import io.mazewall.testing.internal.testing.TestSupervisorProtocol
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayOutputStream
+import java.nio.charset.StandardCharsets
 import java.util.ArrayDeque
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
@@ -210,13 +214,15 @@ class TestSupervisorSessionTest {
 
     @Test
     fun `roundtrips every TestSupervisorProtocol command, event, HELLO, fragmented stream, and rejects malformed bytes`() {
-        val helloBytes = TestSupervisorProtocol.encodeHello(
-            io.mazewall.testing.internal.testing
-            .TestSupervisorHello(123, 456),
-        )
+        val helloBytes =
+            TestSupervisorProtocol.encodeHello(
+                io.mazewall.testing.internal.testing
+                    .TestSupervisorHello(123, 456, 9),
+            )
         val decodedHello = TestSupervisorProtocol.decodeHello(helloBytes)
         assertEquals(123, decodedHello.inspectorTid)
         assertEquals(456, decodedHello.samplerTid)
+        assertEquals(9, decodedHello.jimageFd)
         org.junit.jupiter.api
             .assertThrows<IllegalArgumentException> { TestSupervisorProtocol.decodeHello(ByteArray(4)) }
         org.junit.jupiter.api
@@ -230,6 +236,7 @@ class TestSupervisorSessionTest {
                 SupervisorCommand.ReleaseNotifs(longArrayOf(1L, 2L, 3L)),
                 SupervisorCommand.QueryFutex(requestId = 9L, tids = listOf(10, 20)),
                 SupervisorCommand.EnterPassThrough,
+                SupervisorCommand.RevokeJimageFd,
             )
         val decoder = TestSupervisorProtocol.FrameStreamDecoder()
         for (cmd in commands) {
@@ -315,6 +322,118 @@ class TestSupervisorSessionTest {
         }
     }
 
+    @Test
+    fun `fast-continues jimage pread64 in parent process and revokes permanently on close, dup, close_range, or command`() {
+        val arch = Arch.current()
+        val pread64Nr = Syscall.PREAD64.numberFor(arch)
+        val pwrite64Nr = Syscall.PWRITE64.numberFor(arch)
+        val openatNr = Syscall.OPENAT.numberFor(arch)
+        val readNr = Syscall.READ.numberFor(arch)
+        val mmapNr = Syscall.MMAP.numberFor(arch)
+        val closeNr = Syscall.CLOSE.numberFor(arch)
+        val dup2Nr = JimageFdTracker.dup2SyscallNumber(arch)
+        val dup3Nr = JimageFdTracker.dup3SyscallNumber(arch)
+        val closeRangeNr = NativeConstants.SYS_CLOSE_RANGE.toInt()
+        val statusResults =
+            java.util.concurrent.ConcurrentHashMap<String, LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>>()
+        statusResults["/proc/4242/task/4243/status"] = LinuxNative.SyscallResult.Success(100L)
+        statusResults["/proc/4242/task/4244/status"] = LinuxNative.SyscallResult.Success(100L)
+        statusResults["/proc/4242/task/5000/status"] = LinuxNative.SyscallResult.Error(NativeConstants.ENOENT, -1L)
+        statusResults["/proc/4242/task/6000/status"] = LinuxNative.SyscallResult.Error(NativeConstants.EACCES, -1L)
+        val openHandler: (String) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+            { path -> statusResults[path] ?: LinuxNative.SyscallResult.Error(NativeConstants.ENOENT, -1L) }
+
+        MockSupervisorHarness(
+            arch = arch,
+            parentPid = 4242,
+            initialJimageFd = 9,
+            initialBypassTids = setOf(4244),
+            openHandler = openHandler,
+        ).use { h ->
+            h.sendAndSync(SupervisorCommand.SetMode(ruleMask = 1, forwardFutex = false, resetFutexCounts = true), requestId = 1L)
+
+            // 1. Parent thread pread64(9) bypasses IPC; high-bit spoof and other syscalls forward normally.
+            h.enqueueNotif(FakeNotif(id = 800L, pid = 4243, nr = pread64Nr, args = longArrayOf(9L, 0L, 128L, 0L, 0L, 0L)))
+            h.awaitCondition { h.hasReply(800L) }
+            assertEquals(NativeConstants.SECCOMP_USER_NOTIF_FLAG_CONTINUE.toInt(), h.replyFlags(800L))
+            assertTrue(!h.hasNotifEvent(800L))
+
+            h.enqueueNotif(FakeNotif(id = 801L, pid = 4243, nr = pread64Nr, args = longArrayOf(0x1_0000_0009L, 0L, 128L, 0L, 0L, 0L)))
+            h.enqueueNotif(FakeNotif(id = 802L, pid = 4243, nr = pwrite64Nr, args = longArrayOf(9L, 0L, 128L, 0L, 0L, 0L)))
+            h.enqueueNotif(FakeNotif(id = 803L, pid = 4243, nr = openatNr, args = longArrayOf(9L, 0L, 0L, 0L, 0L, 0L)))
+            h.enqueueNotif(FakeNotif(id = 804L, pid = 4243, nr = readNr, args = longArrayOf(9L, 0L, 128L, 0L, 0L, 0L)))
+            h.enqueueNotif(FakeNotif(id = 805L, pid = 4243, nr = mmapNr, args = longArrayOf(0L, 4096L, 1L, 2L, 9L, 0L)))
+            h.awaitCondition {
+                h.hasNotifEvent(801L) && h.hasNotifEvent(802L) && h.hasNotifEvent(803L) && h.hasNotifEvent(804L) && h.hasNotifEvent(805L)
+            }
+
+            // 2. Forked child (ENOENT) neither bypasses pread64 nor revokes parent's jimageFd on close(9).
+            h.enqueueNotif(FakeNotif(id = 806L, pid = 5000, nr = pread64Nr, args = longArrayOf(9L, 0L, 128L, 0L, 0L, 0L)))
+            h.enqueueNotif(FakeNotif(id = 807L, pid = 5000, nr = closeNr, args = longArrayOf(9L, 0L, 0L, 0L, 0L, 0L)))
+            h.enqueueNotif(FakeNotif(id = 808L, pid = 4243, nr = pread64Nr, args = longArrayOf(9L, 0L, 128L, 0L, 0L, 0L)))
+            h.awaitCondition { h.hasNotifEvent(806L) && h.hasReply(807L) && h.hasReply(808L) }
+            assertTrue(!h.hasNotifEvent(808L), "Forked child close(9) must not revoke parent jimageFd")
+
+            // 3. close_range with CLOSE_RANGE_CLOEXEC does NOT revoke.
+            h.enqueueNotif(
+                FakeNotif(
+                    id = 809L,
+                    pid = 4243,
+                    nr = closeRangeNr,
+                    args = longArrayOf(3L, 0xFFFF_FFFFL, NativeConstants.CLOSE_RANGE_CLOEXEC.toLong(), 0L, 0L, 0L),
+                ),
+            )
+            h.enqueueNotif(FakeNotif(id = 810L, pid = 4243, nr = pread64Nr, args = longArrayOf(9L, 0L, 128L, 0L, 0L, 0L)))
+            h.awaitCondition { h.hasReply(809L) && h.hasReply(810L) }
+            assertTrue(!h.hasNotifEvent(810L))
+
+            // 4. close(9) even while ruleMask == 0 and from a bypassed TID revokes permanently.
+            h.sendAndSync(SupervisorCommand.SetMode(ruleMask = 0, forwardFutex = false, resetFutexCounts = false), requestId = 2L)
+            h.enqueueNotif(FakeNotif(id = 811L, pid = 4244, nr = closeNr, args = longArrayOf(9L, 0L, 0L, 0L, 0L, 0L)))
+            h.awaitCondition { h.hasReply(811L) }
+            h.sendAndSync(SupervisorCommand.SetMode(ruleMask = 1, forwardFutex = false, resetFutexCounts = false), requestId = 3L)
+            h.enqueueNotif(FakeNotif(id = 812L, pid = 4243, nr = pread64Nr, args = longArrayOf(9L, 0L, 128L, 0L, 0L, 0L)))
+            h.awaitCondition { h.hasNotifEvent(812L) }
+        }
+
+        // 5. dup2/dup3, non-cloexec close_range, EACCES membership, and RevokeJimageFd all revoke fail-closed.
+        val revokers =
+            buildList {
+                if (dup2Nr >= 0) add(FakeNotif(id = 900L, pid = 4243, nr = dup2Nr, args = longArrayOf(5L, 9L, 0L, 0L, 0L, 0L)))
+                add(FakeNotif(id = 901L, pid = 4243, nr = dup3Nr, args = longArrayOf(5L, 9L, 0L, 0L, 0L, 0L)))
+                add(FakeNotif(id = 902L, pid = 4243, nr = closeRangeNr, args = longArrayOf(3L, 0xFFFF_FFFFL, 0L, 0L, 0L, 0L)))
+                add(FakeNotif(id = 903L, pid = 6000, nr = closeNr, args = longArrayOf(9L, 0L, 0L, 0L, 0L, 0L)))
+            }
+        revokers.forEachIndexed { idx, revoker ->
+            MockSupervisorHarness(arch = arch, parentPid = 4242, initialJimageFd = 9, openHandler = openHandler).use { h ->
+                h.sendAndSync(SupervisorCommand.SetMode(ruleMask = 1, forwardFutex = false, resetFutexCounts = true), requestId = 1L)
+                h.enqueueNotif(revoker)
+                h.awaitCondition { h.hasReply(revoker.id) }
+                val probeId = 950L + idx
+                h.enqueueNotif(FakeNotif(id = probeId, pid = 4243, nr = pread64Nr, args = longArrayOf(9L, 0L, 128L, 0L, 0L, 0L)))
+                h.awaitCondition { h.hasNotifEvent(probeId) }
+            }
+        }
+        MockSupervisorHarness(arch = arch, parentPid = 4242, initialJimageFd = 9, openHandler = openHandler).use { h ->
+            h.sendAndSync(SupervisorCommand.SetMode(ruleMask = 1, forwardFutex = false, resetFutexCounts = true), requestId = 1L)
+            h.sendAndSync(SupervisorCommand.RevokeJimageFd, requestId = 2L)
+            h.enqueueNotif(FakeNotif(id = 990L, pid = 4243, nr = pread64Nr, args = longArrayOf(9L, 0L, 128L, 0L, 0L, 0L)))
+            h.awaitCondition { h.hasNotifEvent(990L) }
+        }
+    }
+
+    @Test
+    fun `JimageFdDiscovery finds readable lib modules fd in current JVM and rejects blank or missing paths`() {
+        val realNative = LinuxNative.snapshot()
+        val discovered = checkNotNull(JimageFdDiscovery.discover(realNative))
+        assertTrue(discovered.fd >= 0)
+        assertTrue(discovered.realPath.endsWith("/lib/modules"))
+        assertTrue(JimageFdDiscovery.verifyUnchanged(realNative, discovered))
+        assertNull(JimageFdDiscovery.resolveJimageRealPath(null))
+        assertNull(JimageFdDiscovery.resolveJimageRealPath("   "))
+        assertNull(JimageFdDiscovery.resolveJimageRealPath("/nonexistent/mazewall-jdk-home"))
+    }
+
     private fun verifyBypass(
         h: MockSupervisorHarness,
         writeNr: Int,
@@ -392,6 +511,9 @@ class TestSupervisorSessionTest {
         private val continuousPid: Int = 0,
         private val nextNotifId: AtomicLong = AtomicLong(1L),
         private val onEnterPassThrough: () -> Unit = {},
+        parentPid: Int = -1,
+        initialJimageFd: Int = -1,
+        private val openHandler: ((String) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>)? = null,
     ) : AutoCloseable {
         private val socketHup = AtomicBoolean(false)
         private val parentExited = AtomicBoolean(false)
@@ -416,7 +538,17 @@ class TestSupervisorSessionTest {
 
         init {
             wireEngineCallbacks()
-            val mode = TestSupervisorDaemonMode(engine, clockNanos = clockNanos, arch = arch)
+            if (openHandler != null) {
+                engine.fileSystem.onOpen = { path, _, _ -> openHandler.invoke(readCString(path)) }
+            }
+            val mode =
+                TestSupervisorDaemonMode(
+                    native = engine,
+                    clockNanos = clockNanos,
+                    arch = arch,
+                    parentPid = parentPid,
+                    initialJimageFd = initialJimageFd,
+                )
             thread =
                 Thread({
                     try {
@@ -654,6 +786,15 @@ class TestSupervisorSessionTest {
                 revents = revents or NativeConstants.POLLIN.toInt()
             }
             return revents
+        }
+
+        private fun readCString(seg: ManagedSegment): String {
+            val maxBytes = seg.byteSize().toInt().coerceAtMost(4096)
+            val bytes = ByteArray(maxBytes)
+            ManagedSegment.copy(seg, 0L, bytes, 0, maxBytes)
+            val nulIdx = bytes.indexOf(0.toByte())
+            val len = if (nulIdx >= 0) nulIdx else bytes.size
+            return String(bytes, 0, len, StandardCharsets.UTF_8)
         }
     }
 
