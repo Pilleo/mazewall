@@ -31,46 +31,12 @@ import io.mazewall.platform.syscall.Syscall
 import io.mazewall.seccomp.BpfProgram
 import io.mazewall.seccomp.BpfStatus
 import io.mazewall.testing.api.OnUnsupportedPlatform
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 // @ref: docs/architecture/proposal-testing-profiler.md
-
-internal object InternalSnapshotGuard {
-    private val activeDepths = ConcurrentHashMap<Long, AtomicInteger>()
-    private val activePlatformTids = ConcurrentHashMap<Int, AtomicInteger>()
-
-    fun isActive(
-        logicalThreadId: Long,
-        tid: Int = -1,
-    ): Boolean {
-        val logicalActive = logicalThreadId > 0L && (activeDepths[logicalThreadId]?.get() ?: 0) > 0
-        val tidActive = tid > 0 && (activePlatformTids[tid]?.get() ?: 0) > 0
-        return logicalActive || tidActive
-    }
-
-    fun <T> guarded(block: () -> T): T {
-        val logicalId = Thread.currentThread().threadId()
-        val osTid = ActiveTaskRegistry.currentPlatformTidOrNull()
-        val logicalCounter = activeDepths.computeIfAbsent(logicalId) { AtomicInteger(0) }
-        logicalCounter.incrementAndGet()
-        val tidEntry = osTid?.let { it to activePlatformTids.computeIfAbsent(it) { AtomicInteger(0) } }
-        tidEntry?.second?.incrementAndGet()
-        return try {
-            block()
-        } finally {
-            if (tidEntry != null && tidEntry.second.decrementAndGet() <= 0) {
-                activePlatformTids.remove(tidEntry.first, tidEntry.second)
-            }
-            if (logicalCounter.decrementAndGet() <= 0) {
-                activeDepths.remove(logicalId, logicalCounter)
-            }
-        }
-    }
-}
 
 /**
  * Install-once multiplexed `seccomp_unotify` runtime driving `TestSupervisorDaemonMain --fd3`.
@@ -267,6 +233,49 @@ internal object TestProfilerRuntime {
             },
             setActiveHandler = { session.activeHandler.set(it) },
             block = block,
+        )
+    }
+
+    fun openActiveHandler(
+        ruleMask: Int,
+        forwardFutex: Boolean,
+        resetFutexCounts: Boolean = false,
+        handler: InspectedNotifHandler,
+    ): ScopeToken {
+        val session = ensureStarted()
+        return scopeCoordinator.openActiveScope(
+            ruleMask = ruleMask,
+            forwardFutex = forwardFutex,
+            resetFutexCounts = resetFutexCounts,
+            handler = handler,
+            applyMode = { mask, futex, reset -> session.setModeAndSync(mask, futex, reset) },
+            drainSync = {
+                val _ = session.queryFutexCounts(emptyList())
+            },
+            setActiveHandler = { session.activeHandler.set(it) },
+        )
+    }
+
+    fun verifyActiveScopeTop(token: ScopeToken) {
+        scopeCoordinator.verifyTopOfStack(token)
+    }
+
+    fun closeActiveHandler(
+        token: ScopeToken,
+        primaryFailure: Throwable? = null,
+    ) {
+        val session =
+            checkNotNull(sessionRef.get()) {
+                "Cannot close active TestProfiler scope: supervisor session is not running."
+            }
+        scopeCoordinator.closeActiveScope(
+            token = token,
+            applyMode = { mask, futex, reset -> session.setModeAndSync(mask, futex, reset) },
+            drainSync = {
+                val _ = session.queryFutexCounts(emptyList())
+            },
+            setActiveHandler = { session.activeHandler.set(it) },
+            primaryFailure = primaryFailure,
         )
     }
 

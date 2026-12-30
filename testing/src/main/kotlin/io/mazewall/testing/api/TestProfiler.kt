@@ -7,6 +7,7 @@ import io.mazewall.platform.function.ThrowingRunnable
 import io.mazewall.testing.internal.testing.ActiveTaskRegistry
 import io.mazewall.testing.internal.testing.ContentionBudgetRunner
 import io.mazewall.testing.internal.testing.IoBoundaryEvaluator
+import io.mazewall.testing.internal.testing.IoBoundarySession
 import io.mazewall.testing.internal.testing.NonBlockingPurityEvaluator
 import io.mazewall.testing.internal.testing.SyscallBarrierCoordinator
 import io.mazewall.testing.internal.testing.SyscallFaultCoordinator
@@ -18,6 +19,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Future
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
+import java.util.function.Consumer
 
 // @ref: docs/architecture/proposal-testing-profiler.md
 
@@ -317,6 +319,31 @@ public object TestProfiler {
         } else {
             IoBoundaryEvaluator.execute(spec) { block.call() }
         }
+
+    /**
+     * Opens a non-lexical I/O boundary verification window suitable for `@BeforeEach` / `@AfterEach`
+     * lifecycles. Close on the opener thread in strict LIFO order via [IoBoundaryHandle.end] or
+     * [IoBoundaryHandle.abort] (or Java `try-with-resources`).
+     *
+     * Returns a no-op handle (`scopeId = 0L`, `isSkipped = true`) if skipped via [OnUnsupportedPlatform]
+     * without `org.opentest4j` on the classpath.
+     */
+    @JvmStatic
+    public fun beginIoBoundary(spec: IoBoundarySpec): IoBoundaryHandle {
+        if (!TestProfilerRuntime.checkPlatformGate(spec.onUnsupportedPlatform)) return IoBoundarySession.skippedHandle()
+        if (spec.maxDbBytesTransferred != null && !TestProfilerRuntime.checkLayer1ByteBudgetGate(spec.onUnsupportedPlatform)) {
+            return IoBoundarySession.skippedHandle()
+        }
+        return IoBoundarySession.begin(spec)
+    }
+
+    /** Convenience overload configuring [IoBoundarySpec.Builder] before opening a non-lexical [IoBoundaryHandle]. */
+    @JvmStatic
+    public fun beginIoBoundary(configure: Consumer<IoBoundarySpec.Builder>): IoBoundaryHandle {
+        val builder = IoBoundarySpec.builder()
+        configure.accept(builder)
+        return beginIoBoundary(builder.build())
+    }
 
     /**
      * Asserts non-blocking carrier/event-loop purity (Feature 3) around [block].

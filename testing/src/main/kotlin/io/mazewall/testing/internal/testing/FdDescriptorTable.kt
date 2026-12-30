@@ -502,7 +502,7 @@ internal class FdDescriptorTable(
                     return false
                 }
             return roots.any { rawRoot ->
-                if (rawRoot.isEmpty()) {
+                if (rawRoot.isEmpty() || rawRoot == "/") {
                     false
                 } else {
                     val root = if (rawRoot.endsWith('/')) rawRoot else "$rawRoot/"

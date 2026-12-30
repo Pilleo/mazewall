@@ -146,11 +146,24 @@ public abstract interface class io/mazewall/testing/api/IntThrowingConsumer {
 	public abstract fun accept (I)V
 }
 
+public abstract interface class io/mazewall/testing/api/IoBoundaryHandle : java/lang/AutoCloseable {
+	public abstract fun abort ()V
+	public fun close ()V
+	public abstract fun end ()V
+	public abstract fun getScopeId ()J
+	public abstract fun isSkipped ()Z
+}
+
+public final class io/mazewall/testing/api/IoBoundaryHandle$DefaultImpls {
+	public static fun close (Lio/mazewall/testing/api/IoBoundaryHandle;)V
+}
+
 public final class io/mazewall/testing/api/IoBoundarySpec {
 	public static final field Companion Lio/mazewall/testing/api/IoBoundarySpec$Companion;
 	public static final fun builder ()Lio/mazewall/testing/api/IoBoundarySpec$Builder;
 	public final fun getAllowFileBackedMmap ()Z
 	public final fun getAllowIoUring ()Z
+	public final fun getAllowedReadOnlyPathPrefixes ()Ljava/util/Set;
 	public final fun getCaptureStackTraces ()Z
 	public final fun getDbPorts ()Ljava/util/Set;
 	public final fun getDbUnixPrefixes ()Ljava/util/Set;
@@ -176,6 +189,8 @@ public final class io/mazewall/testing/api/IoBoundarySpec$Builder {
 	public final fun allowIoUring ()Lio/mazewall/testing/api/IoBoundarySpec$Builder;
 	public final fun allowIoUring (Z)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
 	public static synthetic fun allowIoUring$default (Lio/mazewall/testing/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun allowReadOnlyPathPrefixes (Ljava/util/Collection;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
+	public final fun allowReadOnlyPathPrefixes ([Ljava/lang/String;)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
 	public final fun build ()Lio/mazewall/testing/api/IoBoundarySpec;
 	public final fun captureStackTraces ()Lio/mazewall/testing/api/IoBoundarySpec$Builder;
 	public final fun captureStackTraces (Z)Lio/mazewall/testing/api/IoBoundarySpec$Builder;
@@ -623,6 +638,8 @@ public final class io/mazewall/testing/api/TestProfiler {
 	public static final fun assertIoBoundaryValue (Lio/mazewall/testing/api/IoBoundarySpec;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
 	public static final fun assertNonBlockingThreads (Lio/mazewall/testing/api/NonBlockingSpec;Lio/mazewall/platform/function/ThrowingRunnable;)V
 	public static final fun assertNonBlockingThreadsValue (Lio/mazewall/testing/api/NonBlockingSpec;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
+	public static final fun beginIoBoundary (Lio/mazewall/testing/api/IoBoundarySpec;)Lio/mazewall/testing/api/IoBoundaryHandle;
+	public static final fun beginIoBoundary (Ljava/util/function/Consumer;)Lio/mazewall/testing/api/IoBoundaryHandle;
 	public static final fun callInTask (JLjava/util/concurrent/Callable;)Ljava/lang/Object;
 	public static final fun callInTask (Ljava/util/concurrent/Callable;)Ljava/lang/Object;
 	public static final fun currentScopeId ()J

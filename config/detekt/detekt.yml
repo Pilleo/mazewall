@@ -185,7 +185,7 @@ complexity:
         ignoreStringsRegex: "$^"
     TooManyFunctions:
         active: true
-        excludes: ["**/test/**", "**/androidTest/**", "**/commonTest/**", "**/jvmTest/**", "**/androidUnitTest/**", "**/androidInstrumentedTest/**", "**/jsTest/**", "**/iosTest/**", "**/PolicyBuilder.kt", "**/WorkerPolicyBuilder.kt"]
+        excludes: ["**/test/**", "**/androidTest/**", "**/commonTest/**", "**/jvmTest/**", "**/androidUnitTest/**", "**/androidInstrumentedTest/**", "**/jsTest/**", "**/iosTest/**", "**/PolicyBuilder.kt", "**/WorkerPolicyBuilder.kt", "**/TestProfiler.kt"]
         allowedFunctionsPerFile: 30
         allowedFunctionsPerClass: 30
         allowedFunctionsPerInterface: 30
@@ -653,6 +653,7 @@ standard-library:
             - "io.mazewall.profiler.api.HotSpotProfilingSession"
             - "io.mazewall.profiler.api.MazewallProfiler"
             - "io.mazewall.profiler.api.ProfiledExecutor"
+            - "io.mazewall.testing.api.IoBoundaryHandle"
             - "io.mazewall.testing.api.ScopeHandle"
             # JDK InputStream/OutputStream/ExecutorService or public SubprocessChannel adapters whose ownership transfers to callers
             - "io.mazewall.enforcer.internal.ContainedExecutorWrapper"

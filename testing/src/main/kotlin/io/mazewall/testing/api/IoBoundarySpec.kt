@@ -37,12 +37,16 @@ public class IoBoundarySpec private constructor(
     private val rules: IoBoundaryRules,
     private val budgets: IoBoundaryBudgets,
     public val captureStackTraces: Boolean,
+    allowedReadOnlyPathPrefixes: Set<String>,
 ) {
     /** Defensive immutable copy of configured database TCP ports. */
     public val dbPorts: Set<Int> = java.util.Set.copyOf(dbPorts)
 
     /** Defensive immutable copy of configured database Unix socket path prefixes. */
     public val dbUnixPrefixes: Set<String> = java.util.Set.copyOf(dbUnixPrefixes)
+
+    /** Defensive immutable copy of normalized absolute read-only path prefixes exempted from disk/mmap checks. */
+    public val allowedReadOnlyPathPrefixes: Set<String> = java.util.Set.copyOf(allowedReadOnlyPathPrefixes)
 
     public val forbidExternalNetwork: Boolean get() = rules.forbidExternalNetwork
     public val forbidDnsLookups: Boolean get() = rules.forbidDnsLookups
@@ -63,6 +67,7 @@ public class IoBoundarySpec private constructor(
         private var scopeName: String = "io-boundary"
         private val dbPorts: MutableSet<Int> = LinkedHashSet()
         private val dbUnixPrefixes: MutableSet<String> = LinkedHashSet()
+        private val allowedReadOnlyPathPrefixes: MutableSet<String> = LinkedHashSet()
         private var orphanWindow: Duration = Duration.ofMillis(DEFAULT_ORPHAN_WINDOW_MS)
         private var onUnsupportedPlatform: OnUnsupportedPlatform = OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX
         private var forbidExternalNetwork: Boolean = false
@@ -102,6 +107,23 @@ public class IoBoundarySpec private constructor(
                 this.dbUnixPrefixes.clear()
                 this.dbUnixPrefixes.addAll(prefixes)
             }
+
+        /**
+         * Configures absolute directory or file prefixes exempted strictly from read-only disk I/O
+         * and non-`MAP_SHARED|PROT_WRITE` file-backed `mmap(2)` checks.
+         *
+         * Rejects blank entries, NUL bytes, relative paths, `"."` / `".."` segments, and bare root `"/"`
+         * with [IllegalArgumentException]. Trailing slashes are normalized.
+         */
+        public fun allowReadOnlyPathPrefixes(prefixes: Collection<String>): Builder =
+            apply {
+                val normalized = prefixes.map(::normalizeAllowedReadOnlyPathPrefix)
+                this.allowedReadOnlyPathPrefixes.clear()
+                this.allowedReadOnlyPathPrefixes.addAll(normalized)
+            }
+
+        /** Vararg counterpart to [allowReadOnlyPathPrefixes]. */
+        public fun allowReadOnlyPathPrefixes(vararg prefixes: String): Builder = allowReadOnlyPathPrefixes(prefixes.toList())
 
         public fun orphanWindow(duration: Duration): Builder =
             apply {
@@ -196,11 +218,28 @@ public class IoBoundarySpec private constructor(
                     ),
                 budgets = IoBoundaryBudgets(maxDbRoundtrips, maxDbBytesTransferred, maxActiveDbSockets),
                 captureStackTraces = captureStackTraces,
+                allowedReadOnlyPathPrefixes = allowedReadOnlyPathPrefixes,
             )
     }
 
     public companion object {
         private const val DEFAULT_ORPHAN_WINDOW_MS = 50L
+        private val REPEATED_SLASHES = Regex("/+")
+
+        internal fun normalizeAllowedReadOnlyPathPrefix(raw: String): String {
+            require(raw.isNotBlank()) { "allowReadOnlyPathPrefixes entry must not be blank" }
+            require('\u0000' !in raw) { "allowReadOnlyPathPrefixes entry must not contain NUL bytes" }
+            require(raw.startsWith('/')) { "allowReadOnlyPathPrefixes entry must start with '/': '$raw'" }
+            val segments = raw.split('/')
+            require(segments.none { it == "." || it == ".." }) {
+                "allowReadOnlyPathPrefixes entry must not contain '.' or '..' segments: '$raw'"
+            }
+            val collapsed = raw.trimEnd('/').let { if ("//" in it) REPEATED_SLASHES.replace(it, "/") else it }
+            require(collapsed.isNotEmpty() && collapsed != "/") {
+                "allowReadOnlyPathPrefixes entry must not be bare root '/': '$raw'"
+            }
+            return collapsed
+        }
 
         @JvmStatic
         public fun builder(): Builder = Builder()

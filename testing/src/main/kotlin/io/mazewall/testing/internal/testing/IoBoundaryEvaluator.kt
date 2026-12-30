@@ -17,38 +17,10 @@ import io.mazewall.testing.api.ViolationThread
 import io.mazewall.testing.api.ViolationTiming
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 // @ref: docs/architecture/proposal-testing-profiler.md
-
-internal class IoEventMeta(
-    val tid: Int = 0,
-    val notifId: Long = 0L,
-    val hasPathWriteIntent: Boolean = false,
-    val stackProvider: (() -> List<StackTraceElement>)? = null,
-    val mmapFlags: Int = 0,
-    val mmapProt: Int = 0,
-    val secondaryPathOperand: String? = null,
-    val zeroCopyFds: ZeroCopyFdMetadata? = null,
-)
-
-internal class IoSyscallObservation(
-    val syscall: Syscall,
-    val syscallNumber: Int,
-    val fdMeta: ObservedFdMetadata?,
-    val pathOperand: String?,
-    val correlation: TaskCorrelation,
-    val offsetMillis: Double,
-    val afterScopeClose: Boolean,
-    val concurrentInFlight: Int = 1,
-    val isScopeAffiliated: Boolean = true,
-    val eventMeta: IoEventMeta = IoEventMeta(),
-) {
-    val secondaryPathOperand: String? get() = eventMeta.secondaryPathOperand
-    val zeroCopyFds: ZeroCopyFdMetadata? get() = eventMeta.zeroCopyFds
-}
 
 /**
  * Pure decision engine for Features 1 & 2 (`assertIoBoundary`): DB `WRITE -> READ` roundtrips,
@@ -58,6 +30,7 @@ internal class IoBoundaryEvaluator(
     private val spec: IoBoundarySpec,
     private val isOwnerTaskActive: (Long) -> Boolean = { true },
 ) {
+    private val allowedReadOnlyPrefixList: List<String> = spec.allowedReadOnlyPathPrefixes.toList()
     private val socketStates = ConcurrentHashMap<Long, IoSocketState>()
     private val touchedFds = ConcurrentHashMap.newKeySet<Long>()
     private val committedDbSocketKeys = ConcurrentHashMap.newKeySet<Long>()
@@ -108,6 +81,7 @@ internal class IoBoundaryEvaluator(
         if (obs.syscall != Syscall.MMAP || spec.allowFileBackedMmap) return
         val path = obs.pathOperand ?: obs.fdMeta?.path
         if (BlindSpotRules.isExemptMmap(path, obs.eventMeta.mmapFlags, obs.eventMeta.mmapProt)) return
+        if (IoBoundaryDiskFilter.isAllowedReadOnlyMmap(path, obs.eventMeta.mmapFlags, obs.eventMeta.mmapProt, allowedReadOnlyPrefixList)) return
         recordViolation(
             obs,
             ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP,
@@ -324,45 +298,18 @@ internal class IoBoundaryEvaluator(
     ) {
         if (!spec.forbidDiskIo) return
         if (obs.syscall in ZeroCopySyscallInspector.PATH_DISK_SYSCALLS) {
-            val writeLike = isObsWriteLike(obs)
-            val forbiddenPath =
-                when {
-                    isForbiddenDiskKind(FdDescriptorTable.classifyFilePath(obs.pathOperand), writeLike) -> obs.pathOperand ?: "<unreadable-path>"
-                    obs.secondaryPathOperand != null && isForbiddenDiskKind(FdDescriptorTable.classifyFilePath(obs.secondaryPathOperand), writeLike) ->
-                        obs.secondaryPathOperand
-                    else -> null
-                }
+            val forbiddenPath = IoBoundaryDiskFilter.findForbiddenPath(obs, isObsWriteLike(obs), spec, allowedReadOnlyPrefixList)
             if (forbiddenPath != null) {
                 recordViolation(obs, ViolationRule.FORBID_DISK_IO, "Disk I/O on $forbiddenPath")
             }
         } else if (obs.syscall in ZeroCopySyscallInspector.FD_DISK_SYSCALLS) {
-            val offending =
-                roles.firstOrNull { role ->
-                    isForbiddenDiskKind(ZeroCopySyscallInspector.classifyDiskFdKind(obs.syscall, role.meta), role.isWriteRole)
-                }
+            val offending = IoBoundaryDiskFilter.findOffendingRole(obs, roles, spec, allowedReadOnlyPrefixList)
             if (offending != null) {
                 val path = offending.meta.path ?: obs.pathOperand ?: "<unreadable-path>"
                 recordViolation(obs, ViolationRule.FORBID_DISK_IO, "Disk I/O on $path", offending.meta)
             }
         }
     }
-
-    private fun isForbiddenDiskKind(
-        kind: FdKind?,
-        isWriteLike: Boolean,
-    ): Boolean =
-        when (kind) {
-            FdKind.REGULAR_FILE_APP, FdKind.REGULAR_FILE_TEMP -> true
-            FdKind.REGULAR_FILE_CLASSPATH -> !spec.ignoreClasspathJars || isWriteLike
-            FdKind.DB_SOCKET,
-            FdKind.DNS_SOCKET,
-            FdKind.EXTERNAL_NETWORK_SOCKET,
-            FdKind.REGULAR_FILE_ETC_RESOLVER,
-            FdKind.EVENT_LOOP_SELECTOR,
-            FdKind.OTHER,
-            null,
-            -> false
-        }
 
     private fun isObsWriteLike(obs: IoSyscallObservation): Boolean =
         obs.eventMeta.hasPathWriteIntent ||
@@ -621,7 +568,7 @@ internal class IoBoundaryEvaluator(
                         closeNanos.set(System.nanoTime())
                         afterClose.set(true)
                         if (spec.forbidOrphanedAsyncIo && !spec.orphanWindow.isZero) {
-                            awaitOrphanWindow(spec.orphanWindow.toMillis())
+                            IoBoundarySession.awaitOrphanWindow(spec.orphanWindow.toMillis())
                         }
                     }
                 }
@@ -643,14 +590,6 @@ internal class IoBoundaryEvaluator(
             bill: ScopedBillOfBehavior,
             dbPorts: Set<Int>,
         ): TcpScopeAccounting = IoBoundaryLayer1Bridge.accountTcpBill(bill, dbPorts)
-
-        private fun awaitOrphanWindow(millis: Long) {
-            try {
-                TimeUnit.MILLISECONDS.sleep(millis.coerceAtLeast(1L))
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-            }
-        }
 
         internal fun inspectAndEvaluate(
             ctx: InspectedNotifContext,

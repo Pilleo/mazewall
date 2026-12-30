@@ -42,6 +42,76 @@ class TestProfilerIoBoundaryKernelTest : BaseIntegrationTest() {
         IsolatedProcessTester.runIsolatedMethod(javaClass.name, "diskIoAndFdLeakBody")
     }
 
+    @Test
+    fun `beginIoBoundary supports non-lexical end and abort with allowReadOnlyPathPrefixes enforcement`() {
+        IsolatedProcessTester.runIsolatedMethod(javaClass.name, "nonLexicalBeginIoBoundaryAndReadPrefixesBody")
+    }
+
+    fun nonLexicalBeginIoBoundaryAndReadPrefixesBody() {
+        val roDir = Files.createTempDirectory("mazewall-ro-prefix-")
+        val roFile = roDir.resolve("config.txt")
+        val outsideFile = Files.createTempFile("mazewall-outside-", ".tmp")
+        Files.writeString(roFile, "readonly-seed")
+        Files.writeString(outsideFile, "outside-seed")
+        try {
+            // 1. Read-only access under allowReadOnlyPathPrefixes passes via Consumer overload.
+            val readHandle =
+                TestProfiler.beginIoBoundary { builder ->
+                    builder
+                        .scopeName("non-lexical-ro-read")
+                        .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
+                        .allowReadOnlyPathPrefixes(roDir.toString())
+                        .orphanWindow(Duration.ZERO)
+                }
+            assertTrue(!readHandle.isSkipped)
+            assertTrue(readHandle.scopeId > 0L)
+            assertEquals(readHandle.scopeId, TestProfiler.currentScopeId())
+            assertEquals("readonly-seed", Files.readString(roFile))
+            readHandle.end()
+            assertEquals(0L, TestProfiler.currentScopeId())
+
+            // 2. Write under allowReadOnlyPathPrefixes still fails closed on end().
+            val roSpec =
+                IoBoundarySpec
+                    .builder()
+                    .scopeName("non-lexical-ro-write")
+                    .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
+                    .allowReadOnlyPathPrefixes(roDir.toString())
+                    .orphanWindow(Duration.ZERO)
+                    .build()
+            val writeHandle = TestProfiler.beginIoBoundary(roSpec)
+            Files.writeString(roFile, "mutated")
+            val writeErr = assertThrows<MazewallAssertionError> { writeHandle.end() }
+            assertTrue(
+                writeErr.violations.any { it.rule == ViolationRule.FORBID_DISK_IO },
+                "Expected FORBID_DISK_IO for write under allowReadOnlyPathPrefixes: ${writeErr.message}",
+            )
+            assertEquals(0L, TestProfiler.currentScopeId())
+
+            // 3. Read outside prefix still fails closed on end().
+            val outsideHandle = TestProfiler.beginIoBoundary(roSpec)
+            assertEquals("outside-seed", Files.readString(outsideFile))
+            val outsideErr = assertThrows<MazewallAssertionError> { outsideHandle.end() }
+            assertTrue(
+                outsideErr.violations.any { it.rule == ViolationRule.FORBID_DISK_IO },
+                "Expected FORBID_DISK_IO for read outside allowReadOnlyPathPrefixes: ${outsideErr.message}",
+            )
+            assertEquals(0L, TestProfiler.currentScopeId())
+
+            // 4. abort() suppresses MazewallAssertionError and close() after abort() is a no-op.
+            TestProfiler.beginIoBoundary(roSpec).use { abortedHandle ->
+                Files.writeString(outsideFile, "aborted-write")
+                abortedHandle.abort()
+            }
+            assertEquals(0L, TestProfiler.currentScopeId())
+        } finally {
+            TestProfiler.shutdown()
+            Files.deleteIfExists(outsideFile)
+            Files.deleteIfExists(roFile)
+            Files.deleteIfExists(roDir)
+        }
+    }
+
     fun diskIoAndFdLeakBody() {
         val tempFile = Files.createTempFile("mazewall-disk-fd-test-", ".tmp")
         var leakedSocket: ServerSocket? = null

@@ -1,0 +1,514 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
+package io.mazewall.testing.testing
+
+import io.mazewall.platform.syscall.Syscall
+import io.mazewall.profiler.api.NetworkEndpoint
+import io.mazewall.testing.api.FdKind
+import io.mazewall.testing.api.IoBoundarySpec
+import io.mazewall.testing.api.MazewallAssertionError
+import io.mazewall.testing.api.ObservedFdMetadata
+import io.mazewall.testing.api.ScopeHandle
+import io.mazewall.testing.api.ScopedBillOfBehavior
+import io.mazewall.testing.api.TestProfiler
+import io.mazewall.testing.api.ViolationRule
+import io.mazewall.testing.internal.testing.ActiveTaskRegistry
+import io.mazewall.testing.internal.testing.InspectedNotifHandler
+import io.mazewall.testing.internal.testing.IoBoundaryEvaluator
+import io.mazewall.testing.internal.testing.IoBoundarySession
+import io.mazewall.testing.internal.testing.IoBoundarySessionHooks
+import io.mazewall.testing.internal.testing.IoEventMeta
+import io.mazewall.testing.internal.testing.IoSyscallObservation
+import io.mazewall.testing.internal.testing.RuntimeScopeCoordinator
+import io.mazewall.testing.internal.testing.TaskCorrelation
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.time.Duration
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+
+class IoBoundaryHandleAndReadPrefixesTest {
+    @Test
+    fun `allowReadOnlyPathPrefixes exempts read-only open, stat, read, and PROT_READ mmap under prefix while still flagging writes, unlink, rename, and MAP_SHARED PROT_WRITE mmap`() {
+        val spec =
+            IoBoundarySpec
+                .builder()
+                .scopeName("ro-prefix")
+                .dbPorts(5432)
+                .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
+                .allowReadOnlyPathPrefixes("/opt/refdata/")
+                .build()
+        assertEquals(setOf("/opt/refdata"), spec.allowedReadOnlyPathPrefixes)
+
+        val evaluator = IoBoundaryEvaluator(spec)
+        val worker = TaskCorrelation(1L, 10L, "worker", false, true, emptyList(), "worker")
+        val refFileMeta = ObservedFdMetadata(11, FdKind.REGULAR_FILE_APP, false, "/opt/refdata/catalog.bin", null, 0L, 1L, 11L)
+
+        // Read-only path opens, stats, FD reads, and non-shared-write mmap under prefix are exempted.
+        evaluator.evaluateSyscall(obs(Syscall.OPEN, null, worker, pathOperand = "/opt/refdata/a.txt", writeIntent = false))
+        evaluator.evaluateSyscall(obs(Syscall.OPENAT, null, worker, pathOperand = "/opt/refdata/sub/b.txt", writeIntent = false))
+        evaluator.evaluateSyscall(obs(Syscall.OPENAT2, null, worker, pathOperand = "/opt/refdata/c.txt", writeIntent = false))
+        evaluator.evaluateSyscall(obs(Syscall.STATX, null, worker, pathOperand = "/opt/refdata/d.txt"))
+        evaluator.evaluateSyscall(obs(Syscall.FSTATAT, null, worker, pathOperand = "/opt/refdata/e.txt"))
+        evaluator.evaluateSyscall(obs(Syscall.READ, refFileMeta, worker))
+        evaluator.evaluateSyscall(obs(Syscall.PREAD64, refFileMeta, worker))
+        evaluator.evaluateSyscall(obs(Syscall.READV, refFileMeta, worker))
+        evaluator.evaluateSyscall(obs(Syscall.MMAP, refFileMeta, worker, mmapFlags = MAP_PRIVATE, mmapProt = PROT_READ))
+        evaluator.evaluateSyscall(obs(Syscall.MMAP, refFileMeta, worker, mmapFlags = MAP_SHARED, mmapProt = PROT_READ))
+        evaluator.evaluateSyscall(obs(Syscall.MMAP, refFileMeta, worker, mmapFlags = MAP_PRIVATE, mmapProt = PROT_WRITE))
+        assertTrue(evaluator.violations().isEmpty(), "Expected zero violations for read-only access under prefix: ${evaluator.violations()}")
+
+        // Sibling prefix (/opt/refdata2) and traversal (/opt/refdata/../secret) must NOT be exempted.
+        assertFlagged(spec, ViolationRule.FORBID_DISK_IO, obs(Syscall.OPENAT, null, worker, pathOperand = "/opt/refdata2/secret.txt"))
+        assertFlagged(spec, ViolationRule.FORBID_DISK_IO, obs(Syscall.OPENAT, null, worker, pathOperand = "/opt/refdata/../secret.txt"))
+        assertFlagged(
+            spec,
+            ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP,
+            obs(
+                Syscall.MMAP,
+                ObservedFdMetadata(12, FdKind.REGULAR_FILE_APP, false, "/opt/refdata2/a.bin", null, 0L, 1L, 12L),
+                worker,
+                mmapFlags = MAP_PRIVATE,
+                mmapProt = PROT_READ,
+            ),
+        )
+
+        // Write-intent opens, mutations, FD writes, durability calls, and MAP_SHARED|PROT_WRITE mmap must fail closed.
+        val writePathCases =
+            listOf(
+                obs(Syscall.OPENAT, null, worker, pathOperand = "/opt/refdata/a.txt", writeIntent = true),
+                obs(Syscall.CREAT, null, worker, pathOperand = "/opt/refdata/new.txt"),
+                obs(Syscall.UNLINK, null, worker, pathOperand = "/opt/refdata/a.txt"),
+                obs(Syscall.UNLINKAT, null, worker, pathOperand = "/opt/refdata/a.txt"),
+                obs(Syscall.RENAME, null, worker, pathOperand = "/opt/refdata/a.txt", secondaryPath = "/tmp/out.txt"),
+                obs(Syscall.RENAMEAT, null, worker, pathOperand = "/tmp/in.txt", secondaryPath = "/opt/refdata/dst.txt"),
+                obs(Syscall.RENAMEAT2, null, worker, pathOperand = "/opt/refdata/a.txt", secondaryPath = "/opt/refdata/b.txt"),
+                obs(Syscall.MKDIR, null, worker, pathOperand = "/opt/refdata/dir"),
+                obs(Syscall.MKDIRAT, null, worker, pathOperand = "/opt/refdata/dir"),
+                obs(Syscall.RMDIR, null, worker, pathOperand = "/opt/refdata/dir"),
+                obs(Syscall.TRUNCATE, null, worker, pathOperand = "/opt/refdata/a.txt"),
+            )
+        for (caseObs in writePathCases) {
+            assertFlagged(spec, ViolationRule.FORBID_DISK_IO, caseObs)
+        }
+
+        val writeFdCases =
+            listOf(
+                Syscall.WRITE,
+                Syscall.WRITEV,
+                Syscall.PWRITE64,
+                Syscall.FSYNC,
+                Syscall.FDATASYNC,
+                Syscall.FTRUNCATE,
+                Syscall.FALLOCATE,
+            )
+        for (syscall in writeFdCases) {
+            assertFlagged(spec, ViolationRule.FORBID_DISK_IO, obs(syscall, refFileMeta, worker))
+        }
+
+        assertFlagged(
+            spec,
+            ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP,
+            obs(Syscall.MMAP, refFileMeta, worker, mmapFlags = MAP_SHARED, mmapProt = PROT_READ or PROT_WRITE),
+        )
+        assertFlagged(
+            spec,
+            ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP,
+            obs(Syscall.MMAP, refFileMeta, worker, mmapFlags = MAP_SHARED, mmapProt = PROT_WRITE),
+        )
+
+        // Zero-copy dual-FD: read role (inFd) under prefix is exempt, write role (outFd) under prefix fails closed.
+        val dbMeta = ObservedFdMetadata(13, FdKind.DB_SOCKET, true, null, NetworkEndpoint("127.0.0.1", 5432), 0x55L, 1L, 13L)
+        val sendfileEval = IoBoundaryEvaluator(spec)
+        sendfileEval.evaluateSyscall(
+            IoSyscallObservation(
+                syscall = Syscall.SENDFILE,
+                syscallNumber = 0,
+                fdMeta = dbMeta,
+                pathOperand = null,
+                correlation = worker,
+                offsetMillis = 1.0,
+                afterScopeClose = false,
+                isScopeAffiliated = true,
+                eventMeta =
+                    IoEventMeta(
+                        tid = 100,
+                        zeroCopyFds =
+                            io.mazewall.testing.internal.testing
+                                .ZeroCopyFdMetadata(inFdMeta = refFileMeta, outFdMeta = dbMeta),
+                    ),
+            ),
+        )
+        assertTrue(
+            sendfileEval.violations().none { it.rule == ViolationRule.FORBID_DISK_IO },
+            "Expected sendfile read-role inFd under prefix to be exempted: ${sendfileEval.violations()}",
+        )
+
+        val copyEval = IoBoundaryEvaluator(spec)
+        val outsideMeta = ObservedFdMetadata(14, FdKind.REGULAR_FILE_CLASSPATH, false, "/opt/app.jar", null, 0L, 1L, 14L)
+        copyEval.evaluateSyscall(
+            IoSyscallObservation(
+                syscall = Syscall.COPY_FILE_RANGE,
+                syscallNumber = 0,
+                fdMeta = refFileMeta,
+                pathOperand = null,
+                correlation = worker,
+                offsetMillis = 1.0,
+                afterScopeClose = false,
+                isScopeAffiliated = true,
+                eventMeta =
+                    IoEventMeta(
+                        tid = 100,
+                        zeroCopyFds =
+                            io.mazewall.testing.internal.testing
+                                .ZeroCopyFdMetadata(inFdMeta = outsideMeta, outFdMeta = refFileMeta),
+                    ),
+            ),
+        )
+        assertTrue(
+            copyEval.violations().any { it.rule == ViolationRule.FORBID_DISK_IO },
+            "Expected copy_file_range write-role outFd under prefix to fail closed: ${copyEval.violations()}",
+        )
+    }
+
+    @Test
+    fun `allowReadOnlyPathPrefixes rejects blank, NUL, relative, dot, dot-dot traversal segments, and bare root slash`() {
+        val invalid =
+            listOf(
+                "",
+                "   ",
+                "/opt\u0000/refdata",
+                "opt/refdata",
+                "./refdata",
+                "/opt/./refdata",
+                "/opt/../etc",
+                "/opt/..",
+                "/",
+                "///",
+            )
+        for (bad in invalid) {
+            assertThrows<IllegalArgumentException>("Expected vararg rejection for '$bad'") {
+                IoBoundarySpec.builder().allowReadOnlyPathPrefixes(bad)
+            }
+            assertThrows<IllegalArgumentException>("Expected collection rejection for '$bad'") {
+                IoBoundarySpec.builder().allowReadOnlyPathPrefixes(listOf(bad))
+            }
+        }
+
+        val normalized =
+            IoBoundarySpec
+                .builder()
+                .allowReadOnlyPathPrefixes("/opt/refdata/", "/opt//configs///", "/opt/.hidden", "/opt/v1.0")
+                .build()
+        assertEquals(
+            setOf("/opt/refdata", "/opt/configs", "/opt/.hidden", "/opt/v1.0"),
+            normalized.allowedReadOnlyPathPrefixes,
+        )
+        assertTrue(
+            IoBoundarySpec
+            .builder()
+            .build()
+            .allowedReadOnlyPathPrefixes
+            .isEmpty(),
+        )
+    }
+
+    @Test
+    fun `beginIoBoundary enforces strict opener-thread LIFO ordering without corrupting stack on out-of-order end`() {
+        ActiveTaskRegistry.clearForTest()
+        val harness = SessionHarness()
+        val spec1 = IoBoundarySpec
+            .builder()
+            .scopeName("outer")
+            .orphanWindow(Duration.ZERO)
+            .build()
+        val spec2 = IoBoundarySpec
+            .builder()
+            .scopeName("inner")
+            .orphanWindow(Duration.ZERO)
+            .build()
+
+        val h1 = IoBoundarySession.begin(spec1, harness.hooks)
+        val h2 = IoBoundarySession.begin(spec2, harness.hooks)
+        assertFalse(h1.isSkipped)
+        assertFalse(h2.isSkipped)
+        assertEquals(h2.scopeId, TestProfiler.currentScopeId())
+
+        // Out-of-order end() and abort() on h1 must fail without popping h2 or changing handle state.
+        assertThrows<IllegalStateException> { h1.end() }
+        assertThrows<IllegalStateException> { h1.abort() }
+        assertEquals(h2.scopeId, TestProfiler.currentScopeId())
+
+        // Wrong-thread end() and abort() on h2 must fail without corrupting the stack.
+        val wrongThreadEndFailure = AtomicReference<Throwable?>()
+        val wrongThreadAbortFailure = AtomicReference<Throwable?>()
+        val otherThread =
+            Thread.ofPlatform().start {
+                try {
+                    h2.end()
+                } catch (t: Throwable) {
+                    wrongThreadEndFailure.set(t)
+                }
+                try {
+                    h2.abort()
+                } catch (t: Throwable) {
+                    wrongThreadAbortFailure.set(t)
+                }
+            }
+        otherThread.join(5_000L)
+        assertTrue(wrongThreadEndFailure.get() is IllegalStateException)
+        assertTrue(wrongThreadAbortFailure.get() is IllegalStateException)
+        assertEquals(h2.scopeId, TestProfiler.currentScopeId())
+
+        // Proper LIFO close succeeds and restores h1 then idle.
+        h2.end()
+        assertEquals(h1.scopeId, TestProfiler.currentScopeId())
+        h1.end()
+        assertEquals(0L, TestProfiler.currentScopeId())
+        assertEquals(2, harness.drainCount.get())
+
+        // Double end() throws; abort()/close() after end() are no-ops.
+        assertThrows<IllegalStateException> { h1.end() }
+        h1.abort()
+        h1.close()
+
+        // end() after abort() throws; repeated abort()/close() are no-ops.
+        val h3 = IoBoundarySession.begin(spec1, harness.hooks)
+        h3.abort()
+        assertEquals(0L, TestProfiler.currentScopeId())
+        assertThrows<IllegalStateException> { h3.end() }
+        h3.abort()
+        h3.close()
+    }
+
+    @Test
+    fun `beginIoBoundary propagates TestProfiler wrap executor tasks via currentScopeId`() {
+        ActiveTaskRegistry.clearForTest()
+        val harness = SessionHarness()
+        val preWrappedPool = TestProfiler.wrap(Executors.newSingleThreadExecutor())
+        val spec = IoBoundarySpec
+            .builder()
+            .scopeName("async-wrap")
+            .orphanWindow(Duration.ZERO)
+            .build()
+        try {
+            val handle = IoBoundarySession.begin(spec, harness.hooks)
+            try {
+                assertTrue(handle.scopeId > 0L)
+                assertEquals(handle.scopeId, TestProfiler.currentScopeId())
+                val workerLogicalId = AtomicLong(-1L)
+                val observedScopeFromPreWrapped =
+                    preWrappedPool
+                        .submit<Long> {
+                            workerLogicalId.set(Thread.currentThread().threadId())
+                            TestProfiler.currentScopeId()
+                        }.get(5L, TimeUnit.SECONDS)
+                assertEquals(handle.scopeId, observedScopeFromPreWrapped)
+                assertTrue(ActiveTaskRegistry.isScopeAffiliated(handle.scopeId, workerLogicalId.get()))
+
+                val innerWrapped = TestProfiler.wrap(preWrappedPool)
+                val observedFromInner = innerWrapped.submit<Long> { TestProfiler.currentScopeId() }.get(5L, TimeUnit.SECONDS)
+                assertEquals(handle.scopeId, observedFromInner)
+                handle.end()
+            } finally {
+                handle.abort()
+            }
+            assertEquals(0L, TestProfiler.currentScopeId())
+        } finally {
+            preWrappedPool.close()
+        }
+    }
+
+    @Test
+    fun `beginIoBoundary close after exception aborts cleanly without masking primary failure and is idempotent after end`() {
+        ActiveTaskRegistry.clearForTest()
+        val harness = SessionHarness()
+        val spec =
+            IoBoundarySpec
+                .builder()
+                .scopeName("exception-safety")
+                .forbidDiskIo(enabled = true)
+                .orphanWindow(Duration.ZERO)
+                .build()
+
+        // Idempotent close() after end() in try-with-resources.
+        IoBoundarySession.begin(spec, harness.hooks).use { handle ->
+            handle.end()
+        }
+        assertEquals(0L, TestProfiler.currentScopeId())
+
+        // close() after block exception aborts cleanly without throwing MazewallAssertionError or masking primary failure.
+        val primary = IllegalArgumentException("test body boom")
+        val thrown =
+            assertThrows<IllegalArgumentException> {
+                IoBoundarySession.begin(spec, harness.hooks).use { handle ->
+                    harness.simulateLeak.set(1)
+                    assertTrue(handle.scopeId > 0L)
+                    throw primary
+                }
+            }
+        harness.simulateLeak.set(0)
+        assertSame(primary, thrown)
+        assertEquals(0L, TestProfiler.currentScopeId())
+
+        // Secondary cleanup failure during abort() chains via Throwable.addSuppressed without losing primary cleanup failure.
+        val closeScopeError = IllegalStateException("closeScope boom")
+        val layer1AbortError = IllegalStateException("layer1 abort boom")
+        val failingHarness =
+            SessionHarness(
+                closeFailure = closeScopeError,
+                layer1AbortFailure = layer1AbortError,
+            )
+        val byteSpec =
+            IoBoundarySpec
+                .builder()
+                .scopeName("suppressed-chain")
+                .maxDbBytesTransferred(1024L)
+                .orphanWindow(Duration.ZERO)
+                .build()
+        val handle = IoBoundarySession.begin(byteSpec, failingHarness.hooks)
+        val abortFailure = assertThrows<IllegalStateException> { handle.abort() }
+        assertSame(closeScopeError, abortFailure)
+        assertTrue(abortFailure.suppressed.any { it === layer1AbortError })
+        assertEquals(0L, TestProfiler.currentScopeId())
+
+        // end() on violation throws MazewallAssertionError AND cleans up scope registration cleanly.
+        val violationHarness = SessionHarness()
+        val leakSpec =
+            IoBoundarySpec
+                .builder()
+                .scopeName("leak-on-end")
+                .forbidFdLeaks(true)
+                .orphanWindow(Duration.ZERO)
+                .build()
+        val failingHandle = IoBoundarySession.begin(leakSpec, violationHarness.hooks)
+        violationHarness.simulateLeak.set(1)
+        val assertionError = assertThrows<MazewallAssertionError> { failingHandle.end() }
+        assertTrue(assertionError.violations.any { it.rule == ViolationRule.FD_LEAK_DETECTED })
+        assertEquals(0L, TestProfiler.currentScopeId())
+        // Skipped handle is a pure no-op.
+        val skipped = IoBoundarySession.skippedHandle()
+        assertEquals(0L, skipped.scopeId)
+        assertTrue(skipped.isSkipped)
+        skipped.end()
+        skipped.abort()
+        skipped.close()
+    }
+
+    private fun assertFlagged(
+        spec: IoBoundarySpec,
+        expectedRule: ViolationRule,
+        observation: IoSyscallObservation,
+    ) {
+        val evaluator = IoBoundaryEvaluator(spec)
+        evaluator.evaluateSyscall(observation)
+        val rules = evaluator.violations().map { it.rule }
+        assertTrue(
+            expectedRule in rules,
+            "Expected $expectedRule for ${observation.syscall} (path=${observation.pathOperand}, secondary=${observation.secondaryPathOperand}), got $rules",
+        )
+    }
+
+    private fun obs(
+        syscall: Syscall,
+        fdMeta: ObservedFdMetadata?,
+        correlation: TaskCorrelation,
+        pathOperand: String? = null,
+        secondaryPath: String? = null,
+        writeIntent: Boolean = false,
+        mmapFlags: Int = 0,
+        mmapProt: Int = 0,
+    ): IoSyscallObservation =
+        IoSyscallObservation(
+            syscall = syscall,
+            syscallNumber = 0,
+            fdMeta = fdMeta,
+            pathOperand = pathOperand,
+            correlation = correlation,
+            offsetMillis = 1.0,
+            afterScopeClose = false,
+            isScopeAffiliated = true,
+            eventMeta =
+                IoEventMeta(
+                    tid = 100,
+                    notifId = 0L,
+                    hasPathWriteIntent = writeIntent,
+                    mmapFlags = mmapFlags,
+                    mmapProt = mmapProt,
+                    secondaryPathOperand = secondaryPath,
+                ),
+        )
+
+    private class SessionHarness(
+        private val closeFailure: Throwable? = null,
+        private val layer1AbortFailure: Throwable? = null,
+    ) {
+        val coordinator = RuntimeScopeCoordinator()
+        val activeHandler = AtomicReference<InspectedNotifHandler?>(null)
+        val drainCount = AtomicInteger(0)
+        val simulateLeak = AtomicInteger(0)
+
+        val hooks =
+            IoBoundarySessionHooks(
+                openScope = { ruleMask, forwardFutex, handler ->
+                    coordinator.openActiveScope(
+                        ruleMask = ruleMask,
+                        forwardFutex = forwardFutex,
+                        resetFutexCounts = false,
+                        handler = handler,
+                        applyMode = { _, _, _ -> },
+                        drainSync = { drainCount.incrementAndGet() },
+                        setActiveHandler = { activeHandler.set(it) },
+                    )
+                },
+                closeScope = { token, primaryFailure ->
+                    coordinator.closeActiveScope(
+                        token = token,
+                        applyMode = { _, _, _ ->
+                            if (closeFailure != null) throw closeFailure
+                        },
+                        drainSync = { drainCount.incrementAndGet() },
+                        setActiveHandler = { activeHandler.set(it) },
+                        primaryFailure = primaryFailure,
+                    )
+                },
+                snapshotFds = {
+                    if (simulateLeak.get() == 0) {
+                        emptySet()
+                    } else {
+                        setOf(
+                            io.mazewall.testing.internal.testing
+                                .DescriptorKey(99, 1L, 999L, "/tmp/leaked"),
+                        )
+                    }
+                },
+                openLayer1Handle = { _ ->
+                    object : ScopeHandle {
+                        override fun end(): ScopedBillOfBehavior = ScopedBillOfBehavior("test", emptyList())
+
+                        override fun abort() {
+                            if (layer1AbortFailure != null) throw layer1AbortFailure
+                        }
+
+                        override fun close() = abort()
+                    }
+                },
+                scanPreExistingIoUring = { emptyList() },
+                verifyTopOfStack = { token -> coordinator.verifyTopOfStack(token) },
+            )
+    }
+
+    private companion object {
+        const val PROT_READ = 0x1
+        const val PROT_WRITE = 0x2
+        const val MAP_SHARED = 0x1
+        const val MAP_PRIVATE = 0x2
+    }
+}

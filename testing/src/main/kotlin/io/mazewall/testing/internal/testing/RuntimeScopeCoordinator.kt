@@ -2,8 +2,14 @@ package io.mazewall.testing.internal.testing
 
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 // @ref: docs/architecture/proposal-testing-profiler.md
+
+internal class ScopeToken internal constructor(
+    internal val frameId: Long,
+    internal val openerThread: Thread,
+)
 
 internal class RuntimeLifecycleGate {
     private val shutdownAfterInstall = AtomicBoolean(false)
@@ -32,6 +38,7 @@ internal class RuntimeLifecycleGate {
  */
 internal class RuntimeScopeCoordinator {
     private val monitor = Any()
+    private val nextFrameId = AtomicLong(1L)
     private val stack = ArrayDeque<ScopeFrame>()
     private val waiters = ArrayDeque<CountDownLatch>()
     private var ownerThread: Thread? = null
@@ -53,9 +60,10 @@ internal class RuntimeScopeCoordinator {
         var pushed = false
         var primaryFailure: Throwable? = null
         try {
+            val frame = ScopeFrame(nextFrameId.getAndIncrement(), current, handler, ruleMask, forwardFutex)
             val composed =
                 synchronized(monitor) {
-                    stack.addLast(ScopeFrame(handler, ruleMask, forwardFutex))
+                    stack.addLast(frame)
                     composeLocked()
                 }
             pushed = true
@@ -73,6 +81,87 @@ internal class RuntimeScopeCoordinator {
             } finally {
                 releaseOwnership(current)
             }
+        }
+    }
+
+    /**
+     * Acquires ownership and pushes a non-lexical scope frame, returning its [ScopeToken].
+     * On any setup failure, rolls back the frame and releases ownership before rethrowing.
+     *
+     * SUPPRESSION-RATIONALE: [cleanup-safety] Preserve setup failure while guaranteeing handler, mode, and ownership rollback.
+     */
+    @Suppress("TooGenericExceptionCaught")
+    fun openActiveScope(
+        ruleMask: Int,
+        forwardFutex: Boolean,
+        resetFutexCounts: Boolean,
+        handler: InspectedNotifHandler,
+        applyMode: (Int, Boolean, Boolean) -> Unit,
+        drainSync: () -> Unit,
+        setActiveHandler: (InspectedNotifHandler?) -> Unit,
+    ): ScopeToken {
+        val current = Thread.currentThread()
+        acquireOwnership(current)
+        var pushedFrame: ScopeFrame? = null
+        var primaryFailure: Throwable? = null
+        try {
+            val frame = ScopeFrame(nextFrameId.getAndIncrement(), current, handler, ruleMask, forwardFutex)
+            val composed =
+                synchronized(monitor) {
+                    stack.addLast(frame)
+                    composeLocked()
+                }
+            pushedFrame = frame
+            setActiveHandler(composed.handler)
+            applyMode(composed.ruleMask, composed.forwardFutex, resetFutexCounts)
+            return ScopeToken(frame.id, current)
+        } catch (t: Throwable) {
+            primaryFailure = t
+            throw t
+        } finally {
+            if (primaryFailure != null) {
+                try {
+                    if (pushedFrame != null) {
+                        popMatchingAndRestore(pushedFrame.id, current, applyMode, drainSync, setActiveHandler, primaryFailure)
+                    }
+                } finally {
+                    releaseOwnership(current)
+                }
+            }
+        }
+    }
+
+    /** Verifies opener thread and strict LIFO top-of-stack match without mutating coordinator state. */
+    fun verifyTopOfStack(token: ScopeToken) {
+        val current = Thread.currentThread()
+        synchronized(monitor) {
+            verifyTokenTopLocked(token, current)
+        }
+    }
+
+    /**
+     * Validates opener thread and strict LIFO match atomically before popping [token], restoring
+     * parent mode/handler with 2-roundtrip `drainSync()`, and releasing ownership.
+     * Throws [IllegalStateException] without mutating the stack if out-of-order or off-thread.
+     */
+    fun closeActiveScope(
+        token: ScopeToken,
+        applyMode: (Int, Boolean, Boolean) -> Unit,
+        drainSync: () -> Unit,
+        setActiveHandler: (InspectedNotifHandler?) -> Unit,
+        primaryFailure: Throwable? = null,
+    ) {
+        val current = Thread.currentThread()
+        val parent =
+            synchronized(monitor) {
+                verifyTokenTopLocked(token, current)
+                stack.removeLast()
+                composeLocked()
+            }
+        try {
+            restoreParent(parent, applyMode, drainSync, setActiveHandler, primaryFailure)
+        } finally {
+            releaseOwnership(current)
         }
     }
 
@@ -127,8 +216,25 @@ internal class RuntimeScopeCoordinator {
         }
     }
 
-    // SUPPRESSION-RATIONALE: [cleanup-safety] Teardown must never mask block()'s exception or skip handler restoration.
-    @Suppress("TooGenericExceptionCaught")
+    private fun verifyTokenTopLocked(
+        token: ScopeToken,
+        current: Thread,
+    ) {
+        check(token.openerThread === current) {
+            "IoBoundaryHandle must be closed on its opener thread '${token.openerThread.name}', " +
+                "not '${current.name}'."
+        }
+        check(ownerThread === current) {
+            "RuntimeScopeCoordinator ownership mismatch: expected '${current.name}', " +
+                "found '${ownerThread?.name ?: "none"}'."
+        }
+        val top = stack.lastOrNull()
+        check(top != null && top.id == token.frameId) {
+            "IoBoundaryHandle scopes must be closed in strict LIFO order " +
+                "(expected frameId=${token.frameId}, topFrameId=${top?.id?.toString() ?: "none"}, depth=${stack.size})."
+        }
+    }
+
     private fun restoreParentScope(
         applyMode: (Int, Boolean, Boolean) -> Unit,
         drainSync: () -> Unit,
@@ -140,6 +246,37 @@ internal class RuntimeScopeCoordinator {
                 stack.removeLast()
                 composeLocked()
             }
+        restoreParent(parent, applyMode, drainSync, setActiveHandler, primaryFailure)
+    }
+
+    private fun popMatchingAndRestore(
+        frameId: Long,
+        current: Thread,
+        applyMode: (Int, Boolean, Boolean) -> Unit,
+        drainSync: () -> Unit,
+        setActiveHandler: (InspectedNotifHandler?) -> Unit,
+        primaryFailure: Throwable?,
+    ) {
+        val parent =
+            synchronized(monitor) {
+                val top = stack.lastOrNull()
+                if (ownerThread === current && top != null && top.id == frameId) {
+                    stack.removeLast()
+                }
+                composeLocked()
+            }
+        restoreParent(parent, applyMode, drainSync, setActiveHandler, primaryFailure)
+    }
+
+    // SUPPRESSION-RATIONALE: [cleanup-safety] Teardown must never mask block()'s exception or skip handler restoration.
+    @Suppress("TooGenericExceptionCaught")
+    private fun restoreParent(
+        parent: ComposedScope,
+        applyMode: (Int, Boolean, Boolean) -> Unit,
+        drainSync: () -> Unit,
+        setActiveHandler: (InspectedNotifHandler?) -> Unit,
+        primaryFailure: Throwable?,
+    ) {
         val wasInterrupted = Thread.interrupted()
         var teardownFailure: Throwable? = null
         try {
@@ -228,6 +365,8 @@ internal class RuntimeScopeCoordinator {
     }
 
     private class ScopeFrame(
+        val id: Long,
+        val openerThread: Thread,
         val handler: InspectedNotifHandler,
         var ruleMask: Int,
         var forwardFutex: Boolean,
