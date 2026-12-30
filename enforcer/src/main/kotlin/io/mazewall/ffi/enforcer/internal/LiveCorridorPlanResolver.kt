@@ -4,6 +4,7 @@ package io.mazewall.ffi.enforcer.internal
 
 import io.mazewall.enforcer.api.execution.LiveCorridorAccess
 import io.mazewall.enforcer.api.execution.LiveCorridorFrame
+import io.mazewall.enforcer.api.execution.LiveCorridorRoute
 import io.mazewall.enforcer.api.execution.PinnedPlanArtifact
 import io.mazewall.enforcer.api.execution.ReviewedLiveCorridorPlan
 import io.mazewall.enforcer.internal.execution.OwnedDomain
@@ -150,6 +151,7 @@ internal object LiveCorridorPlanResolver {
         }
 
         ownerSet.add(implementationClass)
+        enrollNativeBoundaryBindings(ownerSet, methodSet)
         enrollPinnedWorkerTail(ownerSet, methodSet)
         return ResolvedLiveCorridorEnrollment(
             owners = java.util.List.copyOf(ownerSet),
@@ -157,6 +159,21 @@ internal object LiveCorridorPlanResolver {
             corridors = java.util.List.copyOf(resolvedCorridors),
             corridorAccesses = java.util.List.copyOf(resolvedAccesses),
         )
+    }
+
+    private fun enrollNativeBoundaryBindings(
+        ownerSet: LinkedHashSet<Class<*>>,
+        methodSet: LinkedHashSet<java.lang.reflect.Executable>,
+    ) {
+        for (route in LiveCorridorRoute.entries) {
+            val frame = route.boundaryFrame()
+            val cls = Class.forName(frame.owner, false, RESOLVER_CLASS_LOADER)
+            require(cls.classLoader == null && cls.module === JAVA_BASE_MODULE) {
+                "Native boundary class ${frame.owner} loaded from unexpected module ${cls.module.name}"
+            }
+            ownerSet.add(cls)
+            methodSet.add(resolveExecutable(cls, frame, 0))
+        }
     }
 
     private fun enrollPinnedWorkerTail(

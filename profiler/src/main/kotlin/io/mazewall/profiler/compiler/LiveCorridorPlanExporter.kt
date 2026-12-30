@@ -8,7 +8,6 @@ import io.mazewall.enforcer.api.execution.LiveCorridorFrame
 import io.mazewall.enforcer.api.execution.LiveCorridorPlan
 import io.mazewall.enforcer.api.execution.LiveCorridorProvenance
 import io.mazewall.enforcer.api.execution.LiveCorridorRoute
-import io.mazewall.enforcer.api.execution.PinnedPlanArtifact
 import io.mazewall.profiler.api.ProfileCollectorKind
 import io.mazewall.profiler.api.ProfileDocument
 import io.mazewall.profiler.api.StackFrameDetail
@@ -17,136 +16,6 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Locale
-
-internal data class LiveCorridorExportOptions(
-    val entry: LiveCorridorFrame,
-    val pinnedJars: List<PinnedJarSpec>,
-    val readRoot: Path? = null,
-    val writeRoot: Path? = null,
-)
-
-internal data class SkippedCorridorCandidate(
-    val syscall: String,
-    val topFrame: String?,
-    val reason: String,
-)
-
-internal data class ExportedFrameReview(
-    val frame: LiveCorridorFrame,
-    val originLabel: String,
-    val isBridge: Boolean,
-)
-
-internal data class ExportedCorridorReview(
-    val route: LiveCorridorRoute,
-    val frames: List<ExportedFrameReview>,
-    val access: LiveCorridorAccess = LiveCorridorAccess.READ,
-)
-
-internal data class LiveCorridorReviewSummary(
-    val collectorKind: ProfileCollectorKind,
-    val complete: Boolean,
-    val coverageWarnings: List<String>,
-    val provenance: LiveCorridorProvenance,
-    val entry: LiveCorridorFrame,
-    val pinnedArtifacts: List<PinnedPlanArtifact>,
-    val corridors: List<ExportedCorridorReview>,
-    val skipped: List<SkippedCorridorCandidate>,
-    val unmediatedSyscalls: Set<String> = emptySet(),
-) {
-    fun formatReviewReport(planSha256: String?): String =
-        buildString {
-            val banner =
-                if (collectorKind == ProfileCollectorKind.EBPF) {
-                    "UNTRUSTED OBSERVATIONAL SEED — OPERATOR REVIEW REQUIRED"
-                } else {
-                    "OBSERVATIONAL SEED — OPERATOR REVIEW REQUIRED"
-                }
-            appendLine("=== $banner ===")
-            appendLine("strategy: $collectorKind")
-            appendLine("coverage_complete: $complete")
-            appendLine("provenance_source: ${provenance.source}")
-            appendLine("policy_eligibility_note: ${provenance.policyEligibilityNote}")
-            val writeCount = corridors.count { it.access == LiveCorridorAccess.WRITE }
-            appendLine("plan_sha256: ${planSha256 ?: "<none>"}")
-            appendLine("entry: ${formatFrame(entry)}")
-            appendLine("write_corridors: $writeCount")
-            appendPinnedArtifacts()
-            appendCoverageWarnings()
-            appendCorridors()
-            appendUnmediated()
-            appendSkipped()
-        }
-
-    private fun StringBuilder.appendPinnedArtifacts() {
-        appendLine("pinned_artifacts (${pinnedArtifacts.size}):")
-        for (artifact in pinnedArtifacts) {
-            val pathSuffix = artifact.canonicalPath?.let { " path=$it" }.orEmpty()
-            appendLine("  - ${artifact.label} sha256=${artifact.sha256}$pathSuffix")
-        }
-    }
-
-    private fun StringBuilder.appendCoverageWarnings() {
-        if (coverageWarnings.isEmpty()) return
-        appendLine("coverage_warnings (${coverageWarnings.size}):")
-        for (warning in coverageWarnings) {
-            appendLine("  - $warning")
-        }
-    }
-
-    private fun StringBuilder.appendCorridors() {
-        appendLine("exported_corridors (${corridors.size}):")
-        for ((index, corridor) in corridors.withIndex()) {
-            val accessTag = if (corridor.access == LiveCorridorAccess.WRITE) "[WRITE] " else ""
-            appendLine("  [${index + 1}] ${accessTag}route=${corridor.route.name}")
-            for (frame in corridor.frames) {
-                val bridgeTag = if (frame.isBridge) " [bridge]" else ""
-                appendLine("      - ${formatFrame(frame.frame)} [${frame.originLabel}]$bridgeTag")
-            }
-        }
-    }
-
-    private fun StringBuilder.appendUnmediated() {
-        if (unmediatedSyscalls.isEmpty()) return
-        val sorted = unmediatedSyscalls.sorted()
-        appendLine("unmediated_by_live_corridor (${sorted.size}):")
-        for (syscall in sorted) {
-            appendLine("  - $syscall (not mediated by Live Corridor open0/openat0/FIS/FOS/RAF)")
-        }
-    }
-
-    private fun StringBuilder.appendSkipped() {
-        if (skipped.isEmpty()) return
-        appendLine("skipped_candidates (${skipped.size}):")
-        for (item in skipped) {
-            appendLine("  - syscall=${item.syscall} top=${item.topFrame ?: "<none>"} reason=${item.reason}")
-        }
-    }
-}
-
-internal sealed interface LiveCorridorVerifyResult {
-    data class Valid(
-        val plan: LiveCorridorPlan,
-        val documentSha256: String,
-    ) : LiveCorridorVerifyResult
-
-    data class Invalid(
-        val reason: String,
-    ) : LiveCorridorVerifyResult
-}
-
-internal sealed interface LiveCorridorExportResult {
-    data class Success(
-        val plan: LiveCorridorPlan,
-        val planJson: String,
-        val planSha256: String,
-        val review: LiveCorridorReviewSummary,
-    ) : LiveCorridorExportResult
-
-    data class NoEligibleCorridors(
-        val review: LiveCorridorReviewSummary,
-    ) : LiveCorridorExportResult
-}
 
 /**
  * Exports an operator-reviewable [LiveCorridorPlan] v1 JSON artifact from any
@@ -389,42 +258,49 @@ internal object LiveCorridorPlanExporter {
         normalizedWriteRoot: Path?,
     ): AccessResolution {
         val isWriteFlag = (event as? TraceEvent.Open)?.let { LinuxOpenFlags.isWrite(it.flags) } ?: false
-        val inReadRoot = normalizedReadRoot != null && matchesRoot(event, normalizedReadRoot)
-        val inWriteRoot = normalizedWriteRoot != null && matchesRoot(event, normalizedWriteRoot)
         return when {
-            normalizedReadRoot == null && normalizedWriteRoot == null ->
-                when (route) {
-                    LiveCorridorRoute.FOS_OPEN0 -> AccessResolution.Allowed(LiveCorridorAccess.WRITE)
-                    LiveCorridorRoute.FIS_OPEN0 ->
-                        if (isWriteFlag) {
-                            AccessResolution.Rejected("FIS_OPEN0 cannot have write flags")
-                        } else {
-                            AccessResolution.Allowed(LiveCorridorAccess.READ)
-                        }
-                    LiveCorridorRoute.OPEN0,
-                    LiveCorridorRoute.OPENAT0,
-                    LiveCorridorRoute.RAF_OPEN0,
-                    -> AccessResolution.Allowed(if (isWriteFlag) LiveCorridorAccess.WRITE else LiveCorridorAccess.READ)
-                }
-            inReadRoot ->
+            normalizedReadRoot == null && normalizedWriteRoot == null -> resolveUnscopedAccess(route, isWriteFlag)
+            normalizedReadRoot != null && matchesRoot(event, normalizedReadRoot) ->
                 if (isWriteFlag || route == LiveCorridorRoute.FOS_OPEN0) {
                     AccessResolution.Rejected("Write open under operator readRoot refused")
                 } else {
                     AccessResolution.Allowed(LiveCorridorAccess.READ)
                 }
-            inWriteRoot ->
-                when {
-                    route == LiveCorridorRoute.FIS_OPEN0 ->
-                        AccessResolution.Rejected("FIS_OPEN0 requires access=READ and cannot be classified as WRITE under writeRoot")
-                    isWriteFlag || route == LiveCorridorRoute.FOS_OPEN0 ->
-                        AccessResolution.Allowed(LiveCorridorAccess.WRITE)
-                    else ->
-                        AccessResolution.Rejected("Read-only open under operator writeRoot refused (expected write flags or FOS_OPEN0)")
-                }
-            else ->
-                AccessResolution.Rejected("Observed path outside operator readRoot/writeRoot")
+            normalizedWriteRoot != null && matchesRoot(event, normalizedWriteRoot) -> resolveWriteRootAccess(route, isWriteFlag)
+            else -> AccessResolution.Rejected("Observed path outside operator readRoot/writeRoot")
         }
     }
+
+    private fun resolveUnscopedAccess(
+        route: LiveCorridorRoute,
+        isWriteFlag: Boolean,
+    ): AccessResolution =
+        when (route) {
+            LiveCorridorRoute.FOS_OPEN0 -> AccessResolution.Allowed(LiveCorridorAccess.WRITE)
+            LiveCorridorRoute.FIS_OPEN0 ->
+                if (isWriteFlag) {
+                    AccessResolution.Rejected("FIS_OPEN0 cannot have write flags")
+                } else {
+                    AccessResolution.Allowed(LiveCorridorAccess.READ)
+                }
+            LiveCorridorRoute.OPEN0,
+            LiveCorridorRoute.OPENAT0,
+            LiveCorridorRoute.RAF_OPEN0,
+            -> AccessResolution.Allowed(if (isWriteFlag) LiveCorridorAccess.WRITE else LiveCorridorAccess.READ)
+        }
+
+    private fun resolveWriteRootAccess(
+        route: LiveCorridorRoute,
+        isWriteFlag: Boolean,
+    ): AccessResolution =
+        when {
+            route == LiveCorridorRoute.FIS_OPEN0 ->
+                AccessResolution.Rejected("FIS_OPEN0 requires access=READ and cannot be classified as WRITE under writeRoot")
+            isWriteFlag || route == LiveCorridorRoute.FOS_OPEN0 ->
+                AccessResolution.Allowed(LiveCorridorAccess.WRITE)
+            else ->
+                AccessResolution.Rejected("Read-only open under operator writeRoot refused (expected write flags or FOS_OPEN0)")
+        }
 
     private fun resolveCorridorFrames(
         route: LiveCorridorRoute,
@@ -653,32 +529,11 @@ internal object LiveCorridorPlanExporter {
         frame: StackTraceElement,
         descriptor: String?,
     ): LiveCorridorRoute? =
-        when (frame.className) {
-            "sun.nio.fs.UnixNativeDispatcher" ->
-                when (frame.methodName) {
-                    "open0" -> if (descriptor == null || descriptor == "(JII)I") LiveCorridorRoute.OPEN0 else null
-                    "openat0" -> if (descriptor == null || descriptor == "(IJII)I") LiveCorridorRoute.OPENAT0 else null
-                    else -> null
-                }
-            "java.io.FileInputStream" ->
-                if (frame.methodName == "open0" && (descriptor == null || descriptor == "(Ljava/lang/String;)V")) {
-                    LiveCorridorRoute.FIS_OPEN0
-                } else {
-                    null
-                }
-            "java.io.FileOutputStream" ->
-                if (frame.methodName == "open0" && (descriptor == null || descriptor == "(Ljava/lang/String;Z)V")) {
-                    LiveCorridorRoute.FOS_OPEN0
-                } else {
-                    null
-                }
-            "java.io.RandomAccessFile" ->
-                if (frame.methodName == "open0" && (descriptor == null || descriptor == "(Ljava/lang/String;I)V")) {
-                    LiveCorridorRoute.RAF_OPEN0
-                } else {
-                    null
-                }
-            else -> null
+        LiveCorridorRoute.entries.firstOrNull { route ->
+            val boundary = route.boundaryFrame()
+            frame.className == boundary.owner &&
+                frame.methodName == boundary.name &&
+                (descriptor == null || descriptor == boundary.descriptor)
         }
 
     private fun findEntryIndex(
@@ -737,78 +592,76 @@ internal object LiveCorridorPlanExporter {
                     false
                 }
         }
-
-    private fun provenanceFor(collectorKind: ProfileCollectorKind): LiveCorridorProvenance =
-        when (collectorKind) {
-            ProfileCollectorKind.EBPF ->
-                LiveCorridorProvenance(
-                    source = "jvmti-ebpf-seed",
-                    policyEligibilityNote =
-                        "Untrusted JVMTI-eBPF observational seed (policy_eligibility=false); " +
-                            "operator review and SHA-256 pinning required before enforcement",
-                )
-            ProfileCollectorKind.USER_NOTIF ->
-                LiveCorridorProvenance(
-                    source = "profiler-usernotif-seed",
-                    policyEligibilityNote =
-                        "Observational MazewallProfiler USER_NOTIF corridor seed; " +
-                            "operator review and SHA-256 pinning required before enforcement",
-                )
-            ProfileCollectorKind.STRACE,
-            ProfileCollectorKind.HYBRID_NO_URING,
-            ProfileCollectorKind.HOTSPOT_AGENTLESS,
-            ProfileCollectorKind.SUBPROCESS_USER_NOTIF,
-            ->
-                LiveCorridorProvenance(
-                    source = "profiler-${collectorKind.name.lowercase(Locale.ROOT)}-seed",
-                    policyEligibilityNote =
-                        "Observational ${collectorKind.name} corridor seed; " +
-                            "operator review and SHA-256 pinning required before enforcement",
-                )
-        }
-
-    private sealed interface AccessResolution {
-        data class Allowed(
-            val access: LiveCorridorAccess,
-        ) : AccessResolution
-
-        data class Rejected(
-            val reason: String,
-        ) : AccessResolution
-    }
-
-    private sealed interface CandidateResult {
-        data class Accepted(
-            val entry: LiveCorridorEntry,
-            val review: ExportedCorridorReview,
-        ) : CandidateResult
-
-        data class Rejected(
-            val reason: String,
-        ) : CandidateResult
-    }
-
-    private sealed interface FrameResolution {
-        data class Resolved(
-            val frame: LiveCorridorFrame,
-            val originLabel: String,
-            val isBridge: Boolean,
-        ) : FrameResolution
-
-        data class Rejected(
-            val reason: String,
-        ) : FrameResolution
-    }
-
-    private sealed interface MethodMatch {
-        data class Found(
-            val method: OfflineMethodInfo,
-        ) : MethodMatch
-
-        data class Rejected(
-            val reason: String,
-        ) : MethodMatch
-    }
 }
 
-private fun formatFrame(frame: LiveCorridorFrame): String = "${frame.owner}#${frame.name}${frame.descriptor}"
+private fun provenanceFor(collectorKind: ProfileCollectorKind): LiveCorridorProvenance =
+    when (collectorKind) {
+        ProfileCollectorKind.EBPF ->
+            LiveCorridorProvenance(
+                source = "jvmti-ebpf-seed",
+                policyEligibilityNote =
+                    "Untrusted JVMTI-eBPF observational seed (policy_eligibility=false); " +
+                        "operator review and SHA-256 pinning required before enforcement",
+            )
+        ProfileCollectorKind.USER_NOTIF ->
+            LiveCorridorProvenance(
+                source = "profiler-usernotif-seed",
+                policyEligibilityNote =
+                    "Observational MazewallProfiler USER_NOTIF corridor seed; " +
+                        "operator review and SHA-256 pinning required before enforcement",
+            )
+        ProfileCollectorKind.STRACE,
+        ProfileCollectorKind.HYBRID_NO_URING,
+        ProfileCollectorKind.HOTSPOT_AGENTLESS,
+        ProfileCollectorKind.SUBPROCESS_USER_NOTIF,
+        ->
+            LiveCorridorProvenance(
+                source = "profiler-${collectorKind.name.lowercase(Locale.ROOT)}-seed",
+                policyEligibilityNote =
+                    "Observational ${collectorKind.name} corridor seed; " +
+                        "operator review and SHA-256 pinning required before enforcement",
+            )
+    }
+
+private sealed interface AccessResolution {
+    data class Allowed(
+        val access: LiveCorridorAccess,
+    ) : AccessResolution
+
+    data class Rejected(
+        val reason: String,
+    ) : AccessResolution
+}
+
+private sealed interface CandidateResult {
+    data class Accepted(
+        val entry: LiveCorridorEntry,
+        val review: ExportedCorridorReview,
+    ) : CandidateResult
+
+    data class Rejected(
+        val reason: String,
+    ) : CandidateResult
+}
+
+private sealed interface FrameResolution {
+    data class Resolved(
+        val frame: LiveCorridorFrame,
+        val originLabel: String,
+        val isBridge: Boolean,
+    ) : FrameResolution
+
+    data class Rejected(
+        val reason: String,
+    ) : FrameResolution
+}
+
+private sealed interface MethodMatch {
+    data class Found(
+        val method: OfflineMethodInfo,
+    ) : MethodMatch
+
+    data class Rejected(
+        val reason: String,
+    ) : MethodMatch
+}

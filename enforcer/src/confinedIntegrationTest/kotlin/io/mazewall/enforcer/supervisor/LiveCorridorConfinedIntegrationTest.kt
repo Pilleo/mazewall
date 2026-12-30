@@ -414,6 +414,7 @@ class LiveCorridorConfinedIntegrationTest {
     private fun buildWriteParityCorridorPlan(appJar: Path): LiveCorridorPlan {
         val opOwner = "com.example.mazewall.confined.LiveCorridorWriteParityChild\$ParityOperation"
         val entry = LiveCorridorFrame(opOwner, "call", "()Ljava/lang/Object;")
+        val callString = LiveCorridorFrame(opOwner, "call", "()Ljava/lang/String;")
         val open0Tail =
             listOf(
                 LiveCorridorRoute.OPEN0.boundaryFrame(),
@@ -457,6 +458,7 @@ class LiveCorridorConfinedIntegrationTest {
                     LiveCorridorFrame("java.io.FileInputStream", "open", "(Ljava/lang/String;)V"),
                     LiveCorridorFrame("java.io.FileInputStream", "<init>", "(Ljava/io/File;)V"),
                     LiveCorridorFrame(opOwner, "readWithFis", "(Ljava/nio/file/Path;)Ljava/lang/String;"),
+                    callString,
                     entry,
                 ),
                 LiveCorridorAccess.READ,
@@ -470,6 +472,7 @@ class LiveCorridorConfinedIntegrationTest {
                     LiveCorridorFrame("java.io.RandomAccessFile", "<init>", "(Ljava/io/File;Ljava/lang/String;Z)V"),
                     LiveCorridorFrame("java.io.RandomAccessFile", "<init>", "(Ljava/io/File;Ljava/lang/String;)V"),
                     LiveCorridorFrame(opOwner, "readWithRaf", "(Ljava/nio/file/Path;)Ljava/lang/String;"),
+                    callString,
                     entry,
                 ),
                 LiveCorridorAccess.READ,
@@ -483,6 +486,7 @@ class LiveCorridorConfinedIntegrationTest {
                     LiveCorridorFrame("java.io.RandomAccessFile", "<init>", "(Ljava/io/File;Ljava/lang/String;Z)V"),
                     LiveCorridorFrame("java.io.RandomAccessFile", "<init>", "(Ljava/io/File;Ljava/lang/String;)V"),
                     LiveCorridorFrame(opOwner, "writeWithRaf", "(Ljava/nio/file/Path;Ljava/lang/String;)Ljava/lang/String;"),
+                    callString,
                     entry,
                 ),
                 LiveCorridorAccess.WRITE,
@@ -495,6 +499,7 @@ class LiveCorridorConfinedIntegrationTest {
                     LiveCorridorFrame("java.io.FileOutputStream", "open", "(Ljava/lang/String;Z)V"),
                     LiveCorridorFrame("java.io.FileOutputStream", "<init>", "(Ljava/io/File;Z)V"),
                     LiveCorridorFrame(opOwner, "writeWithFos", "(Ljava/nio/file/Path;Ljava/lang/String;)Ljava/lang/String;"),
+                    callString,
                     entry,
                 ),
                 LiveCorridorAccess.WRITE,
@@ -505,6 +510,7 @@ class LiveCorridorConfinedIntegrationTest {
                 open0Tail +
                     listOf(
                         LiveCorridorFrame(opOwner, "writeWithNio", "(Ljava/nio/file/Path;Ljava/lang/String;)Ljava/lang/String;"),
+                        callString,
                         entry,
                     ),
                 LiveCorridorAccess.WRITE,
@@ -515,6 +521,7 @@ class LiveCorridorConfinedIntegrationTest {
                 open0Tail +
                     listOf(
                         LiveCorridorFrame(opOwner, "readOnlyOpenForWrite", "(Ljava/nio/file/Path;)Ljava/lang/String;"),
+                        callString,
                         entry,
                     ),
                 LiveCorridorAccess.READ,

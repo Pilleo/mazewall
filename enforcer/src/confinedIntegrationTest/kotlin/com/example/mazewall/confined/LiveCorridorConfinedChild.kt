@@ -213,10 +213,38 @@ object LiveCorridorWriteParityChild {
                 Mode.NIO_WRITE_OK -> writeWithNio(writeRoot.resolve("nio.txt"), "nio-ok")
                 Mode.FOS_WRITE_OK -> writeWithFos(writeRoot.resolve("fos.txt"), "fos-ok")
                 Mode.RAF_WRITE_OK -> writeWithRaf(writeRoot.resolve("raf.txt"), "raf-ok")
-                Mode.READ_CORRIDOR_WRITE_DENIED -> expectDenied { readOnlyOpenForWrite(writeRoot.resolve("bad-read-write.txt")) }
-                Mode.UNENROLLED_WRITE_DENIED -> expectDenied { unenrolledWrite(writeRoot.resolve("unenrolled.txt")) }
-                Mode.OUTSIDE_WRITE_DENIED -> expectDenied { writeWithNio(outsideFile, "escape") }
-                Mode.SYMLINK_WRITE_DENIED -> expectDenied { writeWithNio(writeRoot.resolve("escape.txt"), "escape") }
+                Mode.READ_CORRIDOR_WRITE_DENIED ->
+                    try {
+                        readOnlyOpenForWrite(writeRoot.resolve("bad-read-write.txt"))
+                    } catch (_: IOException) {
+                        "DENIED_IO"
+                    } catch (_: SecurityException) {
+                        "DENIED_IO"
+                    }
+                Mode.UNENROLLED_WRITE_DENIED ->
+                    try {
+                        unenrolledWrite(writeRoot.resolve("unenrolled.txt"))
+                    } catch (_: IOException) {
+                        "DENIED_IO"
+                    } catch (_: SecurityException) {
+                        "DENIED_IO"
+                    }
+                Mode.OUTSIDE_WRITE_DENIED ->
+                    try {
+                        writeWithNio(outsideFile, "escape")
+                    } catch (_: IOException) {
+                        "DENIED_IO"
+                    } catch (_: SecurityException) {
+                        "DENIED_IO"
+                    }
+                Mode.SYMLINK_WRITE_DENIED ->
+                    try {
+                        writeWithNio(writeRoot.resolve("escape.txt"), "escape")
+                    } catch (_: IOException) {
+                        "DENIED_IO"
+                    } catch (_: SecurityException) {
+                        "DENIED_IO"
+                    }
             }
 
         private fun readWithFis(path: Path): String =
@@ -276,16 +304,6 @@ object LiveCorridorWriteParityChild {
             Files.writeString(path, "unenrolled")
             return "UNEXPECTED_ALLOW"
         }
-
-        private fun expectDenied(action: () -> String): String =
-            try {
-                action()
-                "UNEXPECTED_ALLOW"
-            } catch (_: IOException) {
-                "DENIED_IO"
-            } catch (_: SecurityException) {
-                "DENIED_IO"
-            }
     }
 
     @JvmStatic
