@@ -219,6 +219,7 @@ internal class IoEventMeta(
     val secondaryPathOperand: String? = null,
     val zeroCopyFds: ZeroCopyFdMetadata? = null,
     val effectMeta: IoEffectMeta = IoEffectMeta(),
+    val descendantProcess: DescendantProcessRecord? = null,
 ) {
     val sockDomain: Int get() = effectMeta.sockDomain
     val sockType: Int get() = effectMeta.sockType

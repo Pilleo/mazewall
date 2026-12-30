@@ -64,6 +64,38 @@ internal class FdDescriptorTable(
         if (fd < 0) return null
         val facts = readOrReuseFacts(fd, forcePeerRefresh = connectTarget == null) ?: return null
         val effectivePeer = resolveEffectivePeer(fd, facts, connectTarget, cacheObservedTarget)
+        return buildMetadataResult(fd, facts, config, effectivePeer)
+    }
+
+    /**
+     * Inspects a borrowed descriptor (such as a temporary `pidfd_getfd(2)` duplicate from a
+     * descendant process) using the caller-supplied `/proc/<tid>/fd/<targetFd>` link target without
+     * reading `/proc/self/fd` or mutating the host JVM's [cache] or [lastObservedTarget].
+     */
+    fun inspectBorrowedUnCached(
+        reportedFd: Int,
+        dupFd: Int,
+        linkTarget: String?,
+        config: FdClassifierConfig,
+        connectTarget: NetworkEndpoint? = null,
+    ): ObservedFdMetadataResult? {
+        if (reportedFd < 0 || dupFd < 0) return null
+        val facts = readFreshFactsUnCached(dupFd, linkTarget) ?: return null
+        val effectivePeer =
+            when {
+                facts.fileType != NativeConstants.S_IFSOCK -> connectTarget ?: facts.peer
+                connectTarget != null -> connectTarget
+                else -> facts.peer
+            }
+        return buildMetadataResult(reportedFd, facts, config, effectivePeer)
+    }
+
+    private fun buildMetadataResult(
+        reportedFd: Int,
+        facts: RawFdFacts,
+        config: FdClassifierConfig,
+        effectivePeer: NetworkEndpoint?,
+    ): ObservedFdMetadataResult {
         val kind = classify(facts, config, effectivePeer)
         val path =
             when {
@@ -72,7 +104,7 @@ internal class FdDescriptorTable(
                 else -> facts.linkTarget
             }
         return ObservedFdMetadataResult(
-            fd = fd,
+            fd = reportedFd,
             kind = kind,
             nonBlocking = facts.nonBlocking,
             path = path,
@@ -211,6 +243,33 @@ internal class FdDescriptorTable(
         return updated
     }
 
+    private fun readFreshFactsUnCached(
+        dupFd: Int,
+        suppliedLinkTarget: String?,
+    ): RawFdFacts? =
+        NativeArena.ofConfined().use { arena ->
+            val buf = InspectBuffers(arena)
+            val token = FileDescriptor.generic(dupFd)
+            if (native.fileSystem.fstat(token, buf.statBefore) !is LinuxNative.SyscallResult.Success) {
+                return null
+            }
+            val devBefore = buf.statBefore.readLong(Layouts.STAT_DEV_OFFSET)
+            val inoBefore = buf.statBefore.readLong(Layouts.STAT_INO_OFFSET)
+            val mode = buf.statBefore.readInt(Layouts.STAT_MODE_OFFSET)
+            val fileType = mode and NativeConstants.S_IFMT
+            readFreshFacts(
+                arena = arena,
+                fd = dupFd,
+                token = token,
+                devBefore = devBefore,
+                inoBefore = inoBefore,
+                fileType = fileType,
+                buf = buf,
+                overrideLinkTarget = true,
+                suppliedLinkTarget = suppliedLinkTarget,
+            )
+        }
+
     private fun readFreshFacts(
         arena: NativeArena,
         fd: Int,
@@ -219,10 +278,17 @@ internal class FdDescriptorTable(
         inoBefore: Long,
         fileType: Int,
         buf: InspectBuffers,
+        overrideLinkTarget: Boolean = false,
+        suppliedLinkTarget: String? = null,
     ): RawFdFacts? {
         val flRes = native.raw.fcntl(token, NativeConstants.F_GETFL, 0L)
         val nonBlocking = flRes is LinuxNative.SyscallResult.Success && (flRes.value and NativeConstants.O_NONBLOCK) != 0L
-        val linkTarget = ProcReadlink.read(native, arena, "/proc/self/fd/$fd", buf.linkBuf)
+        val linkTarget =
+            if (overrideLinkTarget) {
+                suppliedLinkTarget
+            } else {
+                ProcReadlink.read(native, arena, "/proc/self/fd/$fd", buf.linkBuf)
+            }
         var cookie = 0L
         var domain = -1
         var sockType = -1
@@ -281,37 +347,12 @@ internal class FdDescriptorTable(
         effectivePeer: NetworkEndpoint?,
     ): FdKind =
         when (facts.fileType) {
-            NativeConstants.S_IFSOCK -> classifySocket(effectivePeer, config)
+            NativeConstants.S_IFSOCK -> classifySocketPeer(effectivePeer, config)
             NativeConstants.S_IFREG -> classifyFilePath(facts.linkTarget)
             S_IFIFO -> FdKind.EVENT_LOOP_SELECTOR
-            0 -> if (isSelectorAnonInode(facts.linkTarget)) FdKind.EVENT_LOOP_SELECTOR else FdKind.OTHER
+            0 -> if (isSelectorAnonInodeTarget(facts.linkTarget)) FdKind.EVENT_LOOP_SELECTOR else FdKind.OTHER
             else -> FdKind.OTHER
         }
-
-    private fun classifySocket(
-        peer: NetworkEndpoint?,
-        config: FdClassifierConfig,
-    ): FdKind =
-        when {
-            peer == null -> FdKind.EXTERNAL_NETWORK_SOCKET
-            peer.port == DNS_PORT -> FdKind.DNS_SOCKET
-            else -> classifyNonDnsSocket(peer, config)
-        }
-
-    private fun classifyNonDnsSocket(
-        peer: NetworkEndpoint,
-        config: FdClassifierConfig,
-    ): FdKind {
-        val unixPath = peer.host.takeIf { it.startsWith(UNIX_HOST_PREFIX) }?.removePrefix(UNIX_HOST_PREFIX)
-        return when {
-            unixPath != null && DNS_UNIX_PREFIXES.any { unixPath.startsWith(it) } -> FdKind.DNS_SOCKET
-            unixPath != null && config.dbUnixPrefixes.any { unixPath.startsWith(it) } -> FdKind.DB_SOCKET
-            unixPath == null && peer.port != null && peer.port in config.dbPorts -> FdKind.DB_SOCKET
-            else -> FdKind.EXTERNAL_NETWORK_SOCKET
-        }
-    }
-
-    private fun isSelectorAnonInode(target: String?): Boolean = target != null && SELECTOR_ANON_INODES.any { target.startsWith(it) }
 
     internal class ObservedFdMetadataResult(
         val fd: Int,
@@ -521,5 +562,30 @@ internal class FdDescriptorTable(
                 }
             }
         }
+
+        internal fun classifySocketPeer(
+            peer: NetworkEndpoint?,
+            config: FdClassifierConfig,
+        ): FdKind =
+            when {
+                peer == null -> FdKind.EXTERNAL_NETWORK_SOCKET
+                peer.port == DNS_PORT -> FdKind.DNS_SOCKET
+                else -> classifyNonDnsSocket(peer, config)
+            }
+
+        private fun classifyNonDnsSocket(
+            peer: NetworkEndpoint,
+            config: FdClassifierConfig,
+        ): FdKind {
+            val unixPath = peer.host.takeIf { it.startsWith(UNIX_HOST_PREFIX) }?.removePrefix(UNIX_HOST_PREFIX)
+            return when {
+                unixPath != null && DNS_UNIX_PREFIXES.any { unixPath.startsWith(it) } -> FdKind.DNS_SOCKET
+                unixPath != null && config.dbUnixPrefixes.any { unixPath.startsWith(it) } -> FdKind.DB_SOCKET
+                unixPath == null && peer.port != null && peer.port in config.dbPorts -> FdKind.DB_SOCKET
+                else -> FdKind.EXTERNAL_NETWORK_SOCKET
+            }
+        }
+
+        internal fun isSelectorAnonInodeTarget(target: String?): Boolean = target != null && SELECTOR_ANON_INODES.any { target.startsWith(it) }
     }
 }

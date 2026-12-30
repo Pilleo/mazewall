@@ -280,6 +280,46 @@ internal object ActiveTaskRegistry {
                 ?.takeIf(Thread::isAlive)
         }
 
+    internal object ScopeSpawner {
+        fun captureStack(scopeId: Long): List<StackTraceElement> {
+            val state = scopes[scopeId] ?: return emptyList()
+            val opener = findAliveForLogicalId(state.openerLogicalThreadId, scopeId)
+            val target = opener ?: findAnyAliveInScope(scopeId) ?: return emptyList()
+            return LiveStackCorrelator.captureStackTrace(target)
+        }
+
+        private fun findAliveForLogicalId(
+            logicalId: Long,
+            scopeId: Long,
+        ): Thread? {
+            if (logicalId <= 0L) return null
+            val virtual =
+                virtualBindings[logicalId]
+                    ?.takeIf { it.anyUnclosedInScope(scopeId, ::isWithinScope) }
+                    ?.threadRef
+                    ?.get()
+                    ?.takeIf(Thread::isAlive)
+            if (virtual != null) return virtual
+            return platformBindings.values
+                .firstOrNull { it.binding.logicalThreadId == logicalId && it.anyUnclosedInScope(scopeId, ::isWithinScope) }
+                ?.threadRef
+                ?.get()
+                ?.takeIf(Thread::isAlive)
+        }
+
+        private fun findAnyAliveInScope(scopeId: Long): Thread? =
+            platformBindings.values
+                .firstOrNull { it.anyUnclosedInScope(scopeId, ::isWithinScope) }
+                ?.threadRef
+                ?.get()
+                ?.takeIf(Thread::isAlive)
+                ?: virtualBindings.values
+                    .firstOrNull { it.anyUnclosedInScope(scopeId, ::isWithinScope) }
+                    ?.threadRef
+                    ?.get()
+                    ?.takeIf(Thread::isAlive)
+    }
+
     fun clearForTest() {
         scopes.clear()
         synchronized(scopeStackLock) {

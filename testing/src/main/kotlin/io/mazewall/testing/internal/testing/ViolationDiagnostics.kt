@@ -63,6 +63,8 @@ internal object ViolationDiagnostics {
                 "Acquire a dedicated connection per logical/virtual thread instead of sharing one socket across tasks.",
             ViolationRule.ORPHANED_ASYNC_IO to
                 "Await and cancel all spawned tasks/futures before returning from the scope so background I/O cannot outlive it.",
+            ViolationRule.ORPHANED_SUBPROCESS to
+                "Await and terminate all spawned child and grandchild processes before returning from the scope (e.g. destroyForcibly and waitFor).",
             ViolationRule.FD_LEAK_DETECTED to
                 "Close every opened socket, file, or channel in a try-with-resources or Kotlin use { } block before scope exit.",
         )
@@ -119,6 +121,7 @@ internal object ViolationDiagnostics {
             ViolationRule.MAX_ACTIVE_DB_SOCKETS_EXCEEDED,
             ViolationRule.CONCURRENT_FD_SHARING,
             ViolationRule.ORPHANED_ASYNC_IO,
+            ViolationRule.ORPHANED_SUBPROCESS,
             ViolationRule.FD_LEAK_DETECTED,
             -> CORE_IO_HINTS.getValue(rule)
             ViolationRule.FORBID_DISK_WRITE,

@@ -1,0 +1,175 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
+package io.mazewall.testing
+
+import io.mazewall.enforcer.api.BaseIntegrationTest
+import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
+import io.mazewall.enforcer.api.IsolatedProcessTester
+import io.mazewall.enforcer.api.NeedsFreshJvm
+import io.mazewall.testing.api.IoBoundarySpec
+import io.mazewall.testing.api.MazewallAssertionError
+import io.mazewall.testing.api.TestProfiler
+import io.mazewall.testing.api.ViolationRule
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.nio.file.Files
+import java.time.Duration
+
+@NeedsFreshJvm
+@EnabledIfLinuxAndSupported
+class TestProfilerDescendantProcessKernelTest : BaseIntegrationTest() {
+    @Test
+    fun `descendant cat reads allowed file cleanly and reports forbidden sibling read with spawning stack`() {
+        IsolatedProcessTester.runIsolatedMethod(javaClass.name, "descendantReadBody")
+    }
+
+    @Test
+    fun `descendant write outside allowedReadWritePathPrefixes fails with disk write or disk io violation`() {
+        IsolatedProcessTester.runIsolatedMethod(javaClass.name, "descendantWriteBody")
+    }
+
+    @Test
+    fun `background shell surviving scope return fails with ORPHANED_SUBPROCESS`() {
+        IsolatedProcessTester.runIsolatedMethod(javaClass.name, "orphanedSubprocessBody")
+    }
+
+    fun descendantReadBody() {
+        val allowedDir = Files.createTempDirectory("mazewall-desc-allow-")
+        val secretDir = Files.createTempDirectory("mazewall-desc-secret-")
+        val allowedFile = allowedDir.resolve("allowed.txt")
+        val secretFile = secretDir.resolve("secret.txt")
+        Files.writeString(allowedFile, "hello-descendant")
+        Files.writeString(secretFile, "top-secret")
+        try {
+            val spec =
+                IoBoundarySpec
+                    .builder()
+                    .scopeName("kernel-descendant-read")
+                    .forbidDiskIo(true)
+                    .allowReadOnlyPathPrefixes(allowedDir.toRealPath().toString())
+                    .inspectDescendantProcesses(enabled = true, ignoreSystemRuntimeReads = true)
+                    .orphanWindow(Duration.ZERO)
+                    .build()
+
+            val output =
+                TestProfiler.assertIoBoundaryValue(spec) {
+                    val proc = ProcessBuilder("/bin/cat", allowedFile.toRealPath().toString()).start()
+                    val text = proc.inputStream.bufferedReader().readText()
+                    assertEquals(0, proc.waitFor())
+                    text
+                }
+            assertEquals("hello-descendant", output)
+
+            val err =
+                assertThrows<MazewallAssertionError> {
+                    TestProfiler.assertIoBoundary(spec) {
+                        val proc = ProcessBuilder("/bin/cat", secretFile.toRealPath().toString()).start()
+                        proc.inputStream.bufferedReader().readText()
+                        proc.waitFor()
+                    }
+                }
+            val diskViolation = err.violations.firstOrNull { it.rule == ViolationRule.FORBID_DISK_IO }
+            assertTrue(diskViolation != null, "Expected FORBID_DISK_IO in ${err.message}")
+            assertTrue(
+                diskViolation!!.stackTrace.any { it.className == "<descendant>" },
+                "Expected <descendant> synthetic frame in ${diskViolation.stackTrace}",
+            )
+            assertTrue(
+                diskViolation.stackTrace.any { it.className.contains(javaClass.simpleName) },
+                "Expected Java spawning stack frame in ${diskViolation.stackTrace}",
+            )
+        } finally {
+            TestProfiler.shutdown()
+            Files.deleteIfExists(allowedFile)
+            Files.deleteIfExists(secretFile)
+            Files.deleteIfExists(allowedDir)
+            Files.deleteIfExists(secretDir)
+        }
+    }
+
+    fun descendantWriteBody() {
+        val scratchDir = Files.createTempDirectory("mazewall-desc-rw-")
+        val forbiddenDir = Files.createTempDirectory("mazewall-desc-ro-")
+        val forbiddenTarget = forbiddenDir.resolve("escaped.txt")
+        try {
+            val spec =
+                IoBoundarySpec
+                    .builder()
+                    .scopeName("kernel-descendant-write")
+                    .forbidDiskWritesOnly(true)
+                    .allowReadWritePathPrefixes(scratchDir.toRealPath().toString())
+                    .inspectDescendantProcesses(enabled = true, ignoreSystemRuntimeReads = true)
+                    .orphanWindow(Duration.ZERO)
+                    .build()
+
+            val err =
+                assertThrows<MazewallAssertionError> {
+                    TestProfiler.assertIoBoundary(spec) {
+                        val target = forbiddenDir.toRealPath().resolve("escaped.txt")
+                        val proc =
+                            ProcessBuilder("/bin/sh", "-c", "echo escaped > \"$target\"")
+                                .start()
+                        proc.waitFor()
+                    }
+                }
+            assertTrue(
+                err.violations.any { it.rule == ViolationRule.FORBID_DISK_WRITE || it.rule == ViolationRule.FORBID_DISK_IO },
+                "Expected FORBID_DISK_WRITE or FORBID_DISK_IO in ${err.message}",
+            )
+        } finally {
+            TestProfiler.shutdown()
+            Files.deleteIfExists(forbiddenTarget)
+            Files.deleteIfExists(scratchDir)
+            Files.deleteIfExists(forbiddenDir)
+        }
+    }
+
+    fun orphanedSubprocessBody() {
+        val spawnedHandles = mutableListOf<ProcessHandle>()
+        var rootProcess: Process? = null
+        try {
+            val spec =
+                IoBoundarySpec
+                    .builder()
+                    .scopeName("kernel-orphan-subprocess")
+                    .forbidOrphanedSubprocesses(true)
+                    .orphanWindow(Duration.ZERO)
+                    .build()
+
+            val err =
+                assertThrows<MazewallAssertionError> {
+                    TestProfiler.assertIoBoundary(spec) {
+                        val proc = ProcessBuilder("/bin/sh", "-c", "sleep 30 >/dev/null 2>&1 & echo \$!").start()
+                        rootProcess = proc
+                        val sleeperPid =
+                            proc.inputStream
+                                .bufferedReader()
+                                .readLine()
+                                ?.trim()
+                                ?.toLongOrNull()
+                        if (sleeperPid != null) {
+                            ProcessHandle.of(sleeperPid).ifPresent(spawnedHandles::add)
+                        }
+                        proc.toHandle().descendants().forEach(spawnedHandles::add)
+                        Thread.sleep(50L)
+                    }
+                }
+            assertTrue(
+                err.violations.any { it.rule == ViolationRule.ORPHANED_SUBPROCESS },
+                "Expected ORPHANED_SUBPROCESS in ${err.message}",
+            )
+            err.violations
+                .filter { it.rule == ViolationRule.ORPHANED_SUBPROCESS }
+                .forEach { v ->
+                    ProcessHandle.of(v.tid.toLong()).ifPresent { handle -> spawnedHandles.add(handle) }
+                }
+        } finally {
+            rootProcess?.toHandle()?.descendants()?.forEach { it.destroyForcibly() }
+            spawnedHandles.forEach { it.destroyForcibly() }
+            rootProcess?.destroyForcibly()
+            TestProfiler.shutdown()
+        }
+    }
+}

@@ -1,0 +1,515 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
+package io.mazewall.testing.testing
+
+import io.mazewall.enforcer.api.MockNativeEngine
+import io.mazewall.enforcer.api.MockNativeFileSystem
+import io.mazewall.ffi.Layouts
+import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.memory.ManagedSegment
+import io.mazewall.ffi.memory.TraceeMemoryReader
+import io.mazewall.ffi.memory.writeInt
+import io.mazewall.ffi.memory.writeLong
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.lifecycle.Tid
+import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.Syscall
+import io.mazewall.profiler.api.NetworkEndpoint
+import io.mazewall.testing.api.FdKind
+import io.mazewall.testing.api.IoBoundarySpec
+import io.mazewall.testing.api.ViolationRule
+import io.mazewall.testing.internal.testing.ActiveTaskRegistry
+import io.mazewall.testing.internal.testing.DescendantProcessInspector
+import io.mazewall.testing.internal.testing.FdClassifierConfig
+import io.mazewall.testing.internal.testing.FdDescriptorTable
+import io.mazewall.testing.internal.testing.InspectedNotifContext
+import io.mazewall.testing.internal.testing.IoBoundaryEvaluator
+import io.mazewall.testing.internal.testing.PayloadMemoryReader
+import io.mazewall.testing.internal.testing.ViolationDiagnostics
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.io.IOException
+import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+
+class DescendantProcessInspectorTest {
+    @Test
+    fun `parses status Tgid and PPid and stat starttime after last closing paren in weird comm`() {
+        val status =
+            """
+            Name:   my (weird) cmd
+            Umask:  0022
+            State:  S (sleeping)
+            Tgid:   4242
+            Ngid:   0
+            Pid:    4243
+            PPid:   1000
+            """.trimIndent()
+        val parsedStatus = DescendantProcessInspector.parseProcStatus(status)
+        assertNotNull(parsedStatus)
+        assertEquals(4242, parsedStatus!!.tgid)
+        assertEquals(1000, parsedStatus.ppid)
+
+        val statLine = buildStatLine(pid = 4242, comm = "my (weird) cmd", state = 'S', ppid = 1000, startTimeTicks = 987654321L)
+        val parsedStat = DescendantProcessInspector.parseProcStat(statLine)
+        assertNotNull(parsedStat)
+        assertEquals("my (weird) cmd", parsedStat!!.comm)
+        assertEquals('S', parsedStat.state)
+        assertEquals(987654321L, parsedStat.startTimeTicks)
+    }
+
+    @Test
+    fun `affiliates direct child only while scope open, grandchildren transitively, reuses tgid, and excludes host daemon and unrelated`() {
+        val files =
+            mutableMapOf(
+                "/proc/2001/status" to statusText(tgid = 2001, ppid = 1000),
+                "/proc/2001/stat" to buildStatLine(2001, "sh", 'S', 1000, 111L),
+                "/proc/2002/status" to statusText(tgid = 2001, ppid = 1000), // thread of 2001
+                "/proc/3001/status" to statusText(tgid = 3001, ppid = 2001), // grandchild of 1000 via 2001
+                "/proc/3001/stat" to buildStatLine(3001, "sleep", 'S', 2001, 222L),
+                "/proc/4001/status" to statusText(tgid = 4001, ppid = 1000), // spawned after scope closed
+                "/proc/4001/stat" to buildStatLine(4001, "late", 'S', 1000, 333L),
+                "/proc/5001/status" to statusText(tgid = 5001, ppid = 999), // unrelated process
+                "/proc/5001/stat" to buildStatLine(5001, "other", 'S', 999, 444L),
+                "/proc/6001/status" to statusText(tgid = 6001, ppid = 1000), // daemon process
+                "/proc/6001/stat" to buildStatLine(6001, "daemon", 'S', 1000, 555L),
+                "/proc/1000/status" to statusText(tgid = 1000, ppid = 1), // host JVM itself
+                "/proc/1000/stat" to buildStatLine(1000, "java", 'S', 1, 10L),
+            )
+        val links = mapOf("/proc/2001/exe" to "/bin/sh", "/proc/3001/exe" to "/bin/sleep")
+        val stackCalls = AtomicInteger(0)
+        val spawnerFrame = StackTraceElement("com.example.App", "spawn", "App.kt", 17)
+        val engine = MockNativeEngine()
+        val inspector =
+            DescendantProcessInspector(
+                native = engine,
+                fdTable = FdDescriptorTable(engine),
+                hostPid = 1000,
+                excludedPids = setOf(6001),
+                readString = { path -> files[path.toString()] ?: throw IOException("missing $path") },
+                readSymbolicLink = { path -> Path.of(links[path.toString()] ?: throw IOException("missing $path")) },
+            )
+
+        assertNull(inspector.resolveAffiliation(1000, scopeOpen = true) { listOf(spawnerFrame) })
+        assertNull(inspector.resolveAffiliation(6001, scopeOpen = true) { listOf(spawnerFrame) })
+        assertNull(inspector.resolveAffiliation(5001, scopeOpen = true) { listOf(spawnerFrame) })
+        assertNull(inspector.resolveAffiliation(4001, scopeOpen = false) { listOf(spawnerFrame) })
+
+        val child = inspector.resolveAffiliation(2001, scopeOpen = true) {
+            stackCalls.incrementAndGet()
+            listOf(spawnerFrame)
+        }
+        assertNotNull(child)
+        assertEquals(2001, child!!.tgid)
+        assertEquals(1000, child.parentPid)
+        assertEquals(111L, child.startTimeTicks)
+        assertEquals("/bin/sh", child.executablePath)
+        assertEquals("sh", child.comm)
+        assertEquals(listOf(spawnerFrame), child.spawnerStack)
+        assertEquals(1, stackCalls.get())
+
+        val childThread = inspector.resolveAffiliation(2002, scopeOpen = false) {
+            stackCalls.incrementAndGet()
+            emptyList()
+        }
+        assertEquals(child, childThread)
+        assertEquals(1, stackCalls.get(), "Reusing affiliated tgid must not recapture spawner stack")
+
+        // Grandchild discovered during orphan window (scopeOpen = false) still affiliates transitively via parent 2001.
+        val grandchild = inspector.resolveAffiliation(3001, scopeOpen = false) {
+            stackCalls.incrementAndGet()
+            emptyList()
+        }
+        assertNotNull(grandchild)
+        assertEquals(3001, grandchild!!.tgid)
+        assertEquals(2001, grandchild.parentPid)
+        assertEquals("/bin/sleep", grandchild.executablePath)
+        assertEquals(listOf(spawnerFrame), grandchild.spawnerStack)
+    }
+
+    @Test
+    fun `findLiveOrphans filters zombies, dead, missing, and recycled pids while returning live S R D matches`() {
+        val files =
+            mutableMapOf(
+                "/proc/2001/status" to statusText(2001, 1000),
+                "/proc/2001/stat" to buildStatLine(2001, "sleep-s", 'S', 1000, 100L),
+                "/proc/2002/status" to statusText(2002, 1000),
+                "/proc/2002/stat" to buildStatLine(2002, "run-r", 'R', 1000, 200L),
+                "/proc/2003/status" to statusText(2003, 1000),
+                "/proc/2003/stat" to buildStatLine(2003, "disk-d", 'D', 1000, 300L),
+                "/proc/2004/status" to statusText(2004, 1000),
+                "/proc/2004/stat" to buildStatLine(2004, "zombie", 'Z', 1000, 400L),
+                "/proc/2005/status" to statusText(2005, 1000),
+                "/proc/2005/stat" to buildStatLine(2005, "dead", 'X', 1000, 500L),
+                "/proc/2006/status" to statusText(2006, 1000),
+                "/proc/2006/stat" to buildStatLine(2006, "recycled", 'S', 1000, 600L),
+                "/proc/2007/status" to statusText(2007, 1000),
+                "/proc/2007/stat" to buildStatLine(2007, "vanished", 'S', 1000, 700L),
+            )
+        val engine = MockNativeEngine()
+        val inspector =
+            DescendantProcessInspector(
+                native = engine,
+                fdTable = FdDescriptorTable(engine),
+                hostPid = 1000,
+                readString = { path -> files[path.toString()] ?: throw IOException("missing $path") },
+                readSymbolicLink = { path -> throw IOException("no exe $path") },
+            )
+        for (pid in 2001..2007) {
+            assertNotNull(inspector.resolveAffiliation(pid, scopeOpen = true) { emptyList() })
+        }
+
+        // Simulate PID recycling on 2006 and process exit on 2007.
+        files["/proc/2006/stat"] = buildStatLine(2006, "new-proc", 'S', 1000, 999L)
+        files.remove("/proc/2007/stat")
+
+        val orphans = inspector.findLiveOrphans()
+        assertEquals(listOf(2001, 2002, 2003), orphans.map { it.tgid })
+    }
+
+    @Test
+    fun `inspectRemoteFd uses pidfdOpen and pidfdGetFd without polluting host cache and closes both fds even on throw`() {
+        val closedFds = mutableListOf<Int>()
+        val fs =
+            object : MockNativeFileSystem() {
+                override fun readlink(
+                    path: ManagedSegment,
+                    buf: ManagedSegment,
+                    bufsiz: Long,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = throw AssertionError("inspectRemoteFd must NOT readlink /proc/self/fd")
+            }
+        val engine = MockNativeEngine(fileSystem = fs)
+        engine.process.onPidfdOpen = { pid, flags ->
+            assertEquals(2001, pid)
+            assertEquals(0, flags)
+            LinuxNative.SyscallResult.Success(50L)
+        }
+        engine.process.onPidfdGetFd = { pidfd, targetFd, flags ->
+            assertEquals(50, pidfd.value)
+            assertEquals(7, targetFd)
+            assertEquals(0, flags)
+            LinuxNative.SyscallResult.Success(51L)
+        }
+        fs.onClose = { fd ->
+            closedFds += fd.value
+            LinuxNative.SyscallResult.Success(0L)
+        }
+        fs.onFstat = { fd, buf ->
+            assertEquals(51, fd.value)
+            buf.writeLong(Layouts.STAT_DEV_OFFSET, 9L)
+            buf.writeLong(Layouts.STAT_INO_OFFSET, 777L)
+            buf.writeInt(Layouts.STAT_MODE_OFFSET, NativeConstants.S_IFREG or 0x1A4)
+            LinuxNative.SyscallResult.Success(0L)
+        }
+        engine.onFcntl = { fd, cmd, _ ->
+            assertEquals(51, fd.value)
+            if (cmd == NativeConstants.F_GETFL) {
+                LinuxNative.SyscallResult.Success(NativeConstants.O_NONBLOCK)
+            } else {
+                LinuxNative.SyscallResult.Success(0L)
+            }
+        }
+        val fdTable = FdDescriptorTable(engine)
+        val inspector =
+            DescendantProcessInspector(
+                native = engine,
+                fdTable = fdTable,
+                hostPid = 1000,
+                readString = { throw IOException("unused") },
+                readSymbolicLink = { path ->
+                    assertEquals("/proc/2001/fd/7", path.toString())
+                    Path.of("/tmp/child-output.txt")
+                },
+            )
+
+        val result = inspector.inspectRemoteFd(tgid = 2001, tid = 2001, targetFd = 7, config = FdClassifierConfig(), connectTarget = null)
+        assertNotNull(result)
+        assertEquals(7, result!!.fd)
+        assertEquals(FdKind.REGULAR_FILE_TEMP, result.kind)
+        assertEquals("/tmp/child-output.txt", result.path)
+        assertTrue(result.nonBlocking)
+        assertEquals(9L, result.device)
+        assertEquals(777L, result.inode)
+        assertEquals(listOf(51, 50), closedFds)
+        assertEquals(0, fdTable.cacheSizeForTest())
+        assertEquals(0, fdTable.rememberedTargetCountForTest())
+
+        // Now verify BOTH owned descriptors are closed even if fstat throws.
+        closedFds.clear()
+        fs.onFstat = { _, _ -> throw IllegalStateException("boom during fstat") }
+        assertThrows<IllegalStateException> {
+            inspector.inspectRemoteFd(tgid = 2001, tid = 2001, targetFd = 7, config = FdClassifierConfig(), connectTarget = null)
+        }
+        assertEquals(listOf(51, 50), closedFds)
+        assertEquals(0, fdTable.cacheSizeForTest())
+    }
+
+    @Test
+    fun `inspectRemoteFd falls back to proc fd and fdinfo on EPERM ENOSYS EACCES failing closed on socket semantics`() {
+        for (errno in listOf(NativeConstants.EPERM, NativeConstants.ENOSYS, NativeConstants.EACCES)) {
+            val closedFds = mutableListOf<Int>()
+            val engine = MockNativeEngine()
+            engine.process.onPidfdOpen = { _, _ -> LinuxNative.SyscallResult.Error(errno, -1L) }
+            engine.fileSystem.onClose = { fd ->
+                closedFds += fd.value
+                LinuxNative.SyscallResult.Success(0L)
+            }
+            val fdTable = FdDescriptorTable(engine)
+            val inspector =
+                DescendantProcessInspector(
+                    native = engine,
+                    fdTable = fdTable,
+                    hostPid = 1000,
+                    readString = { path ->
+                        assertEquals("/proc/2009/fdinfo/4", path.toString())
+                        "pos:\t0\nflags:\t02004002\nmnt_id:\t12\n"
+                    },
+                    readSymbolicLink = { path ->
+                        assertEquals("/proc/2009/fd/4", path.toString())
+                        Path.of("socket:[12345]")
+                    },
+                )
+            val result =
+                inspector.inspectRemoteFd(
+                    tgid = 2009,
+                    tid = 2009,
+                    targetFd = 4,
+                    config = FdClassifierConfig(dbPorts = setOf(5432)),
+                    connectTarget = NetworkEndpoint("10.0.0.1", 443),
+                )
+            assertNotNull(result)
+            assertEquals(4, result!!.fd)
+            assertEquals(FdKind.EXTERNAL_NETWORK_SOCKET, result.kind)
+            assertTrue(result.nonBlocking, "Expected O_NONBLOCK extracted from octal 02004002 for errno=$errno")
+            assertEquals(-1, result.domain)
+            assertEquals(-1, result.sockType)
+            assertEquals(12345L, result.inode)
+            assertEquals(0, fdTable.cacheSizeForTest())
+            assertTrue(closedFds.isEmpty())
+        }
+
+        // Also test pidfdGetFd returning EPERM closes pidfd before falling back.
+        val closedFds = mutableListOf<Int>()
+        val engine = MockNativeEngine()
+        engine.process.onPidfdOpen = { _, _ -> LinuxNative.SyscallResult.Success(60L) }
+        engine.process.onPidfdGetFd = { _, _, _ -> LinuxNative.SyscallResult.Error(NativeConstants.EPERM, -1L) }
+        engine.fileSystem.onClose = { fd ->
+            closedFds += fd.value
+            LinuxNative.SyscallResult.Success(0L)
+        }
+        val fdTable = FdDescriptorTable(engine)
+        val inspector =
+            DescendantProcessInspector(
+                native = engine,
+                fdTable = fdTable,
+                hostPid = 1000,
+                readString = { "pos:\t0\nflags:\t0100000\n" },
+                readSymbolicLink = { Path.of("/etc/hosts") },
+            )
+        val fallback = inspector.inspectRemoteFd(2009, 2009, 5, FdClassifierConfig(), null)
+        assertNotNull(fallback)
+        assertEquals(FdKind.REGULAR_FILE_ETC_RESOLVER, fallback!!.kind)
+        assertFalse(fallback.nonBlocking)
+        assertEquals(-1, fallback.domain)
+        assertEquals(-1, fallback.sockType)
+        assertEquals(listOf(60), closedFds)
+        assertEquals(0, fdTable.cacheSizeForTest())
+    }
+
+    @Test
+    fun `isExemptSystemRuntimeRead allows only read-only non-traversing system runtime paths`() {
+        val engine = MockNativeEngine()
+        val inspector = DescendantProcessInspector(engine, FdDescriptorTable(engine), hostPid = 1000)
+
+        assertTrue(inspector.isExemptSystemRuntimeRead(Syscall.OPENAT, "/etc/ld.so.cache", isWriteLike = false))
+        assertTrue(inspector.isExemptSystemRuntimeRead(Syscall.OPENAT, "/lib/x86_64-linux-gnu/libc.so.6", isWriteLike = false))
+        assertTrue(inspector.isExemptSystemRuntimeRead(Syscall.MMAP, "/lib64/ld-linux-x86-64.so.2", isWriteLike = false))
+        assertTrue(inspector.isExemptSystemRuntimeRead(Syscall.READ, "/usr/lib/locale/locale-archive", isWriteLike = false))
+        assertTrue(inspector.isExemptSystemRuntimeRead(Syscall.STATX, "/usr/lib64/ld-linux-x86-64.so.2", isWriteLike = false))
+        assertTrue(inspector.isExemptSystemRuntimeRead(Syscall.OPENAT, "/usr/share/locale/en_US/LC_MESSAGES/a.mo", isWriteLike = false))
+        assertTrue(inspector.isExemptSystemRuntimeRead(Syscall.OPENAT, "/usr/share/zoneinfo/UTC", isWriteLike = false))
+
+        assertFalse(inspector.isExemptSystemRuntimeRead(Syscall.OPENAT, "/etc/ld.so.cache", isWriteLike = true))
+        assertFalse(inspector.isExemptSystemRuntimeRead(Syscall.WRITE, "/usr/lib/x86_64-linux-gnu/libc.so.6", isWriteLike = false))
+        assertFalse(inspector.isExemptSystemRuntimeRead(Syscall.OPENAT, "/usr/lib/../../home/user/.ssh/id_rsa", isWriteLike = false))
+        assertFalse(inspector.isExemptSystemRuntimeRead(Syscall.OPENAT, "usr/lib/libc.so.6", isWriteLike = false))
+        assertFalse(inspector.isExemptSystemRuntimeRead(Syscall.OPENAT, "/home/user/.ssh/id_rsa", isWriteLike = false))
+        assertFalse(inspector.isExemptSystemRuntimeRead(Syscall.OPENAT, null, isWriteLike = false))
+    }
+
+    @Test
+    fun `IoBoundarySpec validates descendant options and ViolationDiagnostics provides ORPHANED_SUBPROCESS hint`() {
+        val defaults = IoBoundarySpec.builder().build()
+        assertFalse(defaults.inspectDescendantProcesses)
+        assertTrue(defaults.ignoreDescendantSystemRuntimeReads)
+        assertFalse(defaults.forbidOrphanedSubprocesses)
+
+        val autoEnabled =
+            IoBoundarySpec
+                .builder()
+                .inspectDescendantProcesses(enabled = false, ignoreSystemRuntimeReads = false)
+                .forbidOrphanedSubprocesses(true)
+                .build()
+        assertTrue(autoEnabled.inspectDescendantProcesses)
+        assertFalse(autoEnabled.ignoreDescendantSystemRuntimeReads)
+        assertTrue(autoEnabled.forbidOrphanedSubprocesses)
+
+        assertThrows<IllegalArgumentException> {
+            IoBoundarySpec
+                .builder()
+                .forbidOrphanedSubprocesses(true)
+                .inspectDescendantProcesses(false)
+                .build()
+        }
+
+        val hint = ViolationDiagnostics.remediationHint(ViolationRule.ORPHANED_SUBPROCESS)
+        assertTrue(hint.isNotBlank())
+        assertTrue(hint.all { it.code in 0x20..0x7E }, "Expected pure ASCII hint: $hint")
+    }
+
+    @Test
+    fun `evaluator attributes descendant violations with synthetic frame and reports live orphans at finalizeScope`() {
+        ActiveTaskRegistry.clearForTest()
+        val native = LinuxNative.snapshot()
+        val selfTid = native.process.gettid()
+        val delegate = TraceeMemoryReader.captured(native)
+        val selfRedirectingReader =
+            object : TraceeMemoryReader {
+                context(arena: io.mazewall.ffi.memory.NativeArena)
+                override fun readString(
+                    tid: Tid,
+                    remoteAddr: Long,
+                    maxLen: Int,
+                ): String? = delegate.readString(selfTid, remoteAddr, maxLen)
+
+                context(arena: io.mazewall.ffi.memory.NativeArena)
+                override fun readBytes(
+                    tid: Tid,
+                    remoteAddr: Long,
+                    len: Int,
+                ): ByteArray? = delegate.readBytes(selfTid, remoteAddr, len)
+
+                context(arena: io.mazewall.ffi.memory.NativeArena)
+                override fun resolveLink(
+                    tid: Tid,
+                    link: String,
+                ): String? = delegate.resolveLink(selfTid, link)
+            }
+        val reader = PayloadMemoryReader(selfRedirectingReader)
+        val arch = Arch.current()
+        val fdTable = FdDescriptorTable(native)
+        val config = FdClassifierConfig()
+        val files =
+            mapOf(
+                "/proc/99901/status" to statusText(tgid = 99901, ppid = 1000),
+                "/proc/99901/stat" to buildStatLine(99901, "cat", 'S', 1000, 7777L),
+            )
+        val inspector =
+            DescendantProcessInspector(
+                native = native,
+                fdTable = fdTable,
+                hostPid = 1000,
+                readString = { path -> files[path.toString()] ?: throw IOException("missing $path") },
+                readSymbolicLink = { Path.of("/bin/cat") },
+            )
+        val spec =
+            IoBoundarySpec
+                .builder()
+                .scopeName("descendant-unit")
+                .forbidDiskIo(true)
+                .forbidOrphanedSubprocesses(true)
+                .build()
+        val evaluator = IoBoundaryEvaluator(spec = spec, descendantInspector = inspector)
+        val startNanos = AtomicLong(System.nanoTime())
+        try {
+            ActiveTaskRegistry.openScope().use { scope ->
+                io.mazewall.ffi.memory.NativeArena.ofConfined().use { arena ->
+                    val ldCache = arena.allocateFrom("/etc/ld.so.cache")
+                    val secret = arena.allocateFrom("/home/user/.ssh/id_rsa")
+                    val okCtx =
+                        InspectedNotifContext(
+                            notifId = 1L,
+                            tid = 99901,
+                            syscall = Syscall.OPENAT,
+                            syscallNumber = Syscall.OPENAT.numberFor(arch),
+                            args = longArrayOf(-100L, ldCache.address(), 0L),
+                            native = native,
+                            fdTable = fdTable,
+                            payloadReader = reader,
+                        )
+                    IoBoundaryEvaluator.inspectAndEvaluate(okCtx, scope.scopeId, config, evaluator, spec, startNanos, afterClose = false)
+                    evaluator.onCommit(1L, valid = true)
+                    assertTrue(evaluator.violations().isEmpty(), "Expected /etc/ld.so.cache read to be exempt: ${evaluator.violations()}")
+
+                    val badCtx =
+                        InspectedNotifContext(
+                            notifId = 2L,
+                            tid = 99901,
+                            syscall = Syscall.OPENAT,
+                            syscallNumber = Syscall.OPENAT.numberFor(arch),
+                            args = longArrayOf(-100L, secret.address(), 0L),
+                            native = native,
+                            fdTable = fdTable,
+                            payloadReader = reader,
+                        )
+                    IoBoundaryEvaluator.inspectAndEvaluate(badCtx, scope.scopeId, config, evaluator, spec, startNanos, afterClose = false)
+                    evaluator.onCommit(2L, valid = true)
+                }
+            }
+            val diskViolations = evaluator.violations().filter { it.rule == ViolationRule.FORBID_DISK_IO }
+            assertEquals(1, diskViolations.size, "Expected 1 FORBID_DISK_IO violation: ${evaluator.violations()}")
+            val topFrame = diskViolations.single().stackTrace.first()
+            assertEquals("<descendant>", topFrame.className)
+            assertEquals("pid=99901 comm=cat", topFrame.methodName)
+
+            evaluator.finalizeScope(tcpBytesDelta = 0L, beforeDescriptors = emptySet(), afterDescriptors = emptySet())
+            val orphans = evaluator.violations().filter { it.rule == ViolationRule.ORPHANED_SUBPROCESS }
+            assertEquals(1, orphans.size)
+            assertEquals(
+                "<descendant>",
+                orphans
+                    .single()
+                    .stackTrace
+                    .first()
+                    .className,
+            )
+        } finally {
+            ActiveTaskRegistry.clearForTest()
+        }
+    }
+
+    private fun statusText(
+        tgid: Int,
+        ppid: Int,
+    ): String =
+        """
+        Name:   proc
+        Tgid:   $tgid
+        Pid:    $tgid
+        PPid:   $ppid
+        """.trimIndent()
+
+    private fun buildStatLine(
+        pid: Int,
+        comm: String,
+        state: Char,
+        ppid: Int,
+        startTimeTicks: Long,
+    ): String {
+        val after =
+            buildList {
+                add(state.toString()) // index 0 (field 3)
+                add(ppid.toString()) // index 1 (field 4)
+                repeat(17) { add("0") } // indices 2..18 (fields 5..21)
+                add(startTimeTicks.toString()) // index 19 (field 22: starttime)
+                add("0") // vsize
+            }.joinToString(" ")
+        return "$pid ($comm) $after"
+    }
+}
