@@ -44,7 +44,7 @@ class SbobTestProfilerSpecCompilationTest {
     }
 
     @Test
-    fun `all JvmEffects allowed disables all mapped prohibitions and enables io_uring`() {
+    fun `all JvmEffects allowed disables all mapped prohibitions and keeps io_uring disallowed`() {
         val spec = SbobTestProfiler.specFromAllowedEffects(JvmEffect.entries.toSet())
 
         assertFalse(spec.forbidProcessExec)
@@ -57,7 +57,7 @@ class SbobTestProfilerSpecCompilationTest {
         assertFalse(spec.forbidDiskIo)
         assertFalse(spec.forbidDiskWritesOnly)
         assertFalse(spec.forbidNativeLibraryLoads)
-        assertTrue(spec.allowIoUring)
+        assertFalse(spec.allowIoUring)
     }
 
     @ParameterizedTest
@@ -87,14 +87,14 @@ class SbobTestProfilerSpecCompilationTest {
                 assertFalse(onlyEffect.forbidDnsLookups)
                 assertTrue(onlyEffect.forbidDatagramSockets)
                 assertTrue(allExceptEffect.forbidExternalNetwork)
-                assertFalse(allExceptEffect.forbidDnsLookups)
+                assertTrue(allExceptEffect.forbidDnsLookups)
                 assertFalse(allExceptEffect.forbidDatagramSockets)
             }
 
             JvmEffect.JVM_EFFECT_NET_DATAGRAM -> {
                 assertFalse(onlyEffect.forbidDatagramSockets)
                 assertTrue(onlyEffect.forbidExternalNetwork)
-                assertFalse(onlyEffect.forbidDnsLookups)
+                assertTrue(onlyEffect.forbidDnsLookups)
                 assertTrue(allExceptEffect.forbidDatagramSockets)
                 assertFalse(allExceptEffect.forbidExternalNetwork)
                 assertFalse(allExceptEffect.forbidDnsLookups)
@@ -149,17 +149,27 @@ class SbobTestProfilerSpecCompilationTest {
             }
 
             JvmEffect.JVM_EFFECT_IO_URING -> {
-                assertTrue(onlyEffect.allowIoUring)
+                // Fail closed: io_uring stays disallowed unless explicitly opted in via configure.
+                assertFalse(onlyEffect.allowIoUring)
                 assertFalse(allExceptEffect.allowIoUring)
+                val overridden =
+                    SbobTestProfiler.specFromAllowedEffects(setOf(JvmEffect.JVM_EFFECT_IO_URING)) { builder ->
+                        builder.allowIoUring(true)
+                    }
+                assertTrue(overridden.allowIoUring)
             }
         }
     }
 
     @Test
-    fun `DNS lookups are forbidden only when both TCP connect and datagram are absent`() {
+    fun `DNS lookups are forbidden whenever TCP connect is absent even if datagram is allowed`() {
         val noTcpNoDatagram = SbobTestProfiler.specFromAllowedEffects(setOf(JvmEffect.JVM_EFFECT_FS_READ))
         val tcpOnly = SbobTestProfiler.specFromAllowedEffects(setOf(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP))
         val datagramOnly = SbobTestProfiler.specFromAllowedEffects(setOf(JvmEffect.JVM_EFFECT_NET_DATAGRAM))
+        val datagramWithDnsOverride =
+            SbobTestProfiler.specFromAllowedEffects(setOf(JvmEffect.JVM_EFFECT_NET_DATAGRAM)) { builder ->
+                builder.forbidDnsLookups(false)
+            }
 
         assertTrue(noTcpNoDatagram.forbidExternalNetwork)
         assertTrue(noTcpNoDatagram.forbidDatagramSockets)
@@ -171,7 +181,11 @@ class SbobTestProfilerSpecCompilationTest {
 
         assertTrue(datagramOnly.forbidExternalNetwork)
         assertFalse(datagramOnly.forbidDatagramSockets)
-        assertFalse(datagramOnly.forbidDnsLookups)
+        assertTrue(datagramOnly.forbidDnsLookups)
+
+        assertTrue(datagramWithDnsOverride.forbidExternalNetwork)
+        assertFalse(datagramWithDnsOverride.forbidDatagramSockets)
+        assertFalse(datagramWithDnsOverride.forbidDnsLookups)
     }
 
     @Test
@@ -211,13 +225,14 @@ class SbobTestProfilerSpecCompilationTest {
     }
 
     @Test
-    fun `specFromLibraryManifest matches entrypointMethod and fails closed when unknown`() {
+    fun `specFromLibraryManifest matches entrypointMethod overriding steadyState and fails closed on blank unknown or duplicate`() {
         val manifest =
             SbobLibraryManifest(
                 module = "com.example:parser",
                 jarName = "parser.jar",
                 canonicalContentSha256 = digest,
                 ceilingEffects = listOf(JvmEffect.JVM_EFFECT_PROCESS_EXEC, JvmEffect.JVM_EFFECT_NET_CONNECT_TCP),
+                steadyStateEffects = listOf(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP),
                 entrypointEffects =
                     listOf(
                         LibraryEntrypointEffects(
@@ -227,18 +242,39 @@ class SbobTestProfilerSpecCompilationTest {
                     ),
             )
 
-        val entrySpec =
+        // Default steadyState = true must still select the explicit entrypoint's effects.
+        val entrySpecDefaultSteady =
+            SbobTestProfiler.specFromLibraryManifest(
+                manifest = manifest,
+                entrypointMethod = "com.example.Parser#parse(Ljava/lang/String;)V",
+            )
+        assertEquals("sbob:com.example:parser#com.example.Parser#parse(Ljava/lang/String;)V", entrySpecDefaultSteady.scopeName)
+        assertFalse(entrySpecDefaultSteady.forbidDiskIo)
+        assertTrue(entrySpecDefaultSteady.forbidDiskWritesOnly)
+        assertTrue(entrySpecDefaultSteady.forbidProcessExec)
+        assertTrue(entrySpecDefaultSteady.forbidExternalNetwork)
+
+        val entrySpecCeiling =
             SbobTestProfiler.specFromLibraryManifest(
                 manifest = manifest,
                 entrypointMethod = "com.example.Parser#parse(Ljava/lang/String;)V",
                 steadyState = false,
             )
-        assertEquals("sbob:com.example:parser#com.example.Parser#parse(Ljava/lang/String;)V", entrySpec.scopeName)
-        assertFalse(entrySpec.forbidDiskIo)
-        assertTrue(entrySpec.forbidDiskWritesOnly)
-        assertTrue(entrySpec.forbidProcessExec)
-        assertTrue(entrySpec.forbidExternalNetwork)
+        assertEquals(specFlags(entrySpecDefaultSteady), specFlags(entrySpecCeiling))
 
+        assertThrows(IllegalArgumentException::class.java) {
+            SbobTestProfiler.specFromLibraryManifest(manifest, entrypointMethod = "")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            SbobTestProfiler.specFromLibraryManifest(manifest, entrypointMethod = "   ")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            SbobTestProfiler.assertLibraryManifest(
+                manifest = manifest,
+                entrypointMethod = "   ",
+                block = Callable { "never-run" },
+            )
+        }
         assertThrows(IllegalArgumentException::class.java) {
             SbobTestProfiler.specFromLibraryManifest(manifest, entrypointMethod = "com.example.Parser#missing()V")
         }
@@ -246,6 +282,25 @@ class SbobTestProfilerSpecCompilationTest {
             SbobTestProfiler.assertLibraryManifest(
                 manifest = manifest,
                 entrypointMethod = "com.example.Parser#missing()V",
+                block = Callable { "never-run" },
+            )
+        }
+
+        val duplicateManifest =
+            manifest.copy(
+                entrypointEffects =
+                    listOf(
+                        LibraryEntrypointEffects("com.example.Parser#dup()V", listOf(JvmEffect.JVM_EFFECT_FS_READ)),
+                        LibraryEntrypointEffects("com.example.Parser#dup()V", listOf(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP)),
+                    ),
+            )
+        assertThrows(IllegalArgumentException::class.java) {
+            SbobTestProfiler.specFromLibraryManifest(duplicateManifest, entrypointMethod = "com.example.Parser#dup()V")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            SbobTestProfiler.assertLibraryManifest(
+                manifest = duplicateManifest,
+                entrypointMethod = "com.example.Parser#dup()V",
                 block = Callable { "never-run" },
             )
         }
@@ -265,15 +320,7 @@ class SbobTestProfilerSpecCompilationTest {
     }
 
     @ParameterizedTest
-    @EnumSource(
-        value = ControlReadinessTier::class,
-        names = [
-            "STATICALLY_CLEAN",
-            "CANDIDATE_WITH_STATIC_CAVEATS",
-            "OPAQUE_NATIVE_UNVERIFIED",
-            "LIBRARY_ONLY_BLOCKED",
-        ],
-    )
+    @EnumSource(ControlReadinessTier::class)
     fun `specFromXrayReadiness enforces controls at or below maxAllowedTier and leaves higher tiers open`(maxAllowedTier: ControlReadinessTier) {
         val orderedTiers = ControlReadinessTier.entries
         for (controlTier in orderedTiers) {

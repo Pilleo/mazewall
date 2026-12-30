@@ -29,9 +29,12 @@ public object SbobTestProfiler {
      * - [JvmEffect.JVM_EFFECT_PROCESS_EXEC] absent -> `forbidProcessExec(true)`
      * - [JvmEffect.JVM_EFFECT_NET_BIND_LISTEN] absent -> `forbidBindListen(true)`
      * - [JvmEffect.JVM_EFFECT_NET_ACCEPT] absent -> `forbidAccept(true)`
-     * - [JvmEffect.JVM_EFFECT_NET_CONNECT_TCP] absent -> `forbidExternalNetwork(true)`
-     * - [JvmEffect.JVM_EFFECT_NET_CONNECT_TCP] and [JvmEffect.JVM_EFFECT_NET_DATAGRAM] both absent ->
-     *   `forbidDnsLookups(true)` (keeping UDP/TCP port 53 lookups aligned with whichever transport is allowed)
+     * - [JvmEffect.JVM_EFFECT_NET_CONNECT_TCP] absent -> `forbidExternalNetwork(true)` and
+     *   `forbidDnsLookups(true)` (conservatively enabled even when [JvmEffect.JVM_EFFECT_NET_DATAGRAM]
+     *   is present, because `IoBoundarySpec.forbidDnsLookups` covers both TCP and UDP port 53 and
+     *   omitting it would allow TCP port 53 `connect()` to bypass both rules; callers allowing
+     *   [JvmEffect.JVM_EFFECT_NET_DATAGRAM] without [JvmEffect.JVM_EFFECT_NET_CONNECT_TCP] who
+     *   specifically permit UDP DNS must override via `configure { it.forbidDnsLookups(false) }`)
      * - [JvmEffect.JVM_EFFECT_NET_DATAGRAM] absent -> `forbidDatagramSockets(true)`
      * - [JvmEffect.JVM_EFFECT_NET_UNIX_SOCKET] absent -> `forbidUnixDomainSockets(true)`
      * - [JvmEffect.JVM_EFFECT_FS_READ] and [JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE] both absent ->
@@ -47,9 +50,11 @@ public object SbobTestProfiler {
      * - [JvmEffect.JVM_EFFECT_JVM_ATTACH_JMX] -> attach sockets use `AF_UNIX` and JMX listeners use
      *   `bind`/`listen`, enforced when [JvmEffect.JVM_EFFECT_NET_UNIX_SOCKET] or
      *   [JvmEffect.JVM_EFFECT_NET_BIND_LISTEN] are absent
-     * - [JvmEffect.JVM_EFFECT_IO_URING] absent -> `allowIoUring(false)` (explicit fail-closed default);
-     *   present -> `allowIoUring(true)` (disables `UNOBSERVABLE_IO_URING_BYPASS` blind-spot failure for
-     *   the scope unless overridden in [configure])
+     * - [JvmEffect.JVM_EFFECT_IO_URING] -> always sets `allowIoUring(false)` (even when present in
+     *   [allowedEffects]), because [TestProfiler] has no Linux 7.0+ `IORING_REGISTER_RESTRICTIONS`
+     *   enforcement and `allowIoUring(true)` blinds all other `forbid*` rules on `io_uring` SQEs;
+     *   callers intentionally disabling `io_uring` detection must explicitly opt in via
+     *   `configure { it.allowIoUring(true) }`
      *
      * [configure] runs after all derived defaults so callers can customize `scopeName`, `dbPorts`,
      * `allowReadOnlyPathPrefixes`, `onUnsupportedPlatform`, or individual rules.
@@ -68,8 +73,9 @@ public object SbobTestProfiler {
     /**
      * Compiles an [IoBoundarySpec] from [manifest].
      *
-     * - When [entrypointMethod] is non-null, selects the exact matching entry in
-     *   [SbobLibraryManifest.entrypointEffects] and fails closed with [IllegalArgumentException] if absent.
+     * - When [entrypointMethod] is non-null, selects the exact unique matching entry in
+     *   [SbobLibraryManifest.entrypointEffects] (taking precedence over [steadyState]) and fails
+     *   closed with [IllegalArgumentException] if blank, absent, or duplicated.
      * - Otherwise, when [steadyState] is `true`, uses `steadyStateEffects ∩ ceilingEffects`
      *   (matching [SbobLibraryManifest.toCapabilitySummary]).
      * - Otherwise, uses [SbobLibraryManifest.ceilingEffects].
@@ -97,7 +103,9 @@ public object SbobTestProfiler {
      * [EnforcementControl] whose [ControlReadinessTier.rank] is `<= maxAllowedTier.rank`.
      *
      * Fails closed via [XrayEnforcementReadiness.statusFor] if any [EnforcementControl] entry is
-     * missing. Always sets `allowIoUring(false)` unless overridden in [configure].
+     * missing. Always sets `allowIoUring(false)` unless overridden in [configure]. Note that
+     * [EnforcementControl.NO_NATIVE_FFI] maps only to `forbidNativeLibraryLoads(true)` because pure
+     * FFM downcalls without loading a `.so` outside `${java.home}` are kernel-unobservable.
      */
     @JvmStatic
     @JvmOverloads
@@ -145,7 +153,8 @@ public object SbobTestProfiler {
     /**
      * Asserts that [block] stays within the kernel-observable ceiling compiled from [manifest]
      * (failing closed with [IllegalArgumentException] before starting the supervisor if
-     * [entrypointMethod] is unknown). Returns `null` only if skipped via [OnUnsupportedPlatform].
+     * [entrypointMethod] is blank, unknown, or duplicated). Returns `null` only if skipped via
+     * [OnUnsupportedPlatform].
      */
     @JvmStatic
     @JvmOverloads
@@ -175,7 +184,9 @@ public object SbobTestProfiler {
                 builder = applyMissingEffect(builder, effect, allowedEffects)
             }
         }
-        return builder.allowIoUring(JvmEffect.JVM_EFFECT_IO_URING in allowedEffects)
+        // Always fail closed on io_uring: TestProfiler has no IORING_REGISTER_RESTRICTIONS
+        // enforcement, so allowIoUring(true) blinds all other forbid* rules on io_uring SQEs.
+        return builder.allowIoUring(false)
     }
 
     private fun applyMissingEffect(
@@ -187,7 +198,9 @@ public object SbobTestProfiler {
             JvmEffect.JVM_EFFECT_PROCESS_EXEC -> builder.forbidProcessExec(true)
             JvmEffect.JVM_EFFECT_NET_BIND_LISTEN -> builder.forbidBindListen(true)
             JvmEffect.JVM_EFFECT_NET_ACCEPT -> builder.forbidAccept(true)
-            JvmEffect.JVM_EFFECT_NET_CONNECT_TCP -> applyMissingTcpConnect(builder, allowedEffects)
+            // Conservative: forbidDnsLookups covers both TCP and UDP port 53, so omitting it when
+            // NET_CONNECT_TCP is absent would let TCP port 53 connect() bypass both rules.
+            JvmEffect.JVM_EFFECT_NET_CONNECT_TCP -> builder.forbidExternalNetwork(true).forbidDnsLookups(true)
             JvmEffect.JVM_EFFECT_NET_DATAGRAM -> builder.forbidDatagramSockets(true)
             JvmEffect.JVM_EFFECT_NET_UNIX_SOCKET -> builder.forbidUnixDomainSockets(true)
             JvmEffect.JVM_EFFECT_FS_READ -> applyMissingFsRead(builder, allowedEffects)
@@ -195,20 +208,8 @@ public object SbobTestProfiler {
             JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD -> builder.forbidNativeLibraryLoads(true)
             JvmEffect.JVM_EFFECT_FFI_DOWNCALL -> builder
             JvmEffect.JVM_EFFECT_JVM_ATTACH_JMX -> builder
-            JvmEffect.JVM_EFFECT_IO_URING -> builder.allowIoUring(false)
+            JvmEffect.JVM_EFFECT_IO_URING -> builder
         }
-
-    private fun applyMissingTcpConnect(
-        builder: IoBoundarySpec.Builder,
-        allowedEffects: Set<JvmEffect>,
-    ): IoBoundarySpec.Builder {
-        val withNetwork = builder.forbidExternalNetwork(true)
-        return if (JvmEffect.JVM_EFFECT_NET_DATAGRAM !in allowedEffects) {
-            withNetwork.forbidDnsLookups(true)
-        } else {
-            withNetwork
-        }
-    }
 
     private fun applyMissingFsRead(
         builder: IoBoundarySpec.Builder,
@@ -238,12 +239,17 @@ public object SbobTestProfiler {
         steadyState: Boolean,
     ): Set<JvmEffect> {
         if (entrypointMethod != null) {
-            val entry =
-                manifest.entrypointEffects.firstOrNull { it.method == entrypointMethod }
-                    ?: throw IllegalArgumentException(
-                        "Unknown entrypointMethod '$entrypointMethod' in library manifest '${manifest.module}'",
-                    )
-            return entry.effects.toSet()
+            require(entrypointMethod.isNotBlank()) {
+                "entrypointMethod must not be blank for library manifest '${manifest.module}'"
+            }
+            val matches = manifest.entrypointEffects.filter { it.method == entrypointMethod }
+            require(matches.isNotEmpty()) {
+                "Unknown entrypointMethod '$entrypointMethod' in library manifest '${manifest.module}'"
+            }
+            require(matches.size == 1) {
+                "Duplicate entrypointMethod '$entrypointMethod' in library manifest '${manifest.module}' (${matches.size} entries)"
+            }
+            return matches.single().effects.toSet()
         }
         val ceiling = manifest.ceilingEffects.toSet()
         return if (steadyState) {
