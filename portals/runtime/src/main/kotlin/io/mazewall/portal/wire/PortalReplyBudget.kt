@@ -240,6 +240,11 @@ internal class PortalReplyBudget(
 
         fun current(): Meter? = if (active.isBound) active.get() else null
 
+        internal fun <T> runWithMeter(
+            meter: Meter,
+            action: () -> T,
+        ): T = ScopedValue.where(active, meter).call<T, RuntimeException> { action() }
+
         internal fun computeCost(
             payloadBytes: Int,
             profile: ReplyBudgetProfile,

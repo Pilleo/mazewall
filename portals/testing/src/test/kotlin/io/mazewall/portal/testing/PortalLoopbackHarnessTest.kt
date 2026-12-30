@@ -7,16 +7,24 @@ package io.mazewall.portal.testing
 
 import io.mazewall.portal.PortalBlob
 import io.mazewall.portal.PortalCallException
+import io.mazewall.portal.PortalCallbackContext
+import io.mazewall.portal.PortalCallbackLimits
 import io.mazewall.portal.PortalInvocationEvidence
 import io.mazewall.portal.PortalMalformedPayloadException
+import io.mazewall.portal.PortalProtocolViolation
 import io.mazewall.portal.PortalRemoteCallException
 import io.mazewall.portal.PortalStateLostException
+import loopback.sample.LoopbackAssetResolver
+import loopback.sample.LoopbackCallbackContract
+import loopback.sample.LoopbackCallbackImpl
 import loopback.sample.LoopbackEchoContract
 import loopback.sample.LoopbackEchoImpl
 import loopback.sample.LoopbackFidelityContract
 import loopback.sample.LoopbackFidelityImpl
 import loopback.sample.LoopbackGuardedValue
 import loopback.sample.LoopbackGuardedValueAdapter
+import loopback.sample.LoopbackKeyDeniedException
+import loopback.sample.LoopbackSigningMonitor
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -212,6 +220,159 @@ class PortalLoopbackHarnessTest {
                 harness.resetStateLost()
                 assertFalse(harness.isStateLost)
                 assertEquals("hello, recovered", harness.service.greet("recovered"))
+
+                val epochBeforeUnexpected = harness.workerEpoch
+                harness.injectFault(PortalLoopbackFault.UnexpectedCallbackYield)
+                assertFailsWith<PortalMalformedPayloadException> { harness.service.greet("unsolicited") }
+                assertEquals(epochBeforeUnexpected + 1, harness.workerEpoch)
+                assertTrue(harness.protocolViolationCount >= 1L)
             }
+    }
+
+    @Test
+    fun `executes real typed callbacks over loopback wire with depth guard, HOST_ABORT, violation quarantine, and faults`() {
+        val options =
+            PortalLoopbackOptions
+                .builder()
+                .typeAdapters(listOf(LoopbackGuardedValueAdapter()))
+                .callbackLimits(
+                    PortalCallbackLimits
+                    .builder()
+                    .maxCallbacksPerCall(16)
+                    .maxCallbackDepth(1)
+                    .build(),
+                ).build()
+        assertEquals(options, options.toBuilder().build())
+
+        PortalLoopbackHarness.open(LoopbackCallbackContract::class.java, LoopbackCallbackImpl::class.java.name, options).use { harness ->
+            val progress = mutableListOf<Int>()
+            val sawInside = mutableListOf<Pair<Boolean, Int>>()
+            val resolver =
+                LoopbackAssetResolver { id ->
+                    sawInside += PortalCallbackContext.isInsideWorkerCallback() to PortalCallbackContext.currentCallbackDepth()
+                    "asset-$id".encodeToByteArray()
+                }
+            val monitor =
+                object : LoopbackSigningMonitor {
+                    override fun isKeyAllowed(keyId: String): Boolean = keyId == "k-ok"
+
+                    override fun sign(
+                        keyId: String,
+                        digest: ByteArray,
+                    ): ByteArray {
+                        if (keyId != "k-ok") throw LoopbackKeyDeniedException("key-$keyId-denied\nsecret")
+                        return "sig(${digest.decodeToString()})".encodeToByteArray()
+                    }
+
+                    override fun onProgress(percent: Int) {
+                        progress += percent
+                    }
+
+                    override fun inspectGuarded(value: LoopbackGuardedValue): LoopbackGuardedValue = value
+                }
+
+            assertFalse(PortalCallbackContext.isInsideWorkerCallback())
+            assertEquals("signed:sig(asset-doc1):doc1", harness.service.process("doc1", "k-ok", resolver, monitor))
+            assertEquals(listOf(50, 100), progress)
+            assertEquals(listOf(true to 1), sawInside)
+            assertFalse(PortalCallbackContext.isInsideWorkerCallback())
+            assertTrue(harness.recordedFrames.any { it.kind == "CallbackYield" })
+            assertTrue(harness.recordedFrames.any { it.kind == "CallbackReply" })
+
+            // Declared callback exception is sanitized (newlines stripped) and caught cleanly by worker
+            assertEquals("denied:key-k-bad-deniedsecret:doc2", harness.service.process("doc2", "k-bad", resolver, monitor))
+
+            // Undeclared host exception triggers HOST_ABORT; even if worker catches Throwable, host rethrows original exception and epoch stays intact
+            val epochBeforeAbort = harness.workerEpoch
+            val hostBoom =
+                assertFailsWith<IllegalStateException> {
+                    harness.service.swallowHostAbort { throw IllegalStateException("SECRET_DB_TOKEN") }
+                }
+            assertEquals("SECRET_DB_TOKEN", hostBoom.message)
+            assertEquals(epochBeforeAbort, harness.workerEpoch)
+
+            // Escaped/cached callback proxy is invalidated after call returns
+            assertEquals("asset-live", harness.service.escapeCallback("capture", resolver))
+            val replayResult = harness.service.escapeCallback("replay", resolver)
+            assertTrue(replayResult.startsWith("blocked:"), "expected escaped callback rejection, got $replayResult")
+
+            // PortalProtocolViolation.report inside callback quarantines worker on BOTH return and throw
+            val violationsBefore = harness.protocolViolationCount
+            assertFailsWith<PortalMalformedPayloadException> {
+                harness.service.swallowHostAbort {
+                    PortalProtocolViolation.report("callback arg violated policy")
+                    ByteArray(0)
+                }
+            }
+            assertEquals(violationsBefore + 1L, harness.protocolViolationCount)
+
+            val thrownViolation =
+                assertFailsWith<PortalMalformedPayloadException> {
+                    harness.service.swallowHostAbort {
+                        PortalProtocolViolation.report("callback violated before throw")
+                        throw IllegalArgumentException("host boom")
+                    }
+                }
+            assertTrue(thrownViolation.cause is IllegalArgumentException)
+            assertEquals(violationsBefore + 2L, harness.protocolViolationCount)
+
+            // PortalProtocolViolation.report inside a PortalTypeAdapter during callback arg decode must record EXACTLY +1 violation
+            assertFailsWith<PortalMalformedPayloadException> {
+                harness.service.process("VIOLATION", "k-ok", resolver, monitor)
+            }
+            assertEquals(violationsBefore + 3L, harness.protocolViolationCount)
+            assertFailsWith<PortalMalformedPayloadException> {
+                harness.service.process("VIOLATION_AND_THROW", "k-ok", resolver, monitor)
+            }
+            assertEquals(violationsBefore + 4L, harness.protocolViolationCount)
+
+            // CallbackMalformedPayload & CallbackQuotaExceeded faults
+            harness.injectFault(PortalLoopbackFault.CallbackMalformedPayload(byteArrayOf(0x7F, 0x7F)))
+            assertFailsWith<PortalMalformedPayloadException> {
+                harness.service.escapeCallback("capture", resolver)
+            }
+            harness.injectFault(PortalLoopbackFault.CallbackQuotaExceeded)
+            assertFailsWith<PortalMalformedPayloadException> {
+                harness.service.escapeCallback("capture", resolver)
+            }
+        }
+    }
+
+    @Test
+    fun `enforces dual-consent maxCallbackDepth across two loopback harnesses`() {
+        val depth1 =
+            PortalLoopbackOptions
+                .builder()
+                .typeAdapters(listOf(LoopbackGuardedValueAdapter()))
+                .callbackLimits(PortalCallbackLimits.builder().maxCallbackDepth(1).build())
+                .build()
+        val depth2 =
+            PortalLoopbackOptions
+                .builder()
+                .typeAdapters(listOf(LoopbackGuardedValueAdapter()))
+                .callbackLimits(PortalCallbackLimits.builder().maxCallbackDepth(2).build())
+                .build()
+
+        PortalLoopbackHarness.open(LoopbackCallbackContract::class.java, LoopbackCallbackImpl(), depth1).use { a1 ->
+            PortalLoopbackHarness.open(LoopbackEchoContract::class.java, LoopbackEchoImpl(), depth2).use { b2 ->
+                val denied =
+                    assertFailsWith<PortalCallException> {
+                        a1.service.swallowHostAbort { b2.service.greet("x").encodeToByteArray() }
+                    }
+                assertEquals(PortalInvocationEvidence.UNKNOWN_COMPLETION, denied.evidence)
+                assertEquals(PortalInvocationEvidence.NOT_STARTED, (denied.cause as PortalCallException).evidence)
+            }
+        }
+
+        PortalLoopbackHarness.open(LoopbackCallbackContract::class.java, LoopbackCallbackImpl(), depth2).use { a2 ->
+            PortalLoopbackHarness.open(LoopbackEchoContract::class.java, LoopbackEchoImpl(), depth2).use { b2 ->
+                val out =
+                    a2.service.escapeCallback("capture") { id ->
+                        assertEquals(1, PortalCallbackContext.currentCallbackDepth())
+                        b2.service.greet(id).encodeToByteArray()
+                    }
+                assertEquals("hello, live", out)
+            }
+        }
     }
 }

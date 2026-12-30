@@ -13,7 +13,6 @@ import io.mazewall.portal.internal.PortalBrokerCallEvent
 import io.mazewall.portal.internal.PortalBrokerCallMachine
 import io.mazewall.portal.internal.PortalBrokerCallState
 import io.mazewall.portal.internal.PortalBrokerPolicy
-import io.mazewall.portal.internal.PortalCallbackHandler
 import io.mazewall.portal.internal.PortalDeathDispatcher
 import io.mazewall.portal.internal.PortalProtocolViolationContext
 import io.mazewall.portal.internal.PortalWorkerLaunchHandle
@@ -28,8 +27,12 @@ import io.mazewall.portal.spi.PortalChannel
 import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.spi.PortalKind
 import io.mazewall.portal.spi.PortalPayload
+import io.mazewall.portal.wire.PortalCallbackDispatcher
+import io.mazewall.portal.wire.PortalCallbackOutcome
+import io.mazewall.portal.wire.PortalCallbackSpec
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalReplyBudget
+import io.mazewall.portal.wire.PortalRequestWriter
 import org.junit.jupiter.api.Test
 import java.io.InputStream
 import java.time.Instant
@@ -265,51 +268,70 @@ class PortalProtocolViolationAndDeathTest {
     }
 
     @Test
-    fun `report inside callback yield fails closed with PortalMalformedPayloadException`() {
-        val quarantined = AtomicReference<String?>()
-        val request = PortalFrame(PortalKind.Request, 7, PortalMethod.Echo, PortalPayload.wrapOwned(ByteArray(0)), 0)
-        var state: PortalBrokerCallState = PortalBrokerCallState.AwaitingReply(request)
-        val slot = dummySlot(pid = 9001L)
-        try {
-            val wire =
-                CallbackWire(
-                    replyBudget = PortalReplyBudget().group(),
-                    receive = {
-                        PortalFrame(PortalKind.CallbackYield, 7, PortalMethod.Echo, PortalPayload.wrapOwned(byteArrayOf(42)), 0)
-                    },
-                    sendReply = { error("must not send callback reply after quarantine") },
-                    isChannelClosed = { false },
-                )
-            val exchange =
-                CallbackExchange<String>(
-                    wire = wire,
-                    request = request,
-                    dispatch = io.mazewall.portal.internal
-                        .AuxiliaryDispatch(),
-                    decodeReply = { String(it) },
-                    deadline = io.mazewall.platform.lifecycle.Deadline
-                        .afterMillis(1_000),
-                    replyLease = null,
-                    hooks = CallAttemptHooks({ state }, { state = it }, { error("must not release worker") }, null),
-                    callbackHandler =
-                        PortalCallbackHandler {
-                            PortalProtocolViolation.report("bad callback arg")
-                            ByteArray(0)
+    fun `report inside callback yield fails closed with PortalMalformedPayloadException on return and on throw`() {
+        for (alsoThrow in listOf(false, true)) {
+            val quarantined = AtomicReference<String?>()
+            val request = PortalFrame(PortalKind.Request, 7, PortalMethod.Echo, PortalPayload.wrapOwned(ByteArray(0)), 0)
+            var state: PortalBrokerCallState = PortalBrokerCallState.AwaitingReply(request, maxCallbackHops = 4)
+            val slot = dummySlot(pid = 9001L)
+            val yieldPayload = PortalRequestWriter()
+                .apply {
+                varint(1)
+                byte(42)
+            }.toByteArray()
+            try {
+                val wire =
+                    CallbackWire(
+                        replyBudget = PortalReplyBudget().group(),
+                        receive = {
+                            PortalFrame(PortalKind.CallbackYield, 7, PortalMethod.Echo, PortalPayload.wrapOwned(yieldPayload), 0)
                         },
-                    slot = slot,
-                    onProtocolViolation = { s, reason ->
-                        s.crash.retirementReason = SlotRetirementReason.PROTOCOL_VIOLATION
-                        quarantined.set(reason)
-                    },
-                )
+                        sendReply = { error("must not send callback reply after quarantine") },
+                        isChannelClosed = { false },
+                    )
+                val exchange =
+                    CallbackExchange<String>(
+                        wire = wire,
+                        request = request,
+                        dispatch = AuxiliaryDispatch(),
+                        decodeReply = { String(it) },
+                        deadline = io.mazewall.platform.lifecycle.Deadline
+                            .afterMillis(1_000),
+                        replyLease = null,
+                        hooks = CallAttemptHooks({ state }, { state = it }, { error("must not release worker") }, null),
+                        callbackSpec =
+                            PortalCallbackSpec(
+                                dispatcher =
+                                    PortalCallbackDispatcher { reader, _ ->
+                                        reader.byte()
+                                        reader.requireExhausted()
+                                        val thunk: () -> PortalCallbackOutcome = {
+                                            PortalProtocolViolation.report("bad callback arg")
+                                            if (alsoThrow) throw IllegalArgumentException("host rejected bad callback arg")
+                                            PortalCallbackOutcome.Ok(ByteArray(0))
+                                        }
+                                        thunk
+                                    },
+                            ),
+                        slot = slot,
+                        onProtocolViolation = { s, reason ->
+                            s.crash.retirementReason = SlotRetirementReason.PROTOCOL_VIOLATION
+                            quarantined.set(reason)
+                        },
+                    )
 
-            assertFailsWith<PortalMalformedPayloadException> {
-                runCallbackExchange(exchange)
+                val thrown =
+                    assertFailsWith<PortalMalformedPayloadException> {
+                        runCallbackExchange(exchange)
+                    }
+                assertEquals("bad callback arg", quarantined.get())
+                assertEquals(SlotRetirementReason.PROTOCOL_VIOLATION, slot.crash.retirementReason)
+                if (alsoThrow) {
+                    assertTrue(thrown.cause is IllegalArgumentException)
+                }
+            } finally {
+                retireDummySlot(slot)
             }
-            assertEquals("bad callback arg", quarantined.get())
-            assertEquals(SlotRetirementReason.PROTOCOL_VIOLATION, slot.crash.retirementReason)
-        } finally {
-            retireDummySlot(slot)
         }
     }
 

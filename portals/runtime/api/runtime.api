@@ -67,6 +67,59 @@ public class io/mazewall/portal/PortalCallException : io/mazewall/platform/Mazew
 	public final fun getWorkerCrash ()Lio/mazewall/portal/PortalWorkerCrashReport;
 }
 
+public abstract interface annotation class io/mazewall/portal/PortalCallback : java/lang/annotation/Annotation {
+}
+
+public final class io/mazewall/portal/PortalCallbackContext {
+	public static final field INSTANCE Lio/mazewall/portal/PortalCallbackContext;
+	public static final fun currentCallbackDepth ()I
+	public static final fun isInsideWorkerCallback ()Z
+}
+
+public final class io/mazewall/portal/PortalCallbackLimits {
+	public static final field Companion Lio/mazewall/portal/PortalCallbackLimits$Companion;
+	public static final field DEFAULT_MAX_CALLBACKS_PER_CALL I
+	public static final field DEFAULT_MAX_CALLBACK_DEPTH I
+	public static final field DEFAULT_MAX_CALLBACK_REQUEST_BYTES I
+	public static final field DEFAULT_MAX_CALLBACK_RESPONSE_BYTES I
+	public static final field MAX_ALLOWED_CALLBACKS_PER_CALL I
+	public static final field MAX_ALLOWED_CALLBACK_DEPTH I
+	public fun <init> ()V
+	public fun <init> (IIII)V
+	public synthetic fun <init> (IIIIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public static final fun builder ()Lio/mazewall/portal/PortalCallbackLimits$Builder;
+	public final fun component1 ()I
+	public final fun component2 ()I
+	public final fun component3 ()I
+	public final fun component4 ()I
+	public final fun copy (IIII)Lio/mazewall/portal/PortalCallbackLimits;
+	public static synthetic fun copy$default (Lio/mazewall/portal/PortalCallbackLimits;IIIIILjava/lang/Object;)Lio/mazewall/portal/PortalCallbackLimits;
+	public static final fun defaults ()Lio/mazewall/portal/PortalCallbackLimits;
+	public static final fun disabled ()Lio/mazewall/portal/PortalCallbackLimits;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getMaxCallbackDepth ()I
+	public final fun getMaxCallbackRequestBytes ()I
+	public final fun getMaxCallbackResponseBytes ()I
+	public final fun getMaxCallbacksPerCall ()I
+	public fun hashCode ()I
+	public final fun toBuilder ()Lio/mazewall/portal/PortalCallbackLimits$Builder;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/portal/PortalCallbackLimits$Builder {
+	public final fun build ()Lio/mazewall/portal/PortalCallbackLimits;
+	public final fun maxCallbackDepth (I)Lio/mazewall/portal/PortalCallbackLimits$Builder;
+	public final fun maxCallbackRequestBytes (I)Lio/mazewall/portal/PortalCallbackLimits$Builder;
+	public final fun maxCallbackResponseBytes (I)Lio/mazewall/portal/PortalCallbackLimits$Builder;
+	public final fun maxCallbacksPerCall (I)Lio/mazewall/portal/PortalCallbackLimits$Builder;
+}
+
+public final class io/mazewall/portal/PortalCallbackLimits$Companion {
+	public final fun builder ()Lio/mazewall/portal/PortalCallbackLimits$Builder;
+	public final fun defaults ()Lio/mazewall/portal/PortalCallbackLimits;
+	public final fun disabled ()Lio/mazewall/portal/PortalCallbackLimits;
+}
+
 public final class io/mazewall/portal/PortalCapacityBudget {
 	public fun <init> (ILjava/lang/Long;)V
 	public synthetic fun <init> (ILjava/lang/Long;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
@@ -966,6 +1019,7 @@ public final class io/mazewall/portal/PortalRuntimeLimits {
 	public static final fun defaults ()Lio/mazewall/portal/PortalRuntimeLimits;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getCallTimeout ()Ljava/time/Duration;
+	public final fun getCallbackLimits ()Lio/mazewall/portal/PortalCallbackLimits;
 	public final fun getCloseTimeout ()Ljava/time/Duration;
 	public final fun getIdleKeepAlive ()Ljava/time/Duration;
 	public final fun getMaxAdmissions ()I
@@ -985,6 +1039,7 @@ public final class io/mazewall/portal/PortalRuntimeLimits {
 public final class io/mazewall/portal/PortalRuntimeLimits$Builder {
 	public final fun build ()Lio/mazewall/portal/PortalRuntimeLimits;
 	public final fun callTimeout (Ljava/time/Duration;)Lio/mazewall/portal/PortalRuntimeLimits$Builder;
+	public final fun callbackLimits (Lio/mazewall/portal/PortalCallbackLimits;)Lio/mazewall/portal/PortalRuntimeLimits$Builder;
 	public final fun closeTimeout (Ljava/time/Duration;)Lio/mazewall/portal/PortalRuntimeLimits$Builder;
 	public final fun idleKeepAlive (Ljava/time/Duration;)Lio/mazewall/portal/PortalRuntimeLimits$Builder;
 	public final fun maxAdmissions (I)Lio/mazewall/portal/PortalRuntimeLimits$Builder;

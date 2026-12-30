@@ -4,13 +4,11 @@
 package io.mazewall.portal
 
 import io.mazewall.platform.fd.FailureBoundary
-import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.portal.internal.Portal
 import io.mazewall.portal.internal.PortalAuditMonitor
 import io.mazewall.portal.internal.PortalBrokerOwnership
 import io.mazewall.portal.internal.PortalBrokerPolicy
 import io.mazewall.portal.internal.PortalCallDeadline
-import io.mazewall.portal.internal.PortalInvocationRetirement
 import io.mazewall.portal.internal.PortalRequestByteBudget
 import io.mazewall.portal.internal.PortalServiceRegistry
 import io.mazewall.portal.internal.PortalStatefulInvocationGate
@@ -171,9 +169,7 @@ public class PortalRuntime private constructor(
                     method.name == "hashCode" && method.parameterCount == 0 -> System.identityHashCode(proxy)
                     method.name == "toString" && method.parameterCount == 0 -> "PortalProxy(${manifest.serviceId.value})"
                     else -> {
-                        val deadline =
-                            PortalInvocationRetirement.activeDeadlineOrNull()
-                                ?: Deadline.afterMillis(config.limits.callTimeoutMs)
+                        val deadline = PortalCallDeadline.effectiveDeadline(config.limits.callTimeoutMs)
                         PortalCallDeadline.withDeadline(deadline) {
                             statefulGate.invoke(manifest, deadline) {
                                 ensureOpen()

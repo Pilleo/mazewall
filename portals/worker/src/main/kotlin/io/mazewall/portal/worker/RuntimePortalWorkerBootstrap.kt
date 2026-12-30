@@ -13,6 +13,7 @@ import io.mazewall.portal.spi.RuntimePortalProtocol
 import io.mazewall.portal.spi.schema.RuntimePortalSynthesizer
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalRequestWriter
+import io.mazewall.portal.wire.PortalWorkerCallbackSink
 import java.net.URLClassLoader
 import java.nio.file.Path
 
@@ -128,15 +129,39 @@ internal object RuntimePortalWorkerBootstrap {
                 val synthesized =
                     RuntimePortalSynthesizer.synthesizeDispatcher(contractClass, config.schemaFingerprint, typeAdapters)
                 val methodIds = synthesized.methodIds.toSet()
+                val callbackMethodIds = synthesized.callbackMethodIds.toSet()
                 val implementation =
                     withContextClassLoader(loader) {
                         loadAndInstantiateImplementation(config.implementationClassName, contractClass, loader)
                     }
                 val dispatcher =
-                    PortalWorkerDispatcher { method, payload, capabilities ->
-                        withContextClassLoader(loader) {
-                            dispatchMethod(synthesized, methodIds, implementation, method, payload, capabilities, maxResponseBytes)
-                        }
+                    object : PortalWorkerDispatcher {
+                        override fun supportsCallbacks(method: PortalMethod): Boolean = method is PortalMethod.Generated && method.wire in callbackMethodIds
+
+                        override fun dispatch(
+                            method: PortalMethod,
+                            payload: ByteArray,
+                            capabilities: List<io.mazewall.portal.Capability.ReadFd>,
+                        ): ByteArray = dispatchWithCallbacks(method, payload, capabilities, callbackSink = null)
+
+                        override fun dispatchWithCallbacks(
+                            method: PortalMethod,
+                            payload: ByteArray,
+                            capabilities: List<io.mazewall.portal.Capability.ReadFd>,
+                            callbackSink: PortalWorkerCallbackSink?,
+                        ): ByteArray =
+                            withContextClassLoader(loader) {
+                                dispatchMethod(
+                                    synthesized = synthesized,
+                                    methodIds = methodIds,
+                                    implementation = implementation,
+                                    method = method,
+                                    payload = payload,
+                                    capabilities = capabilities,
+                                    callbackSink = callbackSink,
+                                    maxResponseBytes = maxResponseBytes,
+                                )
+                            }
                     }
                 RawPortalDispatcherHandle(dispatcher, AutoCloseable { loader.close() })
             },
@@ -151,13 +176,14 @@ internal object RuntimePortalWorkerBootstrap {
         method: PortalMethod,
         payload: ByteArray,
         capabilities: List<io.mazewall.portal.Capability.ReadFd>,
+        callbackSink: PortalWorkerCallbackSink?,
         maxResponseBytes: Int,
     ): ByteArray =
         PortalRequestWriter.withReplyLimit(maxResponseBytes) {
             when (method) {
                 is PortalMethod.Generated -> {
                     if (method.wire !in methodIds) throw UnknownPortalMethod(method)
-                    val response = synthesized.dispatch(implementation, method.wire, payload, capabilities)
+                    val response = synthesized.dispatch(implementation, method.wire, payload, capabilities, callbackSink)
                     if (response.size > maxResponseBytes) {
                         throw PortalMalformedPayloadException(
                             "runtime portal response exceeds configured limit (${response.size} > $maxResponseBytes)",

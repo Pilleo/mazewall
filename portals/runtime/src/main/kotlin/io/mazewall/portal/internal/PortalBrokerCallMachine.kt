@@ -11,13 +11,18 @@ internal sealed interface PortalBrokerCallState {
     data class AwaitingReply(
         val request: PortalFrame,
         val callbackHops: Int = 0,
-        val maxCallbackHops: Int = PortalBrokerCallMachine.DEFAULT_MAX_CALLBACK_HOPS,
+        val maxCallbackHops: Int = 0,
     ) : PortalBrokerCallState {
         init {
             require(callbackHops >= 0) { "callbackHops must be non-negative: $callbackHops" }
             require(maxCallbackHops >= 0) { "maxCallbackHops must be non-negative: $maxCallbackHops" }
         }
     }
+
+    /** Host callback aborted via 0-byte `HOST_ABORT`; awaiting the worker's clean `Error` ack frame. */
+    data class AwaitingCallbackAbortAck(
+        val request: PortalFrame,
+    ) : PortalBrokerCallState
 
     data class ValidatingReply(
         val request: PortalFrame,
@@ -31,7 +36,7 @@ internal sealed interface PortalBrokerCallState {
 internal sealed interface PortalBrokerCallEvent {
     data class RequestSent(
         val request: PortalFrame,
-        val maxCallbackHops: Int = PortalBrokerCallMachine.DEFAULT_MAX_CALLBACK_HOPS,
+        val maxCallbackHops: Int = 0,
     ) : PortalBrokerCallEvent {
         init {
             require(maxCallbackHops >= 0) { "maxCallbackHops must be non-negative: $maxCallbackHops" }
@@ -41,6 +46,8 @@ internal sealed interface PortalBrokerCallEvent {
     data class ReplyReceived(
         val reply: PortalFrame,
     ) : PortalBrokerCallEvent
+
+    data object CallbackHostAborted : PortalBrokerCallEvent
 
     data object ReplyValidated : PortalBrokerCallEvent
 
@@ -59,6 +66,11 @@ internal sealed interface PortalBrokerCallEffect {
     data object ReleaseWorker : PortalBrokerCallEffect
 
     data class RemoteError(
+        val payload: PortalPayload,
+    ) : PortalBrokerCallEffect
+
+    /** Worker cleanly acknowledged `HOST_ABORT`; validate ack payload, release worker, rethrow host exception. */
+    data class CallbackAbortAcknowledged(
         val payload: PortalPayload,
     ) : PortalBrokerCallEffect
 
@@ -102,6 +114,7 @@ internal object PortalBrokerCallMachine {
         when (state) {
             PortalBrokerCallState.Idle -> fromIdle(event)
             is PortalBrokerCallState.AwaitingReply -> fromAwaitingReply(state, event)
+            is PortalBrokerCallState.AwaitingCallbackAbortAck -> fromAwaitingCallbackAbortAck(state, event)
             is PortalBrokerCallState.ValidatingReply -> fromValidatingReply(event)
             PortalBrokerCallState.Completed,
             PortalBrokerCallState.Failed,
@@ -116,6 +129,7 @@ internal object PortalBrokerCallMachine {
                     PortalBrokerCallEffect.AwaitReply,
                 )
             is PortalBrokerCallEvent.ReplyReceived -> protocolViolation("reply received before request")
+            PortalBrokerCallEvent.CallbackHostAborted -> protocolViolation("callback host abort before request")
             PortalBrokerCallEvent.ReplyValidated -> protocolViolation("reply validated before request")
             is PortalBrokerCallEvent.ReplyValidationFailed -> protocolViolation(event.reason)
             PortalBrokerCallEvent.TransportFailed -> failed("portal RPC failed")
@@ -127,10 +141,28 @@ internal object PortalBrokerCallMachine {
     ): PortalBrokerCallTransition =
         when (event) {
             is PortalBrokerCallEvent.RequestSent -> protocolViolation("request sent while awaiting reply")
+            PortalBrokerCallEvent.CallbackHostAborted ->
+                PortalBrokerCallTransition(
+                    PortalBrokerCallState.AwaitingCallbackAbortAck(state.request),
+                    PortalBrokerCallEffect.AwaitReply,
+                )
             PortalBrokerCallEvent.ReplyValidated -> protocolViolation("reply validated before reply received")
             is PortalBrokerCallEvent.ReplyValidationFailed -> protocolViolation(event.reason)
             PortalBrokerCallEvent.TransportFailed -> failed("portal RPC failed")
             is PortalBrokerCallEvent.ReplyReceived -> evaluateReply(state, event.reply)
+        }
+
+    private fun fromAwaitingCallbackAbortAck(
+        state: PortalBrokerCallState.AwaitingCallbackAbortAck,
+        event: PortalBrokerCallEvent,
+    ): PortalBrokerCallTransition =
+        when (event) {
+            is PortalBrokerCallEvent.RequestSent -> protocolViolation("request sent while awaiting callback abort ack")
+            PortalBrokerCallEvent.CallbackHostAborted -> protocolViolation("duplicate callback host abort")
+            PortalBrokerCallEvent.ReplyValidated -> protocolViolation("reply validated while awaiting callback abort ack")
+            is PortalBrokerCallEvent.ReplyValidationFailed -> protocolViolation(event.reason)
+            PortalBrokerCallEvent.TransportFailed -> failed("portal RPC failed")
+            is PortalBrokerCallEvent.ReplyReceived -> evaluateAbortAck(state, event.reply)
         }
 
     private fun fromValidatingReply(event: PortalBrokerCallEvent): PortalBrokerCallTransition =
@@ -139,6 +171,7 @@ internal object PortalBrokerCallMachine {
             is PortalBrokerCallEvent.ReplyValidationFailed -> protocolViolation(event.reason)
             PortalBrokerCallEvent.TransportFailed -> failed("portal RPC failed")
             is PortalBrokerCallEvent.RequestSent -> protocolViolation("request sent while validating reply")
+            PortalBrokerCallEvent.CallbackHostAborted -> protocolViolation("callback host abort while validating reply")
             is PortalBrokerCallEvent.ReplyReceived -> protocolViolation("duplicate reply while validating reply")
         }
 
@@ -153,6 +186,26 @@ internal object PortalBrokerCallMachine {
             PortalKind.Response -> PortalBrokerCallTransition(PortalBrokerCallState.ValidatingReply(request), PortalBrokerCallEffect.ValidatePayload(reply.payload))
             PortalKind.Error -> PortalBrokerCallTransition(PortalBrokerCallState.Completed, PortalBrokerCallEffect.RemoteError(reply.payload))
             PortalKind.CallbackYield -> evaluateCallbackYield(state, reply.payload)
+            PortalKind.CallbackReply -> protocolViolation("unexpected callback reply frame")
+            PortalKind.Request -> protocolViolation("unexpected request frame")
+        }
+    }
+
+    private fun evaluateAbortAck(
+        state: PortalBrokerCallState.AwaitingCallbackAbortAck,
+        reply: PortalFrame,
+    ): PortalBrokerCallTransition {
+        val request = state.request
+        if (reply.requestId != request.requestId) return protocolViolation("request id mismatch")
+        if (reply.method != request.method) return protocolViolation("method mismatch")
+        return when (reply.kind) {
+            PortalKind.Error ->
+                PortalBrokerCallTransition(
+                    PortalBrokerCallState.Completed,
+                    PortalBrokerCallEffect.CallbackAbortAcknowledged(reply.payload),
+                )
+            PortalKind.Response -> protocolViolation("forged response after host callback abort")
+            PortalKind.CallbackYield -> protocolViolation("unexpected callback yield after host callback abort")
             PortalKind.CallbackReply -> protocolViolation("unexpected callback reply frame")
             PortalKind.Request -> protocolViolation("unexpected request frame")
         }

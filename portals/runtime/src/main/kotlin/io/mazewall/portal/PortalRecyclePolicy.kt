@@ -86,4 +86,14 @@ public object PortalTenantContext {
         require(tenantId.isNotBlank()) { "tenantId must not be blank" }
         ScopedValue.where(currentTenantValue, tenantId).run(action)
     }
+
+    internal fun <T> withCaptured(
+        tenantId: String?,
+        action: () -> T,
+    ): T =
+        if (tenantId != null) {
+            ScopedValue.where(currentTenantValue, tenantId).call<T, Throwable>(action)
+        } else {
+            action()
+        }
 }

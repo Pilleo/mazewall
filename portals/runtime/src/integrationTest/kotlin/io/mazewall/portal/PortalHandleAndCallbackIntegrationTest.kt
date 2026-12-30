@@ -2,8 +2,6 @@ package io.mazewall.portal
 
 import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.platform.lifecycle.MazewallInternal
-import io.mazewall.portal.internal.PortalCallbackContext
-import io.mazewall.portal.internal.PortalCallbackHandler
 import io.mazewall.portal.spi.PortalServiceManifestCodec
 import io.mazewall.portal.spi.PortalWorkerLaunch
 import io.mazewall.portal.spi.WorkerBundleMaterializer
@@ -19,6 +17,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.api.parallel.Execution
 import org.junit.jupiter.api.parallel.ExecutionMode
+import test.typedcallbacks.SimpleHandleCallbackContract
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -91,98 +90,88 @@ class PortalHandleAndCallbackIntegrationTest {
     }
 
     @Test
-    fun `worker invokes host callback sub-frames on the waiting caller thread`(
+    fun `worker invokes typed host callback sub-frames on the waiting caller thread`(
         @TempDir directory: Path,
     ) {
         assumeTrue(isLinux())
-        val fixture = handleCallbackFixture(directory)
-        val method = PortalMethod.Generated(HANDLE_CALLBACK_METHOD_ID)
+        val contractJar = TypedCallbackTestFixtures.packageContractsJar(directory)
+        val implJar = TypedCallbackTestFixtures.compileSimpleHandleCallbackImplJar(directory, contractJar)
         val callerThread = Thread.currentThread()
         val callbackThreads = CopyOnWriteArrayList<Thread>()
         val receivedPayloads = CopyOnWriteArrayList<String>()
 
-        ProcessBroker(
-            limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 4, callTimeout = java.time.Duration.ofMillis(10_000L)),
-            workerClasspath = fixture.brokerClasspath,
-            workerLaunch = fixture.workerLaunch,
-        ).use { broker ->
-            broker.start()
-            val reply =
-                PortalCallbackContext.withCallbackHandler(
-                    PortalCallbackHandler { bytes ->
+        Portals
+            .isolate(
+                SimpleHandleCallbackContract::class.java,
+                TypedCallbackTestFixtures.SIMPLE_HANDLE_CALLBACK_IMPL,
+                PortalIsolateConfig(
+                    workerClasspath = TypedCallbackTestFixtures.workerRuntimeClasspath() + listOf(contractJar, implJar),
+                    limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 4, callTimeout = Duration.ofMillis(10_000L)),
+                ),
+            ).use { portal ->
+                val reply =
+                    portal.service.askTwo("ask-1", "ask-2") { text ->
                         callbackThreads += Thread.currentThread()
-                        val text = String(bytes, StandardCharsets.UTF_8)
                         receivedPayloads += text
-                        "reply:$text".toByteArray(StandardCharsets.UTF_8)
-                    },
-                ) {
-                    broker.invokeValidated(method, "callback:ask-1,ask-2".toByteArray(StandardCharsets.UTF_8)) {
-                        String(it, StandardCharsets.UTF_8)
+                        "reply:$text"
                     }
-                }
-            assertEquals("reply:ask-1|reply:ask-2", reply)
-            assertEquals(listOf("ask-1", "ask-2"), receivedPayloads.toList())
-            assertEquals(2, callbackThreads.size)
-            callbackThreads.forEach { thread -> assertSame(callerThread, thread) }
-        }
+                assertEquals("reply:ask-1|reply:ask-2", reply)
+                assertEquals(listOf("ask-1", "ask-2"), receivedPayloads.toList())
+                assertEquals(2, callbackThreads.size)
+                callbackThreads.forEach { thread -> assertSame(callerThread, thread) }
+            }
     }
 
     @Test
-    fun `callback re-entering the same ProcessBroker fails immediately with NOT_STARTED without deadlocking`(
+    fun `callback re-entering the same IsolatedPortal fails immediately with NOT_STARTED without deadlocking`(
         @TempDir directory: Path,
     ) {
         assumeTrue(isLinux())
-        val fixture = handleCallbackFixture(directory)
-        val method = PortalMethod.Generated(HANDLE_CALLBACK_METHOD_ID)
+        val contractJar = TypedCallbackTestFixtures.packageContractsJar(directory)
+        val implJar = TypedCallbackTestFixtures.compileSimpleHandleCallbackImplJar(directory, contractJar)
 
-        ProcessBroker(
-            limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 4, callTimeout = java.time.Duration.ofMillis(10_000L)),
-            workerClasspath = fixture.brokerClasspath,
-            workerLaunch = fixture.workerLaunch,
-        ).use { broker ->
-            broker.start()
-            val captured = AtomicReference<PortalCallException?>()
-            val caughtStart = System.nanoTime()
-            val guardedReply =
-                PortalCallbackContext.withCallbackHandler(
-                    PortalCallbackHandler {
-                        val failure = assertThrows(PortalCallException::class.java) { broker.echo("reenter") }
+        Portals
+            .isolate(
+                SimpleHandleCallbackContract::class.java,
+                TypedCallbackTestFixtures.SIMPLE_HANDLE_CALLBACK_IMPL,
+                PortalIsolateConfig(
+                    workerClasspath = TypedCallbackTestFixtures.workerRuntimeClasspath() + listOf(contractJar, implJar),
+                    limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 4, callTimeout = Duration.ofMillis(10_000L)),
+                ),
+            ).use { portal ->
+                val pidBefore = portal.warmUp().workerPids.single()
+                val captured = AtomicReference<PortalCallException?>()
+                val caughtStart = System.nanoTime()
+                val guardedReply =
+                    portal.service.askOne("reenter") {
+                        val failure = assertThrows(PortalCallException::class.java) { portal.service.ping("reenter") }
                         captured.set(failure)
-                        "guarded".toByteArray(StandardCharsets.UTF_8)
-                    },
-                ) {
-                    broker.invokeValidated(method, "callback-one:reenter".toByteArray(StandardCharsets.UTF_8)) {
-                        String(it, StandardCharsets.UTF_8)
+                        "guarded"
                     }
-                }
-            val caughtElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - caughtStart)
-            assertEquals("ok:guarded", guardedReply)
-            assertTrue(caughtElapsedMs < 2_000L, "re-entrancy guard took ${caughtElapsedMs}ms")
-            val reentrantError = checkNotNull(captured.get())
-            assertEquals(PortalInvocationEvidence.NOT_STARTED, reentrantError.evidence)
-            assertTrue(reentrantError.message.orEmpty().contains("re-entrant"))
-            assertEquals(1, broker.spawnedWorkers())
+                val caughtElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - caughtStart)
+                assertEquals("ok:guarded", guardedReply)
+                assertTrue(caughtElapsedMs < 2_000L, "re-entrancy guard took ${caughtElapsedMs}ms")
+                val reentrantError = checkNotNull(captured.get())
+                assertEquals(PortalInvocationEvidence.NOT_STARTED, reentrantError.evidence)
+                assertTrue(reentrantError.message.orEmpty().contains("re-entrant"))
+                assertEquals(pidBefore, portal.health().workerPids.single())
 
-            val uncaughtStart = System.nanoTime()
-            val uncaughtFailure =
-                assertThrows(PortalCallException::class.java) {
-                    PortalCallbackContext.withCallbackHandler(
-                        PortalCallbackHandler {
-                            broker.echo("reenter-uncaught").toByteArray(StandardCharsets.UTF_8)
-                        },
-                    ) {
-                        broker.invokeValidated(method, "callback-one:reenter".toByteArray(StandardCharsets.UTF_8)) {
-                            String(it, StandardCharsets.UTF_8)
+                val uncaughtStart = System.nanoTime()
+                val uncaughtFailure =
+                    assertThrows(PortalCallException::class.java) {
+                        portal.service.askOne("reenter") {
+                            portal.service.ping("reenter-uncaught")
                         }
                     }
-                }
-            val uncaughtElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - uncaughtStart)
-            assertTrue(uncaughtElapsedMs < 2_000L, "uncaught re-entrancy took ${uncaughtElapsedMs}ms")
-            assertEquals(PortalInvocationEvidence.UNKNOWN_COMPLETION, uncaughtFailure.evidence)
-            val innerCause = uncaughtFailure.cause as? PortalCallException
-            assertEquals(PortalInvocationEvidence.NOT_STARTED, innerCause?.evidence)
-            assertTrue(innerCause?.message.orEmpty().contains("re-entrant"))
-        }
+                val uncaughtElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - uncaughtStart)
+                assertTrue(uncaughtElapsedMs < 2_000L, "uncaught re-entrancy took ${uncaughtElapsedMs}ms")
+                assertEquals(PortalInvocationEvidence.UNKNOWN_COMPLETION, uncaughtFailure.evidence)
+                val innerCause = uncaughtFailure.cause as? PortalCallException
+                assertEquals(PortalInvocationEvidence.NOT_STARTED, innerCause?.evidence)
+                assertTrue(innerCause?.message.orEmpty().contains("re-entrant"))
+                // Honest worker survives HOST_ABORT cleanly with same PID.
+                assertEquals(pidBefore, portal.health().workerPids.single())
+            }
     }
 
     private fun openDocumentSession(
@@ -239,8 +228,6 @@ class PortalHandleAndCallbackIntegrationTest {
                 "HandleCallbackImpl.java" to
                     """
                     package fixture;
-                    import io.mazewall.portal.wire.PortalCallbackChannel;
-                    import java.nio.charset.StandardCharsets;
                     import java.util.concurrent.ConcurrentHashMap;
                     import java.util.concurrent.atomic.AtomicInteger;
                     public class HandleCallbackImpl implements HandleCallbackService {
@@ -269,17 +256,6 @@ class PortalHandleAndCallbackIntegrationTest {
                             }
                             if ("halt".equals(input)) {
                                 Runtime.getRuntime().halt(42);
-                            }
-                            if (input.startsWith("callback:")) {
-                                String[] items = input.substring("callback:".length()).split(",");
-                                String r1 = new String(PortalCallbackChannel.invoke(items[0].getBytes(StandardCharsets.UTF_8)), StandardCharsets.UTF_8);
-                                String r2 = new String(PortalCallbackChannel.invoke(items[1].getBytes(StandardCharsets.UTF_8)), StandardCharsets.UTF_8);
-                                return r1 + "|" + r2;
-                            }
-                            if (input.startsWith("callback-one:")) {
-                                String item = input.substring("callback-one:".length());
-                                String r = new String(PortalCallbackChannel.invoke(item.getBytes(StandardCharsets.UTF_8)), StandardCharsets.UTF_8);
-                                return "ok:" + r;
                             }
                             throw new IllegalArgumentException("unknown command: " + input);
                         }

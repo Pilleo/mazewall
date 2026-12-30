@@ -350,7 +350,7 @@ class PortalRetirementAdmissionTest {
             val request = PortalFrame(PortalKind.Request, 1, PortalMethod.Echo, byteArrayOf(42), 0)
             write(peer, request.headerBytes())
 
-            val failure = assertThrows(IllegalArgumentException::class.java) {
+            val failure = assertThrows(PortalMalformedPayloadException::class.java) {
                 channel.receiveReply(Deadline.afterMillis(500))
             }
             assertEquals("expected a Portal worker reply", failure.message)

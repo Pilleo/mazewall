@@ -3,6 +3,7 @@ import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalInvocationEvidence
 import io.mazewall.portal.PortalRuntimeLimits
+import io.mazewall.portal.wire.PortalCallbackScope
 import io.mazewall.portal.wire.PortalReplyBudget
 import io.mazewall.portal.wire.ReplyBudgetProfile
 import java.util.concurrent.Semaphore
@@ -10,14 +11,28 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** Carries a single non-resetting call deadline across stateful lock waits into direct broker RPCs. */
 internal object PortalCallDeadline {
-    private val current: ScopedValue<Deadline> = ScopedValue.newInstance()
+    fun currentOrNull(): Deadline? = PortalCallbackScope.currentDeadlineOrNull()
 
-    fun currentOrNull(): Deadline? = if (current.isBound) current.get() else null
+    /**
+     * Resolves the monotonic deadline for an entry with configured [callTimeoutMs], clamping
+     * against any enclosing [PortalInvocationRetirement] or [PortalCallDeadline] so nested
+     * portal calls can never extend an outer call's deadline.
+     */
+    fun effectiveDeadline(callTimeoutMs: Long): Deadline {
+        val inherited = PortalInvocationRetirement.activeDeadlineOrNull() ?: currentOrNull()
+        val own = Deadline.afterMillis(callTimeoutMs)
+        return if (inherited != null && inherited.remainingNanos() < own.remainingNanos()) inherited else own
+    }
 
     fun <T> withDeadline(
         deadline: Deadline,
         action: () -> T,
-    ): T = ScopedValue.where(current, deadline).call<T, Throwable>(action)
+    ): T = PortalCallbackScope.withBoundDeadline(deadline, action)
+
+    fun <T> withCaptured(
+        deadline: Deadline?,
+        action: () -> T,
+    ): T = PortalCallbackScope.withCapturedDeadline(deadline, action)
 }
 
 /** Logical admission spans checkout and RPC delivery; physical worker retirement stays broker-owned. */
@@ -47,7 +62,7 @@ internal class PortalCallAdmission(
         ownedDeadline: Deadline?,
         action: (Deadline) -> T,
     ): T {
-        val deadline = ownedDeadline ?: PortalCallDeadline.currentOrNull() ?: Deadline.afterMillis(limits.callTimeoutMs)
+        val deadline = ownedDeadline ?: PortalCallDeadline.effectiveDeadline(limits.callTimeoutMs)
         checkBroker()
         return if (ownedDeadline == null) {
             enter(payloadBytes, capabilities).use { action(deadline) }

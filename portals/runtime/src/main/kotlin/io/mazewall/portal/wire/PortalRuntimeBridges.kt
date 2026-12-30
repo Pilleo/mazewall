@@ -3,6 +3,7 @@ package io.mazewall.portal.wire
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.portal.PortalMalformedPayloadException
 import io.mazewall.portal.PortalRemoteCallException
+import io.mazewall.portal.PortalTenantContext
 import io.mazewall.portal.PortalTypeAdapter
 import java.util.Objects
 import java.util.concurrent.CompletableFuture
@@ -43,9 +44,18 @@ public object PortalSuspendBridge {
                 continuation.resumeWith(Result.success(value))
             }
         }
+        val capturedCallback = PortalCallbackScope.capture()
+        val capturedDeadline = PortalCallbackScope.currentDeadlineOrNull()
+        val capturedTenant = PortalTenantContext.currentTenant()
         try {
             virtualExecutor.execute {
-                executeCall(future, declaredExceptions, call)
+                PortalCallbackScope.withCaptured(capturedCallback) {
+                    PortalCallbackScope.withCapturedDeadline(capturedDeadline) {
+                        PortalTenantContext.withCaptured(capturedTenant) {
+                            executeCall(future, declaredExceptions, call)
+                        }
+                    }
+                }
             }
         } catch (failure: Error) {
             future.completeExceptionally(failure)

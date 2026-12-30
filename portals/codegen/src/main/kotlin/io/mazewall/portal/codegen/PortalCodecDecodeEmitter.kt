@@ -312,10 +312,10 @@ internal object PortalCodecDecodeEmitter {
             -> CodeBlock.of("%L.%M()", reader, RICH_EXT_READ_METHODS.getValue(kind))
             is Kind.EnumT -> CodeBlock.of("%L.enumValue(%T::class.java)", reader, kind.typeName.toKotlinPoetClassName())
             is Kind.EmptyObjectT -> CodeBlock.of("%T", kind.typeName.toKotlinPoetClassName())
-            Kind.ReadFd -> error("ReadFd is taken from granted FDs")
             Kind.Blob, is Kind.InputSnapshot -> decodeAuxiliary(kind as Kind.Parameter, reader)
             Kind.UnitT -> CodeBlock.of("Unit")
-            is Kind.RecordT, is Kind.AdaptedT -> error("unsupported codegen decode kind (requires deferred construction or runtime synthesis): $kind")
+            Kind.ReadFd, is Kind.CallbackT, is Kind.RecordT, is Kind.AdaptedT ->
+                error("unsupported codegen decode kind (requires granted FD, callback sink, deferred construction, or runtime synthesis): $kind")
             is Kind.SealedT -> decodeSealed(kind, reader, resolvedKotlinType, bindings)
             is Kind.NullableT -> decode(kind.element, reader, nullable = true, kotlinType = resolvedKotlinType, bindings = bindings)
             is Kind.OptionalT -> decodeOptional(kind, reader, resolvedKotlinType, bindings)
@@ -332,6 +332,7 @@ internal object PortalCodecDecodeEmitter {
             Kind.Blob -> CodeBlock.of("%L.%M()", reader, MemberName("io.mazewall.portal.wire", "portalBlob"))
             is Kind.InputSnapshot -> CodeBlock.of("%L.%M(%L)", reader, MemberName("io.mazewall.portal.wire", "inputSnapshot"), kind.maximumBytes)
             Kind.ReadFd -> error("ReadFd is taken from granted FDs")
+            is Kind.CallbackT -> error("@PortalCallback codegen is not enabled yet")
             is Kind.Value -> error("value kind passed to decodeAuxiliary: $kind")
         }
 

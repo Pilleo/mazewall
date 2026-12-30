@@ -4,6 +4,7 @@ package io.mazewall.portal.spi
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.MazewallInternal
+import io.mazewall.portal.PortalMalformedPayloadException
 import java.io.EOFException
 import java.io.IOException
 import java.net.StandardProtocolFamily
@@ -218,20 +219,49 @@ public class JdkUnixDomainPortalChannel(
     ): PortalFrame =
         terminalOnFailure(readLock, deadline) {
             val headerBytes = readFully(PortalFrame.HEADER_SIZE, allowCleanEof = true, deadline = deadline)
-            val header = PortalFrame.parseHeader(headerBytes)
-            require(header.fdCount == 0) {
-                "SCM_RIGHTS capability descriptors are not supported on JdkUnixDomainPortalChannel (CrossPlatformDevOnly)"
-            }
-            require(!replyOnly || header.kind == PortalKind.Response || header.kind == PortalKind.Error) {
-                "expected a Portal worker reply"
-            }
-            require(allowedKinds == null || header.kind in allowedKinds) {
-                "unexpected Portal frame kind ${header.kind} during callback exchange"
-            }
-            require(header.payloadLen <= payloadLimit) { "Portal response exceeds configured transport bounds" }
+            val header = parseAndValidateHeader(headerBytes, payloadLimit, replyOnly, allowedKinds)
             onHeader(header)
             val payloadBytes = readFully(header.payloadLen, allowCleanEof = false, deadline = deadline)
             PortalFrame(header.kind, header.requestId, header.method, PortalPayload.wrapOwned(payloadBytes), fdCount = 0)
+        }
+
+    private fun parseAndValidateHeader(
+        headerBytes: ByteArray,
+        payloadLimit: Int,
+        replyOnly: Boolean,
+        allowedKinds: Set<PortalKind>?,
+    ): PortalFrame.ParsedHeader {
+        val isReplyMode = replyOnly || allowedKinds != null
+        val header =
+            try {
+                PortalFrame.parseHeader(headerBytes)
+            } catch (invalid: IllegalArgumentException) {
+                failHeader(isReplyMode, invalid.message ?: "invalid portal reply header", invalid)
+            }
+        val violation =
+            when {
+                header.fdCount != 0 ->
+                    "SCM_RIGHTS capability descriptors are not supported on JdkUnixDomainPortalChannel (CrossPlatformDevOnly)"
+                replyOnly && header.kind != PortalKind.Response && header.kind != PortalKind.Error ->
+                    "expected a Portal worker reply, got ${header.kind}"
+                allowedKinds != null && header.kind !in allowedKinds ->
+                    "unexpected Portal frame kind ${header.kind} during callback exchange"
+                header.payloadLen > payloadLimit -> "Portal response exceeds configured transport bounds"
+                else -> null
+            }
+        if (violation != null) failHeader(isReplyMode, violation)
+        return header
+    }
+
+    private fun failHeader(
+        isReplyMode: Boolean,
+        message: String,
+        cause: Throwable? = null,
+    ): Nothing =
+        if (isReplyMode) {
+            throw PortalMalformedPayloadException(message, cause = cause)
+        } else {
+            throw IllegalArgumentException(message, cause)
         }
 
     public override fun close(): Unit = retire(null)

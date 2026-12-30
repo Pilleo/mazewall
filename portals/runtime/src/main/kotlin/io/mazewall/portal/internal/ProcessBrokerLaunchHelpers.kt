@@ -362,6 +362,7 @@ internal class StartupHandshake(
         }
         val resources = measureAuthorizationResources(process, preExec, devUncontained)
         PortalMeasurementBudget(deadline, active).check()
+        val callbackLimits = limits.callbackLimits
         channel.sendControl(
             PortalParentAuthorization(
                 session = parentSession,
@@ -372,6 +373,9 @@ internal class StartupHandshake(
                 maxRequestBytes = limits.maxRequestBytes,
                 maxResponseBytes = limits.maxResponseBytes,
                 maxCapabilities = limits.maxCapabilities,
+                maxCallbacksPerCall = callbackLimits.maxCallbacksPerCall,
+                maxCallbackRequestBytes = callbackLimits.maxCallbackRequestBytes,
+                maxCallbackResponseBytes = callbackLimits.maxCallbackResponseBytes,
             ).frame(),
             deadline,
         )
@@ -385,6 +389,7 @@ internal class StartupHandshake(
             limits.maxRequestBytes,
             limits.maxResponseBytes,
             limits.maxCapabilities,
+            callbackLimits,
         )
         val policyBaseline = policyBaselineOverride ?: preExec?.policyBaseline ?: PortalWorkerReady.BASELINE
         val _ = PortalWorkerReady.accept(

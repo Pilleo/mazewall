@@ -111,14 +111,8 @@ public object PortalWireSchema {
                 appendLine("$field adapter=${kind.adapterId} external=${kind.externalTypeName.canonicalName}")
                 describeShape("$path<wire>", kind.wireKind)
             }
-            is Kind.RecordT -> {
-                appendLine("$field record=${kind.typeName.canonicalName}")
-                kind.components.forEach { component -> describeShape("$path.${component.name}", component.kind) }
-            }
-            is Kind.SealedT -> {
-                appendLine("$field sealed=${kind.typeName.canonicalName}")
-                kind.subtypes.forEach { subtype -> describeShape("$path[${subtype.tag}]", subtype.kind) }
-            }
+            is Kind.RecordT -> describeRecordShape(path, field, kind)
+            is Kind.SealedT -> describeSealedShape(path, field, kind)
             is Kind.NullableT -> {
                 appendLine(field)
                 describeShape("$path?", kind.element, nullable = true)
@@ -140,6 +134,7 @@ public object PortalWireSchema {
                 describeShape("$path{key}", kind.key)
                 describeShape("$path{value}", kind.value)
             }
+            is Kind.CallbackT -> describeCallbackShape(path, field, kind)
             Kind.BooleanT, Kind.ByteT, Kind.ShortT, Kind.IntT, Kind.LongT,
             Kind.FloatT, Kind.DoubleT, Kind.CharT, Kind.StringT, Kind.BytesT,
             Kind.UuidT, Kind.InstantT, Kind.BigDecimalT,
@@ -149,6 +144,39 @@ public object PortalWireSchema {
             Kind.IntArrayT, Kind.LongArrayT, Kind.FloatArrayT, Kind.DoubleArrayT,
             Kind.ReadFd, Kind.Blob, Kind.UnitT,
             -> appendLine(field)
+        }
+    }
+
+    private fun StringBuilder.describeRecordShape(
+        path: String,
+        field: String,
+        kind: Kind.RecordT,
+    ) {
+        appendLine("$field record=${kind.typeName.canonicalName}")
+        kind.components.forEach { component -> describeShape("$path.${component.name}", component.kind) }
+    }
+
+    private fun StringBuilder.describeSealedShape(
+        path: String,
+        field: String,
+        kind: Kind.SealedT,
+    ) {
+        appendLine("$field sealed=${kind.typeName.canonicalName}")
+        kind.subtypes.forEach { subtype -> describeShape("$path[${subtype.tag}]", subtype.kind) }
+    }
+
+    private fun StringBuilder.describeCallbackShape(
+        path: String,
+        field: String,
+        kind: Kind.CallbackT,
+    ) {
+        appendLine("$field callback=${kind.typeName.canonicalName} methods=${kind.methods.size}")
+        kind.methods.forEach { method ->
+            appendLine("      $path#${method.index}:${method.name} sig=${method.jvmSignature}")
+            method.parameters.forEach { param ->
+                describeShape("  $path#${method.index}.${param.name}", param.kind, param.nullable)
+            }
+            describeShape("  $path#${method.index}.return", method.replyKind, method.replyNullable)
         }
     }
 
@@ -209,6 +237,7 @@ public object PortalWireSchema {
             is Kind.EnumT, is Kind.InputSnapshot, is Kind.EmptyObjectT, is Kind.AdaptedT -> namedShape(kind)
             is Kind.RecordT -> recordShape(kind)
             is Kind.SealedT -> sealedShape(kind)
+            is Kind.CallbackT -> callbackShape(kind)
             is Kind.NullableT -> shape(kind.element)
             is Kind.OptionalT -> shape(kind.element)
             is Kind.ListT -> shape(kind.element)
@@ -243,7 +272,7 @@ public object PortalWireSchema {
                 token(kind.externalTypeName.canonicalName)
                 shape(kind.wireKind)
             }
-            is Kind.RecordT, is Kind.SealedT, is Kind.NullableT, is Kind.OptionalT,
+            is Kind.RecordT, is Kind.SealedT, is Kind.CallbackT, is Kind.NullableT, is Kind.OptionalT,
             is Kind.ListT, is Kind.SetT, is Kind.MapT,
             Kind.BooleanT, Kind.ByteT, Kind.ShortT, Kind.IntT, Kind.LongT,
             Kind.FloatT, Kind.DoubleT, Kind.CharT, Kind.StringT, Kind.BytesT,
@@ -272,6 +301,26 @@ public object PortalWireSchema {
         kind.subtypes.forEach { subtype ->
             token(subtype.tag.toString())
             shape(subtype.kind)
+        }
+    }
+
+    private fun StringBuilder.callbackShape(kind: Kind.CallbackT) {
+        token(kind.typeName.canonicalName)
+        token(kind.methods.size.toString())
+        kind.methods.forEach { method ->
+            token(method.index.toString())
+            token(method.name)
+            token(method.jvmSignature)
+            token(method.parameters.size.toString())
+            method.parameters.forEach { param ->
+                token(param.nullable.toString())
+                shape(param.kind)
+            }
+            token(method.replyNullable.toString())
+            shape(method.replyKind)
+            val exceptions = method.exceptionTypeNames.sorted()
+            token(exceptions.size.toString())
+            exceptions.forEach { token(it) }
         }
     }
 }

@@ -231,7 +231,7 @@ internal class RuntimeCodecHelperEmitter(
     ) {
         when (kind) {
             is Kind.EnumT -> emitWriteEnum(cb, writerSlot, valueSlot)
-            is Kind.EmptyObjectT -> Unit
+            is Kind.EmptyObjectT, Kind.UnitT -> Unit
             is Kind.AdaptedT -> emitEncodeAdapted(cb, adaptersSlot, writerSlot, valueSlot, kind)
             Kind.Blob, is Kind.InputSnapshot -> emitEncodeAuxiliary(cb, writerSlot, valueSlot, kind as Kind.Parameter)
             is Kind.RecordT -> emitEncodeRecord(cb, adaptersSlot, writerSlot, valueSlot, kind)
@@ -241,8 +241,7 @@ internal class RuntimeCodecHelperEmitter(
             is Kind.ListT -> emitEncodeCollection(cb, adaptersSlot, writerSlot, valueSlot, "encodeElem", CD_LIST, "list", kind.element)
             is Kind.SetT -> emitEncodeCollection(cb, adaptersSlot, writerSlot, valueSlot, "encodeSetElem", CD_SET, "set", kind.element)
             is Kind.MapT -> emitEncodeMap(cb, adaptersSlot, writerSlot, valueSlot, kind)
-            Kind.ReadFd -> error("ReadFd is not encoded in the payload")
-            Kind.UnitT -> Unit
+            Kind.ReadFd, is Kind.CallbackT -> error("non-payload parameter kind is not encoded: $kind")
             Kind.BooleanT, Kind.ByteT, Kind.ShortT, Kind.IntT,
             Kind.LongT, Kind.FloatT, Kind.DoubleT, Kind.CharT,
             Kind.StringT, Kind.BytesT, Kind.BigIntegerT,
@@ -265,6 +264,7 @@ internal class RuntimeCodecHelperEmitter(
             Kind.Blob -> emitWriteBlob(cb, writerSlot, valueSlot)
             is Kind.InputSnapshot -> emitWriteSnapshot(cb, writerSlot, valueSlot, kind)
             Kind.ReadFd -> error("ReadFd is not encoded in the payload")
+            is Kind.CallbackT -> error("@PortalCallback is not encoded in the payload")
             is Kind.Value -> error("value kind passed to emitEncodeAuxiliary: $kind")
         }
     }
@@ -278,6 +278,7 @@ internal class RuntimeCodecHelperEmitter(
             Kind.Blob -> emitReadBlob(cb, readerSlot)
             is Kind.InputSnapshot -> emitReadSnapshot(cb, readerSlot, kind)
             Kind.ReadFd -> error("ReadFd is taken from granted FDs")
+            is Kind.CallbackT -> error("@PortalCallback is synthesized from worker callback sink")
             is Kind.Value -> error("value kind passed to emitDecodeAuxiliary: $kind")
         }
     }

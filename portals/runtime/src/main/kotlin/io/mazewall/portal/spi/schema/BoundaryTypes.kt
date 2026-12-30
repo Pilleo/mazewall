@@ -3,10 +3,12 @@
 package io.mazewall.portal.spi.schema
 
 import io.mazewall.platform.lifecycle.MazewallInternal
+import io.mazewall.portal.PortalCallback
 import java.lang.reflect.AnnotatedType
 import java.lang.reflect.Constructor
 import java.lang.reflect.Method
 import java.lang.reflect.Parameter
+import java.lang.reflect.ParameterizedType
 import java.lang.reflect.RecordComponent
 import java.lang.reflect.Type
 import java.util.Locale
@@ -292,6 +294,46 @@ public object BoundaryTypes {
         }
 
         @MazewallInternal
+        public data class CallbackParameter(
+            public val name: String,
+            public val kind: Value,
+            public val nullable: Boolean,
+        )
+
+        @MazewallInternal
+        public data class CallbackMethod(
+            public val index: Int,
+            public val name: String,
+            public val jvmSignature: String,
+            public val parameters: List<CallbackParameter>,
+            public val replyKind: Result,
+            public val replyNullable: Boolean,
+            public val exceptionTypeNames: List<String>,
+        ) {
+            init {
+                require(index >= 0) { "callback method index must not be negative" }
+                require(replyKind is Value || replyKind is UnitT) {
+                    "callback method replyKind must be Value or UnitT, got $replyKind"
+                }
+            }
+        }
+
+        @MazewallInternal
+        public data class CallbackT(
+            public val typeName: BoundaryTypeName,
+            public val methods: List<CallbackMethod>,
+        ) : Parameter {
+            init {
+                require(methods.size in 1..BoundaryCallbackDescriptor.MAX_CALLBACK_METHODS) {
+                    "callback interface must declare 1..${BoundaryCallbackDescriptor.MAX_CALLBACK_METHODS} methods, got ${methods.size}"
+                }
+                methods.forEachIndexed { idx, method ->
+                    require(method.index == idx) { "callback method indices must be contiguous 0..M-1" }
+                }
+            }
+        }
+
+        @MazewallInternal
         public data object UnitT : Result
 
         @MazewallInternal
@@ -411,6 +453,12 @@ public object BoundaryTypes {
         return when {
             type is Class<*> && type.name == READ_FD -> Kind.ReadFd
             type is Class<*> && type.name == PORTAL_BLOB -> Kind.Blob
+            type is Class<*> && type.isAnnotationPresent(PortalCallback::class.java) ->
+                BoundaryCallbackDescriptor.describeCallback(type, context, nullableInspector, adapters)
+            type is ParameterizedType && (type.rawType as? Class<*>)?.isAnnotationPresent(PortalCallback::class.java) == true ->
+                throw IllegalArgumentException(
+                    "portal boundary ${context.path}: generic @PortalCallback interface $type is not supported",
+                )
             else -> kindOfValue(type, context, mutableSetOf(), nullableInspector, adapters)
         }
     }
@@ -426,6 +474,9 @@ public object BoundaryTypes {
         }
         require(type !is Class<*> || type.name != READ_FD) {
             "portal boundary ${context.path}: Capability.ReadFd is supported only as a direct inbound parameter"
+        }
+        require(type !is Class<*> || !type.isAnnotationPresent(PortalCallback::class.java)) {
+            "portal boundary ${context.path}: @PortalCallback is supported only as a direct non-null method parameter"
         }
         if (type is Class<*> && type.name == PORTAL_BLOB) {
             return Kind.Blob
@@ -511,6 +562,7 @@ public fun <R> dispatchDeferredKind(
         BoundaryTypes.Kind.UuidT, BoundaryTypes.Kind.InstantT, BoundaryTypes.Kind.BigDecimalT, BoundaryTypes.Kind.UriT, BoundaryTypes.Kind.BigIntegerT,
         BoundaryTypes.Kind.LocalDateT, BoundaryTypes.Kind.LocalTimeT, BoundaryTypes.Kind.LocalDateTimeT, BoundaryTypes.Kind.OffsetDateTimeT, BoundaryTypes.Kind.ZonedDateTimeT,
         BoundaryTypes.Kind.DurationT, BoundaryTypes.Kind.PeriodT, BoundaryTypes.Kind.IntArrayT, BoundaryTypes.Kind.LongArrayT, BoundaryTypes.Kind.FloatArrayT, BoundaryTypes.Kind.DoubleArrayT,
-        is BoundaryTypes.Kind.EmptyObjectT, is BoundaryTypes.Kind.EnumT, BoundaryTypes.Kind.ReadFd, BoundaryTypes.Kind.Blob, is BoundaryTypes.Kind.InputSnapshot, BoundaryTypes.Kind.UnitT,
+        is BoundaryTypes.Kind.EmptyObjectT, is BoundaryTypes.Kind.EnumT, BoundaryTypes.Kind.ReadFd, BoundaryTypes.Kind.Blob,
+        is BoundaryTypes.Kind.InputSnapshot, is BoundaryTypes.Kind.CallbackT, BoundaryTypes.Kind.UnitT,
         -> error("deferred decode requested for non-record portal boundary kind: $kind")
     }

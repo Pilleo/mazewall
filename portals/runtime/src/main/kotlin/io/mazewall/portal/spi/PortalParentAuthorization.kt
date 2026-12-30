@@ -1,5 +1,6 @@
 package io.mazewall.portal.spi
 import io.mazewall.platform.lifecycle.MazewallInternal
+import io.mazewall.portal.PortalCallbackLimits
 import io.mazewall.portal.PortalLaunchProfile
 import io.mazewall.portal.wire.PortalMethod
 
@@ -14,6 +15,9 @@ public data class PortalParentAuthorization(
     public val maxRequestBytes: Int = PortalFrame.MAX_PAYLOAD,
     public val maxResponseBytes: Int = PortalFrame.MAX_PAYLOAD,
     public val maxCapabilities: Int = PortalFrame.MAX_FDS,
+    public val maxCallbacksPerCall: Int = PortalCallbackLimits.DEFAULT_MAX_CALLBACKS_PER_CALL,
+    public val maxCallbackRequestBytes: Int = PortalCallbackLimits.DEFAULT_MAX_CALLBACK_REQUEST_BYTES,
+    public val maxCallbackResponseBytes: Int = PortalCallbackLimits.DEFAULT_MAX_CALLBACK_RESPONSE_BYTES,
 ) {
     public constructor(session: String, childPid: Long) : this(session, childPid, PortalLaunchProfile().contract().identity)
 
@@ -23,6 +27,12 @@ public data class PortalParentAuthorization(
                 maxResponseBytes != PortalFrame.MAX_PAYLOAD ||
                 maxCapabilities != PortalFrame.MAX_FDS
 
+    private val hasCustomCallbackBounds: Boolean
+        get() =
+            maxCallbacksPerCall != PortalCallbackLimits.DEFAULT_MAX_CALLBACKS_PER_CALL ||
+                maxCallbackRequestBytes != PortalCallbackLimits.DEFAULT_MAX_CALLBACK_REQUEST_BYTES ||
+                maxCallbackResponseBytes != PortalCallbackLimits.DEFAULT_MAX_CALLBACK_RESPONSE_BYTES
+
     init {
         require(session.matches(Regex("[0-9a-f]{32}"))) { "invalid parent startup session" }
         require(childPid > 0) { "invalid parent-authorized child PID" }
@@ -31,6 +41,11 @@ public data class PortalParentAuthorization(
         require(maxRequestBytes in 1..PortalFrame.MAX_PAYLOAD) { "invalid parent-authorized maxRequestBytes" }
         require(maxResponseBytes in 1..PortalFrame.MAX_PAYLOAD) { "invalid parent-authorized maxResponseBytes" }
         require(maxCapabilities in 0..PortalFrame.MAX_FDS) { "invalid parent-authorized maxCapabilities" }
+        require(maxCallbacksPerCall in 0..PortalCallbackLimits.MAX_ALLOWED_CALLBACKS_PER_CALL) {
+            "invalid parent-authorized maxCallbacksPerCall"
+        }
+        require(maxCallbackRequestBytes in 1..PortalFrame.MAX_PAYLOAD) { "invalid parent-authorized maxCallbackRequestBytes" }
+        require(maxCallbackResponseBytes in 1..PortalFrame.MAX_PAYLOAD) { "invalid parent-authorized maxCallbackResponseBytes" }
     }
 
     public fun frame(): PortalFrame = PortalFrame(PortalKind.Request, 0, METHOD, record(), 0)
@@ -48,6 +63,11 @@ public data class PortalParentAuthorization(
                 AsciiRecordCodec.appendField(this, "maxResponseBytes", maxResponseBytes)
                 AsciiRecordCodec.appendField(this, "maxCapabilities", maxCapabilities)
             }
+            if (hasCustomCallbackBounds) {
+                AsciiRecordCodec.appendField(this, "maxCallbacksPerCall", maxCallbacksPerCall)
+                AsciiRecordCodec.appendField(this, "maxCallbackRequestBytes", maxCallbackRequestBytes)
+                AsciiRecordCodec.appendField(this, "maxCallbackResponseBytes", maxCallbackResponseBytes)
+            }
         }
 
     public fun acknowledgement(): PortalFrame = PortalFrame(PortalKind.Response, 0, METHOD, frame().payload, 0)
@@ -55,6 +75,8 @@ public data class PortalParentAuthorization(
     @MazewallInternal
     public companion object {
         public val METHOD: PortalMethod.Generated = PortalInternalMethods.PARENT_AUTHORIZATION
+        private const val BOUND_FIELD_COUNT: Int = 3
+        private const val OPTIONAL_BOUND_FIELDS_MAX: Int = 6
 
         public fun accept(
             frame: PortalFrame,
@@ -66,12 +88,21 @@ public data class PortalParentAuthorization(
             expectedMaxRequestBytes: Int? = null,
             expectedMaxResponseBytes: Int? = null,
             expectedMaxCapabilities: Int? = null,
+            expectedCallbackLimits: PortalCallbackLimits? = null,
         ): PortalParentAuthorization {
             val actual = decode(frame, PortalKind.Request)
             val boundsMatch =
                 (expectedMaxRequestBytes == null || actual.maxRequestBytes == expectedMaxRequestBytes) &&
                     (expectedMaxResponseBytes == null || actual.maxResponseBytes == expectedMaxResponseBytes) &&
-                    (expectedMaxCapabilities == null || actual.maxCapabilities == expectedMaxCapabilities)
+                    (expectedMaxCapabilities == null || actual.maxCapabilities == expectedMaxCapabilities) &&
+                    (
+                        expectedCallbackLimits == null ||
+                            (
+                                actual.maxCallbacksPerCall == expectedCallbackLimits.maxCallbacksPerCall &&
+                                    actual.maxCallbackRequestBytes == expectedCallbackLimits.maxCallbackRequestBytes &&
+                                    actual.maxCallbackResponseBytes == expectedCallbackLimits.maxCallbackResponseBytes
+                            )
+                    )
             require(
                 PortalParentGate.evaluate(
                     PortalParentGatePhase.WAITING,
@@ -98,21 +129,25 @@ public data class PortalParentAuthorization(
             expectedMaxRequestBytes: Int = PortalFrame.MAX_PAYLOAD,
             expectedMaxResponseBytes: Int = PortalFrame.MAX_PAYLOAD,
             expectedMaxCapabilities: Int = PortalFrame.MAX_FDS,
+            expectedCallbackLimits: PortalCallbackLimits = PortalCallbackLimits.defaults(),
         ): PortalParentAuthorization =
             acceptExpected(
-            frame,
-            PortalParentAuthorization(
-                expectedSession,
-                actualPid,
-                expectedLaunch,
-                expectedResources,
-                expectedIsolatedLaunch,
-                expectedMaxRequestBytes,
-                expectedMaxResponseBytes,
-                expectedMaxCapabilities,
-            ),
-            PortalKind.Response,
-        )
+                frame,
+                PortalParentAuthorization(
+                    session = expectedSession,
+                    childPid = actualPid,
+                    launch = expectedLaunch,
+                    resources = expectedResources,
+                    isolatedLaunch = expectedIsolatedLaunch,
+                    maxRequestBytes = expectedMaxRequestBytes,
+                    maxResponseBytes = expectedMaxResponseBytes,
+                    maxCapabilities = expectedMaxCapabilities,
+                    maxCallbacksPerCall = expectedCallbackLimits.maxCallbacksPerCall,
+                    maxCallbackRequestBytes = expectedCallbackLimits.maxCallbackRequestBytes,
+                    maxCallbackResponseBytes = expectedCallbackLimits.maxCallbackResponseBytes,
+                ),
+                PortalKind.Response,
+            )
 
         public fun acceptIsolated(
             frame: PortalFrame,
@@ -173,13 +208,20 @@ public data class PortalParentAuthorization(
                 } else {
                     listOf("format", "session", "childPid", "launch", "resources")
                 }
-            val hasBounds = lines.size == baseKeys.size + 3
-            val expectedKeys =
-                if (hasBounds) {
-                    baseKeys + listOf("maxRequestBytes", "maxResponseBytes", "maxCapabilities")
-                } else {
-                    baseKeys
-                }
+            var cursor = baseKeys.size
+            val expectedKeys = ArrayList<String>(baseKeys.size + OPTIONAL_BOUND_FIELDS_MAX)
+            expectedKeys.addAll(baseKeys)
+            val hasTransportBounds = cursor < lines.size && lines[cursor].startsWith("maxRequestBytes=")
+            if (hasTransportBounds) {
+                expectedKeys.addAll(listOf("maxRequestBytes", "maxResponseBytes", "maxCapabilities"))
+                cursor += BOUND_FIELD_COUNT
+            }
+            val hasCallbackBounds = cursor < lines.size && lines[cursor].startsWith("maxCallbacksPerCall=")
+            if (hasCallbackBounds) {
+                expectedKeys.addAll(listOf("maxCallbacksPerCall", "maxCallbackRequestBytes", "maxCallbackResponseBytes"))
+                cursor += BOUND_FIELD_COUNT
+            }
+            require(cursor == lines.size) { "unexpected trailing fields in parent startup authorization" }
             val values = AsciiRecordCodec.decodeFieldValues(lines, expectedKeys, "parent startup authorization")
             require(values[0] == if (isolated) "3" else "2") { "unsupported parent startup authorization format" }
             val childPid = AsciiRecordCodec.decodePositivePid(values[2], "parent-authorized PID")
@@ -193,7 +235,11 @@ public data class PortalParentAuthorization(
                     null
                 }
             val tail = if (isolated) 5 else 3
-            val (maxRequestBytes, maxResponseBytes, maxCapabilities) = decodeTransportBounds(values, tail + 2, hasBounds)
+            var nextIndex = tail + 2
+            val (maxRequestBytes, maxResponseBytes, maxCapabilities) = decodeTransportBounds(values, nextIndex, hasTransportBounds)
+            if (hasTransportBounds) nextIndex += BOUND_FIELD_COUNT
+            val (maxCallbacksPerCall, maxCallbackRequestBytes, maxCallbackResponseBytes) =
+                decodeCallbackBounds(values, nextIndex, hasCallbackBounds)
             val permit =
                 PortalParentAuthorization(
                     session = values[1],
@@ -204,6 +250,9 @@ public data class PortalParentAuthorization(
                     maxRequestBytes = maxRequestBytes,
                     maxResponseBytes = maxResponseBytes,
                     maxCapabilities = maxCapabilities,
+                    maxCallbacksPerCall = maxCallbacksPerCall,
+                    maxCallbackRequestBytes = maxCallbackRequestBytes,
+                    maxCallbackResponseBytes = maxCallbackResponseBytes,
                 )
             require(permit.record().contentEquals(bytes)) { "noncanonical parent startup authorization" }
             return permit
@@ -222,6 +271,25 @@ public data class PortalParentAuthorization(
                 )
             } else {
                 Triple(PortalFrame.MAX_PAYLOAD, PortalFrame.MAX_PAYLOAD, PortalFrame.MAX_FDS)
+            }
+
+        private fun decodeCallbackBounds(
+            values: List<String>,
+            startIndex: Int,
+            hasBounds: Boolean,
+        ): Triple<Int, Int, Int> =
+            if (hasBounds) {
+                Triple(
+                    decodeStrictInt(values[startIndex], "maxCallbacksPerCall"),
+                    decodeStrictInt(values[startIndex + 1], "maxCallbackRequestBytes"),
+                    decodeStrictInt(values[startIndex + 2], "maxCallbackResponseBytes"),
+                )
+            } else {
+                Triple(
+                    PortalCallbackLimits.DEFAULT_MAX_CALLBACKS_PER_CALL,
+                    PortalCallbackLimits.DEFAULT_MAX_CALLBACK_REQUEST_BYTES,
+                    PortalCallbackLimits.DEFAULT_MAX_CALLBACK_RESPONSE_BYTES,
+                )
             }
 
         public fun inheritedFdBootFrame(
