@@ -1,0 +1,1 @@
+module mw.mod.test {}

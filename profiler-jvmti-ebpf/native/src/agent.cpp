@@ -1,3 +1,7 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
 #include <jni.h>
 #include <jvmti.h>
 
@@ -9,6 +13,7 @@
 #include <cstdint>
 #include <cstring>
 #include <ctime>
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <fstream>
 #include <linux/fs.h>
@@ -159,6 +164,7 @@ std::atomic<bool> live_definitions{false};
 // enabling the live publisher or its periodic snapshots.
 std::atomic<bool> session_bound_definitions{false};
 std::atomic<bool> live_publisher_stop{false};
+std::atomic<bool> vm_initialized{false};
 std::atomic<bool> agent_shutting_down{false};
 std::atomic<std::uint64_t> in_flight_proxies{0};
 
@@ -166,9 +172,9 @@ struct ProxyFlightGuard final {
     bool entered = false;
 
     ProxyFlightGuard() noexcept {
-        if (agent_shutting_down.load(std::memory_order_acquire)) return;
+        if (!vm_initialized.load(std::memory_order_acquire) || agent_shutting_down.load(std::memory_order_acquire)) return;
         in_flight_proxies.fetch_add(1, std::memory_order_acq_rel);
-        if (agent_shutting_down.load(std::memory_order_acquire)) {
+        if (!vm_initialized.load(std::memory_order_acquire) || agent_shutting_down.load(std::memory_order_acquire)) {
             in_flight_proxies.fetch_sub(1, std::memory_order_release);
             return;
         }
@@ -2709,83 +2715,56 @@ jint JNICALL proxy_process_fork_and_exec(
     return result;
 }
 
+template <typename Fn>
+bool store_binding_replacement(std::atomic<Fn>& slot, Fn proxy, void* address, void** new_address) noexcept {
+    void* proxy_addr = reinterpret_cast<void*>(proxy);
+    if (address == proxy_addr) return false;
+    slot.store(reinterpret_cast<Fn>(address), std::memory_order_release);
+    *new_address = proxy_addr;
+    return true;
+}
+
 bool replace_binding(
     mazewall::profiler::BindingKind kind,
     void* address,
     void** new_address) noexcept {
     using mazewall::profiler::BindingKind;
+    bool replaced = false;
     switch (kind) {
-        case BindingKind::unix_open0:
-            original_unix_open0.store(reinterpret_cast<UnixOpen0>(address), std::memory_order_release);
-            *new_address = reinterpret_cast<void*>(proxy_unix_open0);
-            break;
-        case BindingKind::unix_openat0:
-            original_unix_openat0.store(reinterpret_cast<UnixOpenAt0>(address), std::memory_order_release);
-            *new_address = reinterpret_cast<void*>(proxy_unix_openat0);
-            break;
-        case BindingKind::unix_close0:
-            original_unix_close0.store(reinterpret_cast<UnixClose0>(address), std::memory_order_release);
-            *new_address = reinterpret_cast<void*>(proxy_unix_close0);
-            break;
-        case BindingKind::unix_unlink0:
-            original_unix_unlink0.store(reinterpret_cast<UnixUnlink0>(address), std::memory_order_release);
-            *new_address = reinterpret_cast<void*>(proxy_unix_unlink0);
-            break;
-        case BindingKind::file_read0:
-            original_file_read0.store(reinterpret_cast<DispatcherIo0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_file_read0); break;
-        case BindingKind::file_write0:
-            original_file_write0.store(reinterpret_cast<DispatcherIo0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_file_write0); break;
-        case BindingKind::file_close_int_fd:
-            original_file_close_int_fd.store(reinterpret_cast<CloseIntFd>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_file_close_int_fd); break;
-        case BindingKind::socket_read0:
-            original_socket_read0.store(reinterpret_cast<DispatcherIo0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_socket_read0); break;
-        case BindingKind::socket_write0:
-            original_socket_write0.store(reinterpret_cast<DispatcherIo0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_socket_write0); break;
-        case BindingKind::net_socket0:
-            original_net_socket0.store(reinterpret_cast<NetSocket0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_net_socket0); break;
-        case BindingKind::net_connect0:
-            original_net_connect0.store(reinterpret_cast<NetConnect0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_net_connect0); break;
-        case BindingKind::net_accept:
-            original_net_accept.store(reinterpret_cast<NetAccept>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_net_accept); break;
-        case BindingKind::unix_unlinkat0:
-            original_unix_unlinkat0.store(reinterpret_cast<UnixUnlinkAt0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_unix_unlinkat0); break;
-        case BindingKind::unix_mkdir0:
-            original_unix_mkdir0.store(reinterpret_cast<UnixMkdir0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_unix_mkdir0); break;
-        case BindingKind::unix_rmdir0:
-            original_unix_rmdir0.store(reinterpret_cast<UnixRmdir0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_unix_rmdir0); break;
-        case BindingKind::unix_rename0:
-            original_unix_rename0.store(reinterpret_cast<UnixRename0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_unix_rename0); break;
-        case BindingKind::unix_renameat0:
-            original_unix_renameat0.store(reinterpret_cast<UnixRenameAt0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_unix_renameat0); break;
-        case BindingKind::unix_chmod0:
-            original_unix_chmod0.store(reinterpret_cast<UnixChmod0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_unix_chmod0); break;
-        case BindingKind::unix_stat0:
-            original_unix_stat0.store(reinterpret_cast<UnixStat0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_unix_stat0); break;
-        case BindingKind::unix_lstat0:
-            original_unix_lstat0.store(reinterpret_cast<UnixLstat0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_unix_lstat0); break;
-        case BindingKind::unix_access0:
-            original_unix_access0.store(reinterpret_cast<UnixAccess0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_unix_access0); break;
-        case BindingKind::net_bind0:
-            original_net_bind0.store(reinterpret_cast<NetBind0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_net_bind0); break;
-        case BindingKind::datagram_send0:
-            original_datagram_send0.store(reinterpret_cast<DatagramSend0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_datagram_send0); break;
-        case BindingKind::fis_open0:
-            original_fis_open0.store(reinterpret_cast<FisOpen0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_fis_open0); break;
-        case BindingKind::fos_open0:
-            original_fos_open0.store(reinterpret_cast<FosOpen0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_fos_open0); break;
-        case BindingKind::raf_open0:
-            original_raf_open0.store(reinterpret_cast<RafOpen0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_raf_open0); break;
-        case BindingKind::unix_domain_connect0:
-            original_unix_domain_connect0.store(reinterpret_cast<UnixDomainConnect0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_unix_domain_connect0); break;
-        case BindingKind::unix_domain_bind0:
-            original_unix_domain_bind0.store(reinterpret_cast<UnixDomainBind0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_unix_domain_bind0); break;
-        case BindingKind::process_fork_and_exec:
-            original_process_fork_and_exec.store(reinterpret_cast<ProcessForkAndExec>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_process_fork_and_exec); break;
+        case BindingKind::unix_open0: replaced = store_binding_replacement(original_unix_open0, proxy_unix_open0, address, new_address); break;
+        case BindingKind::unix_openat0: replaced = store_binding_replacement(original_unix_openat0, proxy_unix_openat0, address, new_address); break;
+        case BindingKind::unix_close0: replaced = store_binding_replacement(original_unix_close0, proxy_unix_close0, address, new_address); break;
+        case BindingKind::unix_unlink0: replaced = store_binding_replacement(original_unix_unlink0, proxy_unix_unlink0, address, new_address); break;
+        case BindingKind::file_read0: replaced = store_binding_replacement(original_file_read0, proxy_file_read0, address, new_address); break;
+        case BindingKind::file_write0: replaced = store_binding_replacement(original_file_write0, proxy_file_write0, address, new_address); break;
+        case BindingKind::file_close_int_fd: replaced = store_binding_replacement(original_file_close_int_fd, proxy_file_close_int_fd, address, new_address); break;
+        case BindingKind::socket_read0: replaced = store_binding_replacement(original_socket_read0, proxy_socket_read0, address, new_address); break;
+        case BindingKind::socket_write0: replaced = store_binding_replacement(original_socket_write0, proxy_socket_write0, address, new_address); break;
+        case BindingKind::net_socket0: replaced = store_binding_replacement(original_net_socket0, proxy_net_socket0, address, new_address); break;
+        case BindingKind::net_connect0: replaced = store_binding_replacement(original_net_connect0, proxy_net_connect0, address, new_address); break;
+        case BindingKind::net_accept: replaced = store_binding_replacement(original_net_accept, proxy_net_accept, address, new_address); break;
+        case BindingKind::unix_unlinkat0: replaced = store_binding_replacement(original_unix_unlinkat0, proxy_unix_unlinkat0, address, new_address); break;
+        case BindingKind::unix_mkdir0: replaced = store_binding_replacement(original_unix_mkdir0, proxy_unix_mkdir0, address, new_address); break;
+        case BindingKind::unix_rmdir0: replaced = store_binding_replacement(original_unix_rmdir0, proxy_unix_rmdir0, address, new_address); break;
+        case BindingKind::unix_rename0: replaced = store_binding_replacement(original_unix_rename0, proxy_unix_rename0, address, new_address); break;
+        case BindingKind::unix_renameat0: replaced = store_binding_replacement(original_unix_renameat0, proxy_unix_renameat0, address, new_address); break;
+        case BindingKind::unix_chmod0: replaced = store_binding_replacement(original_unix_chmod0, proxy_unix_chmod0, address, new_address); break;
+        case BindingKind::unix_stat0: replaced = store_binding_replacement(original_unix_stat0, proxy_unix_stat0, address, new_address); break;
+        case BindingKind::unix_lstat0: replaced = store_binding_replacement(original_unix_lstat0, proxy_unix_lstat0, address, new_address); break;
+        case BindingKind::unix_access0: replaced = store_binding_replacement(original_unix_access0, proxy_unix_access0, address, new_address); break;
+        case BindingKind::net_bind0: replaced = store_binding_replacement(original_net_bind0, proxy_net_bind0, address, new_address); break;
+        case BindingKind::datagram_send0: replaced = store_binding_replacement(original_datagram_send0, proxy_datagram_send0, address, new_address); break;
+        case BindingKind::fis_open0: replaced = store_binding_replacement(original_fis_open0, proxy_fis_open0, address, new_address); break;
+        case BindingKind::fos_open0: replaced = store_binding_replacement(original_fos_open0, proxy_fos_open0, address, new_address); break;
+        case BindingKind::raf_open0: replaced = store_binding_replacement(original_raf_open0, proxy_raf_open0, address, new_address); break;
+        case BindingKind::unix_domain_connect0: replaced = store_binding_replacement(original_unix_domain_connect0, proxy_unix_domain_connect0, address, new_address); break;
+        case BindingKind::unix_domain_bind0: replaced = store_binding_replacement(original_unix_domain_bind0, proxy_unix_domain_bind0, address, new_address); break;
+        case BindingKind::process_fork_and_exec: replaced = store_binding_replacement(original_process_fork_and_exec, proxy_process_fork_and_exec, address, new_address); break;
         default:
             return false;
     }
-    proxied_bind_count.fetch_add(1, std::memory_order_relaxed);
-    return true;
+    if (replaced) proxied_bind_count.fetch_add(1, std::memory_order_relaxed);
+    return replaced;
 }
 
 void JNICALL on_native_method_bind(
@@ -2796,7 +2775,30 @@ void JNICALL on_native_method_bind(
     void* address,
     void** new_address) noexcept {
     native_bind_count.fetch_add(1, std::memory_order_relaxed);
-    if (env == nullptr || new_address == nullptr) return;
+    if (address == nullptr || new_address == nullptr) return;
+    if (env == nullptr) {
+        jvmtiPhase phase{};
+        if (jvmti->GetPhase(&phase) != JVMTI_ERROR_NONE ||
+            (phase != JVMTI_PHASE_PRIMORDIAL && phase != JVMTI_PHASE_START)) {
+            return;
+        }
+        Dl_info dl_info{};
+        if (dladdr(address, &dl_info) == 0 ||
+            dl_info.dli_sname == nullptr ||
+            dl_info.dli_saddr != address) {
+            return;
+        }
+        const auto kind = mazewall::profiler::BindingManifest::from_jdk_symbol(dl_info.dli_sname);
+        if (capture_profile.admits(kind) && dl_info.dli_fname != nullptr) {
+            const std::string_view full(dl_info.dli_fname);
+            const std::size_t slash = full.rfind('/');
+            const std::string_view base = (slash == std::string_view::npos) ? full : full.substr(slash + 1u);
+            if (base == mazewall::profiler::BindingManifest::expected_jdk_library(kind)) {
+                (void)replace_binding(kind, address, new_address);
+            }
+        }
+        return;
+    }
 
     char* name = nullptr;
     char* descriptor = nullptr;
@@ -2859,12 +2861,16 @@ void JNICALL on_vm_init(jvmtiEnv* jvmti, JNIEnv* env, jthread) noexcept {
             env->ExceptionClear();
         }
     }
-    if (capture_profile.is_full()) return;
+    if (capture_profile.is_full()) {
+        vm_initialized.store(true, std::memory_order_release);
+        return;
+    }
     if (!validate_capture_profile(env)) {
         std::fprintf(stderr, "mazewall-jvmti-ebpf-profiler: capture profile validation failed after VM initialization\n");
         return;
     }
     capture_profile_admitted.store(true, std::memory_order_release);
+    vm_initialized.store(true, std::memory_order_release);
 }
 
 void JNICALL on_vm_death(jvmtiEnv*, JNIEnv*) noexcept {
