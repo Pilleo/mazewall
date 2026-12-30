@@ -26,7 +26,6 @@ jobs:
             native_run: ${{ steps.plan.outputs.native_run }}
             go_run: ${{ steps.plan.outputs.go_run }}
             jvm_enricher_run: ${{ steps.plan.outputs.jvm_enricher_run }}
-            ig_enricher_run: ${{ steps.plan.outputs.ig_enricher_run }}
             confined_run: ${{ steps.plan.outputs.confined_run }}
             baseline_run: ${{ steps.plan.outputs.baseline_run }}
             baseline_tasks: ${{ steps.plan.outputs.baseline_tasks }}
@@ -321,10 +320,10 @@ jobs:
             contents: read
         steps:
             - name: Checkout Code
-              if: needs.prepare-ci-tool.outputs.native_run == 'true' || needs.prepare-ci-tool.outputs.go_run == 'true' || needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true' || needs.prepare-ci-tool.outputs.ig_enricher_run == 'true'
+              if: needs.prepare-ci-tool.outputs.native_run == 'true' || needs.prepare-ci-tool.outputs.go_run == 'true' || needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true'
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
-                  fetch-depth: ${{ (needs.prepare-ci-tool.outputs.go_run == 'true' || needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true' || needs.prepare-ci-tool.outputs.ig_enricher_run == 'true') && '0' || '1' }}
+                  fetch-depth: ${{ (needs.prepare-ci-tool.outputs.go_run == 'true' || needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true') && '0' || '1' }}
                   persist-credentials: false
             - name: Restore Native Ccache
               id: cache-ccache
@@ -397,7 +396,7 @@ jobs:
                   path: ${{ runner.temp }}/ccache
                   key: native-ccache-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('enforcer/native/**', 'profiler/native/**', 'profiler-jvmti-ebpf/native/**') }}
             - name: Set up Go
-              if: needs.prepare-ci-tool.outputs.go_run == 'true' || needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true' || needs.prepare-ci-tool.outputs.ig_enricher_run == 'true'
+              if: needs.prepare-ci-tool.outputs.go_run == 'true' || needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true'
               # zizmor: ignore[cache-poisoning] -- native-and-agentless is isolated and publishes no artifacts
               uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
               with:
@@ -405,11 +404,11 @@ jobs:
                   cache: false
             - name: Restore Cached govulncheck Binary
               id: cache-govulncheck
-              if: needs.prepare-ci-tool.outputs.go_run == 'true' || needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true' || needs.prepare-ci-tool.outputs.ig_enricher_run == 'true'
+              if: needs.prepare-ci-tool.outputs.go_run == 'true' || needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true'
               uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: ${{ runner.temp }}/go-bin
-                  key: govulncheck-v1-${{ runner.os }}-${{ runner.arch }}-v1.11.0-${{ hashFiles('profiler/hotspot-agentless/go.mod', 'profiler/enricher-core/go.mod', 'profiler/jvm-enricher/go.mod', 'profiler/ig-enricher/go.mod') }}
+                  key: govulncheck-v1-${{ runner.os }}-${{ runner.arch }}-v1.11.0-${{ hashFiles('profiler/hotspot-agentless/go.mod', 'profiler/enricher-core/go.mod', 'profiler/jvm-enricher/go.mod') }}
             - name: Restore Prepared Go Agentless Deps
               id: cache-go-deps
               if: needs.prepare-ci-tool.outputs.go_run == 'true'
@@ -510,73 +509,12 @@ jobs:
                   if [ "$JVM_ENRICHER_BUILD_CACHE_HIT" != "true" ]; then
                       find "$GOCACHE" -mindepth 2 -maxdepth 2 -mmin +60 -exec rm -rf {} +
                   fi
-            - name: Restore Prepared IG Enricher Deps
-              id: cache-ig-enricher-deps
-              if: needs.prepare-ci-tool.outputs.ig_enricher_run == 'true'
-              uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-              with:
-                  path: |
-                      profiler/ig-enricher/build/deps
-                      profiler/ig-enricher/internal/igrunner/embed
-                  key: go-ig-enricher-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('profiler/enricher-core/**', 'profiler/ig-enricher/go.mod', 'profiler/ig-enricher/go.sum', 'profiler/ig-enricher/Makefile', 'profiler/ig-enricher/cmd/prepare-ig/**', 'profiler/ig-enricher/patches/**', 'profiler/ig-enricher/gadgets/**') }}
-            - name: Restore IG Enricher Build and Test Cache
-              id: cache-ig-enricher-build
-              if: needs.prepare-ci-tool.outputs.ig_enricher_run == 'true'
-              uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-              with:
-                  path: ${{ runner.temp }}/go-ig-enricher-build-cache
-                  key: go-ig-enricher-build-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('profiler/enricher-core/**', 'profiler/ig-enricher/go.mod', 'profiler/ig-enricher/go.sum', 'profiler/ig-enricher/**/*.go', 'profiler/ig-enricher/gadgets/**', 'profiler/ig-enricher/patches/**', 'profiler/ig-enricher/Makefile', '!profiler/ig-enricher/build/**') }}
-                  restore-keys: |
-                      go-ig-enricher-build-cache-v2-${{ runner.os }}-${{ runner.arch }}-
-            - name: Run IG Enricher Go Unit, Vulnerability, and Build Gates
-              if: needs.prepare-ci-tool.outputs.ig_enricher_run == 'true'
-              env:
-                  IG_ENRICHER_DEPS_CACHE_HIT: ${{ steps.cache-ig-enricher-deps.outputs.cache-hit }}
-                  IG_ENRICHER_BUILD_CACHE_HIT: ${{ steps.cache-ig-enricher-build.outputs.cache-hit }}
-                  GOCACHE: ${{ runner.temp }}/go-ig-enricher-build-cache
-                  GOBIN: ${{ runner.temp }}/go-bin
-              run: |
-                  set -euo pipefail
-                  mkdir -p "$GOCACHE" "$GOBIN"
-                  # Prevent Go's 5-day DiskCache.Trim() from wiping immutable Actions Cache entries older than 5d1h.
-                  printf '%s\n' "$(date +%s)" > "$GOCACHE/trim.txt"
-                  if [ "$IG_ENRICHER_BUILD_CACHE_HIT" != "true" ]; then
-                      find "$GOCACHE" -mindepth 2 -maxdepth 2 -exec touch -d '2 hours ago' {} +
-                  fi
-                  if [ "$IG_ENRICHER_DEPS_CACHE_HIT" != "true" ] || [ ! -d profiler/ig-enricher/build/deps ] || [ ! -s profiler/ig-enricher/internal/igrunner/embed/gadget.oci.tar ]; then
-                      if ! docker --host unix:///var/run/docker.sock image inspect ghcr.io/inspektor-gadget/gadget-builder@sha256:dba339d2a2f189ae5fcdc08730e6cac128d4ed30c3af42e5fb93a5c8cf4c77aa >/dev/null 2>&1; then
-                          docker --host unix:///var/run/docker.sock pull ghcr.io/inspektor-gadget/gadget-builder@sha256:dba339d2a2f189ae5fcdc08730e6cac128d4ed30c3af42e5fb93a5c8cf4c77aa
-                      fi
-                  fi
-                  if [ ! -x "$GOBIN/govulncheck" ]; then
-                      go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
-                  fi
-                  python3 scripts/normalize_git_mtimes.py profiler/enricher-core
-                  python3 scripts/normalize_git_mtimes.py profiler/ig-enricher
-                  make -C profiler/ig-enricher unit vuln build
-                  if [ "$IG_ENRICHER_BUILD_CACHE_HIT" != "true" ]; then
-                      find "$GOCACHE" -mindepth 2 -maxdepth 2 -mmin +60 -exec rm -rf {} +
-                  fi
             - name: Save Cached govulncheck Binary
-              if: success() && (needs.prepare-ci-tool.outputs.go_run == 'true' || needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true' || needs.prepare-ci-tool.outputs.ig_enricher_run == 'true') && github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && steps.cache-govulncheck.outputs.cache-hit != 'true'
+              if: success() && (needs.prepare-ci-tool.outputs.go_run == 'true' || needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true') && github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && steps.cache-govulncheck.outputs.cache-hit != 'true'
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: ${{ runner.temp }}/go-bin
-                  key: govulncheck-v1-${{ runner.os }}-${{ runner.arch }}-v1.11.0-${{ hashFiles('profiler/hotspot-agentless/go.mod', 'profiler/enricher-core/go.mod', 'profiler/jvm-enricher/go.mod', 'profiler/ig-enricher/go.mod') }}
-            - name: Save Prepared IG Enricher Deps
-              if: success() && needs.prepare-ci-tool.outputs.ig_enricher_run == 'true' && github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && steps.cache-ig-enricher-deps.outputs.cache-hit != 'true'
-              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-              with:
-                  path: |
-                      profiler/ig-enricher/build/deps
-                      profiler/ig-enricher/internal/igrunner/embed
-                  key: go-ig-enricher-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('profiler/enricher-core/**', 'profiler/ig-enricher/go.mod', 'profiler/ig-enricher/go.sum', 'profiler/ig-enricher/Makefile', 'profiler/ig-enricher/cmd/prepare-ig/**', 'profiler/ig-enricher/patches/**', 'profiler/ig-enricher/gadgets/**') }}
-            - name: Save IG Enricher Build and Test Cache
-              if: success() && needs.prepare-ci-tool.outputs.ig_enricher_run == 'true' && github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && steps.cache-ig-enricher-build.outputs.cache-hit != 'true'
-              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-              with:
-                  path: ${{ runner.temp }}/go-ig-enricher-build-cache
-                  key: go-ig-enricher-build-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('profiler/enricher-core/**', 'profiler/ig-enricher/go.mod', 'profiler/ig-enricher/go.sum', 'profiler/ig-enricher/**/*.go', 'profiler/ig-enricher/gadgets/**', 'profiler/ig-enricher/patches/**', 'profiler/ig-enricher/Makefile', '!profiler/ig-enricher/build/**') }}
+                  key: govulncheck-v1-${{ runner.os }}-${{ runner.arch }}-v1.11.0-${{ hashFiles('profiler/hotspot-agentless/go.mod', 'profiler/enricher-core/go.mod', 'profiler/jvm-enricher/go.mod') }}
             - name: Save Prepared JVM Enricher Deps
               if: success() && needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true' && github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && steps.cache-jvm-enricher-deps.outputs.cache-hit != 'true'
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Convert mw-ig-enricher single-shot DeltaDocument JSON to a native Kubescape ContainerProfile JSON."""
+"""Convert mw-jvm-enricher single-shot DeltaDocument JSON to a native Kubescape ContainerProfile JSON."""
 
 import hashlib
 import json

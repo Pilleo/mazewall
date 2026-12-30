@@ -218,7 +218,6 @@ class WorkflowValidatorTest {
                 "native",
                 "go",
                 "jvm_enricher",
-                "ig_enricher",
                 "run",
                 "tasks",
                 "verify_baseline",
@@ -549,12 +548,11 @@ class WorkflowValidatorTest {
     }
 
     @Test
-    fun `native Go cache trim guard requires trim txt refresh on all three Go gate steps`() {
+    fun `native Go cache trim guard requires trim txt refresh on all Go gate steps`() {
         val stepNames =
             listOf(
                 "Run HotSpot Agentless Go Unit and Vulnerability Gates",
                 "Run JVM Enricher Go and eBPF Unit, Vulnerability, and Build Gates",
-                "Run IG Enricher Go Unit, Vulnerability, and Build Gates",
             )
         val validSteps =
             stepNames.associateWith {

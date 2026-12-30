@@ -32,7 +32,6 @@ internal data class RoutingDecision(
     val runNative: Boolean,
     val runGo: Boolean,
     val runJvmEnricher: Boolean = false,
-    val runIgEnricher: Boolean = false,
     val runConfined: Boolean,
     val baselineKernelTasks: List<BaselineKernelTarget>,
     val verifyBaselineResults: Boolean,
@@ -49,7 +48,6 @@ internal data class RoutingDecision(
                 "native" to runNative.toString(),
                 "go" to runGo.toString(),
                 "jvm_enricher" to runJvmEnricher.toString(),
-                "ig_enricher" to runIgEnricher.toString(),
             )
             RoutingScope.CONFINED -> listOf(
                 "run" to runConfined.toString(),
@@ -76,7 +74,6 @@ internal data class RoutingDecision(
                     "native_run" to runNative.toString(),
                     "go_run" to runGo.toString(),
                     "jvm_enricher_run" to runJvmEnricher.toString(),
-                    "ig_enricher_run" to runIgEnricher.toString(),
                     "confined_run" to runConfined.toString(),
                     "baseline_run" to baselineNormalized.isNotEmpty().toString(),
                     "baseline_tasks" to baselineNormalized.joinToString(" ") { it.taskPath },
@@ -94,7 +91,7 @@ internal data class RoutingDecision(
     fun summaryLine(scope: RoutingScope): String =
         when (scope) {
             RoutingScope.NATIVE_GO ->
-                "Detected native=$runNative, go=$runGo, jvm_enricher=$runJvmEnricher, ig_enricher=$runIgEnricher ($reason)"
+                "Detected native=$runNative, go=$runGo, jvm_enricher=$runJvmEnricher ($reason)"
             RoutingScope.CONFINED ->
                 "Detected confined helper target state: run=$runConfined ($reason)"
             RoutingScope.BASELINE_KERNEL -> {
@@ -106,7 +103,7 @@ internal data class RoutingDecision(
                 "Detected integration targets: build_logic=$runBuildLogic, spring_demos=$runSpringDemos, demos=$runDemos, consumers=$runConsumers, tier_e=$runTierE ($reason)"
             RoutingScope.ALL -> {
                 val baselineStr = normalizedBaselineTasks().joinToString(" ") { it.taskPath }.ifEmpty { "<none>" }
-                "CI plan ($reason): native=$runNative, go=$runGo, jvm_enricher=$runJvmEnricher, ig_enricher=$runIgEnricher, confined=$runConfined, baseline=[$baselineStr], integrations=(build_logic=$runBuildLogic, spring_demos=$runSpringDemos, demos=$runDemos, consumers=$runConsumers, tier_e=$runTierE)"
+                "CI plan ($reason): native=$runNative, go=$runGo, jvm_enricher=$runJvmEnricher, confined=$runConfined, baseline=[$baselineStr], integrations=(build_logic=$runBuildLogic, spring_demos=$runSpringDemos, demos=$runDemos, consumers=$runConsumers, tier_e=$runTierE)"
             }
         }
 
@@ -155,13 +152,11 @@ internal object PathRouter {
     private const val GO_TRIGGER_PREFIX = "profiler/hotspot-agentless/"
     private const val ENRICHER_CORE_TRIGGER_PREFIX = "profiler/enricher-core/"
     private const val JVM_ENRICHER_TRIGGER_PREFIX = "profiler/jvm-enricher/"
-    private const val IG_ENRICHER_TRIGGER_PREFIX = "profiler/ig-enricher/"
 
     private val PROFILER_GO_AND_ENRICHER_PREFIXES = listOf(
         GO_TRIGGER_PREFIX,
         ENRICHER_CORE_TRIGGER_PREFIX,
         JVM_ENRICHER_TRIGGER_PREFIX,
-        IG_ENRICHER_TRIGGER_PREFIX,
     )
 
     private val DOCS_AND_AGENTS_PREFIXES = listOf(
@@ -287,7 +282,6 @@ internal object PathRouter {
                 runNative = true,
                 runGo = true,
                 runJvmEnricher = true,
-                runIgEnricher = true,
                 runConfined = true,
                 baselineKernelTasks = listOf(BaselineKernelTarget.FULL),
                 verifyBaselineResults = true,
@@ -302,7 +296,6 @@ internal object PathRouter {
         var runNative = false
         var runGo = false
         var runJvmEnricher = false
-        var runIgEnricher = false
         var runConfined = false
         var runBuildLogic = false
         var runSpringDemos = false
@@ -317,7 +310,6 @@ internal object PathRouter {
                     runNative = true,
                     runGo = true,
                     runJvmEnricher = true,
-                    runIgEnricher = true,
                     runConfined = true,
                     baselineKernelTasks = listOf(BaselineKernelTarget.FULL),
                     verifyBaselineResults = true,
@@ -334,7 +326,6 @@ internal object PathRouter {
                 runNative = true
                 runGo = true
                 runJvmEnricher = true
-                runIgEnricher = true
                 runConfined = true
                 runBuildLogic = true
                 runSpringDemos = true
@@ -357,13 +348,9 @@ internal object PathRouter {
             }
             if (rawPath.startsWith(ENRICHER_CORE_TRIGGER_PREFIX)) {
                 runJvmEnricher = true
-                runIgEnricher = true
             }
             if (rawPath.startsWith(JVM_ENRICHER_TRIGGER_PREFIX)) {
                 runJvmEnricher = true
-            }
-            if (rawPath.startsWith(IG_ENRICHER_TRIGGER_PREFIX)) {
-                runIgEnricher = true
             }
 
             baselineSet.addAll(classifyBaselineKernelPath(rawPath))
@@ -390,7 +377,6 @@ internal object PathRouter {
             runNative = runNative,
             runGo = runGo,
             runJvmEnricher = runJvmEnricher,
-            runIgEnricher = runIgEnricher,
             runConfined = runConfined,
             baselineKernelTasks = orderedBaseline,
             verifyBaselineResults = BaselineKernelTarget.FULL in orderedBaseline,
