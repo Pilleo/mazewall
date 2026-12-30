@@ -29,6 +29,8 @@ internal object IoBoundarySession {
         hooks: IoBoundarySessionHooks = defaultHooks(),
     ): IoBoundaryHandle =
         ResourceRetirement.transaction {
+            // SUPPRESSION-RATIONALE: [ownership-transfer] Ownership transfers to ActiveIoBoundaryHandle, or to the rollback cleanups bound immediately below if begin() fails.
+            @Suppress("MissingUseCall")
             val scopeRegistration = ActiveTaskRegistry.openScope()
             val scopeId = scopeRegistration.scopeId
             bindCleanup { ActiveTaskRegistry.removeScope(scopeId) }
@@ -65,6 +67,8 @@ internal object IoBoundarySession {
                 }
             }
             timing.startNanos.set(System.nanoTime())
+            // SUPPRESSION-RATIONALE: [ownership-transfer] Returned to caller, who owns retiring it via end() or abort().
+            @Suppress("MissingUseCall")
             val handle =
                 ActiveIoBoundaryHandle(
                     spec = spec,

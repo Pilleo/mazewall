@@ -30,6 +30,8 @@ public sealed interface ReapState {
     public data class Reaped(
         val exitCode: Int,
     ) : ReapState
+
+    public data object Detached : ReapState
 }
 
 /**
@@ -83,6 +85,7 @@ public class SubprocessReaper private constructor(
         when (val current = state) {
             ReapState.Alive -> throw IllegalThreadStateException("Process $childPid has not exited")
             is ReapState.Reaped -> current.exitCode
+            ReapState.Detached -> error("Process $childPid reaper was detached")
         }
 
     @Throws(InterruptedException::class)
@@ -117,6 +120,29 @@ public class SubprocessReaper private constructor(
 
     public fun destroyForcibly() {
         signalLocked(NativeConstants.SIGKILL, killGroupAndDescendants = true)
+    }
+
+    /**
+     * Detaches this reaper from a live child without signaling it, unregistering its `pidfd`
+     * from the poller and closing the owned descriptor.
+     */
+    public fun detach() {
+        var detached = false
+        try {
+            withReaperLock {
+                if (state is ReapState.Alive) {
+                    state = ReapState.Detached
+                    detached = true
+                    unregisterAndClosePidfd()
+                }
+            }
+        } finally {
+            if (detached) {
+                exitFuture.completeExceptionally(
+                    IllegalStateException("SubprocessReaper detached for parent-pinned process $childPid"),
+                )
+            }
+        }
     }
 
     /**
@@ -219,7 +245,7 @@ public class SubprocessReaper private constructor(
         killGroupAndDescendants: Boolean,
     ) {
         withReaperLock {
-            if (state is ReapState.Reaped) return@withReaperLock
+            if (state !is ReapState.Alive) return@withReaperLock
             deliverDirectSignal(signal)
             if (killGroupAndDescendants) {
                 val pgrpRes = engine.process.kill(-childPid, signal)

@@ -4,6 +4,7 @@ import io.mazewall.enforcer.api.CapturedOutput
 import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.enforcer.api.SandboxedProcess
 import io.mazewall.enforcer.api.SubprocessChannel
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.subprocess.SubprocessReaper
 import io.mazewall.platform.subprocess.SubprocessSocketChannel
 import java.io.InputStream
@@ -88,6 +89,13 @@ internal class RealSandboxedProcess(
         } finally {
             cgroupScope?.killAndRelease()
         }
+    }
+
+    internal fun detachMonitoringAndCloseStreams() {
+        val retirement = ResourceRetirement()
+        retirement.attempt { close() }
+        retirement.attempt { reaper.detach() }
+        retirement.finish()
     }
 
     override fun destroy() {

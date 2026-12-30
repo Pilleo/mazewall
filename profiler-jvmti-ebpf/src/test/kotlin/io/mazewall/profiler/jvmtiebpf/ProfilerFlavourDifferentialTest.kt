@@ -1,9 +1,11 @@
-@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+@file:OptIn(
+    io.mazewall.enforcer.api.MazewallExperimental::class,
+    io.mazewall.platform.lifecycle.MazewallInternal::class,
+)
 
 package io.mazewall.profiler.jvmtiebpf
 
 import io.mazewall.enforcer.api.execution.LiveCorridorPlan
-import io.mazewall.profiler.api.ConnectResolution
 import io.mazewall.profiler.api.ProfileDocument
 import io.mazewall.profiler.compiler.LiveCorridorExportOptions
 import io.mazewall.profiler.compiler.LiveCorridorExportResult
@@ -25,6 +27,7 @@ import io.mazewall.profiler.conformance.verifyPolicyRefusal
 import io.mazewall.profiler.conformance.verifyRawFfm
 import io.mazewall.profiler.conformance.verifyRetransform
 import io.mazewall.profiler.conformance.verifyVirtualThread
+import io.mazewall.profiler.internal.decoder.ConnectResolution
 import io.mazewall.profiler.jvmtiebpf.api.AgentCollectionMode
 import io.mazewall.profiler.jvmtiebpf.api.AgentOptions
 import io.mazewall.profiler.jvmtiebpf.api.JvmtiEbpfProfiler

@@ -107,6 +107,7 @@ internal class RuntimeSession(
         }
         // Wait for daemon stdout/stderr EOF (closed on EnterPassThrough / disconnect) so mazewall-test-daemon-out exits.
         retirement.attempt { supervisor.awaitStdoutStopped() }
+        retirement.attempt { supervisor.detachAfterPassThrough() }
         retirement.finish()
     }
 
@@ -163,6 +164,7 @@ internal fun retirePostTsyncResources(
         if (stopped && clientFd.isLiveForIo()) clientFd.close(native.fileSystem)
     }
     retirement.attempt { supervisor.awaitStdoutStopped() }
+    retirement.attempt { supervisor.detachAfterPassThrough() }
     retirement.attempt { LiveStackCorrelator.stopSamplerForShutdown() }
     retirement.finish()
     // Keep daemon alive via ParentPidfd after TSYNC install so listenerFd never closes (avoids ENOSYS).

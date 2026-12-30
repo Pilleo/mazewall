@@ -3,12 +3,14 @@
 package io.mazewall.testing.internal.testing
 
 import io.mazewall.enforcer.api.PreExecLandlockLaunchRequest
+import io.mazewall.enforcer.api.PreExecLandlockLaunchResult
 import io.mazewall.enforcer.api.PreExecLandlockLauncher
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.fd.close
 import io.mazewall.platform.process.ChildStdoutPump
@@ -24,12 +26,14 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 internal class LaunchedTestSupervisor(
     private val native: NativeEngine,
-    private val process: Process,
+    private val launchResult: PreExecLandlockLaunchResult,
     val parentSock: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
     private val stdoutPump: ChildStdoutPump,
     val shutdownHook: Thread,
     private val retired: AtomicBoolean,
 ) : Retireable {
+    private val process: Process get() = launchResult.process
+
     fun awaitStdoutStopped(timeoutMs: Long = STDOUT_STOP_TIMEOUT_MS) {
         try {
             stdoutPump.thread.join(timeoutMs)
@@ -38,19 +42,30 @@ internal class LaunchedTestSupervisor(
         }
     }
 
+    fun detachAfterPassThrough() {
+        launchResult.detachMonitoringAndCloseStreams()
+    }
+
     override fun retire() {
         if (!retired.compareAndSet(false, true)) return
-        TestSupervisorLauncher.detachShutdownHook(shutdownHook)
-        if (parentSock.isLiveForIo()) {
-            parentSock.close(native.fileSystem)
+        val retirement = ResourceRetirement()
+        retirement.attempt { TestSupervisorLauncher.detachShutdownHook(shutdownHook) }
+        retirement.attempt {
+            if (parentSock.isLiveForIo()) {
+                parentSock.close(native.fileSystem)
+            }
         }
-        process.destroyForcibly()
-        try {
-            process.waitFor(2L, TimeUnit.SECONDS)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
+        retirement.attempt { process.destroyForcibly() }
+        retirement.attempt {
+            try {
+                process.waitFor(2L, TimeUnit.SECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
         }
-        awaitStdoutStopped()
+        retirement.attempt { awaitStdoutStopped() }
+        retirement.attempt { detachAfterPassThrough() }
+        retirement.finish()
     }
 
     private companion object {
@@ -119,23 +134,23 @@ internal object TestSupervisorLauncher {
             io.mazewall.ffi.networking.SeqpacketSocket
                 .createStreamPair(native)
         var childTransferred = false
-        var process: Process? = null
+        var launchResult: PreExecLandlockLaunchResult? = null
         val retired = AtomicBoolean(false)
         val diagLines = ArrayDeque<String>()
         val diagLock = Any()
-        val shutdownHook = createShutdownHook(native, parentSock, retired) { process }
+        val shutdownHook = createShutdownHook(native, parentSock, retired) { launchResult?.process }
         try {
             val spec = buildChildSpec()
             val request = buildLaunchRequest(JvmChildProcess.commandLine(spec), childSock)
             childTransferred = true
             val result = PreExecLandlockLauncher.start(request)
-            process = result.process
+            launchResult = result
             val pump = startStdoutPump(result.process, diagLock, diagLines)
             registerShutdownHook(shutdownHook)
             awaitReadyOrThrow(result.process, pump, diagLock, diagLines)
-            return LaunchedTestSupervisor(native, result.process, parentSock, pump, shutdownHook, retired)
+            return LaunchedTestSupervisor(native, result, parentSock, pump, shutdownHook, retired)
         } catch (t: Throwable) {
-            cleanupFailedLaunch(native, shutdownHook, retired, process, childSock, parentSock, childTransferred)
+            cleanupFailedLaunch(native, shutdownHook, retired, launchResult, childSock, parentSock, childTransferred)
             throw t
         }
     }
@@ -209,19 +224,38 @@ internal object TestSupervisorLauncher {
         native: NativeEngine,
         shutdownHook: Thread,
         retired: AtomicBoolean,
-        process: Process?,
+        launchResult: PreExecLandlockLaunchResult?,
         childSock: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         parentSock: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         childTransferred: Boolean,
     ) {
         if (!retired.compareAndSet(false, true)) return
-        detachShutdownHook(shutdownHook)
-        process?.destroyForcibly()
-        if (!childTransferred && childSock.isLiveForIo()) {
-            childSock.close(native.fileSystem)
+        val retirement = ResourceRetirement()
+        retirement.attempt { detachShutdownHook(shutdownHook) }
+        val process = launchResult?.process
+        if (process != null) {
+            retirement.attempt { process.destroyForcibly() }
+            retirement.attempt {
+                try {
+                    process.waitFor(2L, TimeUnit.SECONDS)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                }
+            }
         }
-        if (parentSock.isLiveForIo()) {
-            parentSock.close(native.fileSystem)
+        if (launchResult != null) {
+            retirement.attempt { launchResult.detachMonitoringAndCloseStreams() }
         }
+        retirement.attempt {
+            if (!childTransferred && childSock.isLiveForIo()) {
+                childSock.close(native.fileSystem)
+            }
+        }
+        retirement.attempt {
+            if (parentSock.isLiveForIo()) {
+                parentSock.close(native.fileSystem)
+            }
+        }
+        retirement.finish()
     }
 }
