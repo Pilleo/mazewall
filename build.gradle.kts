@@ -53,6 +53,89 @@ val assertionReachabilityModules =
 val sidecarWitnessModules =
     assertionReachabilityModules + ":sbob:annotations"
 
+val coreUnitTestClassDirs =
+    listOf(
+        "platform/build/classes/kotlin/test",
+        "platform/build/classes/java/test",
+        "enforcer/build/classes/kotlin/test",
+        "enforcer/build/classes/java/test",
+        "profiler/build/classes/kotlin/test",
+        "profiler/build/classes/java/test",
+        "testing/build/classes/kotlin/test",
+        "testing/build/classes/java/test",
+        "portals/runtime/build/classes/kotlin/test",
+        "portals/codegen/build/classes/kotlin/test",
+        "portals/codegen/build/classes/java/test",
+        "portals/worker/build/classes/kotlin/test",
+        "sbob/schema/build/classes/kotlin/test",
+        "sbob/core/build/classes/kotlin/test",
+        "sbob/graalvm-feature/build/classes/kotlin/test",
+        "sbob/cli/build/classes/kotlin/test",
+        "sbob/gradle-plugin/build/classes/kotlin/test",
+        "sbob/maven-plugin/build/classes/java/test",
+        "sbob/runtime/build/classes/kotlin/test",
+        "sbob/agent/build/classes/kotlin/test",
+        "sbob/spring-boot/build/classes/kotlin/test",
+        "sbob/adapters/build/classes/kotlin/test",
+        "sbob/micronaut/build/classes/java/test",
+    )
+
+val coreTestSourceRoots =
+    listOf(
+        "platform/src/test",
+        "platform/src/integrationTest",
+        "enforcer/src/test",
+        "enforcer/src/integrationTest",
+        "enforcer/src/freshJvmTest",
+        "enforcer/src/confinedIntegrationTest",
+        "profiler/src/test",
+        "profiler/src/integrationTest",
+        "profiler/src/freshJvmTest",
+        "testing/src/test",
+        "testing/src/integrationTest",
+        "testing/src/freshJvmTest",
+        "portals/runtime/src/test",
+        "portals/runtime/src/integrationTest",
+        "portals/codegen/src/test",
+        "portals/worker/src/test",
+        "portals/worker/src/integrationTest",
+        "sbob/schema/src/test",
+        "sbob/core/src/test",
+        "sbob/graalvm-feature/src/test",
+        "sbob/cli/src/test",
+        "sbob/gradle-plugin/src/test",
+        "sbob/maven-plugin/src/test",
+        "sbob/runtime/src/test",
+        "sbob/agent/src/test",
+        "sbob/spring-boot/src/test",
+        "sbob/adapters/src/test",
+        "sbob/micronaut/src/test",
+    )
+
+val activeMainSourceRoots =
+    listOf(
+        "platform/src/main",
+        "enforcer/src/main",
+        "profiler/src/main",
+        "testing/src/main",
+        "portals/runtime/src/main",
+        "portals/worker/src/main",
+        "portals/codegen/src/main",
+        "sbob/annotations/src/main",
+        "sbob/schema/src/main",
+        "sbob/core/src/main",
+        "sbob/runtime/src/main",
+        "sbob/agent/src/main",
+        "sbob/cli/src/main",
+        "sbob/graalvm-feature/src/main",
+        "sbob/gradle-plugin/src/main",
+        "sbob/spring-boot/src/main",
+        "sbob/adapters/src/main",
+        "sbob/micronaut/src/main",
+        "demos/vulnerable-web-app/src/main",
+        "test-support/shared/src/main",
+    )
+
 tasks.named<Test>("test") {
     useJUnitPlatform()
     dependsOn(assertionReachabilityModules.map { "$it:testClasses" })
@@ -62,6 +145,43 @@ tasks.named<Test>("test") {
     maxParallelForks = 1
     maxHeapSize = "512m"
     inputs.file(layout.projectDirectory.file("scripts/run_containerized_tests.sh")).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs
+        .files(
+            coreUnitTestClassDirs.map { relDir ->
+                fileTree(layout.projectDirectory.dir(relDir)) { include("**/*.class") }
+            },
+        ).withPropertyName("coreUnitTestClasses")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs
+        .files(
+            coreTestSourceRoots.map { relDir ->
+                fileTree(layout.projectDirectory.dir(relDir)) { include("**/*.kt", "**/*.java") }
+            },
+        ).withPropertyName("coreTestSources")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs
+        .files(
+            activeMainSourceRoots.map { relDir ->
+                fileTree(layout.projectDirectory.dir(relDir)) { include("**/*.kt") }
+            },
+        ).withPropertyName("activeMainSources")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs
+        .file(layout.projectDirectory.file("config/detekt/detekt.yml"))
+        .withPropertyName("detektConfig")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs
+        .file(layout.projectDirectory.file("settings.gradle.kts"))
+        .withPropertyName("settingsGradle")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs
+        .files(
+            fileTree(layout.projectDirectory) {
+                include("*/api/*.api", "*/*/api/*.api")
+                exclude("build/**", "**/build/**", ".git/**", ".gradle/**")
+            },
+        ).withPropertyName("apiSnapshots")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 dependencies {

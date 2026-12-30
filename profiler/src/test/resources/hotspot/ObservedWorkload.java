@@ -5,7 +5,9 @@ import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
 
 /** Test-only source oracle and gates; runs without a collection agent. */
 public final class ObservedWorkload {
@@ -42,7 +44,7 @@ public final class ObservedWorkload {
                     if (Files.exists(gate.resolve("release"))) return;
                     for (int n = w; n < count; n += workers) {
                         open(w, gate.resolve("marked-" + n));
-                        Thread.sleep(pace);
+                        pauseMillis(pace);
                     }
                 } catch (Throwable error) {
                     failure.compareAndSet(null, error);
@@ -60,7 +62,7 @@ public final class ObservedWorkload {
                 start.countDown();
                 return;
             }
-            Thread.sleep(20);
+            pauseMillis(20L);
         }
         Thread churn = null;
         if (Files.exists(gate.resolve("churn"))) {
@@ -96,7 +98,12 @@ public final class ObservedWorkload {
     }
 
     private static void await(Path path) throws InterruptedException {
-        while (!Files.exists(path)) Thread.sleep(20);
+        while (!Files.exists(path)) pauseMillis(20L);
+    }
+
+    private static void pauseMillis(long ms) throws InterruptedException {
+        LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(ms));
+        if (Thread.interrupted()) throw new InterruptedException();
     }
 
     private static long compiled(long value) {

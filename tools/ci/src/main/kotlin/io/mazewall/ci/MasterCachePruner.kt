@@ -94,6 +94,13 @@ internal object MasterCachePruner {
     const val KEPT_HOME_BEFORE_MINUTES = 3L
     const val KEPT_HOME_AFTER_MINUTES = 1L
     internal val WRITER_GRADLE_HOME_JOBS: Set<String> = setOf("core-quality", "integrations-and-consumers")
+    private val SINGLE_ENTRY_PER_HOME_FAMILIES: Set<String> =
+        setOf(
+            "gradle-build-cache-v2",
+            "gradle-transforms-v2",
+            "gradle-dependencies-v2",
+            "gradle-wrapper-zips-v2",
+        )
 
     private val CONTAINER_BUILD_CACHE_RE =
         Regex("""^container-gradle-build-cache-v2-([^-]+)-([^-]+)-([0-9a-f]{16})-[0-9a-f]+-[0-9a-f]+-[0-9a-f]{40}$""")
@@ -466,17 +473,8 @@ internal object MasterCachePruner {
         for ((familyName, items) in byFamily) {
             val minKeep = opaqueMinKeep(familyName)
             val sorted = items.sortedWith { a, b -> OPAQUE_RECENCY_DESC.compare(a.first, b.first) }
-            val inKeptHomeIds = linkedSetOf<Long>()
-            val matchedKeptBuckets = linkedSetOf<String>()
-            for ((entry, _) in sorted) {
-                val nearest = nearestMatchingWindow(entry.createdAt, keptHomeWindows)
-                if (nearest != null) {
-                    inKeptHomeIds.add(entry.id)
-                    if (nearest.bucketKey.isNotEmpty()) {
-                        matchedKeptBuckets.add(nearest.bucketKey)
-                    }
-                }
-            }
+            val (inKeptHomeIds, matchedKeptBuckets) =
+                selectKeptHomeMatches(familyName, sorted.map { it.first }, keptHomeWindows)
             val remainingMinKeep = (minKeep - inKeptHomeIds.size).coerceAtLeast(0)
             val topReusedIds =
                 sorted
@@ -587,6 +585,39 @@ internal object MasterCachePruner {
                 reason = PruneDecisionReason.SkipGraceWindow("< ${minAgeMinutes}m grace window ($reasonText)"),
             )
         }
+    }
+
+    private fun selectKeptHomeMatches(
+        familyName: String,
+        entries: List<ActionsCacheEntry>,
+        keptHomeWindows: List<HomeWindow>,
+    ): Pair<Set<Long>, Set<String>> {
+        val inKeptHomeIds = linkedSetOf<Long>()
+        val matchedKeptBuckets = linkedSetOf<String>()
+        val groupedByWindow = linkedMapOf<HomeWindow, MutableList<ActionsCacheEntry>>()
+        for (entry in entries) {
+            val nearest = nearestMatchingWindow(entry.createdAt, keptHomeWindows) ?: continue
+            groupedByWindow.getOrPut(nearest) { mutableListOf() }.add(entry)
+        }
+        for ((window, matched) in groupedByWindow) {
+            if (window.bucketKey.isNotEmpty()) {
+                matchedKeptBuckets.add(window.bucketKey)
+            }
+            if (familyName in SINGLE_ENTRY_PER_HOME_FAMILIES) {
+                val closest =
+                    matched.minWith(
+                        compareBy<ActionsCacheEntry> { Duration.between(it.createdAt, window.homeCreatedAt).abs() }
+                            .thenBy { it.createdAt.isAfter(window.homeCreatedAt) }
+                            .thenByDescending { it.createdAt }
+                            .thenByDescending { it.lastAccessedAt }
+                            .thenByDescending { it.id },
+                    )
+                inKeptHomeIds.add(closest.id)
+            } else {
+                matched.forEach { inKeptHomeIds.add(it.id) }
+            }
+        }
+        return inKeptHomeIds to matchedKeptBuckets
     }
 
     private fun nearestMatchingWindow(
