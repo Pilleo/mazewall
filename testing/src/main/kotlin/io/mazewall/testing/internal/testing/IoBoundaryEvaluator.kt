@@ -242,6 +242,7 @@ internal class IoBoundaryEvaluator(
             }?.meta
 
     private fun hasOrphanPathTarget(obs: IoSyscallObservation): Boolean {
+        if (obs.syscall in ZeroCopySyscallInspector.PROCESS_EXEC_SYSCALLS) return false
         val isPath = obs.syscall in ZeroCopySyscallInspector.PATH_DISK_SYSCALLS || obs.pathOperand != null
         if (!isPath) return false
         val writeLike = isObsWriteLike(obs)
@@ -665,7 +666,12 @@ internal class IoBoundaryEvaluator(
             isAffiliated: Boolean,
             spec: IoBoundarySpec,
             tid: Int,
-        ): Boolean = isExec && !afterClose && !isAffiliated && spec.forbidProcessExec && IoBoundaryEffectRules.isExternalChildProcess(tid)
+        ): Boolean =
+            isExec &&
+                !afterClose &&
+                !isAffiliated &&
+                (spec.forbidProcessExec || spec.forbidLeakedExecFds) &&
+                IoBoundaryEffectRules.isExternalChildProcess(tid)
 
         private fun resolveAffiliation(
             scopeId: Long,
@@ -733,7 +739,7 @@ internal class IoBoundaryEvaluator(
                 } else {
                     null
                 }
-            return ctx.fdTable.inspect(fd, classifierConfig, connectTarget)
+            return ctx.fdTable.inspect(fd, classifierConfig, connectTarget, cacheObservedTarget = ctx.syscall != Syscall.BIND)
         }
 
         internal fun computeOffsetMillis(

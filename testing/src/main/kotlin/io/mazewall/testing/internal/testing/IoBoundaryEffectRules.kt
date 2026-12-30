@@ -1,8 +1,13 @@
-@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+@file:OptIn(
+    io.mazewall.enforcer.api.MazewallExperimental::class,
+    io.mazewall.platform.lifecycle.MazewallInternal::class,
+)
 
 package io.mazewall.testing.internal.testing
 
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.SocketFamily
+import io.mazewall.ffi.SocketSemantics
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
@@ -15,7 +20,6 @@ import io.mazewall.testing.api.IoBoundarySpec
 import io.mazewall.testing.api.ObservedFdMetadata
 import io.mazewall.testing.api.ViolationRule
 import java.io.IOException
-import java.nio.file.DirectoryIteratorException
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
@@ -33,20 +37,24 @@ internal sealed interface FdFlagProbe {
 }
 
 /**
- * Pure decision helpers and `/proc/self/fd` `FD_CLOEXEC` scanner for the 8 `JvmEffect` parity
- * rules on [IoBoundarySpec]. Extracted from `IoBoundaryEvaluator` to keep it compact.
+ * Pure decision helpers for the 8 `JvmEffect` parity rules on [IoBoundarySpec].
+ *
+ * Uses ADR-006 sealed UAPI types ([SocketFamily], [SocketSemantics]) with exhaustive `when`
+ * branches and delegates `/proc/<pid>/fd` `FD_CLOEXEC`/`O_CLOEXEC` scanning to [ExecFdLeakScanner].
  */
 internal object IoBoundaryEffectRules {
-    private const val STDERR_FD = 2
     private const val MAP_ANONYMOUS = 0x20
     private const val UNIX_HOST_PREFIX = "unix:"
     private const val UNIX_ABSTRACT_PREFIX = "unix-abstract:"
+    private const val NETLINK_HOST_PREFIX = "netlink:"
     private const val HSPERFDATA_PREFIX = "/tmp/hsperfdata_"
+    private const val IPV4_OCTET_COUNT = 4
+    private const val IPV4_OCTET_MAX = 255
+    private const val UNKNOWN_DOMAIN_RAW = -1
 
     private val PROC_SELF_FD: Path = Path.of("/proc/self/fd")
-    private val SHARED_LIBRARY_BASENAME_REGEX: Regex = Regex("^.+\\.so(\\.[0-9]+)*$")
+    private val SHARED_LIBRARY_BASENAME_REGEX: Regex = Regex("^.*\\.so(\\.[0-9]+)*$")
     private val JAVA_HOME_ROOTS: List<String> = computeJavaHomeRoots()
-    private val CURRENT_PROC_FD_DIR: Path = Path.of("/proc/${ProcessHandle.current().pid()}/fd")
 
     private val UNIX_CHECK_SYSCALLS: Set<Syscall> =
         setOf(
@@ -95,16 +103,6 @@ internal object IoBoundaryEffectRules {
         val fdMetaOverride: ObservedFdMetadata? = null,
     )
 
-    fun shouldInspectFd(syscall: Syscall): Boolean = syscall == Syscall.BIND || syscall == Syscall.LISTEN
-
-    fun needsSockaddrFamily(
-        syscall: Syscall,
-        spec: IoBoundarySpec,
-    ): Boolean =
-        (spec.forbidUnixDomainSockets && syscall in UNIX_CHECK_SYSCALLS) ||
-            (spec.forbidBindListen && syscall == Syscall.BIND) ||
-            (spec.forbidDatagramSockets && syscall in DATAGRAM_CHECK_SYSCALLS)
-
     internal data class ObservationBuildContext(
         val ctx: InspectedNotifContext,
         val spec: IoBoundarySpec,
@@ -119,22 +117,36 @@ internal object IoBoundaryEffectRules {
         val fdMeta: ObservedFdMetadata?,
     )
 
+    fun shouldInspectFd(syscall: Syscall): Boolean = syscall == Syscall.BIND || syscall == Syscall.LISTEN
+
+    fun needsSockaddrFamily(
+        syscall: Syscall,
+        spec: IoBoundarySpec,
+    ): Boolean =
+        (spec.forbidUnixDomainSockets && syscall in UNIX_CHECK_SYSCALLS) ||
+            (spec.forbidBindListen && syscall == Syscall.BIND) ||
+            (spec.forbidDatagramSockets && syscall in DATAGRAM_CHECK_SYSCALLS)
+
     fun buildObservation(
         input: ObservationBuildContext,
         stackProvider: () -> List<StackTraceElement>,
     ): IoSyscallObservation {
         val ctx = input.ctx
-        val (path, secondaryPath, pathWriteIntent) = readPathMetadata(ctx, input.isExec)
+        val (path, secondaryPath, pathWriteIntent) = readPathMetadata(ctx, input.isExec, input.spec)
         val isMmap = ctx.syscall == Syscall.MMAP
-        val scanExecFds =
-            input.isExec && !input.afterClose && input.isAffiliated && !input.externalChildExec && input.spec.forbidLeakedExecFds
-        val execFdLeaks = if (scanExecFds) scanLeakedExecFds(ctx.native) else emptyList()
+        val scanExecFds = input.isExec && !input.afterClose && input.isAffiliated && input.spec.forbidLeakedExecFds
+        val execFdLeaks =
+            when {
+                !scanExecFds -> emptyList()
+                input.externalChildExec -> ExecFdLeakScanner.scanChildExecFds(ctx.tid)
+                else -> ExecFdLeakScanner.scanSelfExecFds(ctx.native)
+            }
         val effectMeta =
             IoEffectMeta(
-                sockDomain = input.fdResult?.domain ?: -1,
-                sockType = input.fdResult?.sockType ?: -1,
+                sockDomain = input.fdResult?.domain ?: UNKNOWN_DOMAIN_RAW,
+                sockType = input.fdResult?.sockType ?: UNKNOWN_DOMAIN_RAW,
                 sockaddrFamily = readSockaddrFamilyIfNeeded(ctx, input.spec),
-                socketpairDomain = if (ctx.syscall == Syscall.SOCKETPAIR) ctx.args.getOrElse(0) { -1L }.toInt() else -1,
+                socketpairDomain = if (ctx.syscall == Syscall.SOCKETPAIR) ctx.args.getOrElse(0) { UNKNOWN_DOMAIN_RAW.toLong() }.toInt() else UNKNOWN_DOMAIN_RAW,
                 execFdLeaks = execFdLeaks,
             )
         return IoSyscallObservation(
@@ -164,11 +176,16 @@ internal object IoBoundaryEffectRules {
     private fun readPathMetadata(
         ctx: InspectedNotifContext,
         isExec: Boolean,
+        spec: IoBoundarySpec,
     ): Triple<String?, String?, Boolean> =
         if (isExec) {
             val execPath =
-                NativeArena.ofConfined().use { arena ->
-                    with(arena) { ctx.payloadReader.readPathOperand(Tid(ctx.tid), ctx.syscall, ctx.args) }
+                if (spec.forbidProcessExec || spec.forbidLeakedExecFds) {
+                    NativeArena.ofConfined().use { arena ->
+                        with(arena) { ctx.payloadReader.readPathOperand(Tid(ctx.tid), ctx.syscall, ctx.args) }
+                    }
+                } else {
+                    null
                 }
             Triple(execPath, null, false)
         } else {
@@ -184,7 +201,7 @@ internal object IoBoundaryEffectRules {
                 with(arena) { ctx.payloadReader.readSockaddrFamily(Tid(ctx.tid), ctx.syscall, ctx.args) }
             }
         } else {
-            -1
+            UNKNOWN_DOMAIN_RAW
         }
 
     fun isExternalChildProcess(tid: Int): Boolean =
@@ -235,24 +252,18 @@ internal object IoBoundaryEffectRules {
         native: NativeEngine,
         fdDir: Path = PROC_SELF_FD,
         readLink: (Path) -> Path = Files::readSymbolicLink,
-        getFdFlags: (Int) -> FdFlagProbe = { fd -> probeFdFlags(native, fd) },
-        selfProcFdDir: Path? = if (fdDir == PROC_SELF_FD) CURRENT_PROC_FD_DIR else null,
+        getFdFlags: (Int) -> FdFlagProbe = { fd -> probeFdFlagsFallback(native, fd) },
+        selfProcFdDir: Path? = if (fdDir == PROC_SELF_FD) Path.of("/proc/${ProcessHandle.current().pid()}/fd") else null,
         guardCheck: () -> Unit = {},
-    ): List<ExecFdLeak> =
-        InternalSnapshotGuard.guarded {
-            guardCheck()
-            val selfProcFdText = selfProcFdDir?.toString()
-            try {
-                scanDirectoryForNonCloexec(fdDir, readLink, getFdFlags, selfProcFdText)
-            } catch (ex: DirectoryIteratorException) {
-                listOf(scanFailureLeak(fdDir, ex.cause ?: ex))
-            } catch (ex: IOException) {
-                listOf(scanFailureLeak(fdDir, ex))
-            } catch (ex: SecurityException) {
-                listOf(scanFailureLeak(fdDir, ex))
-            } catch (ex: UnsupportedOperationException) {
-                listOf(scanFailureLeak(fdDir, ex))
-            }
+    ): List<ExecFdLeak> = ExecFdLeakScanner.scanSelfExecFds(native, fdDir, readLink, getFdFlags, selfProcFdDir, guardCheck)
+
+    private fun probeFdFlagsFallback(
+        native: NativeEngine,
+        fd: Int,
+    ): FdFlagProbe =
+        when (val res = native.raw.fcntl(FileDescriptor.generic(fd), NativeConstants.F_GETFD, 0L)) {
+            is LinuxNative.SyscallResult.Success -> FdFlagProbe.Flags(res.value.toInt())
+            is LinuxNative.SyscallResult.Error -> FdFlagProbe.Error(res.errno)
         }
 
     internal fun isSharedLibraryPath(path: String): Boolean {
@@ -288,22 +299,18 @@ internal object IoBoundaryEffectRules {
                     null
                 }
             }
-            obs.syscall in ZeroCopySyscallInspector.PATH_DISK_SYSCALLS && writeLike -> {
-                val target = findWrittenDiskPath(obs)
-                target?.let {
+            obs.syscall in ZeroCopySyscallInspector.PATH_DISK_SYSCALLS && writeLike ->
+                findWrittenDiskPath(obs)?.let {
                     EffectViolation(ViolationRule.FORBID_DISK_WRITE, "Disk write via ${obs.syscall.linuxName} on $it")
                 }
-            }
-            obs.syscall in ZeroCopySyscallInspector.FD_DISK_SYSCALLS -> {
-                val offending =
-                    roles.firstOrNull { role ->
+            obs.syscall in ZeroCopySyscallInspector.FD_DISK_SYSCALLS ->
+                roles
+                    .firstOrNull { role ->
                         role.isWriteRole && isDiskFileKind(ZeroCopySyscallInspector.classifyDiskFdKind(obs.syscall, role.meta))
+                    }?.let {
+                        val path = it.meta.path ?: obs.pathOperand ?: "<unreadable-path>"
+                        EffectViolation(ViolationRule.FORBID_DISK_WRITE, "Disk write via ${obs.syscall.linuxName} on $path", it.meta)
                     }
-                offending?.let {
-                    val path = it.meta.path ?: obs.pathOperand ?: "<unreadable-path>"
-                    EffectViolation(ViolationRule.FORBID_DISK_WRITE, "Disk write via ${obs.syscall.linuxName} on $path", it.meta)
-                }
-            }
             else -> null
         }
 
@@ -333,69 +340,137 @@ internal object IoBoundaryEffectRules {
 
     private fun evaluateUnixDomainSocket(obs: IoSyscallObservation): EffectViolation? =
         when {
-            obs.syscall == Syscall.SOCKETPAIR ->
-                if (obs.eventMeta.socketpairDomain == NativeConstants.AF_UNIX) {
-                    EffectViolation(ViolationRule.FORBID_UNIX_DOMAIN_SOCKET, "AF_UNIX socketpair(2) forbidden in this scope")
-                } else {
-                    null
-                }
+            obs.syscall == Syscall.SOCKETPAIR -> evaluateSocketpairUnix(obs)
             obs.syscall !in UNIX_CHECK_SYSCALLS -> null
-            !(
-                obs.eventMeta.sockDomain == NativeConstants.AF_UNIX ||
-                    obs.eventMeta.sockaddrFamily == NativeConstants.AF_UNIX ||
-                    isUnixPeer(obs.fdMeta?.peer)
-            ) -> null
-            obs.fdMeta?.kind == FdKind.DB_SOCKET && obs.syscall != Syscall.BIND -> null
-            else -> {
-                val target = obs.fdMeta?.peer?.toString() ?: obs.fdMeta?.path ?: "AF_UNIX"
+            hasExplicitUnixIndicator(obs) -> unixViolationIfDisallowed(obs)
+            else -> evaluateUnixDomainByFamily(obs, resolveSocketDomain(obs))
+        }
+
+    private fun evaluateSocketpairUnix(obs: IoSyscallObservation): EffectViolation? =
+        when (val family = SocketFamily.fromRaw(obs.eventMeta.socketpairDomain)) {
+            SocketFamily.Unix -> EffectViolation(ViolationRule.FORBID_UNIX_DOMAIN_SOCKET, "AF_UNIX socketpair(2) forbidden in this scope")
+            SocketFamily.Unspec,
+            is SocketFamily.Unknown,
+            -> EffectViolation(ViolationRule.FORBID_UNIX_DOMAIN_SOCKET, "socketpair(2) with unknown domain (${formatFamily(family)}; fail-closed)")
+            SocketFamily.Inet,
+            SocketFamily.Inet6,
+            SocketFamily.Netlink,
+            -> null
+        }
+
+    private fun evaluateUnixDomainByFamily(
+        obs: IoSyscallObservation,
+        domain: SocketFamily,
+    ): EffectViolation? =
+        when (domain) {
+            SocketFamily.Unix -> unixViolationIfDisallowed(obs)
+            SocketFamily.Unspec,
+            is SocketFamily.Unknown,
+            ->
                 EffectViolation(
                     ViolationRule.FORBID_UNIX_DOMAIN_SOCKET,
-                    "Unix domain socket operation via ${obs.syscall.linuxName} ($target)",
+                    "Socket operation via ${obs.syscall.linuxName} with unknown domain (${formatFamily(domain)}; fail-closed)",
                     obs.fdMeta,
                 )
-            }
+            SocketFamily.Inet,
+            SocketFamily.Inet6,
+            SocketFamily.Netlink,
+            -> null
+        }
+
+    private fun hasExplicitUnixIndicator(obs: IoSyscallObservation): Boolean =
+        obs.eventMeta.sockDomain == NativeConstants.AF_UNIX ||
+            obs.eventMeta.sockaddrFamily == NativeConstants.AF_UNIX ||
+            isUnixPeer(obs.fdMeta?.peer)
+
+    private fun unixViolationIfDisallowed(obs: IoSyscallObservation): EffectViolation? =
+        if (obs.fdMeta?.kind == FdKind.DB_SOCKET && obs.syscall != Syscall.BIND) {
+            null
+        } else {
+            val target = obs.fdMeta?.peer?.toString() ?: obs.fdMeta?.path ?: "AF_UNIX"
+            EffectViolation(
+                ViolationRule.FORBID_UNIX_DOMAIN_SOCKET,
+                "Unix domain socket operation via ${obs.syscall.linuxName} ($target)",
+                obs.fdMeta,
+            )
         }
 
     private fun evaluateBindListen(obs: IoSyscallObservation): EffectViolation? {
         if (obs.syscall !in BIND_LISTEN_SYSCALLS) return null
-        val domain = resolveSocketDomain(obs)
-        val isInet = domain == NativeConstants.AF_INET || domain == NativeConstants.AF_INET6
-        val isUnknown = domain == -1
-        return if (isInet || isUnknown) {
-            val detail =
-                if (isUnknown) {
-                    "Network ${obs.syscall.linuxName} with unknown socket domain (fail-closed)"
-                } else {
-                    "Network ${obs.syscall.linuxName} on ${formatFamily(domain)} socket (${obs.fdMeta?.peer ?: "unbound"})"
-                }
-            EffectViolation(ViolationRule.FORBID_NETWORK_BIND_LISTEN, detail, obs.fdMeta)
-        } else {
-            null
+        return when (val domain = resolveSocketDomain(obs)) {
+            SocketFamily.Inet,
+            SocketFamily.Inet6,
+            ->
+                EffectViolation(
+                    ViolationRule.FORBID_NETWORK_BIND_LISTEN,
+                    "Network ${obs.syscall.linuxName} on ${formatFamily(domain)} socket (${obs.fdMeta?.peer ?: "unbound"})",
+                    obs.fdMeta,
+                )
+            SocketFamily.Unspec,
+            is SocketFamily.Unknown,
+            ->
+                EffectViolation(
+                    ViolationRule.FORBID_NETWORK_BIND_LISTEN,
+                    "Network ${obs.syscall.linuxName} with unknown socket domain (${formatFamily(domain)}; fail-closed)",
+                    obs.fdMeta,
+                )
+            SocketFamily.Unix,
+            SocketFamily.Netlink,
+            -> null
         }
     }
 
     private fun evaluateDatagramSocket(obs: IoSyscallObservation): EffectViolation? {
         if (obs.syscall !in DATAGRAM_CHECK_SYSCALLS) return null
-        val domain = resolveSocketDomain(obs)
-        val isInet = domain == NativeConstants.AF_INET || domain == NativeConstants.AF_INET6
-        if (!isInet) return null
-        val sockType = obs.eventMeta.sockType
-        return when (sockType) {
-            NativeConstants.SOCK_DGRAM ->
+        return when (val domain = resolveSocketDomain(obs)) {
+            SocketFamily.Unix,
+            SocketFamily.Netlink,
+            -> null
+            SocketFamily.Unspec,
+            is SocketFamily.Unknown,
+            ->
+                EffectViolation(
+                    ViolationRule.FORBID_DATAGRAM_SOCKET,
+                    "Socket ${obs.syscall.linuxName} with unknown socket domain (${formatFamily(domain)}; fail-closed)",
+                    obs.fdMeta,
+                )
+            SocketFamily.Inet,
+            SocketFamily.Inet6,
+            -> evaluateInetSocketSemantics(obs, domain)
+        }
+    }
+
+    private fun evaluateInetSocketSemantics(
+        obs: IoSyscallObservation,
+        domain: SocketFamily,
+    ): EffectViolation? =
+        when (val semantics = SocketSemantics.fromRaw(obs.eventMeta.sockType)) {
+            SocketSemantics.Stream -> null
+            SocketSemantics.Datagram ->
                 EffectViolation(
                     ViolationRule.FORBID_DATAGRAM_SOCKET,
                     "Datagram socket (SOCK_DGRAM) ${obs.syscall.linuxName} on ${formatFamily(domain)} (${obs.fdMeta?.peer ?: "unconnected"})",
                     obs.fdMeta,
                 )
-            -1 ->
+            SocketSemantics.Raw ->
                 EffectViolation(
                     ViolationRule.FORBID_DATAGRAM_SOCKET,
-                    "Socket ${obs.syscall.linuxName} on ${formatFamily(domain)} with unreadable SO_TYPE (fail-closed)",
+                    "Raw socket (SOCK_RAW) ${obs.syscall.linuxName} on ${formatFamily(domain)} (${obs.fdMeta?.peer ?: "unconnected"})",
                     obs.fdMeta,
                 )
-            else -> null
+            SocketSemantics.Seqpacket ->
+                EffectViolation(
+                    ViolationRule.FORBID_DATAGRAM_SOCKET,
+                    "Seqpacket socket (SOCK_SEQPACKET) ${obs.syscall.linuxName} on ${formatFamily(domain)} (${obs.fdMeta?.peer ?: "unconnected"})",
+                    obs.fdMeta,
+                )
+            is SocketSemantics.Unknown ->
+                EffectViolation(
+                    ViolationRule.FORBID_DATAGRAM_SOCKET,
+                    "Socket ${obs.syscall.linuxName} on ${formatFamily(domain)} with unknown SO_TYPE (${semantics.rawType}; fail-closed)",
+                    obs.fdMeta,
+                )
         }
-    }
 
     private fun evaluateNativeLibraryLoad(obs: IoSyscallObservation): EffectViolation? {
         if (obs.syscall !in NATIVE_LIB_OPEN_SYSCALLS) return null
@@ -425,110 +500,44 @@ internal object IoBoundaryEffectRules {
         }
     }
 
-    private fun scanDirectoryForNonCloexec(
-        fdDir: Path,
-        readLink: (Path) -> Path,
-        getFdFlags: (Int) -> FdFlagProbe,
-        selfProcFdText: String?,
-    ): List<ExecFdLeak> {
-        val leaks = ArrayList<ExecFdLeak>()
-        Files.newDirectoryStream(fdDir).use { stream ->
-            for (entry in stream) {
-                val fd = entry.fileName.toString().toIntOrNull()
-                if (fd != null && fd > STDERR_FD) {
-                    val target = readFdLinkTargetOrNull(entry, readLink)
-                    val isSelfDir = target != null && selfProcFdText != null && target == selfProcFdText
-                    if (!isSelfDir) {
-                        inspectExecFd(fd, target, getFdFlags(fd))?.let(leaks::add)
-                    }
-                }
-            }
-        }
-        leaks.sortBy { it.fd }
-        return leaks
-    }
-
-    private fun inspectExecFd(
-        fd: Int,
-        target: String?,
-        probe: FdFlagProbe,
-    ): ExecFdLeak? =
-        when (probe) {
-            is FdFlagProbe.Flags ->
-                if ((probe.value and NativeConstants.FD_CLOEXEC) == 0) {
-                    val desc = target ?: "<unreadable-target>"
-                    val kind = target?.let(::classifyExecFdTarget) ?: "unknown"
-                    ExecFdLeak(fd, "Descriptor fd=$fd ($desc, kind=$kind) lacks FD_CLOEXEC at exec")
-                } else {
-                    null
-                }
-            is FdFlagProbe.Error ->
-                ExecFdLeak(fd, "fcntl(fd=$fd, F_GETFD) failed with errno=${probe.errno} at exec (fail-closed)")
-        }
-
-    private fun probeFdFlags(
-        native: NativeEngine,
-        fd: Int,
-    ): FdFlagProbe =
-        when (val res = native.raw.fcntl(FileDescriptor.generic(fd), NativeConstants.F_GETFD, 0L)) {
-            is LinuxNative.SyscallResult.Success -> FdFlagProbe.Flags(res.value.toInt())
-            is LinuxNative.SyscallResult.Error -> FdFlagProbe.Error(res.errno)
-        }
-
-    private fun classifyExecFdTarget(target: String): String =
+    internal fun resolveSocketDomain(obs: IoSyscallObservation): SocketFamily =
         when {
-            target.startsWith("socket:") -> "socket"
-            target.startsWith("pipe:") -> "pipe"
-            target.startsWith("anon_inode:") -> "anon_inode"
-            else -> FdDescriptorTable.classifyFilePath(target).name
-        }
-
-    private fun readFdLinkTargetOrNull(
-        linkPath: Path,
-        readLink: (Path) -> Path,
-    ): String? =
-        try {
-            readLink(linkPath).toString()
-        } catch (_: IOException) {
-            null
-        } catch (_: SecurityException) {
-            null
-        } catch (_: UnsupportedOperationException) {
-            null
-        }
-
-    private fun scanFailureLeak(
-        fdDir: Path,
-        cause: Throwable,
-    ): ExecFdLeak =
-        ExecFdLeak(
-            fd = -1,
-            detail = "Failed to scan $fdDir for non-CLOEXEC descriptors at exec (fail-closed): ${cause.javaClass.simpleName}: ${cause.message ?: "no detail"}",
-        )
-
-    private fun resolveSocketDomain(obs: IoSyscallObservation): Int =
-        when {
-            obs.eventMeta.sockDomain >= 0 -> obs.eventMeta.sockDomain
-            obs.eventMeta.sockaddrFamily >= 0 -> obs.eventMeta.sockaddrFamily
+            obs.eventMeta.sockDomain >= 0 -> SocketFamily.fromRaw(obs.eventMeta.sockDomain)
+            obs.eventMeta.sockaddrFamily >= 0 -> SocketFamily.fromRaw(obs.eventMeta.sockaddrFamily)
             else -> inferDomainFromPeer(obs.fdMeta?.peer)
         }
 
-    private fun inferDomainFromPeer(peer: NetworkEndpoint?): Int =
+    internal fun inferDomainFromPeer(peer: NetworkEndpoint?): SocketFamily =
         when {
-            peer == null -> -1
-            isUnixPeer(peer) -> NativeConstants.AF_UNIX
-            ':' in peer.host -> NativeConstants.AF_INET6
-            else -> NativeConstants.AF_INET
+            peer == null -> SocketFamily.Unknown(UNKNOWN_DOMAIN_RAW)
+            isUnixPeer(peer) -> SocketFamily.Unix
+            peer.host.startsWith(NETLINK_HOST_PREFIX) -> SocketFamily.Netlink
+            ':' in peer.host -> SocketFamily.Inet6
+            isStrictIpv4(peer.host) -> SocketFamily.Inet
+            else -> SocketFamily.Unknown(UNKNOWN_DOMAIN_RAW)
         }
+
+    private fun isStrictIpv4(host: String): Boolean {
+        val parts = host.split('.')
+        if (parts.size != IPV4_OCTET_COUNT) return false
+        return parts.all { octet ->
+            octet.isNotEmpty() &&
+                octet.all { it in '0'..'9' } &&
+                (octet.length == 1 || !octet.startsWith('0')) &&
+                (octet.toIntOrNull() ?: -1) in 0..IPV4_OCTET_MAX
+        }
+    }
 
     private fun isUnixPeer(peer: NetworkEndpoint?): Boolean = peer != null && (peer.host.startsWith(UNIX_HOST_PREFIX) || peer.host.startsWith(UNIX_ABSTRACT_PREFIX))
 
-    private fun formatFamily(domain: Int): String =
+    private fun formatFamily(domain: SocketFamily): String =
         when (domain) {
-            NativeConstants.AF_INET -> "AF_INET"
-            NativeConstants.AF_INET6 -> "AF_INET6"
-            NativeConstants.AF_UNIX -> "AF_UNIX"
-            else -> "family=$domain"
+            SocketFamily.Unspec -> "AF_UNSPEC"
+            SocketFamily.Unix -> "AF_UNIX"
+            SocketFamily.Inet -> "AF_INET"
+            SocketFamily.Inet6 -> "AF_INET6"
+            SocketFamily.Netlink -> "AF_NETLINK"
+            is SocketFamily.Unknown -> "family=${domain.rawFamily}"
         }
 
     private fun computeJavaHomeRoots(): List<String> {

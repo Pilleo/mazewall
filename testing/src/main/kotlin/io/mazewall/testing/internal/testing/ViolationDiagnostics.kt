@@ -72,7 +72,7 @@ internal object ViolationDiagnostics {
             ViolationRule.FORBID_DISK_WRITE to
                 "Avoid disk writes, metadata mutations, links, or MAP_SHARED|PROT_WRITE mmaps inside a read-only boundary.",
             ViolationRule.FORBID_PROCESS_EXEC to
-                "Avoid spawning external processes (execve/execveat) inside this scope, or disable forbidProcessExec(false).",
+                "Avoid spawning external processes (execve/execveat) inside this scope, or pass forbidProcessExec(false).",
             ViolationRule.LEAKED_NON_CLOEXEC_FD_AT_EXEC to
                 "Open descriptors with O_CLOEXEC/SOCK_CLOEXEC or set FD_CLOEXEC via fcntl before executing child processes.",
             ViolationRule.FORBID_UNIX_DOMAIN_SOCKET to
@@ -82,7 +82,7 @@ internal object ViolationDiagnostics {
             ViolationRule.FORBID_NETWORK_ACCEPT to
                 "Do not accept incoming network connections inside this scope; handle server accept outside the boundary.",
             ViolationRule.FORBID_DATAGRAM_SOCKET to
-                "Use TCP (SOCK_STREAM) instead of UDP/SOCK_DGRAM sockets, or disable forbidDatagramSockets(false).",
+                "Use TCP (SOCK_STREAM) instead of UDP/SOCK_DGRAM sockets, or pass forbidDatagramSockets(false).",
             ViolationRule.FORBID_NATIVE_LIBRARY_LOAD to
                 "Remove external native library loads outside java.home, and avoid relative or '..' paths when opening files.",
         )

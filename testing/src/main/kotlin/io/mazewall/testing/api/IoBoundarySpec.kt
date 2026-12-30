@@ -211,13 +211,26 @@ public class IoBoundarySpec private constructor(
         @JvmOverloads
         public fun forbidDiskWritesOnly(enabled: Boolean = true): Builder = apply { this.forbidDiskWritesOnly = enabled }
 
-        /** Forbids `execve(2)` and `execveat(2)` process execution (including descendant child execs). */
+        /**
+         * Forbids `execve(2)` and `execveat(2)` process execution (including descendant child execs).
+         *
+         * External child-process `execve`/`execveat` events under the shared seccomp filter are
+         * attributed process-wide to any active scope enforcing this rule.
+         */
         @JvmOverloads
         public fun forbidProcessExec(enabled: Boolean = true): Builder = apply { this.forbidProcessExec = enabled }
 
         /**
-         * At `execve(2)` / `execveat(2)` on an affiliated thread, scans `/proc/self/fd` for descriptors `> 2`
-         * lacking `FD_CLOEXEC`, failing closed on directory or `fcntl(F_GETFD)` errors.
+         * At `execve(2)` / `execveat(2)`, scans `/proc/self/fd` via `fcntl(F_GETFD)` (affiliated threads)
+         * or `/proc/<tid>/fd` + `/proc/<tid>/fdinfo/<fd>` octal `flags:` (descendant child processes)
+         * for descriptors `> 2` lacking `FD_CLOEXEC`/`O_CLOEXEC`, failing closed on unreadable or
+         * malformed entries.
+         *
+         * External child-process `execve`/`execveat` events under the shared seccomp filter are
+         * attributed process-wide to any active scope enforcing this rule. Note that JDK
+         * `ProcessBuilder` uses `jspawnhelper`, which intentionally inherits OpenJDK's bootstrap IPC
+         * pipe FDs across the first `execve(jspawnhelper)` before closing all FDs `> 2` prior to
+         * executing the target binary.
          */
         @JvmOverloads
         public fun forbidLeakedExecFds(enabled: Boolean = true): Builder = apply { this.forbidLeakedExecFds = enabled }
@@ -238,15 +251,16 @@ public class IoBoundarySpec private constructor(
         public fun forbidAccept(enabled: Boolean = true): Builder = apply { this.forbidAccept = enabled }
 
         /**
-         * Forbids `SOCK_DGRAM` `AF_INET` / `AF_INET6` `connect`/`sendto`/`sendmsg`/`sendmmsg`
-         * (failing closed if `SO_TYPE` cannot be read on an inet socket).
+         * Forbids non-`SOCK_STREAM` `AF_INET` / `AF_INET6` `connect`/`sendto`/`sendmsg`/`sendmmsg`
+         * (failing closed on unknown domain or `SO_TYPE`).
          */
         @JvmOverloads
         public fun forbidDatagramSockets(enabled: Boolean = true): Builder = apply { this.forbidDatagramSockets = enabled }
 
         /**
          * Forbids `open`/`openat`/`openat2` targeting `*.so` or `*.so.<digits>[.<digits>...]` outside
-         * `${java.home}/`. Fails closed on unreadable paths, relative paths, and `..` traversal segments.
+         * `${java.home}/`. Matches raw path operands before kernel symlink resolution and fails closed
+         * on unreadable paths, relative paths, and `..` traversal segments.
          */
         @JvmOverloads
         public fun forbidNativeLibraryLoads(enabled: Boolean = true): Builder = apply { this.forbidNativeLibraryLoads = enabled }

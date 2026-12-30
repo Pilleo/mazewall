@@ -522,12 +522,27 @@ private fun prewarmIoEvaluatorPaths(
     val _ = IoBoundaryDiskFilter.findForbiddenPath(roObs, writeLike = false, spec = spec, allowedReadOnlyPrefixes = roPrefixes)
     val _ = IoBoundaryDiskFilter.findOffendingRole(roObs, emptyList(), spec, roPrefixes)
     val _ = IoBoundaryDiskFilter.isAllowedReadOnlyMmap("/opt/prewarm-ro/file", 0, PREWARM_MMAP_READ, roPrefixes)
+    val allRulesSpec =
+        IoBoundarySpec
+            .builder()
+            .forbidDiskWritesOnly(true)
+            .forbidProcessExec(true)
+            .forbidLeakedExecFds(true)
+            .forbidUnixDomainSockets(true)
+            .forbidBindListen(true)
+            .forbidAccept(true)
+            .forbidDatagramSockets(true)
+            .forbidNativeLibraryLoads(true)
+            .build()
     val _ = IoBoundaryEffectRules.shouldInspectFd(Syscall.BIND)
-    val _ = IoBoundaryEffectRules.needsSockaddrFamily(Syscall.BIND, spec)
+    val _ = IoBoundaryEffectRules.needsSockaddrFamily(Syscall.BIND, allRulesSpec)
+    val _ = IoBoundaryEffectRules.isExternalChildProcess(0)
     val _ = IoBoundaryEffectRules.isSharedLibraryPath("/tmp/libprewarm.so.1.2.3")
     val _ = IoBoundaryEffectRules.isSharedWriteDiskMmap("/tmp/prewarm.dat", PREWARM_MMAP_SHARED, PREWARM_MMAP_WRITE)
-    val _ = IoBoundaryEffectRules.evaluate(roObs, emptyList(), writeLike = false, spec = spec)
+    val _ = IoBoundaryEffectRules.evaluate(roObs, emptyList(), writeLike = false, spec = allRulesSpec)
+    val _ = IoBoundaryEffectRules.inferDomainFromPeer(NetworkEndpoint("127.0.0.1", PREWARM_DB_PORT))
     val _ = IoBoundaryEffectRules.ExecFdLeak(0, "prewarm")
+    val _ = ExecFdLeakScanner.parseFdinfoFlagsOctal("flags:\t02100000\n")
     val _ = IoEffectMeta()
     val _ = FdFlagProbe.Flags(0)
     val _ = FdFlagProbe.Error(0)
@@ -706,6 +721,18 @@ private val PREWARM_CLASSES: List<Class<*>> =
         IoBoundaryEffectRules.ExecFdLeak::class.java,
         IoBoundaryEffectRules.EffectViolation::class.java,
         IoBoundaryEffectRules.ObservationBuildContext::class.java,
+        ExecFdLeakScanner::class.java,
+        io.mazewall.ffi.SocketFamily.Unspec::class.java,
+        io.mazewall.ffi.SocketFamily.Unix::class.java,
+        io.mazewall.ffi.SocketFamily.Inet::class.java,
+        io.mazewall.ffi.SocketFamily.Inet6::class.java,
+        io.mazewall.ffi.SocketFamily.Netlink::class.java,
+        io.mazewall.ffi.SocketFamily.Unknown::class.java,
+        io.mazewall.ffi.SocketSemantics.Stream::class.java,
+        io.mazewall.ffi.SocketSemantics.Datagram::class.java,
+        io.mazewall.ffi.SocketSemantics.Raw::class.java,
+        io.mazewall.ffi.SocketSemantics.Seqpacket::class.java,
+        io.mazewall.ffi.SocketSemantics.Unknown::class.java,
         FdFlagProbe.Flags::class.java,
         FdFlagProbe.Error::class.java,
         IoSocketState::class.java,

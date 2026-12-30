@@ -138,6 +138,7 @@ class TestProfilerJvmEffectParityKernelTest : BaseIntegrationTest() {
             val tempFile = Files.createTempFile("mazewall-non-cloexec-", ".tmp")
             val openedFd = openWithoutCloexec(native, arch, tempFile.toString())
             val rawFdNum = openedFd.value
+            val tempFileName = tempFile.fileName.toString()
             try {
                 val leakedErr =
                     assertThrows<MazewallAssertionError> {
@@ -150,6 +151,26 @@ class TestProfilerJvmEffectParityKernelTest : BaseIntegrationTest() {
                         it.rule == ViolationRule.LEAKED_NON_CLOEXEC_FD_AT_EXEC && it.detail.contains("fd=$rawFdNum")
                     },
                     leakedErr.message,
+                )
+
+                val childLeakedErr =
+                    assertThrows<MazewallAssertionError> {
+                        TestProfiler.assertIoBoundary(leakedSpec) {
+                            val proc = ProcessBuilder("/bin/true").start()
+                            try {
+                                proc.waitFor(5L, java.util.concurrent.TimeUnit.SECONDS)
+                            } finally {
+                                if (proc.isAlive) proc.destroyForcibly()
+                            }
+                        }
+                    }
+                assertTrue(
+                    childLeakedErr.violations.any {
+                        it.rule == ViolationRule.LEAKED_NON_CLOEXEC_FD_AT_EXEC &&
+                            it.detail.contains("fd=$rawFdNum") &&
+                            it.detail.contains(tempFileName)
+                    },
+                    childLeakedErr.message,
                 )
             } finally {
                 if (openedFd.isLiveForIo()) {
@@ -204,6 +225,7 @@ class TestProfilerJvmEffectParityKernelTest : BaseIntegrationTest() {
 
             ServerSocket().use { server ->
                 server.bind(InetSocketAddress(InetAddress.getLoopbackAddress(), 0))
+                server.soTimeout = 5_000
                 val port = server.localPort
                 val acceptSpec =
                     IoBoundarySpec
@@ -212,17 +234,24 @@ class TestProfilerJvmEffectParityKernelTest : BaseIntegrationTest() {
                         .forbidAccept(true)
                         .orphanWindow(Duration.ZERO)
                         .build()
+                val connectorError = java.util.concurrent.atomic
+                    .AtomicReference<Throwable?>(null)
                 val acceptErr =
                     assertThrows<MazewallAssertionError> {
                         TestProfiler.assertIoBoundary(acceptSpec) {
                             val connector =
                                 Thread.ofPlatform().daemon(true).start {
-                                    Socket(InetAddress.getLoopbackAddress(), port).use { }
+                                    try {
+                                        Socket(InetAddress.getLoopbackAddress(), port).use { }
+                                    } catch (ex: Throwable) {
+                                        connectorError.set(ex)
+                                    }
                                 }
                             server.accept().use { }
                             connector.join(5_000L)
                         }
                     }
+                connectorError.get()?.let { throw it }
                 assertTrue(acceptErr.violations.any { it.rule == ViolationRule.FORBID_NETWORK_ACCEPT }, acceptErr.message)
             }
 

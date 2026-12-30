@@ -7,6 +7,8 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.TraceeMemoryReader
+import io.mazewall.ffi.memory.writeInt
+import io.mazewall.ffi.memory.writeLong
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Arch
@@ -550,10 +552,187 @@ class JvmEffectParityEvaluatorTest {
                 IoBoundaryEvaluator.inspectAndEvaluate(ctx, scope.scopeId, FdClassifierConfig(), eval, spec, startNanos, afterClose = false)
                 eval.onCommit(1L, valid = true)
                 assertEquals(listOf(ViolationRule.FORBID_PROCESS_EXEC), eval.violations().map { it.rule })
+
+                val leakedOnlySpec =
+                    IoBoundarySpec
+                        .builder()
+                        .forbidLeakedExecFds(true)
+                        .captureStackTraces(false)
+                        .build()
+                val leakedEval = IoBoundaryEvaluator(leakedOnlySpec)
+                IoBoundaryEvaluator.inspectAndEvaluate(ctx, scope.scopeId, FdClassifierConfig(), leakedEval, leakedOnlySpec, startNanos, afterClose = false)
+                leakedEval.onCommit(1L, valid = true)
+                assertEquals(listOf(ViolationRule.LEAKED_NON_CLOEXEC_FD_AT_EXEC), leakedEval.violations().map { it.rule })
             }
         } finally {
             ActiveTaskRegistry.clearForTest()
         }
+    }
+
+    @Test
+    fun `ExecFdLeakScanner parses child fdinfo octal flags and fails closed on missing, malformed, or unreadable entries`() {
+        val procRoot = Files.createTempDirectory("mazewall-child-proc-")
+        val fdDir = procRoot.resolve("fd").also(Files::createDirectories)
+        val fdinfoDir = procRoot.resolve("fdinfo").also(Files::createDirectories)
+        try {
+            listOf("0", "1", "2", "5", "7", "8", "9", "10").forEach { Files.createFile(fdDir.resolve(it)) }
+            val guardActive = AtomicBoolean(true)
+            val targets =
+                mapOf(
+                    "5" to "/tmp/cloexec.log",
+                    "7" to "/tmp/leaked.log",
+                    "8" to "/tmp/missing-flags.log",
+                    "9" to "/tmp/bad-octal.log",
+                    "10" to "/tmp/unreadable.log",
+                )
+            val fdinfos =
+                mapOf(
+                    "5" to "pos:\t0\nflags:\t02100000\nmnt_id:\t23\n",
+                    "7" to "pos:\t0\nflags:\t0100000\nmnt_id:\t23\n",
+                    "8" to "pos:\t0\nmnt_id:\t23\n",
+                    "9" to "pos:\t0\nflags:\t0x80000\n",
+                )
+            val leaks =
+                io.mazewall.testing.internal.testing.ExecFdLeakScanner.scanChildExecFds(
+                    tid = 4321,
+                    fdDir = fdDir,
+                    fdinfoDir = fdinfoDir,
+                    readLink = { p -> Path.of(targets[p.fileName.toString()] ?: "/dev/null") },
+                    readFdinfo = { p ->
+                        val name = p.fileName.toString()
+                        fdinfos[name] ?: throw IOException("simulated EACCES on $name")
+                    },
+                    guardCheck = {
+                        if (!InternalSnapshotGuard.isActive(Thread.currentThread().threadId())) {
+                            guardActive.set(false)
+                        }
+                    },
+                )
+            assertTrue(guardActive.get(), "Expected InternalSnapshotGuard active during child fdinfo scan")
+            assertEquals(listOf(7, 8, 9, 10), leaks.map { it.fd })
+            assertTrue(leaks[0].detail.contains("/tmp/leaked.log") && leaks[0].detail.contains("O_CLOEXEC"))
+            assertTrue(leaks[1].detail.contains("fail-closed"))
+            assertTrue(leaks[2].detail.contains("fail-closed"))
+            assertTrue(leaks[3].detail.contains("fail-closed"))
+            assertEquals(
+                0x88000L,
+                io.mazewall.testing.internal.testing.ExecFdLeakScanner
+                .parseFdinfoFlagsOctal("flags:\t02100000\n"),
+            )
+            assertEquals(
+                0x8000L,
+                io.mazewall.testing.internal.testing.ExecFdLeakScanner
+                .parseFdinfoFlagsOctal("flags:\t0100000\n"),
+            )
+            assertNull(
+                io.mazewall.testing.internal.testing.ExecFdLeakScanner
+                .parseFdinfoFlagsOctal("flags:\t0999\n"),
+            )
+            assertNull(
+                io.mazewall.testing.internal.testing.ExecFdLeakScanner
+                .parseFdinfoFlagsOctal("flags:\t\n"),
+            )
+        } finally {
+            Files.walk(procRoot).use { stream ->
+                stream.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
+            }
+        }
+    }
+
+    @Test
+    fun `ADR-006 socket rules allow netlink, fail closed on unknown domain, SOCK_RAW, SOCK_SEQPACKET, and unknown SO_TYPE`() {
+        val spec =
+            IoBoundarySpec
+                .builder()
+                .forbidUnixDomainSockets(true)
+                .forbidBindListen(true)
+                .forbidDatagramSockets(true)
+                .build()
+        val corr = correlation()
+        val netlinkMeta = ObservedFdMetadata(10, FdKind.EXTERNAL_NETWORK_SOCKET, true, null, NetworkEndpoint("netlink:", null), 10L, 1L, 10L)
+        val inetMeta = ObservedFdMetadata(11, FdKind.EXTERNAL_NETWORK_SOCKET, true, null, NetworkEndpoint("127.0.0.1", 8080), 11L, 1L, 11L)
+        val badHostMeta = ObservedFdMetadata(12, FdKind.EXTERNAL_NETWORK_SOCKET, true, null, NetworkEndpoint("999.1.2.3", 8080), 12L, 1L, 12L)
+        val hostnameMeta = ObservedFdMetadata(13, FdKind.EXTERNAL_NETWORK_SOCKET, true, null, NetworkEndpoint("example.com", 8080), 13L, 1L, 13L)
+
+        val cleanNetlink = IoBoundaryEvaluator(spec)
+        cleanNetlink.evaluateSyscall(obs(Syscall.BIND, corr, fdMeta = netlinkMeta))
+        cleanNetlink.evaluateSyscall(obs(Syscall.LISTEN, corr, fdMeta = netlinkMeta))
+        cleanNetlink.evaluateSyscall(obs(Syscall.SENDTO, corr, fdMeta = netlinkMeta, sockType = NativeConstants.SOCK_RAW))
+        cleanNetlink.evaluateSyscall(obs(Syscall.SOCKETPAIR, corr, socketpairDomain = NativeConstants.AF_INET))
+        assertTrue(cleanNetlink.violations().isEmpty(), "Expected netlink allowed, got: ${cleanNetlink.violations()}")
+
+        val failClosed = IoBoundaryEvaluator(spec)
+        failClosed.evaluateSyscall(obs(Syscall.BIND, corr, fdMeta = null, sockDomain = -1, sockaddrFamily = -1))
+        failClosed.evaluateSyscall(obs(Syscall.SENDTO, corr, fdMeta = badHostMeta, sockType = NativeConstants.SOCK_STREAM))
+        failClosed.evaluateSyscall(obs(Syscall.SENDTO, corr, fdMeta = hostnameMeta, sockType = NativeConstants.SOCK_STREAM))
+        failClosed.evaluateSyscall(obs(Syscall.SOCKETPAIR, corr, socketpairDomain = -1))
+        failClosed.evaluateSyscall(obs(Syscall.SENDTO, corr, fdMeta = inetMeta, sockDomain = NativeConstants.AF_INET, sockType = NativeConstants.SOCK_RAW))
+        failClosed.evaluateSyscall(obs(Syscall.SENDTO, corr, fdMeta = inetMeta, sockDomain = NativeConstants.AF_INET, sockType = NativeConstants.SOCK_SEQPACKET))
+        failClosed.evaluateSyscall(obs(Syscall.SENDTO, corr, fdMeta = inetMeta, sockDomain = NativeConstants.AF_INET, sockType = 99))
+
+        val rules = failClosed.violations().map { it.rule }
+        assertTrue(ViolationRule.FORBID_NETWORK_BIND_LISTEN in rules)
+        assertTrue(ViolationRule.FORBID_UNIX_DOMAIN_SOCKET in rules)
+        assertEquals(5, rules.count { it == ViolationRule.FORBID_DATAGRAM_SOCKET })
+    }
+
+    @Test
+    fun `forbidNativeLibraryLoads catches bare dot-so, orphan EXECVE does not trigger ORPHANED_ASYNC_IO, and BIND skips target caching`() {
+        val libEval = IoBoundaryEvaluator(IoBoundarySpec.builder().forbidNativeLibraryLoads(true).build())
+        val corr = correlation()
+        libEval.evaluateSyscall(obs(Syscall.OPENAT, corr, path = "/tmp/.so"))
+        libEval.evaluateSyscall(obs(Syscall.OPENAT, corr, path = "/tmp/.so.1"))
+        assertEquals(2, libEval.violations().count { it.rule == ViolationRule.FORBID_NATIVE_LIBRARY_LOAD })
+
+        val orphanEval = IoBoundaryEvaluator(IoBoundarySpec.builder().forbidOrphanedAsyncIo(true).build())
+        orphanEval.evaluateSyscall(
+            IoSyscallObservation(
+                syscall = Syscall.EXECVE,
+                syscallNumber = Syscall.EXECVE.numberFor(Arch.current()),
+                fdMeta = null,
+                pathOperand = "/usr/bin/env",
+                correlation = corr,
+                offsetMillis = 5.0,
+                afterScopeClose = true,
+                isScopeAffiliated = true,
+            ),
+        )
+        assertTrue(orphanEval.violations().isEmpty(), "EXECVE must not false-positive ORPHANED_ASYNC_IO: ${orphanEval.violations()}")
+
+        val fs =
+            object : io.mazewall.enforcer.api.MockNativeFileSystem() {
+                override fun readlink(
+                    path: ManagedSegment,
+                    buf: ManagedSegment,
+                    bufsiz: Long,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Error(NativeConstants.ENOENT, -1L)
+            }
+        val engine = MockNativeEngine(fileSystem = fs)
+        fs.onFstat = { _, buf ->
+            buf.writeLong(io.mazewall.ffi.Layouts.STAT_DEV_OFFSET, 1L)
+            buf.writeLong(io.mazewall.ffi.Layouts.STAT_INO_OFFSET, 777L)
+            buf.writeInt(io.mazewall.ffi.Layouts.STAT_MODE_OFFSET, NativeConstants.S_IFSOCK)
+            LinuxNative.SyscallResult.Success(0L)
+        }
+        engine.onFcntl = { _, _, _ -> LinuxNative.SyscallResult.Success(0L) }
+        engine.networking.onGetsockopt = { _, _, optname, optval, optlen ->
+            val v =
+                when (optname) {
+                    NativeConstants.SO_DOMAIN -> NativeConstants.AF_INET
+                    NativeConstants.SO_TYPE -> NativeConstants.SOCK_DGRAM
+                    else -> 0
+                }
+            optval.writeInt(0L, v)
+            optlen.writeInt(0L, Int.SIZE_BYTES)
+            LinuxNative.SyscallResult.Success(0L)
+        }
+        val table = FdDescriptorTable(engine)
+        val cfg = FdClassifierConfig()
+        val bindTarget = NetworkEndpoint("0.0.0.0", 9000)
+        val afterBind = table.inspect(15, cfg, connectTarget = bindTarget, cacheObservedTarget = false)
+        assertEquals(bindTarget, afterBind?.peer)
+        val afterSubsequent = table.inspect(15, cfg, connectTarget = null)
+        assertNull(afterSubsequent?.peer, "BIND must not pollute FdDescriptorTable.lastObservedTarget")
     }
 
     private fun correlation(): TaskCorrelation =
