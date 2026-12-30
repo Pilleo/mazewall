@@ -167,6 +167,7 @@ internal object PortalOperationGenerator {
         when (val kind = reply.kind) {
             Kind.UnitT -> code.addStatement("val build: () -> %T = { }", UNIT)
             Kind.Blob -> error("PortalOperation does not support outbound PortalBlob")
+            is Kind.HandleT -> error("PortalOperation does not support @PortalHandle")
             is Kind.Value ->
                 if (containsRecord(kind)) {
                     code.addStatement(

@@ -417,11 +417,18 @@ internal class WorkerLaunchPreparer(
             } else {
                 emptyList()
             }
+        val maxHandlesArgs =
+            if (limits.maxHandlesPerWorker != PortalWorkerArgs.DEFAULT_MAX_HANDLES_PER_WORKER) {
+                listOf(PortalWorkerArgs.WORKER_MAX_HANDLES, limits.maxHandlesPerWorker.toString())
+            } else {
+                emptyList()
+            }
         val resourceArgs = if (includeResourceArgs) workerProfile.resourceArguments() else emptyList()
         return PortalWorkerModulePath.childSpec(
             mainArgs = socketArgs +
                 resourceArgs +
                 concurrencyArgs +
+                maxHandlesArgs +
                 listOf("--parent-session", inputs.parentSession, "--parent-timeout-ms", limits.startupTimeoutMs.toString(), "--launch-contract", launchContract.argument()) +
                 generationArgs +
                 extraModeArgs +
@@ -505,11 +512,18 @@ internal class WorkerLaunchPreparer(
             } else {
                 emptyList()
             }
+        val maxHandlesArgs =
+            if (limits.maxHandlesPerWorker != PortalWorkerArgs.DEFAULT_MAX_HANDLES_PER_WORKER) {
+                listOf(PortalWorkerArgs.WORKER_MAX_HANDLES, limits.maxHandlesPerWorker.toString())
+            } else {
+                emptyList()
+            }
         val spec =
             PortalWorkerModulePath.childSpec(
                 mainArgs = listOf(endpoint.path) +
                     workerProfile.resourceArguments() +
                     concurrencyArgs +
+                    maxHandlesArgs +
                     listOf("--parent-session", parentSession, "--parent-timeout-ms", limits.startupTimeoutMs.toString(), "--launch-contract", launchContract.argument()) +
                     generationArgs +
                     canaries.audit?.let { listOf(PortalWorkerArgs.AUDIT_CANARY, it.toString(), PortalWorkerArgs.LOG_SECCOMP_DENIALS) }.orEmpty() +

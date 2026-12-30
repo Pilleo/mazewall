@@ -4,6 +4,7 @@
 package io.mazewall.portal.spi.schema
 
 import io.mazewall.portal.PortalCallback
+import io.mazewall.portal.PortalHandle
 import io.mazewall.portal.spi.schema.BoundaryTypes.AdapterSpec
 import io.mazewall.portal.spi.schema.BoundaryTypes.Kind
 import io.mazewall.portal.spi.schema.BoundaryTypes.NullableInspector
@@ -119,6 +120,9 @@ internal object BoundaryTypeKinds {
         }
         require(!type.isAnnotationPresent(PortalCallback::class.java)) {
             "portal boundary ${context.path}: @PortalCallback is supported only as a direct non-null method parameter"
+        }
+        require(!type.isAnnotationPresent(PortalHandle::class.java)) {
+            "portal boundary ${context.path}: @PortalHandle is supported only as a direct non-null return type of a root service method"
         }
         BoundaryTypeTables.scalarValueKinds[type]?.let { return it }
         adapters[type]?.let { spec ->
@@ -340,7 +344,7 @@ internal object BoundaryTypeKinds {
             Kind.UriT, Kind.BigIntegerT,
             Kind.IntArrayT, Kind.LongArrayT, Kind.FloatArrayT, Kind.DoubleArrayT,
             is Kind.EmptyObjectT, is Kind.EnumT,
-            Kind.ReadFd, Kind.Blob, is Kind.InputSnapshot, is Kind.CallbackT, Kind.UnitT,
+            Kind.ReadFd, Kind.Blob, is Kind.InputSnapshot, is Kind.CallbackT, Kind.UnitT, is Kind.HandleT,
             -> false
         }
 
@@ -365,6 +369,7 @@ internal object BoundaryTypeKinds {
     fun replyBudgetProfileFor(kind: Kind): ReplyBudgetProfile =
         when (kind) {
             Kind.UnitT,
+            is Kind.HandleT,
             Kind.BooleanT, Kind.ByteT, Kind.ShortT, Kind.IntT, Kind.LongT,
             Kind.FloatT, Kind.DoubleT, Kind.CharT,
             Kind.BytesT, Kind.IntArrayT, Kind.LongArrayT, Kind.FloatArrayT, Kind.DoubleArrayT,

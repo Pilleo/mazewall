@@ -11,6 +11,7 @@ import io.mazewall.portal.PortalInvocationEvidence
 import io.mazewall.portal.PortalInvocationTiming
 import io.mazewall.portal.PortalMalformedPayloadException
 import io.mazewall.portal.PortalRemoteCallException
+import io.mazewall.portal.PortalStateLostException
 import io.mazewall.portal.PortalTimeoutException
 import io.mazewall.portal.PortalWorkerCrashReport
 import io.mazewall.portal.ProcessBroker
@@ -49,6 +50,26 @@ internal sealed interface BrokerCallOutcome<out T> {
     ) : BrokerCallOutcome<Nothing>
 }
 
+internal sealed interface SlotTarget {
+    data object Any : SlotTarget
+
+    data class Pinned(
+        val workerEpoch: Int,
+        val expectedTenant: String?,
+        val isHandleRelease: Boolean = false,
+    ) : SlotTarget
+}
+
+internal data class BrokerHandleCallHooks(
+    val checkoutPinnedSlot: (Int, String?, Deadline) -> WorkerSlot,
+    val releaseAfterHandleRelease: (WorkerSlot) -> Unit,
+    val lookupPinnedSlot: (Int) -> WorkerSlot?,
+    val isEpochLive: (Int) -> Boolean,
+    val tenantOfSlot: (WorkerSlot) -> String?,
+    val isTenantLeasePolicy: Boolean,
+    val onMultiplexedPermitReleased: (WorkerSlot) -> Unit,
+)
+
 internal data class BrokerCallContext(
     val broker: ProcessBroker,
     val policy: PortalBrokerPolicy,
@@ -64,6 +85,7 @@ internal data class BrokerCallContext(
     val isolationGroup: String = "default",
     val onProtocolViolation: (WorkerSlot, String) -> Unit = ::markSlotProtocolViolation,
     val callbackBounds: ResolvedCallbackBounds = ResolvedCallbackBounds(),
+    val handleHooks: BrokerHandleCallHooks? = null,
 ) {
     fun withReleaseAfterCall(release: (WorkerSlot) -> Unit): BrokerCallContext = copy(releaseAfterCall = release)
 
@@ -72,6 +94,8 @@ internal data class BrokerCallContext(
     fun withProtocolViolationHandler(handler: (WorkerSlot, String) -> Unit): BrokerCallContext = copy(onProtocolViolation = handler)
 
     fun withCallbackBounds(bounds: ResolvedCallbackBounds): BrokerCallContext = copy(callbackBounds = bounds)
+
+    fun withHandleHooks(hooks: BrokerHandleCallHooks): BrokerCallContext = copy(handleHooks = hooks)
 }
 
 @OptIn(MazewallExperimental::class)
@@ -91,8 +115,16 @@ internal class AuxiliaryDispatch(
     val beforeReleaseOnRemoteError: (() -> Unit)? = null,
     val bindAbort: ((() -> Unit) -> Unit)? = null,
     val holdPermitThroughReplyValidation: Boolean = true,
+    val slotTarget: SlotTarget = SlotTarget.Any,
 ) {
     val totalFds: Int get() = blobs.size + fds.size
+
+    fun withSlotTarget(target: SlotTarget): AuxiliaryDispatch =
+        if (slotTarget == target) {
+            this
+        } else {
+            AuxiliaryDispatch(blobs, fds, onDispatched, beforeReleaseOnRemoteError, bindAbort, holdPermitThroughReplyValidation, target)
+        }
 }
 
 @OptIn(MazewallExperimental::class)
@@ -136,8 +168,22 @@ private inline fun <T> withRpcJfrEvent(
     }
 }
 
+private class AdmittedCallSpec<T>(
+    val context: BrokerCallContext,
+    val method: PortalMethod,
+    val payload: ByteArray,
+    val fds: List<Capability.ReadFd>,
+    val decodeReply: (WorkerSlot, ByteArray) -> T,
+    val deadline: Deadline,
+    val replyLease: PortalReplyBudget.ReplyLease?,
+    val dispatch: AuxiliaryDispatch,
+    val callbackSpec: PortalCallbackSpec?,
+) {
+    val slotTarget: SlotTarget get() = dispatch.slotTarget
+    val isHandleRelease: Boolean get() = (slotTarget as? SlotTarget.Pinned)?.isHandleRelease == true
+}
+
 @OptIn(MazewallExperimental::class)
-@Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Checked-out RPC synchronously destroys worker on Error and wraps transport Exceptions in PortalCallException.
 internal fun <T> callAdmittedWithDispatch(
     context: BrokerCallContext,
     method: PortalMethod,
@@ -148,47 +194,109 @@ internal fun <T> callAdmittedWithDispatch(
     replyLease: PortalReplyBudget.ReplyLease? = null,
     dispatch: AuxiliaryDispatch = AuxiliaryDispatch(),
     callbackSpec: PortalCallbackSpec? = null,
-): T {
+): T =
+    runAdmittedCall(
+        AdmittedCallSpec(
+            context = context,
+            method = method,
+            payload = payload,
+            fds = fds,
+            decodeReply = { _, bytes -> decodeReply(bytes) },
+            deadline = deadline,
+            replyLease = replyLease,
+            dispatch = dispatch,
+            callbackSpec = callbackSpec,
+        ),
+    )
+
+@OptIn(MazewallExperimental::class)
+internal fun <T> callAdmittedWithSlot(
+    context: BrokerCallContext,
+    method: PortalMethod,
+    payload: ByteArray,
+    fds: List<Capability.ReadFd>,
+    decodeReply: (WorkerSlot, ByteArray) -> T,
+    deadline: Deadline,
+    replyLease: PortalReplyBudget.ReplyLease? = null,
+    dispatch: AuxiliaryDispatch = AuxiliaryDispatch(),
+    slotTarget: SlotTarget = SlotTarget.Any,
+): T =
+    runAdmittedCall(
+        AdmittedCallSpec(
+            context = context,
+            method = method,
+            payload = payload,
+            fds = fds,
+            decodeReply = decodeReply,
+            deadline = deadline,
+            replyLease = replyLease,
+            dispatch = dispatch.withSlotTarget(slotTarget),
+            callbackSpec = null,
+        ),
+    )
+
+@OptIn(MazewallExperimental::class)
+@Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Checked-out RPC synchronously destroys worker on Error and wraps transport Exceptions in PortalCallException.
+private fun <T> runAdmittedCall(spec: AdmittedCallSpec<T>): T {
+    val context = spec.context
     val groupId = PortalBrokerGroups.groupIdFor(context.broker)
     val maxDepth = context.callbackBounds.maxCallbackDepth
-    PortalCallbackScope.checkCallEntry(groupId, maxDepth)
+    if (!spec.isHandleRelease) {
+        PortalCallbackScope.checkCallEntry(groupId, maxDepth)
+    } else {
+        require(spec.fds.isEmpty()) { "HANDLE_RELEASE must not carry capability FDs" }
+    }
     val muxPool = context.multiplexedPool
     if (muxPool != null) {
-        return withRpcJfrEvent(context.isolationGroup, method.wire) {
+        return withRpcJfrEvent(context.isolationGroup, spec.method.wire) {
             PortalCallbackScope.withActivePortalCall(groupId, maxDepth) {
-                callMultiplexedFlow(context, muxPool, method, payload, fds, decodeReply, deadline, replyLease, dispatch, callbackSpec)
+                callMultiplexedFlow(
+                    context = context,
+                    muxPool = muxPool,
+                    method = spec.method,
+                    payload = spec.payload,
+                    fds = spec.fds,
+                    decodeReply = spec.decodeReply,
+                    deadline = spec.deadline,
+                    replyLease = spec.replyLease,
+                    dispatch = spec.dispatch,
+                    callbackSpec = spec.callbackSpec,
+                )
             }
         }
     }
-    PortalGrantTransfer.verify(context.policy.grantIssuer, method, fds)
-    return withRpcJfrEvent(context.isolationGroup, method.wire) {
+    if (!spec.isHandleRelease) {
+        PortalGrantTransfer.verify(context.policy.grantIssuer, spec.method, spec.fds)
+    }
+    return withRpcJfrEvent(context.isolationGroup, spec.method.wire) {
         val admittedAt = System.nanoTime()
-        val slot = context.checkoutWorker(deadline)
+        val slot = checkoutSequentialSlot(context, spec.slotTarget, spec.deadline)
         ensureAuditCoverage(context.policy, slot, context.returnToPoolOrDestroy, context.scheduleRecycle)
         val dispatchedAt = System.nanoTime()
         var returnedToPool = false
         var callState: PortalBrokerCallState = PortalBrokerCallState.Idle
+        val releaseSlot = releaseHandlerFor(context, spec.slotTarget)
         val outcome = try {
             PortalCallbackScope.withActivePortalCall(groupId, maxDepth) {
                 executeCheckedOutRpc(
                     context = context,
                     slot = slot,
-                    method = method,
-                    payload = payload,
-                    fds = fds,
-                    dispatch = dispatch,
-                    decodeReply = decodeReply,
-                    deadline = deadline,
-                    replyLease = replyLease,
+                    method = spec.method,
+                    payload = spec.payload,
+                    fds = spec.fds,
+                    dispatch = spec.dispatch,
+                    decodeReply = { bytes -> spec.decodeReply(slot, bytes) },
+                    deadline = spec.deadline,
+                    replyLease = spec.replyLease,
                     hooks =
                         CallAttemptHooks(
                             currentState = { callState },
                             onStateChange = { callState = it },
                             releaseWorker = {
-                                context.releaseAfterCall(slot)
+                                releaseSlot(slot)
                                 returnedToPool = true
                             },
-                            callbackSpec = callbackSpec,
+                            callbackSpec = spec.callbackSpec,
                         ),
                 )
             }
@@ -216,6 +324,40 @@ internal fun <T> callAdmittedWithDispatch(
         outcome.valueOrThrow()
     }
 }
+
+private fun checkoutSequentialSlot(
+    context: BrokerCallContext,
+    target: SlotTarget,
+    deadline: Deadline,
+): WorkerSlot =
+    when (target) {
+        SlotTarget.Any -> context.checkoutWorker(deadline)
+        is SlotTarget.Pinned -> {
+            val hooks =
+                context.handleHooks
+                    ?: throw PortalStateLostException(
+                        group = context.isolationGroup,
+                        reason = "pinned portal worker epoch ${target.workerEpoch} is unavailable",
+                        workerEpoch = target.workerEpoch,
+                        cause = null,
+                    )
+            hooks.checkoutPinnedSlot(target.workerEpoch, target.expectedTenant, deadline)
+        }
+    }
+
+private fun releaseHandlerFor(
+    context: BrokerCallContext,
+    target: SlotTarget,
+): (WorkerSlot) -> Unit =
+    when (target) {
+        SlotTarget.Any -> context.releaseAfterCall
+        is SlotTarget.Pinned ->
+            if (target.isHandleRelease) {
+                context.handleHooks?.releaseAfterHandleRelease ?: context.returnToPoolOrDestroy
+            } else {
+                context.releaseAfterCall
+            }
+    }
 
 private fun ensureAuditCoverage(
     policy: PortalBrokerPolicy,
@@ -501,37 +643,55 @@ internal fun <T> validateCheckedOutReply(
 ): BrokerCallOutcome<T> {
     val frame =
         if (slot != null && onProtocolViolation != null) {
-            PortalProtocolViolationContext.ActiveFrame(slot, slot.workerEpoch) { reason ->
-                onProtocolViolation(slot, reason)
-            }
+            PortalProtocolViolationContext.ActiveFrame(slot, slot.workerEpoch) { reason -> onProtocolViolation(slot, reason) }
         } else {
             null
         }
-    val invokeDecode: () -> T = {
-        val action: () -> T = { replyLease?.runWithMeter { decodeReply(payloadBytes) } ?: decodeReply(payloadBytes) }
-        if (frame != null) PortalProtocolViolationContext.withFrame(frame, action) else action()
-    }
-    val outcome = try {
-        val value = invokeDecode()
-        BrokerCallOutcome.Value(value)
-    } catch (protocolFailure: PortalCallException) {
-        val reported = frame?.reportedReason?.get()
-        val effectiveFailure =
-            if (reported != null) {
-                PortalMalformedPayloadException(reported, cause = protocolFailure)
-            } else {
-                protocolFailure
+    val outcome =
+        try {
+            val metered: () -> T = { replyLease?.runWithMeter { decodeReply(payloadBytes) } ?: decodeReply(payloadBytes) }
+            val value = if (frame != null) PortalProtocolViolationContext.withFrame(frame, metered) else metered()
+            BrokerCallOutcome.Value(value)
+        } catch (protocolFailure: PortalCallException) {
+            failDecodedProtocolError(frame, slot, onProtocolViolation, protocolFailure, currentState, onStateChange)
+        } catch (interrupted: InterruptedException) {
+            failReplyValidation(currentState(), "portal reply validation interrupted", interrupted, onStateChange)
+        } catch (hostFailure: Exception) {
+            frame?.reportedReason?.get()?.let { reported ->
+                failReplyValidation(currentState(), reported, PortalMalformedPayloadException(reported, cause = hostFailure), onStateChange)
             }
-        failReplyValidation(currentState(), reported ?: protocolFailure.message ?: "malformed portal reply", effectiveFailure, onStateChange)
-    } catch (interrupted: InterruptedException) {
-        failReplyValidation(currentState(), "portal reply validation interrupted", interrupted, onStateChange)
-    } catch (hostFailure: Exception) {
-        frame?.reportedReason?.get()?.let { reported ->
-            val violation = PortalMalformedPayloadException(reported, cause = hostFailure)
-            failReplyValidation(currentState(), reported, violation, onStateChange)
+            BrokerCallOutcome.HostFailure(hostFailure)
         }
-        BrokerCallOutcome.HostFailure(hostFailure)
+    checkPostDecodeViolationOrInterrupt(frame, currentState, onStateChange)
+    val validated = PortalBrokerCallMachine.evaluate(currentState(), PortalBrokerCallEvent.ReplyValidated)
+    check(validated.state == PortalBrokerCallState.Completed && validated.effect == PortalBrokerCallEffect.ReleaseWorker)
+    releaseWorker()
+    onStateChange(validated.state)
+    return outcome
+}
+
+private fun failDecodedProtocolError(
+    frame: PortalProtocolViolationContext.ActiveFrame?,
+    slot: WorkerSlot?,
+    onProtocolViolation: ((WorkerSlot, String) -> Unit)?,
+    protocolFailure: PortalCallException,
+    currentState: () -> PortalBrokerCallState,
+    onStateChange: (PortalBrokerCallState) -> Unit,
+): Nothing {
+    val reported = frame?.reportedReason?.get()
+    val effectiveFailure =
+        if (reported != null) PortalMalformedPayloadException(reported, cause = protocolFailure) else protocolFailure
+    if (reported == null && effectiveFailure is PortalMalformedPayloadException && slot != null && onProtocolViolation != null) {
+        onProtocolViolation(slot, effectiveFailure.message ?: "malformed portal reply")
     }
+    failReplyValidation(currentState(), reported ?: protocolFailure.message ?: "malformed portal reply", effectiveFailure, onStateChange)
+}
+
+private fun checkPostDecodeViolationOrInterrupt(
+    frame: PortalProtocolViolationContext.ActiveFrame?,
+    currentState: () -> PortalBrokerCallState,
+    onStateChange: (PortalBrokerCallState) -> Unit,
+) {
     frame?.reportedReason?.get()?.let { reported ->
         failReplyValidation(currentState(), reported, PortalMalformedPayloadException(reported), onStateChange)
     }
@@ -539,11 +699,6 @@ internal fun <T> validateCheckedOutReply(
         val interrupted = InterruptedException("portal reply validation interrupted")
         failReplyValidation(currentState(), "portal reply validation interrupted", interrupted, onStateChange)
     }
-    val validated = PortalBrokerCallMachine.evaluate(currentState(), PortalBrokerCallEvent.ReplyValidated)
-    check(validated.state == PortalBrokerCallState.Completed && validated.effect == PortalBrokerCallEffect.ReleaseWorker)
-    releaseWorker()
-    onStateChange(validated.state)
-    return outcome
 }
 
 private fun failReplyValidation(

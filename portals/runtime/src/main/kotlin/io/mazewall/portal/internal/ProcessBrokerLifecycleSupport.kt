@@ -41,6 +41,7 @@ internal data class ProcessBrokerLifecycleDeps(
     val startupRetirement: StartupRetirement,
     val recycleCoordinator: PortalRecycleCoordinator,
     val elasticScaler: PortalElasticScaler,
+    val handleRegistry: BrokerHandleRegistry,
     val multiplexedPool: MultiplexedPool?,
     val generationCaptures: PortalGenerationCaptures,
     val deathDispatcher: PortalDeathDispatcher,
@@ -257,6 +258,7 @@ internal class ProcessBrokerLifecycleCoordinator(
     ): Boolean {
         cleanup.attemptStep("operation dispatch shutdown", failures) { deps.operations.stop() }
         cleanup.attemptStep("elastic scaler shutdown", failures) { deps.elasticScaler.stop() }
+        cleanup.attemptStep("handle registry shutdown", failures) { deps.handleRegistry.retireAllEpochs(deadline) }
         cleanup.attemptStep("maintenance shutdown", failures) { deps.workerOwnership.maintenance.shutdownNow() }
         deps.generationCaptures.cancel()
         val maintenanceStopped = awaitMaintenance(deps.workerOwnership.maintenance, deps.logger, deadline)

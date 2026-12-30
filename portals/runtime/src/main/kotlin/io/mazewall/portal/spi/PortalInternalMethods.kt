@@ -14,4 +14,5 @@ public object PortalInternalMethods {
     public val NATIVE_TEST_MMAP_WX_PROBE: PortalMethod.Generated = PortalMethod.Generated(Int.MIN_VALUE + 6)
     public val NATIVE_TEST_ISOLATE_STATIC_SENTINEL: PortalMethod.Generated = PortalMethod.Generated(Int.MIN_VALUE + 7)
     public val NATIVE_TEST_ISOLATE_EXCEPTION: PortalMethod.Generated = PortalMethod.Generated(Int.MIN_VALUE + 8)
+    public val HANDLE_RELEASE: PortalMethod.Generated = PortalMethod.Generated(Int.MIN_VALUE + 9)
 }

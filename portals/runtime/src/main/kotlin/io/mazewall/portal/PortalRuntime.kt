@@ -12,6 +12,7 @@ import io.mazewall.portal.internal.PortalCallDeadline
 import io.mazewall.portal.internal.PortalRequestByteBudget
 import io.mazewall.portal.internal.PortalServiceRegistry
 import io.mazewall.portal.internal.PortalStatefulInvocationGate
+import io.mazewall.portal.internal.RuntimeServiceWireBroker
 import io.mazewall.portal.spi.PortalGrantIssuer
 import io.mazewall.portal.spi.PortalGrantTransfer
 import io.mazewall.portal.spi.PortalWorkerLaunch
@@ -145,9 +146,31 @@ public class PortalRuntime private constructor(
         val manifest = registry.resolve(type, id)
         return proxies
             .computeIfAbsent(manifest.serviceId) {
-                @Suppress("MissingUseCall") // SUPPRESSION-RATIONALE: [ownership-transfer] Broker is owned by PortalBrokerOwnership and closed on PortalRuntime.close().
-                val delegate = Portal.create(type, manifest.schemaId) { acquireBroker(manifest) }
-                createServiceProxy(type, manifest, delegate)
+                val grantPlan = PortalGrantTransfer.inspectContractGrants(type)
+                if (grantPlan.hasHandles) {
+                    require(config.limits.recyclePolicy !is PortalRecyclePolicy.OneShot) {
+                        "PortalRecyclePolicy.OneShot is incompatible with @PortalHandle contracts because handles require worker affinity across calls: ${type.name}"
+                    }
+                }
+                val wireBroker =
+                    RuntimeServiceWireBroker(
+                        manifest = manifest,
+                        limits = config.limits,
+                        statefulGate = statefulGate,
+                        grantIssuer = grantIssuer,
+                        requireScopedRecipient = config.grantRoots.isScoped,
+                        scopedSlotsByMethodId = grantPlan.scopedSlotsByMethodId,
+                        ensureOpen = ::ensureOpen,
+                        acquireBroker = {
+                            @Suppress("MissingUseCall") // SUPPRESSION-RATIONALE: [borrowed-reference] Broker is owned by PortalBrokerOwnership and closed on PortalRuntime.close().
+                            acquireBroker(manifest)
+                        },
+                    )
+                Portal.create(type, manifest.schemaId) {
+                    @Suppress("MissingUseCall") // SUPPRESSION-RATIONALE: [ownership-transfer] Broker is owned by PortalBrokerOwnership and closed on PortalRuntime.close().
+                    val _ = acquireBroker(manifest)
+                    wireBroker
+                }
             }.let { value ->
                 ensureOpen()
                 type.cast(value)

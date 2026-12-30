@@ -1,4 +1,4 @@
-@file:Suppress("ForbiddenImport") // SUPPRESSION-RATIONALE: [reflection-boundary] Pinned remote @PortalHandle proxies require java.lang.reflect.Proxy/Method.
+// @ref: docs/architecture/portals.md
 @file:OptIn(
     io.mazewall.enforcer.api.MazewallExperimental::class,
     io.mazewall.platform.lifecycle.MazewallInternal::class,
@@ -6,18 +6,29 @@
 
 package io.mazewall.portal
 
+import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.platform.lifecycle.MazewallInternal
-import java.lang.reflect.Method
-import java.lang.reflect.Proxy
-import java.util.concurrent.atomic.AtomicBoolean
+import io.mazewall.portal.wire.PortalCallbackScope
+import io.mazewall.portal.wire.PortalHandleProxy
+import java.lang.ref.Cleaner
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import java.util.function.Consumer
 
 /**
  * Marks a worker-side session interface that crosses the portal boundary as an
- * opaque epoch-scoped remote handle rather than a serialized value.
+ * opaque epoch-pinned remote handle rather than a serialized value.
  *
- * Annotated contracts must be interfaces extending [AutoCloseable].
+ * Annotated contracts must be `public` top-level or `public static` nested, non-generic
+ * interfaces extending [AutoCloseable], and are supported strictly as direct non-null return
+ * types of root service methods (not as parameters, nullable returns, DTO fields, collections,
+ * or sub-handles).
+ *
+ * **Multi-tenant note:** cross-tenant handle invocation is always blocked (`NOT_STARTED`),
+ * but multi-tenant worker heap isolation requires [PortalRecyclePolicy.TenantLease]; under
+ * [PortalRecyclePolicy.Reuse], a worker pool remains a single confidentiality domain.
  */
-@MazewallInternal
+@MustBeDocumented
 @Target(AnnotationTarget.CLASS)
 @Retention(AnnotationRetention.RUNTIME)
 public annotation class PortalHandle
@@ -25,15 +36,15 @@ public annotation class PortalHandle
 /**
  * Immutable 64-bit opaque remote handle token packing `(workerEpoch: Int, slotId: Int)`.
  *
- * Both components are strictly non-negative so negative wire sentinels are rejected on decode.
+ * Both components are strictly positive (`> 0`) so negative and zero wire sentinels are rejected.
  */
 @MazewallInternal
 public class PortalHandleToken(
     public val raw: Long,
 ) {
     init {
-        require(workerEpoch >= 0) { "portal handle workerEpoch must be non-negative: $workerEpoch" }
-        require(slotId >= 0) { "portal handle slotId must be non-negative: $slotId" }
+        require(workerEpoch > 0) { "portal handle workerEpoch must be positive: $workerEpoch" }
+        require(slotId > 0) { "portal handle slotId must be positive: $slotId" }
     }
 
     public val workerEpoch: Int
@@ -59,8 +70,8 @@ public class PortalHandleToken(
             workerEpoch: Int,
             slotId: Int,
         ): PortalHandleToken {
-            require(workerEpoch >= 0) { "portal handle workerEpoch must be non-negative: $workerEpoch" }
-            require(slotId >= 0) { "portal handle slotId must be non-negative: $slotId" }
+            require(workerEpoch > 0) { "portal handle workerEpoch must be positive: $workerEpoch" }
+            require(slotId > 0) { "portal handle slotId must be positive: $slotId" }
             return PortalHandleToken((workerEpoch.toLong() shl Int.SIZE_BITS) or (slotId.toLong() and SLOT_ID_MASK))
         }
 
@@ -70,107 +81,230 @@ public class PortalHandleToken(
 }
 
 /**
- * Host-side lifecycle pin for a single remote [@PortalHandle] instance.
+ * Host-side ref-counted lifecycle pin for a single remote [@PortalHandle] instance.
  *
- * Validates that the pinned worker epoch still matches [currentEpoch] before any
- * remote method runs, and skips remote close calls once the worker has restarted so
- * a stale token can never close an unrelated handle in a newer worker epoch.
+ * State word layout (64-bit [AtomicLong]):
+ * - bit 63: `CLOSED` (irreversible once [close] or GC leak cleanup claims closure)
+ * - bit 62: `RELEASE_SENT` (irreversible once `HANDLE_RELEASE` is dispatched)
+ * - bits 0..30: `inFlightCount` (active RPCs currently referencing this handle)
+ *
+ * Concurrent [close] during an in-flight RPC flips `CLOSED` immediately and defers
+ * `HANDLE_RELEASE` to the last exiting call so worker-side `AutoCloseable.close()` never
+ * races an active invocation. When [PortalCallbackScope.isInsideWorkerCallback] is `true`,
+ * release is always enqueued non-blockingly via [onReleaseDeferred] to prevent callback-thread
+ * self-deadlock on single-worker pools (H-1).
  */
 @MazewallInternal
 public class PortalHandlePin(
     public val token: PortalHandleToken,
-    private val currentEpoch: () -> Int,
-    private val onClose: (PortalHandleToken) -> Unit,
+    public val isolationGroup: String = "default",
+    public val contractName: String = "",
+    public val ownerTenantId: String? = null,
+    private val isEpochLive: () -> Boolean,
+    private val onReleaseSync: (PortalHandleToken) -> Unit,
+    private val onReleaseDeferred: (PortalHandleToken) -> Unit = onReleaseSync,
 ) : AutoCloseable {
-    private val closed = AtomicBoolean(false)
+    internal val stateWord: AtomicLong = AtomicLong(0L)
+    private val cleanableRef = AtomicReference<Cleaner.Cleanable?>(null)
 
     public val isClosed: Boolean
-        get() = closed.get()
+        get() = (stateWord.get() and CLOSED_BIT) != 0L
+
+    public val isLive: Boolean
+        get() = !isClosed && isEpochLive()
+
+    internal fun attachCleanable(cleanable: Cleaner.Cleanable) {
+        if (!cleanableRef.compareAndSet(null, cleanable)) {
+            cleanable.clean()
+            return
+        }
+        if (isClosed) {
+            cleanableRef.getAndSet(null)?.clean()
+        }
+    }
 
     public fun requireLive(): PortalHandleToken {
-        if (closed.get()) {
+        if (isClosed) {
             throw PortalCallException(
                 "portal handle $token is closed",
                 PortalInvocationEvidence.NOT_STARTED,
             )
         }
-        val activeEpoch = currentEpoch()
-        if (!token.isSameEpoch(activeEpoch)) {
-            throw PortalCallException(
-                "stale portal handle $token: active workerEpoch is $activeEpoch",
-                PortalInvocationEvidence.NOT_STARTED,
-            )
+        checkTenantMatch()
+        if (!isEpochLive()) {
+            throw stateLostException()
         }
         return token
     }
 
-    public override fun close() {
-        if (!closed.compareAndSet(false, true)) return
-        val activeEpoch = currentEpoch()
-        if (token.isSameEpoch(activeEpoch)) {
-            onClose(token)
+    public fun enterCall(): PortalHandleToken {
+        if (isClosed) {
+            failNotStarted("portal handle $token is closed")
         }
+        checkTenantMatch()
+        while (true) {
+            val cur = stateWord.get()
+            if ((cur and CLOSED_BIT) != 0L) {
+                failNotStarted("portal handle $token is closed")
+            }
+            val inFlight = cur and IN_FLIGHT_MASK
+            if (inFlight >= MAX_IN_FLIGHT) {
+                failNotStarted("portal handle in-flight call limit exceeded")
+            }
+            if (stateWord.compareAndSet(cur, cur + 1L)) {
+                break
+            }
+        }
+        if (!isEpochLive()) {
+            exitCall()
+            throw stateLostException()
+        }
+        return token
+    }
+
+    public fun exitCall() {
+        var shouldReleaseNow = false
+        while (true) {
+            val cur = stateWord.get()
+            val inFlight = cur and IN_FLIGHT_MASK
+            check(inFlight > 0L) { "portal handle exitCall without matching enterCall" }
+            val nextInFlight = inFlight - 1L
+            val closed = (cur and CLOSED_BIT) != 0L
+            val releaseNotSent = (cur and RELEASE_SENT_BIT) == 0L
+            val trigger = closed && nextInFlight == 0L && releaseNotSent
+            val next =
+                (cur and IN_FLIGHT_MASK.inv()) or
+                    nextInFlight or
+                    (if (trigger) RELEASE_SENT_BIT else 0L)
+            if (stateWord.compareAndSet(cur, next)) {
+                shouldReleaseNow = trigger
+                break
+            }
+        }
+        if (shouldReleaseNow) {
+            dispatchRelease()
+        }
+    }
+
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Preserve primary RPC failure while releasing in-flight ref-count and promoting fatal Errors via CleanupFailures.merge.
+    @Suppress("TooGenericExceptionCaught")
+    public fun <T> withPinnedCall(block: (PortalHandleToken) -> T): T {
+        val liveToken = enterCall()
+        var primary: Throwable? = null
+        return try {
+            block(liveToken)
+        } catch (failure: Throwable) {
+            primary = failure
+            throw failure
+        } finally {
+            finishPinnedCall(primary)
+        }
+    }
+
+    public override fun close() {
+        var shouldReleaseNow = false
+        while (true) {
+            val cur = stateWord.get()
+            if ((cur and CLOSED_BIT) != 0L) return
+            val inFlight = cur and IN_FLIGHT_MASK
+            val trigger = inFlight == 0L && (cur and RELEASE_SENT_BIT) == 0L
+            val next = cur or CLOSED_BIT or (if (trigger) RELEASE_SENT_BIT else 0L)
+            if (stateWord.compareAndSet(cur, next)) {
+                shouldReleaseNow = trigger
+                break
+            }
+        }
+        cleanableRef.getAndSet(null)?.clean()
+        if (shouldReleaseNow) {
+            dispatchRelease()
+        }
+    }
+
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Fold secondary exitCall failures onto primary Throwable without masking it while promoting fatal Errors.
+    @Suppress("TooGenericExceptionCaught")
+    private fun finishPinnedCall(primary: Throwable?) {
+        try {
+            exitCall()
+        } catch (fatal: Error) {
+            throw if (primary != null) CleanupFailures.merge(primary, fatal) else fatal
+        } catch (secondary: Exception) {
+            if (primary != null) {
+                if (secondary !== primary) primary.addSuppressed(secondary)
+            } else {
+                throw secondary
+            }
+        }
+    }
+
+    private fun failNotStarted(message: String): Nothing = throw PortalCallException(message, PortalInvocationEvidence.NOT_STARTED)
+
+    private fun dispatchRelease() {
+        if (!isEpochLive()) return
+        if (PortalCallbackScope.isInsideWorkerCallback()) {
+            onReleaseDeferred(token)
+        } else {
+            onReleaseSync(token)
+        }
+    }
+
+    private fun checkTenantMatch() {
+        if (PortalTenantContext.currentTenant() != ownerTenantId) {
+            throw PortalCallException("portal handle tenant mismatch", PortalInvocationEvidence.NOT_STARTED)
+        }
+    }
+
+    private fun stateLostException(): PortalStateLostException =
+        PortalStateLostException(
+            group = isolationGroup,
+            reason = "portal worker epoch ${token.workerEpoch} is no longer live",
+            workerEpoch = token.workerEpoch,
+            cause = null,
+        )
+
+    @MazewallInternal
+    public companion object {
+        internal const val CLOSED_BIT: Long = Long.MIN_VALUE
+        internal const val RELEASE_SENT_BIT: Long = 1L shl 62
+        private const val IN_FLIGHT_MASK: Long = 0x7FFF_FFFFL
+        private const val MAX_IN_FLIGHT: Long = IN_FLIGHT_MASK
     }
 }
 
-/** Factory helpers for epoch-pinned [@PortalHandle] dynamic proxies. */
-@MazewallInternal
+/** Public inspection and worker-death observation helpers for remote [@PortalHandle] proxies. */
 public object PortalHandles {
-    @JvmStatic
-    public fun <T : AutoCloseable> createProxy(
-        contract: Class<T>,
-        pin: PortalHandlePin,
-        invoke: (token: PortalHandleToken, method: Method, args: Array<Any?>) -> Any?,
-    ): T {
-        require(contract.isInterface) { "${contract.name} must be an interface" }
-        require(contract.isAnnotationPresent(PortalHandle::class.java)) {
-            "${contract.name} must be annotated with @PortalHandle"
-        }
-        require(AutoCloseable::class.java.isAssignableFrom(contract)) {
-            "${contract.name} must extend AutoCloseable"
-        }
-        val proxy =
-            Proxy.newProxyInstance(contract.classLoader, arrayOf(contract)) { instance, method, arguments ->
-                dispatchProxyCall(contract, instance, pin, method, arguments, invoke)
-            }
-        return contract.cast(proxy)
-    }
-
     /** Registers a broker-authoritative worker death listener on a [PortalRuntime]. */
     @JvmStatic
     public fun onDeath(
         runtime: PortalRuntime,
-        listener: java.util.function.Consumer<PortalDeathEvent>,
+        listener: Consumer<PortalDeathEvent>,
     ): AutoCloseable = runtime.registerDeathListener(listener)
 
     /** Registers a broker-authoritative worker death listener on an [IsolatedPortal]. */
     @JvmStatic
     public fun onDeath(
         portal: IsolatedPortal<*>,
-        listener: java.util.function.Consumer<PortalDeathEvent>,
+        listener: Consumer<PortalDeathEvent>,
     ): AutoCloseable = portal.registerDeathListener(listener)
 
-    // SUPPRESSION-RATIONALE: [kotlin-variance] Array.orEmpty() returns Array<out Any?> which is incompatible with Array<Any?> callback signature.
-    @Suppress("UseOrEmpty")
-    private fun dispatchProxyCall(
-        contract: Class<*>,
-        instance: Any,
-        pin: PortalHandlePin,
-        method: Method,
-        arguments: Array<Any?>?,
-        invoke: (token: PortalHandleToken, method: Method, args: Array<Any?>) -> Any?,
-    ): Any? =
-        when {
-            method.name == "equals" && method.parameterCount == 1 && method.parameterTypes[0] == Any::class.java ->
-                instance === arguments?.singleOrNull()
-            method.name == "hashCode" && method.parameterCount == 0 ->
-                System.identityHashCode(instance)
-            method.name == "toString" && method.parameterCount == 0 ->
-                "PortalHandleProxy(${contract.simpleName}, ${pin.token})"
-            method.name == "close" && method.parameterCount == 0 -> {
-                pin.close()
-                null
-            }
-            else -> invoke(pin.requireLive(), method, arguments ?: emptyArray())
-        }
+    /**
+     * Returns `true` if [handle] is a Mazewall remote handle proxy whose pin has not been closed
+     * and whose owning worker epoch is still live.
+     */
+    @Suppress("MissingUseCall") // SUPPRESSION-RATIONALE: [borrowed-reference] Inspecting handle pin liveness does not transfer or close pin ownership.
+    @JvmStatic
+    public fun isLive(handle: AutoCloseable): Boolean = (handle as? PortalHandleProxy)?.portalHandlePin()?.isLive == true
+
+    /**
+     * Returns the broker-authoritative `workerEpoch` owning [handle] (correlating with
+     * [PortalDeathEvent.workerEpoch]). Throws [IllegalArgumentException] if [handle] is not
+     * a Mazewall remote handle proxy.
+     */
+    @Suppress("MissingUseCall") // SUPPRESSION-RATIONALE: [borrowed-reference] Reading handle pin workerEpoch does not transfer or close pin ownership.
+    @JvmStatic
+    public fun workerEpoch(handle: AutoCloseable): Int {
+        val proxy =
+            handle as? PortalHandleProxy
+                ?: throw IllegalArgumentException("object is not a Mazewall @PortalHandle proxy: ${handle.javaClass.name}")
+        return proxy.portalHandlePin().token.workerEpoch
+    }
 }

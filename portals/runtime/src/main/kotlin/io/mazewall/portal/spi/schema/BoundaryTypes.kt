@@ -4,6 +4,7 @@ package io.mazewall.portal.spi.schema
 
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.portal.PortalCallback
+import io.mazewall.portal.PortalHandle
 import java.lang.reflect.AnnotatedType
 import java.lang.reflect.Constructor
 import java.lang.reflect.Method
@@ -337,6 +338,11 @@ public object BoundaryTypes {
         public data object UnitT : Result
 
         @MazewallInternal
+        public data class HandleT(
+            public val typeName: BoundaryTypeName,
+        ) : Result
+
+        @MazewallInternal
         public data class RecordT(
             public val typeName: BoundaryTypeName,
             public val components: List<Component>,
@@ -456,9 +462,11 @@ public object BoundaryTypes {
             type is Class<*> && type.isAnnotationPresent(PortalCallback::class.java) ->
                 BoundaryCallbackDescriptor.describeCallback(type, context, nullableInspector, adapters)
             type is ParameterizedType && (type.rawType as? Class<*>)?.isAnnotationPresent(PortalCallback::class.java) == true ->
-                throw IllegalArgumentException(
-                    "portal boundary ${context.path}: generic @PortalCallback interface $type is not supported",
-                )
+                rejectBoundary("portal boundary ${context.path}: generic @PortalCallback interface $type is not supported")
+            type is Class<*> && type.isAnnotationPresent(PortalHandle::class.java) ->
+                rejectBoundary("portal boundary ${context.path}: @PortalHandle is supported only as a direct non-null return type of a root service method")
+            type is ParameterizedType && (type.rawType as? Class<*>)?.isAnnotationPresent(PortalHandle::class.java) == true ->
+                rejectBoundary("portal boundary ${context.path}: @PortalHandle is supported only as a direct non-null return type of a root service method")
             else -> kindOfValue(type, context, mutableSetOf(), nullableInspector, adapters)
         }
     }
@@ -469,19 +477,47 @@ public object BoundaryTypes {
         nullableInspector: NullableInspector = AnnotationNullableInspector,
         adapters: Map<Class<*>, AdapterSpec> = emptyMap(),
     ): Kind.Result {
-        if (type == Void.TYPE || type == Void::class.java) {
-            return Kind.UnitT
-        }
         require(type !is Class<*> || type.name != READ_FD) {
             "portal boundary ${context.path}: Capability.ReadFd is supported only as a direct inbound parameter"
         }
         require(type !is Class<*> || !type.isAnnotationPresent(PortalCallback::class.java)) {
             "portal boundary ${context.path}: @PortalCallback is supported only as a direct non-null method parameter"
         }
-        if (type is Class<*> && type.name == PORTAL_BLOB) {
-            return Kind.Blob
+        return when {
+            type == Void.TYPE || type == Void::class.java -> Kind.UnitT
+            type is Class<*> && type.name == PORTAL_BLOB -> Kind.Blob
+            type is ParameterizedType && (type.rawType as? Class<*>)?.isAnnotationPresent(PortalHandle::class.java) == true ->
+                rejectBoundary("portal boundary ${context.path}: generic @PortalHandle interface $type is not supported")
+            type is Class<*> && type.isAnnotationPresent(PortalHandle::class.java) -> {
+                validateHandleInterface(type, context)
+                Kind.HandleT(BoundaryTypeName.fromClass(type))
+            }
+            else -> kindOfValue(type, context, mutableSetOf(), nullableInspector, adapters)
         }
-        return kindOfValue(type, context, mutableSetOf(), nullableInspector, adapters)
+    }
+
+    private fun rejectBoundary(message: String): Nothing = throw IllegalArgumentException(message)
+
+    internal fun validateHandleInterface(
+        type: Class<*>,
+        context: PathContext,
+    ) {
+        require(type.isInterface) {
+            "portal boundary ${context.path}: @PortalHandle type ${type.name} must be an interface"
+        }
+        BoundaryStructuredDescriptor.validateVisibility(type, context)
+        require(type.typeParameters.isEmpty()) {
+            "portal boundary ${context.path}: generic @PortalHandle interface ${type.name} is not supported"
+        }
+        require(!type.isSealed) {
+            "portal boundary ${context.path}: sealed @PortalHandle interface ${type.name} is not supported"
+        }
+        require(!type.isAnnotationPresent(PortalCallback::class.java)) {
+            "portal boundary ${context.path}: @PortalHandle interface ${type.name} cannot also be annotated with @PortalCallback"
+        }
+        require(AutoCloseable::class.java.isAssignableFrom(type)) {
+            "portal boundary ${context.path}: @PortalHandle interface ${type.name} must extend AutoCloseable"
+        }
     }
 
     public fun kindOfValue(
@@ -563,6 +599,6 @@ public fun <R> dispatchDeferredKind(
         BoundaryTypes.Kind.LocalDateT, BoundaryTypes.Kind.LocalTimeT, BoundaryTypes.Kind.LocalDateTimeT, BoundaryTypes.Kind.OffsetDateTimeT, BoundaryTypes.Kind.ZonedDateTimeT,
         BoundaryTypes.Kind.DurationT, BoundaryTypes.Kind.PeriodT, BoundaryTypes.Kind.IntArrayT, BoundaryTypes.Kind.LongArrayT, BoundaryTypes.Kind.FloatArrayT, BoundaryTypes.Kind.DoubleArrayT,
         is BoundaryTypes.Kind.EmptyObjectT, is BoundaryTypes.Kind.EnumT, BoundaryTypes.Kind.ReadFd, BoundaryTypes.Kind.Blob,
-        is BoundaryTypes.Kind.InputSnapshot, is BoundaryTypes.Kind.CallbackT, BoundaryTypes.Kind.UnitT,
+        is BoundaryTypes.Kind.InputSnapshot, is BoundaryTypes.Kind.CallbackT, BoundaryTypes.Kind.UnitT, is BoundaryTypes.Kind.HandleT,
         -> error("deferred decode requested for non-record portal boundary kind: $kind")
     }

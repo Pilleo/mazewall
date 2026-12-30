@@ -9,6 +9,7 @@ import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_CONTINUATION
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_EXCEPTION_MAPPER
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_FUNCTION0
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_FUNCTION1
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_HANDLE_TABLE_SCOPE
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_INT
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_LIST
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_OBJECT
@@ -28,6 +29,7 @@ import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.MTD_DISPATCH_CALLBACK
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.MTD_ENCODE_OUTBOUND_BLOB
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.MTD_FN0_SAM
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.MTD_FN1_SAM
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.MTD_HANDLE_REGISTER_ENCODE
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.MTD_SUSPEND_WORKER
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.MTD_VOID
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.MTD_WRAP_DECLARED
@@ -62,13 +64,14 @@ internal object RuntimeDispatcherClassGenerator {
     private const val DISPATCH_METHOD_GRANTED_PARAM = 2
     private const val DISPATCH_METHOD_CALLBACK_PARAM = 3
 
-    private class DispatcherCtx(
+    internal class DispatcherCtx(
         val dispatcherDesc: ClassDesc,
         val contract: Class<*>,
         val hasCallbacks: Boolean,
         val callbackProxyDescs: Map<Class<*>, ClassDesc>,
         val adapterCtx: RuntimeAdapterCodecCtx,
         val helpers: RuntimeCodecHelperEmitter,
+        val handleTypeIds: Map<Class<*>, Int> = emptyMap(),
     ) {
         val dispatchAdaptersParam: Int = if (hasCallbacks) DISPATCH_CALLBACK_PARAM + 1 else DISPATCH_CALLBACK_PARAM
         val methodAdaptersParam: Int = if (hasCallbacks) DISPATCH_METHOD_CALLBACK_PARAM + 1 else DISPATCH_METHOD_CALLBACK_PARAM
@@ -94,14 +97,20 @@ internal object RuntimeDispatcherClassGenerator {
         val contract = schema.service
         val adapterCtx = RuntimeAdapterCodecCtx(schema.adapterIndexById)
         val helperEmitter = RuntimeCodecHelperEmitter(dispatcherDesc, loader, adapterCtx)
-        val ctx = DispatcherCtx(dispatcherDesc, contract, schema.hasCallbacks, callbackProxyDescs, adapterCtx, helperEmitter)
+        val handleTypeIds = schema.handles.associate { handle -> handle.handleClass to handle.handleTypeId }
+        val ctx = DispatcherCtx(dispatcherDesc, contract, schema.hasCallbacks, callbackProxyDescs, adapterCtx, helperEmitter, handleTypeIds)
         return RuntimeCodecClassGenerator.classFileFor(loader).build(dispatcherDesc) { clb ->
             clb.withFlags(ACC_PUBLIC or ACC_FINAL or ACC_SUPER)
             clb.withSuperclass(ConstantDescs.CD_Object)
             schema.methods.forEachIndexed { index, method ->
                 emitDispatcherMethod(clb, ctx, method, index)
             }
-            emitDispatchSwitch(clb, ctx, schema.methods, hasAdapters)
+            schema.handles.forEach { handle ->
+                handle.methods.forEachIndexed { methodIndex, method ->
+                    RuntimeHandleClassGenerator.emitHandleDispatcherMethod(clb, ctx, handle, method, methodIndex)
+                }
+            }
+            emitDispatchSwitch(clb, ctx, schema, hasAdapters)
             helperEmitter.flush(clb)
         }
     }
@@ -109,7 +118,7 @@ internal object RuntimeDispatcherClassGenerator {
     private fun emitDispatchSwitch(
         clb: ClassBuilder,
         ctx: DispatcherCtx,
-        methods: List<RuntimeMethodSchema>,
+        schema: RuntimeServiceSchema,
         hasAdapters: Boolean,
     ) {
         val switchMtd =
@@ -120,21 +129,29 @@ internal object RuntimeDispatcherClassGenerator {
                 else -> MTD_DISPATCH
             }
         val targetMtd = ctx.dispatchMethodMtd(CD_BYTE_ARRAY)
+        val targets =
+            buildList {
+                schema.methods.forEachIndexed { index, method -> add(method.id to "dispatchMethod_$index") }
+                schema.handles.forEach { handle ->
+                    handle.methods.forEachIndexed { methodIndex, method ->
+                        add(method.id to RuntimeHandleClassGenerator.handleDispatchMethodName(handle.index, methodIndex))
+                    }
+                }
+            }.sortedBy { it.first }
         clb.withMethodBody("dispatch", switchMtd, ACC_PUBLIC or ACC_STATIC) { cb ->
             val defaultLabel = cb.newLabel()
-            val sorted = methods.withIndex().sortedBy { it.value.id }
-            val labels = sorted.map { cb.newLabel() }
-            val cases = sorted.mapIndexed { idx, entry -> SwitchCase.of(entry.value.id, labels[idx]) }
+            val labels = targets.map { cb.newLabel() }
+            val cases = targets.mapIndexed { idx, entry -> SwitchCase.of(entry.first, labels[idx]) }
             cb.iload(cb.parameterSlot(DISPATCH_METHOD_ID_PARAM))
             cb.lookupswitch(defaultLabel, cases)
-            sorted.forEachIndexed { idx, entry ->
+            targets.forEachIndexed { idx, entry ->
                 cb.labelBinding(labels[idx])
                 cb.aload(cb.parameterSlot(0))
                 cb.aload(cb.parameterSlot(DISPATCH_PAYLOAD_PARAM))
                 cb.aload(cb.parameterSlot(DISPATCH_GRANTED_PARAM))
                 if (ctx.hasCallbacks) cb.aload(cb.parameterSlot(DISPATCH_CALLBACK_PARAM))
                 if (hasAdapters) cb.aload(cb.parameterSlot(ctx.dispatchAdaptersParam))
-                cb.invokestatic(ctx.dispatcherDesc, "dispatchMethod_${entry.index}", targetMtd)
+                cb.invokestatic(ctx.dispatcherDesc, entry.second, targetMtd)
                 cb.areturn()
             }
             cb.labelBinding(defaultLabel)
@@ -150,7 +167,7 @@ internal object RuntimeDispatcherClassGenerator {
     ) {
         val mtd = ctx.dispatchMethodMtd(CD_BYTE_ARRAY)
         val contractDesc = classDescOf(ctx.contract)
-        val suspendTargetName = if (method.isSuspend) emitSuspendTargetHelper(clb, contractDesc, method, methodIndex) else null
+        val suspendTargetName = if (method.isSuspend) emitSuspendTargetHelper(clb, contractDesc, method, "invokeSuspendTarget_$methodIndex") else null
         val catchEntries =
             orderMostSpecificFirst(
                 method.declaredExceptions.withIndex().filter { Exception::class.java.isAssignableFrom(it.value) },
@@ -179,6 +196,7 @@ internal object RuntimeDispatcherClassGenerator {
                 catchEntries,
                 TargetCallSlots(argSlots, argDeferred, adaptersSlot, -1),
                 ctx.helpers,
+                ctx.handleTypeIds,
             )
         }
     }
@@ -224,10 +242,33 @@ internal object RuntimeDispatcherClassGenerator {
                 spec.catchEntries,
                 TargetCallSlots(argSlots, argDeferred, adaptersSlot, outboundSlotLocal),
                 ctx.helpers,
+                ctx.handleTypeIds,
             )
         }
-        clb.withMethodBody("dispatchMethod_${spec.methodIndex}", spec.mtd, ACC_PRIVATE or ACC_STATIC) { cb ->
-            val readerSlot = emitDispatcherReaderSetup(cb, "${spec.contract.name}.${spec.method.method.name}", spec.method.capabilityCount, hasAuxiliary = true)
+        emitAuxiliaryBodyDispatch(
+            clb = clb,
+            ctx = ctx,
+            dispatchName = "dispatchMethod_${spec.methodIndex}",
+            dispatchMtd = spec.mtd,
+            bodyName = bodyName,
+            bodyMtd = bodyMtd,
+            methodContext = "${spec.contract.name}.${spec.method.method.name}",
+            capabilityCount = spec.method.capabilityCount,
+        )
+    }
+
+    internal fun emitAuxiliaryBodyDispatch(
+        clb: ClassBuilder,
+        ctx: DispatcherCtx,
+        dispatchName: String,
+        dispatchMtd: MethodTypeDesc,
+        bodyName: String,
+        bodyMtd: MethodTypeDesc,
+        methodContext: String,
+        capabilityCount: Int,
+    ) {
+        clb.withMethodBody(dispatchName, dispatchMtd, ACC_PRIVATE or ACC_STATIC) { cb ->
+            val readerSlot = emitDispatcherReaderSetup(cb, methodContext, capabilityCount, hasAuxiliary = true)
             val tryStart = cb.newLabel()
             val tryEnd = cb.newLabel()
             val catchAll = cb.newLabel()
@@ -256,7 +297,7 @@ internal object RuntimeDispatcherClassGenerator {
         }
     }
 
-    private fun emitDispatcherReaderSetup(
+    internal fun emitDispatcherReaderSetup(
         cb: CodeBuilder,
         methodContext: String,
         capabilityCount: Int,
@@ -285,7 +326,7 @@ internal object RuntimeDispatcherClassGenerator {
         return readerSlot
     }
 
-    private fun emitDecodeParameters(
+    internal fun emitDecodeParameters(
         cb: CodeBuilder,
         ctx: DispatcherCtx,
         method: RuntimeMethodSchema,
@@ -341,14 +382,15 @@ internal object RuntimeDispatcherClassGenerator {
         return argSlots to argDeferred
     }
 
-    private class TargetCallSlots(
+    internal class TargetCallSlots(
         val argSlots: IntArray,
         val argDeferred: BooleanArray,
         val adaptersSlot: Int,
         val outboundSlotLocal: Int,
+        val targetSlot: Int = -1,
     )
 
-    private fun emitGuardedTargetCall(
+    internal fun emitGuardedTargetCall(
         cb: CodeBuilder,
         dispatcherDesc: ClassDesc,
         contractDesc: ClassDesc,
@@ -357,17 +399,18 @@ internal object RuntimeDispatcherClassGenerator {
         catchEntries: List<IndexedValue<Class<out Throwable>>>,
         slots: TargetCallSlots,
         helpers: RuntimeCodecHelperEmitter,
+        handleTypeIds: Map<Class<*>, Int> = emptyMap(),
     ) {
         val tryStart = if (catchEntries.isNotEmpty()) cb.newLabel() else null
         val tryEnd = if (catchEntries.isNotEmpty()) cb.newLabel() else null
         if (tryStart != null) cb.labelBinding(tryStart)
         if (suspendTargetName != null) {
-            emitInvokeSuspendTarget(cb, dispatcherDesc, contractDesc, method, suspendTargetName, slots.argSlots, slots.argDeferred)
+            emitInvokeSuspendTarget(cb, dispatcherDesc, contractDesc, method, suspendTargetName, slots)
         } else {
-            emitInvokeDirectTarget(cb, contractDesc, method, slots.argSlots, slots.argDeferred)
+            emitInvokeDirectTarget(cb, contractDesc, method, slots)
         }
         if (tryEnd != null) cb.labelBinding(tryEnd)
-        emitDispatcherReturn(cb, slots.adaptersSlot, slots.outboundSlotLocal, method, helpers)
+        emitDispatcherReturn(cb, slots.adaptersSlot, slots.outboundSlotLocal, method, helpers, handleTypeIds)
         if (tryStart != null && tryEnd != null) {
             catchEntries.forEach { entry ->
                 val handler = cb.newLabel()
@@ -389,14 +432,17 @@ internal object RuntimeDispatcherClassGenerator {
         cb: CodeBuilder,
         contractDesc: ClassDesc,
         method: RuntimeMethodSchema,
-        argSlots: IntArray,
-        argDeferred: BooleanArray,
+        slots: TargetCallSlots,
     ) {
-        cb.aload(cb.parameterSlot(0))
-        cb.checkcast(contractDesc)
+        if (slots.targetSlot >= 0) {
+            cb.aload(slots.targetSlot)
+        } else {
+            cb.aload(cb.parameterSlot(0))
+            cb.checkcast(contractDesc)
+        }
         method.parameters.forEachIndexed { index, _ ->
-            cb.aload(argSlots[index])
-            if (argDeferred[index]) {
+            cb.aload(slots.argSlots[index])
+            if (slots.argDeferred[index]) {
                 cb.checkcast(CD_FUNCTION0)
                 cb.invokeinterface(CD_FUNCTION0, "invoke", MTD_FN0_SAM)
             }
@@ -405,13 +451,12 @@ internal object RuntimeDispatcherClassGenerator {
         cb.invokeinterface(contractDesc, method.method.name, methodTypeDescOf(method.method))
     }
 
-    private fun emitSuspendTargetHelper(
+    internal fun emitSuspendTargetHelper(
         clb: ClassBuilder,
         contractDesc: ClassDesc,
         method: RuntimeMethodSchema,
-        methodIndex: Int,
+        helperName: String,
     ): String {
-        val helperName = "invokeSuspendTarget_$methodIndex"
         val businessDescs = method.parameters.indices.map { classDescOf(method.method.parameterTypes[it]) }
         val helperType = MethodTypeDesc.of(CD_OBJECT, listOf(contractDesc) + businessDescs + CD_CONTINUATION)
         clb.withMethodBody(helperName, helperType, ACC_PRIVATE or ACC_STATIC) { cb ->
@@ -432,13 +477,12 @@ internal object RuntimeDispatcherClassGenerator {
         contractDesc: ClassDesc,
         method: RuntimeMethodSchema,
         helperName: String,
-        argSlots: IntArray,
-        argDeferred: BooleanArray,
+        slots: TargetCallSlots,
     ) {
         val businessDescs = method.parameters.indices.map { classDescOf(method.method.parameterTypes[it]) }
         val helperType = MethodTypeDesc.of(CD_OBJECT, listOf(contractDesc) + businessDescs + CD_CONTINUATION)
         val factoryType = MethodTypeDesc.of(CD_FUNCTION1, listOf(contractDesc) + businessDescs)
-        emitLoadArgsForSuspend(cb, contractDesc, method, argSlots, argDeferred)
+        emitLoadArgsForSuspend(cb, contractDesc, method, slots)
         emitLambda(
             cb = cb,
             owner = dispatcherDesc,
@@ -456,14 +500,17 @@ internal object RuntimeDispatcherClassGenerator {
         cb: CodeBuilder,
         contractDesc: ClassDesc,
         method: RuntimeMethodSchema,
-        argSlots: IntArray,
-        argDeferred: BooleanArray,
+        slots: TargetCallSlots,
     ) {
-        cb.aload(cb.parameterSlot(0))
-        cb.checkcast(contractDesc)
+        if (slots.targetSlot >= 0) {
+            cb.aload(slots.targetSlot)
+        } else {
+            cb.aload(cb.parameterSlot(0))
+            cb.checkcast(contractDesc)
+        }
         method.parameters.forEachIndexed { index, _ ->
-            cb.aload(argSlots[index])
-            if (argDeferred[index]) {
+            cb.aload(slots.argSlots[index])
+            if (slots.argDeferred[index]) {
                 cb.checkcast(CD_FUNCTION0)
                 cb.invokeinterface(CD_FUNCTION0, "invoke", MTD_FN0_SAM)
             }
@@ -477,6 +524,7 @@ internal object RuntimeDispatcherClassGenerator {
         outboundSlotLocal: Int,
         method: RuntimeMethodSchema,
         helpers: RuntimeCodecHelperEmitter,
+        handleTypeIds: Map<Class<*>, Int>,
     ) {
         when (val replyKind = method.replyKind) {
             Kind.UnitT -> {
@@ -492,6 +540,12 @@ internal object RuntimeDispatcherClassGenerator {
                 cb.aload(outboundSlotLocal)
                 cb.aload(blobLocal)
                 cb.invokestatic(CD_AUX_CODEC, "encodeOutboundBlob", MTD_ENCODE_OUTBOUND_BLOB)
+                cb.areturn()
+            }
+            is Kind.HandleT -> {
+                val handleTypeId = handleTypeIds.getValue(method.replyType as Class<*>)
+                cb.loadConstant(handleTypeId)
+                cb.invokestatic(CD_HANDLE_TABLE_SCOPE, "registerAndEncode", MTD_HANDLE_REGISTER_ENCODE)
                 cb.areturn()
             }
             is Kind.Value -> {

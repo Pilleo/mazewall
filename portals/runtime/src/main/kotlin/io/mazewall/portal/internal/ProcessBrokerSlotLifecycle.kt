@@ -310,12 +310,18 @@ internal class WorkerOwnership(
     internal val inFlightSpawns = AtomicInteger(0)
 
     @Volatile private var recycleCoordinator: PortalRecycleCoordinator? = null
+
+    @Volatile private var handleRegistry: BrokerHandleRegistry? = null
     private val replacement = ReplacementState() // budgetState/cooldownUntilNanos guarded by registries.lifecycleGate.
     private val scheduledRecycles = WeakHashMap<WorkerSlot, Unit>() // Guarded by registries.lifecycleGate.
 
     fun attachRecycleCoordinator(coordinator: PortalRecycleCoordinator) {
         recycleCoordinator = coordinator
         destroyer.attachOnSlotRetired(coordinator::onSlotRetired)
+    }
+
+    fun attachHandleRegistry(registry: BrokerHandleRegistry) {
+        handleRegistry = registry
     }
 
     fun notifyWorkerStarted(lifecycle: PortalWorkerLifecycle) = onStartedLifecycle(lifecycle)
@@ -349,6 +355,7 @@ internal class WorkerOwnership(
             true
         }
         if (!firstRecycle) return
+        handleRegistry?.retireEpoch(dead.workerEpoch)
         if (reason == RecycleReason.DETERMINISTIC_RECYCLE) {
             recycleCoordinator?.onSlotRetired(dead)
             val _ = recycleCoordinator?.promoteStandbyIntoIdleIfNeeded()
@@ -546,6 +553,9 @@ internal class WorkerOwnership(
                 replacement.budgetState = RestartBudgetWindow.onProbeCancelled(replacement.budgetState, probeTenantId)
             }
         }
+        if (published) {
+            handleRegistry?.signalSlotStateChanged(poolStateChanged = true)
+        }
         if (destroyOverflow) {
             val _ = destroyer.destroySlot(fresh.slot)
         }
@@ -680,6 +690,7 @@ internal class WorkerOwnership(
             ?.audit
             ?.markPublished()
         recycleCoordinator?.onSlotPublished(acquired.slot)
+        handleRegistry?.registerEpoch(acquired.slot)
         check(registries.idle.offer(acquired.slot)) { "portal idle queue unexpectedly full during publication" }
         acquired.slot.process.onExit { exitCode ->
             destroyer.onProcessExited(
@@ -699,7 +710,7 @@ internal class WorkerOwnership(
             recycleCoordinator?.markReturnedToIdle(slot)
             registries.idle.offer(slot)
         }
-        if (!pooled) destroyer.destroySlot(slot)
+        if (pooled) handleRegistry?.onSlotReturnedToIdle(slot) else destroyer.destroySlot(slot)
     }
 
     fun retireHandoff(handoff: AcceptedSocketHandoff) {

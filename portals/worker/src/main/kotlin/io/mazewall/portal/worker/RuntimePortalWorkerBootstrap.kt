@@ -11,9 +11,11 @@ import io.mazewall.portal.spi.PortalWorkerGeneration
 import io.mazewall.portal.spi.RawPortalClasspathValidation
 import io.mazewall.portal.spi.RuntimePortalProtocol
 import io.mazewall.portal.spi.schema.RuntimePortalSynthesizer
+import io.mazewall.portal.wire.PortalHandleTableScope
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalRequestWriter
 import io.mazewall.portal.wire.PortalWorkerCallbackSink
+import io.mazewall.portal.wire.WorkerHandleTable
 import java.net.URLClassLoader
 import java.nio.file.Path
 
@@ -161,6 +163,14 @@ internal object RuntimePortalWorkerBootstrap {
                                     callbackSink = callbackSink,
                                     maxResponseBytes = maxResponseBytes,
                                 )
+                            }
+
+                        override fun releaseHandles(
+                            table: WorkerHandleTable,
+                            payload: ByteArray,
+                        ): ByteArray =
+                            withContextClassLoader(loader) {
+                                PortalHandleTableScope.handleReleasePayload(table, payload)
                             }
                     }
                 RawPortalDispatcherHandle(dispatcher, AutoCloseable { loader.close() })

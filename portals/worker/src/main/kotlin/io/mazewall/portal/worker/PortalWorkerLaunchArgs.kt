@@ -64,6 +64,7 @@ internal object PortalWorkerLaunchArgs {
                 guestClasspath = guestClasspath,
                 runtimeConfig = runtimeConfig,
                 maxConcurrency = PortalWorkerArgs.parseMaxConcurrency(args),
+                maxHandles = PortalWorkerArgs.parseMaxHandles(args),
                 inheritedFd = inheritedFd,
                 maxOpenFiles = maxOpenFiles,
                 logSeccompDenials = logSeccompDenials,

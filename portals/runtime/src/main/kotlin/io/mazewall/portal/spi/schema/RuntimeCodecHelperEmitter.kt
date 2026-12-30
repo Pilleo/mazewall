@@ -241,7 +241,7 @@ internal class RuntimeCodecHelperEmitter(
             is Kind.ListT -> emitEncodeCollection(cb, adaptersSlot, writerSlot, valueSlot, "encodeElem", CD_LIST, "list", kind.element)
             is Kind.SetT -> emitEncodeCollection(cb, adaptersSlot, writerSlot, valueSlot, "encodeSetElem", CD_SET, "set", kind.element)
             is Kind.MapT -> emitEncodeMap(cb, adaptersSlot, writerSlot, valueSlot, kind)
-            Kind.ReadFd, is Kind.CallbackT -> error("non-payload parameter kind is not encoded: $kind")
+            Kind.ReadFd, is Kind.CallbackT, is Kind.HandleT -> error("non-payload parameter kind is not encoded: $kind")
             Kind.BooleanT, Kind.ByteT, Kind.ShortT, Kind.IntT,
             Kind.LongT, Kind.FloatT, Kind.DoubleT, Kind.CharT,
             Kind.StringT, Kind.BytesT, Kind.BigIntegerT,

@@ -80,7 +80,7 @@ public object RuntimePortalSynthesizer {
             "runtime portal schema fingerprint mismatch for ${contract.name}: expected $expectedFingerprint, got ${schema.fingerprint}"
         }
         val handle = RuntimeCodecClassGenerator.synthesizeDispatcherHandle(schema)
-        val methodIds = IntArray(schema.methods.size) { schema.methods[it].id }
+        val methodIds = schema.allMethodIds
         return SynthesizedDispatcher(methodIds, handle, schema.callbackMethodIds, schema.hasCallbacks)
     }
 
@@ -92,7 +92,7 @@ public object RuntimePortalSynthesizer {
         val schema = RuntimeSchemaCompiler.compile(contract, typeAdapters)
         val stubConstructor = RuntimeCodecClassGenerator.synthesizeStubConstructor(schema)
         val dispatchHandle = RuntimeCodecClassGenerator.synthesizeDispatcherHandle(schema)
-        val methodIds = IntArray(schema.methods.size) { schema.methods[it].id }
+        val methodIds = schema.allMethodIds
         val dispatcher = SynthesizedDispatcher(methodIds, dispatchHandle, schema.callbackMethodIds, schema.hasCallbacks)
         return SynthesizedLoopback(contract, stubConstructor, dispatcher, schema.fingerprint)
     }

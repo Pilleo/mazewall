@@ -88,6 +88,12 @@ internal object RuntimeClassfileDescs {
     val CD_CALLBACK_OUTCOME_DECLARED_ERROR: ClassDesc = ClassDesc.of("io.mazewall.portal.wire.PortalCallbackOutcome\$DeclaredError")
     val CD_CALLBACK_WIRE: ClassDesc = ClassDesc.of("io.mazewall.portal.wire.PortalCallbackWire")
     val CD_WORKER_CALLBACK_SINK: ClassDesc = ClassDesc.of("io.mazewall.portal.wire.PortalWorkerCallbackSink")
+    val CD_HANDLE_PIN: ClassDesc = ClassDesc.of("io.mazewall.portal.PortalHandlePin")
+    val CD_HANDLE_PROXY: ClassDesc = ClassDesc.of("io.mazewall.portal.wire.PortalHandleProxy")
+    val CD_HANDLE_STUB_FACTORY: ClassDesc = ClassDesc.of("io.mazewall.portal.wire.PortalHandleStubFactory")
+    val CD_HANDLE_STUB_FACTORY_ARRAY: ClassDesc = ClassDesc.ofDescriptor("[Lio/mazewall/portal/wire/PortalHandleStubFactory;")
+    val CD_HANDLE_TABLE_SCOPE: ClassDesc = ClassDesc.of("io.mazewall.portal.wire.PortalHandleTableScope")
+    val CD_AUTO_CLOSEABLE: ClassDesc = ClassDesc.of("java.lang.AutoCloseable")
 
     val MTD_VOID: MethodTypeDesc = MethodTypeDesc.of(CD_VOID)
     val MTD_FN0_SAM: MethodTypeDesc = MethodTypeDesc.of(CD_OBJECT)
@@ -117,6 +123,19 @@ internal object RuntimeClassfileDescs {
     val MTD_SINK_INVOKE: MethodTypeDesc = MethodTypeDesc.of(CD_READER, CD_WRITER, CD_CLASS_ARRAY)
     val MTD_CONSUME_OUTBOUND_BLOB_SLOT: MethodTypeDesc = MethodTypeDesc.of(CD_READ_FD, CD_READER)
     val MTD_ENCODE_OUTBOUND_BLOB: MethodTypeDesc = MethodTypeDesc.of(CD_BYTE_ARRAY, CD_READ_FD, CD_PORTAL_BLOB)
+    val MTD_BROKER_HANDLE_OPEN: MethodTypeDesc =
+        MethodTypeDesc.of(CD_AUTO_CLOSEABLE, CD_METHOD, CD_INT, CD_STRING, CD_READ_FD_ARRAY, CD_FUNCTION1, CD_HANDLE_STUB_FACTORY)
+    val MTD_BROKER_PINNED_VALIDATED: MethodTypeDesc =
+        MethodTypeDesc.of(CD_OBJECT, CD_HANDLE_PIN, CD_METHOD, CD_READ_FD_ARRAY, CD_REPLY_BUDGET_PROFILE, CD_FUNCTION1)
+    val MTD_BROKER_PINNED_ENCODED: MethodTypeDesc =
+        MethodTypeDesc.of(CD_OBJECT, CD_HANDLE_PIN, CD_METHOD, CD_READ_FD_ARRAY, CD_REPLY_BUDGET_PROFILE, CD_FUNCTION1, CD_FUNCTION1)
+    val MTD_BROKER_PINNED_RECONSTRUCTED: MethodTypeDesc =
+        MethodTypeDesc.of(CD_OBJECT, CD_HANDLE_PIN, CD_METHOD, CD_READ_FD_ARRAY, CD_FUNCTION1, CD_FUNCTION1)
+    val MTD_BROKER_PINNED_OUTBOUND_BLOB: MethodTypeDesc =
+        MethodTypeDesc.of(CD_PORTAL_BLOB, CD_HANDLE_PIN, CD_METHOD, CD_READ_FD_ARRAY, CD_FUNCTION1, CD_LONG)
+    val MTD_HANDLE_REGISTER_ENCODE: MethodTypeDesc = MethodTypeDesc.of(CD_BYTE_ARRAY, CD_OBJECT, CD_INT)
+    val MTD_HANDLE_LOOKUP: MethodTypeDesc = MethodTypeDesc.of(CD_OBJECT, CD_INT, CD_INT, CD_CLASS)
+    val MTD_HANDLE_FORMAT_TO_STRING: MethodTypeDesc = MethodTypeDesc.of(CD_STRING, CD_STRING, CD_HANDLE_PIN)
 
     val BSM_LAMBDA: DirectMethodHandleDesc =
         MethodHandleDesc.ofMethod(

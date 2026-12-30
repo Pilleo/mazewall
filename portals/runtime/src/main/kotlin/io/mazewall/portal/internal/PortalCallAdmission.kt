@@ -77,7 +77,11 @@ internal class PortalCallAdmission(
         capabilities: Int,
     ): AutoCloseable {
         validate(payloadBytes, capabilities)
-        if (!capacity.tryAcquire()) throw PortalCallException("Portal admission limit reached", PortalInvocationEvidence.NOT_STARTED)
+        if (!capacity.tryAcquire()) {
+            throw PortalCallException("Portal admission limit reached", PortalInvocationEvidence.NOT_STARTED).apply {
+                retryableNotStarted = true
+            }
+        }
         val released = AtomicBoolean()
         return AutoCloseable { if (released.compareAndSet(false, true)) capacity.release() }
     }

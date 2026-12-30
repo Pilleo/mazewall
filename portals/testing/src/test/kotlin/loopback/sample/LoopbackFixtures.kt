@@ -4,11 +4,13 @@ import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.portal.Capability
 import io.mazewall.portal.PortalBlob
 import io.mazewall.portal.PortalCallback
+import io.mazewall.portal.PortalHandle
 import io.mazewall.portal.PortalProtocolViolation
 import io.mazewall.portal.PortalTypeAdapter
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.text.ParseException
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 interface LoopbackEchoContract {
@@ -221,4 +223,66 @@ public class LoopbackCallbackImpl : LoopbackCallbackContract {
         }
 
     override fun ping(value: String): String = "pong:$value"
+}
+
+@OptIn(MazewallExperimental::class)
+@PortalHandle
+public interface LoopbackSession : AutoCloseable {
+    public fun label(): String
+
+    public fun readEntry(name: String): String
+
+    public fun extractBlob(text: String): PortalBlob
+
+    @Throws(FileNotFoundException::class)
+    public fun requireEntry(name: String): String
+
+    public override fun close()
+}
+
+@OptIn(MazewallExperimental::class)
+public interface LoopbackHandleContract {
+    public fun openSession(label: String): LoopbackSession
+
+    public fun runCallback(
+        input: String,
+        resolver: LoopbackAssetResolver,
+    ): String
+}
+
+@OptIn(MazewallExperimental::class)
+public class LoopbackHandleImpl : LoopbackHandleContract {
+    public val openedCount: AtomicInteger = AtomicInteger(0)
+    public val closedCount: AtomicInteger = AtomicInteger(0)
+
+    override fun openSession(label: String): LoopbackSession {
+        val id = openedCount.incrementAndGet()
+        return object : LoopbackSession {
+            private var closed = false
+
+            override fun label(): String = "$label#$id"
+
+            override fun readEntry(name: String): String = "$label:$name"
+
+            override fun extractBlob(text: String): PortalBlob = PortalBlob.fromBytes("$label:$text".encodeToByteArray())
+
+            @Throws(FileNotFoundException::class)
+            override fun requireEntry(name: String): String {
+                if (name == "missing") throw FileNotFoundException("entry not found: $name")
+                return "found:$label:$name"
+            }
+
+            override fun close() {
+                if (!closed) {
+                    closed = true
+                    closedCount.incrementAndGet()
+                }
+            }
+        }
+    }
+
+    override fun runCallback(
+        input: String,
+        resolver: LoopbackAssetResolver,
+    ): String = "cb:${resolver.resolve(input).decodeToString()}"
 }

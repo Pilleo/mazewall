@@ -49,6 +49,29 @@ public class PortalWorkerStartupException : PortalIsolationException {
 
 public class PortalRuntimeClosedException : PortalIsolationException("portal runtime is closed")
 
-public class PortalStateLostException(
-    group: String,
-) : PortalIsolationException("portal isolation group $group lost state after an invocation with unknown completion")
+public class PortalStateLostException : PortalIsolationException {
+    public val isolationGroup: String
+    public val workerEpoch: Int?
+
+    public constructor(group: String) : this(
+        group = group,
+        reason = "portal isolation group $group lost state after an invocation with unknown completion",
+        workerEpoch = null,
+        cause = null,
+    )
+
+    public constructor(
+        group: String,
+        reason: String,
+    ) : this(group = group, reason = reason, workerEpoch = null, cause = null)
+
+    public constructor(
+        group: String,
+        reason: String,
+        workerEpoch: Int?,
+        cause: Throwable?,
+    ) : super(reason, cause) {
+        this.isolationGroup = group
+        this.workerEpoch = workerEpoch
+    }
+}

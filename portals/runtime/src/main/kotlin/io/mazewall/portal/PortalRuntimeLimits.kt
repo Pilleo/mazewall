@@ -6,12 +6,16 @@ import java.time.Duration
 private val DEFAULT_IDLE_KEEP_ALIVE: Duration = Duration.ofMinutes(5)
 private val DEFAULT_TIMEOUT: Duration = Duration.ofSeconds(30)
 
+private const val DEFAULT_MAX_HANDLES_PER_WORKER: Int = 1_024
+private const val MAX_HANDLES_PER_WORKER_LIMIT: Int = 65_536
+
 private data class WorkerLifecycleLimits(
     val recyclePolicy: PortalRecyclePolicy = PortalRecyclePolicy.Reuse,
     val standbyWorkers: Int = 0,
     val minWorkers: Int = 1,
     val idleKeepAlive: Duration = DEFAULT_IDLE_KEEP_ALIVE,
     val callbackLimits: PortalCallbackLimits = PortalCallbackLimits.defaults(),
+    val maxHandlesPerWorker: Int = DEFAULT_MAX_HANDLES_PER_WORKER,
 )
 
 /** Immutable finite host-approved worker, admission, deadline, recycle, and protocol bounds. */
@@ -35,6 +39,7 @@ public class PortalRuntimeLimits private constructor(
     public val minWorkers: Int get() = lifecycle.minWorkers
     public val idleKeepAlive: Duration get() = lifecycle.idleKeepAlive
     public val callbackLimits: PortalCallbackLimits get() = lifecycle.callbackLimits
+    public val maxHandlesPerWorker: Int get() = lifecycle.maxHandlesPerWorker
 
     /** Creates default runtime limits. */
     public constructor() : this(workers = 1)
@@ -71,6 +76,9 @@ public class PortalRuntimeLimits private constructor(
         require(standbyWorkers >= 0) { "Standby worker count must be non-negative" }
         require(minWorkers in 0..workers) { "minWorkers ($minWorkers) must be in 0..$workers" }
         require(!idleKeepAlive.isZero && !idleKeepAlive.isNegative) { "idleKeepAlive must be positive: $idleKeepAlive" }
+        require(maxHandlesPerWorker in 1..MAX_HANDLES_PER_WORKER_LIMIT) {
+            "maxHandlesPerWorker ($maxHandlesPerWorker) must be in 1..$MAX_HANDLES_PER_WORKER_LIMIT"
+        }
     }
 
     /** Atomically updates both [workers] and [minWorkers] so shrinking a fixed pool preserves validity. */
@@ -106,6 +114,7 @@ public class PortalRuntimeLimits private constructor(
             .minWorkers(minWorkers)
             .idleKeepAlive(idleKeepAlive)
             .callbackLimits(callbackLimits)
+            .maxHandlesPerWorker(maxHandlesPerWorker)
 
     /**
      * Returns a modified copy. When [workers] is shrunk below the current [minWorkers],
@@ -166,7 +175,8 @@ public class PortalRuntimeLimits private constructor(
         "PortalRuntimeLimits(workers=$workers, maxAdmissions=$maxAdmissions, callTimeout=$callTimeout, " +
             "startupTimeout=$startupTimeout, closeTimeout=$closeTimeout, maxRequestBytes=$maxRequestBytes, " +
             "maxResponseBytes=$maxResponseBytes, maxCapabilities=$maxCapabilities, recyclePolicy=$recyclePolicy, " +
-            "standbyWorkers=$standbyWorkers, minWorkers=$minWorkers, idleKeepAlive=$idleKeepAlive, callbackLimits=$callbackLimits)"
+            "standbyWorkers=$standbyWorkers, minWorkers=$minWorkers, idleKeepAlive=$idleKeepAlive, " +
+            "callbackLimits=$callbackLimits, maxHandlesPerWorker=$maxHandlesPerWorker)"
 
     public companion object {
         /** Returns default runtime limits. */
@@ -202,6 +212,7 @@ public class PortalRuntimeLimits private constructor(
         private var minWorkers: Int? = null
         private var idleKeepAlive: Duration = DEFAULT_IDLE_KEEP_ALIVE
         private var callbackLimits: PortalCallbackLimits = PortalCallbackLimits.defaults()
+        private var maxHandlesPerWorker: Int = DEFAULT_MAX_HANDLES_PER_WORKER
 
         public fun workers(workers: Int): Builder = apply { this.workers = workers }
 
@@ -229,6 +240,8 @@ public class PortalRuntimeLimits private constructor(
 
         public fun callbackLimits(callbackLimits: PortalCallbackLimits): Builder = apply { this.callbackLimits = callbackLimits }
 
+        public fun maxHandlesPerWorker(maxHandlesPerWorker: Int): Builder = apply { this.maxHandlesPerWorker = maxHandlesPerWorker }
+
         public fun build(): PortalRuntimeLimits =
             PortalRuntimeLimits(
                 workers = workers,
@@ -246,6 +259,7 @@ public class PortalRuntimeLimits private constructor(
                         minWorkers = minWorkers ?: workers,
                         idleKeepAlive = idleKeepAlive,
                         callbackLimits = callbackLimits,
+                        maxHandlesPerWorker = maxHandlesPerWorker,
                     ),
             )
     }

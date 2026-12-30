@@ -93,8 +93,8 @@ internal object PortalCodecEmitter {
             is Kind.EmptyObjectT, Kind.UnitT -> CodeBlock.of("")
             Kind.Blob, is Kind.InputSnapshot -> writeEncodedAuxiliary(kind as Kind.Parameter, writer, expression)
             is Kind.RecordT -> writeEncodedRecord(kind, writer, expression, names, isLocalVariable)
-            Kind.ReadFd, is Kind.CallbackT, is Kind.AdaptedT ->
-                error("unsupported codegen encode kind (requires granted FD, callback sink, or Portals.isolate runtime synthesis): $kind")
+            Kind.ReadFd, is Kind.CallbackT, is Kind.HandleT, is Kind.AdaptedT ->
+                error("unsupported codegen encode kind (requires granted FD, callback sink, handle open, or Portals.isolate runtime synthesis): $kind")
             is Kind.SealedT -> writeEncodedSealed(kind, writer, expression, names, isLocalVariable)
             is Kind.NullableT -> writeEncoded(kind.element, writer, expression, nullable = true, names = names, isLocalVariable = isLocalVariable)
             is Kind.OptionalT -> writeEncodedOptional(kind, writer, expression, names)

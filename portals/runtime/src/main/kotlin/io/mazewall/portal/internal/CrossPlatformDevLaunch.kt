@@ -197,6 +197,11 @@ private fun validateStatefulAndConcurrencyRules(
         require(limits.recyclePolicy is PortalRecyclePolicy.Reuse) { "maxConcurrencyPerWorker > 1 does not support non-Reuse recyclePolicy" }
         require(limits.minWorkers == limits.workers) { "multiplexed portal workers do not support elastic minWorkers < workers" }
     }
+    if (policy.hasHandles) {
+        require(limits.recyclePolicy !is PortalRecyclePolicy.OneShot) {
+            "PortalRecyclePolicy.OneShot is incompatible with @PortalHandle contracts because handles require worker affinity across calls"
+        }
+    }
     require(policy.nativeImage == null || workerProfile.maxConcurrencyPerWorker == 1) { "native image portal workers do not support maxConcurrencyPerWorker > 1" }
 }
 

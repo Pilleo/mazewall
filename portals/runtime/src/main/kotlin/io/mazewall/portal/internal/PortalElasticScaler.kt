@@ -26,6 +26,7 @@ internal class PortalElasticScaler(
     private val nanoClock: () -> Long = System::nanoTime,
     private val counters: PortalLifecycleCounters = PortalLifecycleCounters(),
     private val spawnFromZeroFn: () -> AcquiredWorker = ownership::spawnWorker,
+    private val hasActiveHandles: (Int) -> Boolean = { false },
 ) {
     private val closed = AtomicBoolean(false)
     private val sweepFuture = AtomicReference<ScheduledFuture<*>?>(null)
@@ -178,7 +179,10 @@ internal class PortalElasticScaler(
         registries.idle.drainTo(candidates)
         val keep = ArrayList<WorkerSlot>(candidates.size)
         for (slot in candidates) {
-            if (victims.size < maxReclaim && recycleCoordinator.isIdleExpired(slot, nowNanos, keepAliveNanos)) {
+            if (victims.size < maxReclaim &&
+                !hasActiveHandles(slot.workerEpoch) &&
+                recycleCoordinator.isIdleExpired(slot, nowNanos, keepAliveNanos)
+            ) {
                 registries.trackedSlots.remove(slot)
                 registries.retiringSlots.add(slot)
                 recycleCoordinator.onSlotRetired(slot)

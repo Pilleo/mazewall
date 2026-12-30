@@ -9,11 +9,13 @@ import io.mazewall.portal.PortalBlob
 import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalCallbackContext
 import io.mazewall.portal.PortalCallbackLimits
+import io.mazewall.portal.PortalHandles
 import io.mazewall.portal.PortalInvocationEvidence
 import io.mazewall.portal.PortalMalformedPayloadException
 import io.mazewall.portal.PortalProtocolViolation
 import io.mazewall.portal.PortalRemoteCallException
 import io.mazewall.portal.PortalStateLostException
+import io.mazewall.portal.PortalTenantContext
 import loopback.sample.LoopbackAssetResolver
 import loopback.sample.LoopbackCallbackContract
 import loopback.sample.LoopbackCallbackImpl
@@ -23,6 +25,8 @@ import loopback.sample.LoopbackFidelityContract
 import loopback.sample.LoopbackFidelityImpl
 import loopback.sample.LoopbackGuardedValue
 import loopback.sample.LoopbackGuardedValueAdapter
+import loopback.sample.LoopbackHandleContract
+import loopback.sample.LoopbackHandleImpl
 import loopback.sample.LoopbackKeyDeniedException
 import loopback.sample.LoopbackSigningMonitor
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -123,7 +127,7 @@ class PortalLoopbackHarnessTest {
                 assertTrue(violation.message.orEmpty().contains("loopback adapter detected protocol violation"))
                 assertEquals(epochBefore + 1, harness.workerEpoch)
                 assertEquals(1L, harness.protocolViolationCount)
-                assertFailsWith<PortalCallException> { pin.requireLive() }
+                assertFailsWith<PortalStateLostException> { pin.requireLive() }
 
                 // report() followed by host throw still escalates to PortalMalformedPayloadException with cause preserved.
                 val violationWithCause =
@@ -203,7 +207,7 @@ class PortalLoopbackHarnessTest {
                 harness.injectFault(PortalLoopbackFault.WorkerCrash("boom"))
                 val crash = assertFailsWith<PortalCallException> { harness.service.greet("b") }
                 assertEquals(PortalInvocationEvidence.UNKNOWN_COMPLETION, crash.evidence)
-                assertFailsWith<PortalCallException> { pinBefore.requireLive() }
+                assertFailsWith<PortalStateLostException> { pinBefore.requireLive() }
 
                 harness.injectFault(PortalLoopbackFault.MalformedPayload(byteArrayOf(0x7F, 0x7F)))
                 assertFailsWith<PortalMalformedPayloadException> { harness.service.greet("c") }
@@ -373,6 +377,87 @@ class PortalLoopbackHarnessTest {
                     }
                 assertEquals("hello, live", out)
             }
+        }
+    }
+
+    @Test
+    fun `executes @PortalHandle sessions over loopback with restart invalidation, capacity bounds, tenant check, and H-1 callback close`() {
+        val impl = LoopbackHandleImpl()
+        val options = PortalLoopbackOptions.builder().maxHandlesPerWorker(2).build()
+        assertEquals(2, options.maxHandlesPerWorker)
+        assertEquals(options, options.toBuilder().build())
+
+        PortalLoopbackHarness.open(LoopbackHandleContract::class.java, impl, options).use { harness ->
+            assertEquals(0, harness.activeHandleCount)
+            val s1 = harness.service.openSession("alpha")
+            assertEquals(1, harness.activeHandleCount)
+            assertTrue(PortalHandles.isLive(s1))
+            assertEquals(harness.workerEpoch, PortalHandles.workerEpoch(s1))
+            assertEquals("alpha#1", s1.label())
+            assertEquals("alpha:doc.txt", s1.readEntry("doc.txt"))
+            s1.extractBlob("payload").use { blob ->
+                assertEquals("alpha:payload", blob.asInputStream().use { it.readAllBytes().decodeToString() })
+            }
+            assertEquals("found:alpha:ok", s1.requireEntry("ok"))
+            assertFailsWith<FileNotFoundException> { s1.requireEntry("missing") }
+
+            // Capacity bound: 2nd succeeds, 3rd fails closed and closes freshly constructed guest handle
+            val s2 = harness.service.openSession("beta")
+            assertEquals(2, harness.activeHandleCount)
+            assertFailsWith<PortalRemoteCallException> { harness.service.openSession("gamma") }
+            assertEquals(2, harness.activeHandleCount)
+            assertEquals(1, impl.closedCount.get(), "capacity rejection must close 3rd guest handle immediately")
+
+            // Closing s1 frees its slot via HANDLE_RELEASE
+            s1.close()
+            s1.close()
+            assertFalse(PortalHandles.isLive(s1))
+            assertEquals(1, harness.activeHandleCount)
+            assertEquals(2, impl.closedCount.get())
+            assertFailsWith<PortalCallException> { s1.label() }
+
+            // H-1: closing another handle inside a host callback never deadlocks and releases after callback
+            val cbReply =
+                harness.service.runCallback("close-s2") {
+                    s2.close()
+                    "closed".encodeToByteArray()
+                }
+            assertEquals("cb:closed", cbReply)
+            assertEquals(0, harness.activeHandleCount)
+            assertEquals(3, impl.closedCount.get())
+
+            // simulateWorkerRestart() closes active guest handles and invalidates host handles with PortalStateLostException
+            val s3 = PortalTenantContext.withTenant("t1") { harness.service.openSession("tenant") }
+            assertEquals(1, harness.activeHandleCount)
+            assertFailsWith<PortalCallException> {
+                PortalTenantContext.withTenant("t2") { s3.label() }
+            }
+            val epochBefore = harness.workerEpoch
+            harness.simulateWorkerRestart()
+            assertEquals(epochBefore + 1, harness.workerEpoch)
+            assertEquals(0, harness.activeHandleCount)
+            assertEquals(4, impl.closedCount.get())
+            assertFalse(PortalHandles.isLive(s3))
+            val lost =
+                assertFailsWith<PortalStateLostException> {
+                    PortalTenantContext.withTenant("t1") { s3.label() }
+                }
+            assertEquals(epochBefore, lost.workerEpoch)
+            s3.close() // idempotent no-op after worker restart
+
+            // WorkerCrash and MalformedPayload faults also invalidate live handles
+            val s4 = harness.service.openSession("crash-victim")
+            assertEquals(1, harness.activeHandleCount)
+            harness.injectFault(PortalLoopbackFault.WorkerCrash("oom"))
+            assertFailsWith<PortalCallException> { s4.label() }
+            assertEquals(0, harness.activeHandleCount)
+            assertFailsWith<PortalStateLostException> { s4.label() }
+
+            val s5 = harness.service.openSession("malformed-victim")
+            harness.injectFault(PortalLoopbackFault.MalformedPayload(byteArrayOf(0x7F, 0x7F)))
+            assertFailsWith<PortalMalformedPayloadException> { s5.label() }
+            assertEquals(0, harness.activeHandleCount)
+            assertFailsWith<PortalStateLostException> { s5.label() }
         }
     }
 }

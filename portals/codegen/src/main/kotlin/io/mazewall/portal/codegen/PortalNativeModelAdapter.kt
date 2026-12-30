@@ -515,6 +515,10 @@ private fun normalizeResultKind(
 ): Kind.Result =
     when (kind) {
         Kind.UnitT, Kind.Blob -> kind
+        is Kind.HandleT ->
+            throw IllegalArgumentException(
+                "Path A native workers do not support @PortalHandle return types ('${kind.typeName.binaryName}')",
+            )
         is Kind.Value -> normalizeValueKind(kind, loader)
     }
 

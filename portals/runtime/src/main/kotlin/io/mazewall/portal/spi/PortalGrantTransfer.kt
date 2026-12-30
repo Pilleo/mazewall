@@ -6,12 +6,16 @@ import io.mazewall.portal.Capability
 import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalGrantFrom
 import io.mazewall.portal.PortalGrantRootId
+import io.mazewall.portal.PortalHandle
 import io.mazewall.portal.PortalInvocationEvidence
 import io.mazewall.portal.PortalServiceId
 import io.mazewall.portal.generatedPortalMethod
 import io.mazewall.portal.portalMethodSignature
+import io.mazewall.portal.spi.schema.PortalGenericTypeResolver
+import io.mazewall.portal.spi.schema.PortalWireSchema
 import io.mazewall.portal.wire.PortalMethod
 import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 
 internal class PortalGrantIssuer
 
@@ -19,6 +23,11 @@ internal data class PortalGrantProvenance(
     val issuer: PortalGrantIssuer,
     val root: PortalGrantRootId,
     val recipient: PortalServiceId?,
+)
+
+internal data class ContractGrantPlan(
+    val scopedSlotsByMethodId: Map<Int, List<PortalGrantRootId?>>,
+    val hasHandles: Boolean,
 )
 
 internal class PortalGrantTransfer(
@@ -78,6 +87,69 @@ internal class PortalGrantTransfer(
             method: PortalMethod.Generated,
             scopedSlots: List<PortalGrantRootId?>,
         ): PortalGrantTransfer = PortalGrantTransfer(issuer, recipient = null, method = method, scopedSlots = scopedSlots, requireProvenance = true, requireScopedRecipient = false)
+
+        fun forRuntimeMethod(
+            issuer: PortalGrantIssuer,
+            recipient: PortalServiceId,
+            method: PortalMethod.Generated,
+            scopedSlots: List<PortalGrantRootId?>,
+            requireProvenance: Boolean = true,
+            requireScopedRecipient: Boolean = false,
+        ): PortalGrantTransfer =
+            PortalGrantTransfer(
+                issuer = issuer,
+                recipient = recipient,
+                method = method,
+                scopedSlots = scopedSlots,
+                requireProvenance = requireProvenance,
+                requireScopedRecipient = requireScopedRecipient,
+            )
+
+        fun inspectContractGrants(contract: Class<*>): ContractGrantPlan {
+            val result = HashMap<Int, List<PortalGrantRootId?>>()
+            collectSlotsForOwner(contract, result) { method -> generatedPortalMethod(contract, method).wire }
+            val handleClasses = discoverHandleInterfaces(contract)
+            for (handleClass in handleClasses) {
+                collectSlotsForOwner(handleClass, result) { method ->
+                    if (method.name == "close" && method.parameterCount == 0) {
+                        null
+                    } else {
+                        PortalWireSchema.handleMethodId(contract, handleClass, method)
+                    }
+                }
+            }
+            return ContractGrantPlan(scopedSlotsByMethodId = result, hasHandles = handleClasses.isNotEmpty())
+        }
+
+        private fun collectSlotsForOwner(
+            owner: Class<*>,
+            target: MutableMap<Int, List<PortalGrantRootId?>>,
+            idFor: (Method) -> Int?,
+        ) {
+            val grouped =
+                owner.methods
+                    .asSequence()
+                    .filter { !it.isBridge && !it.isSynthetic && !Modifier.isStatic(it.modifiers) }
+                    .groupBy(::portalMethodSignature)
+            for ((signature, candidates) in grouped) {
+                val distinctSlots = candidates.map(::declaredSlots).distinct()
+                if (distinctSlots.size != 1) reject("Portal grant slots are ambiguous for ${owner.name}.$signature")
+                val id = idFor(candidates.first()) ?: continue
+                target[id] = distinctSlots.single()
+            }
+        }
+
+        private fun discoverHandleInterfaces(contract: Class<*>): Set<Class<*>> {
+            val handles = LinkedHashSet<Class<*>>()
+            for (resolved in PortalGenericTypeResolver.resolveContractMethodRawClasses(contract)) {
+                for (returnClass in resolved.returnClasses) {
+                    if (returnClass.isInterface && returnClass.isAnnotationPresent(PortalHandle::class.java)) {
+                        handles.add(returnClass)
+                    }
+                }
+            }
+            return handles
+        }
 
         fun forMethod(
             issuer: PortalGrantIssuer,

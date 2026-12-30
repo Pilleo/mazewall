@@ -4,6 +4,7 @@ import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.portal.internal.AuxiliaryDispatch
+import io.mazewall.portal.internal.BrokerHandleRegistry
 import io.mazewall.portal.internal.CallAttemptHooks
 import io.mazewall.portal.internal.CallbackExchange
 import io.mazewall.portal.internal.CallbackWire
@@ -12,8 +13,8 @@ import io.mazewall.portal.internal.PortalBrokerCallEvent
 import io.mazewall.portal.internal.PortalBrokerCallMachine
 import io.mazewall.portal.internal.PortalBrokerCallState
 import io.mazewall.portal.internal.PortalBrokerGroups
-import io.mazewall.portal.internal.PortalHandleTable
 import io.mazewall.portal.internal.ResolvedCallbackBounds
+import io.mazewall.portal.internal.SlotSignalChannel
 import io.mazewall.portal.internal.runCallbackExchange
 import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.spi.PortalKind
@@ -25,10 +26,12 @@ import io.mazewall.portal.wire.PortalCallbackOutcome
 import io.mazewall.portal.wire.PortalCallbackScope
 import io.mazewall.portal.wire.PortalCallbackSpec
 import io.mazewall.portal.wire.PortalCallbackWire
+import io.mazewall.portal.wire.PortalHandleProxy
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalReplyBudget
 import io.mazewall.portal.wire.PortalRequestWriter
 import io.mazewall.portal.wire.ReplyBudgetProfile
+import io.mazewall.portal.wire.WorkerHandleTable
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -37,8 +40,10 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import java.util.logging.Logger
 
 @OptIn(MazewallExperimental::class, MazewallInternal::class)
 internal class PortalHandleAndCallbackTest {
@@ -66,7 +71,7 @@ internal class PortalHandleAndCallbackTest {
     }
 
     @Test
-    fun `PortalHandleToken packs and validates 64-bit epoch and slot pairs`() {
+    fun `PortalHandleToken packs and validates positive 64-bit epoch and slot pairs`() {
         val token = PortalHandleToken.pack(workerEpoch = 7, slotId = 42)
         assertEquals(7, token.workerEpoch)
         assertEquals(42, token.slotId)
@@ -80,99 +85,167 @@ internal class PortalHandleAndCallbackTest {
         assertEquals(Int.MAX_VALUE, max.workerEpoch)
         assertEquals(Int.MAX_VALUE, max.slotId)
 
-        assertThrows(IllegalArgumentException::class.java) { PortalHandleToken.pack(-1, 0) }
-        assertThrows(IllegalArgumentException::class.java) { PortalHandleToken.pack(0, -1) }
+        assertThrows(IllegalArgumentException::class.java) { PortalHandleToken.pack(0, 1) }
+        assertThrows(IllegalArgumentException::class.java) { PortalHandleToken.pack(1, 0) }
+        assertThrows(IllegalArgumentException::class.java) { PortalHandleToken.pack(-1, 1) }
+        assertThrows(IllegalArgumentException::class.java) { PortalHandleToken.pack(1, -1) }
+        assertThrows(IllegalArgumentException::class.java) { PortalHandleToken.fromRaw(0L) }
         assertThrows(IllegalArgumentException::class.java) { PortalHandleToken.fromRaw(-1L) }
         assertThrows(IllegalArgumentException::class.java) { PortalHandleToken.fromRaw((1L shl 32) or 0xFFFF_FFFFL) }
+        assertThrows(IllegalArgumentException::class.java) { PortalHandleToken.fromRaw(1L shl 32) }
     }
 
     @Test
-    fun `PortalHandlePin and proxy validate epoch and guard close`() {
-        val epoch = AtomicInteger(1)
-        val closedTokens = mutableListOf<PortalHandleToken>()
-        val token = PortalHandleToken.pack(1, 5)
-        val pin = PortalHandlePin(token, epoch::get) { closedTokens += it }
-        val invoked = mutableListOf<Int>()
+    fun `PortalHandlePin enforces epoch, tenant, ref-counted close, callback-thread deferral, and PortalHandles inspection`() {
+        val live = AtomicReference(true)
+        val syncClosed = mutableListOf<PortalHandleToken>()
+        val deferredClosed = mutableListOf<PortalHandleToken>()
+        val token = PortalHandleToken.pack(workerEpoch = 3, slotId = 5)
+        val pin =
+            PortalHandlePin(
+                token = token,
+                isolationGroup = "demo.Service",
+                contractName = "SampleSession",
+                ownerTenantId = "tenant-a",
+                isEpochLive = { live.get() },
+                onReleaseSync = { syncClosed += it },
+                onReleaseDeferred = { deferredClosed += it },
+            )
         val proxy =
-            PortalHandles.createProxy(SampleSession::class.java, pin) { tok, method, args ->
-                assertEquals(token, tok)
-                assertEquals("read", method.name)
-                val index = args[0] as Int
-                invoked += index
-                "item-$index"
+            object : SampleSession, PortalHandleProxy {
+                override fun portalHandlePin(): PortalHandlePin = pin
+
+                override fun read(index: Int): String = pin.withPinnedCall { tok -> "item-$index@${tok.slotId}" }
+
+                override fun close() = pin.close()
             }
 
-        assertEquals(proxy, proxy)
-        assertFalse(proxy.equals("other"))
-        assertEquals(System.identityHashCode(proxy), proxy.hashCode())
-        assertTrue(proxy.toString().contains("SampleSession"))
-        assertEquals("item-3", proxy.read(3))
-        assertEquals(listOf(3), invoked)
+        assertTrue(PortalHandles.isLive(proxy))
+        assertEquals(3, PortalHandles.workerEpoch(proxy))
+        assertFalse(PortalHandles.isLive(CloseTrackingResource("not-a-proxy")))
+        assertThrows(IllegalArgumentException::class.java) { PortalHandles.workerEpoch(CloseTrackingResource("not-a-proxy")) }
 
-        epoch.set(2)
-        val stale = assertThrows(PortalCallException::class.java) { proxy.read(4) }
-        assertEquals(PortalInvocationEvidence.NOT_STARTED, stale.evidence)
-        assertTrue(stale.message.orEmpty().contains("stale portal handle"))
-        assertEquals(listOf(3), invoked)
+        // Tenant mismatch fails closed without starting call
+        val wrongTenant =
+            assertThrows(PortalCallException::class.java) {
+                PortalTenantContext.withTenant("tenant-b") { proxy.read(1) }
+            }
+        assertEquals(PortalInvocationEvidence.NOT_STARTED, wrongTenant.evidence)
+        assertFalse(wrongTenant.retryableNotStarted)
 
-        proxy.close()
+        // Matching tenant succeeds
+        assertEquals("item-2@5", PortalTenantContext.withTenant("tenant-a") { proxy.read(2) })
+
+        // Close while in-flight defers release until last in-flight exits, and stays idempotent
+        val liveToken = PortalTenantContext.withTenant("tenant-a") { pin.enterCall() }
+        assertEquals(token, liveToken)
+        pin.close()
+        pin.close()
         assertTrue(pin.isClosed)
-        assertTrue(closedTokens.isEmpty())
+        assertFalse(PortalHandles.isLive(proxy))
+        assertTrue(syncClosed.isEmpty(), "release must wait for in-flight call to exit")
+        pin.exitCall()
+        assertEquals(listOf(token), syncClosed)
+        assertTrue(deferredClosed.isEmpty())
 
-        val liveEpoch = AtomicInteger(2)
-        val liveToken = PortalHandleToken.pack(2, 9)
-        val livePin = PortalHandlePin(liveToken, liveEpoch::get) { closedTokens += it }
-        val liveProxy = PortalHandles.createProxy(SampleSession::class.java, livePin) { _, _, _ -> "ok" }
-        liveProxy.close()
-        liveProxy.close()
-        assertEquals(listOf(liveToken), closedTokens)
-        val afterClose = assertThrows(PortalCallException::class.java) { liveProxy.read(0) }
+        val afterClose =
+            assertThrows(PortalCallException::class.java) {
+                PortalTenantContext.withTenant("tenant-a") { proxy.read(3) }
+            }
         assertEquals(PortalInvocationEvidence.NOT_STARTED, afterClose.evidence)
+        assertFalse(afterClose.retryableNotStarted)
 
-        assertThrows(IllegalArgumentException::class.java) {
-            PortalHandles.createProxy(ClassHandle::class.java, livePin) { _, _, _ -> null }
+        // Dead epoch throws PortalStateLostException with group + workerEpoch and skips release on close()
+        val staleSyncClosed = mutableListOf<PortalHandleToken>()
+        val stalePin =
+            PortalHandlePin(
+                token = PortalHandleToken.pack(4, 8),
+                isolationGroup = "demo.Service",
+                contractName = "SampleSession",
+                ownerTenantId = null,
+                isEpochLive = { live.get() },
+                onReleaseSync = { staleSyncClosed += it },
+                onReleaseDeferred = { staleSyncClosed += it },
+            )
+        live.set(false)
+        val lost = assertThrows(PortalStateLostException::class.java) { stalePin.enterCall() }
+        assertEquals("demo.Service", lost.isolationGroup)
+        assertEquals(4, lost.workerEpoch)
+        stalePin.close()
+        assertTrue(staleSyncClosed.isEmpty())
+
+        // H-1: closing inside a host worker callback NEVER runs sync release; routes to deferred queue
+        live.set(true)
+        val cbToken = PortalHandleToken.pack(5, 11)
+        val cbSync = mutableListOf<PortalHandleToken>()
+        val cbDeferred = mutableListOf<PortalHandleToken>()
+        val cbPin =
+            PortalHandlePin(
+                token = cbToken,
+                isolationGroup = "demo.Service",
+                contractName = "SampleSession",
+                ownerTenantId = null,
+                isEpochLive = { true },
+                onReleaseSync = { cbSync += it },
+                onReleaseDeferred = { cbDeferred += it },
+            )
+        PortalCallbackScope.withWorkerCallback {
+            cbPin.close()
         }
-        assertThrows(IllegalArgumentException::class.java) {
-            PortalHandles.createProxy(PlainCloseable::class.java, livePin) { _, _, _ -> null }
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            @Suppress("UNCHECKED_CAST")
-            PortalHandles.createProxy(NonCloseableHandle::class.java as Class<AutoCloseable>, livePin) { _, _, _ -> null }
-        }
+        assertTrue(cbSync.isEmpty(), "H-1 violated: sync release invoked inside worker callback")
+        assertEquals(listOf(cbToken), cbDeferred)
     }
 
     @Test
-    fun `PortalHandleTable enforces bounds epoch non-reuse and release on close`() {
-        assertThrows(IllegalArgumentException::class.java) { PortalHandleTable(-1) }
-        assertThrows(IllegalArgumentException::class.java) { PortalHandleTable(1, maxEntries = 0) }
-        assertThrows(IllegalArgumentException::class.java) { PortalHandleTable(1, maxEntries = PortalHandleTable.MAX_ENTRIES_LIMIT + 1) }
+    fun `WorkerHandleTable enforces bounds type-id non-reuse close-outside-lock and capacity rollback`() {
+        assertThrows(IllegalArgumentException::class.java) { WorkerHandleTable(maxEntries = 0) }
+        assertThrows(IllegalArgumentException::class.java) { WorkerHandleTable(maxEntries = WorkerHandleTable.MAX_ENTRIES_LIMIT + 1) }
 
-        val table = PortalHandleTable(workerEpoch = 3, maxEntries = 2)
+        val table = WorkerHandleTable(maxEntries = 2)
         val r1 = CloseTrackingResource("r1")
         val r2 = CloseTrackingResource("r2")
-        val t1 = table.register(r1)
-        val t2 = table.register(r2)
+        val s1 = table.register(r1, handleTypeId = 101)
+        val s2 = table.register(r2, handleTypeId = 102)
+        assertTrue(s1 >= 1 && s2 > s1)
         assertEquals(2, table.activeCount())
-        assertNotEquals(t1.slotId, t2.slotId)
-        assertSame(r1, table.lookupAs(t1, CloseTrackingResource::class.java))
-        val wrongType = assertThrows(PortalCallException::class.java) { table.lookupAs(t1, String::class.java) }
-        assertEquals(PortalInvocationEvidence.NOT_STARTED, wrongType.evidence)
+        assertSame(r1, table.lookup(s1, expectedHandleTypeId = 101, expectedType = CloseTrackingResource::class.java))
 
-        val full = assertThrows(PortalCallException::class.java) { table.register(CloseTrackingResource("r3")) }
+        // Type confusion (wrong handleTypeId or wrong class) fails closed
+        assertEquals(
+            PortalInvocationEvidence.NOT_STARTED,
+            assertThrows(PortalCallException::class.java) {
+                table.lookup(s1, expectedHandleTypeId = 999, expectedType = CloseTrackingResource::class.java)
+            }.evidence,
+        )
+        assertEquals(
+            PortalInvocationEvidence.NOT_STARTED,
+            assertThrows(PortalCallException::class.java) {
+                table.lookup(s1, expectedHandleTypeId = 101, expectedType = String::class.java)
+            }.evidence,
+        )
+        assertThrows(PortalCallException::class.java) {
+            table.lookup(0, expectedHandleTypeId = 101, expectedType = CloseTrackingResource::class.java)
+        }
+
+        // Capacity exhaustion closes freshly created AutoCloseable immediately outside lock
+        val overflow = CloseTrackingResource("r3")
+        val full = assertThrows(PortalCallException::class.java) { table.register(overflow, handleTypeId = 101) }
         assertEquals(PortalInvocationEvidence.NOT_STARTED, full.evidence)
+        assertEquals(1, overflow.closes.get())
+        assertEquals(2, table.activeCount())
 
-        val wrongEpoch = PortalHandleToken.pack(2, t1.slotId)
-        assertEquals(PortalInvocationEvidence.NOT_STARTED, assertThrows(PortalCallException::class.java) { table.lookup(wrongEpoch) }.evidence)
-        assertEquals(PortalInvocationEvidence.NOT_STARTED, assertThrows(PortalCallException::class.java) { table.release(wrongEpoch) }.evidence)
-
-        assertTrue(table.release(t1))
+        // Batch release closes outside lock, ignores already-released slots, never reuses slotId
+        table.releaseBatch(intArrayOf(s1, s1, 9999))
         assertEquals(1, r1.closes.get())
-        assertFalse(table.release(t1))
-        assertEquals(PortalInvocationEvidence.NOT_STARTED, assertThrows(PortalCallException::class.java) { table.lookup(t1) }.evidence)
+        assertEquals(1, table.activeCount())
+        assertThrows(PortalCallException::class.java) {
+            table.lookup(s1, expectedHandleTypeId = 101, expectedType = CloseTrackingResource::class.java)
+        }
 
         val r4 = CloseTrackingResource("r4")
-        val t4 = table.register(r4)
-        assertNotEquals(t1.slotId, t4.slotId)
+        val s4 = table.register(r4, handleTypeId = 101)
+        assertNotEquals(s1, s4)
+        assertTrue(s4 > s2)
 
         table.close()
         table.close()
@@ -180,9 +253,19 @@ internal class PortalHandleAndCallbackTest {
         assertEquals(0, table.activeCount())
         assertEquals(1, r2.closes.get())
         assertEquals(1, r4.closes.get())
-        assertFalse(table.release(t2))
-        assertEquals(PortalInvocationEvidence.NOT_STARTED, assertThrows(PortalCallException::class.java) { table.register("x") }.evidence)
-        assertEquals(PortalInvocationEvidence.NOT_STARTED, assertThrows(PortalCallException::class.java) { table.lookup(t2) }.evidence)
+
+        val afterClose = CloseTrackingResource("r5")
+        assertEquals(
+            PortalInvocationEvidence.NOT_STARTED,
+            assertThrows(PortalCallException::class.java) { table.register(afterClose, handleTypeId = 101) }.evidence,
+        )
+        assertEquals(1, afterClose.closes.get())
+        assertEquals(
+            PortalInvocationEvidence.NOT_STARTED,
+            assertThrows(PortalCallException::class.java) {
+                table.lookup(s2, expectedHandleTypeId = 102, expectedType = CloseTrackingResource::class.java)
+            }.evidence,
+        )
     }
 
     @Test
@@ -549,5 +632,27 @@ internal class PortalHandleAndCallbackTest {
                 )
             }
         assertEquals(PortalInvocationEvidence.UNKNOWN_COMPLETION, expiredFailure.evidence)
+    }
+
+    @Test
+    fun `BrokerHandleRegistry isolates PINNED put-back signals from POOL state-change signals`() {
+        val registry = BrokerHandleRegistry(PortalRuntimeLimits(workers = 1), "unit-signal", Logger.getLogger("unit-signal"))
+        val pinnedV0 = registry.currentSignalVersion(SlotSignalChannel.PINNED)
+        val poolV0 = registry.currentSignalVersion(SlotSignalChannel.POOL)
+
+        registry.signalSlotStateChanged(poolStateChanged = false)
+        assertEquals(pinnedV0 + 1L, registry.currentSignalVersion(SlotSignalChannel.PINNED))
+        assertEquals(poolV0, registry.currentSignalVersion(SlotSignalChannel.POOL))
+
+        // Waiting on POOL with observed poolV0 does NOT return spuriously immediately on put-back signals
+        val startNs = System.nanoTime()
+        registry.awaitSlotSignal(poolV0, TimeUnit.MILLISECONDS.toNanos(40L), SlotSignalChannel.POOL)
+        val waitedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs)
+        assertTrue(waitedMs >= 20L, "expected POOL wait to park instead of spinning; waited ${waitedMs}ms")
+
+        registry.signalSlotStateChanged(poolStateChanged = true)
+        assertEquals(pinnedV0 + 2L, registry.currentSignalVersion(SlotSignalChannel.PINNED))
+        assertEquals(poolV0 + 1L, registry.currentSignalVersion(SlotSignalChannel.POOL))
+        registry.retireAllEpochs(Deadline.afterMillis(500L))
     }
 }

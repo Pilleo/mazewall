@@ -212,6 +212,7 @@ internal object PortalStubGenerator {
                 spec.addCode(block)
             }
             Kind.Blob -> error("outbound PortalBlob uses invokeOutboundBlob")
+            is Kind.HandleT -> error("@PortalHandle codegen is not enabled yet")
             is Kind.Value ->
                 if (PortalCodecEmitter.containsRecord(kind)) {
                     val returnTypeName = typeName(method.reply.type, kotlinTypes.returnType, kotlinTypes.bindings)
@@ -663,6 +664,7 @@ private fun emitDispatcherReply(
                 returnName,
             )
         }
+        is Kind.HandleT -> error("@PortalHandle codegen is not enabled yet")
         is Kind.Value -> {
             val replyWriterName = names.newName("writer", DispatcherLocal.Writer)
             handle.addStatement(

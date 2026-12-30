@@ -22,6 +22,7 @@ internal class SlotDestroyer(
     private val onCrashObserved: (PortalWorkerCrashReport) -> Unit = {},
     private val isolationGroup: String = "default",
     private val onDeathObserved: (PortalDeathEvent) -> Unit = {},
+    private val onEpochRetired: (Int) -> Unit = {},
 ) {
     @Volatile private var onSlotRetired: ((WorkerSlot) -> Unit)? = null
 
@@ -79,6 +80,7 @@ internal class SlotDestroyer(
                     eventToDispatch = PortalSlotCrashReporter.buildDeathEvent(isolationGroup, slot, exitCodeOverride = exitCode)
                 }
             }
+        onEpochRetired(slot.workerEpoch)
         eventToDispatch?.let(onDeathObserved)
     }
 
@@ -86,8 +88,9 @@ internal class SlotDestroyer(
     fun destroySlot(
         slot: WorkerSlot,
         deadline: Deadline? = null,
-    ): Boolean =
-        slot.retirementLock.withRetirementDeadlineOrInterrupted(deadline) {
+    ): Boolean {
+        onEpochRetired(slot.workerEpoch)
+        return slot.retirementLock.withRetirementDeadlineOrInterrupted(deadline) {
             if (slot.fullyRetired) return@withRetirementDeadlineOrInterrupted true
             val cleanup = ResourceRetirement()
             val failures = mutableListOf<BrokerCleanupFailure>()
@@ -128,6 +131,7 @@ internal class SlotDestroyer(
             attemptFailure?.let(::raiseBrokerFailure)
             slot.fullyRetired
         } ?: false
+    }
 
     private fun recordCleanupOutcome(
         slot: WorkerSlot,
