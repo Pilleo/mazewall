@@ -87,6 +87,7 @@ internal data class SubprocessCollectionResult(
     val warnings: List<String>,
     val stackProfile: Map<TraceEvent, List<Array<StackTraceElement>>> = emptyMap(),
     val stackOriginCounts: StackSlotOriginCounts = StackSlotOriginCounts(),
+    val saturationStats: StackSlotSaturationStats? = null,
 )
 
 // SUPPRESSION-RATIONALE: [single-threaded-owner] Collection state is mutated exclusively on the collector thread with snapshotLock guarding timeout snapshots.
@@ -143,6 +144,7 @@ internal class SubprocessUserNotifCollector(
         val stackOriginCounts: StackSlotOriginCounts = StackSlotOriginCounts(),
         val lastStackSlotTid: Tid? = null,
         val latchedSaturationStats: StackSlotSaturationStats? = null,
+        val firstTornReason: String? = null,
     )
 
     private var gateState: SessionGateState = SessionGateState.Uninitialized
@@ -264,6 +266,7 @@ internal class SubprocessUserNotifCollector(
                 warnings = snapshotWarnings.toList(),
                 stackProfile = immutableStacks,
                 stackOriginCounts = counters.stackOriginCounts,
+                saturationStats = counters.latchedSaturationStats,
             )
         }
 
@@ -283,15 +286,19 @@ internal class SubprocessUserNotifCollector(
     context(arena: NativeArena)
     private fun appendStackSlotDiagnostics() {
         val reader = stackSlotReader ?: return
-        val (originDiagnostic, statsTid, latched) =
+        val (originDiagnostic, statsTid, latched, firstTornReason) =
             synchronized(snapshotLock) {
-                Triple(
+                Quad(
                     counters.stackOriginCounts.formatDiagnostic(),
                     counters.lastStackSlotTid,
                     counters.latchedSaturationStats,
+                    counters.firstTornReason,
                 )
             }
         addWarning(originDiagnostic)
+        if (firstTornReason != null) {
+            addWarning("JVMTI stack-slot first torn_or_unavailable reason: $firstTornReason")
+        }
         if (!reader.wasBootstrapLoaded() && reader.bootstrapPendingCount() > 0) {
             addWarning("JVMTI stack-slot bootstrap file was never published; Java stack attribution unavailable")
         }
@@ -469,10 +476,13 @@ internal class SubprocessUserNotifCollector(
                         readStackResult = slotResult
                         val shouldLatch =
                             synchronized(snapshotLock) {
-                                counters = counters.copy(lastStackSlotTid = tid)
+                                if (slotResult !is StackSlotReadResult.Unknown || counters.lastStackSlotTid == null) {
+                                    counters = counters.copy(lastStackSlotTid = tid)
+                                }
                                 counters.latchedSaturationStats == null ||
                                     slotResult is StackSlotReadResult.Unknown ||
-                                    slotResult is StackSlotReadResult.TornOrUnavailable
+                                    slotResult is StackSlotReadResult.TornOrUnavailable ||
+                                    (slotResult is StackSlotReadResult.Captured && slotResult.hasOverflowOrTruncation)
                             }
                         if (shouldLatch) {
                             latchSaturationStats(stackSlotReader, tid)
@@ -503,7 +513,19 @@ internal class SubprocessUserNotifCollector(
     ) {
         if (slotResult !is StackSlotReadResult.Captured) {
             synchronized(snapshotLock) {
-                counters = counters.copy(stackOriginCounts = counters.stackOriginCounts.increment(slotResult))
+                val tornReason =
+                    if (counters.firstTornReason == null && slotResult is StackSlotReadResult.TornOrUnavailable) {
+                        val path = observation.paths.firstOrNull()
+                        val target = if (path != null) "${syscall.name} $path" else syscall.name
+                        "${slotResult.reason} ($target)"
+                    } else {
+                        counters.firstTornReason
+                    }
+                counters =
+                    counters.copy(
+                        stackOriginCounts = counters.stackOriginCounts.increment(slotResult),
+                        firstTornReason = tornReason,
+                    )
             }
             return
         }
@@ -633,6 +655,13 @@ internal class SubprocessUserNotifCollector(
     }
 
     internal companion object {
+        private data class Quad<A, B, C, D>(
+            val first: A,
+            val second: B,
+            val third: C,
+            val fourth: D,
+        )
+
         private const val POLL_TIMEOUT_MS = 250
         private const val WAKEUP_COUNTER_BYTES = 8L
         private const val UNKNOWN_LINE_NUMBER = -1
@@ -724,6 +753,13 @@ internal class SubprocessUserNotifCollector(
                 -> false
             }
 
+        private fun nioMutatorPathArgIndex(syscall: Syscall): Int? =
+            when (syscall) {
+                Syscall.UNLINK, Syscall.MKDIR, Syscall.RMDIR, Syscall.RENAME, Syscall.CHMOD -> 0
+                Syscall.UNLINKAT, Syscall.MKDIRAT, Syscall.RENAMEAT, Syscall.RENAMEAT2, Syscall.FCHMODAT, Syscall.FCHMODAT2 -> 1
+                else -> null
+            }
+
         internal fun isPrimaryOperandCompatible(
             bindingKind: SlotBindingKind,
             primaryOperand: Long,
@@ -735,10 +771,15 @@ internal class SubprocessUserNotifCollector(
                     val idx = openPathArgIndex(bindingKind, syscall)
                     idx != null && primaryOperand != 0L && primaryOperand == notif.args.getOrNull(idx)
                 }
-                SlotBindingKind.FisOpen0, SlotBindingKind.FosOpen0, SlotBindingKind.RafOpen0,
                 SlotBindingKind.Unlink0, SlotBindingKind.Unlinkat0, SlotBindingKind.Mkdir0,
                 SlotBindingKind.Rmdir0, SlotBindingKind.Rename0, SlotBindingKind.Renameat0,
-                SlotBindingKind.Chmod0, SlotBindingKind.Connect0, SlotBindingKind.UnixDomainConnect0,
+                SlotBindingKind.Chmod0,
+                -> {
+                    val idx = nioMutatorPathArgIndex(syscall)
+                    idx != null && primaryOperand != 0L && primaryOperand == notif.args.getOrNull(idx)
+                }
+                SlotBindingKind.FisOpen0, SlotBindingKind.FosOpen0, SlotBindingKind.RafOpen0,
+                SlotBindingKind.Connect0, SlotBindingKind.UnixDomainConnect0,
                 SlotBindingKind.Bind0, SlotBindingKind.UnixDomainBind0, SlotBindingKind.ForkAndExec,
                 is SlotBindingKind.Unknown,
                 -> true

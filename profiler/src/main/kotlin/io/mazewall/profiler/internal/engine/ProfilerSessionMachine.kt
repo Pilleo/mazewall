@@ -91,10 +91,11 @@ internal object ProfilerSessionMachine {
                     ProfilerSessionTransition(state.waitingForAck())
                 is ProfilerSessionEvent.HandshakeFailed ->
                     ProfilerSessionTransition(state.terminate(), SessionDirective.Terminate(protocolViolation = false))
+                is ProfilerSessionEvent.NoisePathBypassed ->
+                    ProfilerSessionTransition(state, SessionDirective.BypassNoise)
                 is ProfilerSessionEvent.NotificationReceived,
                 is ProfilerSessionEvent.AckSucceeded,
                 is ProfilerSessionEvent.PassThroughRequested,
-                is ProfilerSessionEvent.NoisePathBypassed,
                 is ProfilerSessionEvent.TransportFailed,
                 is ProfilerSessionEvent.PostTerminalObserved,
                 -> violation(state)
@@ -115,9 +116,10 @@ internal object ProfilerSessionMachine {
                     ProfilerSessionTransition(state.copy(passThroughRequested = true))
                 is ProfilerSessionEvent.HandshakeFailed ->
                     ProfilerSessionTransition(state.terminate(), SessionDirective.Terminate(protocolViolation = false))
+                is ProfilerSessionEvent.NoisePathBypassed ->
+                    ProfilerSessionTransition(state, SessionDirective.BypassNoise)
                 is ProfilerSessionEvent.NotificationReceived,
                 is ProfilerSessionEvent.EventDelivered,
-                is ProfilerSessionEvent.NoisePathBypassed,
                 is ProfilerSessionEvent.TransportFailed,
                 is ProfilerSessionEvent.PostTerminalObserved,
                 -> violation(state)

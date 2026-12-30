@@ -43,10 +43,15 @@ internal class ProfilerSessionHandler(
     private val parser: SeccompNotificationParser = RealSeccompNotificationParser,
     private val onShutdown: (String) -> Unit,
 ) : SeccompNotifHandler {
+    override val maxConcurrentNotifications: Int = MAX_CONCURRENT_NOTIFICATIONS
+
     val ledger = SessionEventLedger()
 
     var state: ProfilerState = ProfilerState.ActiveSession(socketFd, listenerFd)
         private set
+
+    private var controlSocketOwnerId: Long? = null
+    private var waitingForControlSocketCount: Int = 0
 
     override fun endStream(reason: SeccompStreamEnd) {
         ProfilerNativeCommandWriter.writeStreamEnd(ioOps, socketFd, reason)
@@ -120,6 +125,10 @@ internal class ProfilerSessionHandler(
         override fun retire() {
             val previous = workPhase
             workPhase = WorkPhase.Completed
+            if (previous is WorkPhase.WaitingForControlSocket) {
+                waitingForControlSocketCount--
+            }
+            releaseControlSocketOwner(notification.id, completionWakeup)
             if (previous !is WorkPhase.Completed) terminateSession()
             if (previous is WorkPhase.Preparing) previous.job.retire()
         }
@@ -129,13 +138,16 @@ internal class ProfilerSessionHandler(
             when (val current = workPhase) {
                 WorkPhase.Idle -> advanceIdle()
                 is WorkPhase.Preparing -> advancePreparing(current)
+                is WorkPhase.WaitingForControlSocket -> advanceWaitingForControlSocket(current)
                 is WorkPhase.AwaitingAck -> advanceAck(current)
                 WorkPhase.Completed -> error("Notification work is already terminal")
             }
 
         context(arena: NativeArena)
         private fun advanceIdle(): NotificationProgress {
-            val current = state as? ProfilerState.ActiveSession ?: return reply(NativeConstants.ECONNRESET, NotifResult.TERMINATE)
+            if (state is ProfilerState.Terminated || state is ProfilerState.PassThrough) {
+                return reply(NativeConstants.ECONNRESET, NotifResult.TERMINATE)
+            }
             val preRead = UserNotifValidation.validatePreRead(ioOps.raw, listenerFd, notification.id)
                 ?: return notificationGoneProgress()
             val job = submitPreparation()
@@ -143,33 +155,57 @@ internal class ProfilerSessionHandler(
             return if (!job.result.isDone) {
                 NotificationProgress.Await
             } else {
-                completePreparation(current, job.result.join(), preRead)
+                completePreparation(job.result.join(), preRead)
             }
         }
 
         context(arena: NativeArena)
         private fun advancePreparing(preparing: WorkPhase.Preparing): NotificationProgress {
-            val current = state as? ProfilerState.ActiveSession ?: return reply(NativeConstants.ECONNRESET, NotifResult.TERMINATE)
+            if (state is ProfilerState.Terminated || state is ProfilerState.PassThrough) {
+                return reply(NativeConstants.ECONNRESET, NotifResult.TERMINATE)
+            }
             return if (!preparing.job.result.isDone) {
                 NotificationProgress.Await
             } else {
-                completePreparation(current, preparing.job.result.join(), preparing.preRead)
+                completePreparation(preparing.job.result.join(), preparing.preRead)
             }
         }
 
         context(arena: NativeArena)
         private fun completePreparation(
-            current: ProfilerState.ActiveSession,
             event: SyscallEvent<SyscallEventState.Resolved>,
             preRead: NotifValidated.PreRead,
         ): NotificationProgress {
             val postRead = UserNotifValidation.validatePostRead(ioOps.raw, listenerFd, preRead)
                 ?: return notificationGoneProgress()
             if (isNoisePath(notification.nr, event)) {
-                state = ProfilerSessionMachine.evaluate(current, ProfilerSessionEvent.NoisePathBypassed).state
+                state = ProfilerSessionMachine.evaluate(state, ProfilerSessionEvent.NoisePathBypassed).state
                 return reply(0, NotifResult.HANDLED)
             }
+            if (controlSocketOwnerId != null) {
+                waitingForControlSocketCount++
+                workPhase = WorkPhase.WaitingForControlSocket(event, postRead)
+                return NotificationProgress.Await
+            }
+            val current = state as? ProfilerState.ActiveSession ?: return reply(NativeConstants.ECONNRESET, NotifResult.TERMINATE)
+            controlSocketOwnerId = notification.id
             return encodeAndSendEvent(current, event, postRead)
+        }
+
+        context(arena: NativeArena)
+        private fun advanceWaitingForControlSocket(waiting: WorkPhase.WaitingForControlSocket): NotificationProgress {
+            if (state is ProfilerState.Terminated || state is ProfilerState.PassThrough) {
+                waitingForControlSocketCount--
+                workPhase = WorkPhase.Completed
+                return reply(NativeConstants.ECONNRESET, NotifResult.TERMINATE)
+            }
+            if (controlSocketOwnerId != null) {
+                return NotificationProgress.Await
+            }
+            waitingForControlSocketCount--
+            val current = state as? ProfilerState.ActiveSession ?: return reply(NativeConstants.ECONNRESET, NotifResult.TERMINATE)
+            controlSocketOwnerId = notification.id
+            return encodeAndSendEvent(current, waiting.event, waiting.postRead)
         }
 
         context(arena: NativeArena)
@@ -214,6 +250,7 @@ internal class ProfilerSessionHandler(
             } catch (failure: ControlSocketFailure) {
                 logSessionFailure("ACK transport failed", failure)
                 state = ProfilerSessionMachine.evaluate(waiting, ProfilerSessionEvent.HandshakeFailed).state
+                releaseControlSocketOwner(notification.id, completionWakeup)
                 return reply(NativeConstants.ECONNRESET, NotifResult.TERMINATE)
             }
             return handleAckOutcome(waiting, exchange, ProfilerAckOutcome.decode(bytes))
@@ -234,6 +271,7 @@ internal class ProfilerSessionHandler(
                     ledger.record(SessionEvent.AckReceived(System.nanoTime(), notification.pid.toLong()))
                     val transition = ProfilerSessionMachine.evaluate(waiting, ProfilerSessionEvent.AckSucceeded(ack.action))
                     state = transition.state
+                    releaseControlSocketOwner(notification.id, completionWakeup)
                     val result = when (transition.directive) {
                         SessionDirective.EnterPassThrough -> NotifResult.PASS_THROUGH
                         SessionDirective.Continue, SessionDirective.BypassNoise -> NotifResult.HANDLED
@@ -244,6 +282,7 @@ internal class ProfilerSessionHandler(
                 is ProfilerAckOutcome.Rejected -> {
                     ledger.record(SessionEvent.ReplyFailed(System.nanoTime(), notification.pid.toLong(), ack.reason.name, null))
                     state = ProfilerSessionMachine.evaluate(waiting, ProfilerSessionEvent.HandshakeFailed).state
+                    releaseControlSocketOwner(notification.id, completionWakeup)
                     reply(NativeConstants.ECONNRESET, NotifResult.TERMINATE, ack.reason == ProfilerHandshakeFailure.Shutdown)
                 }
             }
@@ -282,6 +321,7 @@ internal class ProfilerSessionHandler(
             outcome: UserNotifReplyResult,
         ) {
             workPhase = WorkPhase.Completed
+            releaseControlSocketOwner(notification.id, completionWakeup)
             when (outcome) {
                 UserNotifReplyResult.Sent -> {
                     if (errno == 0) {
@@ -311,12 +351,29 @@ internal class ProfilerSessionHandler(
             val preRead: NotifValidated.PreRead,
         ) : WorkPhase
 
+        class WaitingForControlSocket(
+            val event: SyscallEvent<SyscallEventState.Resolved>,
+            val postRead: NotifValidated.PostRead,
+        ) : WorkPhase
+
         class AwaitingAck(
             val exchange: ControlSocketExchange,
             var sentRecorded: Boolean = false,
         ) : WorkPhase
 
         data object Completed : WorkPhase
+    }
+
+    private fun releaseControlSocketOwner(
+        notificationId: Long,
+        wakeup: NotificationCompletionWakeup?,
+    ) {
+        if (controlSocketOwnerId == notificationId) {
+            controlSocketOwnerId = null
+            if (waitingForControlSocketCount > 0) {
+                wakeup?.signal()
+            }
+        }
     }
 
     private fun terminateSession() {
@@ -379,6 +436,7 @@ internal class ProfilerSessionHandler(
     }
 
     companion object {
+        private const val MAX_CONCURRENT_NOTIFICATIONS = 32
         private val logger = java.util.logging.Logger
             .getLogger(ProfilerSessionHandler::class.java.name)
     }

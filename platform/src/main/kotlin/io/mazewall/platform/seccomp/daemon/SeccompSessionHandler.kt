@@ -69,19 +69,19 @@ public class SeccompSessionHandler(
     }
 
     private sealed interface SessionPhase {
-        data object ActiveIdle : SessionPhase
+        val pending: List<PendingNotification>
 
-        data class ActivePending(
-            val notification: PendingNotification,
+        data class Active(
+            override val pending: List<PendingNotification> = emptyList(),
         ) : SessionPhase
 
-        data object PassThroughIdle : SessionPhase
-
-        data class PassThroughPending(
-            val notification: PendingNotification,
+        data class PassThrough(
+            override val pending: List<PendingNotification> = emptyList(),
         ) : SessionPhase
 
-        data object Terminated : SessionPhase
+        data object Terminated : SessionPhase {
+            override val pending: List<PendingNotification> = emptyList()
+        }
     }
 
     private sealed interface CloseState {
@@ -136,49 +136,80 @@ public class SeccompSessionHandler(
         return outcome
     }
 
+    private val maxInFlight: Int = notifHandler.maxConcurrentNotifications.coerceIn(1, MAX_CONCURRENT_NOTIFICATIONS)
+    private val slotPool: NotificationSlotPool
+
     init {
+        var acquiredBuffers: SeccompSessionBuffers? = null
+        var allocatedExtraArena: NativeArena? = null
+        var pool: NotificationSlotPool? = null
         buffers = ResourceRetirement.runWithRollback(
             action = {
                 configureListenerNonblocking()
-                acquireBuffers()
+                val acquired = acquireBuffers().also { acquiredBuffers = it }
+                pool = if (maxInFlight > 1) {
+                    val extra = NativeArena.ofShared().also { allocatedExtraArena = it }
+                    val notifs = Array(maxInFlight) { idx ->
+                        if (idx == 0) acquired.notif else extra.allocate(Layouts.SECCOMP_NOTIF)
+                    }
+                    val resps = Array(maxInFlight) { idx ->
+                        if (idx == 0) acquired.resp else extra.allocate(Layouts.SECCOMP_NOTIF_RESP)
+                    }
+                    NotificationSlotPool(maxInFlight, extra, notifs, resps)
+                } else {
+                    NotificationSlotPool(1, null, arrayOf(acquired.notif), arrayOf(acquired.resp))
+                }
+                acquired
             },
-            rollback = completionWakeup::retire,
+            rollback = {
+                val cleanup = ResourceRetirement()
+                cleanup.attempt { allocatedExtraArena?.close() }
+                cleanup.attempt { acquiredBuffers?.retire() }
+                cleanup.attempt(completionWakeup::retire)
+                cleanup.finish()
+            },
         )
+        slotPool = checkNotNull(pool)
     }
 
     private val ackBuf: ManagedSegment get() = buffers.ack
-    private val notif: ManagedSegment get() = buffers.notif
-    private val resp: ManagedSegment get() = buffers.resp
 
-    private var phase: SessionPhase = SessionPhase.ActiveIdle
+    private var phase: SessionPhase = SessionPhase.Active()
 
-    private val isPassThrough: Boolean
-        get() = phase is SessionPhase.PassThroughIdle || phase is SessionPhase.PassThroughPending
+    private val activePending: List<PendingNotification>
+        get() = phase.pending
 
-    private val pending: PendingNotification?
-        get() =
-            when (val current = phase) {
-                is SessionPhase.ActivePending -> current.notification
-                is SessionPhase.PassThroughPending -> current.notification
-                SessionPhase.ActiveIdle, SessionPhase.PassThroughIdle, SessionPhase.Terminated -> null
-            }
-
-    private fun clearPendingKeepingMode() {
+    private fun updatePending(next: List<PendingNotification>) {
         phase = when (phase) {
-            is SessionPhase.ActivePending -> SessionPhase.ActiveIdle
-            is SessionPhase.PassThroughPending -> SessionPhase.PassThroughIdle
-            SessionPhase.ActiveIdle, SessionPhase.PassThroughIdle, SessionPhase.Terminated -> phase
+            is SessionPhase.Active -> SessionPhase.Active(next)
+            is SessionPhase.PassThrough -> SessionPhase.PassThrough(next)
+            SessionPhase.Terminated -> SessionPhase.Terminated
         }
     }
 
+    private val isPassThrough: Boolean
+        get() = phase is SessionPhase.PassThrough
+
     /** Completion wakeups are prompt, while periodic polls retain control-exchange progress. */
-    public fun pollTimeoutMillis(): Int = pending?.let { pendingDeadlinePollTimeoutMillis(it.deadline.remainingMillis(nanoTime())) } ?: IDLE_POLL_MS
+    public fun pollTimeoutMillis(): Int {
+        if (activePending.isEmpty()) return IDLE_POLL_MS
+        val now = nanoTime()
+        var minRemaining = Int.MAX_VALUE
+        for (item in activePending) {
+            val remaining = item.deadline.remainingMillis(now)
+            if (remaining < minRemaining) minRemaining = remaining
+        }
+        return pendingDeadlinePollTimeoutMillis(minRemaining)
+    }
 
     public val completionWakeupPollFd: Int get() = completionWakeup.pollFd
     public val completionWakeupForTest: SessionCompletionWakeup get() = completionWakeup
 
     private class PendingNotification(
         val id: Long,
+        val slotIndex: Int,
+        val notif: ManagedSegment,
+        val resp: ManagedSegment,
         val deadline: Deadline,
         val startedAtNanos: Long,
         val lease: NotificationReplyLease = NotificationReplyLease(),
@@ -219,11 +250,7 @@ public class SeccompSessionHandler(
             if (pendingRetirement && outcome is SeccompCleanupOutcome.Complete) SeccompCleanupOutcome.Incomplete(emptyList(), emptyList()) else outcome
         val outcome = SeccompCleanupInterpreter.closeResources(
             listOf(
-                {
-                    val current = pending
-                    phase = SessionPhase.Terminated
-                    if (current != null) denyAndTerminate(current)
-                },
+                { denyAllAndTerminate(activePending) },
                 {
                     when (val retirement = retireCompletion()) {
                         SessionRetirement.Complete -> Unit
@@ -231,6 +258,7 @@ public class SeccompSessionHandler(
                         is SessionRetirement.Unknown -> throw retirement.failure
                     }
                 },
+                { slotPool.closeExtraArena() },
                 { buffers.retire() },
             ),
             { recordOutcome(withPending(it)) },
@@ -246,84 +274,106 @@ public class SeccompSessionHandler(
         NotificationLivenessMetrics.counters.reactorPoll()
         if (isTerminated) return LoopAction.Break
         drainCompletionWakeup(pollFds)
-        return when {
-            isTerminated -> LoopAction.Break
-            pending != null -> advancePending(pollFds)
-            else -> pollIdleSession(pollFds)
-        }
+        return if (isTerminated) LoopAction.Break else dispatchListenerPoll(pollFds)
     }
 
     context(arena: NativeArena)
-    private fun pollIdleSession(pollFds: ManagedSegment): LoopAction {
-        // Process pending seccomp notifications BEFORE checking for shutdown.
-        // This ensures a blocked tracee always gets a response even if a shutdown
-        // command arrives on the control socket at the same time.
+    private fun dispatchListenerPoll(pollFds: ManagedSegment): LoopAction {
         val errorOrHup = NativeConstants.POLLERR.toInt() or NativeConstants.POLLHUP.toInt() or NativeConstants.POLLNVAL.toInt()
         val pfd1 = PollFdSegment.of(pollFds.asSlice(0L, Layouts.POLLFD_SIZE))
         val listenerRevents = pfd1.getRevents().toInt()
+        val preAction = maybeReceiveListenerEvent(pfd1.managed, listenerRevents, errorOrHup)
         return when {
-            (listenerRevents and errorOrHup) != 0 -> {
-                // Linux seccomp_notify_poll emits lone HUP only when no filter users remain.
-                if (listenerRevents == NativeConstants.POLLHUP.toInt()) notifHandler.endStream(SeccompStreamEnd.PRODUCER_EXIT)
-                phase = SessionPhase.Terminated
-                LoopAction.Break
-            }
-            (listenerRevents and NativeConstants.POLLIN.toInt()) != 0 -> receiveAndAdvanceNotification(pollFds, pfd1.managed)
+            preAction != null -> preAction
+            activePending.isNotEmpty() -> advanceAllPending(pollFds)
+            (listenerRevents and errorOrHup) != 0 -> terminateForListenerHup(listenerRevents)
             else -> handleControlSocket(pollFds)
         }
     }
 
     context(arena: NativeArena)
-    private fun receiveAndAdvanceNotification(
-        pollFds: ManagedSegment,
+    private fun maybeReceiveListenerEvent(
         pfd1Segment: ManagedSegment,
-    ): LoopAction {
+        listenerRevents: Int,
+        errorOrHup: Int,
+    ): LoopAction? =
+        when {
+            activePending.size >= maxInFlight -> null
+            (listenerRevents and errorOrHup) != 0 && activePending.isEmpty() -> terminateForListenerHup(listenerRevents)
+            (listenerRevents and NativeConstants.POLLIN.toInt()) == 0 -> null
+            else ->
+                when (receiveAndBeginNotification(pfd1Segment)) {
+                    LoopAction.Break -> LoopAction.Break
+                    LoopAction.Shutdown -> LoopAction.Shutdown
+                    LoopAction.Continue -> if (activePending.isEmpty()) LoopAction.Continue else null
+                }
+        }
+
+    private fun terminateForListenerHup(listenerRevents: Int): LoopAction {
+        // Linux seccomp_notify_poll emits lone HUP only when no filter users remain.
+        if (listenerRevents == NativeConstants.POLLHUP.toInt()) notifHandler.endStream(SeccompStreamEnd.PRODUCER_EXIT)
+        phase = SessionPhase.Terminated
+        return LoopAction.Break
+    }
+
+    context(arena: NativeArena)
+    private fun receiveAndBeginNotification(pfd1Segment: ManagedSegment): LoopAction {
         val pfd1 = PollFdSegment.of(pfd1Segment)
-        notif.fill(0)
-        when (UserNotifReceive.receiveOne(engine.raw, listenerFd, notif)) {
+        val slotIndex = slotPool.acquire()
+        val slotNotif = slotPool.notifAt(slotIndex)
+        val slotResp = slotPool.respAt(slotIndex)
+        slotNotif.fill(0)
+        when (UserNotifReceive.receiveOne(engine.raw, listenerFd, slotNotif)) {
             ReceiveOutcome.Received -> Unit
             ReceiveOutcome.RetryAfterPoll,
             ReceiveOutcome.NotReady,
-            -> return LoopAction.Continue
+            -> {
+                slotPool.release(slotIndex)
+                return LoopAction.Continue
+            }
             ReceiveOutcome.Closed,
             is ReceiveOutcome.Failed,
             -> {
-                phase = SessionPhase.Terminated
+                slotPool.release(slotIndex)
+                denyAllAndTerminate(activePending)
                 return LoopAction.Break
             }
         }
         val startedAtNanos = nanoTime()
         val current = PendingNotification(
-            notif.readLong(0L),
-            Deadline.afterMillis(NOTIFICATION_TIMEOUT_MS, startedAtNanos),
-            startedAtNanos,
+            id = slotNotif.readLong(0L),
+            slotIndex = slotIndex,
+            notif = slotNotif,
+            resp = slotResp,
+            deadline = Deadline.afterMillis(NOTIFICATION_TIMEOUT_MS, startedAtNanos),
+            startedAtNanos = startedAtNanos,
         )
-        phase = if (isPassThrough) SessionPhase.PassThroughPending(current) else SessionPhase.ActivePending(current)
+        updatePending(activePending + current)
         NotificationLivenessMetrics.counters.started()
-        // Queued tracees must not turn a pending helper wait into a busy listener poll.
-        pfd1.setFd(-1)
+        // Queued tracees must not turn a full pending pool into a busy listener poll.
+        pfd1.setFd(if (activePending.size < maxInFlight) listenerFd.value else -1)
         beginNotificationWork(current)
-        return advancePending(pollFds)
+        return LoopAction.Continue
     }
 
     context(arena: NativeArena)
     private fun beginNotificationWork(current: PendingNotification) {
         ResourceRetirement.runWithRollback(
             action = {
-                current.work = if (isPassThrough) passThroughWork(current.id) else notifHandler.beginNotification(notif, resp, listenerFd, socketFd, current.deadline)
+                current.work = if (isPassThrough) passThroughWork(current) else notifHandler.beginNotification(current.notif, current.resp, listenerFd, socketFd, current.deadline)
                 checkNotNull(current.work).bindCompletionWakeup(completionSignal)
             },
             rollback = { denyAndTerminate(current) },
         )
     }
 
-    private fun passThroughWork(notificationId: Long): NotificationWork =
+    private fun passThroughWork(current: PendingNotification): NotificationWork =
         object : NotificationWork {
             context(arena: NativeArena)
             override fun poll(): NotificationProgress =
                 NotificationProgress.Ready({
-                    UserNotifReply.encodeContinue(resp, notificationId)
-                    UserNotifReply.send(engine.raw, listenerFd, resp)
+                    UserNotifReply.encodeContinue(current.resp, current.id)
+                    UserNotifReply.send(engine.raw, listenerFd, current.resp)
                 })
         }
 
@@ -357,8 +407,32 @@ public class SeccompSessionHandler(
     }
 
     context(arena: NativeArena)
-    private fun advancePending(pollFds: ManagedSegment): LoopAction {
-        val current = checkNotNull(pending)
+    private fun advanceAllPending(pollFds: ManagedSegment): LoopAction {
+        var idx = 0
+        var broken = false
+        while (!broken && !isTerminated && idx < activePending.size) {
+            val current = activePending[idx]
+            val beforeSize = activePending.size
+            val action = advanceOnePending(current, pollFds)
+            if (action is LoopAction.Break) {
+                broken = true
+            } else if (activePending.size == beforeSize) {
+                idx++
+            }
+        }
+        return if (broken || isTerminated) {
+            LoopAction.Break
+        } else {
+            PollFdSegment.of(pollFds.asSlice(0L, Layouts.POLLFD_SIZE)).setFd(if (activePending.size < maxInFlight) listenerFd.value else -1)
+            if (activePending.isEmpty()) handleControlSocket(pollFds) else LoopAction.Continue
+        }
+    }
+
+    context(arena: NativeArena)
+    private fun advanceOnePending(
+        current: PendingNotification,
+        pollFds: ManagedSegment,
+    ): LoopAction {
         observePending(current)
         if (current.deadline.isExpired(nanoTime())) {
             denyAndTerminate(current, expired = true)
@@ -386,6 +460,7 @@ public class SeccompSessionHandler(
     ): LoopAction {
         if (!current.lease.claim()) return LoopAction.Break
         var completed = false
+        val otherPending = activePending - current
         ResourceRetirement.runWithCleanup(
             action = {
                 val outcome = recordReply(current, progress.reply)
@@ -398,14 +473,19 @@ public class SeccompSessionHandler(
                 if (!completed) {
                     phase = SessionPhase.Terminated
                 } else {
-                    clearPendingKeepingMode()
+                    updatePending(otherPending)
                 }
-                PollFdSegment.of(pollFds.asSlice(0L, Layouts.POLLFD_SIZE)).setFd(listenerFd.value)
+                slotPool.release(current.slotIndex)
                 finish(current)
-                attempt { current.work?.retire() }
+                val workCleanup = ResourceRetirement()
+                workCleanup.attempt { current.work?.retire() }
+                if (isTerminated) {
+                    workCleanup.attempt { denyAllAndTerminate(otherPending) }
+                }
+                workCleanup.finish()
             },
         )
-        return if (isTerminated) LoopAction.Break else handleControlSocket(pollFds)
+        return if (isTerminated) LoopAction.Break else LoopAction.Continue
     }
 
     private fun handleReadyPostReply(
@@ -421,8 +501,7 @@ public class SeccompSessionHandler(
 
     private fun enterPassThrough(pollFds: ManagedSegment) {
         notifHandler.endStream(SeccompStreamEnd.PASS_THROUGH)
-        val current = pending
-        phase = if (current != null) SessionPhase.PassThroughPending(current) else SessionPhase.PassThroughIdle
+        phase = SessionPhase.PassThrough(activePending)
         PollFdSegment.of(pollFds.asSlice(Layouts.POLLFD_SIZE, Layouts.POLLFD_SIZE)).setFd(-1)
         closeControlSocket()
     }
@@ -432,17 +511,40 @@ public class SeccompSessionHandler(
         expired: Boolean = false,
         lateCompletion: Boolean = false,
     ) {
+        val remaining = activePending - current
         phase = SessionPhase.Terminated
+        val cleanup = ResourceRetirement()
+        cleanup.attempt { denyOneAndCleanup(current, expired, lateCompletion) }
+        cleanup.attempt { denyAllAndTerminate(remaining) }
+        cleanup.finish()
+    }
+
+    private fun denyAllAndTerminate(remaining: List<PendingNotification>) {
+        phase = SessionPhase.Terminated
+        if (remaining.isEmpty()) return
+        val cleanup = ResourceRetirement()
+        for (item in remaining) {
+            cleanup.attempt { denyOneAndCleanup(item) }
+        }
+        cleanup.finish()
+    }
+
+    private fun denyOneAndCleanup(
+        current: PendingNotification,
+        expired: Boolean = false,
+        lateCompletion: Boolean = false,
+    ) {
         ResourceRetirement.runWithCleanup(
             action = {
                 if (current.lease.claim()) {
                     if (expired) NotificationLivenessMetrics.counters.expired(lateCompletion)
-                    UserNotifReply.encodeError(resp, current.id, NativeConstants.EPERM)
+                    UserNotifReply.encodeError(current.resp, current.id, NativeConstants.EPERM)
                     // Deadline exhaustion permits one best-effort terminal attempt, no retry loop.
-                    val _ = recordReply(current) { UserNotifReply.send(engine.raw, listenerFd, resp, maxAttempts = 1) }
+                    val _ = recordReply(current) { UserNotifReply.send(engine.raw, listenerFd, current.resp, maxAttempts = 1) }
                 }
             },
             cleanup = {
+                slotPool.release(current.slotIndex)
                 finish(current)
                 attempt { current.work?.retire() }
             },
@@ -537,6 +639,7 @@ public class SeccompSessionHandler(
     }
 
     public companion object {
+        public const val MAX_CONCURRENT_NOTIFICATIONS: Int = 32
         private const val NOTIFICATION_TIMEOUT_MS = 30_000L
         private const val MAX_ATTEMPTS = 8
         private const val WORK_POLL_MS = 50
@@ -549,5 +652,39 @@ public class SeccompSessionHandler(
         private const val PASS_THROUGH_COMMAND_BYTE: Byte = 0x54.toByte()
 
         public fun pendingDeadlinePollTimeoutMillis(remainingMillis: Int): Int = minOf(WORK_POLL_MS, maxOf(0, remainingMillis))
+    }
+}
+
+private class NotificationSlotPool(
+    val capacity: Int,
+    extraArena: NativeArena?,
+    private val notifs: Array<ManagedSegment>,
+    private val resps: Array<ManagedSegment>,
+) {
+    private val busy = BooleanArray(capacity)
+    private val extraArenaRef = java.util.concurrent.atomic
+        .AtomicReference(extraArena)
+
+    fun acquire(): Int {
+        for (i in 0 until capacity) {
+            if (!busy[i]) {
+                busy[i] = true
+                return i
+            }
+        }
+        error("No free notification slot available (capacity=$capacity)")
+    }
+
+    fun release(index: Int) {
+        busy[index] = false
+    }
+
+    fun notifAt(index: Int): ManagedSegment = notifs[index]
+
+    fun respAt(index: Int): ManagedSegment = resps[index]
+
+    fun closeExtraArena() {
+        val extra = extraArenaRef.getAndSet(null)
+        extra?.close()
     }
 }

@@ -29,10 +29,11 @@ java -cp /path/to/profiler-and-runtime-jars io.mazewall.profiler.api.LiveCorrido
   --module-jar enforcer=/opt/lib/mazewall-enforcer.jar \
   --module-jar kotlin_stdlib=/opt/lib/kotlin-stdlib.jar \
   --class-jar app=/opt/app/app.jar \
+  --native-agent stack_slot=/opt/lib/libmazewall_stack_slot.so \
   --out /abs/path/to/pinned-artifacts.json
 ```
 
-`artifacts-lock` refuses to overwrite an existing `--out` file.
+`artifacts-lock` refuses to overwrite an existing `--out` file. Optional repeatable `--native-agent <role>=<abs-path>` entries are recorded under `"native_agents"` with SHA-256 digests so `corridor-seed` and `corridor-seal` automatically verify `.so` integrity before running the target or probe JVM.
 
 ## 2. Seed (`corridor-seed`)
 
@@ -54,7 +55,7 @@ java -cp /path/to/profiler-and-runtime-jars io.mazewall.profiler.api.LiveCorrido
   -- /abs/path/to/java -cp /opt/app/app.jar com.example.App
 ```
 
-`corridor-seed` verifies `--artifacts` JAR digests on disk and checks that `--out` does not already exist before spawning the child process, accepts repeatable `--classpath <abs-entry>`, `--working-dir <abs-dir>`, and `--timeout-seconds <1..3600>` (default `60`), and writes `profile.json` atomically.
+`corridor-seed` verifies `--artifacts` JAR digests and any pinned `"native_agents"` `.so` digests on disk, checks that `--out` does not already exist before spawning the child process, accepts repeatable `--classpath <abs-entry>`, `--working-dir <abs-dir>`, and `--timeout-seconds <1..3600>` (default `60`), and writes `profile.json` atomically.
 
 If you need optional eBPF (`--mode ebpf`) or `jvmti-only` (`--mode jvmti-only`) collection, use `jvmti-ebpf-tools agent-run` from `:profiler-jvmti-ebpf`.
 
@@ -88,7 +89,8 @@ java -cp /path/to/profiler-and-runtime-jars io.mazewall.profiler.api.LiveCorrido
 
 This step:
 - Verifies every referenced JAR against its pinned SHA-256 before reading bytecode (zero classloading).
-- Reports `stack_slot_diagnostics` (slot read health, torn/unavailable counts, and unknown-origin syscalls), `write_corridors: <count>` (highlighting `[WRITE]` corridors prominently), and `unmediated_by_live_corridor` so operators can inspect every write capability and gap before approving.
+- Reports `stack_slot_diagnostics` (slot read health, torn/unavailable counts, and unknown-origin syscalls), `stack_slot_saturation=<counters>` in `review.txt`, `write_corridors: <count>` (highlighting `[WRITE]` corridors prominently), and `unmediated_by_live_corridor` so operators can inspect every write capability and gap before approving.
+- Fails closed on non-zero `stack_slot_saturation`, `TornOrUnavailable` reads, or `ptrace_denied` unless `--allow-degraded-stack-slots` is explicitly passed.
 - Atomically writes:
   - `live-corridors.json` (exact canonical JSON bytes, no trailing newline)
   - `live-corridors.json.sha256` sidecar
@@ -128,13 +130,20 @@ java -cp /path/to/profiler-and-runtime-jars io.mazewall.profiler.api.LiveCorrido
   --dry-run
 ```
 
-Re-run without `--dry-run` to execute the probe JVM (`io.mazewall.enforcer.api.execution.LiveCorridorProbeMain`) with `-agentpath:<probe-agent>=<spec.conf>`, emit `distribution.v1` (`MAZEWALL-MANIFEST 2`, including the pinned `ARTIFACT file corridor_plan` row binding `live-corridors.json` under the same trust root as the code) and `startup-binding.v1` into `live_dir`, verify the emitted `corridor_plan` SHA-256 matches `--plan`, and print the exact canonical closed-grammar production launch command:
+Re-run without `--dry-run` to execute the probe JVM (`io.mazewall.enforcer.api.execution.LiveCorridorProbeMain`) with `-agentpath:<probe-agent>=<spec.conf>`, verify any pinned `"native_agents"` `.so` digests in `--artifacts`, emit `distribution.v1` (`MAZEWALL-MANIFEST 2`, including the pinned `ARTIFACT file corridor_plan` row binding `live-corridors.json` under the same trust root as the code) and `startup-binding.v1` into `live_dir`, verify the emitted `corridor_plan` SHA-256 matches `--plan`, and print the exact canonical closed-grammar production launch command:
 
 ```bash
 /abs/path/to/java \
+  -XX:+DisableAttachMechanism \
+  -XX:-EnableDynamicAgentLoading \
+  -Xshare:off \
+  -XX:-EnableJVMCI \
+  --enable-native-access=io.mazewall.platform \
+  --illegal-native-access=deny \
+  --sun-misc-unsafe-memory-access=deny \
+  --module-path=/opt/lib/mazewall-platform.jar:/opt/lib/mazewall-enforcer.jar:/opt/lib/kotlin-stdlib.jar \
+  --add-modules=io.mazewall.enforcer \
   -agentpath:/abs/path/to/libmazewall_live_stack.so=live-stack=only,live-dir=/etc/mazewall/live \
-  --module-path /opt/lib/mazewall-platform.jar:/opt/lib/mazewall-enforcer.jar:/opt/lib/kotlin-stdlib.jar \
-  --add-modules io.mazewall.enforcer \
   -cp /opt/app/app.jar \
   com.example.App
 ```

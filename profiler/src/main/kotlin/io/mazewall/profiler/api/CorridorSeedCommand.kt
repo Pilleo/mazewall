@@ -180,6 +180,7 @@ public object CorridorSeedCommand {
                 ?.let { path ->
                     val manifest = PinnedArtifactsManifest.load(path)
                     manifest.verifyFilesOnDisk()
+                    manifest.verifyPinnedNativeAgent("stack_slot_agent", request.agentLibrary)
                     manifest.classPath.map { it.path }
                 }.orEmpty()
         return (manifestPaths + request.classpathEntries).distinct()

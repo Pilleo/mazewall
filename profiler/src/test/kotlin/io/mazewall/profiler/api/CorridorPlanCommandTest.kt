@@ -452,6 +452,85 @@ class CorridorPlanCommandTest {
     }
 
     @Test
+    fun `review report includes saturation line and fails closed on degraded stack slots unless overridden`() {
+        val appJar = compileFixtureJar()
+        val entrySpec = "com.example.e2e.CorridorFixture#readSecret(Ljava/nio/file/Path;)[B"
+        val satSuffix = "slot_overflows:1,dict_entry_overflows:0,dict_string_overflows:0,truncated_frames:2"
+        val countsSuffix = "captured:4,unknown:0,virtual_thread_unsupported:0,torn_or_unavailable:1"
+        val degradedCases =
+            listOf(
+                "saturation" to
+                    listOf(
+                        "stack_origin_counts=captured:4,unknown:0,virtual_thread_unsupported:0,torn_or_unavailable:0",
+                        "stack_slot_saturation=$satSuffix",
+                    ),
+                "torn" to listOf("stack_origin_counts=$countsSuffix"),
+                "missing-bootstrap" to
+                    listOf("JVMTI stack-slot bootstrap file was never published; Java stack attribution unavailable"),
+            )
+
+        for ((label, warnings) in degradedCases) {
+            val doc = writeProfileDocument(ProfileStrategy.USER_NOTIF, "$label-profile.json", extraWarnings = warnings)
+            val blockedOut = tempDir.resolve("$label-blocked.json")
+            val stderr = ByteArrayOutputStream()
+            val exitCode =
+                CorridorPlanCommand.execute(
+                    listOf(
+                        "--profile",
+                        doc.toString(),
+                        "--entry",
+                        entrySpec,
+                        "--pin-jar",
+                        "fixture=$appJar",
+                        "--read-root",
+                        "/srv/secret",
+                        "--out",
+                        blockedOut.toString(),
+                    ),
+                    stderr = PrintStream(stderr, true, StandardCharsets.UTF_8),
+                )
+            assertEquals(2, exitCode, "expected fail-closed exit 2 for $label")
+            assertFalse(Files.exists(blockedOut), "plan must not be written when degraded ($label)")
+            assertTrue(stderr.toString(StandardCharsets.UTF_8).contains("--allow-degraded-stack-slots"))
+        }
+
+        val satDoc =
+            writeProfileDocument(
+                ProfileStrategy.USER_NOTIF,
+                "override-sat-profile.json",
+                extraWarnings =
+                    listOf(
+                        "stack_origin_counts=captured:4,unknown:0,virtual_thread_unsupported:0,torn_or_unavailable:0",
+                        "stack_slot_saturation=$satSuffix",
+                    ),
+            )
+        val overrideOut = tempDir.resolve("override-sat-plan.json")
+        val stdout = ByteArrayOutputStream()
+        assertEquals(
+            0,
+            CorridorPlanCommand.execute(
+                listOf(
+                    "--profile",
+                    satDoc.toString(),
+                    "--entry",
+                    entrySpec,
+                    "--pin-jar",
+                    "fixture=$appJar",
+                    "--read-root",
+                    "/srv/secret",
+                    "--allow-degraded-stack-slots",
+                    "--out",
+                    overrideOut.toString(),
+                ),
+                stdout = PrintStream(stdout, true, StandardCharsets.UTF_8),
+            ),
+        )
+        val reviewText = Files.readString(tempDir.resolve("override-sat-plan.json.review.txt"))
+        assertTrue(reviewText.contains("stack_slot_diagnostics: captured:4"))
+        assertTrue(reviewText.contains("stack_slot_saturation: $satSuffix"))
+    }
+
+    @Test
     fun `corridor-plan accepts write-root defaulting to manifest writeRoot and marks WRITE in review sidecar`() {
         val appJar = compileFixtureJar()
         val appSha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(appJar)))

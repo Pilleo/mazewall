@@ -73,6 +73,11 @@ enum class ThreadKind : uint8_t {
     Indeterminate = 2u,
 };
 
+// Immortal BSS TID directory so post-Agent_OnUnload cleanup syscalls
+// (e.g. HotSpot's unlink of /tmp/hsperfdata_<user>/<pid>) observe an empty
+// directory (Unknown) instead of EFAULT after AgentState (~1.16 MB) is munmapped.
+alignas(64) mw_stack_tid_dir_v3 g_immortal_tids_dir{};
+
 struct AgentState {
     JavaVM* vm{nullptr};
     jvmtiEnv* jvmti{nullptr};
@@ -81,7 +86,7 @@ struct AgentState {
     std::atomic<uint32_t> jvmti_in_flight{0u};
     std::atomic<bool> vm_initialized{false};
     std::atomic<bool> shutting_down{false};
-    StackSlotTable table;
+    StackSlotTable table{&g_immortal_tids_dir};
 
     // Fast path cache: jmethodID -> dictionary entry id.
     std::mutex method_cache_mutex;
@@ -575,7 +580,7 @@ jint JNICALL wrap_openat0(JNIEnv* env, jclass cls, jint dfd, jlong path, jint of
 
 void JNICALL wrap_unlink0(JNIEnv* env, jclass cls, jlong path) {
     BoundaryScope scope;
-    enter_boundary(env, MW_BINDING_UNLINK0, scope);
+    enter_boundary(env, MW_BINDING_UNLINK0, scope, static_cast<uint64_t>(path));
     auto fn = g_orig_unlink0.load(std::memory_order_acquire);
     if (fn == nullptr) {
         errno = ENOSYS;
@@ -586,7 +591,7 @@ void JNICALL wrap_unlink0(JNIEnv* env, jclass cls, jlong path) {
 
 void JNICALL wrap_unlinkat0(JNIEnv* env, jclass cls, jint dfd, jlong path, jint flag) {
     BoundaryScope scope;
-    enter_boundary(env, MW_BINDING_UNLINKAT0, scope);
+    enter_boundary(env, MW_BINDING_UNLINKAT0, scope, static_cast<uint64_t>(path));
     auto fn = g_orig_unlinkat0.load(std::memory_order_acquire);
     if (fn == nullptr) {
         errno = ENOSYS;
@@ -597,7 +602,7 @@ void JNICALL wrap_unlinkat0(JNIEnv* env, jclass cls, jint dfd, jlong path, jint 
 
 void JNICALL wrap_mkdir0(JNIEnv* env, jclass cls, jlong path, jint mode) {
     BoundaryScope scope;
-    enter_boundary(env, MW_BINDING_MKDIR0, scope);
+    enter_boundary(env, MW_BINDING_MKDIR0, scope, static_cast<uint64_t>(path));
     auto fn = g_orig_mkdir0.load(std::memory_order_acquire);
     if (fn == nullptr) {
         errno = ENOSYS;
@@ -608,7 +613,7 @@ void JNICALL wrap_mkdir0(JNIEnv* env, jclass cls, jlong path, jint mode) {
 
 void JNICALL wrap_rmdir0(JNIEnv* env, jclass cls, jlong path) {
     BoundaryScope scope;
-    enter_boundary(env, MW_BINDING_RMDIR0, scope);
+    enter_boundary(env, MW_BINDING_RMDIR0, scope, static_cast<uint64_t>(path));
     auto fn = g_orig_rmdir0.load(std::memory_order_acquire);
     if (fn == nullptr) {
         errno = ENOSYS;
@@ -619,7 +624,7 @@ void JNICALL wrap_rmdir0(JNIEnv* env, jclass cls, jlong path) {
 
 void JNICALL wrap_rename0(JNIEnv* env, jclass cls, jlong from, jlong to) {
     BoundaryScope scope;
-    enter_boundary(env, MW_BINDING_RENAME0, scope);
+    enter_boundary(env, MW_BINDING_RENAME0, scope, static_cast<uint64_t>(from));
     auto fn = g_orig_rename0.load(std::memory_order_acquire);
     if (fn == nullptr) {
         errno = ENOSYS;
@@ -630,7 +635,7 @@ void JNICALL wrap_rename0(JNIEnv* env, jclass cls, jlong from, jlong to) {
 
 void JNICALL wrap_renameat0(JNIEnv* env, jclass cls, jint from_fd, jlong from, jint to_fd, jlong to) {
     BoundaryScope scope;
-    enter_boundary(env, MW_BINDING_RENAMEAT0, scope);
+    enter_boundary(env, MW_BINDING_RENAMEAT0, scope, static_cast<uint64_t>(from));
     auto fn = g_orig_renameat0.load(std::memory_order_acquire);
     if (fn == nullptr) {
         errno = ENOSYS;
@@ -641,7 +646,7 @@ void JNICALL wrap_renameat0(JNIEnv* env, jclass cls, jint from_fd, jlong from, j
 
 void JNICALL wrap_chmod0(JNIEnv* env, jclass cls, jlong path, jint mode) {
     BoundaryScope scope;
-    enter_boundary(env, MW_BINDING_CHMOD0, scope);
+    enter_boundary(env, MW_BINDING_CHMOD0, scope, static_cast<uint64_t>(path));
     auto fn = g_orig_chmod0.load(std::memory_order_acquire);
     if (fn == nullptr) {
         errno = ENOSYS;
@@ -953,6 +958,9 @@ void JNICALL on_thread_end(jvmtiEnv* /*jvmti*/, JNIEnv* /*env*/, jthread /*threa
     JvmtiInFlightGuard in_flight(*state);
     const uint32_t hint = g_slot_hint;
     g_slot_hint = kMaxSlots;
+    if (g_thread_exit_key_ready.load(std::memory_order_acquire)) {
+        (void)pthread_setspecific(g_thread_exit_key, nullptr);
+    }
     state->table.release_slot(current_tid(), hint);
 }
 
@@ -998,6 +1006,7 @@ void JNICALL on_vm_death(jvmtiEnv* jvmti, JNIEnv* /*env*/) {
     }
 
     state->shutting_down.store(true, std::memory_order_release);
+    state->table.clear_tids_dir();
 
     if (jvmti != nullptr) {
         for (const jvmtiEvent ev : kRegisteredEvents) {
@@ -1020,6 +1029,7 @@ void rollback_agent_load(jvmtiEnv* jvmti, AgentState* state, std::size_t enabled
     g_accepting.store(false, std::memory_order_release);
     if (state != nullptr) {
         state->shutting_down.store(true, std::memory_order_release);
+    state->table.clear_tids_dir();
     }
 
     if (jvmti != nullptr) {
@@ -1082,6 +1092,8 @@ extern "C" JNIEXPORT jint JNICALL Agent_OnLoad(JavaVM* vm, char* options, void* 
     jvmtiCapabilities caps{};
     caps.can_generate_native_method_bind_events = 1;
     caps.can_generate_all_class_hook_events = 1;
+    // Required by JVMTI so ClassFileLoadHook receives RetransformClasses events
+    // triggered by other agents (setting class_being_redefined != nullptr).
     caps.can_retransform_classes = 1;
     caps.can_support_virtual_threads = 1;
     if (jvmti->AddCapabilities(&caps) != JVMTI_ERROR_NONE) {
@@ -1163,6 +1175,7 @@ extern "C" JNIEXPORT void JNICALL Agent_OnUnload(JavaVM* /*vm*/) {
         }
         drained = (owned->jvmti_in_flight.load(std::memory_order_acquire) == 0u &&
                    g_in_flight_callbacks.load(std::memory_order_acquire) == 0u);
+        owned->table.clear_tids_dir();
         owned->release();
     } else {
         while (g_in_flight_callbacks.load(std::memory_order_acquire) != 0u &&

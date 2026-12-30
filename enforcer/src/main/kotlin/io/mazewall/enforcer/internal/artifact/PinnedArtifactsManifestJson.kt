@@ -10,7 +10,7 @@ import java.nio.file.Path
 /** Zero-dependency strict canonical JSON codec for [PinnedArtifactsManifest] (`mazewall-artifacts/v1`). */
 internal object PinnedArtifactsManifestJson {
     private val REQUIRED_FIELDS = setOf("schema", "entry", "class_path")
-    private val OPTIONAL_FIELDS = setOf("read_root", "write_root", "module_path", "live_dir")
+    private val OPTIONAL_FIELDS = setOf("read_root", "write_root", "module_path", "live_dir", "native_agents")
 
     fun encode(manifest: PinnedArtifactsManifest): String =
         buildArtifactJsonObject {
@@ -26,6 +26,9 @@ internal object PinnedArtifactsManifestJson {
                 put("module_path", ArtifactJson.Arr(manifest.modulePath.map(::encodeEntry)))
             }
             put("class_path", ArtifactJson.Arr(manifest.classPath.map(::encodeEntry)))
+            if (manifest.nativeAgents.isNotEmpty()) {
+                put("native_agents", ArtifactJson.Arr(manifest.nativeAgents.map(::encodeEntry)))
+            }
             if (manifest.liveDir != null) {
                 put("live_dir", manifest.liveDir.toString())
             }
@@ -39,6 +42,7 @@ internal object PinnedArtifactsManifestJson {
         val writeRoot = root["write_root"]?.stringValue()?.let(Path::of)
         val modulePath = root["module_path"]?.arrayValue()?.map { decodeEntry(it.objectValue()) }.orEmpty()
         val classPath = root.getValue("class_path").arrayValue().map { decodeEntry(it.objectValue()) }
+        val nativeAgents = root["native_agents"]?.arrayValue()?.map { decodeEntry(it.objectValue()) }.orEmpty()
         val liveDir =
             root["live_dir"]?.stringValue()?.let { raw ->
                 require(PinnedArtifactsManifest.isValidLiveDirPath(raw)) {
@@ -54,6 +58,7 @@ internal object PinnedArtifactsManifestJson {
             classPath = classPath,
             liveDir = liveDir,
             writeRoot = writeRoot,
+            nativeAgents = nativeAgents,
         )
     }
 

@@ -154,9 +154,11 @@ internal class ProfilerSessionMachineTest {
                 ProfilerState.ActiveSession::class to ProfilerSessionEvent.NoisePathBypassed::class,
                 ProfilerState.Notified::class to ProfilerSessionEvent.EventDelivered::class,
                 ProfilerState.Notified::class to ProfilerSessionEvent.HandshakeFailed::class,
+                ProfilerState.Notified::class to ProfilerSessionEvent.NoisePathBypassed::class,
                 ProfilerState.WaitingForAck::class to ProfilerSessionEvent.AckSucceeded::class,
                 ProfilerState.WaitingForAck::class to ProfilerSessionEvent.HandshakeFailed::class,
                 ProfilerState.WaitingForAck::class to ProfilerSessionEvent.PassThroughRequested::class,
+                ProfilerState.WaitingForAck::class to ProfilerSessionEvent.NoisePathBypassed::class,
             )
             return states
                 .flatMap { state ->

@@ -51,6 +51,7 @@ public data class RuntimeStackFrame(
     public val fileName: String? = null,
     public val lineNumber: Int = -1,
     public val bytecodeIndex: Int = -1,
+    public val descriptor: String? = null,
 )
 
 /** Normalized runtime kernel observation ready for static reconciliation. */
@@ -145,6 +146,7 @@ public data class SinkSiteReconciliationReport(
     public val steadyStatePrimaryTotalCount: Int = 0,
     public val steadyStatePrimaryObservedCount: Int = 0,
     public val enforcementAdvice: List<CorridorEnforcementAdvice> = emptyList(),
+    public val traceHealthWarnings: List<String> = emptyList(),
 ) {
     /** Observed primary (Tier 1 + Tier 2) coverage percentage in `[0.0, 100.0]`. */
     public val primaryObservedCoveragePercent: Double
@@ -179,6 +181,13 @@ public data class SinkSiteReconciliationReport(
                     "outOfModel=${outOfModelEscapes.size})",
             )
             appendLine()
+            if (traceHealthWarnings.isNotEmpty()) {
+                appendLine("Trace Health Warnings")
+                for (warning in traceHealthWarnings) {
+                    appendLine("  - ${MarkdownSanitizer.sanitizeTerminal(warning)}")
+                }
+                appendLine()
+            }
             appendBoundSites(this)
             appendUnexercisedSites(this)
             appendEscapes(this)
@@ -204,6 +213,7 @@ public data class SinkSiteReconciliationReport(
                 put("observations", buildJsonArray { observations.forEach { add(encodeObservation(it)) } })
                 put("outOfModelEscapes", buildJsonArray { outOfModelEscapes.forEach { add(encodeObservation(it)) } })
                 put("enforcementAdvice", CorridorCompilationAdvisor.encodeAdviceJson(enforcementAdvice))
+                put("traceHealthWarnings", strArray(traceHealthWarnings))
             }
         return PRETTY_JSON.encodeToString(JsonObject.serializer(), root)
     }
@@ -416,7 +426,10 @@ public object SinkSiteReconciler {
     public fun reconcileProfileDocument(
         manifest: SinkSiteManifest,
         profileDocumentJson: String,
-    ): SinkSiteReconciliationReport = reconcile(manifest, parseProfileDocumentJson(profileDocumentJson))
+    ): SinkSiteReconciliationReport {
+        val parsed = ProfileDocumentParser.parseWithHealth(profileDocumentJson)
+        return reconcile(manifest, parsed.observations, parsed.traceHealthWarnings)
+    }
 
     /** Reconciles any supported runtime trace JSON/NDJSON/YAML payload against [manifest]. */
     @JvmOverloads
@@ -424,7 +437,23 @@ public object SinkSiteReconciler {
         manifest: SinkSiteManifest,
         traceJson: String,
         containerName: String? = null,
-    ): SinkSiteReconciliationReport = reconcile(manifest, parseRuntimeTraceJson(traceJson, containerName))
+    ): SinkSiteReconciliationReport {
+        val classified = TraceFormatClassifier.classifyWithParsed(traceJson)
+        return if (classified.format == RuntimeTraceFormat.PROFILE_DOCUMENT_V1) {
+            if (!containerName.isNullOrBlank()) {
+                throw SbobFailureException(
+                    ExitCode.ERR_INVALID_CONFIGURATION,
+                    "ProfileDocument v1 payload has no container metadata to match --container '$containerName'",
+                )
+            }
+            val parsed =
+                classified.rootObject?.let(ProfileDocumentParser::parseWithHealth)
+                    ?: ProfileDocumentParser.parseWithHealth(traceJson)
+            reconcile(manifest, parsed.observations, parsed.traceHealthWarnings)
+        } else {
+            reconcile(manifest, parseRuntimeTraceJson(traceJson, containerName))
+        }
+    }
 
     /** Synthesizes a non-governing SBoB v0.4.0 `admission` fragment draft from observed witnesses in [report]. */
     public fun synthesizeAdmissionDraft(
@@ -439,9 +468,11 @@ public object SinkSiteReconciler {
     ): String = AdmissionDraftSynthesizer.synthesizeYaml(report, name)
 
     /** Reconciles [observations] against [manifest] without ever widening static effect ceilings. */
+    @JvmOverloads
     public fun reconcile(
         manifest: SinkSiteManifest,
         observations: List<RuntimeObservation>,
+        traceHealthWarnings: List<String> = emptyList(),
     ): SinkSiteReconciliationReport {
         val sitesById = manifest.sinkSites.associateBy { it.id }
         val primarySites = manifest.primaryDenominatorSites
@@ -488,7 +519,7 @@ public object SinkSiteReconciler {
             }
         val unexercised = primarySites.filter { observedValuesBySite[it.id].isNullOrEmpty() && witnessKindsBySite[it.id].isNullOrEmpty() }
         val escapes = reconciled.filterIsInstance<ReconciledObservation.OutOfModelEscape>()
-        val advice = CorridorCompilationAdvisor.advise(manifest, bindings, reconciled, escapes.isNotEmpty())
+        val advice = CorridorCompilationAdvisor.advise(manifest, bindings, reconciled, escapes.isNotEmpty(), traceHealthWarnings)
 
         return SinkSiteReconciliationReport(
             jarName = manifest.jarName,
@@ -504,6 +535,7 @@ public object SinkSiteReconciler {
             steadyStatePrimaryTotalCount = steadyStateSites.size,
             steadyStatePrimaryObservedCount = steadyStateObservedCount,
             enforcementAdvice = advice,
+            traceHealthWarnings = traceHealthWarnings,
         )
     }
 
@@ -546,27 +578,32 @@ public object SinkSiteReconciler {
     ): ReconciledObservation {
         val callerFrame = obs.stackTrace[nonJdkIndex]
         val callerKey = frameKey(callerFrame)
+        val fullCallerSig = fullFrameSignature(callerFrame)
         val sinkFrame = findOutermostSinkFrame(obs.stackTrace, nonJdkIndex)
         val sinkKey = sinkFrame?.let(::frameKey)
 
-        val candidates = sitesByCaller[callerKey].orEmpty()
-        val matched = matchSites(candidates, sinkKey, callerFrame, obs)
+        val candidates =
+            sitesByCaller[callerKey].orEmpty().let { list ->
+                if (fullCallerSig != null) list.filter { it.callerMethod == fullCallerSig } else list
+            }
+        val matched = matchSites(candidates, sinkFrame, sinkKey, callerFrame, obs)
         val boundarySite = findEnclosingBoundary(obs.stackTrace, nonJdkIndex, matched, boundaryByCaller, obs)
 
         if (matched.isEmpty() && boundarySite == null) {
+            val callerDisplay = fullCallerSig ?: callerKey
             val reason =
                 if (candidates.isEmpty()) {
-                    "No static SinkSite recorded for caller '$callerKey'"
+                    "No static SinkSite recorded for caller '$callerDisplay'"
                 } else {
-                    "Static SinkSite(s) for '$callerKey' do not cover effects=${obs.effects} sink='${sinkKey ?: "none"}'"
+                    "Static SinkSite(s) for '$callerDisplay' do not cover effects=${obs.effects} sink='${sinkKey ?: "none"}'"
                 }
             return ReconciledObservation.OutOfModelEscape(
                 reason = reason,
                 syscall = obs.syscall,
                 effects = obs.effects,
                 resources = obs.resources,
-                topNonJdkFrame = callerKey,
-                sinkFrame = sinkKey,
+                topNonJdkFrame = callerDisplay,
+                sinkFrame = sinkFrame?.let(::fullFrameSignature) ?: sinkKey,
                 rawStack = obs.stackTrace,
             )
         }
@@ -655,12 +692,19 @@ public object SinkSiteReconciler {
 
     private fun matchSites(
         candidates: List<SinkSite>,
+        sinkFrame: RuntimeStackFrame?,
         sinkKey: String?,
         callerFrame: RuntimeStackFrame,
         obs: RuntimeObservation,
     ): List<SinkSite> {
         val effectCompatible = candidates.filter { site -> isEffectCompatible(site, obs) }
-        val exactSink = if (sinkKey == null) emptyList() else effectCompatible.filter { methodKey(it.sinkCallee) == sinkKey }
+        val fullSinkSig = sinkFrame?.let(::fullFrameSignature)
+        val exactSink =
+            when {
+                sinkKey == null -> emptyList()
+                fullSinkSig != null -> effectCompatible.filter { it.sinkCallee == fullSinkSig }
+                else -> effectCompatible.filter { methodKey(it.sinkCallee) == sinkKey }
+            }
         return when {
             sinkKey == null -> effectCompatible
             exactSink.isNotEmpty() -> narrowExactSink(exactSink, callerFrame)
@@ -719,9 +763,23 @@ public object SinkSiteReconciler {
             return null
         }
         for (idx in (startIndex + 1) until stack.size) {
-            val boundaries = boundaryByCaller[frameKey(stack[idx])] ?: continue
-            val calleeKey = frameKey(stack[idx - 1])
-            val match = boundaries.firstOrNull { site -> methodKey(site.sinkCallee) == calleeKey && isEffectCompatible(site, obs) }
+            val callerFrame = stack[idx]
+            val boundaries = boundaryByCaller[frameKey(callerFrame)] ?: continue
+            val fullCallerSig = fullFrameSignature(callerFrame)
+            val calleeFrame = stack[idx - 1]
+            val calleeKey = frameKey(calleeFrame)
+            val fullCalleeSig = fullFrameSignature(calleeFrame)
+            val match =
+                boundaries.firstOrNull { site ->
+                    val callerOk = fullCallerSig == null || site.callerMethod == fullCallerSig
+                    val calleeOk =
+                        if (fullCalleeSig != null) {
+                            site.sinkCallee == fullCalleeSig
+                        } else {
+                            methodKey(site.sinkCallee) == calleeKey
+                        }
+                    callerOk && calleeOk && isEffectCompatible(site, obs)
+                }
             if (match != null) return match
         }
         return null
@@ -734,8 +792,14 @@ public object SinkSiteReconciler {
         matchedSiteIds: Set<String>,
     ): AttributionRoot? {
         for (idx in startIndex until stack.size) {
-            val roots = rootsByMethodKey[frameKey(stack[idx])] ?: continue
-            val matched = roots.firstOrNull { root -> root.reachableSinkSiteIds.any { it in matchedSiteIds } }
+            val frame = stack[idx]
+            val roots = rootsByMethodKey[frameKey(frame)] ?: continue
+            val fullSig = fullFrameSignature(frame)
+            val matched =
+                roots.firstOrNull { root ->
+                    (fullSig == null || root.method == fullSig) &&
+                        root.reachableSinkSiteIds.any { it in matchedSiteIds }
+                }
             if (matched != null) return matched
         }
         return null
@@ -773,6 +837,8 @@ public object SinkSiteReconciler {
     }
 
     private fun frameKey(frame: RuntimeStackFrame): String = "${normalizeClass(frame.className)}#${frame.methodName}"
+
+    private fun fullFrameSignature(frame: RuntimeStackFrame): String? = frame.descriptor?.takeIf(String::isNotBlank)?.let { "${frameKey(frame)}$it" }
 
     private fun methodKey(sig: String): String = sig.substringBefore('(')
 

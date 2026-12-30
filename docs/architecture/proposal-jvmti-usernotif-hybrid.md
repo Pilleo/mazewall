@@ -47,7 +47,7 @@ flowchart LR
 - **Minimal TLS slot (per platform OS thread):**
   - Fixed-size struct registered once via a single startup handshake (slot pointer + process-local generation + string-table base address).
   - Double-buffered seqlock (`uint64_t seq`: odd = writing, even = stable) in ABI v3 (`kBootstrapVersion = 3`, `kMaxSlots = 4096` demand-paged via `mmap`, `kMaxFrames = 128`, `mw_stack_slot_v1` stride `1088 B`, `mw_stack_tid_dir_v3` dense TID directory at bootstrap offset 48, coalesced incremental dictionary/string reads) holding `binding_kind`, `primary_operand`, and up to 128 compact `(method_entry_id, bci)` entries resolved against a process-local append-only dictionary (`mw_stack_dict_v1`: 24 B header with `slot_overflow_count`, `dict_entry_overflow_count`, `dict_string_overflow_count`, and `truncated_frame_count`, 4096 entries, 1 MiB string pool).
-  - Written **only** by the target's minimal JVMTI agent (`profiler/native/src/stack_slot_agent.cpp`) on 17 admitted JDK native boundaries (the 12 NIO/socket/dispatcher bindings plus `java.io.FileInputStream.open0`, `java.io.FileOutputStream.open0`, `java.io.RandomAccessFile.open0`, and `sun.nio.ch.UnixDomainSockets.{connect0,bind0}`, matching `SubprocessUserNotifFilter.TRAPPED_SYSCALLS`) using `GetStackTrace` + exact JNI `(owner, name, descriptor)`.
+  - Written **only** by the target's minimal JVMTI agent (`profiler/native/src/stack_slot_agent.cpp`) on 17 admitted JDK native boundaries matching `SubprocessUserNotifFilter.TRAPPED_SYSCALLS` (9 `sun.nio.fs.UnixNativeDispatcher`: `open0`, `openat0`, `unlink0`, `unlinkat0`, `mkdir0`, `rmdir0`, `rename0`, `renameat0`, `chmod0`; 2 `sun.nio.ch.Net`: `connect0`, `bind0`; 1 `java.lang.ProcessImpl`: `forkAndExec`; 3 `java.io`: `FileInputStream.open0`, `FileOutputStream.open0`, `RandomAccessFile.open0`; 2 `sun.nio.ch.UnixDomainSockets`: `connect0`, `bind0`) using `GetStackTrace` + exact JNI `(owner, name, descriptor)`.
 - **Synchronous supervisor read:**
   - On each `USER_NOTIF` trap for a monitored syscall, `SeccompNotifLoop` records the **kernel-authoritative** syscall number, arguments, and resolved path/fd.
   - It reads the trapped thread's TLS slot via `process_vm_readv` (bounded to the fixed slot size, no unbounded pointer chasing from untrusted memory), checks the seqlock before/after, and re-validates `SECCOMP_IOCTL_NOTIF_ID_VALID` before emitting the record.
@@ -62,7 +62,7 @@ Architecture B preserves every Mazewall security invariant without widening the 
 |---|---|---|---|
 | Syscall nr, args, dirfd, path (via `USER_NOTIF` + `ID_VALID`) | **Yes** (kernel witness) | **`true`** for `BillOfBehavior` / syscall allowlist | Authoritative kernel trap; `process_vm_readv` failure fails closed into `coverage.complete = false`. |
 | TLS slot `(owner, name, descriptor, bci)` | **No** (tracee-writable memory) | **`false`** (advisory only) | A compromised JVM can forge or omit TLS frames. Raw stacks **never** authorize execution; they may only *seed* `LiveCorridorPlan` after offline `ADR-008` `java.lang.classfile` verification against SHA-256-pinned JARs. |
-| Seqlock torn read / missing slot | N/A | N/A | Bounded single retry; otherwise record `stack_origin = TORN_OR_UNAVAILABLE` and keep the kernel syscall. |
+| Seqlock torn read / missing slot / saturation / `ptrace_denied` | N/A | N/A | Bounded single retry; otherwise record `stack_origin = TORN_OR_UNAVAILABLE` (or `stack_slot_saturation=<counters>` on slot/dict/string/frame overflow) and keep the kernel syscall. `corridor-plan` emits `stack_slot_saturation=` in `review.txt` and fails closed on saturation, `TornOrUnavailable`, or `ptrace_denied` unless `--allow-degraded-stack-slots` is explicitly passed. |
 | Unhooked native/JNI/FFM syscalls | **Yes** (kernel witness) | **`true`** (syscall-level) | Caught unconditionally by `USER_NOTIF`; reported with `stack_origin = UNKNOWN` so operators see unhooked surfaces immediately. |
 
 ### Loom / Virtual Thread Boundary (`ADR-003`)
@@ -102,15 +102,18 @@ Introduce one small, operator-owned input manifest shared by all three steps (ze
   "read_root": "/srv/app/data",
   "module_path": [{ "role": "helper", "path": "/opt/lib/platform.jar", "sha256": "..." }],
   "class_path": [{ "role": "app", "path": "/opt/app/app.jar", "sha256": "..." }],
+  "native_agents": [{ "role": "stack_slot", "path": "/opt/lib/libmazewall_stack_slot.so", "sha256": "..." }],
   "live_dir": "/etc/mazewall/live"
 }
 ```
 
+Optional `"native_agents"` entries (pinned via `--native-agent <role>=<abs-path>` during `artifacts-lock`) SHA-256-pin native JVMTI `.so` agents alongside JARs so `corridor-seed` and `corridor-seal` verify agent digests before execution.
+
 How the three stages consume it:
 
-1. **Discover (unprivileged):** `profile --artifacts pinned-artifacts.json --out profile.json` (defaults to Pure JVMTI or Architecture B when available; eBPF opt-in via `--mode ebpf`).
-2. **Compile & Verify (`ADR-008`):** `corridor-plan --artifacts pinned-artifacts.json --profile profile.json --out live-corridors.json` resolves every frame against the exact JARs in `pinned-artifacts.json` (verifying their SHA-256 first), prints the untrusted-provenance review diff plus `unmediated_by_live_corridor`, and emits `live-corridors.json.sha256`.
-3. **Probe & Enforce:** `LiveCorridorBootstrap.prepare(pinnedArtifacts)` generates `spec.conf` for `libmazewall_manifest_probe.so` from the same `module_path`/`class_path` entries and binds `live-corridors.json` + its SHA-256 into `MAZEWALL-MANIFEST 2` / `live-dir`, removing the manual hash-copy and duplicate `--pin-jar` flags.
+1. **Discover (unprivileged):** `LiveCorridorCli corridor-seed --agent <abs>/libmazewall_stack_slot.so --artifacts pinned-artifacts.json --out profile.json -- <java> ...` (optional eBPF/Pure JVMTI modes remain available via `jvmti-ebpf-tools agent-run --mode ebpf|jvmti-only`).
+2. **Compile & Verify (`ADR-008`):** `corridor-plan --artifacts pinned-artifacts.json --profile profile.json --out live-corridors.json` resolves every frame against the exact JARs in `pinned-artifacts.json` (verifying their SHA-256 first), prints the untrusted-provenance review diff plus `stack_slot_saturation=` and `unmediated_by_live_corridor`, fails closed on saturation / `TornOrUnavailable` / `ptrace_denied` unless `--allow-degraded-stack-slots` is passed, and emits `live-corridors.json.sha256` and `live-corridors.json.review.txt`.
+3. **Probe & Enforce:** `LiveCorridorBootstrap.renderProbeSpec(...)` generates `spec.conf` for `libmazewall_manifest_probe.so` from the same `module_path`/`class_path` entries and binds `live-corridors.json` + its SHA-256 into `MAZEWALL-MANIFEST 2` / `live-dir`, removing the manual hash-copy and duplicate `--pin-jar` flags.
 
 **Fail-closed guarantees:** A missing or mismatched JAR SHA-256 aborts at step 2 *and* step 3. `live-corridors.json` still requires explicit operator review and pinned SHA-256 before `LiveCorridorPlan.loadReviewed(...)` accepts it.
 

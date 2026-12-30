@@ -306,6 +306,62 @@ class CorridorSeedCommandTest {
     }
 
     @Test
+    fun `execute refuses tampered or wrong-path pinned stack_slot_agent before spawning`() {
+        val agent = Files.writeString(tempDir.resolve("libmazewall_stack_slot.so"), "original-agent")
+        val otherDir = Files.createDirectories(tempDir.resolve("other-agent"))
+        val otherAgent = Files.writeString(otherDir.resolve("libmazewall_stack_slot.so"), "original-agent")
+        val appJar = Files.writeString(tempDir.resolve("app-pin.jar"), "jar-bytes")
+        val manifest =
+            PinnedArtifactsManifest(
+                entry = LiveCorridorFrame.parse("com.example.App#main([Ljava/lang/String;)V"),
+                classPath = listOf(PinnedManifestEntry("app", appJar.toAbsolutePath().normalize(), sha256(appJar))),
+                nativeAgents = listOf(PinnedManifestEntry("stack_slot_agent", agent.toAbsolutePath().normalize(), sha256(agent))),
+            )
+        val manifestPath = tempDir.resolve("pinned-agent.json")
+        Files.writeString(manifestPath, manifest.toJson())
+        val markerFile = tempDir.resolve("must-not-spawn")
+        val out = tempDir.resolve("seed-out.json")
+
+        // Wrong path rejected
+        assertFailsWith<IllegalArgumentException> {
+            CorridorSeedCommand.execute(
+                listOf(
+                    "--agent",
+                    otherAgent.toString(),
+                    "--artifacts",
+                    manifestPath.toString(),
+                    "--out",
+                    out.toString(),
+                    "--",
+                    "/usr/bin/touch",
+                    markerFile.toString(),
+                ),
+            )
+        }
+        assertFalse(Files.exists(markerFile))
+
+        // Tampered .so rejected
+        Files.writeString(agent, "tampered-agent")
+        assertFailsWith<IllegalArgumentException> {
+            CorridorSeedCommand.execute(
+                listOf(
+                    "--agent",
+                    agent.toString(),
+                    "--artifacts",
+                    manifestPath.toString(),
+                    "--out",
+                    out.toString(),
+                    "--",
+                    "/usr/bin/touch",
+                    markerFile.toString(),
+                ),
+            )
+        }
+        assertFalse(Files.exists(markerFile))
+        assertFalse(Files.exists(out))
+    }
+
+    @Test
     fun `LiveCorridorCli returns exit code 2 for invalid corridor-seed arguments`() {
         val stderr = ByteArrayOutputStream()
         val exit =

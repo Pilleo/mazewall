@@ -30,6 +30,7 @@ internal data class ArtifactsLockCliRequest(
     val classJars: List<RoleJarSpec>,
     val outputPath: Path,
     val writeRoot: Path? = null,
+    val nativeAgents: List<RoleJarSpec> = emptyList(),
 )
 
 /**
@@ -51,6 +52,7 @@ public object ArtifactsLockCommand {
         val seenRealPaths = HashSet<Path>()
         val moduleEntries = request.moduleJars.map { pinEntry(it, seenRoles, seenRealPaths) }
         val classEntries = request.classJars.map { pinEntry(it, seenRoles, seenRealPaths) }
+        val nativeAgentEntries = request.nativeAgents.map { pinEntry(it, seenRoles, seenRealPaths) }
 
         validateEntryEligible(entry, classEntries)
 
@@ -62,6 +64,7 @@ public object ArtifactsLockCommand {
                 classPath = classEntries,
                 liveDir = request.liveDir?.normalize(),
                 writeRoot = request.writeRoot?.normalize(),
+                nativeAgents = nativeAgentEntries,
             )
         CorridorCliFiles.writeNewFileAtomic(
             output = request.outputPath,
@@ -73,6 +76,7 @@ public object ArtifactsLockCommand {
         stdout.println(
             "LOCKED PinnedArtifactsManifest out=${request.outputPath} " +
                 "module_jars=${manifest.modulePath.size} class_jars=${manifest.classPath.size} " +
+                "native_agents=${manifest.nativeAgents.size} " +
                 "entry=${entry.owner}#${entry.name}${entry.descriptor}",
         )
         return 0
@@ -82,6 +86,7 @@ public object ArtifactsLockCommand {
         val singleValues = LinkedHashMap<String, String>()
         val moduleJars = ArrayList<RoleJarSpec>()
         val classJars = ArrayList<RoleJarSpec>()
+        val nativeAgents = ArrayList<RoleJarSpec>()
         var index = 0
         while (index < args.size) {
             when (val flag = args[index]) {
@@ -93,6 +98,11 @@ public object ArtifactsLockCommand {
                 "--class-jar" -> {
                     require(index + 1 < args.size) { "missing value for --class-jar" }
                     classJars.add(parseRoleJar(flag, args[index + 1]))
+                    index += 2
+                }
+                "--native-agent" -> {
+                    require(index + 1 < args.size) { "missing value for --native-agent" }
+                    nativeAgents.add(parseRoleJar(flag, args[index + 1]))
                     index += 2
                 }
                 "--entry", "--read-root", "--write-root", "--live-dir", "--out" -> {
@@ -133,6 +143,7 @@ public object ArtifactsLockCommand {
             classJars = classJars,
             outputPath = output,
             writeRoot = writeRoot,
+            nativeAgents = nativeAgents,
         )
     }
 

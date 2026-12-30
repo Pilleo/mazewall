@@ -5,6 +5,7 @@ package io.mazewall.enforcer.api.execution
 import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.enforcer.internal.artifact.PinnedArtifactsManifestJson
 import org.jetbrains.annotations.ApiStatus
+import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -78,16 +79,21 @@ public class PinnedArtifactsManifest(
     classPath: List<PinnedManifestEntry>,
     public val liveDir: Path? = null,
     public val writeRoot: Path? = null,
+    nativeAgents: List<PinnedManifestEntry> = emptyList(),
 ) {
     public val modulePath: List<PinnedManifestEntry> = java.util.List.copyOf(modulePath)
     public val classPath: List<PinnedManifestEntry> = java.util.List.copyOf(classPath)
+    public val nativeAgents: List<PinnedManifestEntry> = java.util.List.copyOf(nativeAgents)
 
     init {
         require(schema == SCHEMA_V1) { "Unsupported pinned artifacts manifest schema: $schema (expected $SCHEMA_V1)" }
         require(this.classPath.size in 1..MAX_ENTRIES) { "Manifest classPath must contain 1..$MAX_ENTRIES entries" }
         require(this.modulePath.size <= MAX_ENTRIES) { "Manifest modulePath must contain at most $MAX_ENTRIES entries" }
-        val allEntries = this.modulePath + this.classPath
-        require(allEntries.size <= MAX_ENTRIES) { "Manifest total entries must not exceed $MAX_ENTRIES" }
+        require(this.nativeAgents.size <= MAX_ENTRIES) { "Manifest nativeAgents must contain at most $MAX_ENTRIES entries" }
+        val allEntries = this.modulePath + this.classPath + this.nativeAgents
+        require(this.modulePath.size + this.classPath.size <= MAX_ENTRIES) {
+            "Manifest total modulePath + classPath entries must not exceed $MAX_ENTRIES"
+        }
         val seenRoles = HashSet<String>(allEntries.size)
         val seenPaths = HashSet<Path>(allEntries.size)
         for (item in allEntries) {
@@ -139,7 +145,7 @@ public class PinnedArtifactsManifest(
     public fun toJson(): String = PinnedArtifactsManifestJson.encode(this)
 
     public fun verifyFilesOnDisk() {
-        for (item in modulePath + classPath) {
+        for (item in modulePath + classPath + nativeAgents) {
             require(Files.isRegularFile(item.path)) {
                 "Pinned artifact missing or not a regular file for role '${item.role}': ${item.path}"
             }
@@ -147,6 +153,46 @@ public class PinnedArtifactsManifest(
             require(actualSha == item.sha256) {
                 "Pinned artifact SHA-256 mismatch for role '${item.role}' at ${item.path}: expected ${item.sha256}, actual $actualSha"
             }
+        }
+    }
+
+    /**
+     * If [nativeAgents] pins [role], verifies that [candidatePath] resolves to the exact pinned
+     * real path and matches the pinned SHA-256 digest. No-op when [role] is not pinned (backward
+     * compatibility with legacy manifests lacking `native_agents`).
+     */
+    public fun verifyPinnedNativeAgent(
+        role: String,
+        candidatePath: Path,
+    ) {
+        val entry = nativeAgents.firstOrNull { it.role == role } ?: return
+        val candidateReal =
+            try {
+                candidatePath.toRealPath()
+            } catch (ex: IOException) {
+                throw IllegalArgumentException(
+                    "Pinned native agent candidate missing or unreadable for role '$role': $candidatePath",
+                    ex,
+                )
+            }
+        val pinnedReal =
+            try {
+                entry.path.toRealPath()
+            } catch (ex: IOException) {
+                throw IllegalArgumentException(
+                    "Pinned native agent missing or unreadable for role '$role': ${entry.path}",
+                    ex,
+                )
+            }
+        require(candidateReal == pinnedReal) {
+            "Pinned native agent path mismatch for role '$role': expected $pinnedReal, actual $candidateReal"
+        }
+        require(Files.isRegularFile(candidateReal)) {
+            "Pinned native agent is not a regular file for role '$role': $candidateReal"
+        }
+        val actualSha = sha256File(candidateReal)
+        require(actualSha == entry.sha256) {
+            "Pinned native agent SHA-256 mismatch for role '$role' at $candidateReal: expected ${entry.sha256}, actual $actualSha"
         }
     }
 
@@ -158,7 +204,8 @@ public class PinnedArtifactsManifest(
             writeRoot == other.writeRoot &&
             modulePath == other.modulePath &&
             classPath == other.classPath &&
-            liveDir == other.liveDir
+            liveDir == other.liveDir &&
+            nativeAgents == other.nativeAgents
 
     override fun hashCode(): Int {
         var result = schema.hashCode()
@@ -168,13 +215,14 @@ public class PinnedArtifactsManifest(
         result = 31 * result + modulePath.hashCode()
         result = 31 * result + classPath.hashCode()
         result = 31 * result + (liveDir?.hashCode() ?: 0)
+        result = 31 * result + nativeAgents.hashCode()
         return result
     }
 
     override fun toString(): String =
         "PinnedArtifactsManifest(schema=$schema, entry=$entry, readRoot=${readRoot?.toString() ?: "null"}, " +
             "writeRoot=${writeRoot?.toString() ?: "null"}, modulePath=$modulePath, classPath=$classPath, " +
-            "liveDir=${liveDir?.toString() ?: "null"})"
+            "liveDir=${liveDir?.toString() ?: "null"}, nativeAgents=$nativeAgents)"
 
     @MazewallExperimental
     @ApiStatus.Experimental

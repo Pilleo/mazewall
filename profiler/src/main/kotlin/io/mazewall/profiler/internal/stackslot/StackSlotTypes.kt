@@ -111,6 +111,7 @@ internal sealed interface StackSlotReadResult {
         val invocationId: Long,
         val bindingKind: SlotBindingKind = SlotBindingKind.Unknown(0),
         val primaryOperand: Long = 0L,
+        val hasOverflowOrTruncation: Boolean = false,
     ) : StackSlotReadResult
 
     data object Unknown : StackSlotReadResult
