@@ -30,7 +30,7 @@ import java.util.function.Consumer
 public object PortalTestProfiler {
     /**
      * Extracts the immutable Linux `(st_dev, st_ino)` identity from a live regular-file
-     * [Capability.ReadFd] under [InternalSnapshotGuard]. Fails closed if [grant] is closed or
+     * [Capability.ReadFd] under an internal snapshot guard. Fails closed if [grant] is closed or
      * does not reference a regular file.
      */
     @JvmStatic
@@ -54,7 +54,7 @@ public object PortalTestProfiler {
      *   read-only `PROT_READ` mappings and `/proc/self/fd/<N>` `O_RDONLY` reopens of
      *   [grantedCapabilities] remain permitted;
      * - when [allowScratchDir] is non-null, validates that the leaf directory exists, is a
-     *   directory, and is not a symlink (via `NOFOLLOW_LINKS` under [InternalSnapshotGuard];
+     *   directory, and is not a symlink (via `NOFOLLOW_LINKS` under an internal snapshot guard;
      *   intermediate ancestors and descendants are not checked) and adds both its normalized
      *   absolute path and real path to [IoBoundarySpec.allowedReadWritePathPrefixes]. Because
      *   path-based syscalls match raw path operands prior to kernel symlink resolution,
