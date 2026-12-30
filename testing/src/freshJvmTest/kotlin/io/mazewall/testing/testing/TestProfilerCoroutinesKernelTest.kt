@@ -4,6 +4,7 @@ package io.mazewall.testing.testing
 
 import io.mazewall.enforcer.api.BaseIntegrationTest
 import io.mazewall.enforcer.api.IsolatedProcessTester
+import io.mazewall.enforcer.api.IsolatedTestRunner
 import io.mazewall.enforcer.api.NeedsFreshJvm
 import io.mazewall.testing.api.IoBoundarySpec
 import io.mazewall.testing.api.MazewallAssertionError
@@ -31,7 +32,12 @@ import java.time.Duration
 class TestProfilerCoroutinesKernelTest : BaseIntegrationTest() {
     @Test
     fun `coroutineContext attributes Dispatchers IO writes and orphans while allowing clean Default delay under forbidContendedFutex`() {
-        IsolatedProcessTester.runIsolatedMethod(javaClass.name, "coroutinesKernelBody")
+        IsolatedProcessTester.runIsolatedTestWithJvmArgs(
+            IsolatedTestRunner::class.java.name,
+            listOf("-Dkotlinx.coroutines.DefaultExecutor.keepAlive=$DEFAULT_EXECUTOR_KEEP_ALIVE_MS"),
+            javaClass.name,
+            "coroutinesKernelBody",
+        )
     }
 
     fun coroutinesKernelBody() {
@@ -70,6 +76,10 @@ class TestProfilerCoroutinesKernelTest : BaseIntegrationTest() {
             verifyOrphanedAsyncWrite(tempFile)
 
             // 3. Clean suspending delay() on Dispatchers.Default passes forbidContendedFutex without false positives on worker park.
+            // Re-warm DefaultExecutor right before Step 3 in case prior steps exceeded its idle timeout under CI load.
+            runBlocking {
+                withContext(Dispatchers.Default) { delay(1L) }
+            }
             val nonBlockingSpec =
                 NonBlockingSpec
                     .builder()
@@ -107,6 +117,10 @@ class TestProfilerCoroutinesKernelTest : BaseIntegrationTest() {
             TestProfiler.shutdown()
             Files.deleteIfExists(tempFile)
         }
+    }
+
+    private companion object {
+        const val DEFAULT_EXECUTOR_KEEP_ALIVE_MS = 60_000L
     }
 
     private fun verifyOrphanedAsyncWrite(tempFile: Path) {

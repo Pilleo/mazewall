@@ -4,6 +4,7 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.seccomp.BpfSimulator
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.Syscall
+import io.mazewall.testing.internal.testing.JimageFdTracker
 import io.mazewall.testing.internal.testing.TestProfilerBpfFilter
 import io.mazewall.testing.internal.testing.TestSyscallCatalog
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -107,6 +108,41 @@ class TestProfilerBpfFilterTest {
         assertEquals(notify, BpfSimulator.simulate(prog.instructions, mmapNr, arch.audit, longArrayOf(0, 4096, protWrite or protExec, mapShared, 3L, 0)))
         assertEquals(notify, BpfSimulator.simulate(prog.instructions, mmapNr, arch.audit, longArrayOf(0, 4096, protRead, mapShared, 3L, 0)))
         assertEquals(notify, BpfSimulator.simulate(prog.instructions, mmapNr, arch.audit, longArrayOf(0, 4096, protRead, mapPrivate, 5L, 0)))
+    }
+
+    @ParameterizedTest
+    @MethodSource("arches")
+    fun `BPF filter traps close, dup2, dup3, and non-cloexec close_range targeting jimageFd`(arch: Arch) {
+        val jimageFd = 9
+        val prog = TestProfilerBpfFilter.compile(arch, jimageFd = jimageFd)
+        val notify = NativeConstants.SECCOMP_RET_USER_NOTIF
+        val allow = NativeConstants.SECCOMP_RET_ALLOW
+        val closeNr = Syscall.CLOSE.numberFor(arch)
+        val dup2Nr = JimageFdTracker.dup2SyscallNumber(arch)
+        val dup3Nr = JimageFdTracker.dup3SyscallNumber(arch)
+        val closeRangeNr = NativeConstants.SYS_CLOSE_RANGE.toInt()
+        val cloexecFlag = NativeConstants.CLOSE_RANGE_CLOEXEC.toLong()
+
+        assertEquals(notify, BpfSimulator.simulate(prog.instructions, closeNr, arch.audit, longArrayOf(jimageFd.toLong())))
+        assertEquals(notify, BpfSimulator.simulate(prog.instructions, closeNr, arch.audit, longArrayOf(0x1_0000_0009L)))
+        assertEquals(allow, BpfSimulator.simulate(prog.instructions, closeNr, arch.audit, longArrayOf(8L)))
+        assertEquals(allow, BpfSimulator.simulate(prog.instructions, closeNr, arch.audit, longArrayOf(10L)))
+
+        if (dup2Nr >= 0) {
+            assertEquals(notify, BpfSimulator.simulate(prog.instructions, dup2Nr, arch.audit, longArrayOf(5L, 9L)))
+            assertEquals(allow, BpfSimulator.simulate(prog.instructions, dup2Nr, arch.audit, longArrayOf(9L, 5L)))
+            assertEquals(allow, BpfSimulator.simulate(prog.instructions, dup2Nr, arch.audit, longArrayOf(5L, 10L)))
+        }
+        assertEquals(notify, BpfSimulator.simulate(prog.instructions, dup3Nr, arch.audit, longArrayOf(5L, 9L, NativeConstants.O_CLOEXEC.toLong())))
+        assertEquals(allow, BpfSimulator.simulate(prog.instructions, dup3Nr, arch.audit, longArrayOf(9L, 5L, 0L)))
+        assertEquals(allow, BpfSimulator.simulate(prog.instructions, dup3Nr, arch.audit, longArrayOf(5L, 10L, 0L)))
+
+        assertEquals(notify, BpfSimulator.simulate(prog.instructions, closeRangeNr, arch.audit, longArrayOf(3L, 0xFFFF_FFFFL, 0L)))
+        assertEquals(notify, BpfSimulator.simulate(prog.instructions, closeRangeNr, arch.audit, longArrayOf(9L, 9L, 0L)))
+        assertEquals(allow, BpfSimulator.simulate(prog.instructions, closeRangeNr, arch.audit, longArrayOf(3L, 0xFFFF_FFFFL, cloexecFlag)))
+        assertEquals(allow, BpfSimulator.simulate(prog.instructions, closeRangeNr, arch.audit, longArrayOf(3L, 8L, 0L)))
+        assertEquals(allow, BpfSimulator.simulate(prog.instructions, closeRangeNr, arch.audit, longArrayOf(10L, 0xFFFF_FFFFL, 0L)))
+        assertEquals(allow, BpfSimulator.simulate(prog.instructions, closeRangeNr, arch.audit, longArrayOf(5L, 3L, 0L)))
     }
 
     companion object {

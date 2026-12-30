@@ -8,6 +8,7 @@ import java.nio.ByteOrder
 internal class TestSupervisorHello(
     val inspectorTid: Int,
     val samplerTid: Int,
+    val jimageFd: Int = -1,
 )
 
 internal enum class CommitDecision(
@@ -60,6 +61,8 @@ internal sealed interface SupervisorCommand {
     ) : SupervisorCommand
 
     data object EnterPassThrough : SupervisorCommand
+
+    data object RevokeJimageFd : SupervisorCommand
 }
 
 internal sealed interface SupervisorEvent {
@@ -96,7 +99,7 @@ internal sealed interface SupervisorEvent {
 internal object TestSupervisorProtocol {
     const val HELLO_MAGIC: Int = 0x4D5A5450
     const val PROTOCOL_VERSION: Short = 1
-    const val HELLO_SIZE_BYTES: Int = 14
+    const val HELLO_SIZE_BYTES: Int = 18
     const val READY_ACK_BYTE: Byte = 0x52
     const val HEADER_SIZE_BYTES: Int = 5
 
@@ -112,6 +115,7 @@ internal object TestSupervisorProtocol {
     const val CMD_RELEASE_NOTIFS: Byte = 13
     const val CMD_QUERY_FUTEX: Byte = 14
     const val CMD_ENTER_PASS_THROUGH: Byte = 15
+    const val CMD_REVOKE_JIMAGE_FD: Byte = 16
 
     const val DECISION_CONTINUE: Byte = 0
     const val DECISION_HOLD_BARRIER: Byte = 1
@@ -143,6 +147,7 @@ internal object TestSupervisorProtocol {
             .putShort(PROTOCOL_VERSION)
             .putInt(hello.inspectorTid)
             .putInt(hello.samplerTid)
+            .putInt(hello.jimageFd)
             .array()
 
     fun decodeHello(bytes: ByteArray): TestSupervisorHello {
@@ -152,7 +157,7 @@ internal object TestSupervisorProtocol {
         val version = bb.short
         require(magic == HELLO_MAGIC) { "Invalid HELLO magic: 0x${Integer.toHexString(magic)}" }
         require(version == PROTOCOL_VERSION) { "Unsupported TestSupervisor protocol version: $version" }
-        return TestSupervisorHello(inspectorTid = bb.int, samplerTid = bb.int)
+        return TestSupervisorHello(inspectorTid = bb.int, samplerTid = bb.int, jimageFd = bb.int)
     }
 
     fun encodeCommand(command: SupervisorCommand): ByteArray =
@@ -168,6 +173,7 @@ internal object TestSupervisorProtocol {
             is SupervisorCommand.ReleaseNotifs -> encodeReleaseNotifs(command)
             is SupervisorCommand.QueryFutex -> encodeQueryFutex(command)
             SupervisorCommand.EnterPassThrough -> frame(CMD_ENTER_PASS_THROUGH, 0) {}
+            SupervisorCommand.RevokeJimageFd -> frame(CMD_REVOKE_JIMAGE_FD, 0) {}
         }
 
     private fun encodeSetMode(command: SupervisorCommand.SetMode): ByteArray =
@@ -219,6 +225,10 @@ internal object TestSupervisorProtocol {
             CMD_ENTER_PASS_THROUGH -> {
                 require(payload.isEmpty()) { "Invalid CMD_ENTER_PASS_THROUGH length ${payload.size}" }
                 SupervisorCommand.EnterPassThrough
+            }
+            CMD_REVOKE_JIMAGE_FD -> {
+                require(payload.isEmpty()) { "Invalid CMD_REVOKE_JIMAGE_FD length ${payload.size}" }
+                SupervisorCommand.RevokeJimageFd
             }
             else -> throw IllegalArgumentException("Unknown TestSupervisor command type: $type")
         }

@@ -41,7 +41,7 @@ internal object LiveStackCorrelator {
             .newKeySet()
     private val jvmHousekeepingCommRegex =
         Regex(
-            "^(G1.*|GC Thread.*|ZGC.*|Shenandoah.*|C1 Compiler.*|C2 Compiler.*|VM Thread.*|" +
+            "^(G1.*|GC Thread.*|ZGC.*|Shenandoah.*|C1 Compiler.*|C2 Compiler.*|VM Thread.*|VM Periodic Ta.*|" +
                 "Service Thread.*|Monitor Deflat.*|JFR.*|Reference Handl.*|Finalizer|Common-Cleaner.*|" +
                 "Signal Dispatch.*|Notification Th.*|Attach Listener.*|MasterPoller|Read-Poller(-[0-9]+)?|Write-Poller(-[0-9]+)?|" +
                 "mazewall-subpro.*|mazewall-test-d.*)$",

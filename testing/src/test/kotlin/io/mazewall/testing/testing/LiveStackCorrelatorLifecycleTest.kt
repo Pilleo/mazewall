@@ -234,6 +234,8 @@ class LiveStackCorrelatorLifecycleTest {
         assertTrue(LiveStackCorrelator.isHousekeepingComm("Read-Poller-0"))
         assertTrue(LiveStackCorrelator.isHousekeepingComm("Write-Poller"))
         assertTrue(LiveStackCorrelator.isHousekeepingComm("Write-Poller-1"))
+        assertTrue(LiveStackCorrelator.isHousekeepingComm("VM Periodic Tas"))
+        assertFalse(LiveStackCorrelator.isHousekeepingComm("worker-VM Periodic"))
         assertFalse(LiveStackCorrelator.isHousekeepingComm("worker-Read-Poller-0"))
         assertFalse(LiveStackCorrelator.isHousekeepingComm("Read-Poller-user"))
         assertFalse(LiveStackCorrelator.isHousekeepingComm("Write-Poller-custom"))

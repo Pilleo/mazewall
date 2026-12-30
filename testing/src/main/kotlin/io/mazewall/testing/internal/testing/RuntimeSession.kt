@@ -125,6 +125,7 @@ internal fun completePostTsyncStartup(
     lifecycleGate: RuntimeLifecycleGate,
     shutdownHookHandle: SessionShutdownHookHandle,
     onShutdown: () -> Unit,
+    discoveredJimage: DiscoveredJimageFd? = null,
 ): RuntimeSession {
     val runtimeHook = Thread(onShutdown).apply { name = "mazewall-test-prof-runtime-shutdown" }
     val hookInstalled = shutdownHookHandle.install(runtimeHook)
@@ -139,6 +140,9 @@ internal fun completePostTsyncStartup(
             val session = RuntimeSession(supervisor, inspector, clientFd, runtimeHook, shutdownHookHandle)
             for (tid in LiveStackCorrelator.discoverJvmHousekeepingTids()) {
                 session.enqueueCommand(SupervisorCommand.RegisterBypassTid(tid, enabled = true))
+            }
+            if (discoveredJimage != null && !JimageFdDiscovery.verifyUnchanged(native, discoveredJimage)) {
+                session.enqueueCommand(SupervisorCommand.RevokeJimageFd)
             }
             inspector.beginLoop(clientFd)
             session

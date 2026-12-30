@@ -40,9 +40,12 @@ internal class TestSupervisorDaemonMode(
     private val native: NativeEngine,
     private val clockNanos: () -> Long = System::nanoTime,
     arch: Arch = Arch.current(),
+    parentPid: Int = -1,
+    initialJimageFd: Int = -1,
 ) {
     private val futexNr: Int = Syscall.FUTEX.numberFor(arch)
     private val futexWaitvNr: Int = Syscall.FUTEX_WAITV.numberFor(arch)
+    private val jimageTracker = JimageFdTracker(native, arch, parentPid, initialJimageFd)
     private val forwardRuleMaskByNr: Map<Int, Int> = buildForwardRuleMaskByNr(arch)
 
     @Volatile
@@ -176,6 +179,11 @@ internal class TestSupervisorDaemonMode(
         val id = notif.readLong(Layouts.SECCOMP_NOTIF_ID_OFFSET)
         val pid = notif.readInt(Layouts.SECCOMP_NOTIF_PID_OFFSET)
         val nr = notif.readInt(Layouts.SECCOMP_NOTIF_NR_OFFSET)
+        if (jimageTracker.isRevocationSyscall(nr)) {
+            jimageTracker.handleRevocationSyscall(nr, pid, notif)
+            sendContinue(ctx, id)
+            return
+        }
         val ruleMask = ctx.config.ruleMask
         val bypass = ctx.config.passThrough || ruleMask == 0 || ctx.ledger.isBypassed(pid)
         val isFutex = nr == futexNr || nr == futexWaitvNr
@@ -187,6 +195,7 @@ internal class TestSupervisorDaemonMode(
                 sendContinue(ctx, id)
             }
             !interested || !ctx.io.socketOpen -> sendContinue(ctx, id)
+            jimageTracker.shouldBypassPread64(nr, pid, notif.readLong(Layouts.SECCOMP_NOTIF_ARGS_OFFSET)) -> sendContinue(ctx, id)
             else -> forwardForInspection(ctx, id, pid, nr)
         }
     }
@@ -203,7 +212,7 @@ internal class TestSupervisorDaemonMode(
                     UserNotifValidation.validatePreRead(native.raw, ctx.listenerFd, id)
                 }
             }
-        if (preRead == null) return
+                ?: return
         val args =
             LongArray(TestSupervisorProtocol.SYSCALL_ARGS_COUNT) { idx ->
                 ctx.buffers.notifBuf.readLong(Layouts.SECCOMP_NOTIF_ARGS_OFFSET + idx * Long.SIZE_BYTES)
@@ -266,6 +275,7 @@ internal class TestSupervisorDaemonMode(
                 releaseAll(ctx, ctx.ledger.drainAll())
                 ctx.notifyEnterPassThroughOnce()
             }
+            SupervisorCommand.RevokeJimageFd -> jimageTracker.revoke()
         }
     }
 

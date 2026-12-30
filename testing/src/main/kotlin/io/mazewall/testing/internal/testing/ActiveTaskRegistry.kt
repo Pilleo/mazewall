@@ -273,7 +273,11 @@ internal object ActiveTaskRegistry {
 
     internal fun boundPlatformThreads(): Set<Thread> =
         platformBindings.values.mapNotNullTo(HashSet()) { entry ->
-            entry.threadRef.get()?.takeIf(Thread::isAlive)
+            entry
+                .firstUnclosed()
+                ?.threadRef
+                ?.get()
+                ?.takeIf(Thread::isAlive)
         }
 
     fun clearForTest() {
@@ -356,12 +360,13 @@ internal object ActiveTaskRegistry {
     }
 
     private fun lookupAlivePlatformBinding(tid: Int): MatchedThread<ThreadEntry>? {
-        val entry = platformBindings[tid] ?: return null
+        val raw = platformBindings[tid] ?: return null
+        val entry = raw.firstUnclosed() ?: return null
         val thread = entry.threadRef.get()
         return if (thread != null && thread.isAlive) {
             MatchedThread(entry)
         } else {
-            if (platformBindings.remove(tid, entry)) {
+            if (platformBindings.remove(tid, raw)) {
                 carriers.evictIfMatches(tid, entry.binding.threadName)
             }
             null
