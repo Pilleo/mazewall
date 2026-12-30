@@ -25,6 +25,8 @@ dependencies {
     implementation(project(":enforcer"))
     implementation(project(":profiler"))
     implementation(project(":testing"))
+    implementation(project(":sbob:core"))
+    implementation(project(":portals:testing"))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
     testImplementation(kotlin("test"))
@@ -67,5 +69,15 @@ tasks.register<JavaExec>("runTrickyKernelTestingExample") {
     javaLauncher.set(javaToolchains.launcherFor(java.toolchain))
     classpath = files(tasks.named<Jar>("jar").flatMap { it.archiveFile }, configurations.named("runtimeClasspath"))
     mainClass.set("demo.TrickyKernelTestingExample")
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+}
+
+tasks.register<JavaExec>("runSbobAndPortalKernelTestingExample") {
+    group = "application"
+    description = "Demonstrate SbobTestProfiler catching unwaived FFM openat blind spots and PortalTestProfiler catching swallowed-IOException worker escapes."
+    dependsOn(tasks.jar)
+    javaLauncher.set(javaToolchains.launcherFor(java.toolchain))
+    classpath = files(tasks.named<Jar>("jar").flatMap { it.archiveFile }, configurations.named("runtimeClasspath"))
+    mainClass.set("demo.SbobAndPortalKernelTestingExample")
     jvmArgs("--enable-native-access=ALL-UNNAMED")
 }

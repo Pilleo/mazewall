@@ -31,10 +31,10 @@ Mazewall inspects Linux syscalls and kernel socket state, complementing pure-JVM
 
 ## Setup, JVM Flags & Lifecycle
 
-Publish local `0.1.0-SNAPSHOT` artifacts to `~/.m2/repository` from a Mazewall checkout first (Maven Central is not yet published; `:testing` depends on `:profiler`, which exposes `:sbob:schema` transitively):
+Publish local `0.1.0-SNAPSHOT` artifacts to `~/.m2/repository` from a Mazewall checkout first (Maven Central is not yet published; `:testing` depends on `:profiler` and `:sbob:core`, which expose `:sbob:annotations` and `:sbob:schema` transitively; `:portals:testing` is optional):
 
 ```bash
-./gradlew :platform:publishToMavenLocal :enforcer:publishToMavenLocal :sbob:schema:publishToMavenLocal :profiler:publishToMavenLocal :testing:publishToMavenLocal
+./gradlew :platform:publishToMavenLocal :enforcer:publishToMavenLocal :sbob:annotations:publishToMavenLocal :sbob:schema:publishToMavenLocal :sbob:core:publishToMavenLocal :profiler:publishToMavenLocal :testing:publishToMavenLocal
 ```
 
 Pass `--enable-native-access=ALL-UNNAMED` on the classpath or `--enable-native-access=io.mazewall.platform` on `--module-path` (see [GETTING_STARTED.md#installation](../../GETTING_STARTED.md#installation) for Linux/JDK prerequisites).
@@ -179,7 +179,29 @@ TestProfiler.assertIoBoundary(spec, () ->
 - **Zero-copy & filesystem mutation coverage:** Monitors zero-copy transfers (`sendfile`, `copy_file_range`, `splice`, `vmsplice`) plus filesystem mutations and directory scans (`rename`, `renameat`, `renameat2`, `mkdir`, `mkdirat`, `rmdir`, `truncate`, `ftruncate`, `fallocate`, `getdents64`) under `forbidDiskIo` / `forbidExternalNetwork` (inspecting both `inFd`/`outFd` and `rename*` destination paths).
 - **Fail-closed blind-spot defaults & `Tooling:` routing hints:** `IoBoundarySpec` defaults to `allowIoUring(false)` (`UNOBSERVABLE_IO_URING_BYPASS`, including a scope-entry `/proc/self/fd` scan for pre-existing `anon_inode:[io_uring]` / `SQPOLL` descriptors) and `allowFileBackedMmap(false)` (`UNOBSERVABLE_FILE_BACKED_MMAP`; exempts `/tmp/hsperfdata_*` and non-shared-write `${java.home}/**`, `/etc/ld.so.cache`, `*.so`/`*.so.*`, `/usr/lib/locale/**`, and `/usr/share/zoneinfo/**`). Opt in explicitly via `.allowIoUring(true)` / `.allowFileBackedMmap(true)` when testing `io_uring` or mmap-backed engines. Violations for `UNOBSERVABLE_IO_URING_BYPASS` and `UNOBSERVABLE_FILE_BACKED_MMAP` include a `Tooling:` line routing to eBPF tracepoints / Layer 1 `ScopedProfiler` / `epoll` or `perf`/eBPF page-fault tracing.
 - **Extra read-only path exemptions (`allowReadOnlyPathPrefixes`):** `IoBoundarySpec.builder().allowReadOnlyPathPrefixes(String...)` (and `Collection<String>`) exempts validated absolute directory/file prefixes (rejecting blanks, NUL bytes, relative paths, `.`/`..` segments, and bare `/`) strictly from read-only disk I/O and non-`MAP_SHARED|PROT_WRITE` file-backed `mmap(2)` checks. **Caveat:** path-based syscalls match against the raw path operand prior to kernel symlink resolution; subsequent FD syscalls inspect `/proc/self/fd/<fd>` after resolution.
-- **Non-lexical scopes (`beginIoBoundary` / `IoBoundaryHandle`):** For JUnit `@BeforeEach` / `@AfterEach` lifecycles, `TestProfiler.beginIoBoundary(spec)` (or `beginIoBoundary(Consumer<IoBoundarySpec.Builder>)`) returns an `IoBoundaryHandle` (`AutoCloseable`). Close on the opener thread in strict LIFO order via `end()` (waits `orphanWindow`, finalizes checks, throws `MazewallAssertionError` on violations) or `abort()` / `close()` (`try-with-resources` / `.use {}`; rolls back without throwing `MazewallAssertionError` and skips restore IPC if the session is already stopped). **Caveat:** when nested inside a lexical `assertIoBoundary`, `wrapThreadFactory` prefers the inherited lexical `ScopedValue` over the thread-local stack, while `wrap`, `wrapRunnable`, `wrapCallable`, `currentScopeId`, and `coroutineContext` read the thread-local stack first.
+- **Non-lexical scopes (`beginIoBoundary` / `IoBoundaryHandle`):** For JUnit `@BeforeEach` / `@AfterEach` or Spring `TransactionExecutionListener` lifecycles, `TestProfiler.beginIoBoundary(spec)` (or `beginIoBoundary(Consumer<IoBoundarySpec.Builder>)`) returns an `IoBoundaryHandle` (`AutoCloseable`). Close on the opener thread in strict LIFO order via `end()` (waits `orphanWindow`, finalizes checks, throws `MazewallAssertionError` on violations) or `abort()` / `close()` (`try-with-resources` / `.use {}`; rolls back without throwing `MazewallAssertionError` and skips restore IPC if the session is already stopped). **Caveat:** when nested inside a lexical `assertIoBoundary`, `wrapThreadFactory` prefers the inherited lexical `ScopedValue` over the thread-local stack, while `wrap`, `wrapRunnable`, `wrapCallable`, `currentScopeId`, and `coroutineContext` read the thread-local stack first.
+
+```java
+public final class MazewallBoundaryTxGuard implements TransactionExecutionListener {
+    private final ThreadLocal<Deque<IoBoundaryHandle>> handles = ThreadLocal.withInitial(ArrayDeque::new);
+    private final IoBoundarySpec spec;
+
+    public MazewallBoundaryTxGuard(IoBoundarySpec spec) { this.spec = spec; }
+
+    @Override public void beforeBegin(TransactionExecution tx) {
+        if (tx.isNewTransaction()) handles.get().push(TestProfiler.beginIoBoundary(spec));
+    }
+    @Override public void afterBegin(TransactionExecution tx, Throwable err) {
+        if (tx.isNewTransaction() && err != null && !handles.get().isEmpty()) handles.get().pop().abort();
+    }
+    @Override public void afterCommit(TransactionExecution tx, Throwable err) {
+        if (tx.isNewTransaction() && !handles.get().isEmpty()) handles.get().pop().end();
+    }
+    @Override public void afterRollback(TransactionExecution tx, Throwable err) {
+        if (tx.isNewTransaction() && !handles.get().isEmpty()) handles.get().pop().end();
+    }
+}
+```
 
 ### Capability 2 — Cross-Thread FD Sharing, Orphaned Async I/O & Async Attribution
 
@@ -383,18 +405,54 @@ Files.deleteIfExists(tmpPath)
 assertArrayEquals(previousBytes, Files.readAllBytes(targetPath))
 ```
 
+### `SbobTestProfiler`: Static Ceiling & Live Reconciliation Recipe
+
+Compile fail-closed `IoBoundarySpec` ceilings directly from static SBoB effect sets (`specFromAllowedEffects`), library manifests (`specFromLibraryManifest`), or Dependency X-Ray readiness (`specFromXrayReadiness`) — or run live tests against a `SinkSiteManifest` to fail on unmodeled FFM/native escapes or low primary sink coverage (`allowIoUring(false)` is enforced by default, and `forbidDnsLookups(true)` is enabled conservatively whenever `JVM_EFFECT_NET_CONNECT_TCP` is absent):
+
+```kotlin
+val report = SbobTestProfiler.captureAndReconcile(
+    manifest = sinkSiteManifest,
+    spec = SbobTestProfiler.specFromAllowedEffects(setOf(JvmEffect.JVM_EFFECT_FS_READ)),
+    failOnOutOfModelEscape = true,
+    minPrimaryCoveragePercent = 100.0,
+) {
+    service.readAllowedConfig(configPath)
+}
+println("Primary coverage: ${report.reconciliationReport?.primaryObservedCoveragePercent}%")
+```
+
+### `PortalTestProfiler`: Loopback Capability Pre-Flight Recipe
+
+When `:portals:testing` (`io.mazewall:portals-testing`, optional `requires static`) is on your test classpath, verify that guest worker implementations only read granted `Capability.ReadFd` `(st_dev, st_ino)` descriptors (and optional non-symlink `allowScratchDir` prefixes) — even if the worker catches and swallows `IOException`:
+
+```kotlin
+PortalLoopbackHarness.open(DocumentParserContract::class.java, DocumentParserWorker()).use { harness ->
+    harness.openReadOnly(inputFile).use { grant ->
+        val parsed = PortalTestProfiler.assertWorkerIoBoundary(
+            harness = harness,
+            grantedCapabilities = listOf(grant),
+        ) {
+            harness.service.parseClean(grant)
+        }
+        assertEquals("expected", parsed)
+    }
+}
+```
+
 ## Handling `ProfilerAssertionError` Exhaustively
 
-All assertion failures from Layer 1 and Layer 2 extend `sealed class ProfilerAssertionError : AssertionError` with four closed subclasses (`NoElseOnSealedWhen` / zero `default:` branch):
+All assertion failures from Layer 1, Layer 2, and `SbobTestProfiler` extend `sealed class ProfilerAssertionError : AssertionError` with five closed subclasses (`NoElseOnSealedWhen` / zero `default:` branch):
 
 - `SbobAssertionError` — Layer 1 `ScopedProfiler` assertions
-- `MazewallAssertionError` — Layer 2 `assertIoBoundary`, `assertNonBlockingThreads`, `assertContentionBudget`, and fail-closed `INSPECTION_TIMEOUT`
+- `SbobEscapeAssertionError` — `SbobTestProfiler.captureAndReconcile` out-of-model escapes or coverage shortfalls
+- `MazewallAssertionError` — Layer 2 `assertIoBoundary`, `assertNonBlockingThreads`, `assertContentionBudget`, `PortalTestProfiler.assertWorkerIoBoundary`, and fail-closed `INSPECTION_TIMEOUT`
 - `BarrierTimeoutException` — `withBarrier` / `withBarrierVoid` timeout or early block return
 - `FaultNotTriggeredException` — `withFault` / `withFaultVoid` when `requireMatched = true` and zero faults commit
 
 ```kotlin
 fun describeFailure(err: ProfilerAssertionError): String = when (err) {
     is SbobAssertionError -> "Layer 1 TCP violation: ${err.message}"
+    is SbobEscapeAssertionError -> "SBoB escape/coverage failure: ${err.report.outOfModelEscapes.size} escape(s)"
     is MazewallAssertionError -> "Layer 2 boundary violation: ${err.primaryViolation?.rule}"
     is BarrierTimeoutException -> "Barrier timed out: ${err.arrivedParties}/${err.expectedParties}"
     is FaultNotTriggeredException -> "Fault missed (skipped=${err.skippedOccurrences}, stale=${err.staleDrops})"
@@ -404,6 +462,7 @@ fun describeFailure(err: ProfilerAssertionError): String = when (err) {
 ```java
 String summary = switch (err) {
     case SbobAssertionError e -> "Layer 1 TCP violation: " + e.getMessage();
+    case SbobEscapeAssertionError e -> "SBoB escape/coverage failure: " + e.getReport().getOutOfModelEscapes().size();
     case MazewallAssertionError e -> {
         KernelViolation primary = e.getPrimaryViolation();
         yield "Layer 2 boundary violation: " + (primary != null ? primary.getRule() : e.getMessage());
@@ -453,9 +512,10 @@ Run directly from a Mazewall checkout on Linux 5.13+ `x86_64` + JDK 25:
 ```bash
 ./gradlew :demos:cli-demo:runConcurrencyRaceExample --console=plain
 ./gradlew :demos:cli-demo:runTrickyKernelTestingExample --console=plain
+./gradlew :demos:cli-demo:runSbobAndPortalKernelTestingExample --console=plain
 ./gradlew :demos:vulnerable-web-app:test --tests '*JdbcTestProfilerExampleTest' --console=plain
 ./gradlew :demos:vulnerable-web-app:test --tests '*ScopedTransactionGuardIntegrationTest' --console=plain
 ./gradlew :demos:cli-demo:presentationTest --tests '*TestingProfilerPresentationTest' --console=plain
 ```
 
-Sources: [ConcurrencyRaceExample.kt](../../demos/cli-demo/src/main/kotlin/demo/ConcurrencyRaceExample.kt), [TrickyKernelTestingExample.kt](../../demos/cli-demo/src/main/kotlin/demo/TrickyKernelTestingExample.kt), [JdbcTestProfilerExampleTest.kt](../../demos/vulnerable-web-app/src/test/kotlin/demo/vulnapp/JdbcTestProfilerExampleTest.kt), [ScopedTransactionGuardIntegrationTest.kt](../../demos/vulnerable-web-app/src/test/kotlin/demo/vulnapp/ScopedTransactionGuardIntegrationTest.kt), and [TestingProfilerPresentationTest.kt](../../demos/cli-demo/src/test/kotlin/demo/TestingProfilerPresentationTest.kt).
+Sources: [ConcurrencyRaceExample.kt](../../demos/cli-demo/src/main/kotlin/demo/ConcurrencyRaceExample.kt), [TrickyKernelTestingExample.kt](../../demos/cli-demo/src/main/kotlin/demo/TrickyKernelTestingExample.kt), [SbobAndPortalKernelTestingExample.kt](../../demos/cli-demo/src/main/kotlin/demo/SbobAndPortalKernelTestingExample.kt), [JdbcTestProfilerExampleTest.kt](../../demos/vulnerable-web-app/src/test/kotlin/demo/vulnapp/JdbcTestProfilerExampleTest.kt), [ScopedTransactionGuardIntegrationTest.kt](../../demos/vulnerable-web-app/src/test/kotlin/demo/vulnapp/ScopedTransactionGuardIntegrationTest.kt), and [TestingProfilerPresentationTest.kt](../../demos/cli-demo/src/test/kotlin/demo/TestingProfilerPresentationTest.kt).

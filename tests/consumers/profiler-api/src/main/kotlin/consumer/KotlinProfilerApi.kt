@@ -6,6 +6,7 @@ import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.ProfilingResult
+import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.testing.api.BarrierTimeoutException
 import io.mazewall.testing.api.ContentionBudgetResult
 import io.mazewall.testing.api.ContentionBudgetSpec
@@ -20,6 +21,8 @@ import io.mazewall.testing.api.NonBlockingSpec
 import io.mazewall.testing.api.OnUnsupportedPlatform
 import io.mazewall.testing.api.ProfilerAssertionError
 import io.mazewall.testing.api.SbobAssertionError
+import io.mazewall.testing.api.SbobEscapeAssertionError
+import io.mazewall.testing.api.SbobTestProfiler
 import io.mazewall.testing.api.SyscallBarrier
 import io.mazewall.testing.api.SyscallFault
 import io.mazewall.testing.api.SyscallMatchers
@@ -39,9 +42,18 @@ internal fun observedSyscalls(result: ProfilingResult<*>): Set<Syscall> = result
 internal fun classifyAssertionError(error: ProfilerAssertionError): String =
     when (error) {
         is SbobAssertionError -> "sbob"
+        is SbobEscapeAssertionError -> "sbob-escape:${error.report.outOfModelEscapes.size}"
         is MazewallAssertionError -> "mazewall"
         is BarrierTimeoutException -> "barrier-timeout"
         is FaultNotTriggeredException -> "fault-not-triggered"
+    }
+
+@OptIn(MazewallExperimental::class)
+internal fun probeSbobSpec(): IoBoundarySpec =
+    SbobTestProfiler.specFromAllowedEffects(setOf(JvmEffect.JVM_EFFECT_FS_READ)) { builder ->
+        builder
+            .scopeName("consumer-sbob")
+            .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
     }
 
 @OptIn(MazewallExperimental::class)

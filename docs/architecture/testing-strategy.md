@@ -1,12 +1,12 @@
 ---
 status: active
-owner_packages: ["io.mazewall.build", "io.mazewall.enforcer", "io.mazewall.profiler", "io.mazewall.platform"]
-last_verified: 2026-12-28
+owner_packages: ["io.mazewall.build", "io.mazewall.enforcer", "io.mazewall.profiler", "io.mazewall.testing", "io.mazewall.platform"]
+last_verified: 2026-12-30
 ---
 
 # Testing & Verification Strategy
 
-Mazewall separates host-safe unit/tooling verification from privileged Linux kernel containment tests while enforcing strict formatting, static analysis, coverage, and mutation floors.
+Mazewall separates host-safe unit/tooling verification from privileged Linux kernel containment tests while enforcing strict formatting, static analysis, coverage, and mutation floors. `:testing` (`io.mazewall:testing`) runs `detektMain`, `detektTest`, `ktlintCheck`, and `unitCheck` in `core-quality`, plus `:testing:integrationTest` and `:testing:freshJvmTest` in `baseline-kernel` alongside `:profiler` (using internal Gradle `group = "io.mazewall.portal"` on `:portals:testing` so it coexists with root `:testing` while publishing `io.mazewall:portals-testing`).
 
 ## Local Verification Commands
 

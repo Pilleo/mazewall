@@ -12,6 +12,7 @@ import io.mazewall.testing.api.NonBlockingSpec
 import io.mazewall.testing.api.OnUnsupportedPlatform
 import io.mazewall.testing.api.ProfilerAssertionError
 import io.mazewall.testing.api.SbobAssertionError
+import io.mazewall.testing.api.SbobEscapeAssertionError
 import io.mazewall.testing.api.SyscallFault
 import io.mazewall.testing.api.SyscallMatchers
 import org.junit.jupiter.api.Test
@@ -77,9 +78,10 @@ class TrickyKernelTestingExampleTest {
     }
 
     @Test
-    fun `ProfilerAssertionError hierarchy supports exhaustive when across all four subclasses`() {
+    fun `ProfilerAssertionError hierarchy supports exhaustive when across all five subclasses`() {
         assertEquals("sbob", classifyProfilerError(SbobAssertionError("sbob-failure")))
         assertTrue(ProfilerAssertionError::class.java.isAssignableFrom(SbobAssertionError::class.java))
+        assertTrue(ProfilerAssertionError::class.java.isAssignableFrom(SbobEscapeAssertionError::class.java))
         assertTrue(ProfilerAssertionError::class.java.isAssignableFrom(MazewallAssertionError::class.java))
         assertTrue(ProfilerAssertionError::class.java.isAssignableFrom(BarrierTimeoutException::class.java))
         assertTrue(ProfilerAssertionError::class.java.isAssignableFrom(FaultNotTriggeredException::class.java))
@@ -88,6 +90,7 @@ class TrickyKernelTestingExampleTest {
     private fun classifyProfilerError(error: ProfilerAssertionError): String =
         when (error) {
             is SbobAssertionError -> "sbob"
+            is SbobEscapeAssertionError -> "sbob-escape"
             is MazewallAssertionError -> "mazewall"
             is BarrierTimeoutException -> "barrier-timeout"
             is FaultNotTriggeredException -> "fault-not-triggered"
