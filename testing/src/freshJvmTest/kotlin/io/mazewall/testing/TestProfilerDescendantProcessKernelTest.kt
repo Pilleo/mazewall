@@ -118,6 +118,12 @@ class TestProfilerDescendantProcessKernelTest : BaseIntegrationTest() {
                 err.violations.any { it.rule == ViolationRule.FORBID_DISK_WRITE || it.rule == ViolationRule.FORBID_DISK_IO },
                 "Expected FORBID_DISK_WRITE or FORBID_DISK_IO in ${err.message}",
             )
+            assertTrue(
+                err.violations
+                    .filter { it.rule == ViolationRule.FORBID_DISK_WRITE || it.rule == ViolationRule.FORBID_DISK_IO }
+                    .any { v -> v.stackTrace.any { it.className == "<descendant>" } },
+                "Expected <descendant> synthetic frame in ${err.message}",
+            )
         } finally {
             TestProfiler.shutdown()
             Files.deleteIfExists(forbiddenTarget)
@@ -129,6 +135,7 @@ class TestProfilerDescendantProcessKernelTest : BaseIntegrationTest() {
     fun orphanedSubprocessBody() {
         val spawnedHandles = mutableListOf<ProcessHandle>()
         var rootProcess: Process? = null
+        var sleeperPid: Long? = null
         try {
             val spec =
                 IoBoundarySpec
@@ -141,30 +148,37 @@ class TestProfilerDescendantProcessKernelTest : BaseIntegrationTest() {
             val err =
                 assertThrows<MazewallAssertionError> {
                     TestProfiler.assertIoBoundary(spec) {
-                        val proc = ProcessBuilder("/bin/sh", "-c", "sleep 30 >/dev/null 2>&1 & echo \$!").start()
+                        val proc = ProcessBuilder("/bin/sh", "-c", "sleep 30 >/dev/null 2>&1 & pid=\$!; echo \$pid; sleep 0.2").start()
                         rootProcess = proc
-                        val sleeperPid =
+                        sleeperPid =
                             proc.inputStream
                                 .bufferedReader()
                                 .readLine()
                                 ?.trim()
                                 ?.toLongOrNull()
-                        if (sleeperPid != null) {
-                            ProcessHandle.of(sleeperPid).ifPresent(spawnedHandles::add)
+                        val capturedSleeper = sleeperPid
+                        if (capturedSleeper != null) {
+                            ProcessHandle.of(capturedSleeper).ifPresent(spawnedHandles::add)
                         }
                         proc.toHandle().descendants().forEach(spawnedHandles::add)
-                        Thread.sleep(50L)
                     }
                 }
+            val orphans = err.violations.filter { it.rule == ViolationRule.ORPHANED_SUBPROCESS }
+            assertTrue(orphans.isNotEmpty(), "Expected ORPHANED_SUBPROCESS in ${err.message}")
             assertTrue(
-                err.violations.any { it.rule == ViolationRule.ORPHANED_SUBPROCESS },
-                "Expected ORPHANED_SUBPROCESS in ${err.message}",
+                orphans.any { v -> v.stackTrace.any { it.className == "<descendant>" } },
+                "Expected <descendant> synthetic frame in ${err.message}",
             )
-            err.violations
-                .filter { it.rule == ViolationRule.ORPHANED_SUBPROCESS }
-                .forEach { v ->
-                    ProcessHandle.of(v.tid.toLong()).ifPresent { handle -> spawnedHandles.add(handle) }
-                }
+            val expectedPids = setOfNotNull(sleeperPid, rootProcess?.pid())
+            if (expectedPids.isNotEmpty()) {
+                assertTrue(
+                    orphans.any { v -> v.tid.toLong() in expectedPids || expectedPids.any { pid -> v.detail.contains("pid=$pid") } },
+                    "Expected orphan pid in $expectedPids, got ${err.message}",
+                )
+            }
+            orphans.forEach { v ->
+                ProcessHandle.of(v.tid.toLong()).ifPresent { handle -> spawnedHandles.add(handle) }
+            }
         } finally {
             rootProcess?.toHandle()?.descendants()?.forEach { it.destroyForcibly() }
             spawnedHandles.forEach { it.destroyForcibly() }

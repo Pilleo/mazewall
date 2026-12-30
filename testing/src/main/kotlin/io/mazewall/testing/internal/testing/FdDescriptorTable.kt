@@ -366,6 +366,9 @@ internal class FdDescriptorTable(
         val domain: Int = -1,
         val sockType: Int = -1,
     ) {
+        var unreadableRemoteFd: Boolean = false
+            private set
+
         fun toPublic(): io.mazewall.testing.api.ObservedFdMetadata =
             io.mazewall.testing.api.ObservedFdMetadata(
                 fd = fd,
@@ -377,6 +380,26 @@ internal class FdDescriptorTable(
                 device = device,
                 inode = inode,
             )
+
+        companion object {
+            fun unreadableRemote(
+                fd: Int,
+                nonBlocking: Boolean,
+                peer: NetworkEndpoint?,
+            ): ObservedFdMetadataResult =
+                ObservedFdMetadataResult(
+                    fd = fd,
+                    kind = FdKind.OTHER,
+                    nonBlocking = nonBlocking,
+                    path = "<unreadable-descendant-fd:$fd>",
+                    peer = peer,
+                    soCookie = 0L,
+                    device = 0L,
+                    inode = 0L,
+                    domain = -1,
+                    sockType = -1,
+                ).apply { unreadableRemoteFd = true }
+        }
     }
 
     private class ObservedEndpointMemory(

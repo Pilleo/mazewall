@@ -78,6 +78,7 @@ internal class IoBoundaryEvaluator(
                             meta = meta,
                             isReadRole = TestSyscallCatalog.isReadLike(obs.syscall),
                             isWriteRole = isObsWriteLike(obs),
+                            isUnreadableRemoteFd = obs.eventMeta.effectMeta.hasUnreadableRemoteFd,
                         ),
                     )
                 }.orEmpty()
@@ -303,7 +304,10 @@ internal class IoBoundaryEvaluator(
     ) {
         if (!spec.forbidExternalNetwork || obs.syscall !in ZeroCopySyscallInspector.BASE_NETWORK_IO_SYSCALLS) return
         for (role in roles) {
-            if (role.meta.kind == FdKind.EXTERNAL_NETWORK_SOCKET) {
+            if (role.isUnreadableRemoteFd) {
+                val target = role.meta.path ?: "fd=${role.meta.fd}"
+                recordViolation(obs, ViolationRule.FORBID_EXTERNAL_NETWORK, "External network check failed closed on $target", role.meta)
+            } else if (role.meta.kind == FdKind.EXTERNAL_NETWORK_SOCKET) {
                 val peer = role.meta.peer?.toString() ?: "unconnected"
                 recordViolation(obs, ViolationRule.FORBID_EXTERNAL_NETWORK, "External network access to $peer", role.meta)
             }

@@ -158,6 +158,7 @@ internal object IoBoundaryEffectRules {
                 openFlagsUnreadable = openFlagsUnreadable,
                 procSelfFdReopenIdentity = procSelfFdReopenIdentity,
                 hasAtEmptyPathFlag = hasAtEmptyPathFlag,
+                hasUnreadableRemoteFd = input.fdResult?.unreadableRemoteFd == true,
             )
         return IoSyscallObservation(
             syscall = ctx.syscall,
@@ -375,10 +376,17 @@ internal object IoBoundaryEffectRules {
     ): EffectViolation? =
         roles
             .firstOrNull { role ->
-                val path = role.meta.path ?: if (roles.size == 1) obs.pathOperand else null
                 role.isWriteRole &&
-                    isDiskFileKind(ZeroCopySyscallInspector.classifyDiskFdKind(obs.syscall, role.meta)) &&
-                    !IoBoundaryDiskFilter.isAllowedReadWritePath(path, allowedReadWritePrefixes)
+                    (
+                        role.isUnreadableRemoteFd ||
+                            (
+                                isDiskFileKind(ZeroCopySyscallInspector.classifyDiskFdKind(obs.syscall, role.meta)) &&
+                                    !IoBoundaryDiskFilter.isAllowedReadWritePath(
+                                        role.meta.path ?: if (roles.size == 1) obs.pathOperand else null,
+                                        allowedReadWritePrefixes,
+                                    )
+                            )
+                    )
             }?.let {
                 val path = it.meta.path ?: obs.pathOperand ?: "<unreadable-path>"
                 EffectViolation(ViolationRule.FORBID_DISK_WRITE, "Disk write via ${obs.syscall.linuxName} on $path", it.meta)

@@ -329,14 +329,19 @@ internal object IoBoundaryCompanionInspection {
         remoteInspector: DescendantProcessInspector,
     ): ZeroCopyFdMetadata? {
         val operands = ZeroCopySyscallInspector.fdOperandsFor(ctx.syscall, ctx.args) ?: return null
-        val inMeta = operands.inFd?.let { remoteInspector.inspectRemoteFd(descendant.tgid, ctx.tid, it, classifierConfig, null)?.toPublic() }
-        val outMeta =
+        val inRes = operands.inFd?.let { remoteInspector.inspectRemoteFd(descendant.tgid, ctx.tid, it, classifierConfig, null) }
+        val outRes =
             when {
                 operands.outFd == null -> null
-                operands.outFd == operands.inFd -> inMeta
-                else -> remoteInspector.inspectRemoteFd(descendant.tgid, ctx.tid, operands.outFd, classifierConfig, null)?.toPublic()
+                operands.outFd == operands.inFd -> inRes
+                else -> remoteInspector.inspectRemoteFd(descendant.tgid, ctx.tid, operands.outFd, classifierConfig, null)
             }
-        return ZeroCopyFdMetadata(inFdMeta = inMeta, outFdMeta = outMeta)
+        return ZeroCopyFdMetadata(
+            inFdMeta = inRes?.toPublic(),
+            outFdMeta = outRes?.toPublic(),
+            inUnreadable = inRes?.unreadableRemoteFd == true,
+            outUnreadable = outRes?.unreadableRemoteFd == true,
+        )
     }
 
     private fun selectStackProvider(

@@ -31,6 +31,11 @@ internal data class DescendantProcessRecord(
  * Tracks descendant child/grandchild processes inheriting `TestProfiler`'s `seccomp_unotify` filter,
  * inspects their open descriptors without polluting the host JVM's [FdDescriptorTable] cache, and
  * detects live orphaned subprocesses surviving scope close with PID-recycling and zombie immunity.
+ *
+ * Limitation: because grandchild affiliation walks `/proc/<tid>/status` `PPid:` lazily at the
+ * first trapped syscall, if a direct child exits before its forked grandchild hits a trapped
+ * syscall, Linux reparents the grandchild to PID 1 (or the nearest subreaper) and that grandchild
+ * may not be affiliated.
  */
 internal class DescendantProcessInspector(
     private val native: NativeEngine,
@@ -165,36 +170,41 @@ internal class DescendantProcessInspector(
         targetFd: Int,
         config: FdClassifierConfig,
         connectTarget: NetworkEndpoint?,
-    ): FdDescriptorTable.ObservedFdMetadataResult? {
+    ): FdDescriptorTable.ObservedFdMetadataResult {
         val linkTarget = readLinkOrNull(procRoot.resolve("$tid/fd/$targetFd"))
         val fdinfo = readStringOrNull(procRoot.resolve("$tid/fdinfo/$targetFd"))
-        if (linkTarget == null && fdinfo == null) return null
         val nonBlocking =
             fdinfo
                 ?.let(ExecFdLeakScanner::parseFdinfoFlagsOctal)
                 ?.let { (it and NativeConstants.O_NONBLOCK) != 0L }
                 ?: false
-        val isSocket = linkTarget != null && linkTarget.startsWith(SOCKET_LINK_PREFIX)
-        val kind = classifyFallbackLink(linkTarget, connectTarget, config)
-        val inode = if (linkTarget != null) parseBracketInode(linkTarget) else 0L
-        val path =
-            if (isSocket && connectTarget?.host?.startsWith(UNIX_HOST_PREFIX) == true) {
-                connectTarget.host.removePrefix(UNIX_HOST_PREFIX)
-            } else {
-                linkTarget
-            }
-        return FdDescriptorTable.ObservedFdMetadataResult(
-            fd = targetFd,
-            kind = kind,
-            nonBlocking = nonBlocking,
-            path = path,
-            peer = connectTarget,
-            soCookie = 0L,
-            device = 0L,
-            inode = inode,
-            domain = UNKNOWN_RAW,
-            sockType = UNKNOWN_RAW,
-        )
+        return if (linkTarget == null) {
+            FdDescriptorTable.ObservedFdMetadataResult.unreadableRemote(
+                fd = targetFd,
+                nonBlocking = nonBlocking,
+                peer = connectTarget,
+            )
+        } else {
+            val isSocket = linkTarget.startsWith(SOCKET_LINK_PREFIX)
+            val path =
+                if (isSocket && connectTarget?.host?.startsWith(UNIX_HOST_PREFIX) == true) {
+                    connectTarget.host.removePrefix(UNIX_HOST_PREFIX)
+                } else {
+                    linkTarget
+                }
+            FdDescriptorTable.ObservedFdMetadataResult(
+                fd = targetFd,
+                kind = classifyFallbackLink(linkTarget, connectTarget, config),
+                nonBlocking = nonBlocking,
+                path = path,
+                peer = connectTarget,
+                soCookie = 0L,
+                device = 0L,
+                inode = parseBracketInode(linkTarget),
+                domain = UNKNOWN_RAW,
+                sockType = UNKNOWN_RAW,
+            )
+        }
     }
 
     private fun classifyFallbackLink(
@@ -345,7 +355,7 @@ internal class DescendantProcessInspector(
                 val tokens =
                     line
                         .substring(closeParen + 1)
-                        .trimStart()
+                        .trim()
                         .split(' ')
                         .filter { it.isNotEmpty() }
                 val state = if (tokens.size > STAT_STARTTIME_INDEX) tokens[0].singleOrNull() else null

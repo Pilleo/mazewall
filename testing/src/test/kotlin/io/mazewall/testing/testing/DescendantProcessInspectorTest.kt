@@ -23,6 +23,7 @@ import io.mazewall.testing.internal.testing.DescendantProcessInspector
 import io.mazewall.testing.internal.testing.FdClassifierConfig
 import io.mazewall.testing.internal.testing.FdDescriptorTable
 import io.mazewall.testing.internal.testing.InspectedNotifContext
+import io.mazewall.testing.internal.testing.IoBoundaryCompanionInspection
 import io.mazewall.testing.internal.testing.IoBoundaryEvaluator
 import io.mazewall.testing.internal.testing.PayloadMemoryReader
 import io.mazewall.testing.internal.testing.ViolationDiagnostics
@@ -474,6 +475,207 @@ class DescendantProcessInspectorTest {
             assertEquals(
                 "<descendant>",
                 orphans
+                    .single()
+                    .stackTrace
+                    .first()
+                    .className,
+            )
+        } finally {
+            ActiveTaskRegistry.clearForTest()
+        }
+    }
+
+    @Test
+    fun `parseProcStat accepts line ending right after field 22 with trailing whitespace`() {
+        val after =
+            buildList {
+                add("R") // field 3
+                add("1000") // field 4
+                repeat(17) { add("0") } // fields 5..21
+                add("445566") // field 22 (starttime)
+            }.joinToString(" ")
+        val parsed = DescendantProcessInspector.parseProcStat("3141 (worker) $after  \n")
+        assertNotNull(parsed)
+        assertEquals("worker", parsed!!.comm)
+        assertEquals('R', parsed.state)
+        assertEquals(445566L, parsed.startTimeTicks)
+    }
+
+    @Test
+    fun `unreadable remote fd fallback fails closed for network, disk io, and disk write rules`() {
+        ActiveTaskRegistry.clearForTest()
+        val engine = MockNativeEngine()
+        engine.process.onPidfdOpen = { _, _ -> LinuxNative.SyscallResult.Error(NativeConstants.EPERM, -1L) }
+        val fdTable = FdDescriptorTable(engine)
+        val files =
+            mapOf(
+                "/proc/99902/status" to statusText(tgid = 99902, ppid = 1000),
+                "/proc/99902/stat" to buildStatLine(99902, "mystery", 'S', 1000, 8888L),
+                "/proc/99902/fdinfo/8" to "pos:\t0\nflags:\t02004002\n",
+            )
+        val inspector =
+            DescendantProcessInspector(
+                native = engine,
+                fdTable = fdTable,
+                hostPid = 1000,
+                readString = { path -> files[path.toString()] ?: throw IOException("missing $path") },
+                readSymbolicLink = { path -> throw IOException("unreadable link $path") },
+            )
+        val fdinfoOnly = inspector.inspectRemoteFd(99902, 99902, 8, FdClassifierConfig(), null)
+        assertNotNull(fdinfoOnly)
+        assertTrue(fdinfoOnly!!.unreadableRemoteFd)
+        assertEquals(FdKind.OTHER, fdinfoOnly.kind)
+        assertTrue(fdinfoOnly.nonBlocking)
+        assertEquals(-1, fdinfoOnly.domain)
+        assertEquals(-1, fdinfoOnly.sockType)
+
+        val bothMissing = inspector.inspectRemoteFd(99902, 99902, 9, FdClassifierConfig(), null)
+        assertNotNull(bothMissing)
+        assertTrue(bothMissing!!.unreadableRemoteFd)
+        assertEquals(FdKind.OTHER, bothMissing.kind)
+        assertEquals(-1, bothMissing.domain)
+        assertEquals(-1, bothMissing.sockType)
+
+        val reader = PayloadMemoryReader(TraceeMemoryReader.captured(engine))
+        val arch = Arch.current()
+        val startNanos = AtomicLong(System.nanoTime())
+        try {
+            ActiveTaskRegistry.openScope().use { scope ->
+                val netSpec =
+                    IoBoundarySpec
+                        .builder()
+                        .forbidExternalNetwork(true)
+                        .inspectDescendantProcesses(true)
+                        .build()
+                val netEval = IoBoundaryEvaluator(spec = netSpec, descendantInspector = inspector)
+                val readFd9Ctx = InspectedNotifContext(1L, 99902, Syscall.READ, Syscall.READ.numberFor(arch), longArrayOf(9L, 0L, 16L), engine, fdTable, reader)
+                IoBoundaryCompanionInspection.inspectAndEvaluate(readFd9Ctx, scope.scopeId, FdClassifierConfig(), netEval, netSpec, startNanos, afterClose = false)
+                netEval.onCommit(1L, valid = true)
+                assertEquals(listOf(ViolationRule.FORBID_EXTERNAL_NETWORK), netEval.violations().map { it.rule })
+
+                val diskSpec =
+                    IoBoundarySpec
+                        .builder()
+                        .forbidDiskIo(true)
+                        .inspectDescendantProcesses(true)
+                        .build()
+                val diskEval = IoBoundaryEvaluator(spec = diskSpec, descendantInspector = inspector)
+                val readFd8Ctx = InspectedNotifContext(2L, 99902, Syscall.READ, Syscall.READ.numberFor(arch), longArrayOf(8L, 0L, 16L), engine, fdTable, reader)
+                IoBoundaryCompanionInspection.inspectAndEvaluate(readFd8Ctx, scope.scopeId, FdClassifierConfig(), diskEval, diskSpec, startNanos, afterClose = false)
+                diskEval.onCommit(2L, valid = true)
+                assertEquals(listOf(ViolationRule.FORBID_DISK_IO), diskEval.violations().map { it.rule })
+
+                val writeOnlySpec =
+                    IoBoundarySpec
+                        .builder()
+                        .forbidDiskWritesOnly(true)
+                        .inspectDescendantProcesses(true)
+                        .build()
+                val writeOnlyEval = IoBoundaryEvaluator(spec = writeOnlySpec, descendantInspector = inspector)
+                IoBoundaryCompanionInspection.inspectAndEvaluate(readFd8Ctx, scope.scopeId, FdClassifierConfig(), writeOnlyEval, writeOnlySpec, startNanos, afterClose = false)
+                writeOnlyEval.onCommit(2L, valid = true)
+                assertTrue(writeOnlyEval.violations().isEmpty(), "Read-only op must not trigger FORBID_DISK_WRITE: ${writeOnlyEval.violations()}")
+
+                val writeFd8Ctx = InspectedNotifContext(3L, 99902, Syscall.WRITE, Syscall.WRITE.numberFor(arch), longArrayOf(8L, 0L, 16L), engine, fdTable, reader)
+                IoBoundaryCompanionInspection.inspectAndEvaluate(writeFd8Ctx, scope.scopeId, FdClassifierConfig(), writeOnlyEval, writeOnlySpec, startNanos, afterClose = false)
+                writeOnlyEval.onCommit(3L, valid = true)
+                assertEquals(listOf(ViolationRule.FORBID_DISK_WRITE), writeOnlyEval.violations().map { it.rule })
+                assertEquals(0, fdTable.cacheSizeForTest())
+                assertEquals(0, fdTable.rememberedTargetCountForTest())
+            }
+        } finally {
+            ActiveTaskRegistry.clearForTest()
+        }
+    }
+
+    @Test
+    fun `inspectAndEvaluate routes descendant sendfile through inspectRemoteFd without polluting host cache`() {
+        ActiveTaskRegistry.clearForTest()
+        val openedTargets = mutableListOf<Int>()
+        val closedFds = mutableListOf<Int>()
+        val nextDup = AtomicInteger(70)
+        val fs =
+            object : MockNativeFileSystem() {
+                override fun readlink(
+                    path: ManagedSegment,
+                    buf: ManagedSegment,
+                    bufsiz: Long,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = throw AssertionError("descendant sendfile must NOT readlink /proc/self/fd")
+            }
+        val engine = MockNativeEngine(fileSystem = fs)
+        engine.process.onPidfdOpen = { pid, _ ->
+            assertEquals(99903, pid)
+            LinuxNative.SyscallResult.Success(nextDup.getAndIncrement().toLong())
+        }
+        engine.process.onPidfdGetFd = { _, targetFd, _ ->
+            openedTargets += targetFd
+            LinuxNative.SyscallResult.Success(nextDup.getAndIncrement().toLong())
+        }
+        fs.onClose = { fd ->
+            closedFds += fd.value
+            LinuxNative.SyscallResult.Success(0L)
+        }
+        fs.onFstat = { _, buf ->
+            buf.writeLong(Layouts.STAT_DEV_OFFSET, 1L)
+            buf.writeLong(Layouts.STAT_INO_OFFSET, 505L)
+            buf.writeInt(Layouts.STAT_MODE_OFFSET, NativeConstants.S_IFREG or 0x1A4)
+            LinuxNative.SyscallResult.Success(0L)
+        }
+        val fdTable = FdDescriptorTable(engine)
+        val files =
+            mapOf(
+                "/proc/99903/status" to statusText(tgid = 99903, ppid = 1000),
+                "/proc/99903/stat" to buildStatLine(99903, "copycat", 'S', 1000, 9999L),
+            )
+        val links =
+            mapOf(
+                "/proc/99903/fd/4" to "/tmp/in.dat",
+                "/proc/99903/fd/5" to "/tmp/out.dat",
+            )
+        val inspector =
+            DescendantProcessInspector(
+                native = engine,
+                fdTable = fdTable,
+                hostPid = 1000,
+                readString = { path -> files[path.toString()] ?: throw IOException("missing $path") },
+                readSymbolicLink = { path -> Path.of(links[path.toString()] ?: throw IOException("missing $path")) },
+            )
+        val spec =
+            IoBoundarySpec
+                .builder()
+                .scopeName("descendant-sendfile")
+                .forbidDiskWritesOnly(true)
+                .inspectDescendantProcesses(true)
+                .build()
+        val evaluator = IoBoundaryEvaluator(spec = spec, descendantInspector = inspector)
+        val reader = PayloadMemoryReader(TraceeMemoryReader.captured(engine))
+        val arch = Arch.current()
+        val startNanos = AtomicLong(System.nanoTime())
+        try {
+            ActiveTaskRegistry.openScope().use { scope ->
+                val ctx =
+                    InspectedNotifContext(
+                        notifId = 10L,
+                        tid = 99903,
+                        syscall = Syscall.SENDFILE,
+                        syscallNumber = Syscall.SENDFILE.numberFor(arch),
+                        args = longArrayOf(5L, 4L, 0L, 128L),
+                        native = engine,
+                        fdTable = fdTable,
+                        payloadReader = reader,
+                    )
+                IoBoundaryCompanionInspection.inspectAndEvaluate(ctx, scope.scopeId, FdClassifierConfig(), evaluator, spec, startNanos, afterClose = false)
+                evaluator.onCommit(10L, valid = true)
+            }
+            assertEquals(listOf(4, 5), openedTargets)
+            assertEquals(4, closedFds.size, "Expected pidfd + dupFd closed for both sendfile operands: $closedFds")
+            assertEquals(0, fdTable.cacheSizeForTest())
+            assertEquals(0, fdTable.rememberedTargetCountForTest())
+            val writes = evaluator.violations().filter { it.rule == ViolationRule.FORBID_DISK_WRITE }
+            assertEquals(1, writes.size, "Expected FORBID_DISK_WRITE on /tmp/out.dat: ${evaluator.violations()}")
+            assertEquals(
+                "<descendant>",
+                writes
                     .single()
                     .stackTrace
                     .first()

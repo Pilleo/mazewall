@@ -39,11 +39,15 @@ internal object IoBoundaryDiskFilter {
         allowedGrantedDescriptors: Set<GrantedDescriptorIdentity> = emptySet(),
     ): ResolvedFdRole? =
         roles.firstOrNull { role ->
-            val path = role.meta.path ?: if (roles.size == 1) obs.pathOperand else null
-            isForbiddenDiskKind(ZeroCopySyscallInspector.classifyDiskFdKind(obs.syscall, role.meta), role.isWriteRole, spec) &&
-                !isAllowedReadWritePath(path, allowedReadWritePrefixes) &&
-                !isAllowedReadOnlyPath(path, role.isWriteRole, allowedReadOnlyPrefixes) &&
-                !isAllowedGrantedRead(role.meta, role.isWriteRole, allowedGrantedDescriptors)
+            if (role.isUnreadableRemoteFd) {
+                true
+            } else {
+                val path = role.meta.path ?: if (roles.size == 1) obs.pathOperand else null
+                isForbiddenDiskKind(ZeroCopySyscallInspector.classifyDiskFdKind(obs.syscall, role.meta), role.isWriteRole, spec) &&
+                    !isAllowedReadWritePath(path, allowedReadWritePrefixes) &&
+                    !isAllowedReadOnlyPath(path, role.isWriteRole, allowedReadOnlyPrefixes) &&
+                    !isAllowedGrantedRead(role.meta, role.isWriteRole, allowedGrantedDescriptors)
+            }
         }
 
     fun isAllowedReadWritePath(
@@ -207,6 +211,7 @@ internal data class IoEffectMeta(
     val openFlagsUnreadable: Boolean = false,
     val procSelfFdReopenIdentity: GrantedDescriptorIdentity? = null,
     val hasAtEmptyPathFlag: Boolean = false,
+    val hasUnreadableRemoteFd: Boolean = false,
 )
 
 internal class IoEventMeta(
