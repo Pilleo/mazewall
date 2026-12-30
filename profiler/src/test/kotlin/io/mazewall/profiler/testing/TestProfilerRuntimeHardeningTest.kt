@@ -404,19 +404,14 @@ class TestProfilerRuntimeHardeningTest {
         val fstatCalls = AtomicInteger(0)
         val fcntlSetflCalls = AtomicInteger(0)
         val fdFlags = java.util.concurrent.ConcurrentHashMap<Int, Long>()
-        val fstatEnabled = AtomicBoolean(true)
         fs.onFstat = { fd, statBuf ->
-            if (!fstatEnabled.get()) {
-                LinuxNative.SyscallResult.Error(NativeConstants.ENOSYS, -1L)
-            } else {
-                fstatCalls.incrementAndGet()
-                val isWarmSock = fd.value.toLong() == WARM_SOCKET_FD
-                val mode = if (isWarmSock) NativeConstants.S_IFSOCK else NativeConstants.S_IFREG
-                statBuf.writeLong(Layouts.STAT_DEV_OFFSET, 1L)
-                statBuf.writeLong(Layouts.STAT_INO_OFFSET, 100L + fd.value.toLong())
-                statBuf.writeInt(Layouts.STAT_MODE_OFFSET, mode)
-                LinuxNative.SyscallResult.Success(0L)
-            }
+            fstatCalls.incrementAndGet()
+            val isWarmSock = fd.value.toLong() == WARM_SOCKET_FD
+            val mode = if (isWarmSock) NativeConstants.S_IFSOCK else NativeConstants.S_IFREG
+            statBuf.writeLong(Layouts.STAT_DEV_OFFSET, 1L)
+            statBuf.writeLong(Layouts.STAT_INO_OFFSET, 100L + fd.value.toLong())
+            statBuf.writeInt(Layouts.STAT_MODE_OFFSET, mode)
+            LinuxNative.SyscallResult.Success(0L)
         }
         val engine =
             createStubBridgeEngine(
@@ -460,13 +455,8 @@ class TestProfilerRuntimeHardeningTest {
             .prewarmInspectorRuntime(engine, arch, fdTable, payloadReader, engine.process.gettid().value)
         assertTrue(fstatCalls.get() > 0, "Expected prewarm to populate fdTable via fstat")
         assertTrue(fcntlSetflCalls.get() > 0, "Expected prewarm to toggle O_NONBLOCK via fcntl(F_SETFL)")
-        fstatEnabled.set(false)
-        val config =
-            io.mazewall.profiler.internal.testing
-                .FdClassifierConfig()
-        assertNull(fdTable.inspectMetadata(WARM_SOCKET_FD.toInt(), config))
-        assertNull(fdTable.inspectMetadata(0, config))
-        assertNull(fdTable.inspectMetadata(1, config))
+        assertEquals(0, fdTable.cacheSizeForTest(), "Expected prewarm to clear FdDescriptorTable cache")
+        assertEquals(0, fdTable.rememberedTargetCountForTest(), "Expected prewarm to clear FdDescriptorTable remembered targets")
         assertEquals(
             0L,
             io.mazewall.profiler.internal.testing.ActiveTaskRegistry

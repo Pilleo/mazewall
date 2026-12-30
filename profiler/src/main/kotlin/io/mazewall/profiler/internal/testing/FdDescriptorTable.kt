@@ -112,6 +112,10 @@ internal class FdDescriptorTable(
         lastObservedTarget.clear()
     }
 
+    internal fun cacheSizeForTest(): Int = cache.size
+
+    internal fun rememberedTargetCountForTest(): Int = lastObservedTarget.size
+
     private fun resolveEffectivePeer(
         fd: Int,
         facts: RawFdFacts,
