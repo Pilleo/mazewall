@@ -97,39 +97,49 @@ private:
 bool hash_jstring_path(JNIEnv* env, jstring name, uint8_t out_digest[32]) noexcept {
     if (env == nullptr || name == nullptr || env->ExceptionCheck()) return false;
     const jsize utf16_len = env->GetStringLength(name);
-    if (utf16_len <= 0 || env->ExceptionCheck()) return false;
-    const jsize utf8_len = env->GetStringUTFLength(name);
-    if (utf8_len <= 0 || utf8_len > 4095 || env->ExceptionCheck()) return false;
-    const char* mutf8 = env->GetStringUTFChars(name, nullptr);
-    if (mutf8 == nullptr || env->ExceptionCheck()) {
-        if (mutf8 != nullptr) env->ReleaseStringUTFChars(name, mutf8);
-        return false;
-    }
-    const auto len = static_cast<std::size_t>(utf8_len);
-    bool valid = true;
-    for (std::size_t i = 0; i < len; ++i) {
-        const auto c = static_cast<unsigned char>(mutf8[i]);
-        if (c == 0x00u) {
-            valid = false;
-            break;
+    if (utf16_len <= 0 || utf16_len > 4095 || env->ExceptionCheck()) return false;
+    std::array<jchar, 4095> utf16{};
+    env->GetStringRegion(name, 0, utf16_len, utf16.data());
+    if (env->ExceptionCheck()) return false;
+
+    std::array<std::uint8_t, 4095> utf8{};
+    std::size_t out_len = 0;
+    for (jsize i = 0; i < utf16_len; ++i) {
+        std::uint32_t cp = utf16[static_cast<std::size_t>(i)];
+        if (cp >= 0xD800u && cp <= 0xDBFFu) {
+            if (i + 1 >= utf16_len) return false;
+            const std::uint32_t low = utf16[static_cast<std::size_t>(++i)];
+            if (low < 0xDC00u || low > 0xDFFFu) return false;
+            cp = 0x10000u + ((cp - 0xD800u) << 10) + (low - 0xDC00u);
+        } else if (cp >= 0xDC00u && cp <= 0xDFFFu) {
+            return false; // Unpaired low surrogate -> fail closed (never '?' substitute).
         }
-        // Reject MUTF-8 overlong NUL (0xC0 0x80).
-        if (c == 0xC0u && i + 1 < len && static_cast<unsigned char>(mutf8[i + 1]) == 0x80u) {
-            valid = false;
-            break;
-        }
-    }
-    if (valid) {
-        mazewall::profiler::integrity::Sha256 sha;
-        std::array<std::uint8_t, 32> digest{};
-        if (sha.update(reinterpret_cast<const std::uint8_t*>(mutf8), len) && sha.finish(digest)) {
-            std::memcpy(out_digest, digest.data(), digest.size());
+        if (cp == 0u) return false;
+        if (cp < 0x80u) {
+            if (out_len + 1 > utf8.size()) return false;
+            utf8[out_len++] = static_cast<std::uint8_t>(cp);
+        } else if (cp < 0x800u) {
+            if (out_len + 2 > utf8.size()) return false;
+            utf8[out_len++] = static_cast<std::uint8_t>(0xC0u | (cp >> 6));
+            utf8[out_len++] = static_cast<std::uint8_t>(0x80u | (cp & 0x3Fu));
+        } else if (cp < 0x10000u) {
+            if (out_len + 3 > utf8.size()) return false;
+            utf8[out_len++] = static_cast<std::uint8_t>(0xE0u | (cp >> 12));
+            utf8[out_len++] = static_cast<std::uint8_t>(0x80u | ((cp >> 6) & 0x3Fu));
+            utf8[out_len++] = static_cast<std::uint8_t>(0x80u | (cp & 0x3Fu));
         } else {
-            valid = false;
+            if (out_len + 4 > utf8.size()) return false;
+            utf8[out_len++] = static_cast<std::uint8_t>(0xF0u | (cp >> 18));
+            utf8[out_len++] = static_cast<std::uint8_t>(0x80u | ((cp >> 12) & 0x3Fu));
+            utf8[out_len++] = static_cast<std::uint8_t>(0x80u | ((cp >> 6) & 0x3Fu));
+            utf8[out_len++] = static_cast<std::uint8_t>(0x80u | (cp & 0x3Fu));
         }
     }
-    env->ReleaseStringUTFChars(name, mutf8);
-    return valid;
+    mazewall::profiler::integrity::Sha256 sha;
+    std::array<std::uint8_t, 32> digest{};
+    if (!sha.update(utf8.data(), out_len) || !sha.finish(digest)) return false;
+    std::memcpy(out_digest, digest.data(), digest.size());
+    return true;
 }
 
 jint JNICALL proxy_unix_open0(JNIEnv* env, jclass owner, jlong path, jint flags, jint mode) {
@@ -187,6 +197,7 @@ jint JNICALL proxy_unix_openat0(JNIEnv* env, jclass owner, jint dirfd, jlong pat
 }
 
 void JNICALL proxy_fis_open0(JNIEnv* env, jobject thiz, jstring name) {
+    const int entry_errno = errno;
     mazewall::live::Arguments arguments{};
     const bool valid = hash_jstring_path(env, name, arguments.path_sha256);
     if (valid) {
@@ -194,7 +205,6 @@ void JNICALL proxy_fis_open0(JNIEnv* env, jobject thiz, jstring name) {
         arguments.flags_bits = static_cast<uint32_t>(O_RDONLY);
         arguments.mode_bits = 0u;
     }
-    const int entry_errno = errno;
     int original_errno;
     {
         LiveInvocationScope invocation(env, mazewall::live::kBindingFisOpen0, arguments, valid);
@@ -210,6 +220,7 @@ void JNICALL proxy_fis_open0(JNIEnv* env, jobject thiz, jstring name) {
 }
 
 void JNICALL proxy_fos_open0(JNIEnv* env, jobject thiz, jstring name, jboolean append) {
+    const int entry_errno = errno;
     mazewall::live::Arguments arguments{};
     const bool valid = hash_jstring_path(env, name, arguments.path_sha256);
     if (valid) {
@@ -218,7 +229,6 @@ void JNICALL proxy_fos_open0(JNIEnv* env, jobject thiz, jstring name, jboolean a
         arguments.flags_bits = static_cast<uint32_t>(flags);
         arguments.mode_bits = mazewall::live::effective_open_mode(flags, 0666);
     }
-    const int entry_errno = errno;
     int original_errno;
     {
         LiveInvocationScope invocation(env, mazewall::live::kBindingFosOpen0, arguments, valid);
@@ -234,8 +244,9 @@ void JNICALL proxy_fos_open0(JNIEnv* env, jobject thiz, jstring name, jboolean a
 }
 
 void JNICALL proxy_raf_open0(JNIEnv* env, jobject thiz, jstring name, jint raf_mode) {
+    const int entry_errno = errno;
     mazewall::live::Arguments arguments{};
-    const bool mode_valid = (raf_mode & ~0xF) == 0 && ((raf_mode & 3) == 1 || (raf_mode & 3) == 2);
+    const bool mode_valid = raf_mode == 1 || raf_mode == 2 || raf_mode == 6 || raf_mode == 10;
     const bool valid = mode_valid && hash_jstring_path(env, name, arguments.path_sha256);
     if (valid) {
         const jint flags = ((raf_mode & 2) != 0 ? (O_RDWR | O_CREAT) : O_RDONLY)
@@ -245,7 +256,6 @@ void JNICALL proxy_raf_open0(JNIEnv* env, jobject thiz, jstring name, jint raf_m
         arguments.flags_bits = static_cast<uint32_t>(flags);
         arguments.mode_bits = mazewall::live::effective_open_mode(flags, 0666);
     }
-    const int entry_errno = errno;
     int original_errno;
     {
         LiveInvocationScope invocation(env, mazewall::live::kBindingRafOpen0, arguments, valid);

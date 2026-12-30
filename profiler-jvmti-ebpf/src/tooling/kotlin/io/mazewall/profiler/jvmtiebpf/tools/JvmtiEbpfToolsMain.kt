@@ -26,7 +26,7 @@ private const val EXIT_SERIALIZATION_ERROR = 4
 private const val EXIT_ILLEGAL_STATE = 5
 
 private const val USAGE: String =
-    "usage: artifacts-lock --entry <owner#name(desc)ret> [--read-root <dir>] [--live-dir <dir>] " +
+    "usage: artifacts-lock --entry <owner#name(desc)ret> [--read-root <dir>] [--write-root <dir>] [--live-dir <dir>] " +
         "[--module-jar <role=abs-path>]... --class-jar <role=abs-path>... --out <pinned-artifacts.json>" +
         " | agent-run --agent <so> [--artifacts <pinned-artifacts.json>] [--mode <ebpf|jvmti-only|jvmti-usernotif>] " +
         "[--definitions <file>] [--capture-profile <profile>] [--classpath <entry>]... --out <report.json> -- <java> [args]" +
@@ -34,7 +34,7 @@ private const val USAGE: String =
         "[--classpath <abs-entry>]... [--working-dir <abs-dir>] [--timeout-seconds <1..3600>] " +
         "--out <abs-profile.json> -- <abs-executable> [args...]" +
         " | corridor-plan --profile <doc.json> " +
-        "(--artifacts <pinned-artifacts.json> | --entry <owner#name(desc)ret> --pin-jar <[label=]jar>... [--read-root <dir>]) " +
+        "(--artifacts <pinned-artifacts.json> | --entry <owner#name(desc)ret> --pin-jar <[label=]jar>... [--read-root <dir>] [--write-root <dir>]) " +
         "[--no-canonical-path] --out <plan.json>" +
         " | corridor-plan --verify <plan.json> " +
         "(--artifacts <pinned-artifacts.json> [--sha256 <hex> | --sha256-file <abs>] " +

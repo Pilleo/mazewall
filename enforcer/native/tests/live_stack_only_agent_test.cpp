@@ -705,6 +705,128 @@ void early_bind_phase() {
     });
 }
 
+struct MockJString {
+    std::vector<jchar> units;
+};
+
+jsize JNICALL mock_get_string_length(JNIEnv*, jstring str) {
+    errno = EDOM;
+    if (!str) return 0;
+    return static_cast<jsize>(reinterpret_cast<const MockJString*>(str)->units.size());
+}
+
+void JNICALL mock_get_string_region(JNIEnv*, jstring str, jsize start, jsize len, jchar* buf) {
+    errno = EDOM;
+    const auto& units = reinterpret_cast<const MockJString*>(str)->units;
+    assert(start >= 0 && len >= 0 && static_cast<std::size_t>(start + len) <= units.size());
+    std::memcpy(buf, units.data() + start, static_cast<std::size_t>(len) * sizeof(jchar));
+}
+
+std::array<uint8_t, 32> expected_sha256_bytes(const std::vector<uint8_t>& bytes) {
+    mazewall::profiler::integrity::Sha256 sha;
+    std::array<uint8_t, 32> digest{};
+    assert(sha.update(bytes.data(), bytes.size()) && sha.finish(digest));
+    return digest;
+}
+
+void path_digest_utf8_and_errno() {
+    JNINativeInterface_ table{};
+    table.ExceptionCheck = exception_check;
+    table.GetStringLength = mock_get_string_length;
+    table.GetStringRegion = mock_get_string_region;
+    JNIEnv env{&table};
+    pending_exception = false;
+
+    auto check_valid = [&](const std::vector<jchar>& units, const std::vector<uint8_t>& utf8) {
+        MockJString ms{units};
+        uint8_t actual[32]{};
+        assert(hash_jstring_path(&env, reinterpret_cast<jstring>(&ms), actual));
+        const auto expected = expected_sha256_bytes(utf8);
+        assert(std::memcmp(actual, expected.data(), 32) == 0);
+    };
+    auto check_invalid = [&](const std::vector<jchar>& units) {
+        MockJString ms{units};
+        uint8_t actual[32]{};
+        assert(!hash_jstring_path(&env, reinterpret_cast<jstring>(&ms), actual));
+    };
+
+    // ASCII and 2/3-byte BMP
+    check_valid({'/', 'a', '/', 0x00E9, '/', 0x20AC}, {'/', 'a', '/', 0xC3, 0xA9, '/', 0xE2, 0x82, 0xAC});
+    // Non-BMP surrogate pairs: U+10000, U+1F512 (🔒), U+10FFFF
+    check_valid({0xD800, 0xDC00}, {0xF0, 0x90, 0x80, 0x80});
+    check_valid({'/', 0xD83D, 0xDD12, '.', 't'}, {'/', 0xF0, 0x9F, 0x94, 0x92, '.', 't'});
+    check_valid({0xDBFF, 0xDFFF}, {0xF4, 0x8F, 0xBF, 0xBF});
+
+    // Exact 4095-byte UTF-8 accept vs 4096-byte reject (3-byte and 4-byte boundary checks)
+    std::vector<jchar> units_4095_bmp(1365, 0x20AC); // 1365 * 3 == 4095
+    std::vector<uint8_t> utf8_4095_bmp;
+    utf8_4095_bmp.reserve(4095);
+    for (int i = 0; i < 1365; ++i) {
+        utf8_4095_bmp.push_back(0xE2);
+        utf8_4095_bmp.push_back(0x82);
+        utf8_4095_bmp.push_back(0xAC);
+    }
+    check_valid(units_4095_bmp, utf8_4095_bmp);
+    auto units_4098_bmp = units_4095_bmp;
+    units_4098_bmp.push_back(0x20AC);
+    check_invalid(units_4098_bmp);
+    auto units_4096_bmp = units_4095_bmp;
+    units_4096_bmp.push_back('x');
+    check_invalid(units_4096_bmp);
+
+    // 4-byte non-BMP overflow check (1023 * 4 + 3 = 4095 OK; + 4 = 4096 rejected)
+    std::vector<jchar> units_4095_nonbmp;
+    std::vector<uint8_t> utf8_4095_nonbmp;
+    for (int i = 0; i < 1023; ++i) {
+        units_4095_nonbmp.push_back(0xD83D);
+        units_4095_nonbmp.push_back(0xDD12);
+        utf8_4095_nonbmp.push_back(0xF0);
+        utf8_4095_nonbmp.push_back(0x9F);
+        utf8_4095_nonbmp.push_back(0x94);
+        utf8_4095_nonbmp.push_back(0x92);
+    }
+    units_4095_nonbmp.push_back(0x20AC);
+    utf8_4095_nonbmp.push_back(0xE2);
+    utf8_4095_nonbmp.push_back(0x82);
+    utf8_4095_nonbmp.push_back(0xAC);
+    check_valid(units_4095_nonbmp, utf8_4095_nonbmp);
+    units_4095_nonbmp.back() = 0xD83D;
+    units_4095_nonbmp.push_back(0xDD12);
+    check_invalid(units_4095_nonbmp);
+
+    // Invalid inputs must fail closed
+    uint8_t null_digest[32]{};
+    assert(!hash_jstring_path(&env, nullptr, null_digest));
+    check_invalid({});
+    check_invalid({'/', 'a', 0, 'b'});           // embedded NUL
+    check_invalid({0xD83D});                     // lone high surrogate
+    check_invalid({0xDD12});                     // lone low surrogate
+    check_invalid({0xD83D, 'a'});                // high surrogate followed by non-low
+    check_invalid({0xD83D, 0xD83D});             // high surrogate followed by high surrogate
+
+    // entry_errno must be preserved across hash_jstring_path (which sets errno = EDOM in mocks)
+    static int observed_entry_errno = 0;
+    original_fis_open0.store([](JNIEnv*, jobject, jstring) { observed_entry_errno = errno; errno = EIO; });
+    original_fos_open0.store([](JNIEnv*, jobject, jstring, jboolean) { observed_entry_errno = errno; errno = EIO; });
+    original_raf_open0.store([](JNIEnv*, jobject, jstring, jint) { observed_entry_errno = errno; errno = EIO; });
+    MockJString ok_path{{'/', 'a'}};
+
+    observed_entry_errno = 0;
+    errno = ENOENT;
+    proxy_fis_open0(&env, nullptr, reinterpret_cast<jstring>(&ok_path));
+    assert(observed_entry_errno == ENOENT && errno == EIO);
+
+    observed_entry_errno = 0;
+    errno = EAGAIN;
+    proxy_fos_open0(&env, nullptr, reinterpret_cast<jstring>(&ok_path), JNI_FALSE);
+    assert(observed_entry_errno == EAGAIN && errno == EIO);
+
+    observed_entry_errno = 0;
+    errno = EPERM;
+    proxy_raf_open0(&env, nullptr, reinterpret_cast<jstring>(&ok_path), 1);
+    assert(observed_entry_errno == EPERM && errno == EIO);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -718,7 +840,7 @@ int main(int argc, char** argv) {
     assert(argc == 2);
     if (std::strcmp(argv[1], "options") == 0) options();
     else if (std::strcmp(argv[1], "startup") == 0) startup();
-    else if (std::strcmp(argv[1], "bind-exclusion") == 0) { bind_exclusion(); early_bind_phase(); }
+    else if (std::strcmp(argv[1], "bind-exclusion") == 0) { bind_exclusion(); early_bind_phase(); path_digest_utf8_and_errno(); }
     else if (std::strcmp(argv[1], "guard") == 0) guard_outcomes();
     else if (std::strncmp(argv[1], "guard-component", 15) == 0) {
         component_openat = std::strcmp(argv[1], "guard-component-openat0") == 0;

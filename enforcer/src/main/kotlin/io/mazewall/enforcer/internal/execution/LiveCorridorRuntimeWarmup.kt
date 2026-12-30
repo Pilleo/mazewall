@@ -6,6 +6,7 @@ import io.mazewall.enforcer.api.InstallationEnvironment
 import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.platform.engine.LinuxNative
 import java.io.FileInputStream
+import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.lang.management.ManagementFactory
@@ -59,6 +60,11 @@ internal object LiveCorridorRuntimeWarmup {
             Files.newInputStream(ENOENT_PROBE_PATH).close()
         } catch (_: NoSuchFileException) {
             // Expected ENOENT during warmup.
+        }
+        try {
+            FileInputStream(ENOENT_PROBE_PATH.toFile()).use { }
+        } catch (_: FileNotFoundException) {
+            // Expected ENOENT during warmup (resolves libjava __errno_location lazy PLT slot).
         }
         val _ = LinuxNative.snapshot()
         val _ = InstallationEnvironment.capture()

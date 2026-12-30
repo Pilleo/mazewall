@@ -57,6 +57,23 @@ int main(int argc, char** argv) {
         std::cerr << "expected >=2 modulepath and >=1 classpath entries\n";
         return 1;
     }
+    if (manifest.bindings.size() != 5 || manifest.dependencies.size() < 12) {
+        std::cerr << "expected 5 bindings and >=12 dependencies, got bindings="
+                  << manifest.bindings.size() << " deps=" << manifest.dependencies.size() << "\n";
+        return 1;
+    }
+    std::size_t libjava_libc_deps = 0;
+    for (const auto& dep : manifest.dependencies) {
+        if (dep.owner_index < manifest.artifacts.size() && dep.target_index < manifest.artifacts.size()
+                && manifest.artifacts[dep.owner_index].role_name == "libjava"
+                && manifest.artifacts[dep.target_index].role_name == "libc") {
+            ++libjava_libc_deps;
+        }
+    }
+    if (libjava_libc_deps < 2) {
+        std::cerr << "expected >=2 libjava->libc dependencies, got " << libjava_libc_deps << "\n";
+        return 1;
+    }
     if (!expected_plan_path.empty()) {
         bool found = false;
         for (const auto& art : manifest.artifacts) {

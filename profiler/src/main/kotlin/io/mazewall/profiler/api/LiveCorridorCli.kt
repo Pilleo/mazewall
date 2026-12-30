@@ -21,13 +21,13 @@ public object LiveCorridorCli {
     private const val VERSION_STRING = "live-corridor-cli-1"
 
     internal const val USAGE: String =
-        "usage: artifacts-lock --entry <owner#name(desc)ret> [--read-root <dir>] [--live-dir <dir>] " +
+        "usage: artifacts-lock --entry <owner#name(desc)ret> [--read-root <dir>] [--write-root <dir>] [--live-dir <dir>] " +
             "[--module-jar <role=abs-path>]... --class-jar <role=abs-path>... --out <pinned-artifacts.json>" +
             " | corridor-seed --agent <abs-libmazewall_stack_slot.so> [--artifacts <pinned-artifacts.json>] " +
             "[--classpath <abs-entry>]... [--working-dir <abs-dir>] [--timeout-seconds <1..3600>] " +
             "--out <abs-profile.json> -- <abs-executable> [args...]" +
             " | corridor-plan --profile <doc.json> " +
-            "(--artifacts <pinned-artifacts.json> | --entry <owner#name(desc)ret> --pin-jar <[label=]jar>... [--read-root <dir>]) " +
+            "(--artifacts <pinned-artifacts.json> | --entry <owner#name(desc)ret> --pin-jar <[label=]jar>... [--read-root <dir>] [--write-root <dir>]) " +
             "[--no-canonical-path] --out <plan.json>" +
             " | corridor-plan --verify <plan.json> " +
             "(--artifacts <pinned-artifacts.json> [--sha256 <hex> | --sha256-file <abs>] " +

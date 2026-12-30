@@ -331,7 +331,7 @@ bool parse_manifest_v2(const std::vector<std::vector<std::string>>& rows, std::s
         parsed.bindings.push_back(BindingEntry{expected_binding, role_index.at(expected_role), offset});
         ++binding_count;
     }
-    if (binding_count != parsed.routes.size() && binding_count != parsed.routes.size() + 3) return false;
+    if (binding_count != parsed.routes.size() + 3) return false;
     const auto* dispatch_jni = row("DISPATCH", 5);
     const auto* dispatch_jvmti = row("DISPATCH", 5);
     if (!dispatch_jni || !dispatch_jvmti) return false;
@@ -345,6 +345,7 @@ bool parse_manifest_v2(const std::vector<std::vector<std::string>>& rows, std::s
     std::size_t dep_count = 0;
     std::set<std::uintptr_t> libnio_slots;
     std::set<std::uintptr_t> libjvm_slots;
+    std::set<std::uintptr_t> libjava_slots;
     while (pos < rows.size() && rows[pos][0] == "DEPENDENCY") {
         const auto* r = row("DEPENDENCY", 6);
         if (!r || dep_count >= 32 || (*r)[1] != std::to_string(dep_count++)) return false;
@@ -359,9 +360,13 @@ bool parse_manifest_v2(const std::vector<std::vector<std::string>>& rows, std::s
         if (!parse_hex_offset((*r)[3], slot_offset) || !parse_hex_offset((*r)[5], target_offset)) return false;
         if (owner_role == "libnio") libnio_slots.insert(slot_offset);
         if (owner_role == "libjvm") libjvm_slots.insert(slot_offset);
+        if (owner_role == "libjava") {
+            if (target_role != "libc") return false;
+            libjava_slots.insert(slot_offset);
+        }
         parsed.dependencies.push_back(DependencyEntry{owner_it->second, slot_offset, target_it->second, target_offset});
     }
-    if (dep_count < 10 || libnio_slots.size() < 4 || libjvm_slots.size() < 6) return false;
+    if (dep_count < 12 || libnio_slots.size() < 4 || libjvm_slots.size() < 6 || libjava_slots.size() < 2) return false;
     const auto* end = row("END", 1);
     return end && pos == rows.size();
 }

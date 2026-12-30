@@ -84,14 +84,28 @@ public object CorridorSealCommand {
             "--sun-misc-unsafe-memory-access=deny",
         )
 
-    private val FORBIDDEN_JVM_ENV_VARS = listOf("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")
+    private val FORBIDDEN_LINKER_ENV_VARS = listOf("LD_PRELOAD", "LD_AUDIT")
+    private val FORBIDDEN_PROBE_ENV_VARS = listOf("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "LD_PRELOAD", "LD_AUDIT")
     private val SAFE_SHELL_TOKEN = Regex("^[A-Za-z0-9_./:=,@+-]+$")
 
     public fun execute(
         args: List<String>,
         stdout: PrintStream = System.out,
         stderr: PrintStream = System.err,
+    ): Int = execute(args, stdout, stderr, System::getenv)
+
+    internal fun execute(
+        args: List<String>,
+        stdout: PrintStream = System.out,
+        stderr: PrintStream = System.err,
+        envLookup: (String) -> String?,
     ): Int {
+        for (envVar in FORBIDDEN_LINKER_ENV_VARS) {
+            if (!envLookup(envVar).isNullOrEmpty()) {
+                stderr.println("FORBIDDEN ENVIRONMENT: $envVar must not be set during corridor-seal")
+                return EXIT_INVALID
+            }
+        }
         val request = parseArgs(args)
         val manifest = PinnedArtifactsManifest.load(request.artifactsPath)
         manifest.verifyFilesOnDisk()
@@ -450,7 +464,7 @@ public object CorridorSealCommand {
             ProcessBuilder(command)
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                 .redirectErrorStream(false)
-        for (envVar in FORBIDDEN_JVM_ENV_VARS) {
+        for (envVar in FORBIDDEN_PROBE_ENV_VARS) {
             builder.environment().remove(envVar)
         }
         val process = builder.start()

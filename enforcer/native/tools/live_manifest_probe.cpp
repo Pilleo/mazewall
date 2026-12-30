@@ -993,13 +993,25 @@ bool verify_class_module(
     return ok;
 }
 
+const char* find_forbidden_env_var() noexcept {
+    constexpr std::array<const char*, 5> forbidden{
+        "JAVA_TOOL_OPTIONS",
+        "JDK_JAVA_OPTIONS",
+        "_JAVA_OPTIONS",
+        "LD_PRELOAD",
+        "LD_AUDIT",
+    };
+    for (const char* name : forbidden) {
+        const char* value = std::getenv(name);
+        if (value != nullptr && value[0] != '\0') return name;
+    }
+    return nullptr;
+}
+
 bool dump_manifest(JNIEnv* env, std::string& err) {
-    for (const char* var : {"JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS"}) {
-        const char* value = std::getenv(var);
-        if (value != nullptr && value[0] != '\0') {
-            err = std::string("implicit JVM option environment variable forbidden: ") + var;
-            return false;
-        }
+    if (const char* forbidden = find_forbidden_env_var()) {
+        err = std::string("forbidden startup environment variable set: ") + forbidden;
+        return false;
     }
     Spec spec;
     if (!parse_spec(g_spec_path, spec, err)) return false;
@@ -1222,6 +1234,33 @@ bool dump_manifest(JNIEnv* env, std::string& err) {
             return false;
         }
         deps.push_back(DepRow{"libjvm", jni_off + slot, "libjvm", target_addr - libjvm->base});
+    }
+
+    // Append libjava -> libc GOT pins after libnio (0..3) and libjvm (4..9) so index 1 stays libnio's fault slot.
+    const std::array<std::vector<std::string>, 2> libjava_syms{{
+        {"open64", "open"},
+        {"__errno_location"},
+    }};
+    std::uintptr_t first_libjava_slot = 0;
+    for (std::size_t i = 0; i < libjava_syms.size(); ++i) {
+        const auto& names = libjava_syms[i];
+        std::uintptr_t slot_off = 0, target_addr = 0;
+        if (!find_got_slot(*libjava, names, slot_off, target_addr)) {
+            err = "cannot find libjava GOT slot for " + names.front();
+            return false;
+        }
+        const MappedElf* target = find_target_elf(target_addr);
+        if (!target || target->role != "libc") {
+            err = "resolved libjava GOT target for " + names.front() + " did not resolve to libc (is lazy PLT unresolved?)";
+            return false;
+        }
+        if (i == 0) {
+            first_libjava_slot = slot_off;
+        } else if (slot_off == first_libjava_slot) {
+            err = "duplicate libjava GOT slot offset for " + names.front();
+            return false;
+        }
+        deps.push_back(DepRow{"libjava", slot_off, target->role, target_addr - target->base});
     }
 
     // Parse module-path and classpath entries
@@ -1578,6 +1617,10 @@ void JNICALL on_vm_init(jvmtiEnv*, JNIEnv* env, jthread) noexcept {
 
 extern "C" JNIEXPORT jint JNICALL Agent_OnLoad(JavaVM* vm, char* options, void*) {
     try {
+        if (const char* forbidden = find_forbidden_env_var()) {
+            std::fprintf(stderr, "mazewall_manifest_probe: forbidden startup environment variable set: %s\n", forbidden);
+            return JNI_ERR;
+        }
         if (!options || options[0] == '\0') return JNI_ERR;
         g_vm = vm;
         g_spec_path = options;

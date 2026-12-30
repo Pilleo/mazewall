@@ -30,7 +30,7 @@ static void test_v2(const char* manifest_path) {
     Manifest m;
     require(parse_manifest(valid_v2, m));
     require(m.version == 2 && m.artifacts.size() == 20 && m.modulepath_indices.size() == 3 && m.classpath_indices.size() == 6 && m.witnesses.size() == 6);
-    require(m.routes.size() == 2 && m.conditional_roles.size() == 2 && m.bindings.size() == 2 && m.has_dispatch && m.dependencies.size() == 10);
+    require(m.routes.size() == 2 && m.conditional_roles.size() == 2 && m.bindings.size() == 5 && m.has_dispatch && m.dependencies.size() == 12);
     using mazewall::profiler::integrity::supports_protected_launch;
     require(supports_protected_launch(m));
 
@@ -75,14 +75,44 @@ static void test_v2(const char* manifest_path) {
 
     // Explicit v1 manifest rejection
     require(!parse_manifest("MAZEWALL-MANIFEST\t1\nPROFILE\tCLOSED_V1\nVARIANT\tONLY\nEND\n", m));
-    // Fewer than 10 dependencies rejected
+    // 2-binding legacy manifest (missing libjava FIS/FOS/RAF bindings) rejected
     {
-        const auto dep_pos = valid_v2.find("DEPENDENCY\t9\t");
+        const auto b2_pos = valid_v2.find("BINDING\t2\t");
+        const auto disp_pos = valid_v2.find("DISPATCH\t0\t");
+        require(b2_pos != std::string::npos && disp_pos != std::string::npos && b2_pos < disp_pos);
+        auto two_bindings = valid_v2.substr(0, b2_pos) + valid_v2.substr(disp_pos);
+        Manifest unchanged = m;
+        require(!parse_manifest(two_bindings, unchanged));
+    }
+    // Fewer than 12 dependencies rejected
+    {
+        const auto dep_pos = valid_v2.find("DEPENDENCY\t11\t");
         require(dep_pos != std::string::npos);
         const auto dep_end = valid_v2.find('\n', dep_pos);
         auto short_deps = valid_v2.substr(0, dep_pos) + valid_v2.substr(dep_end + 1);
         Manifest unchanged = m;
         require(!parse_manifest(short_deps, unchanged));
+    }
+    // Duplicate libjava slot offset (< 2 distinct libjava slots) rejected
+    {
+        auto dup_java = valid_v2;
+        const auto pos = dup_java.find("DEPENDENCY\t11\tlibjava\t0x219d8");
+        require(pos != std::string::npos);
+        dup_java.replace(pos, std::string_view("DEPENDENCY\t11\tlibjava\t0x219d8").size(), "DEPENDENCY\t11\tlibjava\t0x21e38");
+        Manifest unchanged = m;
+        require(!parse_manifest(dup_java, unchanged));
+    }
+    // libjava dependency targeting non-libc (libjvm) rejected
+    {
+        auto bad_java_target = valid_v2;
+        const auto pos = bad_java_target.find("DEPENDENCY\t10\tlibjava\t0x21e38\tlibc\t");
+        require(pos != std::string::npos);
+        bad_java_target.replace(
+            pos,
+            std::string_view("DEPENDENCY\t10\tlibjava\t0x21e38\tlibc\t").size(),
+            "DEPENDENCY\t10\tlibjava\t0x21e38\tlibjvm\t");
+        Manifest unchanged = m;
+        require(!parse_manifest(bad_java_target, unchanged));
     }
     // Duplicate libnio slot offset (< 4 distinct libnio slots) rejected
     {
