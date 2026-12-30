@@ -89,6 +89,8 @@ internal data class IoEffectMeta(
     val sockaddrFamily: Int = -1,
     val socketpairDomain: Int = -1,
     val execFdLeaks: List<IoBoundaryEffectRules.ExecFdLeak> = emptyList(),
+    val openFlags: Long? = null,
+    val openFlagsUnreadable: Boolean = false,
 )
 
 internal class IoEventMeta(
@@ -107,6 +109,8 @@ internal class IoEventMeta(
     val sockaddrFamily: Int get() = effectMeta.sockaddrFamily
     val socketpairDomain: Int get() = effectMeta.socketpairDomain
     val execFdLeaks: List<IoBoundaryEffectRules.ExecFdLeak> get() = effectMeta.execFdLeaks
+    val openFlags: Long? get() = effectMeta.openFlags
+    val openFlagsUnreadable: Boolean get() = effectMeta.openFlagsUnreadable
 }
 
 internal class IoSyscallObservation(

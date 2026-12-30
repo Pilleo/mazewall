@@ -433,6 +433,7 @@ class TestProfilerRuntimeHardeningTest {
     private fun classifyAssertionError(err: ProfilerAssertionError): String =
         when (err) {
             is SbobAssertionError -> "sbob"
+            is io.mazewall.testing.api.SbobEscapeAssertionError -> "sbob-escape"
             is MazewallAssertionError -> "mazewall"
             is BarrierTimeoutException -> "barrier"
             is FaultNotTriggeredException -> "fault"

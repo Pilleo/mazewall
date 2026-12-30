@@ -388,6 +388,20 @@ internal class PayloadMemoryReader(
         arch: Arch = Arch.current(),
     ): Boolean = evaluatePathWriteIntent(tid, syscall, args, arch, failClosed = true)
 
+    /** Reads raw `open(2)`/`openat(2)`/`openat2(2)` flags; returns `null` if unavailable or unreadable. */
+    context(arena: NativeArena)
+    internal fun readOpenFlags(
+        tid: Tid,
+        syscall: Syscall,
+        args: LongArray,
+    ): Long? =
+        when (syscall) {
+            Syscall.OPEN -> args.getOrElse(1) { 0L }
+            Syscall.OPENAT -> args.getOrElse(2) { 0L }
+            Syscall.OPENAT2 -> readOpenAt2Flags(tid, args)
+            else -> null
+        }
+
     context(arena: NativeArena)
     private fun evaluatePathWriteIntent(
         tid: Tid,

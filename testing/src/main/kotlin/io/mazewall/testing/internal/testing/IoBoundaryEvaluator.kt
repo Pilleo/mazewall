@@ -15,6 +15,7 @@ import io.mazewall.testing.api.ScopedBillOfBehavior
 import io.mazewall.testing.api.ViolationRule
 import io.mazewall.testing.api.ViolationThread
 import io.mazewall.testing.api.ViolationTiming
+import io.mazewall.testing.internal.sbob.TestObservationRecorder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
@@ -28,6 +29,7 @@ import java.util.concurrent.atomic.AtomicLong
  */
 internal class IoBoundaryEvaluator(
     private val spec: IoBoundarySpec,
+    internal val observationRecorder: TestObservationRecorder? = null,
     private val isOwnerTaskActive: (Long) -> Boolean = { true },
 ) {
     private val allowedReadOnlyPrefixList: List<String> = spec.allowedReadOnlyPathPrefixes.toList()
@@ -45,6 +47,7 @@ internal class IoBoundaryEvaluator(
             return
         }
         if (!obs.isScopeAffiliated) return
+        observationRecorder?.record(obs)
         if (fdKeys.isNotEmpty()) {
             if (obs.eventMeta.notifId > 0L) {
                 pendingState(obs.eventMeta.notifId).touchedFdKeys.addAll(fdKeys)
@@ -94,6 +97,9 @@ internal class IoBoundaryEvaluator(
     }
 
     private fun recordIoUringBypass(obs: IoSyscallObservation) {
+        if (!obs.afterScopeClose && obs.isScopeAffiliated) {
+            observationRecorder?.record(obs)
+        }
         if (spec.allowIoUring) {
             if (obs.afterScopeClose && spec.forbidOrphanedAsyncIo) {
                 recordViolation(
@@ -126,6 +132,7 @@ internal class IoBoundaryEvaluator(
         valid: Boolean,
         abortedByFault: Boolean = false,
     ) {
+        observationRecorder?.onCommit(notifId, valid, abortedByFault)
         val staged = pendingByNotif.remove(notifId) ?: return
         for (commit in staged.dbCommits.values) {
             val state = socketStates.computeIfAbsent(commit.fdKey) { IoSocketState() }
@@ -155,6 +162,7 @@ internal class IoBoundaryEvaluator(
         syscallNr: Int = -1,
         syscallName: String? = null,
     ) {
+        observationRecorder?.onInspectionExpired(notifId)
         val staged = pendingByNotif.remove(notifId)
         for (commit in staged?.dbCommits?.values.orEmpty()) {
             if (commit.trackedInFlight) socketStates[commit.fdKey]?.decrementInFlight()
@@ -162,7 +170,7 @@ internal class IoBoundaryEvaluator(
         violations.add(buildInspectionExpiredViolation(notifId, tid, syscallNr, syscallName))
     }
 
-    internal fun hasPending(notifId: Long): Boolean = notifId > 0L && pendingByNotif.containsKey(notifId)
+    internal fun hasPending(notifId: Long): Boolean = notifId > 0L && (pendingByNotif.containsKey(notifId) || observationRecorder?.hasPending(notifId) == true)
 
     private fun pendingState(notifId: Long): PendingNotifState = pendingByNotif.computeIfAbsent(notifId) { PendingNotifState() }
 
@@ -456,6 +464,7 @@ internal class IoBoundaryEvaluator(
 
         fun <T> execute(
             spec: IoBoundarySpec,
+            observationRecorder: TestObservationRecorder? = null,
             block: () -> T,
         ): T {
             val classifierConfig = FdClassifierConfig(spec.dbPorts, spec.dbUnixPrefixes)
@@ -464,9 +473,13 @@ internal class IoBoundaryEvaluator(
             val closeNanos = AtomicLong(0L)
             return ActiveTaskRegistry.runInScope { scopeId ->
                 val evaluator =
-                    IoBoundaryEvaluator(spec) { ownerId ->
-                        ActiveTaskRegistry.isLogicalThreadActiveInScope(scopeId, ownerId)
-                    }
+                    IoBoundaryEvaluator(
+                        spec = spec,
+                        isOwnerTaskActive = { ownerId ->
+                            ActiveTaskRegistry.isLogicalThreadActiveInScope(scopeId, ownerId)
+                        },
+                        observationRecorder = observationRecorder,
+                    )
                 if (!spec.allowIoUring) {
                     evaluator.recordPreExistingIoUringViolations(ZeroCopySyscallInspector.scanPreExistingIoUringViolations())
                 }
@@ -623,11 +636,12 @@ internal class IoBoundaryEvaluator(
                 recordIoUringIfApplicable(ctx, initialCorr, evaluator, spec, offsetMillis, afterClose, isAffiliated)
                 return
             }
+            val captureObservations = evaluator.observationRecorder != null
             val isExec = ctx.syscall in ZeroCopySyscallInspector.PROCESS_EXEC_SYSCALLS
             val zeroCopyFds = ZeroCopySyscallInspector.inspectZeroCopyIfApplicable(ctx, classifierConfig)
             val fdResult = if (zeroCopyFds == null) inspectFdResultForNotif(ctx, classifierConfig) else null
             val fdMeta = zeroCopyFds?.primaryMeta() ?: fdResult?.toPublic()
-            val externalChildExec = isExternalChildExec(isExec, afterClose, isAffiliated, spec, ctx.tid)
+            val externalChildExec = isExternalChildExec(isExec, afterClose, isAffiliated, spec, ctx.tid, captureObservations)
             val shouldInspect =
                 isAffiliated ||
                     isTouchedInOrphan(afterClose, zeroCopyFds, fdMeta, evaluator) ||
@@ -647,8 +661,9 @@ internal class IoBoundaryEvaluator(
                         zeroCopyFds = zeroCopyFds,
                         fdResult = fdResult,
                         fdMeta = fdMeta,
+                        captureObservations = captureObservations,
                     ),
-                    lazyStackProvider(ctx, spec, initialCorr),
+                    lazyStackProvider(ctx, spec, initialCorr, forceCapture = captureObservations),
                 )
             evaluator.evaluateSyscall(observation)
         }
@@ -666,11 +681,12 @@ internal class IoBoundaryEvaluator(
             isAffiliated: Boolean,
             spec: IoBoundarySpec,
             tid: Int,
+            captureObservations: Boolean,
         ): Boolean =
             isExec &&
                 !afterClose &&
                 !isAffiliated &&
-                (spec.forbidProcessExec || spec.forbidLeakedExecFds) &&
+                (spec.forbidProcessExec || spec.forbidLeakedExecFds || captureObservations) &&
                 IoBoundaryEffectRules.isExternalChildProcess(tid)
 
         private fun resolveAffiliation(
@@ -695,6 +711,7 @@ internal class IoBoundaryEvaluator(
             isAffiliated: Boolean,
         ) {
             if (afterClose && (!isAffiliated || (!spec.forbidOrphanedAsyncIo && spec.allowIoUring))) return
+            val captureObservations = evaluator.observationRecorder != null
             evaluator.recordIoUringBypass(
                 IoSyscallObservation(
                     syscall = ctx.syscall,
@@ -705,7 +722,12 @@ internal class IoBoundaryEvaluator(
                     offsetMillis = offsetMillis,
                     afterScopeClose = afterClose,
                     isScopeAffiliated = if (afterClose) isAffiliated else true,
-                    eventMeta = IoEventMeta(tid = ctx.tid, notifId = ctx.notifId, stackProvider = lazyStackProvider(ctx, spec, initialCorr)),
+                    eventMeta =
+                        IoEventMeta(
+                            tid = ctx.tid,
+                            notifId = ctx.notifId,
+                            stackProvider = lazyStackProvider(ctx, spec, initialCorr, forceCapture = captureObservations),
+                        ),
                 ),
             )
         }
@@ -714,8 +736,9 @@ internal class IoBoundaryEvaluator(
             ctx: InspectedNotifContext,
             spec: IoBoundarySpec,
             initialCorr: TaskCorrelation,
+            forceCapture: Boolean = false,
         ): () -> List<StackTraceElement> =
-            if (spec.captureStackTraces) {
+            if (spec.captureStackTraces || forceCapture) {
                 {
                     ActiveTaskRegistry
                         .resolveAtFreeze(ctx.tid, initialCorr.osThreadName, trappedSyscall = ctx.syscall)

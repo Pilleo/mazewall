@@ -115,6 +115,7 @@ internal object IoBoundaryEffectRules {
         val zeroCopyFds: ZeroCopyFdMetadata?,
         val fdResult: FdDescriptorTable.ObservedFdMetadataResult?,
         val fdMeta: ObservedFdMetadata?,
+        val captureObservations: Boolean = false,
     )
 
     fun shouldInspectFd(syscall: Syscall): Boolean = syscall == Syscall.BIND || syscall == Syscall.LISTEN
@@ -132,7 +133,7 @@ internal object IoBoundaryEffectRules {
         stackProvider: () -> List<StackTraceElement>,
     ): IoSyscallObservation {
         val ctx = input.ctx
-        val (path, secondaryPath, pathWriteIntent) = readPathMetadata(ctx, input.isExec, input.spec)
+        val (path, secondaryPath, pathWriteIntent) = readPathMetadata(ctx, input.isExec, input.spec, input.captureObservations)
         val isMmap = ctx.syscall == Syscall.MMAP
         val scanExecFds = input.isExec && !input.afterClose && input.isAffiliated && input.spec.forbidLeakedExecFds
         val execFdLeaks =
@@ -141,13 +142,16 @@ internal object IoBoundaryEffectRules {
                 input.externalChildExec -> ExecFdLeakScanner.scanChildExecFds(ctx.tid)
                 else -> ExecFdLeakScanner.scanSelfExecFds(ctx.native)
             }
+        val (openFlags, openFlagsUnreadable) = readOpenFlagsIfNeeded(ctx, input.captureObservations)
         val effectMeta =
             IoEffectMeta(
                 sockDomain = input.fdResult?.domain ?: UNKNOWN_DOMAIN_RAW,
                 sockType = input.fdResult?.sockType ?: UNKNOWN_DOMAIN_RAW,
-                sockaddrFamily = readSockaddrFamilyIfNeeded(ctx, input.spec),
+                sockaddrFamily = readSockaddrFamilyIfNeeded(ctx, input.spec, input.captureObservations),
                 socketpairDomain = if (ctx.syscall == Syscall.SOCKETPAIR) ctx.args.getOrElse(0) { UNKNOWN_DOMAIN_RAW.toLong() }.toInt() else UNKNOWN_DOMAIN_RAW,
                 execFdLeaks = execFdLeaks,
+                openFlags = openFlags,
+                openFlagsUnreadable = openFlagsUnreadable,
             )
         return IoSyscallObservation(
             syscall = ctx.syscall,
@@ -177,10 +181,11 @@ internal object IoBoundaryEffectRules {
         ctx: InspectedNotifContext,
         isExec: Boolean,
         spec: IoBoundarySpec,
+        captureObservations: Boolean,
     ): Triple<String?, String?, Boolean> =
         if (isExec) {
             val execPath =
-                if (spec.forbidProcessExec || spec.forbidLeakedExecFds) {
+                if (spec.forbidProcessExec || spec.forbidLeakedExecFds || captureObservations) {
                     NativeArena.ofConfined().use { arena ->
                         with(arena) { ctx.payloadReader.readPathOperand(Tid(ctx.tid), ctx.syscall, ctx.args) }
                     }
@@ -192,11 +197,24 @@ internal object IoBoundaryEffectRules {
             ZeroCopySyscallInspector.readPathOperandsIfNeeded(ctx)
         }
 
+    private fun readOpenFlagsIfNeeded(
+        ctx: InspectedNotifContext,
+        captureObservations: Boolean,
+    ): Pair<Long?, Boolean> {
+        if (!captureObservations || ctx.syscall !in NATIVE_LIB_OPEN_SYSCALLS) return null to false
+        val flags =
+            NativeArena.ofConfined().use { arena ->
+                with(arena) { ctx.payloadReader.readOpenFlags(Tid(ctx.tid), ctx.syscall, ctx.args) }
+            }
+        return flags to (ctx.syscall == Syscall.OPENAT2 && flags == null)
+    }
+
     private fun readSockaddrFamilyIfNeeded(
         ctx: InspectedNotifContext,
         spec: IoBoundarySpec,
+        captureObservations: Boolean,
     ): Int =
-        if (needsSockaddrFamily(ctx.syscall, spec)) {
+        if (needsSockaddrFamily(ctx.syscall, spec) || (captureObservations && ctx.syscall in UNIX_CHECK_SYSCALLS)) {
             NativeArena.ofConfined().use { arena ->
                 with(arena) { ctx.payloadReader.readSockaddrFamily(Tid(ctx.tid), ctx.syscall, ctx.args) }
             }

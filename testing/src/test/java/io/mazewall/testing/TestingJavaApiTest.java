@@ -256,6 +256,8 @@ class TestingJavaApiTest {
         // Java 25 exhaustive pattern switch over sealed ProfilerAssertionError hierarchy.
         return switch (error) {
             case SbobAssertionError sbob -> sbob.getMessage();
+            case SbobEscapeAssertionError escape ->
+                escape.getReport().getPrimaryTotalCount() + ":" + escape.getReport().getOutOfModelEscapes().size();
             case MazewallAssertionError mazewall -> mazewall.getScopeName();
             case BarrierTimeoutException timeout -> String.valueOf(timeout.getArrivedParties());
             case FaultNotTriggeredException notTriggered ->

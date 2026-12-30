@@ -94,6 +94,7 @@ private const val PREWARM_DB_UNIX_PREFIX = "/tmp/prewarm-db"
 private val PRELOAD_PACKAGE_PREFIXES =
     listOf(
         "io/mazewall/testing/internal/testing/",
+        "io/mazewall/testing/internal/sbob/",
         "io/mazewall/testing/api/",
     )
 
@@ -129,6 +130,8 @@ internal fun prewarmInspectorRuntime(
         prewarmIoEvaluatorPaths(native, arch, fdTable, payloadReader, selfTid)
         prewarmNonBlockingEvaluatorPaths(native, arch, fdTable, payloadReader, selfTid)
         prewarmFaultCoordinatorPaths()
+        io.mazewall.testing.internal.sbob.TestObservationRecorder
+            .prewarmSample()
     } finally {
         fdTable.clear()
     }
@@ -748,4 +751,9 @@ private val PREWARM_CLASSES: List<Class<*>> =
         PendingFaultCandidate::class.java,
         InternalSnapshotGuard::class.java,
         OpenHowFlagDecoder::class.java,
+        io.mazewall.testing.api.SbobEscapeAssertionError::class.java,
+        io.mazewall.testing.internal.sbob.TestObservationRecorder::class.java,
+        io.mazewall.testing.internal.sbob.TestObservationRecorder.OpenEvidence::class.java,
+        io.mazewall.testing.internal.sbob.TestObservationRecorder.RecordedFrame::class.java,
+        io.mazewall.testing.internal.sbob.TestObservationRecorder.RecordedEntry::class.java,
     )

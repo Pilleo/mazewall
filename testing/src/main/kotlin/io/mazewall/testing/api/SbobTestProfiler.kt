@@ -5,23 +5,43 @@ package io.mazewall.testing.api
 import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.sbob.core.ControlReadinessTier
 import io.mazewall.sbob.core.EnforcementControl
+import io.mazewall.sbob.core.RuntimeObservation
+import io.mazewall.sbob.core.SinkSiteManifest
+import io.mazewall.sbob.core.SinkSiteReconciler
+import io.mazewall.sbob.core.SinkSiteReconciliationReport
 import io.mazewall.sbob.core.XrayEnforcementReadiness
 import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.SbobLibraryManifest
+import io.mazewall.testing.internal.sbob.TestObservationRecorder
+import io.mazewall.testing.internal.testing.IoBoundaryEvaluator
+import io.mazewall.testing.internal.testing.TestProfilerRuntime
 import org.jetbrains.annotations.ApiStatus
 import java.util.concurrent.Callable
 import java.util.function.Consumer
 
 // @ref: docs/architecture/proposal-testing-profiler.md
 
+/** Result of executing a test block under [SbobTestProfiler.captureAndReconcile]. */
+@MazewallExperimental
+@ApiStatus.Experimental
+public data class SbobCapturedExecution<T>(
+    public val value: T?,
+    public val skipped: Boolean,
+    public val observations: List<RuntimeObservation>,
+    public val profileDocumentJson: String,
+    public val reconciliationReport: SinkSiteReconciliationReport?,
+)
+
 /**
  * Compiles kernel-enforced [IoBoundarySpec] ceilings from static SBoB effect sets, library
  * manifests ([SbobLibraryManifest]), and Dependency X-Ray readiness verdicts
- * ([XrayEnforcementReadiness]).
+ * ([XrayEnforcementReadiness]), and reconciles live kernel observations against [SinkSiteManifest]s.
  */
 @MazewallExperimental
 @ApiStatus.Experimental
 public object SbobTestProfiler {
+    private const val MAX_COVERAGE_PERCENT = 100.0
+
     /**
      * Compiles an [IoBoundarySpec] from [allowedEffects], forbidding every kernel-observable
      * effect omitted from [allowedEffects]:
@@ -173,6 +193,62 @@ public object SbobTestProfiler {
             ),
             block,
         )
+
+    /**
+     * Executes [block] under [TestProfiler]'s `RULE_IO_BOUNDARY` trap, records scope-attributed
+     * kernel syscall observations into a `ProfileDocument` v1 payload, parses them via
+     * [SinkSiteReconciler.parseProfileDocumentJson], and reconciles them against [manifest].
+     *
+     * Throws [SbobEscapeAssertionError] when [failOnOutOfModelEscape] is enabled and any
+     * out-of-model escape is observed, or when [SinkSiteReconciliationReport.primaryObservedCoveragePercent]
+     * falls below [minPrimaryCoveragePercent].
+     *
+     * Returns a skipped [SbobCapturedExecution] (`skipped = true`) when skipped via
+     * [OnUnsupportedPlatform] without `org.opentest4j` on the classpath.
+     */
+    @JvmStatic
+    @JvmOverloads
+    @Throws(Exception::class)
+    public fun <T> captureAndReconcile(
+        manifest: SinkSiteManifest,
+        spec: IoBoundarySpec = IoBoundarySpec.builder().build(),
+        failOnOutOfModelEscape: Boolean = true,
+        minPrimaryCoveragePercent: Double = 0.0,
+        block: Callable<T>,
+    ): SbobCapturedExecution<T> {
+        require(!minPrimaryCoveragePercent.isNaN() && minPrimaryCoveragePercent in 0.0..MAX_COVERAGE_PERCENT) {
+            "minPrimaryCoveragePercent must be in 0.0..100.0, got $minPrimaryCoveragePercent"
+        }
+        val platformSupported =
+            TestProfilerRuntime.checkPlatformGate(spec.onUnsupportedPlatform) &&
+                (spec.maxDbBytesTransferred == null || TestProfilerRuntime.checkLayer1ByteBudgetGate(spec.onUnsupportedPlatform))
+        if (!platformSupported) {
+            return SbobCapturedExecution(
+                value = null,
+                skipped = true,
+                observations = emptyList(),
+                profileDocumentJson = "",
+                reconciliationReport = null,
+            )
+        }
+        val recorder = TestObservationRecorder()
+        val value = IoBoundaryEvaluator.execute(spec, recorder) { block.call() }
+        val profileJson = recorder.toProfileDocumentJson()
+        val observations = SinkSiteReconciler.parseProfileDocumentJson(profileJson)
+        val report = SinkSiteReconciler.reconcile(manifest, observations)
+        TestObservationRecorder.enforceOrThrow(
+            report = report,
+            failOnOutOfModelEscape = failOnOutOfModelEscape,
+            minPrimaryCoveragePercent = minPrimaryCoveragePercent,
+        )
+        return SbobCapturedExecution(
+            value = value,
+            skipped = false,
+            observations = observations,
+            profileDocumentJson = profileJson,
+            reconciliationReport = report,
+        )
+    }
 
     private fun applyAllowedEffects(
         initialBuilder: IoBoundarySpec.Builder,

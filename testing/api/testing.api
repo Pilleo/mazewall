@@ -413,6 +413,25 @@ public final class io/mazewall/testing/api/SbobAssertionError : io/mazewall/test
 	public fun <init> (Ljava/lang/String;)V
 }
 
+public final class io/mazewall/testing/api/SbobCapturedExecution {
+	public fun <init> (Ljava/lang/Object;ZLjava/util/List;Ljava/lang/String;Lio/mazewall/sbob/core/SinkSiteReconciliationReport;)V
+	public final fun component1 ()Ljava/lang/Object;
+	public final fun component2 ()Z
+	public final fun component3 ()Ljava/util/List;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Lio/mazewall/sbob/core/SinkSiteReconciliationReport;
+	public final fun copy (Ljava/lang/Object;ZLjava/util/List;Ljava/lang/String;Lio/mazewall/sbob/core/SinkSiteReconciliationReport;)Lio/mazewall/testing/api/SbobCapturedExecution;
+	public static synthetic fun copy$default (Lio/mazewall/testing/api/SbobCapturedExecution;Ljava/lang/Object;ZLjava/util/List;Ljava/lang/String;Lio/mazewall/sbob/core/SinkSiteReconciliationReport;ILjava/lang/Object;)Lio/mazewall/testing/api/SbobCapturedExecution;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getObservations ()Ljava/util/List;
+	public final fun getProfileDocumentJson ()Ljava/lang/String;
+	public final fun getReconciliationReport ()Lio/mazewall/sbob/core/SinkSiteReconciliationReport;
+	public final fun getSkipped ()Z
+	public final fun getValue ()Ljava/lang/Object;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public abstract interface class io/mazewall/testing/api/SbobEffect {
 }
 
@@ -444,6 +463,11 @@ public final class io/mazewall/testing/api/SbobEffect$VanishedSocket : io/mazewa
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class io/mazewall/testing/api/SbobEscapeAssertionError : io/mazewall/testing/api/ProfilerAssertionError {
+	public fun <init> (Ljava/lang/String;Lio/mazewall/sbob/core/SinkSiteReconciliationReport;)V
+	public final fun getReport ()Lio/mazewall/sbob/core/SinkSiteReconciliationReport;
+}
+
 public final class io/mazewall/testing/api/SbobTestProfiler {
 	public static final field INSTANCE Lio/mazewall/testing/api/SbobTestProfiler;
 	public static final fun assertAllowedEffects (Ljava/util/Set;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
@@ -451,6 +475,11 @@ public final class io/mazewall/testing/api/SbobTestProfiler {
 	public static final fun assertLibraryManifest (Lio/mazewall/sbob/schema/SbobLibraryManifest;Ljava/lang/String;ZLjava/util/concurrent/Callable;)Ljava/lang/Object;
 	public static final fun assertLibraryManifest (Lio/mazewall/sbob/schema/SbobLibraryManifest;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
 	public static synthetic fun assertLibraryManifest$default (Lio/mazewall/sbob/schema/SbobLibraryManifest;Ljava/lang/String;ZLjava/util/concurrent/Callable;ILjava/lang/Object;)Ljava/lang/Object;
+	public static final fun captureAndReconcile (Lio/mazewall/sbob/core/SinkSiteManifest;Lio/mazewall/testing/api/IoBoundarySpec;Ljava/util/concurrent/Callable;)Lio/mazewall/testing/api/SbobCapturedExecution;
+	public static final fun captureAndReconcile (Lio/mazewall/sbob/core/SinkSiteManifest;Lio/mazewall/testing/api/IoBoundarySpec;ZDLjava/util/concurrent/Callable;)Lio/mazewall/testing/api/SbobCapturedExecution;
+	public static final fun captureAndReconcile (Lio/mazewall/sbob/core/SinkSiteManifest;Lio/mazewall/testing/api/IoBoundarySpec;ZLjava/util/concurrent/Callable;)Lio/mazewall/testing/api/SbobCapturedExecution;
+	public static final fun captureAndReconcile (Lio/mazewall/sbob/core/SinkSiteManifest;Ljava/util/concurrent/Callable;)Lio/mazewall/testing/api/SbobCapturedExecution;
+	public static synthetic fun captureAndReconcile$default (Lio/mazewall/sbob/core/SinkSiteManifest;Lio/mazewall/testing/api/IoBoundarySpec;ZDLjava/util/concurrent/Callable;ILjava/lang/Object;)Lio/mazewall/testing/api/SbobCapturedExecution;
 	public static final fun specFromAllowedEffects (Ljava/util/Set;)Lio/mazewall/testing/api/IoBoundarySpec;
 	public static final fun specFromAllowedEffects (Ljava/util/Set;Ljava/util/function/Consumer;)Lio/mazewall/testing/api/IoBoundarySpec;
 	public static synthetic fun specFromAllowedEffects$default (Ljava/util/Set;Ljava/util/function/Consumer;ILjava/lang/Object;)Lio/mazewall/testing/api/IoBoundarySpec;
