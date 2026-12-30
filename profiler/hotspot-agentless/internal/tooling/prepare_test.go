@@ -373,8 +373,8 @@ func TestPreparationIdentityReadsActualBytesAndRefusesMissingInputs(t *testing.T
 	}
 }
 
-func TestPreparationRetainedA1AdditionsMirrorIntegrity(t *testing.T) {
-	// Source-input and mirror integrity for the 11 retained A1 additions.
+func TestPreparationRetainedA1AdditionsPresent(t *testing.T) {
+	// Source-input presence for the 11 retained A1 additions.
 	retained := []string{
 		"patches/profiler-additions/libpf/definition_local.go.txt",
 		"patches/profiler-additions/periodiccaller/kind_book.go.txt",
@@ -392,22 +392,15 @@ func TestPreparationRetainedA1AdditionsMirrorIntegrity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to resolve module root: %v", err)
 	}
-	canonicalBase := moduleRoot
-	mirrorBase := filepath.Join(moduleRoot, "..", "experiments", "hotspot-agentless")
 
 	for _, rel := range retained {
-		cPath := filepath.Join(canonicalBase, rel)
-		mPath := filepath.Join(mirrorBase, rel)
+		cPath := filepath.Join(moduleRoot, rel)
 		cBytes, err := os.ReadFile(cPath)
 		if err != nil {
 			t.Fatalf("missing canonical retained addition %s: %v", rel, err)
 		}
-		mBytes, err := os.ReadFile(mPath)
-		if err != nil {
-			t.Fatalf("missing mirror retained addition %s: %v", rel, err)
-		}
-		if !bytes.Equal(cBytes, mBytes) {
-			t.Fatalf("canonical and mirror addition mismatch: %s", rel)
+		if len(cBytes) == 0 {
+			t.Fatalf("empty canonical retained addition %s", rel)
 		}
 	}
 }
