@@ -149,19 +149,21 @@ public object ElfDynamicDependencyParser {
      * @param elfFile regular non-symlink ELF64 file to inspect.
      * @param expectedMachine expected `e_machine` value (defaults to [hostMachine]).
      * @param allowedTypes accepted `e_type` values (defaults to `ET_DYN` and `ET_EXEC`).
+     * @param displayPath caller-facing path reported in verification error messages (defaults to [elfFile]).
      */
     public fun parse(
         elfFile: Path,
         expectedMachine: Int = hostMachine(),
         allowedTypes: Set<Int> = setOf(ET_DYN, ET_EXEC),
+        displayPath: Path = elfFile,
     ): ElfDynamicDependencies {
-        require(!Files.isSymbolicLink(elfFile)) { "Refusing symlink ELF binary: $elfFile" }
-        require(Files.isRegularFile(elfFile, NOFOLLOW_LINKS)) { "ELF path is not a regular file: $elfFile" }
+        require(!Files.isSymbolicLink(elfFile)) { "Refusing symlink ELF binary: $displayPath" }
+        require(Files.isRegularFile(elfFile, NOFOLLOW_LINKS)) { "ELF path is not a regular file: $displayPath" }
         FileChannel.open(elfFile, StandardOpenOption.READ, NOFOLLOW_LINKS).use { channel ->
             val fileSize = channel.size()
-            val header = readAndValidateHeader(elfFile, channel, fileSize, expectedMachine, allowedTypes)
-            val headers = readProgramHeaders(elfFile, channel, fileSize, header)
-            val interpreter = headers.interp?.let { readInterpreter(elfFile, channel, it) }
+            val header = readAndValidateHeader(displayPath, channel, fileSize, expectedMachine, allowedTypes)
+            val headers = readProgramHeaders(displayPath, channel, fileSize, header)
+            val interpreter = headers.interp?.let { readInterpreter(displayPath, channel, it) }
             val dynamic = headers.dynamic
             if (dynamic == null) {
                 return ElfDynamicDependencies(
@@ -173,7 +175,7 @@ public object ElfDynamicDependencyParser {
                     interpreter = interpreter,
                 )
             }
-            return parseDynamicSection(elfFile, channel, fileSize, header, headers.loadSegments, dynamic, interpreter)
+            return parseDynamicSection(displayPath, channel, fileSize, header, headers.loadSegments, dynamic, interpreter)
         }
     }
 

@@ -11,8 +11,8 @@ java {
 def consumerVersion = providers.gradleProperty('consumerVersion').get()
 
 dependencies {
-    implementation "io.mazewall:runtime:${consumerVersion}"
-    runtimeOnly "io.mazewall:worker:${consumerVersion}"
+    implementation "io.mazewall:portals-runtime:${consumerVersion}"
+    runtimeOnly "io.mazewall:portals-worker:${consumerVersion}"
     compileOnly "io.mazewall:portals-processor:${consumerVersion}"
     annotationProcessor "io.mazewall:portals-processor:${consumerVersion}"
 }
@@ -25,16 +25,16 @@ tasks.named('compileJava', JavaCompile) {
 
 tasks.register('verifyPortalMavenArtifacts') {
     doLast {
-        rootProject.verifyPackagedArtifacts(configurations.compileClasspath, ['enforcer', 'platform', 'runtime', 'portals-processor'])
-        rootProject.verifyPackagedArtifacts(configurations.runtimeClasspath, ['enforcer', 'platform', 'runtime', 'worker'])
-        rootProject.verifyPackagedArtifacts(configurations.annotationProcessor, ['enforcer', 'platform', 'runtime', 'portals-processor'])
+        rootProject.verifyPackagedArtifacts(configurations.compileClasspath, ['enforcer', 'platform', 'portals-runtime', 'portals-processor'])
+        rootProject.verifyPackagedArtifacts(configurations.runtimeClasspath, ['enforcer', 'platform', 'portals-runtime', 'portals-worker'])
+        rootProject.verifyPackagedArtifacts(configurations.annotationProcessor, ['enforcer', 'platform', 'portals-runtime', 'portals-processor'])
 
         def dbf = DocumentBuilderFactory.newInstance()
         dbf.setNamespaceAware(false)
         def doc = dbf.newDocumentBuilder().parse(file('pom.xml'))
         def text = file('pom.xml').getText('UTF-8')
         assert doc.getElementsByTagName('artifactId').length >= 4 : 'pom.xml missing expected artifactId elements'
-        ['runtime', 'worker', 'portals-processor'].each { id ->
+        ['portals-runtime', 'portals-worker', 'portals-processor'].each { id ->
             assert text.contains("<artifactId>${id}</artifactId>") : "pom.xml missing io.mazewall:${id}"
         }
         assert text.contains('<annotationProcessorPaths>') : 'pom.xml missing annotationProcessorPaths'

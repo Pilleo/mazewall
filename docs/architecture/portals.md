@@ -1,7 +1,7 @@
 ---
 status: experimental
 owner_packages: ["io.mazewall.portal", "io.mazewall.portal.wire", "io.mazewall.portal.spi", "io.mazewall.portal.worker", "io.mazewall.portal.codegen", "io.mazewall.portal.processor", "io.mazewall.portal.testing"]
-last_verified: 2026-12-29
+last_verified: 2026-12-30
 ---
 
 # Process Portals (`:portals:*`)
@@ -11,7 +11,7 @@ preserving typed Java/Kotlin call ergonomics across an `AF_UNIX` IPC boundary.
 
 ## Module Topology
 
-- **`:portals:runtime`** — Five JPMS packages:
+- **`:portals:runtime` (`io.mazewall:portals-runtime`)** — Five JPMS packages:
   - `io.mazewall.portal`: public API (`PortalRuntime`, `Portals.isolate` / `IsolatedPortal` /
     `PortalIsolateConfig`, `RawPortal`, `RawPortalHandler`, `PortalBlob`, `Capability.ReadFd`,
     `PortalClasspath`, `PortalContainmentPolicy`, `PortalNativeImageSpec`, `PortalNativeLibrarySpec`,
@@ -28,24 +28,26 @@ preserving typed Java/Kotlin call ergonomics across an `AF_UNIX` IPC boundary.
     `java.lang.classfile` bytecode synthesis helpers.
   - `io.mazewall.portal.internal` (unexported): `ProcessBroker`, `PortalBrokerTransport`, cgroup v2,
     `PortalIsolatedLauncherMain`, `PortalAuditSession`, `PortalCachePaths`, and broker state machines.
-- **`:portals:worker`** — Child entrypoints (`PortalWorkerMain`, `PortalNativeWorker.run` /
-  `PortalNativeDispatcher` Path A SPI), permanent pre-exec Landlock + `TSYNC` Seccomp containment
-  (`PortalWorkerSeccompComposer`), `PortalBrokerWatchdog` (20 ms disconnect poll halting via
-  `stopPollerForHalt()` + `Runtime.getRuntime().halt(1)`), `RawPortalWorkerBootstrap`,
-  `RuntimePortalWorkerBootstrap`, `PortalWorkerLogBridge`, and `PortalDispatcherTable`. Guest code
-  never loads inside the broker JVM.
+- **`:portals:worker` (`io.mazewall:portals-worker`)** — Child entrypoints (`PortalWorkerMain`,
+  `PortalNativeWorker.run` / `PortalNativeWorker.methodId` / `PortalNativeDispatcher` Path A SPI, plus
+  bundled `META-INF/mazewall/native/portal_native_pthread_entry.c`), permanent pre-exec Landlock +
+  `TSYNC` Seccomp containment (`PortalWorkerSeccompComposer`), `PortalBrokerWatchdog` (20 ms disconnect
+  poll halting via `stopPollerForHalt()` + `Runtime.getRuntime().halt(1)`), `RawPortalWorkerBootstrap`,
+  `RuntimePortalWorkerBootstrap` (binding guest `URLClassLoader` as TCCL around construction/dispatch),
+  `PortalWorkerLogBridge`, and `PortalDispatcherTable`. Guest code never loads inside the broker JVM.
 - **`:portals:codegen`** — Gradle + KotlinPoet plugin validating service contracts via `BoundaryTypes`,
   computing structural schema fingerprints, and generating host stubs, worker dispatchers, manifests,
   and digest-addressed `portalWorkerBundle` ZIPs. Does not support `PortalTypeAdapter` (use
   `Portals.isolate` for custom adapters).
-- **`:portals:processor`** — Pure-Java build-agnostic JSR-269 annotation processor (`@PortalContract` /
-  `PortalContractProcessor`) validating contract interfaces at `javac` time for Maven, Gradle, and
-  Bazel via shared `BoundaryTypes`. It is a compile-time validator only and never generates stubs.
-- **`:portals:testing`** — Test-only in-memory loopback harness (`PortalLoopbackHarness`,
-  `PortalLoopbackFault`) running real runtime-synthesized stubs, `PortalCodec`, `PortalReplyBudget`,
-  `PortalDeclaredExceptionMapper`, `PortalProtocolViolationContext`, `Capability.ReadFd` grants, and
-  `PortalBlob` over an in-memory frame queue to an isolated child `URLClassLoader` (zero OS process
-  startup; never depended upon by `:portals:runtime` or exposed as a `PortalContainmentPolicy`).
+- **`:portals:processor` (`io.mazewall:portals-processor`)** — Pure-Java build-agnostic JSR-269 annotation
+  processor (`@PortalContract` / `PortalContractProcessor`) validating contract interfaces at `javac`
+  time for Maven, Gradle, and Bazel via shared `BoundaryTypes`. Compile-time validator only.
+- **`:portals:testing` (`io.mazewall:portals-testing`)** — Test-only in-memory loopback harness
+  (`PortalLoopbackHarness`, `PortalLoopbackFault`) running real runtime-synthesized stubs, `PortalCodec`,
+  `PortalReplyBudget`, `PortalDeclaredExceptionMapper`, `PortalProtocolViolationContext`,
+  `Capability.ReadFd` grants, and `PortalBlob` over an in-memory frame queue to an isolated child
+  `URLClassLoader` (zero OS process startup; never depended upon by `:portals:runtime` or exposed as a
+  `PortalContainmentPolicy`).
 
 ## Worker Launch, Containment & Transport
 
@@ -73,11 +75,14 @@ preserving typed Java/Kotlin call ergonomics across an `AF_UNIX` IPC boundary.
 1. Broker verifies archive SHA-256 and extracted `lib/*.jar` entries in one pass
    (`VerifiedBundleReceipt` bracketing read with `(st_dev, st_ino)` under `NOFOLLOW_LINKS`).
 2. `PortalLaunchProfile()` defaults to `PortalLaunchProfile.strict()` (empty child environment,
-   strict startup descriptors; opt into ambient env via `inheritedEnvironment()`).
-   `PortalWorkerModulePath` places the 5 trusted named runtime modules (`io.mazewall.platform`,
-   `io.mazewall.enforcer`, `io.mazewall.portal.runtime`, `io.mazewall.portal.worker`, `kotlin.stdlib`)
-   on `--module-path` (`--enable-native-access=io.mazewall.platform,io.mazewall.enforcer`) while
-   guest/bundle JARs travel via `--guest-classpath` for post-Seccomp `URLClassLoader` loading.
+   strict startup descriptors; supports validated `-D` flags via `strict(..., jvmArgs)` /
+   `withJvmArgs(...)`; opt into ambient env via `inheritedEnvironment()`). `PortalWorkerModulePath`
+   places the 5 trusted named runtime modules (`io.mazewall.platform`, `io.mazewall.enforcer`,
+   `io.mazewall.portal.runtime`, `io.mazewall.portal.worker`, `kotlin.stdlib`) on `--module-path`
+   (`--enable-native-access=io.mazewall.platform,io.mazewall.enforcer`) and optional allowlisted
+   non-network JDK modules (`PortalIsolateConfig.additionalJdkModules`, 8-module closed allowlist;
+   caller raw `--add-modules` remains rejected) via broker-owned `--add-modules`, while guest/bundle
+   JARs travel via `--guest-classpath` for post-Seccomp `URLClassLoader` loading.
 3. Broker spawns `PortalWorkerMain` via `PreExecLandlockLauncher` (`-XX:-UsePerfData`,
    `-XX:-UseContainerSupport`, `-XX:+DisableAttachMechanism`, `-XX:-EnableDynamicAgentLoading`,
    `-XX:ActiveProcessorCount=<N>`, `--pre-exec-landlock`, `--landlock-canary`, plus
@@ -234,21 +239,25 @@ Treat every reply byte, frame length, enum ordinal, and remote error from a work
   `NoFollowTreeDelete` (`SecureDirectoryStream` capped at 64 open FDs with O(1) `renameat` hoisting
   and owner `0700` restoration, immune to hostile deep `mkdir(0000)` chains).
 - **Native backends (Path A & Path B):**
-  - *Path A (`PortalNativeImageSpec` + `PortalNativeWorker.run`):* Launches an attested static
-    GraalVM 25 Native Image ELF over FD-3 `AF_UNIX` with `ProcAccess.NONE` pre-exec Landlock,
-    strict W^X `TSYNC` Seccomp (`allowMmapExec = false`), ELF64 `PT_DYNAMIC`/`PT_INTERP`/baseline
-    `DT_NEEDED` verification, pthread `__wrap_main` trampoline, and optional `--isolate-per-call`
-    (`GraalNativeIsolateExecutor` zeroing full `UnmanagedMemory` buffers in `finally`).
+  - *Path A (`PortalNativeImageSpec` + `PortalNativeWorker`):* 2-arg `Portals.isolate(contract, config)`
+    launches an attested static GraalVM 25 Native Image ELF (`UserPrivateGroupTrust` `0775` alignment,
+    ELF64 `PT_DYNAMIC`/`PT_INTERP`/baseline + opt-in `allowedDependencies` `DT_NEEDED` check) over FD-3
+    `AF_UNIX` with `ProcAccess.NONE` pre-exec Landlock and strict W^X `TSYNC` Seccomp
+    (`allowMmapExec = false`). `portals-worker` exposes `PortalNativeWorker.methodId(...)`, Java
+    `read*`/`write*` codec aliases, and bundled `META-INF/mazewall/native/portal_native_pthread_entry.c`.
+    Startup failures surface stderr tails with a `-Wl,--wrap=main` hint on code 32; `PortalNativeWorker.run`
+    fails closed if `isolatePerCall = true` (which requires a `ServiceLoader` `NativeIsolateExecutor`).
   - *Path B (`PortalNativeLibrarySpec`):* Hardened HotSpot `.so` bundle (per-group on
     `PortalRuntimeConfig` or on `PortalIsolateConfig`). Copy-first -> seal (`0500` `.so`, `0400`
-    explicit non-open JPMS adapter JAR) -> verify SHA-256 + ELF64 `DT_NEEDED` closure + Multi-Release
-    `module-info.class`; grants `LANDLOCK_ACCESS_FS_EXECUTE` exclusively on the `0500` staging dir
-    and scopes `--enable-native-access` to `<adapterModuleName>` (never `ALL-UNNAMED`). When
-    combined with `PortalScratchPolicy.EphemeralDir`, `PortalScratchDirectory` opens the created
-    `0700` scratch dir (`O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC`) and checks `fstatvfs(2)`
-    for `ST_NOEXEC`, failing closed (`PortalIsolationException`, removing the scratch dir) if the
-    mount allows execution because `LANDLOCK_ACCESS_FS_EXECUTE` does not block `dlopen`/
-    `mmap(PROT_EXEC)` under HotSpot W^X.
+    explicit non-open JPMS adapter JARs supporting multi-adapter `additionalAdapterModules`, reporting
+    caller-supplied paths in errors) -> verify SHA-256 + ELF64 `DT_NEEDED` + Multi-Release
+    `module-info.class`; grants `LANDLOCK_ACCESS_FS_EXECUTE` exclusively on the `0500` staging dir,
+    injects broker-owned `LD_LIBRARY_PATH=<pinned0500Dir>` strictly after stripping injection vars
+    (verified by `PortalLaunchContract.checkMarkers` against `java.library.path` + `0500` owner dir),
+    and scopes `--enable-native-access` to verified adapters (never `ALL-UNNAMED`). Combining with
+    `PortalScratchPolicy.EphemeralDir` enforces `fstatvfs(2)` `ST_NOEXEC` (failing closed with
+    `PortalIsolationException`, removing the scratch dir) because `LANDLOCK_ACCESS_FS_EXECUTE` does not
+    block `dlopen`/`mmap(PROT_EXEC)` under HotSpot W^X.
 - **JDK 25 Leyden Tier A (`-XX:AOTCache`):** `PortalAotCacheAttestation` pins optional `0400`
   owner-owned `worker.aot` + `.attest` sidecars (`nlink == 1`, `(bundleSha256, javaVmVersion, dev, ino)`,
   `PathPin.Pinned` `fstat(2)` check, rejecting `jdk.internal.vm.ci` or conflicting env module flags).

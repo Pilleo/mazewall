@@ -4,6 +4,7 @@ import io.mazewall.platform.process.JvmLaunchPreparation
 import io.mazewall.portal.internal.PortalIsolatedLauncherEndpoint
 import io.mazewall.portal.spi.PortalLaunchContract
 import io.mazewall.portal.spi.PortalLaunchPreparationMode
+import io.mazewall.portal.spi.PortalWorkerLaunchSecurity
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -58,6 +59,43 @@ public class PortalLaunchProfile(
     internal val sealedSpawnerOverride: PortalSealedSpawner?
         get() = (preparation as? SealedSpawnerPortalPreparation)?.spawner
 
+    /**
+     * Returns a copy of this launch profile with the supplied validated JVM arguments
+     * (for example safe `-D...` system properties in `STRICT` mode).
+     */
+    @OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+    public fun withJvmArgs(jvmArgs: List<String>): PortalLaunchProfile {
+        val copied = java.util.List.copyOf(jvmArgs)
+        PortalWorkerLaunchSecurity.validateWorkerJvmArgs(copied, "PortalLaunchProfile.withJvmArgs")
+        val updatedPreparation =
+            when (val current = preparation) {
+                is StrictPortalPreparation -> StrictPortalPreparation(markers, copied)
+                is SealedSpawnerPortalPreparation -> {
+                    val inner =
+                        when (val delegate = current.delegate) {
+                            is StrictPortalPreparation -> StrictPortalPreparation(markers, copied)
+                            else -> delegate
+                        }
+                    SealedSpawnerPortalPreparation(current.spawner, inner)
+                }
+                is IsolatedPortalPreparation -> {
+                    require(copied.isEmpty()) {
+                        "PortalLaunchProfile.isolated(...) does not accept caller jvmArgs"
+                    }
+                    current
+                }
+                else -> current
+            }
+        return PortalLaunchProfile(
+            markers = markers,
+            absentMarkers = absentMarkers,
+            forbiddenDescriptors = forbiddenDescriptors,
+            version = version,
+            preparation = updatedPreparation,
+            jvmArgs = copied,
+        ).also { val _ = it.contract() }
+    }
+
     @io.mazewall.enforcer.api.MazewallExperimental
     public fun withSealedSpawner(spawner: PortalSealedSpawner): PortalLaunchProfile {
         val base = (preparation as? SealedSpawnerPortalPreparation)?.delegate ?: preparation
@@ -104,11 +142,14 @@ public class PortalLaunchProfile(
         public fun strict(
             markers: Map<PortalLaunchMarker, String> = emptyMap(),
             activeProcessorCount: Int? = null,
+            jvmArgs: List<String> = emptyList(),
         ): PortalLaunchProfile {
             require(activeProcessorCount == null || activeProcessorCount > 0) { "worker active processor count must be positive" }
             require(PortalLaunchMarker.HOST_ONLY !in markers) { "host-only marker cannot be exported to a strict worker" }
+            val copiedArgs = java.util.List.copyOf(jvmArgs)
+            PortalWorkerLaunchSecurity.validateWorkerJvmArgs(copiedArgs, "PortalLaunchProfile.strict")
             val selected = java.util.Map.copyOf(markers)
-            val args = activeProcessorCount?.let { listOf("-XX:ActiveProcessorCount=$it") }.orEmpty()
+            val args = activeProcessorCount?.let { listOf("-XX:ActiveProcessorCount=$it") }.orEmpty() + copiedArgs
             return PortalLaunchProfile(
                 markers = selected,
                 preparation = StrictPortalPreparation(selected, args),

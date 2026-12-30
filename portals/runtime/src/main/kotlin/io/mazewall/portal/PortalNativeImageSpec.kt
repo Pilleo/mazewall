@@ -7,18 +7,24 @@ import java.util.Locale
 
 /**
  * Opt-in specification for launching a dedicated static GraalVM Native Image portal worker
- * (`PortalNativeWorkerMain`) over an anonymous FD-3 `AF_UNIX` socketpair.
+ * (`PortalNativeWorkerMain` / `PortalNativeWorker.run`) over an anonymous FD-3 `AF_UNIX` socketpair.
  *
  * Security invariants:
  * - Pre-exec Landlock (`ProcAccess.NONE`) pins the attested binary via `(st_dev, st_ino)`.
  * - Strict W^X Seccomp (`allowMmapExec = false`) forbids post-`TSYNC` `dlopen` / `PROT_EXEC`.
  * - No arbitrary caller CLI arguments are accepted; every supported flag is typed.
+ * - [allowedDependencies] opt-in entries extend the baseline glibc/zlib ELF64 `DT_NEEDED` set
+ *   for binaries that dynamically link additional trusted system libraries.
+ * - [isolatePerCall] requires a `ServiceLoader`-registered `NativeIsolateExecutor` handling each
+ *   invoked method ID (for custom `PortalNativeWorker.run(args, dispatcher)` workers, leave
+ *   `isolatePerCall = false` and use `PortalRecyclePolicy.OneShot` for fresh-process isolation).
  */
 public data class PortalNativeImageSpec(
     public val binaryPath: Path,
     public val sha256: String,
     public val isolatePerCall: Boolean = false,
     public val idleTimeout: Duration = DEFAULT_IDLE_TIMEOUT,
+    public val allowedDependencies: Set<String> = emptySet(),
 ) {
         public val normalizedSha256: String = normalizeSha256Digest(sha256, "PortalNativeImageSpec.sha256")
 
@@ -34,6 +40,11 @@ public data class PortalNativeImageSpec(
             }
             require(idleTimeout.toMillis() > 0L) {
                 "PortalNativeImageSpec.idleTimeout must be at least 1 ms: $idleTimeout"
+            }
+            for (dep in allowedDependencies) {
+                require(dep.isNotBlank() && dep.indexOf('\u0000') < 0 && '/' !in dep && '\\' !in dep) {
+                    "Invalid DT_NEEDED allowlist entry in PortalNativeImageSpec: '$dep'"
+                }
             }
         }
 
@@ -55,10 +66,15 @@ public data class PortalNativeImageSpec(
         ) {
             private var isolatePerCall: Boolean = false
             private var idleTimeout: Duration = DEFAULT_IDLE_TIMEOUT
+            private var allowedDependencies: Set<String> = emptySet()
 
             public fun isolatePerCall(isolatePerCall: Boolean): Builder = apply { this.isolatePerCall = isolatePerCall }
 
             public fun idleTimeout(idleTimeout: Duration): Builder = apply { this.idleTimeout = idleTimeout }
+
+            public fun allowedDependencies(allowedDependencies: Set<String>): Builder = apply { this.allowedDependencies = java.util.Set.copyOf(allowedDependencies) }
+
+            public fun addAllowedDependency(dependency: String): Builder = apply { this.allowedDependencies = java.util.Set.copyOf(this.allowedDependencies + dependency) }
 
             public fun build(): PortalNativeImageSpec =
                 PortalNativeImageSpec(
@@ -66,6 +82,7 @@ public data class PortalNativeImageSpec(
                     sha256 = sha256,
                     isolatePerCall = isolatePerCall,
                     idleTimeout = idleTimeout,
+                    allowedDependencies = allowedDependencies,
                 )
         }
     }

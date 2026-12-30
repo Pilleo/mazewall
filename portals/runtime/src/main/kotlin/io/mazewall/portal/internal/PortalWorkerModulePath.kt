@@ -2,6 +2,7 @@ package io.mazewall.portal.internal
 
 import io.mazewall.platform.process.JavaAgentSelection
 import io.mazewall.platform.process.JvmChildSpec
+import io.mazewall.portal.PortalIsolateConfig
 import io.mazewall.portal.spi.PortalClasspathSnapshots
 import io.mazewall.portal.spi.PortalGenerationMeasurement
 import io.mazewall.portal.spi.PortalMeasurementBudget
@@ -113,6 +114,19 @@ internal object PortalWorkerModulePath {
             else -> emptyList()
         }
 
+    fun validateAdditionalJdkModules(modules: Set<String>): List<String> {
+        if (modules.isEmpty()) return emptyList()
+        val sorted = modules.sorted()
+        for (moduleName in sorted) {
+            require(moduleName in PortalIsolateConfig.ALLOWED_ADDITIONAL_JDK_MODULES) {
+                "Disallowed or unsupported JDK module in PortalIsolateConfig.additionalJdkModules: '$moduleName' " +
+                    "(allowed safe non-network/non-privileged JDK modules: " +
+                    "${PortalIsolateConfig.ALLOWED_ADDITIONAL_JDK_MODULES.sorted().joinToString()})"
+            }
+        }
+        return sorted
+    }
+
     fun measureGeneration(
         classpath: String,
         moduleSplit: WorkerClasspathSplit?,
@@ -121,14 +135,14 @@ internal object PortalWorkerModulePath {
         workerLaunch: PortalWorkerLaunch?,
         budget: PortalMeasurementBudget,
         runtimeLaunch: RuntimePortalLaunchSpec? = null,
-        nativeAdapterModule: VerifiedAdapterModule? = null,
+        nativeAdapterModules: List<VerifiedAdapterModule> = emptyList(),
     ): PortalWorkerGeneration =
         when {
             rawLaunch != null -> {
                 val baseModules = moduleSplit?.modulePath.orEmpty()
                 val attestedRuntime =
                     if (moduleSplit != null) {
-                        (baseModules + listOfNotNull(nativeAdapterModule?.jarPath)).joinToString(File.pathSeparator)
+                        (baseModules + nativeAdapterModules.map { it.jarPath }).joinToString(File.pathSeparator)
                     } else {
                         classpath
                     }
@@ -138,7 +152,7 @@ internal object PortalWorkerModulePath {
                 val baseModules = moduleSplit?.modulePath.orEmpty()
                 val attestedRuntime =
                     if (moduleSplit != null) {
-                        (baseModules + listOfNotNull(nativeAdapterModule?.jarPath)).joinToString(File.pathSeparator)
+                        (baseModules + nativeAdapterModules.map { it.jarPath }).joinToString(File.pathSeparator)
                     } else {
                         classpath
                     }
@@ -154,7 +168,8 @@ internal object PortalWorkerModulePath {
             }
             moduleSplit != null && (workerLaunch == null || workerLaunch.measurement === PortalGenerationMeasurement.Actual) -> {
                 val receipt = workerLaunch?.let { WorkerBundleMaterializer.verifyLaunch(it.artifact, classpath, budget) }
-                val attestedClasspath = (moduleSplit.modulePath + listOfNotNull(nativeAdapterModule?.jarPath) + guestClasspath).joinToString(File.pathSeparator)
+                val attestedClasspath =
+                    (moduleSplit.modulePath + nativeAdapterModules.map { it.jarPath } + guestClasspath).joinToString(File.pathSeparator)
                 val manifests = workerLaunch?.manifests ?: PortalWorkerGeneration.readManifests(attestedClasspath, budget)
                 PortalWorkerGeneration.capture(
                     classpath = attestedClasspath,
@@ -174,28 +189,30 @@ internal object PortalWorkerModulePath {
         classpath: String,
         moduleSplit: WorkerClasspathSplit?,
         extraJvmArgs: List<String>,
-        nativeAdapterModule: VerifiedAdapterModule? = null,
+        nativeAdapterModules: List<VerifiedAdapterModule> = emptyList(),
+        additionalJdkModules: Set<String> = emptySet(),
         grantNativeAccess: Boolean = true,
     ): JvmChildSpec {
+        val validatedJdkModules = validateAdditionalJdkModules(additionalJdkModules)
+        for (adapter in nativeAdapterModules) {
+            require(adapter.moduleName != "ALL-UNNAMED") {
+                "native adapter module name must never be ALL-UNNAMED"
+            }
+        }
         val effectiveModulePath =
-            if (moduleSplit != null && nativeAdapterModule != null) {
-                moduleSplit.modulePath + listOf(nativeAdapterModule.jarPath)
+            if (moduleSplit != null && nativeAdapterModules.isNotEmpty()) {
+                moduleSplit.modulePath + nativeAdapterModules.map { it.jarPath }
             } else {
                 moduleSplit?.modulePath.orEmpty()
             }
         val effectiveNativeAccess =
             if (grantNativeAccess && moduleSplit != null) {
-                if (nativeAdapterModule != null) {
-                    require(nativeAdapterModule.moduleName != "ALL-UNNAMED") {
-                        "native adapter module name must never be ALL-UNNAMED"
-                    }
-                    NATIVE_ACCESS_MODULES + nativeAdapterModule.moduleName
-                } else {
-                    NATIVE_ACCESS_MODULES
-                }
+                NATIVE_ACCESS_MODULES + nativeAdapterModules.map { it.moduleName }
             } else {
                 emptyList()
             }
+        val effectiveAddModules =
+            ((if (moduleSplit != null) nativeAdapterModules.map { it.moduleName } else emptyList()) + validatedJdkModules).distinct()
         return JvmChildSpec(
             mainClass = WORKER_MAIN_CLASS,
             mainArgs = mainArgs,
@@ -207,6 +224,7 @@ internal object PortalWorkerModulePath {
             nativeAccessModules = effectiveNativeAccess,
             mainModule = if (moduleSplit != null) WORKER_MODULE else null,
             extraJvmArgs = if (grantNativeAccess) extraJvmArgs else extraJvmArgs + listOf("--illegal-native-access=deny"),
+            addModules = effectiveAddModules,
         )
     }
 }

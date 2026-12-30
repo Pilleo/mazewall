@@ -11,20 +11,33 @@ Start small and layer hardening only when your threat model or latency budget as
 
 ### 1. 10-minute zero-codegen quickstart (`Portals.isolate` + `PortalClasspath`)
 
-Add the host runtime and the worker runtime module (`io.mazewall:worker` on `runtimeOnly`) and pass
-`--enable-native-access=ALL-UNNAMED` to the host JVM. `PortalClasspath` auto-discovers the 5 trusted
+Add the host runtime and the worker runtime module (`io.mazewall:portals-worker` on `runtimeOnly`) and pass
+`--enable-native-access=ALL-UNNAMED` to the host JVM (or declare `Enable-Native-Access: ALL-UNNAMED` in a Spring Boot
+`bootJar` `MANIFEST.MF` — see below). `PortalClasspath` auto-discovers the 5 trusted
 Mazewall runtime modules and snapshots exploded IDE/Gradle/Maven class outputs (or Spring Boot
 `BOOT-INF/classes/` + allow-listed `BOOT-INF/lib/` entries) into verified `0400` cache JARs under
 `PortalCachePaths` — no manual `-D*.workerClasspath` property or codegen plugin required:
 
 ```kotlin
-// build.gradle.kts (matches demos/portal-document-parser verbatim)
+// build.gradle.kts (matches demos/portal-document-parser)
 dependencies {
-    implementation("io.mazewall:runtime:$mazewallVersion")
-    runtimeOnly("io.mazewall:worker:$mazewallVersion")
+    implementation("io.mazewall:portals-runtime:$mazewallVersion")
+    runtimeOnly("io.mazewall:portals-worker:$mazewallVersion")
 }
 // Host JVM argument: --enable-native-access=ALL-UNNAMED
 ```
+
+> **Kotlin `@MazewallExperimental` opt-in & Java `.INSTANCE` singletons:**
+> - Kotlin callers referencing `@MazewallExperimental` APIs (`PortalBlob`, `PortalLoopbackHarness`,
+>   `registerDeathListener`, `PortalProtocolViolation`, `PortalSealedSpawner`) must opt in with
+>   `@OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)` (Java callers do not require an
+>   annotation).
+> - Java callers referencing Kotlin `data object` singletons access the static `.INSTANCE` field:
+>   `PortalContainmentPolicy.LinuxKernelStrict.INSTANCE`,
+>   `PortalContainmentPolicy.LinuxContainerSeccompOnly.INSTANCE`,
+>   `PortalContainmentPolicy.CrossPlatformDevOnly.INSTANCE`,
+>   `PortalRecyclePolicy.Reuse.INSTANCE`, `PortalRecyclePolicy.OneShot.INSTANCE`,
+>   `PortalScratchPolicy.Disabled.INSTANCE`, and `PortalLoopbackFault.StateLost.INSTANCE`.
 
 Define a plain Java/Kotlin interface and passive record DTO (verbatim from
 [demos/portal-document-parser](../../demos/portal-document-parser/README.md)):
@@ -76,31 +89,44 @@ Run the reference demo directly from a repository checkout (zero extra system pr
 `PortalIsolateConfig` also supports `instanceMode` (`STATELESS` or `STATEFUL_SINGLETON`, paired with
 `IsolatedPortal.resetStatefulGroup()`), `grantRoots` (paired with `IsolatedPortal.openReadOnly(Path)`),
 `typeAdapters` (end-to-end `PortalTypeAdapter` codecs), `options` (`PortalRuntimeOptions`),
-`cacheDirectory`, `guestJarAllowlist`, `containmentPolicy`, `nativeImage`, and `nativeLibrary`.
+`cacheDirectory`, `guestJarAllowlist`, `additionalJdkModules`, `containmentPolicy`, `nativeImage`,
+and `nativeLibrary`.
 
-- **Spring Boot fat JARs & uber-JARs (`PortalClasspath`):** For Spring Boot nested JARs,
+- **Spring Boot fat JARs & uber-JARs (`PortalClasspath` & `bootJar`):** For Spring Boot nested JARs,
   `PortalClasspath` extracts `BOOT-INF/classes/` plus only the 5 trusted Mazewall modules and guest
   JARs allow-listed in `guestJarAllowlist` or `META-INF/mazewall/worker-deps.txt` (supporting
-  version-resilient prefixes such as `pdfbox-`). Merged Shadow/Shade uber-JARs fail fast with
-  remediation guidance because flattening destroys the JPMS `--module-path` vs `--guest-classpath`
-  trust split.
-- **Compile-time contract validation (`:portals:processor`):** Add `:portals:processor` (`@PortalContract`)
-  as a JSR-269 annotation processor in Maven, Gradle, or Bazel builds to validate contract interfaces at
-  `javac` time. `:portals:processor` is a **compile-time validator only** — it never generates stubs
-  (use `Portals.isolate` for zero-plugin runtime synthesis or `:portals:codegen` for Gradle stubs).
+  version-resilient prefixes such as `pdfbox-`). To launch an executable Spring Boot `bootJar` with
+  **zero CLI flags** under JDK 25 `--illegal-native-access=deny`, add `Enable-Native-Access: ALL-UNNAMED`
+  to the JAR manifest:
+  ```kotlin
+  // Gradle (Spring Boot plugin):
+  tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
+      manifest { attributes("Enable-Native-Access" to "ALL-UNNAMED") }
+  }
+  ```
+  (In Maven, add `<Enable-Native-Access>ALL-UNNAMED</Enable-Native-Access>` under
+  `maven-jar-plugin` / `spring-boot-maven-plugin` manifest entries.) Merged Shadow/Shade uber-JARs
+  fail fast with remediation guidance because flattening destroys the JPMS `--module-path` vs
+  `--guest-classpath` trust split.
+- **Compile-time contract validation (`io.mazewall:portals-processor`):** Add `io.mazewall:portals-processor`
+  (`:portals:processor`, `@PortalContract`) as a JSR-269 annotation processor in Maven, Gradle, or Bazel
+  builds to validate contract interfaces at `javac` time. `:portals:processor` is a **compile-time
+  validator only** — it never generates stubs (use `Portals.isolate` for zero-plugin runtime synthesis
+  or `:portals:codegen` for Gradle stubs).
 - **Containment policy selection (`PortalContainmentPolicy`):**
-  - `LinuxKernelStrict` (default): Linux 5.13+ pre-exec Landlock (ABI v1+) + `TSYNC` Seccomp.
-  - `LinuxContainerSeccompOnly`: opt-in for Linux container environments without Landlock; retains
-    Linux FFM `PortalChannel`, `SO_PEERCRED`, and `TSYNC` Seccomp while skipping Landlock rules
-    (rejects Landlock-dependent options such as `PortalScratchPolicy.EphemeralDir`,
-    `PortalNativeImageSpec`, `PortalNativeLibrarySpec`, `PortalDenialObservation`,
-    `PortalLaunchProfile.isolated`, and `PortalSealedSpawner`).
-  - `CrossPlatformDevOnly`: opt-in local development on macOS, Windows, or Linux wired end-to-end
-    across `Portals.isolate`, `PortalRuntime`, and `RawPortal` via `JdkUnixDomainPortalChannel`
-    (process and heap separation ONLY; zero Seccomp, Landlock, or cgroups; rejects kernel-only
-    options). **Never use `CrossPlatformDevOnly` for untrusted inputs in production.** Set
-    `MAZEWALL_REQUIRE_KERNEL_CONTAINMENT=true` in production to hard-refuse it with
-    `PortalIsolationException` on both broker and worker.
+  - `LinuxKernelStrict` (default; Java: `PortalContainmentPolicy.LinuxKernelStrict.INSTANCE`): Linux 5.13+
+    pre-exec Landlock (ABI v1+) + `TSYNC` Seccomp.
+  - `LinuxContainerSeccompOnly` (Java: `PortalContainmentPolicy.LinuxContainerSeccompOnly.INSTANCE`):
+    opt-in for Linux container environments without Landlock; retains Linux FFM `PortalChannel`,
+    `SO_PEERCRED`, and `TSYNC` Seccomp while skipping Landlock rules (rejects Landlock-dependent options
+    such as `PortalScratchPolicy.EphemeralDir`, `PortalNativeImageSpec`, `PortalNativeLibrarySpec`,
+    `PortalDenialObservation`, `PortalLaunchProfile.isolated`, and `PortalSealedSpawner`).
+  - `CrossPlatformDevOnly` (Java: `PortalContainmentPolicy.CrossPlatformDevOnly.INSTANCE`): opt-in local
+    development on macOS, Windows, or Linux wired end-to-end across `Portals.isolate`, `PortalRuntime`,
+    and `RawPortal` via `JdkUnixDomainPortalChannel` (process and heap separation ONLY; zero Seccomp,
+    Landlock, or cgroups; rejects kernel-only options). **Never use `CrossPlatformDevOnly` for untrusted
+    inputs in production.** Set `MAZEWALL_REQUIRE_KERNEL_CONTAINMENT=true` in production to hard-refuse
+    it with `PortalIsolationException` on both broker and worker.
 
 ### 2. Bulk I/O, lifecycle & elasticity
 
@@ -189,7 +215,7 @@ portalCodegen {
 }
 
 dependencies {
-    add("portalApiImplementation", "io.mazewall:runtime:$mazewallVersion")
+    add("portalApiImplementation", "io.mazewall:portals-runtime:$mazewallVersion")
 }
 ```
 
@@ -242,13 +268,13 @@ portalGroupCatalog {
 For the `digest` registration using its default isolation group, resolve the service with
 `runtime.get(Digest::class.java, PortalGroups.SERVICE_DIGEST)` (Java:
 `runtime.get(Digest.class, PortalGroups.getSERVICE_DIGEST())`) or bind operations with
-`runtime.bind(DigestPortalStub.SHA256_OPERATION, PortalGroups.SERVICE_DIGEST)`. Use
-`PortalGroups.GROUP_DIGEST` (a `String` isolation-group ID) with group-scoped APIs such as
-`runtime.warmUp(listOf(PortalGroups.GROUP_DIGEST))` or
-`runtime.resetStatefulGroup(PortalGroups.GROUP_DIGEST)`. The runtime verifies every ID against the
-loaded service registry. Generated names uppercase IDs and replace punctuation with underscores. A
-collision fails generation with both original names. A group shares its configured trust, state and
-failure scope.
+`runtime.bind(DigestPortalStub.SHA256_OPERATION, PortalGroups.SERVICE_DIGEST)`. Pass **service IDs**
+(not isolation-group IDs) to `runtime.warmUp(listOf(PortalGroups.SERVICE_DIGEST.value))` (or
+`runtime.warmUp(listOf("digest"))`), and pass `PortalGroups.GROUP_DIGEST` (a `String` isolation-group
+ID) to group-scoped APIs such as `runtime.resetStatefulGroup(PortalGroups.GROUP_DIGEST)`. The runtime
+verifies every ID against the loaded service registry. Generated names uppercase IDs and replace
+punctuation with underscores. A collision fails generation with both original names. A group shares its
+configured trust, state and failure scope.
 
 ### Optional host call check
 
@@ -480,7 +506,7 @@ setpriv=/usr/bin/setpriv
 cgroupRoot=/sys/fs/cgroup/mazewall-portal
 
 entry=portal-compute|<64-lowercase-hex-bundle-sha256>|digest
-classpath=/opt/mazewall/workers/digest/lib/runtime.jar
+classpath=/opt/mazewall/workers/digest/lib/portals-runtime.jar
 classpath=/opt/mazewall/workers/digest/lib/digest-worker.jar
 workerBundle=/opt/mazewall/workers/digest.zip
 maxHeapBytes=67108864
@@ -578,10 +604,10 @@ application deliberately copies or grants across the Portal boundary.
   application shutdown and retain failed cleanup for retry.
   Each broker close attempt shares its configured deadline across cleanup waits
   for its workers. Retry incomplete cleanup through the same runtime.
-- Call `runtime.warmUp()` to start all configured groups or `runtime.warmUp(ids)`
-  to start specific groups. The returned health lists workers that reached readiness.
-  Warm-up starts workers and constructs their services. It does not call application
-  methods or establish steady-state JIT performance.
+- Call `runtime.warmUp()` to start all configured groups or `runtime.warmUp(serviceIds)` (accepting
+  **service IDs**, not isolation-group IDs) to start the groups owning those specific services. The
+  returned health lists workers that reached readiness. Warm-up starts workers and constructs their
+  services. It does not call application methods or establish steady-state JIT performance.
 - Values are copied. Host object identity, static fields, DI instances, thread-local
   context and transactions do not cross. Pass required context as explicit bounded
   DTO fields; those fields do not automatically authenticate a caller.
@@ -1028,27 +1054,30 @@ or alter state.
 ### Live worker logs (`PortalWorkerLogSink`) & death events (`PortalDeathEvent`)
 
 - **`PortalWorkerLogSink`:** Configure via `PortalRuntimeOptions.builder().logSink(...)`
-  (defaults to `PortalWorkerLogSink.systemLogger()`). Inside workers,
-  `PortalWorkerLogBridge` (`julHandler()` / `JsonSystemLoggerFinder`) writes flat JSON
+  (defaults to `null` — disabled; opt in via `PortalWorkerLogSink.systemLogger()` or a custom sink).
+  Inside workers, `PortalWorkerLogBridge` (`julHandler()` / `JsonSystemLoggerFinder`) writes flat JSON
   lines that the host drainer sanitizes, group-stamps (`PortalWorkerLogEntry`), and
   rate-limits (`64` lines/s, `64 KiB`/s, tracking `droppedSinceLast`) off the IPC hot
   path with exception isolation so a failing sink never stops draining worker output.
-- **`PortalDeathEvent`:** Subscribe via `runtime.registerDeathListener(listener)` or
-  `portal.registerDeathListener(listener)` (returns an `AutoCloseable` handle) to
-  receive immutable, broker-authoritative worker death notifications (`isolationGroup`,
-  `workerPid`, `workerEpoch: Int`, `reason`, `exitCode`, `signal`, `oomKilled`,
-  `crashReport`, `timestamp`) dispatched asynchronously off `PortalIo`.
+- **`PortalDeathEvent` (`@MazewallExperimental`):** Subscribe via `runtime.registerDeathListener(listener)`
+  or `portal.registerDeathListener(listener)` (returns an `AutoCloseable` handle; Kotlin callers require
+  `@OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)`) to receive immutable,
+  broker-authoritative worker death notifications (`isolationGroup`, `workerPid`, `workerEpoch: Int`,
+  `reason`, `exitCode`, `signal`, `oomKilled`, `crashReport`, `timestamp`) dispatched asynchronously off
+  `PortalIo`.
 
 ### Fast in-memory contract testing (`PortalLoopbackHarness`)
 
-Add `:portals:testing` on `testImplementation` for sub-millisecond unit tests without
-spawning OS worker processes. `PortalLoopbackHarness.open(MyService::class.java, implClassName)`
+Add `io.mazewall:portals-testing` (`:portals:testing`) on `testImplementation` for sub-millisecond unit
+tests without spawning OS worker processes. Kotlin tests using `@MazewallExperimental` types opt in with
+`@OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)`. `PortalLoopbackHarness.open(MyService::class.java, implClassName)`
 (or `open(MyService::class.java, testFakeInstance)`) executes the real runtime-synthesized
 stub, `PortalCodec`, `ReplyBudgetProfile`, `PortalDeclaredExceptionMapper`,
 `PortalProtocolViolation`, `PortalBlob`, and `openReadOnly(Path)` against an isolated
 child `URLClassLoader`, and supports deterministic fault injection via
 `PortalLoopbackFault` (`WorkerCrash`, `MalformedPayload`, `StateLost`,
-`UnknownCompletion`, `CallbackReentrancy`). `:portals:testing` is strictly test-only
+`UnknownCompletion`, `CallbackReentrancy`; Java callers use `.INSTANCE` for `data object` faults such as
+`PortalLoopbackFault.StateLost.INSTANCE`). `io.mazewall:portals-testing` is strictly test-only
 and is never exposed as a production containment policy.
 
 When `jdk.jfr` is present on the boot layer (`requires static jdk.jfr;`, so
@@ -1135,34 +1164,76 @@ To isolate memory-unsafe C/C++ libraries (`ffmpeg`, `libvips`, `sqlite`, `zstd`,
 
 ### Path A — Static GraalVM Native Image (`PortalNativeImageSpec` & `PortalNativeWorker`)
 
-Build a static GraalVM 25 Native Image worker binary whose `main` delegates to
-`PortalNativeWorker.run(args, dispatcher)` (`io.mazewall.portal.worker.PortalNativeDispatcher`,
-linking `portal_native_pthread_entry.c` via `-Wl,--wrap=main` so SubstrateVM starts cleanly under
-`ProcAccess.NONE`), and wire it directly into `Portals.isolate` via
-`PortalIsolateConfig.builder().nativeImage(spec)`:
+Add `implementation("io.mazewall:portals-worker:$mazewallVersion")` (compile scope, not `runtimeOnly`)
+in the native-worker module so your entrypoint can call `PortalNativeWorker.run(args, dispatcher)` and
+`PortalNativeWorker.methodId(...)`. Extract the bundled pthread trampoline C source from classpath
+resource `META-INF/mazewall/native/portal_native_pthread_entry.c` (packaged inside `portals-worker.jar`),
+compile it with `gcc -c -O2 -fPIC -fstack-protector-strong`, and link it via `-Wl,--wrap=main -lpthread`
+so SubstrateVM starts cleanly under `ProcAccess.NONE`. Initialize the worker class at build time
+(`--initialize-at-build-time=example.MyNativeWorkerMain`) so `PortalNativeWorker.methodId(...)` folds to
+compile-time constants with zero runtime reflection, and use the Java-callable primitive codec aliases
+(`readBoolean`..`readChar` on `PortalCodec.Reader`; `writeBoolean`..`writeChar` on `PortalRequestWriter`).
+On the host, use the 2-argument `Portals.isolate(MyService.class, config)` overload (no dummy
+`implementationClassName` required when `config.nativeImage != null`):
 
-```java
-// Native worker binary entrypoint (compiled with GraalVM 25 native-image):
-public static void main(String[] args) {
-    PortalNativeWorker.run(args, (methodId, payload, capabilities) -> dispatch(methodId, payload));
-}
-
-// Host call site:
-var spec = PortalNativeImageSpec.builder(binaryPath, binarySha256).build();
-var config = PortalIsolateConfig.builder().nativeImage(spec).build();
-try (var portal = Portals.isolate(MyService.class, "example.MyNativeWorker", config)) {
-    var result = portal.getService().process(input);
+```kotlin
+// Native worker module build.gradle.kts:
+dependencies {
+    implementation("io.mazewall:portals-worker:$mazewallVersion")
 }
 ```
 
-The broker validates the regular non-symlink binary, ancestor trust chain, TOCTOU-bracketed
-SHA-256, and ELF64 `PT_DYNAMIC`/`PT_INTERP`/baseline `DT_NEEDED` closure (`ElfDynamicDependencyParser`),
-pins `(st_dev, st_ino)` for Landlock read+execute under `ProcAccess.NONE`, spawns over an anonymous
-FD-3 `AF_UNIX` socketpair, and preserves strict W^X Seccomp (`allowMmapExec = false` — no
-post-`TSYNC` `dlopen`, no C-level `ForkServer` zygote, no arbitrary `libffi` dispatch). Optional
-`isolatePerCall(true)` resets Java heap and static state inside a fresh Graal `Isolate` per call
-(scrubbing full `UnmanagedMemory` buffers in `finally`), while OS process state (FDs, Seccomp,
-Landlock) remains process-wide.
+```java
+// Native worker binary entrypoint (compiled with GraalVM 25 native-image
+// using --initialize-at-build-time=example.MyNativeWorkerMain and -Wl,--wrap=main):
+public final class MyNativeWorkerMain {
+    private static final int ADD_ID =
+            PortalNativeWorker.methodId(MathService.class, "add", int.class, int.class);
+
+    public static void main(String[] args) {
+        PortalNativeWorker.run(args, (methodId, payload, capabilities) -> {
+            if (methodId == ADD_ID) {
+                var reader = new PortalCodec.Reader(payload, "math");
+                int sum = reader.readInt() + reader.readInt();
+                reader.requireExhausted();
+                var writer = PortalRequestWriter.forReply();
+                writer.writeInt(sum);
+                return writer.toByteArray();
+            }
+            throw new IllegalArgumentException("Unknown methodId: " + methodId);
+        });
+    }
+}
+
+// Host call site (2-arg overload requires config.nativeImage != null):
+var spec = PortalNativeImageSpec.builder(binaryPath, binarySha256)
+        // Optional extra shared library DT_NEEDED entries beyond the glibc baseline:
+        // .addAllowedDependency("libssl.so.3")
+        .build();
+var config = PortalIsolateConfig.builder().nativeImage(spec).build();
+try (var portal = Portals.isolate(MathService.class, config)) {
+    int sum = portal.getService().add(17, 25);
+}
+```
+
+The broker validates the regular non-symlink binary (honoring single-member Linux User Private Groups
+`0775` binaries/ancestors without POSIX ACLs, consistent with `PortalNativeLibraryBundle`), TOCTOU-bracketed
+SHA-256, and ELF64 `PT_DYNAMIC`/`PT_INTERP`/baseline `DT_NEEDED` closure (`ElfDynamicDependencyParser`,
+plus any opt-in `PortalNativeImageSpec.allowedDependencies`), pins `(st_dev, st_ino)` for Landlock
+read+execute under `ProcAccess.NONE`, spawns over an anonymous FD-3 `AF_UNIX` socketpair, and preserves
+strict W^X Seccomp (`allowMmapExec = false` — no post-`TSYNC` `dlopen`, no C-level `ForkServer` zygote,
+no arbitrary `libffi` dispatch). Startup failures throw `PortalWorkerStartupException` carrying the
+worker's stderr tail and an explicit `-Wl,--wrap=main` hint if SubstrateVM reports
+`Failed to create the main Isolate` / `code 32`.
+
+> **Honest `isolatePerCall(true)` scope:** `PortalNativeWorker.run(args, dispatcher)` fails closed at
+> startup with `UnsupportedOperationException` when `isolatePerCall(true)` is enabled because an
+> outer-isolate `PortalNativeDispatcher` cannot run inside a child Graal `Isolate`. `isolatePerCall(true)`
+> requires a `ServiceLoader`-registered `NativeIsolateExecutor` handling each method ID (scrubbing full
+> `UnmanagedMemory` buffers in `finally`, while OS FDs/Seccomp/Landlock remain process-wide). Standard
+> Path A `PortalNativeWorker.run` dispatchers should leave `isolatePerCall = false` and use
+> `PortalRecyclePolicy.OneShot` (Java: `PortalRecyclePolicy.OneShot.INSTANCE`) for fresh-process
+> per-call isolation.
 
 ### Path B — Hardened HotSpot Native Library Bundle (`PortalNativeLibrarySpec`)
 
@@ -1171,9 +1242,13 @@ Configure `PortalIsolateConfig.builder().nativeLibrary(spec)` (or per-group via
 
 - Exact immutable `.so` artifacts and SHA-256 digests (`PortalNativeLibraryArtifact`).
 - Explicit build-time resolved ELF64 `DT_NEEDED` dependency closure allowlist (`allowedDependencies`), verified directly by the pure-Kotlin `ElfDynamicDependencyParser` (`PT_DYNAMIC` -> `DT_STRTAB` + `DT_NEEDED`).
-- A thin explicit non-open named JPMS adapter module (`adapterModuleName`, `adapterModuleJar`, `adapterModuleSha256`) verified via SHA-256 and `java.lang.module.ModuleDescriptor.read(...)`.
+- One or more thin explicit non-open named JPMS adapter modules (`adapterModuleName`, `adapterModuleJar`, `adapterModuleSha256`, plus `.addAdapterModule(...)` / `additionalAdapterModules` for multi-adapter stacks) verified via SHA-256 and `java.lang.module.ModuleDescriptor.read(...)`. Verification errors report caller-supplied paths/filenames rather than internal staged temp paths.
 
-Before launch, the broker stages verified `.so` files in an owner-only immutable `0500` directory, grants `LANDLOCK_ACCESS_FS_EXECUTE` exclusively on that pinned `0500` directory/files (W^X separation: never on writable `EphemeralDir` scratch directories), places only the verified adapter module JAR alongside the 5 trusted Mazewall modules on `--module-path` (`--enable-native-access=io.mazewall.platform,io.mazewall.enforcer,<adapterModuleName>`, never `ALL-UNNAMED`), and injects `-Djava.library.path=<pinned0500Dir>` and `--add-modules=<adapterModuleName>` strictly after `PortalWorkerLaunchSecurity.validateWorkerJvmArgs` passes. Caller-supplied `--enable-native-access`, `-Djava.library.path=`, and `LD_LIBRARY_PATH` remain unconditionally rejected. Untrusted guest JARs remain in the unnamed `--guest-classpath` `URLClassLoader` with zero native access.
+Before launch, the broker stages verified `.so` files in an owner-only immutable `0500` directory, grants `LANDLOCK_ACCESS_FS_EXECUTE` exclusively on that pinned `0500` directory/files, places only the verified adapter module JARs alongside the 5 trusted Mazewall modules on `--module-path` (`--enable-native-access=io.mazewall.platform,io.mazewall.enforcer,<adapterModules...>`, never `ALL-UNNAMED`), injects `-Djava.library.path=<pinned0500Dir>` and broker-owned `LD_LIBRARY_PATH=<pinned0500Dir>` strictly after stripping caller/host injection variables (so `SymbolLookup.libraryLookup("libfoo.so", Arena.global())` and sibling `.so` `DT_NEEDED` dependencies resolve automatically without manual topological preloading or `DT_RUNPATH`), and sets the guest `URLClassLoader` as `Thread.currentThread().contextClassLoader` during guest instantiation and dispatch (restored in `finally`) so `DriverManager` / `ServiceLoader` discover guest providers cleanly.
+
+- **W^X & `MS_NOEXEC` scratch invariant:** Combining `PortalNativeLibrarySpec` with `PortalScratchPolicy.EphemeralDir` fails closed (`PortalIsolationException`) unless the scratch parent filesystem is mounted `noexec` (`ST_NOEXEC`), because `LANDLOCK_ACCESS_FS_EXECUTE` does not block `dlopen`/`mmap(PROT_EXEC)` under HotSpot W^X. Use `PortalScratchPolicy.Disabled` (Java: `PortalScratchPolicy.Disabled.INSTANCE`), mount a `noexec` `tmpfs` scratch parent, or use Path A `PortalNativeImageSpec`. For read-only/in-memory SQLite without WAL/SHM scratch files, open databases with `?vfs=unix-none` (or point scratch at a `noexec` `tmpfs`).
+- **Safe opt-in JDK platform modules (`additionalJdkModules`):** Request additional safe non-network/non-privileged JDK modules via `PortalIsolateConfig.builder().additionalJdkModules(Set.of("java.sql", "java.xml"))` (closed allowlist: `java.sql`, `java.xml`, `java.logging`, `java.naming`, `java.desktop`, `java.datatransfer`, `java.prefs`, `java.transaction.xa`). The broker emits them via broker-owned `--add-modules`; unsafe modules (`jdk.attach`, `jdk.compiler`, `java.instrument`, `jdk.unsupported`, `java.net.http`, etc.) and caller raw `--add-modules`, `--enable-native-access`, `-Djava.library.path=`, or `LD_LIBRARY_PATH` remain unconditionally rejected.
+- **Safe `-D` flags in `STRICT` mode:** Pass reviewed JVM properties from Java or Kotlin via `PortalLaunchProfile.strict(markers, activeProcessorCount, jvmArgs)` or `PortalLaunchProfile.strict().withJvmArgs(List.of("-Dapp.prop=val"))`. Untrusted guest JARs remain in the unnamed `--guest-classpath` `URLClassLoader` with zero native access.
 
 ## Inspection
 

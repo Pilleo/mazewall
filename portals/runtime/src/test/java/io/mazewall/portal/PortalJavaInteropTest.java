@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
@@ -75,8 +76,23 @@ class PortalJavaInteropTest {
         assertEquals(PortalWorkerProfile.defaults(), PortalWorkerProfile.builder().build());
 
         PortalIsolateConfig isolateConfig =
-                PortalIsolateConfig.builder().limits(limits).options(defaults).workerProfile(profile).build();
+                PortalIsolateConfig.builder()
+                        .limits(limits)
+                        .options(defaults)
+                        .workerProfile(profile)
+                        .additionalJdkModules(Set.of("java.sql"))
+                        .addJdkModule("java.xml")
+                        .launchProfile(PortalLaunchProfile.strict().withJvmArgs(List.of("-Ddemo.flag=1")))
+                        .build();
         assertEquals(limits, isolateConfig.getLimits());
+        assertEquals(Set.of("java.sql", "java.xml"), isolateConfig.getAdditionalJdkModules());
+        assertEquals(List.of("-Ddemo.flag=1"), isolateConfig.getLaunchProfile().getJvmArgs());
+        PortalLaunchProfile strictWithArgs =
+                PortalLaunchProfile.strict(Map.of(PortalLaunchMarker.APPROVED, "v1"), 2, List.of("-Ddemo.two=2"));
+        assertEquals(List.of("-XX:ActiveProcessorCount=2", "-Ddemo.two=2"), strictWithArgs.getJvmArgs());
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> Portals.isolate(Runnable.class, PortalIsolateConfig.defaults()));
         PortalIsolateConfig defaultIsolate = PortalIsolateConfig.defaults();
         PortalIsolateConfig builtDefaultIsolate = PortalIsolateConfig.builder().build();
         assertEquals(defaultIsolate.getLimits(), builtDefaultIsolate.getLimits());
@@ -94,14 +110,23 @@ class PortalJavaInteropTest {
         deps.add("libc.so.6");
         PortalNativeLibrarySpec nativeSpec =
                 PortalNativeLibrarySpec.builder("com.example.adapter", Path.of("/opt/adapter.jar"), upperSha)
+                        .addAdapterModule("com.example.adapter.extra", Path.of("/opt/adapter-extra.jar"), upperSha)
                         .libraries(libs)
                         .allowedDependencies(deps)
                         .build();
         libs.clear();
         deps.clear();
         assertEquals(1, nativeSpec.getLibraries().size());
+        assertEquals(2, nativeSpec.getAdapterModules().size());
         assertEquals(Set.of("libc.so.6"), nativeSpec.getAllowedDependencies());
         assertEquals(lowerSha, nativeSpec.getAdapterModuleSha256());
+
+        PortalNativeImageSpec nativeImageSpec =
+                PortalNativeImageSpec.builder(Path.of("/opt/native-worker"), upperSha)
+                        .allowedDependencies(Set.of("libssl.so.3"))
+                        .addAllowedDependency("libcrypto.so.3")
+                        .build();
+        assertEquals(Set.of("libssl.so.3", "libcrypto.so.3"), nativeImageSpec.getAllowedDependencies());
 
         Instant now = Instant.now();
         PortalDeathEvent event =

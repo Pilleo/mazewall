@@ -299,7 +299,8 @@ internal fun wrapWorkerStartupFailure(
     val shouldWrap =
         failure is PortalPeerClosedException ||
             hasWorkerDiagnostic ||
-            failure.message.orEmpty().contains("portal worker exited")
+            failure.message.orEmpty().contains("portal worker exited") ||
+            failure.message.orEmpty().contains("native portal worker")
     if (!shouldWrap) return failure
     val message = PortalDiagnosticMessages.formatStartupFailureMessage(isolationGroup, failure, lines)
     return PortalWorkerStartupException(DirectStartupFailure(message, failure))

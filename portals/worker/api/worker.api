@@ -4,6 +4,7 @@ public abstract interface class io/mazewall/portal/worker/PortalNativeDispatcher
 
 public final class io/mazewall/portal/worker/PortalNativeWorker {
 	public static final field INSTANCE Lio/mazewall/portal/worker/PortalNativeWorker;
+	public static final fun methodId (Ljava/lang/Class;Ljava/lang/String;[Ljava/lang/Class;)I
 	public static final fun run ([Ljava/lang/String;Lio/mazewall/portal/worker/PortalNativeDispatcher;)V
 }
 

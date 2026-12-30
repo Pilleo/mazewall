@@ -128,10 +128,15 @@ internal object RuntimePortalWorkerBootstrap {
                 val synthesized =
                     RuntimePortalSynthesizer.synthesizeDispatcher(contractClass, config.schemaFingerprint, typeAdapters)
                 val methodIds = synthesized.methodIds.toSet()
-                val implementation = loadAndInstantiateImplementation(config.implementationClassName, contractClass, loader)
+                val implementation =
+                    withContextClassLoader(loader) {
+                        loadAndInstantiateImplementation(config.implementationClassName, contractClass, loader)
+                    }
                 val dispatcher =
                     PortalWorkerDispatcher { method, payload, capabilities ->
-                        dispatchMethod(synthesized, methodIds, implementation, method, payload, capabilities, maxResponseBytes)
+                        withContextClassLoader(loader) {
+                            dispatchMethod(synthesized, methodIds, implementation, method, payload, capabilities, maxResponseBytes)
+                        }
                     }
                 RawPortalDispatcherHandle(dispatcher, AutoCloseable { loader.close() })
             },
@@ -166,6 +171,20 @@ internal object RuntimePortalWorkerBootstrap {
                 -> throw PortalMalformedPayloadException("runtime portal worker rejected builtin method: $method")
             }
         }
+
+    private inline fun <T> withContextClassLoader(
+        classLoader: ClassLoader,
+        block: () -> T,
+    ): T {
+        val thread = Thread.currentThread()
+        val previous = thread.contextClassLoader
+        thread.contextClassLoader = classLoader
+        return try {
+            block()
+        } finally {
+            thread.contextClassLoader = previous
+        }
+    }
 
     private fun requiredArg(
         args: Array<String>,
