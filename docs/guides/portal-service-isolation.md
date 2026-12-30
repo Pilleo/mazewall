@@ -1223,6 +1223,51 @@ dispatcher)` and fail closed before containment if host and binary contracts div
 Java `read*`/`write*` aliases remain supported). Path A rejects `PortalTypeAdapter`, `@PortalHandle`,
 and `@PortalCallback` contracts fail-closed.
 
+#### Turnkey Gradle DSL (`portalCodegen.nativeWorkers`, zero `kapt`)
+
+For Gradle builds (including pure Kotlin contracts, `data class` / `@JvmRecord` DTOs, `sealed`
+hierarchies, `data object`, nullable `T?`, inherited generics, `default` methods, and `suspend fun`
+with **zero `kapt`**), apply `io.mazewall.portal.codegen` and register each native worker under
+`portalCodegen.nativeWorkers`:
+
+```kotlin
+plugins {
+    id("org.jetbrains.kotlin.jvm")
+    id("io.mazewall.portal.codegen")
+}
+
+dependencies {
+    implementation("io.mazewall:portals-worker:$mazewallVersion")
+}
+
+portalCodegen {
+    nativeWorkers {
+        register("math") {
+            contractClass.set("example.MathService")
+            implementationClass.set("example.MathServiceImpl")
+            binaryName.set("math-worker") // defaults to spec name
+            extraNativeImageArgs.add("-Ob") // optional GraalVM flags
+            // allowedDependencies.add("libzstd.so.1") // optional extra DT_NEEDED entries
+            // nativeLinkerOptions.add("-Wl,--as-needed")
+        }
+    }
+}
+```
+
+- `generatePortalNativeWorkers` (`@CacheableTask`) adapts compiled Kotlin/JVM contracts directly into
+  `:portals:processor`'s shared `PortalNativeDispatcherEmitter` (zero duplicated codec codegen, zero
+  reflection tokens), and `compilePortalNativeWorkersJava` compiles the generated Java entrypoint.
+- `buildPortalNativeWorkerMath` (`PortalNativeWorkerBuildTask`, Gradle 9 Configuration-Cache safe)
+  unpacks `META-INF/mazewall/native/portal_native_pthread_entry.c` into the task's private
+  `temporaryDir`, compiles it with hardened `gcc` flags, invokes GraalVM `native-image` with all
+  mandatory flags (`--enable-native-access=ALL-UNNAMED`, `-H:-UseContainerSupport`,
+  `-Wl,--wrap=main`, `-Wl,-z,noexecstack`, `-lpthread`), runs build-time ELF64
+  `PT_INTERP`/`DT_NEEDED`/`DT_RUNPATH` preflight via `PortalNativeImageElfCheck`, sets `0500`
+  permissions before atomic publish, and writes `build/native/portal-workers/<binary>.sha256`
+  directly consumable by `PortalNativeImageSpec.fromDigestFile(...)`.
+- Projects using JSR-269 `@PortalNativeEntrypoint` can also drive `PortalNativeWorkerBuildTask`
+  without `contractClass`/`implementationClass` by setting only `entrypointClassName`.
+
 The broker validates the regular non-symlink binary (honoring single-member Linux User Private Groups
 `0775` binaries/ancestors without POSIX ACLs, consistent with `PortalNativeLibraryBundle`), TOCTOU-bracketed
 SHA-256, and ELF64 `PT_DYNAMIC`/`PT_INTERP`/baseline `DT_NEEDED` closure (`PortalNativeImageElfCheck` /

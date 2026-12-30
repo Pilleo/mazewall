@@ -1,3 +1,13 @@
+public abstract class io/mazewall/portal/codegen/GeneratePortalNativeWorkersTask : org/gradle/api/DefaultTask {
+	public fun <init> ()V
+	public final fun generate ()V
+	public abstract fun getClasspath ()Lorg/gradle/api/file/ConfigurableFileCollection;
+	public abstract fun getContractClasses ()Lorg/gradle/api/provider/MapProperty;
+	public abstract fun getEntrypointClassNames ()Lorg/gradle/api/provider/MapProperty;
+	public abstract fun getImplementationClasses ()Lorg/gradle/api/provider/MapProperty;
+	public abstract fun getOutputDir ()Lorg/gradle/api/file/DirectoryProperty;
+}
+
 public abstract class io/mazewall/portal/codegen/GeneratePortalStubsTask : org/gradle/api/DefaultTask {
 	public fun <init> ()V
 	public final fun generate ()V
@@ -15,7 +25,9 @@ public abstract class io/mazewall/portal/codegen/GeneratePortalStubsTask : org/g
 }
 
 public abstract interface class io/mazewall/portal/codegen/PortalCodegenConventionsExtension : io/mazewall/portal/codegen/PortalCodegenExtension {
+	public abstract fun getNativeWorkers ()Lorg/gradle/api/NamedDomainObjectContainer;
 	public abstract fun getServices ()Lorg/gradle/api/NamedDomainObjectContainer;
+	public abstract fun nativeWorkers (Lorg/gradle/api/Action;)V
 	public abstract fun services (Lorg/gradle/api/Action;)V
 }
 
@@ -72,6 +84,37 @@ public final class io/mazewall/portal/codegen/PortalJvmMethod : java/io/Serializ
 	public final fun getOwner ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public abstract class io/mazewall/portal/codegen/PortalNativeWorkerBuildTask : org/gradle/api/DefaultTask {
+	public fun <init> ()V
+	public final fun buildNativeWorker ()V
+	public abstract fun getAllowedDependencies ()Lorg/gradle/api/provider/SetProperty;
+	public abstract fun getCCompiler ()Lorg/gradle/api/provider/Property;
+	public abstract fun getDigestFile ()Lorg/gradle/api/file/RegularFileProperty;
+	protected abstract fun getExecOperations ()Lorg/gradle/process/ExecOperations;
+	public abstract fun getExtraNativeImageArgs ()Lorg/gradle/api/provider/ListProperty;
+	public abstract fun getMainClassName ()Lorg/gradle/api/provider/Property;
+	public abstract fun getNativeImageExecutable ()Lorg/gradle/api/provider/Property;
+	public abstract fun getNativeLinkerOptions ()Lorg/gradle/api/provider/ListProperty;
+	public abstract fun getOutputBinary ()Lorg/gradle/api/file/RegularFileProperty;
+	protected abstract fun getProviders ()Lorg/gradle/api/provider/ProviderFactory;
+	public abstract fun getWorkerClasspath ()Lorg/gradle/api/file/ConfigurableFileCollection;
+}
+
+public abstract class io/mazewall/portal/codegen/PortalNativeWorkerSpec : org/gradle/api/Named {
+	public fun <init> (Ljava/lang/String;)V
+	public abstract fun getAllowedDependencies ()Lorg/gradle/api/provider/SetProperty;
+	public abstract fun getBinaryName ()Lorg/gradle/api/provider/Property;
+	public abstract fun getCCompiler ()Lorg/gradle/api/provider/Property;
+	public abstract fun getContractClass ()Lorg/gradle/api/provider/Property;
+	public abstract fun getEntrypointClassName ()Lorg/gradle/api/provider/Property;
+	public abstract fun getExtraNativeImageArgs ()Lorg/gradle/api/provider/ListProperty;
+	public abstract fun getImplementationClass ()Lorg/gradle/api/provider/Property;
+	public final fun getName ()Ljava/lang/String;
+	public abstract fun getNativeImageExecutable ()Lorg/gradle/api/provider/Property;
+	public abstract fun getNativeLinkerOptions ()Lorg/gradle/api/provider/ListProperty;
+	public abstract fun getSourceSetName ()Lorg/gradle/api/provider/Property;
 }
 
 public final class io/mazewall/portal/codegen/PortalServiceRegistration : java/io/Serializable {

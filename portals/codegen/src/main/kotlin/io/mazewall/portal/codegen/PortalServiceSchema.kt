@@ -27,6 +27,14 @@ internal data class PortalServiceSchema(
     companion object {
         fun compile(service: Class<*>): PortalServiceSchema {
             require(service.isInterface) { "portal codegen requires an interface, got ${service.name}" }
+            val effective = resolveEffectiveMethods(service)
+
+            val seenIds = linkedMapOf<Int, java.lang.reflect.Method>()
+            val methods = effective.map { method -> compileMethod(service, method, seenIds) }
+            return PortalServiceSchema(service, java.util.List.copyOf(methods))
+        }
+
+        internal fun resolveEffectiveMethods(service: Class<*>): List<java.lang.reflect.Method> {
             val effective =
                 service.methods
                     .asSequence()
@@ -34,7 +42,7 @@ internal data class PortalServiceSchema(
                         it.isSynthetic ||
                             it.isBridge ||
                             java.lang.reflect.Modifier
-                        .isStatic(it.modifiers)
+                                .isStatic(it.modifiers)
                     }.filterNot { it.declaringClass == Any::class.java }
                     .groupBy(::signature)
                     .map { (signature, candidates) ->
@@ -44,10 +52,8 @@ internal data class PortalServiceSchema(
                         require(rootDeclarations.distinct().size == 1) { "portal grant roots conflict on ${service.name}.$signature" }
                         resolveOverride(service, signature, candidates)
                     }.sortedBy(::signature)
-
-            val seenIds = linkedMapOf<Int, java.lang.reflect.Method>()
-            val methods = effective.map { method -> compileMethod(service, method, seenIds) }
-            return PortalServiceSchema(service, java.util.List.copyOf(methods))
+            require(effective.isNotEmpty()) { "portal service ${service.name} has no callable methods" }
+            return effective
         }
 
         private fun compileMethod(
@@ -215,7 +221,7 @@ internal data class PortalServiceSchema(
             return covariant.single()
         }
 
-        private fun signature(method: java.lang.reflect.Method): String = method.name + "(" + method.parameterTypes.joinToString(",") { it.name } + ")"
+        internal fun signature(method: java.lang.reflect.Method): String = method.name + "(" + method.parameterTypes.joinToString(",") { it.name } + ")"
 
         private fun displaySignature(method: java.lang.reflect.Method): String = signature(method)
     }
