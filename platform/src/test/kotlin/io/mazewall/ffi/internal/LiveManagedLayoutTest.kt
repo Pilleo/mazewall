@@ -67,7 +67,7 @@ class LiveManagedLayoutTest {
     fun `routeBindingMask decouples kernel syscall routes from JNI binding bits and rejects gated routes`() {
         assertEquals(OPEN0_BINDING, RealNativeStackContexts.routeBindingMask(listOf(OPEN_ROUTE)))
         assertEquals(OPENAT0_BINDING, RealNativeStackContexts.routeBindingMask(listOf(OPENAT_ROUTE)))
-        assertEquals(ALL_BINDINGS, RealNativeStackContexts.routeBindingMask(listOf(OPEN_ROUTE, OPENAT_ROUTE)))
+        assertEquals(OPEN0_BINDING or OPENAT0_BINDING, RealNativeStackContexts.routeBindingMask(listOf(OPEN_ROUTE, OPENAT_ROUTE)))
         // JNI binding ID (1) and gated aarch64 SYS_openat (56) must not be conflated with x86_64 routes.
         assertThrows(NativeRefusal::class.java) {
             RealNativeStackContexts.routeBindingMask(listOf(OPEN0_BINDING))

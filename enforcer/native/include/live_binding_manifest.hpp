@@ -9,11 +9,18 @@ enum class LiveBindingKind {
     unsupported,
     unix_open0,
     unix_openat0,
+    fis_open0,
+    fos_open0,
+    raf_open0,
 };
 
-// Decoupled JNI binding IDs (method identity in sun.nio.fs.UnixNativeDispatcher).
+// Decoupled JNI binding IDs (method identity in JDK native dispatchers / streams).
 inline constexpr std::uint32_t kBindingOpen0 = 1u;
 inline constexpr std::uint32_t kBindingOpenat0 = 2u;
+inline constexpr std::uint32_t kBindingFisOpen0 = 3u;
+inline constexpr std::uint32_t kBindingFosOpen0 = 4u;
+inline constexpr std::uint32_t kBindingRafOpen0 = 5u;
+inline constexpr std::uint32_t kAllBindingsMask = 0x1fu;
 
 // Decoupled kernel syscall ROUTE numbers (architecture-specific Linux syscall ABI).
 inline constexpr std::uint32_t kRouteX86_64Open = 2u;
@@ -54,8 +61,9 @@ enum class TargetArch {
 }
 
 [[nodiscard]] constexpr std::uint32_t binding_mask_bit(std::uint32_t binding) noexcept {
-    if (binding == kBindingOpen0) return 1u;
-    if (binding == kBindingOpenat0) return 2u;
+    if (binding >= kBindingOpen0 && binding <= kBindingRafOpen0) {
+        return 1u << (binding - 1u);
+    }
     return 0u;
 }
 
@@ -73,6 +81,15 @@ public:
         if (owner == "Lsun/nio/fs/UnixNativeDispatcher;") {
             if (name == "open0" && descriptor == "(JII)I") return LiveBindingKind::unix_open0;
             if (name == "openat0" && descriptor == "(IJII)I") return LiveBindingKind::unix_openat0;
+        }
+        if (owner == "Ljava/io/FileInputStream;" && name == "open0" && descriptor == "(Ljava/lang/String;)V") {
+            return LiveBindingKind::fis_open0;
+        }
+        if (owner == "Ljava/io/FileOutputStream;" && name == "open0" && descriptor == "(Ljava/lang/String;Z)V") {
+            return LiveBindingKind::fos_open0;
+        }
+        if (owner == "Ljava/io/RandomAccessFile;" && name == "open0" && descriptor == "(Ljava/lang/String;I)V") {
+            return LiveBindingKind::raf_open0;
         }
         return LiveBindingKind::unsupported;
     }

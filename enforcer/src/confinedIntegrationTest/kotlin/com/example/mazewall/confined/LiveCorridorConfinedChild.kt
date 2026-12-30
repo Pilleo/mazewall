@@ -15,11 +15,18 @@ import io.mazewall.enforcer.api.execution.DrainReport
 import io.mazewall.enforcer.api.execution.LiveCorridorBootstrap
 import io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionStatus
 import io.mazewall.enforcer.api.execution.PreparedOperationResources
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.RandomAccessFile
 import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.Linker
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import java.time.Duration
+import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -174,5 +181,185 @@ object LiveCorridorConfinedChild {
         check(!platformModule.isOpen("io.mazewall.ffi.internal", appModule)) {
             "untrusted -cp code must not access io.mazewall.ffi.internal (opened)"
         }
+    }
+}
+
+/** Target child process verifying full file-open parity (FIS, FOS, RAF, NIO write) across readRoot and writeRoot. */
+object LiveCorridorWriteParityChild {
+    enum class Mode {
+        FIS_READ_OK,
+        RAF_READ_OK,
+        NIO_WRITE_OK,
+        FOS_WRITE_OK,
+        RAF_WRITE_OK,
+        READ_CORRIDOR_WRITE_DENIED,
+        UNENROLLED_WRITE_DENIED,
+        OUTSIDE_WRITE_DENIED,
+        SYMLINK_WRITE_DENIED,
+    }
+
+    class ParityOperation(
+        private val mode: Mode,
+        private val readRoot: Path,
+        private val writeRoot: Path,
+        private val outsideFile: Path,
+    ) : Callable<String> {
+        override fun call(): String =
+            when (mode) {
+                Mode.FIS_READ_OK -> readWithFis(readRoot.resolve("allowed.txt"))
+                Mode.RAF_READ_OK -> readWithRaf(readRoot.resolve("allowed.txt"))
+                Mode.NIO_WRITE_OK -> writeWithNio(writeRoot.resolve("nio.txt"), "nio-ok")
+                Mode.FOS_WRITE_OK -> writeWithFos(writeRoot.resolve("fos.txt"), "fos-ok")
+                Mode.RAF_WRITE_OK -> writeWithRaf(writeRoot.resolve("raf.txt"), "raf-ok")
+                Mode.READ_CORRIDOR_WRITE_DENIED -> expectDenied { readOnlyOpenForWrite(writeRoot.resolve("bad-read-write.txt")) }
+                Mode.UNENROLLED_WRITE_DENIED -> expectDenied { unenrolledWrite(writeRoot.resolve("unenrolled.txt")) }
+                Mode.OUTSIDE_WRITE_DENIED -> expectDenied { writeWithNio(outsideFile, "escape") }
+                Mode.SYMLINK_WRITE_DENIED -> expectDenied { writeWithNio(writeRoot.resolve("escape.txt"), "escape") }
+            }
+
+        private fun readWithFis(path: Path): String =
+            FileInputStream(path.toFile()).use { input ->
+                String(input.readAllBytes(), StandardCharsets.UTF_8)
+            }
+
+        private fun readWithRaf(path: Path): String =
+            RandomAccessFile(path.toFile(), "r").use { raf ->
+                val bytes = ByteArray(raf.length().toInt())
+                raf.readFully(bytes)
+                String(bytes, StandardCharsets.UTF_8)
+            }
+
+        private fun writeWithNio(
+            path: Path,
+            content: String,
+        ): String {
+            Files.writeString(path, content)
+            return "WRITE_OK"
+        }
+
+        private fun writeWithFos(
+            path: Path,
+            content: String,
+        ): String {
+            FileOutputStream(path.toFile(), false).use { output ->
+                output.write(content.toByteArray(StandardCharsets.UTF_8))
+            }
+            return "WRITE_OK"
+        }
+
+        private fun writeWithRaf(
+            path: Path,
+            content: String,
+        ): String {
+            RandomAccessFile(path.toFile(), "rw").use { raf ->
+                raf.write(content.toByteArray(StandardCharsets.UTF_8))
+            }
+            return "WRITE_OK"
+        }
+
+        private fun readOnlyOpenForWrite(path: Path): String {
+            Files.newByteChannel(path, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { }
+            return "UNEXPECTED_ALLOW"
+        }
+
+        private fun unenrolledWrite(path: Path): String {
+            Files.writeString(path, "unenrolled")
+            return "UNEXPECTED_ALLOW"
+        }
+
+        private fun expectDenied(action: () -> String): String =
+            try {
+                action()
+                "UNEXPECTED_ALLOW"
+            } catch (_: IOException) {
+                "DENIED_IO"
+            } catch (_: SecurityException) {
+                "DENIED_IO"
+            }
+    }
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        check(args.size == 4) { "expected <agentPath> <readRoot> <writeRoot> <outsideFile>" }
+        val agent = Path.of(args[0]).toRealPath()
+        val readRoot = Path.of(args[1]).toRealPath()
+        val writeRoot = Path.of(args[2]).toRealPath()
+        val outsideFile = Path.of(args[3]).toRealPath()
+
+        val supportPaths = LiveCorridorBootstrap.collectRuntimeSupportPaths(agent)
+        val timeout = Duration.ofSeconds(15)
+        val owner = LiveCorridorBootstrap.createProtectedOwner(supportPaths)
+        val runtime = owner.start(timeout, timeout)
+        var retiredCleanly = false
+        try {
+            val opClass = ParityOperation::class.java
+            val opJar =
+                Path
+                    .of(
+                        opClass.protectionDomain.codeSource.location
+                            .toURI(),
+                    ).toRealPath()
+            val policyBuilder =
+                WorkerPolicyBuilder
+                    .denyList()
+                    .allowFsRead(readRoot)
+                    .allowFsWrite(writeRoot)
+                    .allowFsRead(opJar)
+            supportPaths.forEach { policyBuilder.allowFsRead(it) }
+            val policy = policyBuilder.build()
+            val resources = PreparedOperationResources.resolve(policy, opClass, emptySet())
+            val binding =
+                OperationBinding(
+                    "mode-b-write-parity",
+                    OperationAdapter.CALLABLE,
+                    resources.implementationSha256,
+                    resources.resourceGeneration,
+                    mapOf("entryPoint" to "call()Ljava/lang/Object;"),
+                )
+            val doc = OperationPolicyDocument(binding, CanonicalPolicyArtifact.worker(policy), emptySet(), emptyMap())
+            val reviewed = ReviewedOperationArtifact.load(doc.toJson(), TrustedPolicyReview("confined-e2e", doc.sha256(), emptySet()), binding)
+            val reviewedPlan = LiveCorridorBootstrap.loadPinnedReviewedPlan(owner)
+            val domain = owner.prepareDomain(runtime, policy, reviewed, DomainLimits(2, 8), resources, reviewedPlan)
+
+            fun runMode(mode: Mode): String {
+                val future = runtime.submit(domain, ParityOperation(mode, readRoot, writeRoot, outsideFile))
+                val value = future.result().toCompletableFuture().get(10, TimeUnit.SECONDS) as String
+                future.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS)
+                return value
+            }
+
+            check(runMode(Mode.FIS_READ_OK) == "mode-b-ok") { "FIS read failed" }
+            check(runMode(Mode.RAF_READ_OK) == "mode-b-ok") { "RAF read failed" }
+            check(runMode(Mode.NIO_WRITE_OK) == "WRITE_OK") { "NIO write failed" }
+            check(runMode(Mode.FOS_WRITE_OK) == "WRITE_OK") { "FOS write failed" }
+            check(runMode(Mode.RAF_WRITE_OK) == "WRITE_OK") { "RAF write failed" }
+            println("MODE_B_PARITY_POSITIVE_OK")
+
+            for (denied in listOf(
+                Mode.READ_CORRIDOR_WRITE_DENIED,
+                Mode.UNENROLLED_WRITE_DENIED,
+                Mode.OUTSIDE_WRITE_DENIED,
+                Mode.SYMLINK_WRITE_DENIED,
+            )) {
+                val outcome = runMode(denied)
+                check(outcome == "DENIED_IO") { "Expected denial for $denied but got $outcome" }
+            }
+            println("MODE_B_PARITY_NEGATIVE_OK")
+
+            val drain = runtime.drain(timeout)
+            check(drain is DrainReport.Complete) { "drain incomplete: $drain" }
+            val retired = owner.retire(timeout)
+            check(retired is ManagedRuntimeAcquisitionStatus.Complete) { "retire incomplete: $retired" }
+            retiredCleanly = true
+        } finally {
+            if (!retiredCleanly) {
+                try {
+                    runtime.drain(Duration.ofSeconds(5))
+                } finally {
+                    owner.retire(Duration.ofSeconds(5))
+                }
+            }
+        }
+        println("MODE_B_PARITY_OK")
     }
 }

@@ -1,6 +1,7 @@
 package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.enforcer.internal.LiveWriteOpenPolicy
 import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
 import io.mazewall.platform.seccomp.SeccompNotification
 import io.mazewall.platform.syscall.Arch
@@ -17,6 +18,7 @@ internal data class ParsedLiveOpen(
     val syscall: Syscall,
     val pathAddr: Long,
     val openFlags: Int,
+    val openMode: Int = 0,
 )
 
 internal class LiveObservationRequest(
@@ -44,10 +46,10 @@ internal sealed interface LiveAuthorizationVerdict {
         val openFlags: Int,
         val invocationId: Long,
         val publicationId: Long,
+        val openMode: Int = 0,
     ) : LiveAuthorizationVerdict {
         init {
             require(invocationId > 0L && publicationId > 0L) { "Invalid Live publication token" }
-            require(LiveObservationProtocol.isAllowedOpenFlagsAnySupportedArch(openFlags)) { "Invalid Live open flags" }
             val encoded = try {
                 suffix.encodeToByteArray(throwOnInvalidSequence = true)
             } catch (_: CharacterCodingException) {
@@ -55,14 +57,28 @@ internal sealed interface LiveAuthorizationVerdict {
             }
             require(encoded.size in 1..LiveObservationProtocol.MAX_LIVE_SUFFIX_BYTES) { "Invalid Live read suffix length" }
             when (purpose) {
-                HelperPurpose.Application ->
+                HelperPurpose.Application -> {
+                    require(LiveObservationProtocol.isAllowedOpenFlagsAnySupportedArch(openFlags) && openMode == 0) { "Invalid Live read open flags or mode" }
                     require(index == 0 && suffix.split('/').none { it.isEmpty() || it == "." || it == ".." || '\u0000' in it }) {
                         "Invalid Live application suffix"
                     }
-                HelperPurpose.RuntimeSupport ->
+                }
+                HelperPurpose.RuntimeSupport -> {
+                    require(LiveObservationProtocol.isAllowedOpenFlagsAnySupportedArch(openFlags) && openMode == 0) { "Invalid Live read open flags or mode" }
                     require(index in 1..LiveObservationProtocol.MAX_LIVE_RUNTIME_CAPABILITIES && suffix == ".") {
                         "Invalid Live support index or suffix"
                     }
+                }
+                HelperPurpose.ApplicationWrite -> {
+                    require(LiveWriteOpenPolicy.isAllowedWriteOpenFlagsAnySupportedArch(openFlags)) { "Invalid Live write open flags" }
+                    require((openMode and LiveWriteOpenPolicy.MAX_CREATE_MODE.inv()) == 0) { "Invalid Live write open mode" }
+                    require(
+                        index in 1..(LiveObservationProtocol.MAX_LIVE_RUNTIME_CAPABILITIES + 1) &&
+                            suffix.split('/').none { it.isEmpty() || it == "." || it == ".." || '\u0000' in it },
+                    ) {
+                        "Invalid Live application write index or suffix"
+                    }
+                }
             }
         }
     }
@@ -78,6 +94,7 @@ internal sealed interface LiveAuthorizationHeader {
         val suffixLength: Int,
         val invocationId: Long,
         val publicationId: Long,
+        val openMode: Int = 0,
     ) : LiveAuthorizationHeader
 }
 
@@ -88,7 +105,7 @@ internal object LiveObservationProtocol {
     const val RESPONSE_BYTES = REQUEST_BYTES + Int.SIZE_BYTES
     const val REQUEST_OBSERVE = 1
     const val REQUEST_AUTHORIZE = 2
-    const val AUTHORIZATION_HEADER_BYTES = REQUEST_BYTES + Int.SIZE_BYTES * 5 + Long.SIZE_BYTES * 2
+    const val AUTHORIZATION_HEADER_BYTES = REQUEST_BYTES + Int.SIZE_BYTES * 6 + Long.SIZE_BYTES * 2
     const val MAX_LIVE_SUFFIX_BYTES = 4095
     const val MAX_LIVE_RUNTIME_CAPABILITIES = 64
 
@@ -226,10 +243,13 @@ internal object LiveObservationProtocol {
             null
         } else {
             val parsed = extractLiveOpenArgs(syscall, args)
-            val allowedFlags = liveAllowedOpenFlags(decodedArch)
-            parsed
-                ?.takeIf { isValidLiveOpen(it, allowedFlags) }
-                ?.let { ParsedLiveOpen(syscall, it.pathAddr, it.rawFlags.toInt()) }
+            if (parsed != null && isValidLiveOpen(parsed, decodedArch)) {
+                val flagsInt = parsed.rawFlags.toInt()
+                val effMode = LiveWriteOpenPolicy.effectiveOpenMode(flagsInt, parsed.rawMode, decodedArch)
+                ParsedLiveOpen(syscall, parsed.pathAddr, flagsInt, effMode.toInt())
+            } else {
+                null
+            }
         }
     }
 
@@ -259,13 +279,22 @@ internal object LiveObservationProtocol {
 
     private fun isValidLiveOpen(
         parsed: LiveOpenArgs,
-        allowedFlags: Int,
-    ): Boolean =
-        parsed.dirfdOk &&
-            parsed.pathAddr != 0L &&
-            parsed.rawMode == 0L &&
-            (parsed.rawFlags ushr HIGH_UINT_SHIFT) == 0L &&
-            (parsed.rawFlags.toInt() and allowedFlags.inv()) == 0
+        arch: Arch,
+    ): Boolean {
+        if (!parsed.dirfdOk || parsed.pathAddr == 0L || (parsed.rawFlags ushr HIGH_UINT_SHIFT) != 0L) return false
+        val flagsInt = parsed.rawFlags.toInt()
+        val hasCreate = (flagsInt and NativeConstants.O_CREAT) != 0
+        val modeOk = if (hasCreate) {
+            (parsed.rawMode ushr HIGH_UINT_SHIFT) == 0L &&
+                (parsed.rawMode.toInt() and LiveWriteOpenPolicy.MAX_CREATE_MODE.inv()) == 0
+        } else {
+            parsed.rawMode == 0L
+        }
+        return modeOk && (
+            LiveWriteOpenPolicy.isAllowedReadOpenFlags(flagsInt, arch) ||
+                LiveWriteOpenPolicy.isAllowedWriteOpenFlags(flagsInt, arch)
+            )
+    }
 
     private class LiveOpenArgs(
         val dirfdOk: Boolean,
@@ -290,6 +319,7 @@ internal object LiveObservationProtocol {
                     .putInt(0)
                     .putInt(0)
                     .putInt(0)
+                    .putInt(0)
                     .putLong(0L)
                     .putLong(0L)
                     .array()
@@ -302,6 +332,7 @@ internal object LiveObservationProtocol {
                     .putInt(verdict.purpose.wire)
                     .putInt(verdict.index)
                     .putInt(verdict.openFlags)
+                    .putInt(verdict.openMode)
                     .putInt(suffixBytes.size)
                     .putLong(verdict.invocationId)
                     .putLong(verdict.publicationId)
@@ -329,6 +360,7 @@ internal object LiveObservationProtocol {
         val purposeWire = buffer.int
         val index = buffer.int
         val openFlags = buffer.int
+        val openMode = buffer.int
         val suffixLength = buffer.int
         val invocationId = buffer.long
         val publicationId = buffer.long
@@ -336,6 +368,7 @@ internal object LiveObservationProtocol {
             purposeWire == 0 &&
                 index == 0 &&
                 openFlags == 0 &&
+                openMode == 0 &&
                 suffixLength == 0 &&
                 invocationId == 0L &&
                 publicationId == 0L,
@@ -350,13 +383,21 @@ internal object LiveObservationProtocol {
         val purposeWire = buffer.int
         val index = buffer.int
         val openFlags = buffer.int
+        val openMode = buffer.int
         val suffixLength = buffer.int
         val invocationId = buffer.long
         val publicationId = buffer.long
         val purpose = requireNotNull(HelperPurpose.entries.find { it.wire == purposeWire }) { "Unknown Live purpose" }
+        val flagsValid = when (purpose) {
+            HelperPurpose.Application, HelperPurpose.RuntimeSupport ->
+                isAllowedOpenFlagsAnySupportedArch(openFlags) && openMode == 0
+            HelperPurpose.ApplicationWrite ->
+                LiveWriteOpenPolicy.isAllowedWriteOpenFlagsAnySupportedArch(openFlags) &&
+                    (openMode and LiveWriteOpenPolicy.MAX_CREATE_MODE.inv()) == 0
+        }
         require(
             openFlags == expectedOpenFlags &&
-                isAllowedOpenFlagsAnySupportedArch(openFlags) &&
+                flagsValid &&
                 suffixLength in 1..MAX_LIVE_SUFFIX_BYTES &&
                 invocationId > 0L &&
                 publicationId > 0L,
@@ -364,6 +405,7 @@ internal object LiveObservationProtocol {
         val validIndex = when (purpose) {
             HelperPurpose.Application -> index == 0
             HelperPurpose.RuntimeSupport -> index in 1..MAX_LIVE_RUNTIME_CAPABILITIES
+            HelperPurpose.ApplicationWrite -> index in 1..(MAX_LIVE_RUNTIME_CAPABILITIES + 1)
         }
         require(validIndex) { "Invalid Live authorization resource index" }
         return LiveAuthorizationHeader.Authorized(
@@ -373,6 +415,7 @@ internal object LiveObservationProtocol {
             suffixLength = suffixLength,
             invocationId = invocationId,
             publicationId = publicationId,
+            openMode = openMode,
         )
     }
 
@@ -393,6 +436,7 @@ internal object LiveObservationProtocol {
             header.openFlags,
             header.invocationId,
             header.publicationId,
+            header.openMode,
         )
     }
 }

@@ -327,6 +327,8 @@ class LiveSingleUsePublicationTest {
                     index: Int,
                     suffix: String,
                     deadline: ConfinedDeadline,
+                    openFlags: Int,
+                    openMode: Int,
                 ): ConfinedReadExchange {
                     state.helperOpens.incrementAndGet()
                     val exchange = ConfinedReadExchange(

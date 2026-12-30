@@ -45,10 +45,13 @@ int main() {
     auto non_closed = v3;
     non_closed.profile = ProjectionProfile::Retransform;
     assert(!t4_checked_shape(non_closed));
-    // Invalid mask rejected.
+    // Invalid mask rejected (valid range is 1..31).
+    auto valid_mask = v3;
+    valid_mask.mask = 31;
+    assert(t4_checked_shape(valid_mask));
     auto bad_mask = v3;
     bad_mask.mask = 0;
     assert(!t4_checked_shape(bad_mask));
-    bad_mask.mask = 4;
+    bad_mask.mask = 32;
     assert(!t4_checked_shape(bad_mask));
 }

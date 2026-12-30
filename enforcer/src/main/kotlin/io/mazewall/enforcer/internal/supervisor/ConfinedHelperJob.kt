@@ -337,6 +337,8 @@ internal class ConfinedHelperJob(
         index: Int,
         suffix: String,
         deadline: ConfinedDeadline,
+        openFlags: Int = 0,
+        openMode: Int = 0,
     ): ConfinedReadExchange {
         var allocated: ConfinedReadExchange? = null
         val rejected = synchronized(gate) {
@@ -350,7 +352,7 @@ internal class ConfinedHelperJob(
                     IllegalStateException("Confined read request IDs exhausted")
                 else -> {
                     val id = ++lastAdmitted
-                    val request = ConfinedReadRequest(binding, id, purpose, index, suffix)
+                    val request = ConfinedReadRequest(binding, id, purpose, index, suffix, openFlags, openMode)
                     ConfinedReadExchange(request, deadline, ConfinedDelivery.Direct).also { exchange ->
                         allocated = exchange
                         reads.addLast(Ticket(Command.BeginRead(request, deadline), exchange))
@@ -360,7 +362,7 @@ internal class ConfinedHelperJob(
             }
         }
         return if (rejected != null) {
-            ConfinedReadExchange(ConfinedReadRequest(binding, 1L, purpose, index, suffix), deadline, ConfinedDelivery.Direct).also {
+            ConfinedReadExchange(ConfinedReadRequest(binding, 1L, purpose, index, suffix, openFlags, openMode), deadline, ConfinedDelivery.Direct).also {
                 fail(it, rejected)
             }
         } else {

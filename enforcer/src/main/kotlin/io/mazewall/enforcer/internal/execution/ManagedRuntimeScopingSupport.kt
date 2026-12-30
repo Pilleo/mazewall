@@ -361,7 +361,7 @@ internal fun prepareAndCommitScopingDomain(
         preparation.environment,
         carrier.landlock,
         effects.afterTypedStore,
-        excludedPaths = setOf(checkNotNull(carrier.helperPlan).applicationRootPath),
+        excludedPaths = checkNotNull(carrier.helperPlan).protectedRootPaths,
     )
     synchronized(shared.lock) { transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.LandlockPrepared(carrier.landlock)) }
     synchronized(shared.lock) { checkClaimMayProceed(preparation, carrier, shared.phase == ManagedRuntimePhase.Open) }

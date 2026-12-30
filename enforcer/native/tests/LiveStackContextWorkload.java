@@ -187,7 +187,7 @@ public final class LiveStackContextWorkload {
             identity.dependencyTargets().size() == 1 && identity.routeSubset().equals(List.of(2, 257)), "defensive copies");
         try { identity.routeSubset().add(437); throw new AssertionError("mutable routes"); }
         catch (UnsupportedOperationException expected) { /* immutable value */ }
-        try { new LiveStackBootstrap.BindingTarget(3, "agent", 0); throw new AssertionError("invalid binding"); }
+        try { new LiveStackBootstrap.BindingTarget(6, "agent", 0); throw new AssertionError("invalid binding"); }
         catch (IllegalArgumentException expected) { /* closed bindings */ }
         try {
             new LiveStackBootstrap.LiveDeploymentIdentity(LiveStackBootstrap.Profile.CLOSED_V1,

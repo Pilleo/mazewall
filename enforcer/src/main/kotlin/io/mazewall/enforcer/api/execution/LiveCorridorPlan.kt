@@ -27,9 +27,32 @@ public enum class LiveCorridorRoute(
         boundaryName = "openat0",
         boundaryDescriptor = "(IJII)I",
     ),
+    FIS_OPEN0(
+        boundaryOwner = "java.io.FileInputStream",
+        boundaryName = "open0",
+        boundaryDescriptor = "(Ljava/lang/String;)V",
+    ),
+    FOS_OPEN0(
+        boundaryOwner = "java.io.FileOutputStream",
+        boundaryName = "open0",
+        boundaryDescriptor = "(Ljava/lang/String;Z)V",
+    ),
+    RAF_OPEN0(
+        boundaryOwner = "java.io.RandomAccessFile",
+        boundaryName = "open0",
+        boundaryDescriptor = "(Ljava/lang/String;I)V",
+    ),
     ;
 
     public fun boundaryFrame(): LiveCorridorFrame = LiveCorridorFrame(boundaryOwner, boundaryName, boundaryDescriptor)
+}
+
+/** Access mode authorized by a [LiveCorridorEntry]. */
+@MazewallExperimental
+@ApiStatus.Experimental
+public enum class LiveCorridorAccess {
+    READ,
+    WRITE,
 }
 
 /** Advisory provenance metadata carried with a [LiveCorridorPlan]; never grants authorization. */
@@ -176,13 +199,16 @@ public class PinnedPlanArtifact
     }
 }
 
-/** Ordered stack corridor from the native `open0`/`openat0` boundary up to the plan's entry frame. */
+/** Ordered stack corridor from a native open boundary up to the plan's entry frame. */
 @MazewallExperimental
 @ApiStatus.Experimental
-public class LiveCorridorEntry(
-    public val route: LiveCorridorRoute,
-    frames: List<LiveCorridorFrame>,
-) {
+public class LiveCorridorEntry
+    @JvmOverloads
+    constructor(
+        public val route: LiveCorridorRoute,
+        frames: List<LiveCorridorFrame>,
+        public val access: LiveCorridorAccess = LiveCorridorAccess.READ,
+    ) {
     public val frames: List<LiveCorridorFrame> = java.util.List.copyOf(frames)
 
     init {
@@ -190,13 +216,36 @@ public class LiveCorridorEntry(
         require(this.frames.first() == route.boundaryFrame()) {
             "Corridor first frame must match route boundary"
         }
+        when (route) {
+            LiveCorridorRoute.FIS_OPEN0 ->
+                require(access == LiveCorridorAccess.READ) {
+                    "FIS_OPEN0 corridor requires access=READ"
+                }
+            LiveCorridorRoute.FOS_OPEN0 ->
+                require(access == LiveCorridorAccess.WRITE) {
+                    "FOS_OPEN0 corridor requires access=WRITE"
+                }
+            LiveCorridorRoute.OPEN0,
+            LiveCorridorRoute.OPENAT0,
+            LiveCorridorRoute.RAF_OPEN0,
+            -> Unit
+        }
     }
 
-    override fun equals(other: Any?): Boolean = other is LiveCorridorEntry && route == other.route && frames == other.frames
+    override fun equals(other: Any?): Boolean =
+        other is LiveCorridorEntry &&
+            route == other.route &&
+            frames == other.frames &&
+            access == other.access
 
-    override fun hashCode(): Int = 31 * route.hashCode() + frames.hashCode()
+    override fun hashCode(): Int {
+        var result = route.hashCode()
+        result = 31 * result + frames.hashCode()
+        result = 31 * result + access.hashCode()
+        return result
+    }
 
-    override fun toString(): String = "LiveCorridorEntry(route=$route, frames=$frames)"
+    override fun toString(): String = "LiveCorridorEntry(route=$route, access=$access, frames=$frames)"
 
     private companion object {
         const val MIN_FRAMES = 2

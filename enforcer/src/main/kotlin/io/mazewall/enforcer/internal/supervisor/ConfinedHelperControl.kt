@@ -211,6 +211,8 @@ internal class ConfinedHelperControl(
             index: Int,
             suffix: String,
             deadline: ConfinedDeadline,
+            openFlags: Int,
+            openMode: Int,
         ): ConfinedReadExchange? {
             val captured = synchronized(gate) {
                 val current = state as? AdmissionState.InFlight
@@ -224,7 +226,7 @@ internal class ConfinedHelperControl(
                 }
             }
             return captured?.let { (currentBinding, session) ->
-                session.beginDirectRead(currentBinding, purpose, index, suffix, deadline)
+                session.beginDirectRead(currentBinding, purpose, index, suffix, deadline, openFlags, openMode)
             }
         }
 

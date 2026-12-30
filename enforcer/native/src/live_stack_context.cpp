@@ -1,5 +1,6 @@
 #include "live_stack_context.hpp"
 #include "live_stack_match_abi.h"
+#include "../include/live_binding_manifest.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -15,11 +16,12 @@ static_assert(std::atomic<uint32_t>::is_always_lock_free && std::atomic<bool>::i
               std::atomic<Reason>::is_always_lock_free);
 #define RECORD(T, S) static_assert(sizeof(T) == S && alignof(T) == 8)
 #define FIELD(T, F, O) static_assert(offsetof(T, F) == O)
-RECORD(mw_live_match_request_v1, 128); RECORD(mw_live_match_result_v1, 16);
+RECORD(mw_live_match_request_v1, 160); RECORD(mw_live_match_result_v1, 16);
 FIELD(mw_live_match_request_v1, request, 0); FIELD(mw_live_match_request_v1, expected_publication, 88);
 FIELD(mw_live_match_request_v1, kind, 96); FIELD(mw_live_match_request_v1, flags_bits, 100);
 FIELD(mw_live_match_request_v1, mode_bits, 104); FIELD(mw_live_match_request_v1, dirfd_bits, 108);
 FIELD(mw_live_match_request_v1, path_bits, 112); FIELD(mw_live_match_request_v1, reserved, 120);
+FIELD(mw_live_match_request_v1, path_sha256, 128);
 FIELD(mw_live_match_result_v1, abi_version, 0); FIELD(mw_live_match_result_v1, struct_bytes, 4);
 FIELD(mw_live_match_result_v1, status, 8); FIELD(mw_live_match_result_v1, reserved, 12);
 RECORD(mw_live_request_v1, 88); RECORD(mw_live_receipt_v1, 88);
@@ -429,7 +431,7 @@ Outcome copy(const mw_live_request_v1& q, mw_live_snapshot_v1& out) noexcept {
         out.code_generation != q.code_generation || out.process_cookie != q.process_cookie ||
         out.process_start_ticks != q.process_start_ticks || out.tgid != q.tgid || out.tid != q.tid ||
         !semantic_id(out.invocation_id) || out.publication_id != publication_id || out.parent_invocation_id ||
-        out.frame_count < 1 || out.frame_count > MW_LIVE_MAX_FRAMES || out.binding < 1 || out.binding > 2 ||
+        out.frame_count < 1 || out.frame_count > MW_LIVE_MAX_FRAMES || out.binding < 1 || out.binding > 5 ||
         (q.invocation_id && out.invocation_id != q.invocation_id)) {
         w.gate.release(); return stale;
     }
@@ -460,7 +462,7 @@ bool initialize(const Startup& s) noexcept {
         readiness.store(Reason::RuntimeMismatch); return false;
     }
     if (!s.helper_registered) return false;
-    if (!s.binding_mask || (s.binding_mask & ~3u)) { readiness.store(Reason::MissingBinding); return false; }
+    if (!s.binding_mask || (s.binding_mask & ~kAllBindingsMask)) { readiness.store(Reason::MissingBinding); return false; }
     cookie.store(s.cookie); start_ticks.store(s.start_ticks); tgid.store(s.tgid); binding_mask.store(s.binding_mask);
     readiness.store(Reason::None);
     return true;
@@ -586,7 +588,7 @@ void publish(uint32_t binding, const mw_live_frame_v1* frames, uint32_t count, R
     if (!live(current.ii, current.identity.installation_id, current.enrolled_serial).ok()) return;
     if (failure == Reason::None) {
         if (count > MW_LIVE_MAX_FRAMES) failure = Reason::Overflow;
-        else if (!frames || !count || binding < 1 || binding > 2 || !(binding_mask.load() & (1u << (binding - 1))))
+        else if (!frames || !count || binding < 1 || binding > 5 || !(binding_mask.load() & (1u << (binding - 1))))
             failure = Reason::CaptureFailed;
     }
     if (failure == Reason::None) {
@@ -621,7 +623,8 @@ void publish(uint32_t binding, const mw_live_frame_v1* frames, uint32_t count, R
     if (w.control.load() != word(q.worker_id, WorkerPhase::Registered) || w.task.load() != current.task ||
         !same_worker(q, w.registration) || !live(current.ii, q.installation_id, w.serial).ok()) return;
     const bool valid_arguments = (binding == 1 && arguments.kind == ArgumentKind::Open0 && arguments.dirfd_bits == 0) ||
-        (binding == 2 && arguments.kind == ArgumentKind::Openat0);
+        (binding == 2 && arguments.kind == ArgumentKind::Openat0) ||
+        (binding >= 3 && binding <= 5 && arguments.kind == ArgumentKind::PathDigest && arguments.path_bits == 0 && arguments.dirfd_bits == 0);
     w.payload = payload; w.arguments = valid_arguments ? arguments : Arguments{}; w.publication.store(publication);
 }
 
@@ -630,7 +633,8 @@ MatchResult match_arguments(const mw_live_request_v1& input, uint64_t expected_p
     if (!validate(&input, sizeof(input), q, true).ok() || !semantic_id(q.invocation_id) ||
         !semantic_id(expected_publication)) return MatchResult::Unavailable;
     const bool valid = (candidate.kind == ArgumentKind::Open0 && candidate.dirfd_bits == 0) ||
-        candidate.kind == ArgumentKind::Openat0;
+        candidate.kind == ArgumentKind::Openat0 ||
+        (candidate.kind == ArgumentKind::PathDigest && candidate.path_bits == 0 && candidate.dirfd_bits == 0);
     if (!valid || !process(q).ok() || !global().ok()) return MatchResult::Unavailable;
     const auto wi = find_worker(q.worker_id); if (wi == cells) return MatchResult::Unavailable;
     auto& w = workers[wi];
@@ -641,15 +645,21 @@ MatchResult match_arguments(const mw_live_request_v1& input, uint64_t expected_p
         ii = w.installation_index; enrolled_serial = w.serial;
         task_id = w.task.load(); publication_id = w.publication.load();
         const auto& out = w.payload; const auto& a = w.arguments;
+        const bool binding_matches_kind = (out.binding == 1 && a.kind == ArgumentKind::Open0) ||
+            (out.binding == 2 && a.kind == ArgumentKind::Openat0) ||
+            (out.binding >= 3 && out.binding <= 5 && a.kind == ArgumentKind::PathDigest);
+        const bool args_match = a.kind == candidate.kind && a.flags_bits == candidate.flags_bits &&
+            a.mode_bits == candidate.mode_bits && a.dirfd_bits == candidate.dirfd_bits &&
+            (candidate.kind == ArgumentKind::PathDigest
+                ? (a.path_bits == 0 && std::memcmp(a.path_sha256, candidate.path_sha256, sizeof(a.path_sha256)) == 0)
+                : (a.path_bits == candidate.path_bits));
         matched = live(ii, q.installation_id, enrolled_serial).ok() && task_id == q.task_id && publication_id == expected_publication &&
             out.worker_id == q.worker_id && out.task_id == task_id && out.installation_id == q.installation_id &&
             out.code_generation == q.code_generation && out.process_cookie == q.process_cookie &&
             out.process_start_ticks == q.process_start_ticks && out.tgid == q.tgid && out.tid == q.tid &&
             out.invocation_id == q.invocation_id && out.publication_id == publication_id && !out.parent_invocation_id &&
             out.frame_count >= 1 && out.frame_count <= MW_LIVE_MAX_FRAMES &&
-            ((out.binding == 1 && a.kind == ArgumentKind::Open0) || (out.binding == 2 && a.kind == ArgumentKind::Openat0)) &&
-            a.kind == candidate.kind && a.path_bits == candidate.path_bits && a.flags_bits == candidate.flags_bits &&
-            a.mode_bits == candidate.mode_bits && a.dirfd_bits == candidate.dirfd_bits;
+            binding_matches_kind && args_match;
         if (matched) for (uint32_t n = 0; n < out.frame_count; ++n)
             if (!semantic_id(out.frames[n].method_token)) { matched = false; break; }
         if (matched) matched = live(ii, q.installation_id, enrolled_serial).ok();
@@ -732,12 +742,21 @@ extern "C" uint32_t mazewall_live_match_arguments_v1(const void* input, uint32_t
             const auto& q = wire.request;
             if (validate(&q, sizeof(q), request, true).ok() && semantic_id(q.invocation_id) &&
                 semantic_id(wire.expected_publication) && q.process_cookie && q.process_start_ticks &&
-                q.tgid && q.tgid <= INT32_MAX && q.tid && q.tid <= INT32_MAX && !wire.reserved &&
-                ((wire.kind == 1 && !wire.dirfd_bits) || wire.kind == 2)) {
-                const Arguments args{wire.kind == 1 ? ArgumentKind::Open0 : ArgumentKind::Openat0,
-                    wire.path_bits, wire.flags_bits, wire.mode_bits, wire.dirfd_bits};
-                result.status = match_arguments(request, wire.expected_publication, args) == MatchResult::Match ?
-                    MW_LIVE_MATCH_MATCH : MW_LIVE_MATCH_UNAVAILABLE;
+                q.tgid && q.tgid <= INT32_MAX && q.tid && q.tid <= INT32_MAX && !wire.reserved) {
+                if ((wire.kind == 1 && !wire.dirfd_bits) || wire.kind == 2) {
+                    uint8_t zero[32]{};
+                    if (std::memcmp(wire.path_sha256, zero, sizeof(zero)) == 0) {
+                        const Arguments args{wire.kind == 1 ? ArgumentKind::Open0 : ArgumentKind::Openat0,
+                            wire.path_bits, wire.flags_bits, wire.mode_bits, wire.dirfd_bits, {}};
+                        result.status = match_arguments(request, wire.expected_publication, args) == MatchResult::Match ?
+                            MW_LIVE_MATCH_MATCH : MW_LIVE_MATCH_UNAVAILABLE;
+                    }
+                } else if (wire.kind == 3 && !wire.dirfd_bits && !wire.path_bits) {
+                    Arguments args{ArgumentKind::PathDigest, 0, wire.flags_bits, wire.mode_bits, 0, {}};
+                    std::memcpy(args.path_sha256, wire.path_sha256, sizeof(args.path_sha256));
+                    result.status = match_arguments(request, wire.expected_publication, args) == MatchResult::Match ?
+                        MW_LIVE_MATCH_MATCH : MW_LIVE_MATCH_UNAVAILABLE;
+                }
             }
         }
         std::memcpy(output, &result, sizeof(result)); return result.status;

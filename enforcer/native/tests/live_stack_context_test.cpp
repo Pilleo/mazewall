@@ -840,7 +840,7 @@ void invalid_published_arguments_preserve_snapshot() {
     w.run([] { leave(); }); q.invocation_id = 0; end(w, q); retire(i, w, q);
 }
 
-static_assert(sizeof(mw_live_match_request_v1) == 128 && alignof(mw_live_match_request_v1) == 8);
+static_assert(sizeof(mw_live_match_request_v1) == 160 && alignof(mw_live_match_request_v1) == 8);
 static_assert(offsetof(mw_live_match_request_v1, request) == 0);
 static_assert(offsetof(mw_live_match_request_v1, expected_publication) == 88);
 static_assert(offsetof(mw_live_match_request_v1, kind) == 96);
@@ -849,6 +849,7 @@ static_assert(offsetof(mw_live_match_request_v1, mode_bits) == 104);
 static_assert(offsetof(mw_live_match_request_v1, dirfd_bits) == 108);
 static_assert(offsetof(mw_live_match_request_v1, path_bits) == 112);
 static_assert(offsetof(mw_live_match_request_v1, reserved) == 120);
+static_assert(offsetof(mw_live_match_request_v1, path_sha256) == 128);
 static_assert(sizeof(mw_live_match_result_v1) == 16 && alignof(mw_live_match_result_v1) == 8);
 static_assert(offsetof(mw_live_match_result_v1, abi_version) == 0);
 static_assert(offsetof(mw_live_match_result_v1, struct_bytes) == 4);
@@ -919,24 +920,24 @@ void native_match_wrapper() {
     assert(mazewall_live_match_arguments_v1(&input, sizeof(input), buffers + 1, 16) == MW_LIVE_MATCH_MALFORMED); unchanged_buffer();
     assert(mazewall_live_match_arguments_v1(&input, sizeof(input), buffers, 15) == MW_LIVE_MATCH_MALFORMED); unchanged_buffer();
     for (auto pair : {std::pair<size_t, size_t>{0, 0}, {0, 8}, {8, 0}}) {
-        assert(mazewall_live_match_arguments_v1(buffers + pair.first, 128, buffers + pair.second, 16) == MW_LIVE_MATCH_MALFORMED);
+        assert(mazewall_live_match_arguments_v1(buffers + pair.first, 160, buffers + pair.second, 16) == MW_LIVE_MATCH_MALFORMED);
         unchanged_buffer();
     }
     assert(mazewall_live_match_arguments_v1(buffers, 8, buffers, 16) == MW_LIVE_MATCH_MALFORMED); unchanged_buffer();
     assert(mazewall_live_match_arguments_v1(buffers + 1, 8, buffers, 16) == MW_LIVE_MATCH_MALFORMED); unchanged_buffer();
-    assert(mazewall_live_match_arguments_v1(buffers, 128, buffers + 128, 16) == MW_LIVE_MATCH_MALFORMED);
-    auto* adjacent = reinterpret_cast<mw_live_match_result_v1*>(buffers + 128);
+    assert(mazewall_live_match_arguments_v1(buffers, 160, buffers + 160, 16) == MW_LIVE_MATCH_MALFORMED);
+    auto* adjacent = reinterpret_cast<mw_live_match_result_v1*>(buffers + 160);
     assert(adjacent->abi_version == 1 && adjacent->struct_bytes == 16 && adjacent->status == MW_LIVE_MATCH_MALFORMED && !adjacent->reserved);
-    for (size_t n = 0; n < 128; ++n) assert(buffers[n] == 0xA5);
+    for (size_t n = 0; n < 160; ++n) assert(buffers[n] == 0xA5);
     std::memset(buffers, 0xA5, sizeof(buffers));
     const auto* overflow = reinterpret_cast<const void*>(UINTPTR_MAX - 7);
-    assert(mazewall_live_match_arguments_v1(overflow, 128, buffers, 16) == MW_LIVE_MATCH_MALFORMED); unchanged_buffer();
+    assert(mazewall_live_match_arguments_v1(overflow, 160, buffers, 16) == MW_LIVE_MATCH_MALFORMED); unchanged_buffer();
     auto* overflow_out = reinterpret_cast<void*>(UINTPTR_MAX - 7);
     assert(mazewall_live_match_arguments_v1(&input, sizeof(input), overflow_out, 16) == MW_LIVE_MATCH_MALFORMED);
     assert(mazewall_live_match_arguments_v1(nullptr, 0, &output.result, 16) == MW_LIVE_MATCH_MALFORMED);
     assert(output.result.abi_version == 1 && output.result.struct_bytes == 16 && output.result.status == MW_LIVE_MATCH_MALFORMED && !output.result.reserved);
-    assert(mazewall_live_match_arguments_v1(buffers + 1, 128, &output.result, 16) == MW_LIVE_MATCH_MALFORMED);
-    assert(mazewall_live_match_arguments_v1(buffers, 127, &output.result, 16) == MW_LIVE_MATCH_MALFORMED);
+    assert(mazewall_live_match_arguments_v1(buffers + 1, 160, &output.result, 16) == MW_LIVE_MATCH_MALFORMED);
+    assert(mazewall_live_match_arguments_v1(buffers, 159, &output.result, 16) == MW_LIVE_MATCH_MALFORMED);
     check(input, MW_LIVE_MATCH_MATCH);
     w.run([] { leave(); }); check(input, MW_LIVE_MATCH_UNAVAILABLE);
     const Arguments at{ArgumentKind::Openat0, 0, 0x80000000U, 0xffffffffU, 0xffffff9cU};
@@ -1138,6 +1139,20 @@ void publish_contention() {
     auto q8 = request(8); q8.installation_id = reserved.installation_id;
     call(q8);
 }
+void path_digest_matching() {
+    InstallationFixture i; WorkerThread w; auto q = i.registration(w); begin(w, q);
+    Arguments digest{};
+    digest.kind = ArgumentKind::PathDigest;
+    digest.flags_bits = 0x41u;
+    digest.mode_bits = 0666u;
+    for (uint32_t k = 0; k < 32; ++k) digest.path_sha256[k] = static_cast<uint8_t>(k + 1u);
+    // Binding mask is 3 in this test binary, so bindings 3..5 are refused unless mask includes 0x1c.
+    w.run([&] { enter(); mw_live_frame_v1 frame{i.token, -1}; publish(3, &frame, 1, Reason::None, digest); });
+    read(q, MW_LIVE_INCOMPLETE, MW_LIVE_CAPTURE_FAILED);
+    w.run([] { leave(); });
+    end(w, q); retire(i, w, q);
+}
+
 }
 int main(int argc, char** argv) {
     if (argc == 3 && std::strcmp(argv[1], "--exports") == 0) { exports(argv[2]); return 0; }
@@ -1145,6 +1160,38 @@ int main(int argc, char** argv) {
         if (std::strcmp(argv[1], "runtime") == 0 || std::strcmp(argv[1], "binding") == 0 ||
             std::strcmp(argv[1], "helper") == 0 || std::strcmp(argv[1], "hooks") == 0) {
             readiness_failure(argv[1]); return 0;
+        }
+        if (std::strcmp(argv[1], "path-digest") == 0) {
+            assert(initialize({91, 37, static_cast<uint32_t>(getpid()), 0x1fu, true, true, true}));
+            InstallationFixture i; WorkerThread w; auto q = i.registration(w); begin(w, q);
+            for (uint32_t b : {3u, 4u, 5u}) {
+                Arguments digest{};
+                digest.kind = ArgumentKind::PathDigest;
+                digest.flags_bits = b == 3u ? 0u : (b == 4u ? 0x241u : 0x42u);
+                digest.mode_bits = b == 3u ? 0u : 0666u;
+                for (uint32_t k = 0; k < 32; ++k) digest.path_sha256[k] = static_cast<uint8_t>(b * 10u + k);
+                w.run([&] { enter(); mw_live_frame_v1 frame{i.token, -1}; publish(b, &frame, 1, Reason::None, digest); });
+                auto snap = read(q);
+                assert(snap.binding == b);
+                auto req = q; req.invocation_id = snap.invocation_id;
+                assert(match_arguments(req, snap.publication_id, digest) == MatchResult::Match);
+                auto bad = digest; bad.path_sha256[31] ^= 1u;
+                assert(match_arguments(req, snap.publication_id, bad) == MatchResult::Unavailable);
+                mw_live_match_request_v1 wire{};
+                wire.request = req; wire.expected_publication = snap.publication_id;
+                wire.kind = 3u; wire.flags_bits = digest.flags_bits; wire.mode_bits = digest.mode_bits;
+                std::memcpy(wire.path_sha256, digest.path_sha256, 32);
+                mw_live_match_result_v1 out{};
+                assert(mazewall_live_match_arguments_v1(&wire, sizeof(wire), &out, sizeof(out)) == MW_LIVE_MATCH_MATCH);
+                wire.path_sha256[0] ^= 0xffu;
+                assert(mazewall_live_match_arguments_v1(&wire, sizeof(wire), &out, sizeof(out)) == MW_LIVE_MATCH_UNAVAILABLE);
+                std::memcpy(wire.path_sha256, digest.path_sha256, 32);
+                wire.path_bits = 1u;
+                assert(mazewall_live_match_arguments_v1(&wire, sizeof(wire), &out, sizeof(out)) == MW_LIVE_MATCH_MALFORMED);
+                w.run([] { leave(); });
+            }
+            end(w, q); retire(i, w, q);
+            assert(owners.load() == 0); return 0;
         }
         assert(initialize({91, 37, static_cast<uint32_t>(getpid()), 3, true, true, true}));
         if (std::strncmp(argv[1], "probe-", 6) == 0) probe_eligibility(argv[1] + 6);
@@ -1159,6 +1206,7 @@ int main(int argc, char** argv) {
         assert(owners.load() == 0); return 0;
     }
     available_while_original_stopped();
+    path_digest_matching();
     argument_provenance();
     isolated_argument_lifecycle();
     argument_retirement_reuse();

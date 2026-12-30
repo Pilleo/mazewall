@@ -378,12 +378,23 @@ public object LiveStackProtocolCodec {
         arena.allocate(LiveStackLayouts.matchRequest).also { request ->
             writeRequestFields(request, process, LiveStackCommand.Copy(task, snapshot.invocation))
             request.set(JAVA_LONG, LiveStackLayouts.matchRequestExpectedPublication, snapshot.publication.value)
-            arguments.encode { kind, dirfdBits, pathBits, flagsBits, modeBits ->
+            arguments.encodeDigest { kind, dirfdBits, pathBits, flagsBits, modeBits, pathSha256 ->
                 request.set(JAVA_INT, LiveStackLayouts.matchRequestKind, kind)
                 request.set(JAVA_INT, LiveStackLayouts.matchRequestFlagsBits, flagsBits)
                 request.set(JAVA_INT, LiveStackLayouts.matchRequestModeBits, modeBits)
                 request.set(JAVA_INT, LiveStackLayouts.matchRequestDirfdBits, dirfdBits)
                 request.set(JAVA_LONG, LiveStackLayouts.matchRequestPathBits, pathBits)
+                if (pathSha256 != null) {
+                    nativeCheck(pathSha256.size == PATH_DIGEST_BYTES)
+                    MemorySegment.copy(
+                        pathSha256,
+                        0,
+                        request,
+                        JAVA_BYTE,
+                        LiveStackLayouts.matchRequestPathSha256,
+                        PATH_DIGEST_BYTES,
+                    )
+                }
             }
             request.set(JAVA_LONG, LiveStackLayouts.matchRequestReserved, 0L)
         }
@@ -434,9 +445,18 @@ public object LiveStackProtocolCodec {
         nativeCheck(invocation !in retainedIds && publication !in retainedIds && publication != invocation)
         nativeCheck(expectedInvocation == null || invocation == expectedInvocation.value)
         val selected = output.get(JAVA_INT, LiveStackLayouts.snapshotBinding)
-        nativeCheck(selected in OPEN0_BINDING..OPENAT0_BINDING && (bindingMask and (1 shl (selected - 1))) != 0)
+        nativeCheck(selected in OPEN0_BINDING..RAF_OPEN0_BINDING && (bindingMask and (1 shl (selected - 1))) != 0)
+        val binding =
+            when (selected) {
+                OPEN0_BINDING -> LiveBinding.Open0
+                OPENAT0_BINDING -> LiveBinding.Openat0
+                FIS_OPEN0_BINDING -> LiveBinding.FisOpen0
+                FOS_OPEN0_BINDING -> LiveBinding.FosOpen0
+                RAF_OPEN0_BINDING -> LiveBinding.RafOpen0
+                else -> throw MalformedResult()
+            }
         val frames = decodeFrames(output, task.worker.enrollment)
-        return LiveSnapshot(task, InvocationId(invocation), PublicationId(publication), if (selected == OPEN0_BINDING) LiveBinding.Open0 else LiveBinding.Openat0, frames)
+        return LiveSnapshot(task, InvocationId(invocation), PublicationId(publication), binding, frames)
     }
 
     private fun <T> requireEntry(value: T?): T = value ?: throw MalformedResult()

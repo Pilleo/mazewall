@@ -153,8 +153,7 @@ internal class PreparedLandlock private constructor(
             resources.grants.forEach { grant ->
                 val isExcludedProtectedRoot =
                     grant.purpose == PreparedResourceSet.GrantPurpose.Explicit &&
-                        grant.read &&
-                        !grant.write &&
+                        (grant.read || grant.write) &&
                         grant.path.directory &&
                         grant.path.resolved in excludedPaths
                 if (isExcludedProtectedRoot) return@forEach

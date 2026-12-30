@@ -5,6 +5,9 @@ package io.mazewall.enforcer.internal.execution
 import io.mazewall.enforcer.api.InstallationEnvironment
 import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.platform.engine.LinuxNative
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.lang.management.ManagementFactory
 import java.net.StandardProtocolFamily
 import java.nio.ByteBuffer
@@ -40,6 +43,16 @@ internal object LiveCorridorRuntimeWarmup {
             secure.newByteChannel(RELATIVE_NULL, setOf(StandardOpenOption.READ)).use { channel ->
                 channel.read(ByteBuffer.allocate(1))
             }
+        }
+        // Trigger FileInputStream.open0, FileOutputStream.open0, and RandomAccessFile.open0 on /dev/null.
+        FileInputStream(DEV_NULL.toFile()).use { input ->
+            input.read()
+        }
+        FileOutputStream(DEV_NULL.toFile(), false).use { output ->
+            output.write(byteArrayOf())
+        }
+        RandomAccessFile(DEV_NULL.toFile(), "r").use { raf ->
+            raf.read()
         }
         // Trigger a guaranteed ENOENT open so lazy error-path PLT slots resolve (__errno_location / JNU_NewObjectByName).
         try {

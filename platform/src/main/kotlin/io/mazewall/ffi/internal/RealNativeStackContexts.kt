@@ -416,11 +416,17 @@ public class RealNativeStackContexts private constructor(
         snapshot: LiveSnapshot,
         arguments: LiveMatchArguments,
     ): LiveArgumentMatch {
-        val requiredBit = if (arguments.binding == LiveBinding.Open0) OPEN0_BINDING else OPENAT0_BINDING
+        val requiredBit =
+            when (arguments.binding) {
+                LiveBinding.Open0 -> 1 shl (OPEN0_BINDING - 1)
+                LiveBinding.Openat0 -> 1 shl (OPENAT0_BINDING - 1)
+                LiveBinding.FisOpen0 -> 1 shl (FIS_OPEN0_BINDING - 1)
+                LiveBinding.FosOpen0 -> 1 shl (FOS_OPEN0_BINDING - 1)
+                LiveBinding.RafOpen0 -> 1 shl (RAF_OPEN0_BINDING - 1)
+            }
         val poisoned = corruption.get()
         return when {
-            snapshot.task !== task || snapshot.binding != arguments.binding || !owns(task.worker.owner) ->
-                LiveArgumentMatch.Unavailable
+            snapshot.task !== task || snapshot.binding != arguments.binding || !owns(task.worker.owner) -> LiveArgumentMatch.Unavailable
             (bindingMask and requiredBit) == 0 -> LiveArgumentMatch.Unsupported
             poisoned != null -> LiveArgumentMatch.Corrupt(poisoned.failure)
             !binding.transport.hasMatchArguments -> LiveArgumentMatch.Unsupported
@@ -443,12 +449,7 @@ public class RealNativeStackContexts private constructor(
                 val request = LiveStackProtocolCodec.matchRequest(process, arena, task, snapshot, arguments)
                 val input = request.toArray(JAVA_INT)
                 val output = arena.allocate(LiveStackLayouts.matchResult)
-                val raw = retained.transport.matchArguments(
-                    request,
-                    LiveStackLayouts.matchRequestBytes,
-                    output,
-                    LiveStackLayouts.matchResultBytes,
-                )
+                val raw = retained.transport.matchArguments(request, LiveStackLayouts.matchRequestBytes, output, LiveStackLayouts.matchResultBytes)
                 LiveStackProtocolCodec.nativeCheck(input.contentEquals(request.toArray(JAVA_INT)))
                 LiveStackProtocolCodec.decodeMatchStatus(output, raw)
             }

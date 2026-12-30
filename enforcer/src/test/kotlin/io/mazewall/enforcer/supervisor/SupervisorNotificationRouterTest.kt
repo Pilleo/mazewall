@@ -250,29 +250,64 @@ internal class SupervisorNotificationRouterTest {
                 longArrayOf(NativeConstants.AT_FDCWD.toLong(), 0x1000L, NativeConstants.O_CLOEXEC.toLong(), 0L, 0L, 0L),
             ),
         )
-        // Mutating/write flags remain rejected even alongside O_NOFOLLOW.
-        for (denied in listOf(
+        // Valid regular-file write flags parse so ApplicationWrite corridors can evaluate them,
+        // while READ corridors still reject them via isAllowedOpenFlagsAnySupportedArch.
+        for (writeFlag in listOf(
             NativeConstants.O_WRONLY,
             NativeConstants.O_RDWR,
-            NativeConstants.O_CREAT,
-            NativeConstants.O_TRUNC,
-            NativeConstants.O_APPEND,
+            NativeConstants.O_WRONLY or NativeConstants.O_CREAT,
+            NativeConstants.O_WRONLY or NativeConstants.O_TRUNC,
+            NativeConstants.O_WRONLY or NativeConstants.O_APPEND,
         )) {
+            val expectedFlags = NativeConstants.O_CLOEXEC or amd64Flags.nofollow or writeFlag
+            val expectedMode = if ((writeFlag and NativeConstants.O_CREAT) != 0) 0b110_100_000 else 0
             assertEquals(
-                null,
+                ParsedLiveOpen(Syscall.OPENAT, 0x1000L, expectedFlags, expectedMode),
                 LiveObservationProtocol.parseLiveOpen(
                     Arch.AUDIT_ARCH_X86_64,
                     Syscall.OPENAT.numberFor(Arch.AMD64),
                     longArrayOf(
                         NativeConstants.AT_FDCWD.toLong(),
                         0x1000L,
-                        (NativeConstants.O_CLOEXEC or amd64Flags.nofollow or denied).toLong(),
-                        0L,
+                        expectedFlags.toLong(),
+                        expectedMode.toLong(),
                         0L,
                         0L,
                     ),
                 ),
             )
+            assertEquals(false, LiveObservationProtocol.isAllowedOpenFlagsAnySupportedArch(expectedFlags))
         }
+        // Directory and invalid create-mode bits remain rejected.
+        assertEquals(
+            null,
+            LiveObservationProtocol.parseLiveOpen(
+                Arch.AUDIT_ARCH_X86_64,
+                Syscall.OPENAT.numberFor(Arch.AMD64),
+                longArrayOf(
+                    NativeConstants.AT_FDCWD.toLong(),
+                    0x1000L,
+                    (NativeConstants.O_CLOEXEC or amd64Flags.nofollow or amd64Flags.directory).toLong(),
+                    0L,
+                    0L,
+                    0L,
+                ),
+            ),
+        )
+        assertEquals(
+            null,
+            LiveObservationProtocol.parseLiveOpen(
+                Arch.AUDIT_ARCH_X86_64,
+                Syscall.OPENAT.numberFor(Arch.AMD64),
+                longArrayOf(
+                    NativeConstants.AT_FDCWD.toLong(),
+                    0x1000L,
+                    (NativeConstants.O_CLOEXEC or amd64Flags.nofollow or NativeConstants.O_WRONLY or NativeConstants.O_CREAT).toLong(),
+                    0b1_000_000_000L,
+                    0L,
+                    0L,
+                ),
+            ),
+        )
     }
 }

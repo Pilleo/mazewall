@@ -1,3 +1,5 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
 package io.mazewall.ffi.internal
 
 import io.mazewall.enforcer.api.ReviewedOperationArtifact

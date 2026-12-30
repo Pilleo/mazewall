@@ -63,7 +63,13 @@ class PlatformEncapsulationArchitectureTest {
     @Test
     fun `match argument holders and adapter expose no raw scalar getters or MethodHandles`() {
         val forbiddenNames = setOf("copy", "getPathBits", "getFlagsBits", "getModeBits", "getDirfdBits")
-        val holders = listOf(LiveMatchArguments::class.java, LiveMatchArguments.Open0::class.java, LiveMatchArguments.Openat0::class.java)
+        val holders =
+            listOf(
+                LiveMatchArguments::class.java,
+                LiveMatchArguments.Open0::class.java,
+                LiveMatchArguments.Openat0::class.java,
+                LiveMatchArguments.PathDigest::class.java,
+            )
         for (type in holders) {
             val methods = productionClasses.get(type).methods.map { it.name }
             assertTrue(methods.none { it.startsWith("component") || it in forbiddenNames }, "$type leaked $methods")

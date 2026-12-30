@@ -5,6 +5,7 @@ import io.mazewall.platform.lifecycle.MazewallInternal
 import java.lang.foreign.MemoryLayout
 import java.lang.foreign.MemoryLayout.PathElement.groupElement
 import java.lang.foreign.StructLayout
+import java.lang.foreign.ValueLayout.JAVA_BYTE
 import java.lang.foreign.ValueLayout.JAVA_INT
 import java.lang.foreign.ValueLayout.JAVA_LONG
 
@@ -45,8 +46,23 @@ public const val OPEN0_BINDING: Int = 1
 @MazewallInternal
 public const val OPENAT0_BINDING: Int = 2
 
+/** JNI binding ID for `java.io.FileInputStream.open0`. */
 @MazewallInternal
-public const val ALL_BINDINGS: Int = 3
+public const val FIS_OPEN0_BINDING: Int = 3
+
+/** JNI binding ID for `java.io.FileOutputStream.open0`. */
+@MazewallInternal
+public const val FOS_OPEN0_BINDING: Int = 4
+
+/** JNI binding ID for `java.io.RandomAccessFile.open0`. */
+@MazewallInternal
+public const val RAF_OPEN0_BINDING: Int = 5
+
+@MazewallInternal
+public const val PATH_DIGEST_BYTES: Int = 32
+
+@MazewallInternal
+public const val ALL_BINDINGS: Int = 31
 
 internal fun resolveRouteBindingMask(routeSubset: List<Int>): Int =
     routeSubset.fold(0) { bits, route ->
@@ -271,6 +287,7 @@ public object LiveStackLayouts {
         JAVA_INT.withName("dirfd_bits"),
         JAVA_LONG.withName("path_bits"),
         JAVA_LONG.withName("reserved"),
+        MemoryLayout.sequenceLayout(PATH_DIGEST_BYTES.toLong(), JAVA_BYTE).withName("path_sha256"),
     )
     private val rawMatchResult: StructLayout = MemoryLayout.structLayout(
         JAVA_INT.withName("abi_version"),
@@ -355,6 +372,7 @@ public object LiveStackLayouts {
     public val matchRequestDirfdBits: Long = matchRequest.byteOffset(groupElement("dirfd_bits"))
     public val matchRequestPathBits: Long = matchRequest.byteOffset(groupElement("path_bits"))
     public val matchRequestReserved: Long = matchRequest.byteOffset(groupElement("reserved"))
+    public val matchRequestPathSha256: Long = matchRequest.byteOffset(groupElement("path_sha256"))
     public val matchResultReserved: Long = matchResult.byteOffset(groupElement("reserved"))
 }
 

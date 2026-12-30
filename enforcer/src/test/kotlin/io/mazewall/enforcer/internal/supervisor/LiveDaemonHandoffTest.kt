@@ -357,6 +357,8 @@ class LiveDaemonHandoffTest {
                 index: Int,
                 suffix: String,
                 deadline: ConfinedDeadline,
+                openFlags: Int,
+                openMode: Int,
             ): ConfinedReadExchange {
                 liveReadStarted = true
                 return exchange

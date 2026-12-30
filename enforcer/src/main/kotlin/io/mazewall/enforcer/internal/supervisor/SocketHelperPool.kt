@@ -275,7 +275,9 @@ internal class SocketHelperPool private constructor(
             index: Int,
             suffix: String,
             deadline: ConfinedDeadline,
-        ): ConfinedReadExchange = exchange().beginDirectRead(binding, purpose, index, suffix, deadline)
+            openFlags: Int = 0,
+            openMode: Int = 0,
+        ): ConfinedReadExchange = exchange().beginDirectRead(binding, purpose, index, suffix, deadline, openFlags, openMode)
 
         fun claimQuarantined(id: Long): SupervisorOwnedFd? = exchange().claimQuarantined(id)
 

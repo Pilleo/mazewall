@@ -155,7 +155,7 @@ internal class SocketHelperProcess internal constructor(
                     { request, owner ->
                         val key = observations.observeReadable(owner.handle, native)
                         when (request.purpose) {
-                            HelperPurpose.Application -> Unit
+                            HelperPurpose.Application, HelperPurpose.ApplicationWrite -> Unit
                             HelperPurpose.RuntimeSupport ->
                                 check(
                                     key ==

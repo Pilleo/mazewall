@@ -130,7 +130,7 @@ target_compile_definitions(live_stack_context_test PRIVATE MAZEWALL_LIVE_TEST)
 target_compile_options(live_stack_context_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
 target_link_libraries(live_stack_context_test PRIVATE ${CMAKE_DL_LIBS})
 add_test(NAME live_stack_context_test COMMAND live_stack_context_test)
-foreach(live_case shutdown ids serial runtime binding helper hooks
+foreach(live_case shutdown ids serial runtime binding helper hooks path-digest
         publish-shutdown publish-generation read-shutdown read-generation
         probe-shutdown probe-ids probe-serial probe-replacement)
     add_test(NAME live_stack_context_${live_case}_test COMMAND live_stack_context_test ${live_case})

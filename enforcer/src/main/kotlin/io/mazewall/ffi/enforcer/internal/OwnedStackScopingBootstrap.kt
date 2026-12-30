@@ -1,9 +1,12 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
 package io.mazewall.ffi.enforcer.internal
 
 import io.mazewall.enforcer.api.DefaultStacktraceScopingPolicy
 import io.mazewall.enforcer.api.ReviewedOperationArtifact
 import io.mazewall.enforcer.api.StacktraceScopingPolicy
 import io.mazewall.enforcer.api.execution.DomainLimits
+import io.mazewall.enforcer.api.execution.LiveCorridorAccess
 import io.mazewall.enforcer.api.execution.ManagedRuntime
 import io.mazewall.enforcer.api.execution.PreparedOperationResources
 import io.mazewall.enforcer.api.frozenCopy
@@ -26,8 +29,21 @@ internal fun prepareOwnedStackScoping(
     methods: List<java.lang.reflect.Executable>,
     corridors: List<List<java.lang.reflect.Executable>>,
     scopingPolicy: StacktraceScopingPolicy = DefaultStacktraceScopingPolicy,
+    corridorAccesses: List<LiveCorridorAccess> = corridors.map { LiveCorridorAccess.READ },
 ): LiveSetup<io.mazewall.enforcer.api.execution.PreparedStackScoping> =
-    OwnedStackScopingBootstrap.prepare(runtime, artifact, limits, resources, agentArtifact, identity, owners, methods, corridors, scopingPolicy)
+    OwnedStackScopingBootstrap.prepare(
+        runtime,
+        artifact,
+        limits,
+        resources,
+        agentArtifact,
+        identity,
+        owners,
+        methods,
+        corridors,
+        scopingPolicy,
+        corridorAccesses,
+    )
 
 internal fun requireSupportedLiveArchitecture(
     arch: io.mazewall.platform.syscall.Arch = io.mazewall.platform.syscall.Arch
@@ -244,6 +260,7 @@ internal class CaptureInputs(
     val methods: List<java.lang.reflect.Executable>,
     val corridors: List<List<java.lang.reflect.Executable>>,
     val handlers: Map<io.mazewall.platform.syscall.Syscall, io.mazewall.enforcer.api.ScopingHandler>,
+    val corridorAccesses: List<LiveCorridorAccess> = corridors.map { LiveCorridorAccess.READ },
 ) {
     private val worker = artifact.document.policy as? io.mazewall.enforcer.api.CanonicalPolicyArtifact.Worker
         ?: throw IllegalArgumentException("Live capture requires a worker policy")
@@ -332,16 +349,30 @@ internal class OwnedStackScopingBootstrap private constructor(
         return java.util.List.copyOf(stack)
     }
 
-    internal fun matchesObservation(snapshot: io.mazewall.platform.engine.LiveSnapshot): Boolean {
-        if (snapshot.task.worker.owner !== sealed || snapshot.task.worker.enrollment !== enrollment) return false
-        val boundary = when (snapshot.binding) {
-            io.mazewall.platform.engine.LiveBinding.Open0 -> "open0"
-            io.mazewall.platform.engine.LiveBinding.Openat0 -> "openat0"
+    internal fun matchesObservation(snapshot: io.mazewall.platform.engine.LiveSnapshot): Boolean = corridorAccessesFor(snapshot).isNotEmpty()
+
+    internal fun corridorAccessesFor(snapshot: io.mazewall.platform.engine.LiveSnapshot): Set<LiveCorridorAccess> {
+        if (snapshot.task.worker.owner !== sealed || snapshot.task.worker.enrollment !== enrollment) return emptySet()
+        val (expectedOwner, expectedName) = when (snapshot.binding) {
+            io.mazewall.platform.engine.LiveBinding.Open0 -> "sun.nio.fs.UnixNativeDispatcher" to "open0"
+            io.mazewall.platform.engine.LiveBinding.Openat0 -> "sun.nio.fs.UnixNativeDispatcher" to "openat0"
+            io.mazewall.platform.engine.LiveBinding.FisOpen0 -> "java.io.FileInputStream" to "open0"
+            io.mazewall.platform.engine.LiveBinding.FosOpen0 -> "java.io.FileOutputStream" to "open0"
+            io.mazewall.platform.engine.LiveBinding.RafOpen0 -> "java.io.RandomAccessFile" to "open0"
         }
-        val identities = snapshot.frames.map { frame -> enrolledMethodsByToken[frame.method]?.identity ?: return false }
-        return inputs.corridors.any { corridor ->
-            corridor.first().name == boundary && identities.size >= corridor.size && identities.take(corridor.size) == corridor
+        val identities = snapshot.frames.map { frame -> enrolledMethodsByToken[frame.method]?.identity ?: return emptySet() }
+        val accesses = LinkedHashSet<LiveCorridorAccess>(2)
+        inputs.corridors.forEachIndexed { index, corridor ->
+            val first = corridor.first()
+            if (first.declaringClass.name == expectedOwner &&
+                first.name == expectedName &&
+                identities.size >= corridor.size &&
+                identities.take(corridor.size) == corridor
+            ) {
+                accesses.add(inputs.corridorAccesses[index])
+            }
         }
+        return accesses
     }
 
     internal fun matchesClaim(
@@ -402,18 +433,31 @@ internal class OwnedStackScopingBootstrap private constructor(
             methods: List<java.lang.reflect.Executable>,
             corridors: List<List<java.lang.reflect.Executable>>,
             scopingPolicy: StacktraceScopingPolicy = DefaultStacktraceScopingPolicy,
+            corridorAccesses: List<LiveCorridorAccess> = corridors.map { LiveCorridorAccess.READ },
         ): LiveSetup<io.mazewall.enforcer.api.execution.PreparedStackScoping> {
             requireSupportedLiveArchitecture()
             val checked = runtime.checkedOperations
             if (checked != null) {
                 val request = CheckedBootstrapRequest(agentArtifact, identity)
-                return prepareChecked(runtime, artifact, limits, resources, request, owners, methods, corridors, scopingPolicy, CheckedObservations({}, {}, {}, {}))
+                return prepareChecked(
+                    runtime,
+                    artifact,
+                    limits,
+                    resources,
+                    request,
+                    owners,
+                    methods,
+                    corridors,
+                    scopingPolicy,
+                    CheckedObservations({}, {}, {}, {}),
+                    corridorAccesses,
+                )
             }
             val preparation = runtime.admitScopingPreparation()
             var delegated = false
             val (inputs, contexts) = ResourceRetirement.runWithCleanup(
                 action = {
-                    val captured = captureInputs(identity, artifact, limits, resources, owners, methods, corridors, scopingPolicy)
+                    val captured = captureInputs(identity, artifact, limits, resources, owners, methods, corridors, scopingPolicy, corridorAccesses)
                     require(resources.allowExecutableMappings == runtime.allowExecutableMappings) { "Resource executableMappings differs from owner" }
                     require(resources.native.engineIdentity === preparation.environment.native.engineIdentity) { "Resources belong to a different native runtime" }
                     captured to identity.bootstrap(agentArtifact, preparation.environment.native).also { delegated = true }
@@ -449,13 +493,14 @@ internal class OwnedStackScopingBootstrap private constructor(
             corridors: List<List<java.lang.reflect.Executable>>,
             scopingPolicy: StacktraceScopingPolicy,
             observations: CheckedObservations,
+            corridorAccesses: List<LiveCorridorAccess> = corridors.map { LiveCorridorAccess.READ },
         ): LiveSetup<io.mazewall.enforcer.api.execution.PreparedStackScoping> {
             val preparation = runtime.admitScopingPreparation()
             var reservedReady = false
             var capturedInputs: CaptureInputs? = null
             val reserved = ResourceRetirement.runWithCleanup(
                 action = {
-                    val inputs = captureInputs(request.identity, artifact, limits, resources, owners, methods, corridors, scopingPolicy)
+                    val inputs = captureInputs(request.identity, artifact, limits, resources, owners, methods, corridors, scopingPolicy, corridorAccesses)
                     capturedInputs = inputs
                     require(resources.allowExecutableMappings == runtime.allowExecutableMappings) { "Resource executableMappings differs from owner" }
                     require(resources.native.engineIdentity === preparation.environment.native.engineIdentity) { "Resources belong to a different native runtime" }
@@ -489,7 +534,9 @@ internal class OwnedStackScopingBootstrap private constructor(
             methods: List<java.lang.reflect.Executable>,
             corridors: List<List<java.lang.reflect.Executable>>,
             scopingPolicy: StacktraceScopingPolicy,
+            corridorAccesses: List<LiveCorridorAccess> = corridors.map { LiveCorridorAccess.READ },
         ): CaptureInputs {
+            require(corridorAccesses.size == corridors.size) { "corridorAccesses length must match corridors length" }
             val captured = CaptureInputs(
                 identity,
                 artifact,
@@ -499,6 +546,7 @@ internal class OwnedStackScopingBootstrap private constructor(
                 java.util.List.copyOf(methods),
                 java.util.List.copyOf(corridors.map { java.util.List.copyOf(it) }),
                 java.util.Map.copyOf(scopingPolicy.handlers),
+                java.util.List.copyOf(corridorAccesses),
             )
             validateCaptureMembership(captured)
             validateCaptureRoutes(captured)
@@ -524,7 +572,28 @@ internal class OwnedStackScopingBootstrap private constructor(
                             .toMethodDescriptorString() == desc
                 } ?: throw IllegalArgumentException("Reviewed route boundary is not uniquely enrolled")
             }
-            require(captured.corridors.all { corridor -> corridor.last() == entry && boundaries.values.any { it == corridor.first() } }) { "Corridor endpoints do not match reviewed binding" }
+            val javaIoBoundaries =
+                listOf(
+                    Triple(java.io.FileInputStream::class.java, "open0", "(Ljava/lang/String;)V"),
+                    Triple(java.io.FileOutputStream::class.java, "open0", "(Ljava/lang/String;Z)V"),
+                    Triple(java.io.RandomAccessFile::class.java, "open0", "(Ljava/lang/String;I)V"),
+                ).mapNotNull { (cls, name, desc) ->
+                    captured.methods.filterIsInstance<java.lang.reflect.Method>().singleOrNull { method ->
+                        method.declaringClass === cls &&
+                            method.name == name &&
+                            java.lang.reflect.Modifier
+                                .isNative(method.modifiers) &&
+                            !java.lang.reflect.Modifier
+                                .isStatic(method.modifiers) &&
+                            java.lang.invoke.MethodType
+                                .methodType(method.returnType, method.parameterTypes.toList())
+                                .toMethodDescriptorString() == desc
+                    }
+                }
+            val allAllowedBoundaries = boundaries.values + javaIoBoundaries
+            require(captured.corridors.all { corridor -> corridor.last() == entry && allAllowedBoundaries.any { it == corridor.first() } }) {
+                "Corridor endpoints do not match reviewed binding"
+            }
             require(boundaries.values.all { boundary -> captured.corridors.any { it.first() == boundary } }) { "Reviewed route has no corridor" }
             val expectedBindings = captured.routes.map { if (it == io.mazewall.platform.syscall.Syscall.OPEN) 1 else 2 }.toSet()
             val selectedBindings = captured.identity.bindingIndices

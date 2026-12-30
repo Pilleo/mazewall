@@ -10,7 +10,7 @@ import java.nio.file.Path
 /** Zero-dependency strict canonical JSON codec for [PinnedArtifactsManifest] (`mazewall-artifacts/v1`). */
 internal object PinnedArtifactsManifestJson {
     private val REQUIRED_FIELDS = setOf("schema", "entry", "class_path")
-    private val OPTIONAL_FIELDS = setOf("read_root", "module_path", "live_dir")
+    private val OPTIONAL_FIELDS = setOf("read_root", "write_root", "module_path", "live_dir")
 
     fun encode(manifest: PinnedArtifactsManifest): String =
         buildArtifactJsonObject {
@@ -18,6 +18,9 @@ internal object PinnedArtifactsManifestJson {
             put("entry", "${manifest.entry.owner}#${manifest.entry.name}${manifest.entry.descriptor}")
             if (manifest.readRoot != null) {
                 put("read_root", manifest.readRoot.toString())
+            }
+            if (manifest.writeRoot != null) {
+                put("write_root", manifest.writeRoot.toString())
             }
             if (manifest.modulePath.isNotEmpty()) {
                 put("module_path", ArtifactJson.Arr(manifest.modulePath.map(::encodeEntry)))
@@ -33,6 +36,7 @@ internal object PinnedArtifactsManifestJson {
         val schema = root.getValue("schema").stringValue()
         val entry = LiveCorridorFrame.parse(root.getValue("entry").stringValue())
         val readRoot = root["read_root"]?.stringValue()?.let(Path::of)
+        val writeRoot = root["write_root"]?.stringValue()?.let(Path::of)
         val modulePath = root["module_path"]?.arrayValue()?.map { decodeEntry(it.objectValue()) }.orEmpty()
         val classPath = root.getValue("class_path").arrayValue().map { decodeEntry(it.objectValue()) }
         val liveDir =
@@ -49,6 +53,7 @@ internal object PinnedArtifactsManifestJson {
             modulePath = modulePath,
             classPath = classPath,
             liveDir = liveDir,
+            writeRoot = writeRoot,
         )
     }
 

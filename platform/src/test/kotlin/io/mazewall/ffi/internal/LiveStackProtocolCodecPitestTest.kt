@@ -442,7 +442,7 @@ class LiveStackProtocolCodecPitestTest {
                 "publicationCollides" to { it.set(JAVA_LONG, LiveStackLayouts.snapshotPublication, 5L) },
                 "publicationEqualsInvocation" to { it.set(JAVA_LONG, LiveStackLayouts.snapshotPublication, 8L) },
                 "bindingZero" to { it.set(JAVA_INT, LiveStackLayouts.snapshotBinding, 0) },
-                "bindingThree" to { it.set(JAVA_INT, LiveStackLayouts.snapshotBinding, 3) },
+                "bindingSix" to { it.set(JAVA_INT, LiveStackLayouts.snapshotBinding, 6) },
                 "countZero" to { it.set(JAVA_INT, LiveStackLayouts.snapshotCount, 0) },
                 "countTooHigh" to { it.set(JAVA_INT, LiveStackLayouts.snapshotCount, LIVE_MAX_FRAMES + 1) },
                 "frameTokenUnknown" to { it.set(JAVA_LONG, LiveStackLayouts.snapshotFrames + LiveStackLayouts.frameToken, 999L) },

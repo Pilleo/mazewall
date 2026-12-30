@@ -161,7 +161,7 @@ internal class RealNativeStackContextsTransport {
         out: MemorySegment,
         outBytes: Int,
     ): Int {
-        assertEquals(128, requestBytes)
+        assertEquals(160, requestBytes)
         assertEquals(16, outBytes)
         matchCalls++
         lastMatchOutput = out

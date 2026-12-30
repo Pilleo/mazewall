@@ -314,6 +314,220 @@ class LiveCorridorConfinedIntegrationTest {
         }
     }
 
+    @Test
+    fun `full file-open parity permits FIS RAF reads under readRoot and NIO FOS RAF writes under writeRoot while denying escapes`() {
+        cleanLiveDir()
+        try {
+            val work = tempDir.toRealPath()
+            val stagedAgent = copyRequired(System.getProperty("mazewall.confined.live.agent"), work.resolve("libmazewall_live_stack.so"))
+            val stagedProbe = copyRequired(System.getProperty("mazewall.confined.live.probe"), work.resolve("libmazewall_manifest_probe.so"))
+            val readRoot = Files.createDirectories(work.resolve("read-root")).toRealPath()
+            val writeRoot = Files.createDirectories(work.resolve("write-root")).toRealPath()
+            Files.writeString(readRoot.resolve("allowed.txt"), "mode-b-ok")
+            val outsideFile = Files.writeString(work.resolve("outside.txt"), "forbidden").toRealPath()
+            Files.createSymbolicLink(writeRoot.resolve("escape.txt"), outsideFile)
+
+            val staged = stageModularJars(work)
+            val planFile = work.resolve("live-corridors-parity.json")
+            val plan = buildWriteParityCorridorPlan(staged.appJar)
+            Files.writeString(planFile, plan.toJson())
+
+            val mpString = staged.modulePathJars.joinToString(File.pathSeparator)
+            val cpString = listOf(staged.appJar, staged.workloadJar).joinToString(File.pathSeparator)
+            val javaBin = Path.of(System.getProperty("java.home"), "bin/java").toString()
+            val baseVmArgs =
+                listOf(
+                    "-XX:+DisableAttachMechanism",
+                    "-XX:-EnableDynamicAgentLoading",
+                    "-Xshare:off",
+                    "-XX:+UnlockExperimentalVMOptions",
+                    "-XX:-EnableJVMCI",
+                    "--enable-native-access=io.mazewall.platform",
+                    "--illegal-native-access=deny",
+                    "--sun-misc-unsafe-memory-access=deny",
+                    "--add-modules=io.mazewall.enforcer",
+                    "--module-path=$mpString",
+                )
+
+            val specConf = work.resolve("spec-parity.conf")
+            val specLines =
+                buildList {
+                    add("out_dir=$liveDir")
+                    add("target_agent=$stagedAgent")
+                    add("corridor_plan=$planFile")
+                    add("source=confined:mode-b-write-parity")
+                    add("dump_class=io/mazewall/enforcer/api/execution/LiveCorridorProbeMain")
+                    add("target_main=com.example.mazewall.confined.LiveCorridorWriteParityChild")
+                    add("target_arg=$stagedAgent")
+                    add("target_arg=$readRoot")
+                    add("target_arg=$writeRoot")
+                    add("target_arg=$outsideFile")
+                    mpRoles.forEachIndexed { idx, role -> add("mp_role=$idx:$role") }
+                    add("cp_role=0:app_fixture")
+                    add("cp_role=1:workload_fixture")
+                    coreWitnesses.forEach { (cls, role) -> add("witness=$cls:$role") }
+                }
+            Files.write(specConf, specLines)
+
+            val probeCmd =
+                buildList {
+                    add(javaBin)
+                    addAll(baseVmArgs)
+                    add("-agentpath:$stagedProbe=$specConf")
+                    add("-cp")
+                    add(cpString)
+                    add("io.mazewall.enforcer.api.execution.LiveCorridorProbeMain")
+                    coreWitnesses.forEach { (cls, _) -> add(cls) }
+                }
+            val probeResult = runChild(probeCmd, work)
+            assertEquals(0, probeResult.exitCode, "parity probe JVM failed: ${probeResult.output}")
+
+            val targetCmd =
+                buildList {
+                    add(javaBin)
+                    addAll(baseVmArgs)
+                    add("-agentpath:$stagedAgent=live-stack=only")
+                    add("-cp")
+                    add(cpString)
+                    add("com.example.mazewall.confined.LiveCorridorWriteParityChild")
+                    add(stagedAgent.toString())
+                    add(readRoot.toString())
+                    add(writeRoot.toString())
+                    add(outsideFile.toString())
+                }
+            val result = runChild(targetCmd, work)
+            assertEquals(0, result.exitCode, "Live Corridor write parity child failed: ${result.output}")
+            assertTrue(result.output.contains("MODE_B_PARITY_POSITIVE_OK"), result.output)
+            assertTrue(result.output.contains("MODE_B_PARITY_NEGATIVE_OK"), result.output)
+            assertTrue(result.output.contains("MODE_B_PARITY_OK"), result.output)
+            assertEquals("nio-ok", Files.readString(writeRoot.resolve("nio.txt")))
+            assertEquals("fos-ok", Files.readString(writeRoot.resolve("fos.txt")))
+            assertEquals("raf-ok", Files.readString(writeRoot.resolve("raf.txt")))
+            assertEquals("forbidden", Files.readString(outsideFile))
+            assertFalse(Files.exists(writeRoot.resolve("bad-read-write.txt")))
+            assertFalse(Files.exists(writeRoot.resolve("unenrolled.txt")))
+        } finally {
+            cleanLiveDir()
+        }
+    }
+
+    private fun buildWriteParityCorridorPlan(appJar: Path): LiveCorridorPlan {
+        val opOwner = "com.example.mazewall.confined.LiveCorridorWriteParityChild\$ParityOperation"
+        val entry = LiveCorridorFrame(opOwner, "call", "()Ljava/lang/Object;")
+        val open0Tail =
+            listOf(
+                LiveCorridorRoute.OPEN0.boundaryFrame(),
+                LiveCorridorFrame("sun.nio.fs.UnixNativeDispatcher", "open", "(Lsun/nio/fs/UnixPath;II)I"),
+                LiveCorridorFrame(
+                    "sun.nio.fs.UnixChannelFactory",
+                    "open",
+                    "(ILsun/nio/fs/UnixPath;Lsun/nio/fs/UnixChannelFactory\$Flags;I)Ljava/io/FileDescriptor;",
+                ),
+                LiveCorridorFrame(
+                    "sun.nio.fs.UnixChannelFactory",
+                    "newFileChannel",
+                    "(ILsun/nio/fs/UnixPath;Ljava/util/Set;I)Ljava/nio/channels/FileChannel;",
+                ),
+                LiveCorridorFrame(
+                    "sun.nio.fs.UnixChannelFactory",
+                    "newFileChannel",
+                    "(Lsun/nio/fs/UnixPath;Ljava/util/Set;I)Ljava/nio/channels/FileChannel;",
+                ),
+                LiveCorridorFrame(
+                    "sun.nio.fs.UnixFileSystemProvider",
+                    "newFileChannel",
+                    "(Ljava/nio/file/Path;Ljava/util/Set;[Ljava/nio/file/attribute/FileAttribute;)Ljava/nio/channels/FileChannel;",
+                ),
+                LiveCorridorFrame(
+                    "java.nio.channels.FileChannel",
+                    "open",
+                    "(Ljava/nio/file/Path;Ljava/util/Set;[Ljava/nio/file/attribute/FileAttribute;)Ljava/nio/channels/FileChannel;",
+                ),
+                LiveCorridorFrame(
+                    "java.nio.channels.FileChannel",
+                    "open",
+                    "(Ljava/nio/file/Path;[Ljava/nio/file/OpenOption;)Ljava/nio/channels/FileChannel;",
+                ),
+            )
+        val fisRead =
+            LiveCorridorEntry(
+                LiveCorridorRoute.FIS_OPEN0,
+                listOf(
+                    LiveCorridorRoute.FIS_OPEN0.boundaryFrame(),
+                    LiveCorridorFrame("java.io.FileInputStream", "open", "(Ljava/lang/String;)V"),
+                    LiveCorridorFrame("java.io.FileInputStream", "<init>", "(Ljava/io/File;)V"),
+                    LiveCorridorFrame(opOwner, "readWithFis", "(Ljava/nio/file/Path;)Ljava/lang/String;"),
+                    entry,
+                ),
+                LiveCorridorAccess.READ,
+            )
+        val rafRead =
+            LiveCorridorEntry(
+                LiveCorridorRoute.RAF_OPEN0,
+                listOf(
+                    LiveCorridorRoute.RAF_OPEN0.boundaryFrame(),
+                    LiveCorridorFrame("java.io.RandomAccessFile", "open", "(Ljava/lang/String;I)V"),
+                    LiveCorridorFrame("java.io.RandomAccessFile", "<init>", "(Ljava/io/File;Ljava/lang/String;Z)V"),
+                    LiveCorridorFrame("java.io.RandomAccessFile", "<init>", "(Ljava/io/File;Ljava/lang/String;)V"),
+                    LiveCorridorFrame(opOwner, "readWithRaf", "(Ljava/nio/file/Path;)Ljava/lang/String;"),
+                    entry,
+                ),
+                LiveCorridorAccess.READ,
+            )
+        val rafWrite =
+            LiveCorridorEntry(
+                LiveCorridorRoute.RAF_OPEN0,
+                listOf(
+                    LiveCorridorRoute.RAF_OPEN0.boundaryFrame(),
+                    LiveCorridorFrame("java.io.RandomAccessFile", "open", "(Ljava/lang/String;I)V"),
+                    LiveCorridorFrame("java.io.RandomAccessFile", "<init>", "(Ljava/io/File;Ljava/lang/String;Z)V"),
+                    LiveCorridorFrame("java.io.RandomAccessFile", "<init>", "(Ljava/io/File;Ljava/lang/String;)V"),
+                    LiveCorridorFrame(opOwner, "writeWithRaf", "(Ljava/nio/file/Path;Ljava/lang/String;)Ljava/lang/String;"),
+                    entry,
+                ),
+                LiveCorridorAccess.WRITE,
+            )
+        val fosWrite =
+            LiveCorridorEntry(
+                LiveCorridorRoute.FOS_OPEN0,
+                listOf(
+                    LiveCorridorRoute.FOS_OPEN0.boundaryFrame(),
+                    LiveCorridorFrame("java.io.FileOutputStream", "open", "(Ljava/lang/String;Z)V"),
+                    LiveCorridorFrame("java.io.FileOutputStream", "<init>", "(Ljava/io/File;Z)V"),
+                    LiveCorridorFrame(opOwner, "writeWithFos", "(Ljava/nio/file/Path;Ljava/lang/String;)Ljava/lang/String;"),
+                    entry,
+                ),
+                LiveCorridorAccess.WRITE,
+            )
+        val nioWrite =
+            LiveCorridorEntry(
+                LiveCorridorRoute.OPEN0,
+                open0Tail +
+                    listOf(
+                        LiveCorridorFrame(opOwner, "writeWithNio", "(Ljava/nio/file/Path;Ljava/lang/String;)Ljava/lang/String;"),
+                        entry,
+                    ),
+                LiveCorridorAccess.WRITE,
+            )
+        val readCorridorAttemptingWrite =
+            LiveCorridorEntry(
+                LiveCorridorRoute.OPEN0,
+                open0Tail +
+                    listOf(
+                        LiveCorridorFrame(opOwner, "readOnlyOpenForWrite", "(Ljava/nio/file/Path;)Ljava/lang/String;"),
+                        entry,
+                    ),
+                LiveCorridorAccess.READ,
+            )
+        val appSha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(appJar)))
+        return LiveCorridorPlan(
+            provenance = LiveCorridorProvenance("confined-write-parity", "operator-reviewed; raw observational telemetry is never authorizing"),
+            entry = entry,
+            pinnedArtifacts = listOf(PinnedPlanArtifact("app_fixture", appSha, appJar.toRealPath().toString())),
+            corridors = listOf(fisRead, rafRead, rafWrite, fosWrite, nioWrite, readCorridorAttemptingWrite),
+        )
+    }
+
     private fun buildCorridorPlan(workloadJar: Path): LiveCorridorPlan {
         val entry =
             LiveCorridorFrame(

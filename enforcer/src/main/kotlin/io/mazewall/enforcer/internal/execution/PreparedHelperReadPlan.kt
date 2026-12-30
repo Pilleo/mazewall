@@ -83,11 +83,16 @@ internal class PreparedHelperReadPlan private constructor(
     private val support: List<Pair<PreparedPath, String>>,
     private val native: NativeEngine,
     internal val supportOwner: HelperSupportCapture? = null,
+    private val writeApplication: PreparedPath? = null,
 ) : Retireable {
     val binding: HelperBinding get() = manifest.binding.owner
     internal val applicationRootPath: Path get() = application.resolved
+    internal val writeRootPath: Path? get() = writeApplication?.resolved
+    internal val protectedRootPaths: Set<Path> get() = setOfNotNull(application.resolved, writeApplication?.resolved)
     private val rwLock = ReentrantReadWriteLock()
     private var closed = false
+
+    private fun allPins(): List<PreparedPath> = listOf(application) + support.map { it.first } + listOfNotNull(writeApplication)
 
     internal fun isClosedForTest(): Boolean = rwLock.read { closed }
 
@@ -95,7 +100,7 @@ internal class PreparedHelperReadPlan private constructor(
 
     private fun validateDescriptorsLocked() {
         validateOwners()
-        (listOf(application) + support.map { it.first }).zip(manifest.capabilities).forEach { (pin, capability) ->
+        allPins().zip(manifest.capabilities).forEach { (pin, capability) ->
             check(HelperSecurityObservation().observeRoot(pin.descriptor) == capability.identity) { "Helper descriptor differs from captured manifest" }
         }
     }
@@ -107,7 +112,7 @@ internal class PreparedHelperReadPlan private constructor(
                 check(PreparedResourceSet.contentDigest(pin) == digest) { "Reviewed helper support content changed: ${pin.requested}" }
                 pin.validate()
             }
-            (listOf(application) + support.map { it.first }).zip(manifest.capabilities).forEach { (pin, capability) ->
+            allPins().zip(manifest.capabilities).forEach { (pin, capability) ->
                 check(HelperSecurityObservation().observeRoot(pin.descriptor) == capability.identity) { "Helper descriptor differs from captured manifest" }
             }
         }
@@ -117,18 +122,31 @@ internal class PreparedHelperReadPlan private constructor(
         resources.requireSource(policy.definition, native)
         resources.validate()
         support.forEach { it.first.validate() }
+        writeApplication?.validate()
     }
 
     fun duplicateForTransfer(index: Int): SupervisorOwnedFd =
         rwLock.read {
             require(index in manifest.capabilities.indices)
-            // Application directory checks descriptor identity only; each support root re-hashes its bytes right before transfer.
-            if (index == 0) validateDescriptorsLocked() else validateOwners()
-            val pin = if (index == 0) application else support[index - 1].first
-            if (index > 0) {
-                check(PreparedResourceSet.contentDigest(pin) == support[index - 1].second) { "Reviewed helper support content changed" }
-                pin.validate()
-                check(HelperSecurityObservation().observeRoot(pin.descriptor) == manifest.capabilities[index].identity)
+            val capability = manifest.capabilities[index]
+            // Directory roots check descriptor identity only; each support root re-hashes its bytes right before transfer.
+            val pin = when (capability.purpose) {
+                HelperPurpose.Application -> {
+                    validateDescriptorsLocked()
+                    application
+                }
+                HelperPurpose.ApplicationWrite -> {
+                    validateDescriptorsLocked()
+                    checkNotNull(writeApplication) { "Write root missing for ApplicationWrite capability" }
+                }
+                HelperPurpose.RuntimeSupport -> {
+                    validateOwners()
+                    support[index - 1].first.also { supportPin ->
+                        check(PreparedResourceSet.contentDigest(supportPin) == support[index - 1].second) { "Reviewed helper support content changed" }
+                        supportPin.validate()
+                        check(HelperSecurityObservation().observeRoot(supportPin.descriptor) == capability.identity)
+                    }
+                }
             }
             duplicateHelperResource(pin.descriptor, native)
         }
@@ -139,7 +157,7 @@ internal class PreparedHelperReadPlan private constructor(
             validate()
             val owned = mutableListOf<SupervisorOwnedFd>()
             ResourceRetirement.runWithRollback({
-                (listOf(application) + support.map { it.first }).forEach { path ->
+                allPins().forEach { path ->
                     owned.add(duplicateHelperResource(path.descriptor, native))
                 }
                 java.util.List.copyOf(owned)
@@ -151,6 +169,20 @@ internal class PreparedHelperReadPlan private constructor(
             if (closed) return@read null
             val candidate = parseAbsoluteNoDotPath(rawPath) ?: return@read null
             resolveApplicationRead(candidate) ?: resolveSupportRead(candidate)
+        }
+
+    fun resolveLiveWrite(rawPath: String): LiveReadTarget? =
+        rwLock.read {
+            if (closed) return@read null
+            val writeRoot = writeApplication ?: return@read null
+            val candidate = parseAbsoluteNoDotPath(rawPath) ?: return@read null
+            if (!candidate.startsWith(writeRoot.resolved) || candidate == writeRoot.resolved) return@read null
+            if (!resources.allowsExplicitDirectoryWrite(candidate)) return@read null
+            val suffix = writeRoot.resolved.relativize(candidate).toString()
+            val suffixBytes = suffix.encodeToByteArray(throwOnInvalidSequence = true).size
+            val validSuffix = suffixBytes in 1..MAX_LIVE_READ_SUFFIX_BYTES &&
+                suffix.split('/').none { it.isEmpty() || it == "." || it == ".." || '\u0000' in it }
+            if (validSuffix) LiveReadTarget(HelperPurpose.ApplicationWrite, 1 + support.size, suffix) else null
         }
 
     private fun resolveApplicationRead(candidate: Path): LiveReadTarget? {
@@ -230,6 +262,16 @@ internal class PreparedHelperReadPlan private constructor(
             require(app.size == 1) { "Confined helper requires exactly one explicit application read directory" }
             val appGrant = app.single()
             requireNoAncestorGrant(resources, appGrant)
+            val writeDirs = resources.grants.filter { it.purpose == PreparedResourceSet.GrantPurpose.Explicit && it.write && it.path.directory }
+            require(writeDirs.size <= 1) { "Confined helper supports at most one explicit application write directory" }
+            val writeGrant = writeDirs.singleOrNull()
+            if (writeGrant != null) {
+                require(
+                    !writeGrant.path.resolved.startsWith(appGrant.path.resolved) &&
+                        !appGrant.path.resolved.startsWith(writeGrant.path.resolved),
+                ) { "Application read and write roots must not overlap" }
+                requireNoAncestorGrant(resources, writeGrant)
+            }
             val recipe = validatedSupport(support)
             val owned = mutableListOf<PreparedPath>()
             val capture = {
@@ -255,10 +297,25 @@ internal class PreparedHelperReadPlan private constructor(
                     pin to expected.sha256
                 }
                 val observation = HelperSecurityObservation()
-                val capabilities = listOf(HelperCapability(0, HelperPurpose.Application, observation.observeRoot(app.single().path.descriptor), "0".repeat(64))) +
-                    pins.mapIndexed { index, (pin, digest) -> HelperCapability(index + 1, HelperPurpose.RuntimeSupport, observation.observeRoot(pin.descriptor), digest) }
+                val writeCapability =
+                    writeGrant?.let { grant ->
+                        listOf(HelperCapability(1 + pins.size, HelperPurpose.ApplicationWrite, observation.observeRoot(grant.path.descriptor), "0".repeat(64)))
+                    } ?: emptyList()
+                val capabilities =
+                    listOf(HelperCapability(0, HelperPurpose.Application, observation.observeRoot(appGrant.path.descriptor), "0".repeat(64))) +
+                        pins.mapIndexed { index, (pin, digest) -> HelperCapability(index + 1, HelperPurpose.RuntimeSupport, observation.observeRoot(pin.descriptor), digest) } +
+                        writeCapability
                 val manifest = ConfinedManifest.create(binding, ancestry, capabilities)
-                PreparedHelperReadPlan(manifest, policy, resources, app.single().path, java.util.List.copyOf(pins), native, owner).also { it.validateDescriptors() }
+                PreparedHelperReadPlan(
+                    manifest,
+                    policy,
+                    resources,
+                    appGrant.path,
+                    java.util.List.copyOf(pins),
+                    native,
+                    owner,
+                    writeGrant?.path,
+                ).also { it.validateDescriptors() }
             }
             return if (owner == null) ResourceRetirement.runWithRollback(capture, { retire(owned) }) else capture()
         }

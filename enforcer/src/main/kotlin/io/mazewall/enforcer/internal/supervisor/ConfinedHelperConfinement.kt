@@ -75,7 +75,7 @@ internal class ConfinedHelperConfinement(
             if (capability.purpose == HelperPurpose.RuntimeSupport) observations.requireContent(owner.handle, capability.contentDigest)
         }
         // Resolve the exact reopen/metadata/health path while all proc observations are still permitted.
-        health()
+        health(manifest)
         NativeArena.ofConfined().use { arena ->
             with(arena) {
                 val ruleset = when (val created = LandlockApplier.createRuleset(profile, profile.fullFsAccessMask(), native = native)) {
@@ -113,7 +113,7 @@ internal class ConfinedHelperConfinement(
                 }
             }
         }
-        health()
+        health(manifest)
         deadline.remainingNanos(ConfinedDeadline.now(native))
         sealed = true
     }
@@ -139,6 +139,12 @@ internal class ConfinedHelperConfinement(
             val access = when (capability.purpose) {
                 HelperPurpose.Application -> Landlock.LANDLOCK_ACCESS_FS_READ_FILE or Landlock.LANDLOCK_ACCESS_FS_READ_DIR
                 HelperPurpose.RuntimeSupport -> Landlock.LANDLOCK_ACCESS_FS_READ_FILE
+                HelperPurpose.ApplicationWrite ->
+                    Landlock.LANDLOCK_ACCESS_FS_READ_FILE or
+                        Landlock.LANDLOCK_ACCESS_FS_READ_DIR or
+                        Landlock.LANDLOCK_ACCESS_FS_WRITE_FILE or
+                        Landlock.LANDLOCK_ACCESS_FS_MAKE_REG or
+                        Landlock.LANDLOCK_ACCESS_FS_TRUNCATE
             }
             when (val added = Landlock.addRuleToRuleset(rules, FileDescriptor.withRole(owner.handle, FileDescriptorRole.OPath), access)) {
                 Landlock.AddRuleResult.Success -> Unit
@@ -156,11 +162,21 @@ internal class ConfinedHelperConfinement(
                 is SupervisorDescriptorResult.Opened -> pin.descriptor.produce { reopen.reopenRegular(pin.descriptor, SupervisorOwnedFd(proc.descriptor, native.fileSystem)) }
             }
             HelperPurpose.RuntimeSupport -> reopen.reopenRegular(root, SupervisorOwnedFd(proc.descriptor, native.fileSystem))
+            HelperPurpose.ApplicationWrite ->
+                reopen.openWrite(
+                    FileDescriptor.withRole(root.handle, FileDescriptorRole.OPath),
+                    request.suffix,
+                    request.openFlags,
+                    request.openMode,
+                )
         }
     }
 
-    private fun health() {
-        when (val result = reopen.reopenRegular(roots[1], SupervisorOwnedFd(proc.descriptor, native.fileSystem))) {
+    private fun health(manifest: ConfinedManifest) {
+        val supportIndex =
+            manifest.capabilities.firstOrNull { it.purpose == HelperPurpose.RuntimeSupport }?.index
+                ?: throw ConfinedHelperRejection(ConfinedRejectReason.Malformed, null)
+        when (val result = reopen.reopenRegular(roots[supportIndex], SupervisorOwnedFd(proc.descriptor, native.fileSystem))) {
             is SupervisorDescriptorResult.Denied -> throw ConfinedHelperRejection(ConfinedRejectReason.Permission, result.errno)
             is SupervisorDescriptorResult.Opened -> result.descriptor.retireAfter { owner ->
                 val _ = observations.observeReadable(owner.handle, native)

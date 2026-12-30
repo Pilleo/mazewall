@@ -53,6 +53,8 @@ internal interface LiveNotificationAdmission {
         index: Int,
         suffix: String,
         deadline: ConfinedDeadline,
+        openFlags: Int = 0,
+        openMode: Int = 0,
     ): ConfinedReadExchange?
 }
 
@@ -284,7 +286,17 @@ private class LiveNotificationWork(
             return terminalError(NativeConstants.EPERM, if (accepted) NotifResult.HANDLED else NotifResult.TERMINATE)
         }
         val helperDeadline = ConfinedDeadline.mint(native) { deadline.remainingNanos(System.nanoTime()) }
-        val read = admission.beginLiveRead(serial, verdict.purpose, verdict.index, verdict.suffix, helperDeadline)
+        val helperOpenFlags = if (verdict.purpose == HelperPurpose.ApplicationWrite) verdict.openFlags else 0
+        val helperOpenMode = if (verdict.purpose == HelperPurpose.ApplicationWrite) verdict.openMode else 0
+        val read = admission.beginLiveRead(
+            serial,
+            verdict.purpose,
+            verdict.index,
+            verdict.suffix,
+            helperDeadline,
+            helperOpenFlags,
+            helperOpenMode,
+        )
         return if (read == null) {
             admission.finish(serial, false)
             observation = LiveObservation.ObservationDenied

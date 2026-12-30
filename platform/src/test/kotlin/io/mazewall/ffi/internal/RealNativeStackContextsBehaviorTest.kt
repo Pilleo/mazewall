@@ -675,4 +675,51 @@ class RealNativeStackContextsBehaviorTest {
         }
         assertSame(expected, thrown)
     }
+
+    @Test
+    fun `matchLiveArguments encodes PathDigest defensively at offset 128 for bindings 3 to 5`() {
+        val pairs =
+            listOf(
+                LiveBinding.FisOpen0 to 3,
+                LiveBinding.FosOpen0 to 4,
+                LiveBinding.RafOpen0 to 5,
+            )
+        for ((binding, wireBinding) in pairs) {
+            val sourceDigest = ByteArray(32) { i -> (wireBinding * 16 + i).toByte() }
+            val expectedDigest = sourceDigest.copyOf()
+            val arguments = LiveMatchArguments.PathDigest(binding, sourceDigest, 0x241, 0x1b6)
+            sourceDigest[0] = (sourceDigest[0].toInt() xor 0xff).toByte()
+
+            val fixture =
+                RealNativeStackContextsTransport().apply {
+                    matchStatus = 1
+                    record[96] = wireBinding.toByte()
+                }
+            val contexts = adapter(fixture, mask = 0x1f)
+            val task = task(contexts)
+            val snapshot = (contexts.copy(task) as LiveRead.Available).snapshot
+            assertEquals(binding, snapshot.binding)
+
+            val result = matchLiveArguments(task, snapshot, arguments)
+            assertEquals(LiveArgumentMatch.Match, result)
+            val encoded = MemorySegment.ofArray(requireNotNull(fixture.matchRequestBytes))
+            assertEquals(160L, encoded.byteSize())
+            val intAlign1 = JAVA_INT.withByteAlignment(1)
+            val longAlign1 = JAVA_LONG.withByteAlignment(1)
+            assertEquals(3, encoded.get(intAlign1, 96))
+            assertEquals(0x241, encoded.get(intAlign1, 100))
+            assertEquals(0x1b6, encoded.get(intAlign1, 104))
+            assertEquals(0, encoded.get(intAlign1, 108))
+            assertEquals(0L, encoded.get(longAlign1, 112))
+            assertEquals(0L, encoded.get(longAlign1, 120))
+            val encodedDigest = encoded.asSlice(128L, 32L).toArray(java.lang.foreign.ValueLayout.JAVA_BYTE)
+            assertArrayEquals(expectedDigest, encodedDigest)
+        }
+        assertThrows<IllegalArgumentException> {
+            LiveMatchArguments.PathDigest(LiveBinding.Open0, ByteArray(32), 0, 0)
+        }
+        assertThrows<IllegalArgumentException> {
+            LiveMatchArguments.PathDigest(LiveBinding.FisOpen0, ByteArray(31), 0, 0)
+        }
+    }
 }

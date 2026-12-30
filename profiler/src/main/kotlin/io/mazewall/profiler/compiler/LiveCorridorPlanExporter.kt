@@ -2,6 +2,7 @@
 
 package io.mazewall.profiler.compiler
 
+import io.mazewall.enforcer.api.execution.LiveCorridorAccess
 import io.mazewall.enforcer.api.execution.LiveCorridorEntry
 import io.mazewall.enforcer.api.execution.LiveCorridorFrame
 import io.mazewall.enforcer.api.execution.LiveCorridorPlan
@@ -21,6 +22,7 @@ internal data class LiveCorridorExportOptions(
     val entry: LiveCorridorFrame,
     val pinnedJars: List<PinnedJarSpec>,
     val readRoot: Path? = null,
+    val writeRoot: Path? = null,
 )
 
 internal data class SkippedCorridorCandidate(
@@ -38,6 +40,7 @@ internal data class ExportedFrameReview(
 internal data class ExportedCorridorReview(
     val route: LiveCorridorRoute,
     val frames: List<ExportedFrameReview>,
+    val access: LiveCorridorAccess = LiveCorridorAccess.READ,
 )
 
 internal data class LiveCorridorReviewSummary(
@@ -64,8 +67,10 @@ internal data class LiveCorridorReviewSummary(
             appendLine("coverage_complete: $complete")
             appendLine("provenance_source: ${provenance.source}")
             appendLine("policy_eligibility_note: ${provenance.policyEligibilityNote}")
+            val writeCount = corridors.count { it.access == LiveCorridorAccess.WRITE }
             appendLine("plan_sha256: ${planSha256 ?: "<none>"}")
             appendLine("entry: ${formatFrame(entry)}")
+            appendLine("write_corridors: $writeCount")
             appendPinnedArtifacts()
             appendCoverageWarnings()
             appendCorridors()
@@ -92,7 +97,8 @@ internal data class LiveCorridorReviewSummary(
     private fun StringBuilder.appendCorridors() {
         appendLine("exported_corridors (${corridors.size}):")
         for ((index, corridor) in corridors.withIndex()) {
-            appendLine("  [${index + 1}] route=${corridor.route.name}")
+            val accessTag = if (corridor.access == LiveCorridorAccess.WRITE) "[WRITE] " else ""
+            appendLine("  [${index + 1}] ${accessTag}route=${corridor.route.name}")
             for (frame in corridor.frames) {
                 val bridgeTag = if (frame.isBridge) " [bridge]" else ""
                 appendLine("      - ${formatFrame(frame.frame)} [${frame.originLabel}]$bridgeTag")
@@ -105,7 +111,7 @@ internal data class LiveCorridorReviewSummary(
         val sorted = unmediatedSyscalls.sorted()
         appendLine("unmediated_by_live_corridor (${sorted.size}):")
         for (syscall in sorted) {
-            appendLine("  - $syscall (not mediated by Live Corridor open0/openat0)")
+            appendLine("  - $syscall (not mediated by Live Corridor open0/openat0/FIS/FOS/RAF)")
         }
     }
 
@@ -179,7 +185,13 @@ internal object LiveCorridorPlanExporter {
         document: ProfileDocument,
         options: LiveCorridorExportOptions,
     ): LiveCorridorExportResult {
-        val normalizedReadRoot = options.readRoot?.let(::normalizeReadRoot)
+        val normalizedReadRoot = options.readRoot?.let { normalizeRoot(it, "readRoot") }
+        val normalizedWriteRoot = options.writeRoot?.let { normalizeRoot(it, "writeRoot") }
+        if (normalizedReadRoot != null && normalizedWriteRoot != null) {
+            require(!normalizedReadRoot.startsWith(normalizedWriteRoot) && !normalizedWriteRoot.startsWith(normalizedReadRoot)) {
+                "readRoot and writeRoot must be strictly non-overlapping: readRoot=$normalizedReadRoot writeRoot=$normalizedWriteRoot"
+            }
+        }
         val provenance = provenanceFor(document.coverage.collectorKind)
         LiveCorridorClassIndex(options.pinnedJars).use { index ->
             validateEntry(options.entry, index)
@@ -191,20 +203,32 @@ internal object LiveCorridorPlanExporter {
                 when {
                     syscall in UNMEDIATED_SYSCALL_NAMES -> unmediated.add(syscall)
                     syscall !in OPEN_SYSCALL_NAMES -> Unit
-                    !matchesReadRoot(event, normalizedReadRoot) ->
+                    !matchesAnyConfiguredRoot(event, normalizedReadRoot, normalizedWriteRoot) ->
                         skipped.add(
                             SkippedCorridorCandidate(
                                 syscall = syscall,
                                 topFrame = traces.firstOrNull()?.firstOrNull()?.let { "${it.className}.${it.methodName}" },
-                                reason = "Observed path outside operator readRoot",
+                                reason = "Observed path outside operator readRoot/writeRoot",
                             ),
                         )
-                    else -> processEventTraces(event, syscall, traces, options.entry, index, resolvedMap, skipped)
+                    else ->
+                        processEventTraces(
+                            event = event,
+                            syscall = syscall,
+                            traces = traces,
+                            entry = options.entry,
+                            normalizedReadRoot = normalizedReadRoot,
+                            normalizedWriteRoot = normalizedWriteRoot,
+                            index = index,
+                            resolvedMap = resolvedMap,
+                            skipped = skipped,
+                        )
                 }
             }
             val sortedEntries =
                 resolvedMap.keys.sortedWith(
                     compareBy<LiveCorridorEntry> { it.route.name }
+                        .thenBy { it.access.name }
                         .thenBy { entry -> entry.frames.joinToString("->") { formatFrame(it) } },
                 )
             val sortedReviews = sortedEntries.map { resolvedMap.getValue(it) }
@@ -310,6 +334,8 @@ internal object LiveCorridorPlanExporter {
         syscall: String,
         traces: List<Array<StackTraceElement>>,
         entry: LiveCorridorFrame,
+        normalizedReadRoot: Path?,
+        normalizedWriteRoot: Path?,
         index: LiveCorridorClassIndex,
         resolvedMap: MutableMap<LiveCorridorEntry, ExportedCorridorReview>,
         skipped: MutableList<SkippedCorridorCandidate>,
@@ -317,7 +343,7 @@ internal object LiveCorridorPlanExporter {
         for (frames in traces) {
             val topLabel = frames.firstOrNull()?.let { "${it.className}.${it.methodName}" }
             val details = event.stackFrameDetails?.takeIf { it.size == frames.size }
-            when (val candidate = resolveCorridor(frames, details, entry, index)) {
+            when (val candidate = resolveCorridor(event, frames, details, entry, normalizedReadRoot, normalizedWriteRoot, index)) {
                 is CandidateResult.Accepted -> {
                     resolvedMap.putIfAbsent(candidate.entry, candidate.review)
                 }
@@ -329,23 +355,80 @@ internal object LiveCorridorPlanExporter {
     }
 
     private fun resolveCorridor(
+        event: TraceEvent,
         frames: Array<StackTraceElement>,
         details: List<StackFrameDetail>?,
         entry: LiveCorridorFrame,
+        normalizedReadRoot: Path?,
+        normalizedWriteRoot: Path?,
         index: LiveCorridorClassIndex,
     ): CandidateResult {
         val route = frames.firstOrNull()?.let { matchBoundaryRoute(it, details?.get(0)?.descriptor) }
         val entryIndex = if (route != null) findEntryIndex(frames, details, entry) else null
         return when {
             frames.isEmpty() -> CandidateResult.Rejected("Empty stack trace")
-            route == null -> CandidateResult.Rejected("Top frame is not UnixNativeDispatcher.open0/openat0")
+            route == null ->
+                CandidateResult.Rejected(
+                    "Top frame is not UnixNativeDispatcher.open0/openat0 or FileInputStream/FileOutputStream/RandomAccessFile.open0",
+                )
             entryIndex == null -> CandidateResult.Rejected("Stack does not reach operator entry ${entry.owner}#${entry.name}")
-            else -> resolveCorridorFrames(route, frames, details, entryIndex, entry, index)
+            else ->
+                when (val accessResult = resolveAccess(event, route, normalizedReadRoot, normalizedWriteRoot)) {
+                    is AccessResolution.Allowed ->
+                        resolveCorridorFrames(route, accessResult.access, frames, details, entryIndex, entry, index)
+                    is AccessResolution.Rejected ->
+                        CandidateResult.Rejected(accessResult.reason)
+                }
+        }
+    }
+
+    private fun resolveAccess(
+        event: TraceEvent,
+        route: LiveCorridorRoute,
+        normalizedReadRoot: Path?,
+        normalizedWriteRoot: Path?,
+    ): AccessResolution {
+        val isWriteFlag = (event as? TraceEvent.Open)?.let { LinuxOpenFlags.isWrite(it.flags) } ?: false
+        val inReadRoot = normalizedReadRoot != null && matchesRoot(event, normalizedReadRoot)
+        val inWriteRoot = normalizedWriteRoot != null && matchesRoot(event, normalizedWriteRoot)
+        return when {
+            normalizedReadRoot == null && normalizedWriteRoot == null ->
+                when (route) {
+                    LiveCorridorRoute.FOS_OPEN0 -> AccessResolution.Allowed(LiveCorridorAccess.WRITE)
+                    LiveCorridorRoute.FIS_OPEN0 ->
+                        if (isWriteFlag) {
+                            AccessResolution.Rejected("FIS_OPEN0 cannot have write flags")
+                        } else {
+                            AccessResolution.Allowed(LiveCorridorAccess.READ)
+                        }
+                    LiveCorridorRoute.OPEN0,
+                    LiveCorridorRoute.OPENAT0,
+                    LiveCorridorRoute.RAF_OPEN0,
+                    -> AccessResolution.Allowed(if (isWriteFlag) LiveCorridorAccess.WRITE else LiveCorridorAccess.READ)
+                }
+            inReadRoot ->
+                if (isWriteFlag || route == LiveCorridorRoute.FOS_OPEN0) {
+                    AccessResolution.Rejected("Write open under operator readRoot refused")
+                } else {
+                    AccessResolution.Allowed(LiveCorridorAccess.READ)
+                }
+            inWriteRoot ->
+                when {
+                    route == LiveCorridorRoute.FIS_OPEN0 ->
+                        AccessResolution.Rejected("FIS_OPEN0 requires access=READ and cannot be classified as WRITE under writeRoot")
+                    isWriteFlag || route == LiveCorridorRoute.FOS_OPEN0 ->
+                        AccessResolution.Allowed(LiveCorridorAccess.WRITE)
+                    else ->
+                        AccessResolution.Rejected("Read-only open under operator writeRoot refused (expected write flags or FOS_OPEN0)")
+                }
+            else ->
+                AccessResolution.Rejected("Observed path outside operator readRoot/writeRoot")
         }
     }
 
     private fun resolveCorridorFrames(
         route: LiveCorridorRoute,
+        access: LiveCorridorAccess,
         frames: Array<StackTraceElement>,
         details: List<StackFrameDetail>?,
         entryIndex: Int,
@@ -374,8 +457,8 @@ internal object LiveCorridorPlanExporter {
             }
         }
         return CandidateResult.Accepted(
-            entry = LiveCorridorEntry(route, resolvedFrames),
-            review = ExportedCorridorReview(route, reviewedFrames),
+            entry = LiveCorridorEntry(route, resolvedFrames, access),
+            review = ExportedCorridorReview(route, reviewedFrames, access),
         )
     }
 
@@ -569,14 +652,34 @@ internal object LiveCorridorPlanExporter {
     private fun matchBoundaryRoute(
         frame: StackTraceElement,
         descriptor: String?,
-    ): LiveCorridorRoute? {
-        if (frame.className != "sun.nio.fs.UnixNativeDispatcher") return null
-        return when (frame.methodName) {
-            "open0" -> if (descriptor == null || descriptor == "(JII)I") LiveCorridorRoute.OPEN0 else null
-            "openat0" -> if (descriptor == null || descriptor == "(IJII)I") LiveCorridorRoute.OPENAT0 else null
+    ): LiveCorridorRoute? =
+        when (frame.className) {
+            "sun.nio.fs.UnixNativeDispatcher" ->
+                when (frame.methodName) {
+                    "open0" -> if (descriptor == null || descriptor == "(JII)I") LiveCorridorRoute.OPEN0 else null
+                    "openat0" -> if (descriptor == null || descriptor == "(IJII)I") LiveCorridorRoute.OPENAT0 else null
+                    else -> null
+                }
+            "java.io.FileInputStream" ->
+                if (frame.methodName == "open0" && (descriptor == null || descriptor == "(Ljava/lang/String;)V")) {
+                    LiveCorridorRoute.FIS_OPEN0
+                } else {
+                    null
+                }
+            "java.io.FileOutputStream" ->
+                if (frame.methodName == "open0" && (descriptor == null || descriptor == "(Ljava/lang/String;Z)V")) {
+                    LiveCorridorRoute.FOS_OPEN0
+                } else {
+                    null
+                }
+            "java.io.RandomAccessFile" ->
+                if (frame.methodName == "open0" && (descriptor == null || descriptor == "(Ljava/lang/String;I)V")) {
+                    LiveCorridorRoute.RAF_OPEN0
+                } else {
+                    null
+                }
             else -> null
         }
-    }
 
     private fun findEntryIndex(
         frames: Array<StackTraceElement>,
@@ -596,33 +699,44 @@ internal object LiveCorridorPlanExporter {
         return null
     }
 
-    private fun normalizeReadRoot(readRoot: Path): Path {
-        require(readRoot.isAbsolute) { "readRoot must be absolute: $readRoot" }
-        return if (Files.exists(readRoot)) {
+    private fun normalizeRoot(
+        root: Path,
+        label: String,
+    ): Path {
+        require(root.isAbsolute) { "$label must be absolute: $root" }
+        return if (Files.exists(root)) {
             try {
-                readRoot.toRealPath()
+                root.toRealPath()
             } catch (_: IOException) {
-                readRoot.toAbsolutePath().normalize()
+                root.toAbsolutePath().normalize()
             }
         } else {
-            readRoot.toAbsolutePath().normalize()
+            root.toAbsolutePath().normalize()
         }
     }
 
-    private fun matchesReadRoot(
+    private fun matchesAnyConfiguredRoot(
         event: TraceEvent,
         normalizedReadRoot: Path?,
+        normalizedWriteRoot: Path?,
     ): Boolean {
-        if (normalizedReadRoot == null) return true
-        return event.paths.any { rawPath ->
+        if (normalizedReadRoot == null && normalizedWriteRoot == null) return true
+        return (normalizedReadRoot != null && matchesRoot(event, normalizedReadRoot)) ||
+            (normalizedWriteRoot != null && matchesRoot(event, normalizedWriteRoot))
+    }
+
+    private fun matchesRoot(
+        event: TraceEvent,
+        normalizedRoot: Path,
+    ): Boolean =
+        event.paths.any { rawPath ->
             rawPath.isNotBlank() &&
                 try {
-                    Path.of(rawPath).normalize().startsWith(normalizedReadRoot)
+                    Path.of(rawPath).normalize().startsWith(normalizedRoot)
                 } catch (_: java.nio.file.InvalidPathException) {
                     false
                 }
         }
-    }
 
     private fun provenanceFor(collectorKind: ProfileCollectorKind): LiveCorridorProvenance =
         when (collectorKind) {
@@ -652,6 +766,16 @@ internal object LiveCorridorPlanExporter {
                             "operator review and SHA-256 pinning required before enforcement",
                 )
         }
+
+    private sealed interface AccessResolution {
+        data class Allowed(
+            val access: LiveCorridorAccess,
+        ) : AccessResolution
+
+        data class Rejected(
+            val reason: String,
+        ) : AccessResolution
+    }
 
     private sealed interface CandidateResult {
         data class Accepted(
