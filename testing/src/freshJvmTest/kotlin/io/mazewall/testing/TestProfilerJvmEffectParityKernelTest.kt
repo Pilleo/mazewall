@@ -8,6 +8,8 @@ import io.mazewall.enforcer.api.NeedsFreshJvm
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.SigInfoSegment
+import io.mazewall.ffi.memory.readInt
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.FileDescriptor
@@ -156,12 +158,7 @@ class TestProfilerJvmEffectParityKernelTest : BaseIntegrationTest() {
                 val childLeakedErr =
                     assertThrows<MazewallAssertionError> {
                         TestProfiler.assertIoBoundary(leakedSpec) {
-                            val proc = ProcessBuilder("/bin/true").start()
-                            try {
-                                proc.waitFor(5L, java.util.concurrent.TimeUnit.SECONDS)
-                            } finally {
-                                if (proc.isAlive) proc.destroyForcibly()
-                            }
+                            spawnTrueWithoutCloexecActions(native, arch)
                         }
                     }
                 assertTrue(
@@ -344,4 +341,63 @@ class TestProfilerJvmEffectParityKernelTest : BaseIntegrationTest() {
                     NativeArg.LongArg(0L),
                 ).getFdOrThrow("openat(non-cloexec)", io.mazewall.platform.fd.FileDescriptorRole.Generic)
         }
+
+    private fun spawnTrueWithoutCloexecActions(
+        native: io.mazewall.platform.engine.NativeEngine,
+        arch: Arch,
+    ) {
+        NativeArena.ofConfined().use { arena ->
+            val pidOut = arena.allocate(Int.SIZE_BYTES.toLong(), Int.SIZE_BYTES.toLong())
+            val pathSeg = arena.allocateFrom("/bin/true")
+            val argvPtrs = arena.allocatePointerArray(listOf(pathSeg))
+            val envpPtrs = arena.allocatePointerArray(emptyList())
+            val spawnRes =
+                native.subprocess.posixSpawn(
+                    pidOut = pidOut,
+                    executablePath = pathSeg,
+                    fileActions = ManagedSegment.NULL,
+                    attrp = ManagedSegment.NULL,
+                    argv = argvPtrs,
+                    envp = envpPtrs,
+                )
+            val childPid =
+                when (spawnRes) {
+                    is LinuxNative.SyscallResult.Success -> pidOut.readInt(0L)
+                    is LinuxNative.SyscallResult.Error ->
+                        error("posix_spawn(/bin/true) failed with errno=${spawnRes.errno}")
+                }
+            reapChildPid(native, arch, arena, childPid)
+        }
+    }
+
+    private fun reapChildPid(
+        native: io.mazewall.platform.engine.NativeEngine,
+        arch: Arch,
+        arena: NativeArena,
+        childPid: Int,
+    ) {
+        val pidfd =
+            native.raw
+                .syscall(
+                    arch[io.mazewall.platform.syscall.Syscall.PIDFD_OPEN].toLong(),
+                    NativeArg.LongArg(childPid.toLong()),
+                    NativeArg.LongArg(0L),
+                ).getFdOrThrow("pidfd_open($childPid)", io.mazewall.platform.fd.FileDescriptorRole.Pid)
+        try {
+            val siginfo = SigInfoSegment.allocate(arena)
+            while (true) {
+                when (val res = native.subprocess.waitidPidfd(pidfd, siginfo.managed, NativeConstants.WEXITED)) {
+                    is LinuxNative.SyscallResult.Success -> return
+                    is LinuxNative.SyscallResult.Error -> {
+                        if (res.errno == NativeConstants.EINTR) continue
+                        error("waitid(P_PIDFD, pid=$childPid) failed with errno=${res.errno}")
+                    }
+                }
+            }
+        } finally {
+            if (pidfd.isLiveForIo()) {
+                pidfd.close(native.fileSystem)
+            }
+        }
+    }
 }

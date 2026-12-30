@@ -310,7 +310,8 @@ public class IoBoundarySpec private constructor(
          * attributed process-wide to any active scope enforcing this rule. Note that JDK
          * `ProcessBuilder` uses `jspawnhelper`, which intentionally inherits OpenJDK's bootstrap IPC
          * pipe FDs across the first `execve(jspawnhelper)` before closing all FDs `> 2` prior to
-         * executing the target binary.
+         * executing the target binary; OpenJDK's `FORK` launch mechanism likewise calls
+         * `closeDescriptors()` in C before `execve`.
          */
         @JvmOverloads
         public fun forbidLeakedExecFds(enabled: Boolean = true): Builder = apply { this.forbidLeakedExecFds = enabled }

@@ -61,6 +61,9 @@ class PackageCycleArchitectureTest {
         noClasses()
             .that()
             .resideInAPackage("io.mazewall.testing..")
+            // Sole intentional compileOnly / requires static bridge into :portals:runtime and :portals:testing.
+            .and()
+            .doNotHaveFullyQualifiedName("io.mazewall.testing.api.PortalTestProfiler")
             .should()
             .dependOnClassesThat()
             .resideInAPackage("io.mazewall.portal..")
