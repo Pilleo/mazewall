@@ -9,6 +9,9 @@ import java.lang.reflect.ParameterizedType
 import java.lang.reflect.Type
 import java.lang.reflect.TypeVariable
 import java.lang.reflect.WildcardType
+import java.util.Collections
+import java.util.IdentityHashMap
+import kotlin.coroutines.Continuation
 
 @MazewallInternal
 public data class ResolvedMethodTypes(
@@ -41,6 +44,59 @@ public object PortalGenericTypeResolver {
             parameters = businessParams,
             returnType = substitute(rawReturn, bindings),
         )
+    }
+
+    internal data class ResolvedMethodRawClasses(
+        val methodName: String,
+        val returnClasses: List<Class<*>>,
+        val parameterClasses: List<Class<*>>,
+    )
+
+    internal fun resolveContractMethodRawClasses(contract: Class<*>): List<ResolvedMethodRawClasses> {
+        if (!contract.isInterface) return emptyList()
+        return contract.methods
+            .filter { it.declaringClass != Any::class.java && !it.isSynthetic && !it.isBridge }
+            .map { resolveMethodRawClasses(contract, it) }
+    }
+
+    private fun resolveMethodRawClasses(
+        contract: Class<*>,
+        method: Method,
+    ): ResolvedMethodRawClasses {
+        val isSuspend =
+            method.parameterCount > 0 &&
+                method.parameterTypes.last() == Continuation::class.java &&
+                method.returnType == Any::class.java
+        val resolved =
+            if (isSuspend) {
+                resolveSuspendMethodTypes(contract, method)
+            } else {
+                resolveMethodTypes(contract, method)
+            }
+        val returnClasses = buildList { collectReferencedClasses(resolved.returnType, this) }
+        val paramClasses = buildList { resolved.parameters.forEach { collectReferencedClasses(it, this) } }
+        return ResolvedMethodRawClasses(method.name, returnClasses, paramClasses)
+    }
+
+    private fun collectReferencedClasses(
+        type: Type,
+        out: MutableList<Class<*>>,
+        visited: MutableSet<Type> = Collections.newSetFromMap(IdentityHashMap()),
+    ) {
+        if (!visited.add(type)) return
+        when (type) {
+            is Class<*> -> out.add(type)
+            is ParameterizedType -> {
+                (type.rawType as? Class<*>)?.let(out::add)
+                type.actualTypeArguments.forEach { collectReferencedClasses(it, out, visited) }
+            }
+            is WildcardType -> {
+                type.upperBounds.forEach { collectReferencedClasses(it, out, visited) }
+                type.lowerBounds.forEach { collectReferencedClasses(it, out, visited) }
+            }
+            is GenericArrayType -> collectReferencedClasses(type.genericComponentType, out, visited)
+            is TypeVariable<*> -> type.bounds.forEach { collectReferencedClasses(it, out, visited) }
+        }
     }
 
     private fun unwrapContinuationReturn(

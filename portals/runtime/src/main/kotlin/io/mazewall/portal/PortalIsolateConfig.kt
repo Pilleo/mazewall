@@ -41,6 +41,9 @@ public data class PortalIsolateConfig(
             require(nativeImage == null || additionalJdkModules.isEmpty()) {
                 "Portals.isolate cannot combine additionalJdkModules with PortalNativeImageSpec (Path A)"
             }
+            require(nativeImage == null || typeAdapters.isEmpty()) {
+                "Portals.isolate cannot combine typeAdapters with PortalNativeImageSpec (Path A)"
+            }
             for (moduleName in additionalJdkModules) {
                 require(moduleName in ALLOWED_ADDITIONAL_JDK_MODULES) {
                     "Disallowed or unsupported JDK module in PortalIsolateConfig.additionalJdkModules: '$moduleName' " +

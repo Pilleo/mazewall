@@ -108,11 +108,13 @@ and `nativeLibrary`.
   `maven-jar-plugin` / `spring-boot-maven-plugin` manifest entries.) Merged Shadow/Shade uber-JARs
   fail fast with remediation guidance because flattening destroys the JPMS `--module-path` vs
   `--guest-classpath` trust split.
-- **Compile-time contract validation (`io.mazewall:portals-processor`):** Add `io.mazewall:portals-processor`
-  (`:portals:processor`, `@PortalContract`) as a JSR-269 annotation processor in Maven, Gradle, or Bazel
-  builds to validate contract interfaces at `javac` time. `:portals:processor` is a **compile-time
-  validator only** — it never generates stubs (use `Portals.isolate` for zero-plugin runtime synthesis
-  or `:portals:codegen` for Gradle stubs).
+- **Compile-time contract validation & Path A native codegen (`io.mazewall:portals-processor`):** Add
+  `io.mazewall:portals-processor` (`:portals:processor`) as a JSR-269 annotation processor in Maven,
+  Gradle, Bazel, or `javac`: `@PortalContract` validates contract interfaces at compile time (including
+  `default` methods and all 8 nullable annotations), and `@PortalNativeEntrypoint` generates turnkey
+  zero-reflection Path A `PortalNativeDispatcher` + `main(String[])` entrypoints for GraalVM Native
+  Image workers (use `Portals.isolate` for host stubs and JVM workers, or `:portals:codegen` for Gradle
+  JVM bundles).
 - **Containment policy selection (`PortalContainmentPolicy`):**
   - `LinuxKernelStrict` (default; Java: `PortalContainmentPolicy.LinuxKernelStrict.INSTANCE`): Linux 5.13+
     pre-exec Landlock (ABI v1+) + `TSYNC` Seccomp.
@@ -1162,51 +1164,49 @@ and worker need no audit capabilities.
 
 To isolate memory-unsafe C/C++ libraries (`ffmpeg`, `libvips`, `sqlite`, `zstd`, `libxml2`), choose between two opt-in fail-closed backends:
 
-### Path A — Static GraalVM Native Image (`PortalNativeImageSpec` & `PortalNativeWorker`)
+### Path A — Static GraalVM Native Image (`@PortalNativeEntrypoint`, `PortalNativeImageSpec` & `PortalNativeWorker`)
 
-Add `implementation("io.mazewall:portals-worker:$mazewallVersion")` (compile scope, not `runtimeOnly`)
-in the native-worker module so your entrypoint can call `PortalNativeWorker.run(args, dispatcher)` and
-`PortalNativeWorker.methodId(...)`. Extract the bundled pthread trampoline C source from classpath
-resource `META-INF/mazewall/native/portal_native_pthread_entry.c` (packaged inside `portals-worker.jar`),
-compile it with `gcc -c -O2 -fPIC -fstack-protector-strong`, and link it via `-Wl,--wrap=main -lpthread`
-so SubstrateVM starts cleanly under `ProcAccess.NONE`. Initialize the worker class at build time
-(`--initialize-at-build-time=example.MyNativeWorkerMain`) so `PortalNativeWorker.methodId(...)` folds to
-compile-time constants with zero runtime reflection, and use the Java-callable primitive codec aliases
-(`readBoolean`..`readChar` on `PortalCodec.Reader`; `writeBoolean`..`writeChar` on `PortalRequestWriter`).
-On the host, use the 2-argument `Portals.isolate(MyService.class, config)` overload (no dummy
-`implementationClassName` required when `config.nativeImage != null`):
+Add `implementation("io.mazewall:portals-worker:$mazewallVersion")` plus `io.mazewall:portals-processor`
+on `annotationProcessor` (`<annotationProcessorPaths>` in Maven, `java_plugin` in Bazel) and annotate
+your implementation class (or a 2-line Java binding class with `implementation = MyKotlinImpl.class`)
+with `@PortalNativeEntrypoint(contract = MyService.class)`. At `javac` time,
+`PortalNativeEntrypointProcessor` generates a zero-reflection `<Contract>NativeWorkerMain` in the
+annotated element's package with compile-time `SCHEMA_FINGERPRINT` and `*_METHOD_ID` constants, static
+enum switches, recursive deferred DTO construction before `requireExhausted()`, `PortalAuxiliaryCodec`
+cleanup, and `PortalDeclaredExceptionMapper.wrapDeclared(...)` catch ladders — requiring **zero
+hand-written codec/dispatch code, zero `reflect-config.json`, and zero `--initialize-at-build-time`**.
+
+Extract the bundled pthread trampoline C source from classpath resource
+`META-INF/mazewall/native/portal_native_pthread_entry.c` (packaged inside `portals-worker.jar`),
+compile it with `gcc -c -O2 -fPIC -Wall -Wextra -Werror -fstack-protector-strong`, and link it via
+`-Wl,--wrap=main -Wl,-z,noexecstack -lpthread` so SubstrateVM starts cleanly under `ProcAccess.NONE`.
+On the host, load the binary and its `.sha256` sidecar via `PortalNativeImageSpec.fromDigestFile(...)`
+(optionally customizing via `.toBuilder()`) and call the 2-argument `Portals.isolate(MyService.class, config)`
+overload:
 
 ```kotlin
 // Native worker module build.gradle.kts:
 dependencies {
     implementation("io.mazewall:portals-worker:$mazewallVersion")
+    compileOnly("io.mazewall:portals-processor:$mazewallVersion")
+    annotationProcessor("io.mazewall:portals-processor:$mazewallVersion")
 }
 ```
 
 ```java
-// Native worker binary entrypoint (compiled with GraalVM 25 native-image
-// using --initialize-at-build-time=example.MyNativeWorkerMain and -Wl,--wrap=main):
-public final class MyNativeWorkerMain {
-    private static final int ADD_ID =
-            PortalNativeWorker.methodId(MathService.class, "add", int.class, int.class);
-
-    public static void main(String[] args) {
-        PortalNativeWorker.run(args, (methodId, payload, capabilities) -> {
-            if (methodId == ADD_ID) {
-                var reader = new PortalCodec.Reader(payload, "math");
-                int sum = reader.readInt() + reader.readInt();
-                reader.requireExhausted();
-                var writer = PortalRequestWriter.forReply();
-                writer.writeInt(sum);
-                return writer.toByteArray();
-            }
-            throw new IllegalArgumentException("Unknown methodId: " + methodId);
-        });
+// Native worker implementation — javac generates MathServiceNativeWorkerMain automatically
+// (0 LOC hand-written codec/dispatch, 0 reflect-config.json, 0 --initialize-at-build-time):
+@PortalNativeEntrypoint(contract = MathService.class)
+public final class MathServiceImpl implements MathService {
+    @Override
+    public int add(int a, int b) {
+        return a + b;
     }
 }
 
-// Host call site (2-arg overload requires config.nativeImage != null):
-var spec = PortalNativeImageSpec.builder(binaryPath, binarySha256)
+// Host call site (loads binary + sibling <binary>.sha256 with symlink/UPG/basename verification):
+var spec = PortalNativeImageSpec.fromDigestFile(binaryPath)
+        .toBuilder()
         // Optional extra shared library DT_NEEDED entries beyond the glibc baseline:
         // .addAllowedDependency("libssl.so.3")
         .build();
@@ -1216,15 +1216,22 @@ try (var portal = Portals.isolate(MathService.class, config)) {
 }
 ```
 
+`Portals.isolate` passes `--expected-schema-fingerprint <sha256:...>` to Path A workers; generated
+binaries pass their compiled `SCHEMA_FINGERPRINT` to `PortalNativeWorker.run(args, SCHEMA_FINGERPRINT,
+dispatcher)` and fail closed before containment if host and binary contracts diverge (hand-written
+2-arg `PortalNativeWorker.run(args, dispatcher)` workers using `PortalNativeWorker.methodId(...)` and
+Java `read*`/`write*` aliases remain supported). Path A rejects `PortalTypeAdapter`, `@PortalHandle`,
+and `@PortalCallback` contracts fail-closed.
+
 The broker validates the regular non-symlink binary (honoring single-member Linux User Private Groups
 `0775` binaries/ancestors without POSIX ACLs, consistent with `PortalNativeLibraryBundle`), TOCTOU-bracketed
-SHA-256, and ELF64 `PT_DYNAMIC`/`PT_INTERP`/baseline `DT_NEEDED` closure (`ElfDynamicDependencyParser`,
-plus any opt-in `PortalNativeImageSpec.allowedDependencies`), pins `(st_dev, st_ino)` for Landlock
-read+execute under `ProcAccess.NONE`, spawns over an anonymous FD-3 `AF_UNIX` socketpair, and preserves
-strict W^X Seccomp (`allowMmapExec = false` — no post-`TSYNC` `dlopen`, no C-level `ForkServer` zygote,
-no arbitrary `libffi` dispatch). Startup failures throw `PortalWorkerStartupException` carrying the
-worker's stderr tail and an explicit `-Wl,--wrap=main` hint if SubstrateVM reports
-`Failed to create the main Isolate` / `code 32`.
+SHA-256, and ELF64 `PT_DYNAMIC`/`PT_INTERP`/baseline `DT_NEEDED` closure (`PortalNativeImageElfCheck` /
+`ElfDynamicDependencyParser`, plus any opt-in `PortalNativeImageSpec.allowedDependencies`), pins
+`(st_dev, st_ino)` for Landlock read+execute under `ProcAccess.NONE`, spawns over an anonymous FD-3
+`AF_UNIX` socketpair, and preserves strict W^X Seccomp (`allowMmapExec = false` — no post-`TSYNC`
+`dlopen`, no C-level `ForkServer` zygote, no arbitrary `libffi` dispatch). Startup failures throw
+`PortalWorkerStartupException` carrying the worker's stderr tail and an explicit `-Wl,--wrap=main` hint
+if SubstrateVM reports `Failed to create the main Isolate` / `code 32`.
 
 > **Honest `isolatePerCall(true)` scope:** `PortalNativeWorker.run(args, dispatcher)` fails closed at
 > startup with `UnsupportedOperationException` when `isolatePerCall(true)` is enabled because an

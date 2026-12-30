@@ -62,9 +62,8 @@ internal object BoundaryStructuredDescriptor {
         }
     }
 
-    private fun isJdkForbidden(type: Class<*>): Boolean {
-        val name = type.name
-        return name.startsWith("java.io.") ||
+    internal fun isJdkForbiddenName(name: String): Boolean =
+        name.startsWith("java.io.") ||
             name.startsWith("java.nio.") ||
             name.startsWith("java.net.") ||
             name.startsWith("java.util.") ||
@@ -72,7 +71,8 @@ internal object BoundaryStructuredDescriptor {
             name.startsWith("kotlin.jvm.functions.") ||
             name == "java.lang.Object" ||
             name == "java.lang.Class"
-    }
+
+    private fun isJdkForbidden(type: Class<*>): Boolean = isJdkForbiddenName(type.name)
 
     fun describeRecord(
         type: Class<*>,

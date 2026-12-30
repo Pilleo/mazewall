@@ -407,4 +407,80 @@ class PortalNativeWorkerMainTest {
         assertTrue("NativeIsolateExecutor" in unsupported.message.orEmpty(), unsupported.message)
         assertTrue("PortalRecyclePolicy.OneShot" in unsupported.message.orEmpty(), unsupported.message)
     }
+
+    @Test
+    fun `expected-schema-fingerprint parses strictly and validateConfig fails closed on drift while preserving null compat`() {
+        val fpA = "sha256:${"a".repeat(64)}"
+        val fpB = "sha256:${"b".repeat(64)}"
+
+        val parsed =
+            PortalNativeWorkerMain.parseArgs(
+                arrayOf("--inherited-fd", "3", "--expected-schema-fingerprint", fpA),
+            )
+        assertEquals(fpA, parsed.expectedSchemaFingerprint)
+
+        // Malformed / duplicate / missing fingerprint flags fail closed in parseArgs.
+        val invalidFpArgs =
+            listOf(
+                arrayOf("--inherited-fd", "3", "--expected-schema-fingerprint"),
+                arrayOf("--inherited-fd", "3", "--expected-schema-fingerprint", ""),
+                arrayOf("--inherited-fd", "3", "--expected-schema-fingerprint", "sha256:${"A".repeat(64)}"),
+                arrayOf("--inherited-fd", "3", "--expected-schema-fingerprint", "sha256:1234"),
+                arrayOf("--inherited-fd", "3", "--expected-schema-fingerprint", "md5:${"a".repeat(64)}"),
+                arrayOf("--inherited-fd", "3", "--expected-schema-fingerprint", fpA, "--expected-schema-fingerprint", fpA),
+            )
+        for (args in invalidFpArgs) {
+            assertFailsWith<IllegalArgumentException>("Expected rejection for args=${args.toList()}") {
+                PortalNativeWorkerMain.parseArgs(args)
+            }
+        }
+
+        // Exact match succeeds.
+        assertNull(
+            PortalNativeWorkerMain.validateConfig(
+                config = parsed,
+                rejectOuterDispatcherWithIsolatePerCall = true,
+                compiledSchemaFingerprint = fpA,
+            ),
+        )
+
+        // Hand-written worker (compiledSchemaFingerprint == null) remains backward-compatible.
+        assertNull(
+            PortalNativeWorkerMain.validateConfig(
+                config = parsed,
+                rejectOuterDispatcherWithIsolatePerCall = true,
+                compiledSchemaFingerprint = null,
+            ),
+        )
+
+        // Direct launch without --expected-schema-fingerprint accepts valid compiled fingerprint.
+        assertNull(
+            PortalNativeWorkerMain.validateConfig(
+                config = PortalNativeWorkerMain.NativeWorkerConfig(inheritedFd = 3),
+                rejectOuterDispatcherWithIsolatePerCall = true,
+                compiledSchemaFingerprint = fpA,
+            ),
+        )
+
+        // Drift fails closed early with both expected & compiled fingerprints surfaced.
+        val drift =
+            assertFailsWith<IllegalStateException> {
+                PortalNativeWorkerMain.validateConfig(
+                    config = parsed,
+                    rejectOuterDispatcherWithIsolatePerCall = true,
+                    compiledSchemaFingerprint = fpB,
+                )
+            }
+        assertTrue(fpA in drift.message.orEmpty(), drift.message)
+        assertTrue(fpB in drift.message.orEmpty(), drift.message)
+
+        // Malformed compiled fingerprint fails closed.
+        assertFailsWith<IllegalArgumentException> {
+            PortalNativeWorkerMain.validateConfig(
+                config = parsed,
+                rejectOuterDispatcherWithIsolatePerCall = true,
+                compiledSchemaFingerprint = "invalid",
+            )
+        }
+    }
 }

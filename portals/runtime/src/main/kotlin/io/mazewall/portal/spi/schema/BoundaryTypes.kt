@@ -21,6 +21,13 @@ public object BoundaryTypes {
     public const val READ_FD: String = "io.mazewall.portal.Capability\$ReadFd"
     public const val PORTAL_BLOB: String = "io.mazewall.portal.PortalBlob"
 
+    @JvmField
+    public val NULLABLE_ANNOTATION_NAMES: Set<String> =
+        java.util.Set.copyOf(ClassfileNullability.NULLABLE_ANNOTATION_NAMES)
+
+    @JvmStatic
+    public fun isJdkForbiddenName(binaryName: String): Boolean = BoundaryStructuredDescriptor.isJdkForbiddenName(binaryName)
+
     internal fun isBuiltInScalar(type: Class<*>): Boolean = type in BoundaryTypeTables.scalarValueKinds
 
     internal fun isBuiltInContainer(type: Class<*>): Boolean = type in BoundaryTypeTables.BUILT_IN_CONTAINERS

@@ -62,15 +62,32 @@ public object PortalNativeWorker {
     }
 
     @JvmStatic
+    public fun run(
+        args: Array<String>,
+        dispatcher: PortalNativeDispatcher,
+    ) {
+        run(args = args, expectedSchemaFingerprint = null, dispatcher = dispatcher)
+    }
+
+    /**
+     * Runs a static GraalVM Native Image worker declaring its compiled contract schema fingerprint.
+     *
+     * When the broker launches the binary with `--expected-schema-fingerprint <fp>` and
+     * [expectedSchemaFingerprint] is non-null, startup fails closed before containment if the
+     * host and binary fingerprints diverge.
+     */
+    @JvmStatic
     @OptIn(MazewallInternal::class)
     public fun run(
         args: Array<String>,
+        expectedSchemaFingerprint: String?,
         dispatcher: PortalNativeDispatcher,
     ) {
         PortalNativeWorkerMain.runMain(
             args = args,
             extraBuiltinDispatch = adaptDispatcher(dispatcher),
             rejectOuterDispatcherWithIsolatePerCall = true,
+            compiledSchemaFingerprint = expectedSchemaFingerprint,
         )
     }
 

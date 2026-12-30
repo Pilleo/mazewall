@@ -73,6 +73,7 @@ dependencies {
     implementation(project(":platform"))
     implementation(project(":enforcer"))
     add(profileDiagnostics.implementationConfigurationName, project(":profiler"))
+    "integrationTestImplementation"(project(":portals:processor"))
     testImplementation(project(":test-support:shared"))
     testImplementation(project(":test-support:native-fixtures"))
     testImplementation(kotlin("test"))

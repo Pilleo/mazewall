@@ -7,9 +7,14 @@ description = "Build-agnostic JSR-269 annotation processor validating Mazewall P
 
 dependencies {
     implementation(project(":portals:runtime"))
+    testImplementation(project(":portals:worker"))
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
+}
+
+tasks.named<JavaCompile>("compileJava") {
+    options.compilerArgs.add("-Xlint:-module")
 }
 
 base {

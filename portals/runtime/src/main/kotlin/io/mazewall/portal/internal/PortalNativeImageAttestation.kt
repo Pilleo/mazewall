@@ -13,18 +13,25 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.close
+import io.mazewall.platform.socket.StrictUtf8
 import io.mazewall.platform.subprocess.ElfDynamicDependencies
 import io.mazewall.platform.subprocess.ElfDynamicDependencyParser
 import io.mazewall.portal.PortalNativeImageSpec
 import io.mazewall.portal.PortalRuntimeLimits
+import io.mazewall.portal.normalizeSha256Digest
 import io.mazewall.portal.spi.ClasspathTrustContext
 import io.mazewall.portal.spi.FileIdentity
+import io.mazewall.portal.spi.PortalNativeImageElfCheck
 import io.mazewall.portal.spi.PosixPathTrust
 import io.mazewall.portal.spi.RawPortalClasspathValidation
 import io.mazewall.portal.spi.UserPrivateGroupTrust
+import io.mazewall.portal.spi.schema.PortalWireSchema
+import java.io.IOException
+import java.nio.charset.CharacterCodingException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.util.HexFormat
 
@@ -43,6 +50,12 @@ internal data class NativeImageLaunchResult(
     val verifiedBinary: VerifiedNativeImage,
 )
 
+internal data class NativeImagePrepareOptions(
+    val maxOpenFiles: Int? = null,
+    val auditGroup: String = "native-image",
+    val expectedSchemaFingerprint: String? = null,
+)
+
 /**
  * Attests and launches static GraalVM Native Image portal workers (`PortalNativeWorkerMain`)
  * over an anonymous FD-3 `AF_UNIX` socketpair under inherited pre-exec Landlock (`ProcAccess.NONE`)
@@ -52,25 +65,143 @@ internal object PortalNativeImageAttestation {
     private const val EXPECTED_INHERITED_FD = "3"
     private const val MODE_MASK = 0xFFF
     private const val OCTAL_RADIX = 8
+    private const val MAX_DIGEST_FILE_BYTES = 4_096
+    private val DIGEST_FILE_LINE_REGEX: Regex = Regex("^([0-9a-fA-F]{64})(?: [ *]([^/\\\\\\r\\n\\u0000]+))?$")
 
-    internal val ALLOWED_STANDARD_INTERPRETERS: Set<String> =
-        setOf(
-            "/lib64/ld-linux-x86-64.so.2",
-            "/lib/ld-linux-aarch64.so.1",
-        )
+    internal val ALLOWED_STANDARD_INTERPRETERS: Set<String> = PortalNativeImageElfCheck.ALLOWED_STANDARD_INTERPRETERS
 
-    internal val BASELINE_NATIVE_IMAGE_DEPENDENCIES: Set<String> =
-        setOf(
-            "libc.so.6",
-            "libm.so.6",
-            "libpthread.so.0",
-            "libdl.so.2",
-            "librt.so.1",
-            "libz.so.1",
-            "libgcc_s.so.1",
-            "ld-linux-x86-64.so.2",
-            "ld-linux-aarch64.so.1",
-        )
+    internal val BASELINE_NATIVE_IMAGE_DEPENDENCIES: Set<String> = PortalNativeImageElfCheck.BASELINE_NATIVE_IMAGE_DEPENDENCIES
+
+    internal fun readTrustedDigestFile(
+        binaryPath: Path,
+        digestFile: Path,
+        trustContext: ClasspathTrustContext = ClasspathTrustContext.currentProcess(),
+    ): String {
+        val expectedFileName = validateDigestBinaryPath(binaryPath)
+        val realDigest = validateTrustedDigestPath(digestFile, trustContext)
+        val before = readIdentity(realDigest)
+        val rawBytes = readBoundedFileBytes(realDigest, MAX_DIGEST_FILE_BYTES)
+        val after = readIdentity(realDigest)
+        require(before == after) {
+            "Native image digest file changed during read (TOCTOU): $realDigest"
+        }
+        val content =
+            try {
+                StrictUtf8.decode(rawBytes)
+            } catch (invalid: CharacterCodingException) {
+                throw IllegalArgumentException("Native image digest file is not valid UTF-8: $realDigest", invalid)
+            }
+        val singleLine =
+            when {
+                content.endsWith("\r\n") -> content.dropLast(2)
+                content.endsWith("\n") -> content.dropLast(1)
+                else -> content
+            }
+        val match =
+            DIGEST_FILE_LINE_REGEX.matchEntire(singleLine)
+                ?: throw IllegalArgumentException(
+                    "Native image digest file must contain a single valid SHA-256 line " +
+                        "(64 hex chars or sha256sum basename): $realDigest",
+                )
+        val rawDigest = match.groupValues[1]
+        val declaredFileName = match.groups[2]?.value
+        if (declaredFileName != null) {
+            require(declaredFileName != "." && declaredFileName != ".." && declaredFileName == expectedFileName) {
+                "Native image digest file target '$declaredFileName' does not match binary filename '$expectedFileName': $realDigest"
+            }
+        }
+        return normalizeSha256Digest(rawDigest, "PortalNativeImageSpec.sha256")
+    }
+
+    private fun validateDigestBinaryPath(binaryPath: Path): String {
+        require(binaryPath.toString().indexOf('\u0000') < 0) {
+            "PortalNativeImageSpec.binaryPath must not contain NUL bytes"
+        }
+        require(binaryPath.isAbsolute) {
+            "PortalNativeImageSpec.binaryPath must be an absolute path: $binaryPath"
+        }
+        RawPortalClasspathValidation.requireNoSymlinkChain(binaryPath, "native image binary")
+        val normalizedBinary = binaryPath.normalize()
+        RawPortalClasspathValidation.requireNoSymlinkChain(normalizedBinary, "native image binary")
+        val fileName =
+            requireNotNull(normalizedBinary.fileName) {
+                "PortalNativeImageSpec.binaryPath must name a file: $binaryPath"
+            }.toString()
+        require(fileName.isNotEmpty() && fileName != "." && fileName != ".." && '/' !in fileName && '\\' !in fileName) {
+            "PortalNativeImageSpec.binaryPath must name a valid file: $binaryPath"
+        }
+        return fileName
+    }
+
+    private fun validateTrustedDigestPath(
+        digestFile: Path,
+        trustContext: ClasspathTrustContext,
+    ): Path {
+        require(digestFile.toString().indexOf('\u0000') < 0) {
+            "Native image digest file path must not contain NUL bytes"
+        }
+        require(digestFile.isAbsolute) {
+            "Native image digest file must be an absolute path: $digestFile"
+        }
+        RawPortalClasspathValidation.requireNoSymlinkChain(digestFile, "native image digest file")
+        val normalized = digestFile.normalize()
+        RawPortalClasspathValidation.requireNoSymlinkChain(normalized, "native image digest file")
+        val realDigest =
+            try {
+                normalized.toRealPath(NOFOLLOW_LINKS)
+            } catch (ioe: IOException) {
+                throw IllegalArgumentException("Cannot resolve native image digest file: $normalized", ioe)
+            }
+        val snapshot =
+            PosixPathTrust.readSnapshot(realDigest)
+                ?: throw IllegalArgumentException("Cannot stat native image digest file: $realDigest")
+        require(!snapshot.isSymbolicLink && Files.isRegularFile(realDigest, NOFOLLOW_LINKS)) {
+            "Native image digest file must be a regular non-symlink file: $realDigest"
+        }
+        val permissions = snapshot.mode and PosixPathTrust.PERMISSION_MASK
+        require((permissions and PosixPathTrust.OTHERS_WRITE_BIT) == 0) {
+            "Native image digest file must not be world-writable (0${(snapshot.mode and MODE_MASK).toString(OCTAL_RADIX)}): $realDigest"
+        }
+        require((snapshot.mode and PosixPathTrust.SETUID_OR_SETGID_MASK) == 0) {
+            "Native image digest file must not have setuid or setgid bits set (0${(snapshot.mode and MODE_MASK).toString(OCTAL_RADIX)}): $realDigest"
+        }
+        require(snapshot.uid == trustContext.currentUid || snapshot.uid == PosixPathTrust.ROOT_UID) {
+            "Native image digest file owner (${snapshot.uid}) is neither current UID (${trustContext.currentUid}) nor root: $realDigest"
+        }
+        if ((permissions and PosixPathTrust.GROUP_WRITE_BIT) != 0) {
+            require(UserPrivateGroupTrust.isTrustedUpgGroupWritable(realDigest, snapshot, trustContext)) {
+                "Native image digest file has forbidden group-writable mode bits outside a single-member UPG " +
+                    "(0${(snapshot.mode and MODE_MASK).toString(OCTAL_RADIX)}): $realDigest"
+            }
+        }
+        require(UserPrivateGroupTrust.isTrustedClasspathAncestorChain(realDigest.parent, trustContext)) {
+            "Native image digest file has an untrusted ancestor directory chain: ${realDigest.parent}"
+        }
+        return realDigest
+    }
+
+    private fun readBoundedFileBytes(
+        path: Path,
+        maxBytes: Int,
+    ): ByteArray {
+        val reportedSize = Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS).size()
+        require(reportedSize <= maxBytes.toLong()) {
+            "Native image digest file exceeds $maxBytes bytes ($reportedSize bytes): $path"
+        }
+        val buffer = ByteArray(maxBytes + 1)
+        var total = 0
+        Files.newInputStream(path, NOFOLLOW_LINKS).use { input ->
+            while (total < buffer.size) {
+                val read = input.read(buffer, total, buffer.size - total)
+                if (read < 0) break
+                total += read
+            }
+        }
+        require(total <= maxBytes) {
+            "Native image digest file exceeds $maxBytes bytes: $path"
+        }
+        return if (total == buffer.size) buffer else buffer.copyOf(total)
+    }
 
     fun verifyBinary(
         spec: PortalNativeImageSpec,
@@ -132,13 +263,7 @@ internal object PortalNativeImageAttestation {
         elf: ElfDynamicDependencies,
         allowedDependencies: Set<String> = BASELINE_NATIVE_IMAGE_DEPENDENCIES,
     ) {
-        val interpreter = elf.interpreter
-        if (interpreter != null) {
-            require(interpreter in ALLOWED_STANDARD_INTERPRETERS) {
-                "Native image binary $elfFile declares disallowed PT_INTERP interpreter: $interpreter"
-            }
-        }
-        ElfDynamicDependencyParser.verifyAllowedDependencies(elfFile, elf, allowedDependencies)
+        PortalNativeImageElfCheck.verifyElfRuntimeSurface(elfFile, elf, allowedDependencies)
     }
 
     fun buildCommand(
@@ -150,6 +275,7 @@ internal object PortalNativeImageAttestation {
         auditCanary: Path? = null,
         logSeccompDenials: Boolean = false,
         maxOpenFiles: Int? = null,
+        expectedSchemaFingerprint: String? = null,
     ): List<String> =
         buildList {
             add(binaryPath.toString())
@@ -185,6 +311,13 @@ internal object PortalNativeImageAttestation {
             if (spec.isolatePerCall) {
                 add("--isolate-per-call")
             }
+            if (expectedSchemaFingerprint != null) {
+                require(PortalWireSchema.isValidFingerprint(expectedSchemaFingerprint)) {
+                    "expectedSchemaFingerprint must match sha256:<64 lowercase hex>: '$expectedSchemaFingerprint'"
+                }
+                add("--expected-schema-fingerprint")
+                add(expectedSchemaFingerprint)
+            }
         }
 
     fun startNativeWorker(
@@ -197,6 +330,7 @@ internal object PortalNativeImageAttestation {
         auditCanary: Path? = null,
         logSeccompDenials: Boolean = false,
         maxOpenFiles: Int? = null,
+        expectedSchemaFingerprint: String? = null,
     ): NativeImageLaunchResult {
         val verified = verifyBinary(spec)
         val command =
@@ -209,6 +343,7 @@ internal object PortalNativeImageAttestation {
                 auditCanary = auditCanary,
                 logSeccompDenials = logSeccompDenials,
                 maxOpenFiles = maxOpenFiles,
+                expectedSchemaFingerprint = expectedSchemaFingerprint,
             )
         val engine = LinuxNative.snapshot()
         val pair = SeqpacketSocket.createStreamPair(engine)
@@ -290,11 +425,10 @@ internal object PortalNativeImageAttestation {
         canaries: WorkerCanaries,
         deadline: io.mazewall.platform.lifecycle.Deadline,
         active: () -> Boolean,
-        maxOpenFiles: Int? = null,
-        auditGroup: String = "native-image",
+        options: NativeImagePrepareOptions = NativeImagePrepareOptions(),
     ): PreparedWorkerLaunch {
         val actualEndpoint = checkNotNull(endpoint) { "native image worker requires a broker-owned canary endpoint" }
-        val audit = canaries.audit?.let { canary -> AuditRegistration(auditGroup, canary) }
+        val audit = canaries.audit?.let { canary -> AuditRegistration(options.auditGroup, canary) }
         var nativeLaunch: NativeImageLaunchResult? = null
         val launchedProcess =
             io.mazewall.enforcer.api.ContainmentChildLaunch.startUnfiltered("Portal worker") {
@@ -310,7 +444,8 @@ internal object PortalNativeImageAttestation {
                     logNewExec = audit != null,
                     auditCanary = canaries.audit,
                     logSeccompDenials = audit != null,
-                    maxOpenFiles = maxOpenFiles,
+                    maxOpenFiles = options.maxOpenFiles,
+                    expectedSchemaFingerprint = options.expectedSchemaFingerprint,
                 ).also { nativeLaunch = it }
                     .launch
                     .process
