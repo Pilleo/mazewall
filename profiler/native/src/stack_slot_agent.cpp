@@ -1,3 +1,7 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
 #include "stack_slot_abi.h"
 #include "stack_slot_table.hpp"
 
@@ -8,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <dlfcn.h>
 #include <jni.h>
 #include <jvmti.h>
 #include <mutex>
@@ -745,9 +750,112 @@ void JNICALL wrap_unix_domain_bind0(JNIEnv* env, jclass cls, jobject fd, jbyteAr
     fn(env, cls, fd, sa);
 }
 
+constexpr uint32_t binding_for_jdk_symbol(std::string_view symbol) noexcept {
+    if (symbol == "Java_sun_nio_fs_UnixNativeDispatcher_open0") return MW_BINDING_OPEN0;
+    if (symbol == "Java_sun_nio_fs_UnixNativeDispatcher_openat0") return MW_BINDING_OPENAT0;
+    if (symbol == "Java_sun_nio_fs_UnixNativeDispatcher_unlink0") return MW_BINDING_UNLINK0;
+    if (symbol == "Java_sun_nio_fs_UnixNativeDispatcher_unlinkat0") return MW_BINDING_UNLINKAT0;
+    if (symbol == "Java_sun_nio_fs_UnixNativeDispatcher_mkdir0") return MW_BINDING_MKDIR0;
+    if (symbol == "Java_sun_nio_fs_UnixNativeDispatcher_rmdir0") return MW_BINDING_RMDIR0;
+    if (symbol == "Java_sun_nio_fs_UnixNativeDispatcher_rename0") return MW_BINDING_RENAME0;
+    if (symbol == "Java_sun_nio_fs_UnixNativeDispatcher_renameat0") return MW_BINDING_RENAMEAT0;
+    if (symbol == "Java_sun_nio_fs_UnixNativeDispatcher_chmod0") return MW_BINDING_CHMOD0;
+    if (symbol == "Java_sun_nio_ch_Net_connect0") return MW_BINDING_CONNECT0;
+    if (symbol == "Java_sun_nio_ch_Net_bind0") return MW_BINDING_BIND0;
+    if (symbol == "Java_java_lang_ProcessImpl_forkAndExec") return MW_BINDING_FORK_AND_EXEC;
+    if (symbol == "Java_java_io_FileInputStream_open0") return MW_BINDING_FIS_OPEN0;
+    if (symbol == "Java_java_io_FileOutputStream_open0") return MW_BINDING_FOS_OPEN0;
+    if (symbol == "Java_java_io_RandomAccessFile_open0") return MW_BINDING_RAF_OPEN0;
+    if (symbol == "Java_sun_nio_ch_UnixDomainSockets_connect0") return MW_BINDING_UNIX_DOMAIN_CONNECT0;
+    if (symbol == "Java_sun_nio_ch_UnixDomainSockets_bind0") return MW_BINDING_UNIX_DOMAIN_BIND0;
+    return 0u;
+}
+
+constexpr uint32_t classify_binding(
+    std::string_view owner,
+    std::string_view name,
+    std::string_view desc) noexcept {
+    if (owner == "Lsun/nio/fs/UnixNativeDispatcher;") {
+        if (name == "open0" && desc == "(JII)I") return MW_BINDING_OPEN0;
+        if (name == "openat0" && desc == "(IJII)I") return MW_BINDING_OPENAT0;
+        if (name == "unlink0" && desc == "(J)V") return MW_BINDING_UNLINK0;
+        if (name == "unlinkat0" && desc == "(IJI)V") return MW_BINDING_UNLINKAT0;
+        if (name == "mkdir0" && desc == "(JI)V") return MW_BINDING_MKDIR0;
+        if (name == "rmdir0" && desc == "(J)V") return MW_BINDING_RMDIR0;
+        if (name == "rename0" && desc == "(JJ)V") return MW_BINDING_RENAME0;
+        if (name == "renameat0" && desc == "(IJIJ)V") return MW_BINDING_RENAMEAT0;
+        if (name == "chmod0" && desc == "(JI)V") return MW_BINDING_CHMOD0;
+    } else if (owner == "Lsun/nio/ch/Net;") {
+        if (name == "connect0" && desc == "(ZLjava/io/FileDescriptor;Ljava/net/InetAddress;I)I") return MW_BINDING_CONNECT0;
+        if (name == "bind0" && desc == "(Ljava/io/FileDescriptor;ZZLjava/net/InetAddress;I)V") return MW_BINDING_BIND0;
+    } else if (owner == "Lsun/nio/ch/UnixDomainSockets;") {
+        if (name == "connect0" && desc == "(Ljava/io/FileDescriptor;[B)I") return MW_BINDING_UNIX_DOMAIN_CONNECT0;
+        if (name == "bind0" && desc == "(Ljava/io/FileDescriptor;[B)V") return MW_BINDING_UNIX_DOMAIN_BIND0;
+    } else if (owner == "Ljava/lang/ProcessImpl;") {
+        if (name == "forkAndExec" && desc == "(I[B[B[BI[BI[B[IZ)I") return MW_BINDING_FORK_AND_EXEC;
+    } else if (owner == "Ljava/io/FileInputStream;") {
+        if (name == "open0" && desc == "(Ljava/lang/String;)V") return MW_BINDING_FIS_OPEN0;
+    } else if (owner == "Ljava/io/FileOutputStream;") {
+        if (name == "open0" && desc == "(Ljava/lang/String;Z)V") return MW_BINDING_FOS_OPEN0;
+    } else if (owner == "Ljava/io/RandomAccessFile;") {
+        if (name == "open0" && desc == "(Ljava/lang/String;I)V") return MW_BINDING_RAF_OPEN0;
+    }
+    return 0u;
+}
+
+template <typename Fn>
+void store_and_replace(std::atomic<Fn>& slot, Fn wrapper, void* address, void** new_address_ptr) noexcept {
+    void* wrapper_addr = reinterpret_cast<void*>(wrapper);
+    if (address != wrapper_addr) {
+        slot.store(reinterpret_cast<Fn>(address), std::memory_order_release);
+        *new_address_ptr = wrapper_addr;
+    }
+}
+
+void install_wrapper(uint32_t binding_kind, void* address, void** new_address_ptr) noexcept {
+    switch (binding_kind) {
+        case MW_BINDING_OPEN0: store_and_replace(g_orig_open0, &wrap_open0, address, new_address_ptr); break;
+        case MW_BINDING_OPENAT0: store_and_replace(g_orig_openat0, &wrap_openat0, address, new_address_ptr); break;
+        case MW_BINDING_UNLINK0: store_and_replace(g_orig_unlink0, &wrap_unlink0, address, new_address_ptr); break;
+        case MW_BINDING_UNLINKAT0: store_and_replace(g_orig_unlinkat0, &wrap_unlinkat0, address, new_address_ptr); break;
+        case MW_BINDING_MKDIR0: store_and_replace(g_orig_mkdir0, &wrap_mkdir0, address, new_address_ptr); break;
+        case MW_BINDING_RMDIR0: store_and_replace(g_orig_rmdir0, &wrap_rmdir0, address, new_address_ptr); break;
+        case MW_BINDING_RENAME0: store_and_replace(g_orig_rename0, &wrap_rename0, address, new_address_ptr); break;
+        case MW_BINDING_RENAMEAT0: store_and_replace(g_orig_renameat0, &wrap_renameat0, address, new_address_ptr); break;
+        case MW_BINDING_CHMOD0: store_and_replace(g_orig_chmod0, &wrap_chmod0, address, new_address_ptr); break;
+        case MW_BINDING_CONNECT0: store_and_replace(g_orig_connect0, &wrap_connect0, address, new_address_ptr); break;
+        case MW_BINDING_BIND0: store_and_replace(g_orig_bind0, &wrap_bind0, address, new_address_ptr); break;
+        case MW_BINDING_FORK_AND_EXEC: store_and_replace(g_orig_fork_and_exec, &wrap_fork_and_exec, address, new_address_ptr); break;
+        case MW_BINDING_FIS_OPEN0: store_and_replace(g_orig_fis_open0, &wrap_fis_open0, address, new_address_ptr); break;
+        case MW_BINDING_FOS_OPEN0: store_and_replace(g_orig_fos_open0, &wrap_fos_open0, address, new_address_ptr); break;
+        case MW_BINDING_RAF_OPEN0: store_and_replace(g_orig_raf_open0, &wrap_raf_open0, address, new_address_ptr); break;
+        case MW_BINDING_UNIX_DOMAIN_CONNECT0: store_and_replace(g_orig_unix_domain_connect0, &wrap_unix_domain_connect0, address, new_address_ptr); break;
+        case MW_BINDING_UNIX_DOMAIN_BIND0: store_and_replace(g_orig_unix_domain_bind0, &wrap_unix_domain_bind0, address, new_address_ptr); break;
+        default: break;
+    }
+}
+
+bool dli_fname_matches_binding(const char* dli_fname, uint32_t binding_kind) noexcept {
+    if (dli_fname == nullptr) return false;
+    const std::string_view full(dli_fname);
+    const std::size_t slash = full.rfind('/');
+    const std::string_view base = (slash == std::string_view::npos) ? full : full.substr(slash + 1u);
+    switch (binding_kind) {
+        case MW_BINDING_FORK_AND_EXEC:
+        case MW_BINDING_FIS_OPEN0:
+        case MW_BINDING_FOS_OPEN0:
+        case MW_BINDING_RAF_OPEN0:
+            return base == "libjava.so";
+        case MW_BINDING_UNKNOWN:
+            return false;
+        default:
+            return base == "libnio.so";
+    }
+}
+
 void JNICALL on_native_method_bind(
     jvmtiEnv* jvmti,
-    JNIEnv* /*env*/,
+    JNIEnv* env,
     jthread /*thread*/,
     jmethodID method,
     void* address,
@@ -762,6 +870,25 @@ void JNICALL on_native_method_bind(
 
     JvmtiInFlightGuard in_flight(*state);
 
+    if (env == nullptr) {
+        jvmtiPhase phase{};
+        if (jvmti->GetPhase(&phase) != JVMTI_ERROR_NONE ||
+            (phase != JVMTI_PHASE_PRIMORDIAL && phase != JVMTI_PHASE_START)) {
+            return;
+        }
+        Dl_info dl_info{};
+        if (dladdr(address, &dl_info) == 0 ||
+            dl_info.dli_sname == nullptr ||
+            dl_info.dli_saddr != address) {
+            return;
+        }
+        const uint32_t binding_kind = binding_for_jdk_symbol(dl_info.dli_sname);
+        if (binding_kind != 0u && dli_fname_matches_binding(dl_info.dli_fname, binding_kind)) {
+            install_wrapper(binding_kind, address, new_address_ptr);
+        }
+        return;
+    }
+
     jclass declaring_class = nullptr;
     if (jvmti->GetMethodDeclaringClass(method, &declaring_class) != JVMTI_ERROR_NONE ||
         declaring_class == nullptr) {
@@ -774,120 +901,14 @@ void JNICALL on_native_method_bind(
 
     const jvmtiError sig_err = jvmti->GetClassSignature(declaring_class, &class_sig, nullptr);
     const jvmtiError name_err = jvmti->GetMethodName(method, &method_name, &method_desc, nullptr);
-
-    JNIEnv* env = nullptr;
-    if (state->vm != nullptr &&
-        state->vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_8) == JNI_OK &&
-        env != nullptr) {
-        env->DeleteLocalRef(declaring_class);
-    }
+    env->DeleteLocalRef(declaring_class);
 
     if (!state->shutting_down.load(std::memory_order_acquire) &&
         sig_err == JVMTI_ERROR_NONE && name_err == JVMTI_ERROR_NONE &&
         class_sig != nullptr && method_name != nullptr && method_desc != nullptr) {
-        const std::string_view owner(class_sig);
-        const std::string_view name(method_name);
-        const std::string_view desc(method_desc);
-
-        if (owner == "Lsun/nio/fs/UnixNativeDispatcher;") {
-            if (name == "open0" && desc == "(JII)I") {
-                if (address != reinterpret_cast<void*>(&wrap_open0)) {
-                    g_orig_open0.store(reinterpret_cast<Open0Fn>(address), std::memory_order_release);
-                    *new_address_ptr = reinterpret_cast<void*>(&wrap_open0);
-                }
-            } else if (name == "openat0" && desc == "(IJII)I") {
-                if (address != reinterpret_cast<void*>(&wrap_openat0)) {
-                    g_orig_openat0.store(reinterpret_cast<Openat0Fn>(address), std::memory_order_release);
-                    *new_address_ptr = reinterpret_cast<void*>(&wrap_openat0);
-                }
-            } else if (name == "unlink0" && desc == "(J)V") {
-                if (address != reinterpret_cast<void*>(&wrap_unlink0)) {
-                    g_orig_unlink0.store(reinterpret_cast<Unlink0Fn>(address), std::memory_order_release);
-                    *new_address_ptr = reinterpret_cast<void*>(&wrap_unlink0);
-                }
-            } else if (name == "unlinkat0" && desc == "(IJI)V") {
-                if (address != reinterpret_cast<void*>(&wrap_unlinkat0)) {
-                    g_orig_unlinkat0.store(reinterpret_cast<Unlinkat0Fn>(address), std::memory_order_release);
-                    *new_address_ptr = reinterpret_cast<void*>(&wrap_unlinkat0);
-                }
-            } else if (name == "mkdir0" && desc == "(JI)V") {
-                if (address != reinterpret_cast<void*>(&wrap_mkdir0)) {
-                    g_orig_mkdir0.store(reinterpret_cast<Mkdir0Fn>(address), std::memory_order_release);
-                    *new_address_ptr = reinterpret_cast<void*>(&wrap_mkdir0);
-                }
-            } else if (name == "rmdir0" && desc == "(J)V") {
-                if (address != reinterpret_cast<void*>(&wrap_rmdir0)) {
-                    g_orig_rmdir0.store(reinterpret_cast<Rmdir0Fn>(address), std::memory_order_release);
-                    *new_address_ptr = reinterpret_cast<void*>(&wrap_rmdir0);
-                }
-            } else if (name == "rename0" && desc == "(JJ)V") {
-                if (address != reinterpret_cast<void*>(&wrap_rename0)) {
-                    g_orig_rename0.store(reinterpret_cast<Rename0Fn>(address), std::memory_order_release);
-                    *new_address_ptr = reinterpret_cast<void*>(&wrap_rename0);
-                }
-            } else if (name == "renameat0" && desc == "(IJIJ)V") {
-                if (address != reinterpret_cast<void*>(&wrap_renameat0)) {
-                    g_orig_renameat0.store(reinterpret_cast<Renameat0Fn>(address), std::memory_order_release);
-                    *new_address_ptr = reinterpret_cast<void*>(&wrap_renameat0);
-                }
-            } else if (name == "chmod0" && desc == "(JI)V") {
-                if (address != reinterpret_cast<void*>(&wrap_chmod0)) {
-                    g_orig_chmod0.store(reinterpret_cast<Chmod0Fn>(address), std::memory_order_release);
-                    *new_address_ptr = reinterpret_cast<void*>(&wrap_chmod0);
-                }
-            }
-        } else if (owner == "Lsun/nio/ch/Net;") {
-            if (name == "connect0" && desc == "(ZLjava/io/FileDescriptor;Ljava/net/InetAddress;I)I") {
-                if (address != reinterpret_cast<void*>(&wrap_connect0)) {
-                    g_orig_connect0.store(reinterpret_cast<Connect0Fn>(address), std::memory_order_release);
-                    *new_address_ptr = reinterpret_cast<void*>(&wrap_connect0);
-                }
-            } else if (name == "bind0" && desc == "(Ljava/io/FileDescriptor;ZZLjava/net/InetAddress;I)V") {
-                if (address != reinterpret_cast<void*>(&wrap_bind0)) {
-                    g_orig_bind0.store(reinterpret_cast<Bind0Fn>(address), std::memory_order_release);
-                    *new_address_ptr = reinterpret_cast<void*>(&wrap_bind0);
-                }
-            }
-        } else if (owner == "Lsun/nio/ch/UnixDomainSockets;") {
-            if (name == "connect0" && desc == "(Ljava/io/FileDescriptor;[B)I") {
-                if (address != reinterpret_cast<void*>(&wrap_unix_domain_connect0)) {
-                    g_orig_unix_domain_connect0.store(reinterpret_cast<UnixDomainConnect0Fn>(address), std::memory_order_release);
-                    *new_address_ptr = reinterpret_cast<void*>(&wrap_unix_domain_connect0);
-                }
-            } else if (name == "bind0" && desc == "(Ljava/io/FileDescriptor;[B)V") {
-                if (address != reinterpret_cast<void*>(&wrap_unix_domain_bind0)) {
-                    g_orig_unix_domain_bind0.store(reinterpret_cast<UnixDomainBind0Fn>(address), std::memory_order_release);
-                    *new_address_ptr = reinterpret_cast<void*>(&wrap_unix_domain_bind0);
-                }
-            }
-        } else if (owner == "Ljava/lang/ProcessImpl;") {
-            if (name == "forkAndExec" && desc == "(I[B[B[BI[BI[B[IZ)I") {
-                if (address != reinterpret_cast<void*>(&wrap_fork_and_exec)) {
-                    g_orig_fork_and_exec.store(reinterpret_cast<ForkAndExecFn>(address), std::memory_order_release);
-                    *new_address_ptr = reinterpret_cast<void*>(&wrap_fork_and_exec);
-                }
-            }
-        } else if (owner == "Ljava/io/FileInputStream;") {
-            if (name == "open0" && desc == "(Ljava/lang/String;)V") {
-                if (address != reinterpret_cast<void*>(&wrap_fis_open0)) {
-                    g_orig_fis_open0.store(reinterpret_cast<FisOpen0Fn>(address), std::memory_order_release);
-                    *new_address_ptr = reinterpret_cast<void*>(&wrap_fis_open0);
-                }
-            }
-        } else if (owner == "Ljava/io/FileOutputStream;") {
-            if (name == "open0" && desc == "(Ljava/lang/String;Z)V") {
-                if (address != reinterpret_cast<void*>(&wrap_fos_open0)) {
-                    g_orig_fos_open0.store(reinterpret_cast<FosOpen0Fn>(address), std::memory_order_release);
-                    *new_address_ptr = reinterpret_cast<void*>(&wrap_fos_open0);
-                }
-            }
-        } else if (owner == "Ljava/io/RandomAccessFile;") {
-            if (name == "open0" && desc == "(Ljava/lang/String;I)V") {
-                if (address != reinterpret_cast<void*>(&wrap_raf_open0)) {
-                    g_orig_raf_open0.store(reinterpret_cast<RafOpen0Fn>(address), std::memory_order_release);
-                    *new_address_ptr = reinterpret_cast<void*>(&wrap_raf_open0);
-                }
-            }
+        const uint32_t binding_kind = classify_binding(class_sig, method_name, method_desc);
+        if (binding_kind != 0u) {
+            install_wrapper(binding_kind, address, new_address_ptr);
         }
     }
 

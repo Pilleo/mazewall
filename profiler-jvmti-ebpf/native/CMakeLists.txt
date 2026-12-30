@@ -29,7 +29,9 @@ endif()
 # Observational JVMTI-eBPF profiler (diagnostic mode only; refuses all live-stack= options).
 add_library(mazewall_jvmti_ebpf_profiler SHARED src/agent.cpp)
 target_include_directories(mazewall_jvmti_ebpf_profiler PRIVATE include src ${JNI_INCLUDE_DIRS})
+target_compile_definitions(mazewall_jvmti_ebpf_profiler PRIVATE _GNU_SOURCE)
 target_compile_options(mazewall_jvmti_ebpf_profiler PRIVATE -Wall -Wextra -Werror -fvisibility=hidden -fvisibility-inlines-hidden)
+target_link_libraries(mazewall_jvmti_ebpf_profiler PRIVATE ${CMAKE_DL_LIBS})
 target_link_options(mazewall_jvmti_ebpf_profiler PRIVATE -Wl,--build-id=sha1 "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/jvmti_ebpf_profiler.map")
 if(MAZEWALL_ENABLE_TIER_E_USDT)
     target_compile_definitions(mazewall_jvmti_ebpf_profiler PRIVATE MAZEWALL_ENABLE_TIER_E_USDT)
@@ -39,19 +41,27 @@ set_target_properties(mazewall_jvmti_ebpf_profiler PROPERTIES OUTPUT_NAME mazewa
 # Test-only fault-injection variant; NEVER shipped or used as production purity target.
 add_library(mazewall_jvmti_ebpf_profiler_test_faults SHARED src/agent.cpp)
 target_include_directories(mazewall_jvmti_ebpf_profiler_test_faults PRIVATE include src tests ${JNI_INCLUDE_DIRS})
+target_compile_definitions(mazewall_jvmti_ebpf_profiler_test_faults PRIVATE MAZEWALL_ENABLE_TEST_FAULTS _GNU_SOURCE)
 target_compile_options(mazewall_jvmti_ebpf_profiler_test_faults PRIVATE -Wall -Wextra -Werror -fvisibility=hidden -fvisibility-inlines-hidden)
-target_compile_definitions(mazewall_jvmti_ebpf_profiler_test_faults PRIVATE MAZEWALL_ENABLE_TEST_FAULTS)
+target_link_libraries(mazewall_jvmti_ebpf_profiler_test_faults PRIVATE ${CMAKE_DL_LIBS})
 target_link_options(mazewall_jvmti_ebpf_profiler_test_faults PRIVATE -Wl,--build-id=sha1)
 if(MAZEWALL_ENABLE_TIER_E_USDT)
     target_compile_definitions(mazewall_jvmti_ebpf_profiler_test_faults PRIVATE MAZEWALL_ENABLE_TIER_E_USDT)
 endif()
 set_target_properties(mazewall_jvmti_ebpf_profiler_test_faults PROPERTIES OUTPUT_NAME mazewall_jvmti_ebpf_profiler_test_faults)
 
+file(REAL_PATH "${Java_JAVA_EXECUTABLE}" JDK_JAVA_REAL)
+get_filename_component(JDK_BIN_DIR "${JDK_JAVA_REAL}" DIRECTORY)
+get_filename_component(JDK_HOME_DIR "${JDK_BIN_DIR}" DIRECTORY)
+set(JDK_LIB_DIR "${JDK_HOME_DIR}/lib")
+
 enable_testing()
 
 add_executable(open_boundary_recorder_test tests/open_boundary_recorder_test.cpp)
 target_include_directories(open_boundary_recorder_test PRIVATE include ${JNI_INCLUDE_DIRS})
+target_compile_definitions(open_boundary_recorder_test PRIVATE _GNU_SOURCE)
 target_compile_options(open_boundary_recorder_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+target_link_libraries(open_boundary_recorder_test PRIVATE ${CMAKE_DL_LIBS})
 target_link_options(open_boundary_recorder_test PRIVATE -Wl,--wrap=__cxa_thread_atexit
     -Wl,--wrap=_Znwm -Wl,--wrap=_ZnwmRKSt9nothrow_t)
 add_test(NAME open_boundary_recorder_test COMMAND open_boundary_recorder_test)
@@ -70,7 +80,7 @@ add_test(NAME invocation_registry_test COMMAND invocation_registry_test)
 add_executable(binding_manifest_test tests/binding_manifest_test.cpp)
 target_include_directories(binding_manifest_test PRIVATE include)
 target_compile_options(binding_manifest_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
-add_test(NAME binding_manifest_test COMMAND binding_manifest_test)
+add_test(NAME binding_manifest_test COMMAND binding_manifest_test --jdk-lib-dir "${JDK_LIB_DIR}")
 
 add_executable(capture_profile_test tests/capture_profile_test.cpp)
 target_include_directories(capture_profile_test PRIVATE include)
@@ -84,8 +94,9 @@ add_test(NAME capture_yield_recorder_test COMMAND capture_yield_recorder_test)
 
 add_executable(capture_yield_agent_test tests/capture_yield_agent_test.cpp)
 target_include_directories(capture_yield_agent_test PRIVATE include ${JNI_INCLUDE_DIRS})
-target_compile_definitions(capture_yield_agent_test PRIVATE MAZEWALL_CAPTURE_YIELD_TEST)
+target_compile_definitions(capture_yield_agent_test PRIVATE MAZEWALL_CAPTURE_YIELD_TEST _GNU_SOURCE)
 target_compile_options(capture_yield_agent_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+target_link_libraries(capture_yield_agent_test PRIVATE ${CMAKE_DL_LIBS})
 target_link_options(capture_yield_agent_test PRIVATE -Wl,--wrap=_Znwm)
 foreach(yield_case overlap close-error clean unload hole stale-close stale-full overflow errno last-slot
         disabled zero open-error flush-error rename-error allocation-error)
@@ -97,7 +108,9 @@ set_tests_properties(capture_yield_agent_unload PROPERTIES
 
 add_executable(definition_watermark_test tests/definition_watermark_test.cpp)
 target_include_directories(definition_watermark_test PRIVATE include ${JNI_INCLUDE_DIRS})
+target_compile_definitions(definition_watermark_test PRIVATE _GNU_SOURCE)
 target_compile_options(definition_watermark_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+target_link_libraries(definition_watermark_test PRIVATE ${CMAKE_DL_LIBS})
 add_test(NAME definition_watermark_test
     COMMAND definition_watermark_test "${CMAKE_CURRENT_BINARY_DIR}/definition-watermark.mzse")
 set_tests_properties(definition_watermark_test PROPERTIES TIMEOUT 30)
@@ -488,6 +501,31 @@ set_tests_properties(
     agent_workload_benchmark_output
     PROPERTIES PASS_REGULAR_EXPRESSION "agent-workload: workloadNs=[1-9][0-9]*"
 )
+
+set(EBPF_MOD_TEST_DIR "${CMAKE_CURRENT_BINARY_DIR}/ebpf-mod-test")
+set(EBPF_MOD_TEST_CLASSES_DIR "${EBPF_MOD_TEST_DIR}/classes")
+set(EBPF_MOD_TEST_MODS_DIR "${EBPF_MOD_TEST_DIR}/mods")
+add_custom_command(
+    OUTPUT "${EBPF_MOD_TEST_MODS_DIR}/mw-ebpf-mod-test.jar"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${EBPF_MOD_TEST_CLASSES_DIR}" "${EBPF_MOD_TEST_MODS_DIR}"
+    COMMAND "${Java_JAVAC_EXECUTABLE}" --release 25 -d "${EBPF_MOD_TEST_CLASSES_DIR}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/module-workload/module-info.java"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/module-workload/mw/ebpf/mod/test/ModWorkload.java"
+    COMMAND "${Java_JAR_EXECUTABLE}" --create --file "${EBPF_MOD_TEST_MODS_DIR}/mw-ebpf-mod-test.jar" -C "${EBPF_MOD_TEST_CLASSES_DIR}" .
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/module-workload/module-info.java"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/module-workload/mw/ebpf/mod/test/ModWorkload.java"
+    VERBATIM
+)
+add_custom_target(ebpf_mod_test_jar ALL DEPENDS "${EBPF_MOD_TEST_MODS_DIR}/mw-ebpf-mod-test.jar")
+add_test(
+    NAME agent_module_path_primordial_bind
+    COMMAND /bin/sh -c "set -eu; tmp=$(mktemp -d); chmod 0700 \"$tmp\"; trap 'rm -rf \"$tmp\"' EXIT; out=\"$(\"$1\" \"-agentpath:$2=benchmark-phases,session=4d5a,definitions=$tmp/out.mzsd\" --module-path \"$3\" -m mw.ebpf.mod.test/mw.ebpf.mod.test.ModWorkload 2>&1)\"; echo \"$out\"; echo \"$out\" | grep -Fq 'EBPF_MOD_OK'; echo \"$out\" | grep -Fq 'scope-failures=0'; echo \"$out\" | grep -Fq 'stack-failures=0'; echo \"$out\" | grep -Eq 'capture-profile-binding=raf-open0 admitted=[1-9][0-9]* excluded=0'; LC_ALL=C grep -aFq 'java/io/RandomAccessFile' \"$tmp/out.mzsd\" || { echo 'FAIL: RandomAccessFile missing from MZSD dictionary'; exit 1; }" _
+        "${Java_JAVA_EXECUTABLE}"
+        "$<TARGET_FILE:mazewall_jvmti_ebpf_profiler>"
+        "${EBPF_MOD_TEST_MODS_DIR}"
+)
+set_tests_properties(agent_module_path_primordial_bind PROPERTIES TIMEOUT 30)
 
 add_custom_target(mazewall_sanitizer_tests
     DEPENDS

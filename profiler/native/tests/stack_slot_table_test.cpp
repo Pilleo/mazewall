@@ -8,10 +8,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <elf.h>
 #include <fcntl.h>
+#include <fstream>
+#include <iostream>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <sys/stat.h>
 #include <thread>
 #include <unistd.h>
@@ -797,9 +801,84 @@ void test_nesting_depth_cap_still_restores_outer_slot() {
     table.release_slot(5006);
 }
 
+static bool check_elf_dynsym(const std::string& so_path, const std::vector<std::string_view>& expected) {
+    std::ifstream in(so_path, std::ios::binary);
+    if (!in) return false;
+    const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (bytes.size() < sizeof(Elf64_Ehdr)) return false;
+    Elf64_Ehdr ehdr{};
+    std::memcpy(&ehdr, bytes.data(), sizeof(ehdr));
+    if (std::memcmp(ehdr.e_ident, ELFMAG, SELFMAG) != 0 || ehdr.e_ident[EI_CLASS] != ELFCLASS64) return false;
+    if (ehdr.e_shoff > bytes.size() ||
+        ehdr.e_shentsize < sizeof(Elf64_Shdr) ||
+        ehdr.e_shnum > (bytes.size() - ehdr.e_shoff) / ehdr.e_shentsize) {
+        return false;
+    }
+    std::vector<bool> matched(expected.size(), false);
+    for (Elf64_Half i = 0; i < ehdr.e_shnum; ++i) {
+        Elf64_Shdr sh{};
+        std::memcpy(&sh, bytes.data() + ehdr.e_shoff + static_cast<std::size_t>(i) * ehdr.e_shentsize, sizeof(sh));
+        if (sh.sh_type != SHT_DYNSYM || sh.sh_entsize < sizeof(Elf64_Sym) || sh.sh_link >= ehdr.e_shnum) continue;
+        Elf64_Shdr strsh{};
+        std::memcpy(&strsh, bytes.data() + ehdr.e_shoff + static_cast<std::size_t>(sh.sh_link) * ehdr.e_shentsize, sizeof(strsh));
+        if (sh.sh_offset > bytes.size() || sh.sh_size > bytes.size() - sh.sh_offset) return false;
+        if (strsh.sh_offset > bytes.size() || strsh.sh_size > bytes.size() - strsh.sh_offset) return false;
+        const std::size_t count = sh.sh_size / sh.sh_entsize;
+        for (std::size_t s = 0; s < count; ++s) {
+            Elf64_Sym sym{};
+            std::memcpy(&sym, bytes.data() + sh.sh_offset + s * sh.sh_entsize, sizeof(sym));
+            if (sym.st_shndx == SHN_UNDEF || ELF64_ST_TYPE(sym.st_info) != STT_FUNC || sym.st_name >= strsh.sh_size) continue;
+            const char* name = bytes.data() + strsh.sh_offset + sym.st_name;
+            const std::string_view sv(name, ::strnlen(name, strsh.sh_size - sym.st_name));
+            for (std::size_t idx = 0; idx < expected.size(); ++idx) {
+                const auto want = expected[idx];
+                if (sv == want) {
+                    matched[idx] = true;
+                } else if (sv.size() >= want.size() + 2 && sv.substr(0, want.size()) == want && sv.substr(want.size(), 2) == "__") {
+                    std::cerr << "unexpected overloaded JNI symbol: " << sv << "\n";
+                    return false;
+                }
+            }
+        }
+    }
+    for (std::size_t idx = 0; idx < expected.size(); ++idx) {
+        if (!matched[idx]) {
+            std::cerr << "missing dynsym symbol in " << so_path << ": " << expected[idx] << "\n";
+            return false;
+        }
+    }
+    return true;
+}
+
+void test_jdk_dynsym_symbols(const std::string& jdk_lib_dir) {
+    const std::vector<std::string_view> libjava_syms{
+        "Java_java_lang_ProcessImpl_forkAndExec",
+        "Java_java_io_FileInputStream_open0",
+        "Java_java_io_FileOutputStream_open0",
+        "Java_java_io_RandomAccessFile_open0",
+    };
+    const std::vector<std::string_view> libnio_syms{
+        "Java_sun_nio_fs_UnixNativeDispatcher_open0",
+        "Java_sun_nio_fs_UnixNativeDispatcher_openat0",
+        "Java_sun_nio_fs_UnixNativeDispatcher_unlink0",
+        "Java_sun_nio_fs_UnixNativeDispatcher_unlinkat0",
+        "Java_sun_nio_fs_UnixNativeDispatcher_mkdir0",
+        "Java_sun_nio_fs_UnixNativeDispatcher_rmdir0",
+        "Java_sun_nio_fs_UnixNativeDispatcher_rename0",
+        "Java_sun_nio_fs_UnixNativeDispatcher_renameat0",
+        "Java_sun_nio_fs_UnixNativeDispatcher_chmod0",
+        "Java_sun_nio_ch_Net_connect0",
+        "Java_sun_nio_ch_Net_bind0",
+        "Java_sun_nio_ch_UnixDomainSockets_connect0",
+        "Java_sun_nio_ch_UnixDomainSockets_bind0",
+    };
+    assert(check_elf_dynsym(jdk_lib_dir + "/libjava.so", libjava_syms));
+    assert(check_elf_dynsym(jdk_lib_dir + "/libnio.so", libnio_syms));
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
     test_abi_layout();
     test_slot_acquire_publish_clear_release();
     test_concurrent_over_256_threads_dense_tid_dir();
@@ -812,6 +891,9 @@ int main() {
     test_nested_slot_scope_save_restore_2_and_3_levels();
     test_nested_generation_bump_and_invalidation_latch_and_shutdown();
     test_nesting_depth_cap_still_restores_outer_slot();
+    if (argc == 3 && std::string_view(argv[1]) == "--jdk-lib-dir") {
+        test_jdk_dynsym_symbols(argv[2]);
+    }
     std::puts("stack_slot_table_test: PASS");
     return 0;
 }

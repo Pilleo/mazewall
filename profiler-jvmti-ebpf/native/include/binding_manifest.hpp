@@ -120,6 +120,53 @@ public:
         return BindingKind::unsupported;
     }
 
+    [[nodiscard]] static constexpr BindingKind from_jdk_symbol(std::string_view symbol) noexcept {
+        if (symbol == "Java_sun_nio_fs_UnixNativeDispatcher_open0") return BindingKind::unix_open0;
+        if (symbol == "Java_sun_nio_fs_UnixNativeDispatcher_openat0") return BindingKind::unix_openat0;
+        if (symbol == "Java_sun_nio_fs_UnixNativeDispatcher_close0") return BindingKind::unix_close0;
+        if (symbol == "Java_sun_nio_fs_UnixNativeDispatcher_unlink0") return BindingKind::unix_unlink0;
+        if (symbol == "Java_sun_nio_ch_UnixFileDispatcherImpl_read0") return BindingKind::file_read0;
+        if (symbol == "Java_sun_nio_ch_UnixFileDispatcherImpl_write0") return BindingKind::file_write0;
+        if (symbol == "Java_sun_nio_ch_UnixFileDispatcherImpl_closeIntFD") return BindingKind::file_close_int_fd;
+        if (symbol == "Java_sun_nio_ch_SocketDispatcher_read0") return BindingKind::socket_read0;
+        if (symbol == "Java_sun_nio_ch_SocketDispatcher_write0") return BindingKind::socket_write0;
+        if (symbol == "Java_sun_nio_ch_Net_socket0") return BindingKind::net_socket0;
+        if (symbol == "Java_sun_nio_ch_Net_connect0") return BindingKind::net_connect0;
+        if (symbol == "Java_sun_nio_ch_Net_accept") return BindingKind::net_accept;
+        if (symbol == "Java_sun_nio_fs_UnixNativeDispatcher_unlinkat0") return BindingKind::unix_unlinkat0;
+        if (symbol == "Java_sun_nio_fs_UnixNativeDispatcher_mkdir0") return BindingKind::unix_mkdir0;
+        if (symbol == "Java_sun_nio_fs_UnixNativeDispatcher_rmdir0") return BindingKind::unix_rmdir0;
+        if (symbol == "Java_sun_nio_fs_UnixNativeDispatcher_rename0") return BindingKind::unix_rename0;
+        if (symbol == "Java_sun_nio_fs_UnixNativeDispatcher_renameat0") return BindingKind::unix_renameat0;
+        if (symbol == "Java_sun_nio_fs_UnixNativeDispatcher_chmod0") return BindingKind::unix_chmod0;
+        if (symbol == "Java_sun_nio_fs_UnixNativeDispatcher_stat0") return BindingKind::unix_stat0;
+        if (symbol == "Java_sun_nio_fs_UnixNativeDispatcher_lstat0") return BindingKind::unix_lstat0;
+        if (symbol == "Java_sun_nio_fs_UnixNativeDispatcher_access0") return BindingKind::unix_access0;
+        if (symbol == "Java_sun_nio_ch_Net_bind0") return BindingKind::net_bind0;
+        if (symbol == "Java_sun_nio_ch_DatagramChannelImpl_send0") return BindingKind::datagram_send0;
+        if (symbol == "Java_java_io_FileInputStream_open0") return BindingKind::fis_open0;
+        if (symbol == "Java_java_io_FileOutputStream_open0") return BindingKind::fos_open0;
+        if (symbol == "Java_java_lang_ProcessImpl_forkAndExec") return BindingKind::process_fork_and_exec;
+        if (symbol == "Java_java_io_RandomAccessFile_open0") return BindingKind::raf_open0;
+        if (symbol == "Java_sun_nio_ch_UnixDomainSockets_connect0") return BindingKind::unix_domain_connect0;
+        if (symbol == "Java_sun_nio_ch_UnixDomainSockets_bind0") return BindingKind::unix_domain_bind0;
+        return BindingKind::unsupported;
+    }
+
+    [[nodiscard]] static constexpr std::string_view expected_jdk_library(BindingKind kind) noexcept {
+        switch (kind) {
+        case BindingKind::fis_open0:
+        case BindingKind::fos_open0:
+        case BindingKind::raf_open0:
+        case BindingKind::process_fork_and_exec:
+            return "libjava.so";
+        case BindingKind::unsupported:
+            return "";
+        default:
+            return "libnio.so";
+        }
+    }
+
     [[nodiscard]] static constexpr std::size_t index(BindingKind kind) noexcept {
         return kind == BindingKind::unsupported ? supported_bindings.size() : static_cast<std::size_t>(kind) - 1;
     }
