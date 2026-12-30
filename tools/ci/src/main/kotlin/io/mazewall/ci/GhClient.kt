@@ -64,6 +64,7 @@ internal interface GitHubApiClient {
     fun countActiveRuns(
         repo: String,
         branch: String,
+        excludeRunId: Long? = null,
     ): Result<Int>
 
     fun listWorkflowRuns(
@@ -231,20 +232,36 @@ internal class GhCliClient(
 
     override fun countActiveRuns(
         repo: String,
-        branch: String,
+        @Suppress("UNUSED_PARAMETER") branch: String,
+        excludeRunId: Long?,
     ): Result<Int> {
         var total = 0
         for (status in listOf("in_progress", "queued")) {
-            val outcome = runGh("api", "repos/$repo/actions/workflows/ci.yml/runs?branch=$branch&status=$status&per_page=1")
+            val outcome = runGh("api", "repos/$repo/actions/runs?status=$status&per_page=100")
             if (outcome.exitCode != 0) {
                 return Result.failure(IllegalStateException(formatGhError("list $status runs", outcome)))
             }
             val text = decodeStrictUtf8(outcome.stdout).getOrElse { return Result.failure(it) }
             val root = JsonParser.asMap(JsonParser.parse(text).getOrElse { return Result.failure(it) })
-                ?: return Result.failure(IllegalStateException("Expected JSON object from workflows/ci.yml/runs?status=$status"))
-            val count = JsonParser.intField(root, "total_count")
-                ?: return Result.failure(IllegalStateException("Missing total_count from workflows/ci.yml/runs?status=$status"))
-            total += count
+                ?: return Result.failure(IllegalStateException("Expected JSON object from actions/runs?status=$status"))
+            val rawRuns = JsonParser.asList(root["workflow_runs"])
+                ?: return Result.failure(IllegalStateException("Missing workflow_runs from actions/runs?status=$status"))
+            val totalCount = JsonParser.intField(root, "total_count")
+                ?: return Result.failure(IllegalStateException("Missing total_count from actions/runs?status=$status"))
+            var active = 0
+            for (rawRun in rawRuns) {
+                val item = JsonParser.asMap(rawRun) ?: continue
+                val path = JsonParser.stringField(item, "path").orEmpty()
+                val name = JsonParser.stringField(item, "name").orEmpty()
+                val id = JsonParser.longField(item, "id")
+                val isSelf = excludeRunId != null && id == excludeRunId
+                val isCleanup = path == ".github/workflows/cache-cleanup.yml" || name == "Cleanup Closed PR Caches"
+                if (!isSelf && !isCleanup) {
+                    active++
+                }
+            }
+            val overflow = (totalCount - rawRuns.size).coerceAtLeast(0)
+            total += active + overflow
         }
         return Result.success(total)
     }

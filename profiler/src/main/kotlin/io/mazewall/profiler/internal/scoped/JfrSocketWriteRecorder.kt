@@ -2,6 +2,7 @@ package io.mazewall.profiler.internal.scoped
 
 import io.mazewall.platform.fd.Retireable
 import java.time.Instant
+import java.util.concurrent.atomic.AtomicLong
 
 internal data class JfrSocketWriteEvent(
     val startTime: Instant,
@@ -37,6 +38,10 @@ internal interface JfrBackend : Retireable {
  * when `jdk.jfr` is absent from the boot module layer.
  */
 internal object JfrSocketWriteRecorder {
+    val tempFilePrefix: String = "mazewall-sbob-jfr-${ProcessHandle.current().pid()}-"
+
+    private val totalDumps = AtomicLong(0L)
+
     private val jfrModulePresent: Boolean by lazy {
         ModuleLayer.boot().findModule("jdk.jfr").isPresent
     }
@@ -74,7 +79,13 @@ internal object JfrSocketWriteRecorder {
         backend?.markScopeEnd(scopeSeq)
     }
 
-    fun dumpScope(scopeSeq: Long): JfrWindowDump? = backend?.dumpScope(scopeSeq)
+    fun dumpCount(): Long = totalDumps.get()
+
+    fun dumpScope(scopeSeq: Long): JfrWindowDump? {
+        val active = backend ?: return null
+        totalDumps.incrementAndGet()
+        return active.dumpScope(scopeSeq)
+    }
 
     fun releaseScope() {
         backend?.releaseScope()

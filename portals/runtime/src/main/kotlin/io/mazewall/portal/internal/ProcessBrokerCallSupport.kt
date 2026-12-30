@@ -15,6 +15,7 @@ import io.mazewall.portal.PortalTimeoutException
 import io.mazewall.portal.PortalWorkerCrashReport
 import io.mazewall.portal.ProcessBroker
 import io.mazewall.portal.SlotRetirementReason
+import io.mazewall.portal.spi.PortalAdmissionTimeoutException
 import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.spi.PortalGrantTransfer
 import io.mazewall.portal.spi.PortalIncompleteFrameException
@@ -361,7 +362,7 @@ internal const val MAX_CRASH_REASON_CHARS = 512
 internal fun isPeerDeathTransportFailure(cause: Throwable): Boolean =
     cause is PortalPeerClosedException ||
         cause is EOFException ||
-        (cause is IOException && cause !is PortalReadTimeoutException && cause !is PortalIncompleteFrameException)
+        (cause is IOException && cause !is PortalReadTimeoutException && cause !is PortalAdmissionTimeoutException && cause !is PortalIncompleteFrameException)
 
 internal fun isHostReplyBudgetDenial(cause: Throwable): Boolean = cause is PortalCallException && cause.isHostBudgetDenial
 
@@ -369,7 +370,7 @@ internal fun recycleReasonFor(
     processAlive: Boolean,
     cause: Throwable,
 ): RecycleReason =
-    if (processAlive && (cause is PortalReadTimeoutException || isHostReplyBudgetDenial(cause))) {
+    if (processAlive && (cause is PortalReadTimeoutException || cause is PortalAdmissionTimeoutException || isHostReplyBudgetDenial(cause))) {
         RecycleReason.CALLER_TIMEOUT
     } else {
         RecycleReason.WORKER_FAILURE
@@ -396,6 +397,12 @@ internal fun buildRpcTransportException(
         is PortalReadTimeoutException ->
             PortalTimeoutException(
                 message = "portal RPC timed out waiting for worker reply",
+                evidence = PortalInvocationEvidence.UNKNOWN_COMPLETION,
+                cause = cause,
+            ).also { timeout -> crash?.let(timeout::attachWorkerCrash) }
+        is PortalAdmissionTimeoutException ->
+            PortalTimeoutException(
+                message = "portal RPC timed out waiting for channel admission",
                 evidence = PortalInvocationEvidence.UNKNOWN_COMPLETION,
                 cause = cause,
             ).also { timeout -> crash?.let(timeout::attachWorkerCrash) }

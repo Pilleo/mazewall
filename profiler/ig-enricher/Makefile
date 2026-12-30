@@ -46,7 +46,7 @@ gadget: deps
 	@mkdir -p build/gadget internal/igrunner/embed "$(IG_HOME)"
 	@set -e; if [ ! -s "$(EMBED_TAR)" ] || [ gadgets/mw-jvm-syscalls/program.bpf.c -nt "$(EMBED_TAR)" ] || [ gadgets/mw-jvm-syscalls/gadget.yaml -nt "$(EMBED_TAR)" ] || [ Makefile -nt "$(EMBED_TAR)" ] || [ cmd/prepare-ig/main.go -nt "$(EMBED_TAR)" ]; then \
 		rm -f "$(EMBED_TAR)"; \
-		CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO_RUN) build \
+		CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOCACHE="$(CURDIR)/build/gadget-gocache" $(GO_RUN) build \
 			-modfile build/ig-enricher.go.mod -trimpath -buildvcs=false \
 			-o build/mw-gadget-build ./cmd/mw-gadget-build; \
 		HOME="$(IG_HOME)" \
@@ -74,7 +74,8 @@ vuln: gadget
 	@if ! $(GO_RUN) --exec sh -c 'command -v govulncheck >/dev/null 2>&1'; then \
 		$(GO_RUN) install golang.org/x/vuln/cmd/govulncheck@v1.11.0; \
 	fi
-	GOFLAGS="-modfile=build/ig-enricher.go.mod -mod=readonly" $(GO_RUN) --exec govulncheck ./...
+	# Match build tags/GOOS/GOARCH of shipped binaries; ./cmd/mw-gadget-build is compile-checked in unit.
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOFLAGS="-modfile=build/ig-enricher.go.mod -mod=readonly -trimpath -buildvcs=false" $(GO_RUN) --exec govulncheck io.mazewall/enricher-core/... ./cmd/mw-ig-enricher ./cmd/prepare-ig ./internal/...
 
 build: gadget
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO_RUN) build \

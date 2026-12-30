@@ -42,6 +42,55 @@ internal interface SamplePortalContract {
     fun ping(input: String): String
 }
 
+internal fun discoverOrSynthesizeRuntimeModules(
+    dir: Path,
+    containmentPolicy: PortalContainmentPolicy = PortalContainmentPolicy.LinuxKernelStrict,
+    cacheDirectory: Path? = null,
+): List<Path> =
+    if (System.getProperty("io.mazewall.test") == "true" &&
+        !System.getProperty("io.mazewall.portal.worker.classpath").isNullOrBlank()
+    ) {
+        PortalClasspath.discoverRuntimeModules(containmentPolicy, cacheDirectory)
+    } else {
+        buildSyntheticRuntimeModuleJars(dir)
+    }
+
+internal fun buildSyntheticRuntimeModuleJars(dir: Path): List<Path> {
+    Files.createDirectories(dir)
+    val names =
+        listOf(
+            "io.mazewall.platform",
+            "io.mazewall.enforcer",
+            "io.mazewall.portal.runtime",
+            "io.mazewall.portal.worker",
+            "kotlin.stdlib",
+        )
+    return names.map { name ->
+        val moduleInfoBytes =
+            ClassFile.of().build(ClassDesc.ofInternalName("module-info")) { cb ->
+                cb.withFlags(ClassFile.ACC_MODULE)
+                cb.with(
+                    ModuleAttribute.of(ModuleDesc.of(name)) { mb ->
+                        mb.requires(ModuleDesc.of("java.base"), ClassFile.ACC_MANDATED, null)
+                    },
+                )
+            }
+        val out = ByteArrayOutputStream()
+        JarOutputStream(out).use { jar ->
+            val manifest = Manifest().apply { mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0" }
+            jar.putNextEntry(JarEntry("META-INF/MANIFEST.MF"))
+            manifest.write(jar)
+            jar.closeEntry()
+            jar.putNextEntry(JarEntry("module-info.class"))
+            jar.write(moduleInfoBytes)
+            jar.closeEntry()
+        }
+        val jarPath = Files.write(dir.resolve("$name-1.0.0.jar"), out.toByteArray())
+        Files.setPosixFilePermissions(jarPath, PosixPathTrust.READ_ONLY_OWNER_FILE_PERMISSIONS)
+        jarPath
+    }
+}
+
 internal class PortalClasspathTest {
     @Test
     fun `snapshotDirectory produces deterministic 0400 JAR and reuses inode`(
@@ -329,6 +378,15 @@ internal class PortalClasspathTest {
     fun `resolve snapshots exploded directory and never passes raw directory to guestClasspath`(
         @TempDir tempDir: Path,
     ) {
+        val modulesDir = Files.createDirectories(tempDir.resolve("modules"))
+        val packagedModules =
+            MAZEWALL_RUNTIME_MODULE_NAMES.dropLast(1).map { name ->
+                val jarPath = Files.write(modulesDir.resolve("$name-1.0.0.jar"), buildNamedModuleJarBytes(name))
+                Files.setPosixFilePermissions(jarPath, PosixPathTrust.READ_ONLY_OWNER_FILE_PERMISSIONS)
+                jarPath
+            }
+        val explodedModule = Files.createDirectories(tempDir.resolve("exploded-module"))
+        Files.write(explodedModule.resolve("module-info.class"), buildModuleInfoBytes(MAZEWALL_RUNTIME_MODULE_NAMES.last()))
         val exploded = Files.createDirectories(tempDir.resolve("exploded-impl"))
         Files.createDirectories(exploded.resolve("com/example"))
         Files.writeString(exploded.resolve("com/example/Impl.txt"), "impl")
@@ -337,7 +395,7 @@ internal class PortalClasspathTest {
         val resolved =
             PortalClasspath.resolve(
                 contract = SamplePortalContract::class.java,
-                configured = listOf(exploded),
+                configured = packagedModules + listOf(explodedModule, exploded),
                 containmentPolicy = PortalContainmentPolicy.LinuxKernelStrict,
                 cacheDirectory = cache,
             )
@@ -345,7 +403,9 @@ internal class PortalClasspathTest {
         assertTrue(resolved.guestClasspath.none { Files.isDirectory(it, NOFOLLOW_LINKS) })
         assertTrue(resolved.guestClasspath.none { it.toRealPath() == exploded.toRealPath() })
         assertTrue(resolved.guestClasspath.all { it.toString().endsWith(".jar") })
-        assertTrue(resolved.modulePath.size == 5)
+        assertEquals(5, resolved.modulePath.size)
+        assertTrue(resolved.modulePath.none { Files.isDirectory(it, NOFOLLOW_LINKS) })
+        assertTrue(resolved.modulePath.all { it.toString().endsWith(".jar") })
     }
 
     @Test
@@ -722,16 +782,18 @@ internal class PortalClasspathTest {
         }
     }
 
+    private fun buildModuleInfoBytes(moduleName: String): ByteArray =
+        ClassFile.of().build(ClassDesc.ofInternalName("module-info")) { cb ->
+            cb.withFlags(ClassFile.ACC_MODULE)
+            cb.with(
+                ModuleAttribute.of(ModuleDesc.of(moduleName)) { mb ->
+                    mb.requires(ModuleDesc.of("java.base"), ClassFile.ACC_MANDATED, null)
+                },
+            )
+        }
+
     private fun buildNamedModuleJarBytes(moduleName: String): ByteArray {
-        val moduleInfoBytes =
-            ClassFile.of().build(ClassDesc.ofInternalName("module-info")) { cb ->
-                cb.withFlags(ClassFile.ACC_MODULE)
-                cb.with(
-                    ModuleAttribute.of(ModuleDesc.of(moduleName)) { mb ->
-                        mb.requires(ModuleDesc.of("java.base"), ClassFile.ACC_MANDATED, null)
-                    },
-                )
-            }
+        val moduleInfoBytes = buildModuleInfoBytes(moduleName)
         val out = ByteArrayOutputStream()
         JarOutputStream(out).use { jar ->
             val manifest = Manifest().apply { mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0" }
@@ -760,5 +822,15 @@ internal class PortalClasspathTest {
             jar.closeEntry()
         }
         return out.toByteArray()
+    }
+
+    private companion object {
+        val MAZEWALL_RUNTIME_MODULE_NAMES =
+            listOf(
+                "io.mazewall.platform",
+                "io.mazewall.enforcer",
+                "io.mazewall.portal.runtime",
+                "io.mazewall.portal.worker",
+            )
     }
 }

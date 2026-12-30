@@ -72,7 +72,21 @@ internal class MazewallProfileManager private constructor(
         synchronized(stateLock) { check(publicationPath == null) { "profile publication already started" } }
         return executorOwner.ownProfiling(raw) { acquired ->
             val wrapper = createWrapper()
-            acquired.attach(wrapper, wrapper::shutdown)
+            acquired.attach(wrapper) {
+                wrapper.shutdown()
+                var interrupted = false
+                try {
+                    while (true) {
+                        try {
+                            if (wrapper.awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS)) break
+                        } catch (_: InterruptedException) {
+                            interrupted = true
+                        }
+                    }
+                } finally {
+                    if (interrupted) Thread.currentThread().interrupt()
+                }
+            }
             collectors += wrapper::snapshot
         }
     }

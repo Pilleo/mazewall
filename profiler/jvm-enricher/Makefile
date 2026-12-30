@@ -50,7 +50,7 @@ vuln: deps bpf
 	@if ! $(GO_RUN) --exec sh -c 'command -v govulncheck >/dev/null 2>&1'; then \
 		$(GO_RUN) install golang.org/x/vuln/cmd/govulncheck@v1.11.0; \
 	fi
-	GOFLAGS="-modfile=build/enricher.go.mod -mod=readonly" $(GO_RUN) --exec govulncheck ./...
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOFLAGS="-modfile=build/enricher.go.mod -mod=readonly -trimpath -buildvcs=false" $(GO_RUN) --exec govulncheck io.mazewall/enricher-core/... ./...
 
 build: deps bpf
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO_RUN) build \

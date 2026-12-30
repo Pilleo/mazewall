@@ -240,7 +240,7 @@ internal class PortalClasspathZeroPlumbingTest {
         Files.writeString(kotlinMain.resolve("sibling/demo/KotlinSibling.txt"), "kotlin-side")
         Files.writeString(resourcesMain.resolve("app-resource.properties"), "mode=strict")
 
-        val runtimeModules = PortalClasspath.discoverRuntimeModules()
+        val runtimeModules = discoverOrSynthesizeRuntimeModules(tempDir.resolve("synthetic-modules"))
         URLClassLoader(arrayOf(javaMain.toUri().toURL()), PortalClasspathZeroPlumbingTest::class.java.classLoader).use { loader ->
             val contractClass = loader.loadClass("sibling.demo.SiblingContract")
             val resolved =

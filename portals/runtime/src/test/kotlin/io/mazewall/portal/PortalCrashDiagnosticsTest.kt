@@ -26,6 +26,7 @@ import io.mazewall.portal.internal.callAdmittedWithDispatch
 import io.mazewall.portal.internal.isPeerDeathTransportFailure
 import io.mazewall.portal.internal.recycleReasonFor
 import io.mazewall.portal.internal.wrapWorkerStartupFailure
+import io.mazewall.portal.spi.PortalAdmissionTimeoutException
 import io.mazewall.portal.spi.PortalChannel
 import io.mazewall.portal.spi.PortalIncompleteFrameException
 import io.mazewall.portal.spi.PortalPeerClosedException
@@ -355,6 +356,7 @@ class PortalCrashDiagnosticsTest {
         assertTrue(isPeerDeathTransportFailure(EOFException("eof")))
         assertTrue(isPeerDeathTransportFailure(IOException("reset")))
         assertFalse(isPeerDeathTransportFailure(PortalReadTimeoutException()))
+        assertFalse(isPeerDeathTransportFailure(PortalAdmissionTimeoutException()))
         assertFalse(isPeerDeathTransportFailure(PortalIncompleteFrameException()))
         assertFalse(isPeerDeathTransportFailure(PortalMalformedPayloadException("bad")))
 
@@ -492,6 +494,10 @@ class PortalCrashDiagnosticsTest {
         assertTrue(partialTimeout is PortalTimeoutException, "expected PortalTimeoutException, got ${partialTimeout::class.java}")
         assertEquals(PortalInvocationEvidence.UNKNOWN_COMPLETION, partialTimeout.evidence)
 
+        val admissionTimeout = buildRpcTransportException(PortalAdmissionTimeoutException(), crash = null)
+        assertTrue(admissionTimeout is PortalTimeoutException, "expected PortalTimeoutException, got ${admissionTimeout::class.java}")
+        assertEquals(PortalInvocationEvidence.UNKNOWN_COMPLETION, admissionTimeout.evidence)
+
         val endpoint = PrivateUnixEndpoint.create(RealProcessLauncher, "mw-seq-timeout-", "portal.sock")
         val server = RealSocketManager.createUnixServer(endpoint.path)
         val client = RealSocketManager.connect(endpoint.path)
@@ -546,6 +552,20 @@ class PortalCrashDiagnosticsTest {
                 }
             assertEquals(PortalInvocationEvidence.UNKNOWN_COMPLETION, thrown.evidence)
             assertEquals(listOf(RecycleReason.CALLER_TIMEOUT), recycled.toList())
+
+            val admissionThrown =
+                assertFailsWith<PortalTimeoutException> {
+                    callAdmittedWithDispatch(
+                        context = ctx,
+                        method = PortalMethod.Echo,
+                        payload = byteArrayOf(1, 2),
+                        fds = emptyList(),
+                        decodeReply = { it },
+                        deadline = Deadline.afterMillis(0L),
+                    )
+                }
+            assertEquals(PortalInvocationEvidence.UNKNOWN_COMPLETION, admissionThrown.evidence)
+            assertEquals(listOf(RecycleReason.CALLER_TIMEOUT, RecycleReason.CALLER_TIMEOUT), recycled.toList())
         } finally {
             workerChannel.retire()
             brokerChannel.retire()

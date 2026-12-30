@@ -8,7 +8,7 @@ on:
         types: [completed]
         branches: [master]
     schedule:
-        - cron: '0 * * * *'
+        - cron: '11 * * * *'
     workflow_dispatch:
         inputs:
             dry_run:

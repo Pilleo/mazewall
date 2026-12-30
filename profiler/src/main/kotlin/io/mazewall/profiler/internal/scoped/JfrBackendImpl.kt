@@ -19,7 +19,7 @@ import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
 
 /** Factory isolated in its own file so `jdk.jfr` classes are verified only when `jdk.jfr` is present. */
-internal fun createJfrBackend(): JfrBackend = JfrBackendImpl()
+internal fun createJfrBackend(tmpDirSupplier: () -> Path = { Path.of(System.getProperty("java.io.tmpdir", "/tmp")) }): JfrBackend = JfrBackendImpl(tmpDirSupplier)
 
 internal fun <T : AutoCloseable> configureAndStartRecording(
     recording: T,
@@ -104,7 +104,9 @@ internal object JfrFenceFilter {
             .maxOrNull()
 }
 
-private class JfrBackendImpl : JfrBackend {
+private class JfrBackendImpl(
+    private val tmpDirSupplier: () -> Path,
+) : JfrBackend {
     private val lock = Any()
     private val activeScopes = AtomicInteger(0)
     private val dumpsSinceRotation = AtomicInteger(0)
@@ -124,7 +126,7 @@ private class JfrBackendImpl : JfrBackend {
 
     override fun dumpScope(scopeSeq: Long): JfrWindowDump? {
         val current = synchronized(lock) { recording }
-        val tmpDir = Path.of(System.getProperty("java.io.tmpdir", "/tmp"))
+        val tmpDir = tmpDirSupplier()
         var tmp: Path? = null
         return try {
             val file = createPrivateTempJfrFile(tmpDir)
@@ -166,9 +168,9 @@ private class JfrBackendImpl : JfrBackend {
     private fun createPrivateTempJfrFile(tmpDir: Path): Path =
         try {
             val attrs = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))
-            Files.createTempFile(tmpDir, "mazewall-sbob-jfr-", ".jfr", attrs)
+            Files.createTempFile(tmpDir, JfrSocketWriteRecorder.tempFilePrefix, ".jfr", attrs)
         } catch (_: UnsupportedOperationException) {
-            Files.createTempFile(tmpDir, "mazewall-sbob-jfr-", ".jfr")
+            Files.createTempFile(tmpDir, JfrSocketWriteRecorder.tempFilePrefix, ".jfr")
         }
 
     private fun emitFence(

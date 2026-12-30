@@ -127,6 +127,15 @@ class CiMainTest {
         assertEquals("o/r", pruneCmd.repo)
         assertEquals("main", pruneCmd.branch)
         assertTrue(pruneCmd.apply)
+        assertEquals(null, pruneCmd.minAgeMinutes)
+
+        val explicitAgeCmd =
+            CiMain.parseArgs(
+                arrayOf("prune-caches", "--min-age-minutes", "5"),
+                repo.root,
+                errWriter,
+            ) as CiCommand.PruneCaches
+        assertEquals(5L, explicitAgeCmd.minAgeMinutes)
 
         val perfCmd =
             CiMain.parseArgs(

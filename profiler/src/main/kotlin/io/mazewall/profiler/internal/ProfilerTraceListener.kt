@@ -24,9 +24,9 @@ import io.mazewall.profiler.internal.engine.PROTOCOL_ACK_BYTE
 import java.io.BufferedInputStream
 import java.io.DataInputStream
 import java.io.InputStream
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import java.util.logging.Logger
 
@@ -111,7 +111,6 @@ internal class ProfilerTraceListener(
     private val runtimeRef = AtomicReference(ListenerRuntimeState())
     private val workerThread: Thread? get() = runtimeRef.get().worker
     private val collectorThread: Thread? get() = runtimeRef.get().collector
-    private val collectionOutcome: CollectionOutcome get() = runtimeRef.get().collectionOutcome
     private val threadCleanupOutcome: SeccompCleanupOutcome get() = runtimeRef.get().threadCleanupOutcome
 
     /** Closes the socket descriptor at most once via [socketCloseLock] to prevent native double-close. */
@@ -205,7 +204,7 @@ internal class ProfilerTraceListener(
     fun start(reportStartup: ListenerStartupReporter) {
         check(drainLifecycle == DrainLifecycle.RUNNING) { "Listener is already closed" }
 
-        val coordinator = StartupCoordinator(reportStartup)
+        val coordinator = ListenerStartupCoordinator(reportStartup)
         val arenaRef = AtomicReference<NativeArena?>()
         var readerStarted = false
         ResourceRetirement.runWithFailureRollback(
@@ -217,14 +216,14 @@ internal class ProfilerTraceListener(
                     startupHooks.startThread("trace-listener-${socketFd.value}") {
                         runReaderWorker(inputStream, allocatedArena, coordinator::report)
                     }
-                runtimeRef.updateAndGet { it.copy(worker = startedWorker) }
+                runtimeRef.updateAndGet { it.copy(worker = startedWorker, workerStarted = true) }
                 readerStarted = true
 
                 val startedCollector =
                     startupHooks.startThread("trace-collector-${socketFd.value}") {
                         runCollectorWorker()
                     }
-                runtimeRef.updateAndGet { it.copy(collector = startedCollector) }
+                runtimeRef.updateAndGet { it.copy(collector = startedCollector, collectorStarted = true) }
                 if (coordinator.markSettled()) {
                     reportStartup(SeccompListenerStartup.Ready)
                 }
@@ -246,62 +245,6 @@ internal class ProfilerTraceListener(
                 }
             },
         )
-    }
-
-    private class StartupCoordinator(
-        private val reportStartup: ListenerStartupReporter,
-    ) {
-        private val flags = AtomicInteger(0)
-
-        fun report(status: SeccompListenerStartup) {
-            val emit =
-                when (status) {
-                    is SeccompListenerStartup.Ready -> updateFlagsForReady()
-                    is SeccompListenerStartup.Failed -> updateFlagsForFailure()
-                }
-            if (emit) reportStartup(status)
-        }
-
-        private fun updateFlagsForReady(): Boolean {
-            while (true) {
-                val cur = flags.get()
-                if (cur and (FLAG_READY_PENDING or FLAG_FAILED or FLAG_REPORTED) != 0) return false
-                val next = if (cur and FLAG_SETTLED != 0) cur or FLAG_REPORTED else cur or FLAG_READY_PENDING
-                if (flags.compareAndSet(cur, next)) return next and FLAG_REPORTED != 0
-            }
-        }
-
-        private fun updateFlagsForFailure(): Boolean {
-            while (true) {
-                val cur = flags.get()
-                if (cur and FLAG_REPORTED != 0) return false
-                if (flags.compareAndSet(cur, cur or FLAG_REPORTED)) return true
-            }
-        }
-
-        fun markSettled(): Boolean {
-            while (true) {
-                val cur = flags.get()
-                if (cur and (FLAG_SETTLED or FLAG_FAILED or FLAG_REPORTED) != 0) return false
-                val next = if (cur and FLAG_READY_PENDING != 0) cur or FLAG_REPORTED else cur or FLAG_SETTLED
-                if (flags.compareAndSet(cur, next)) return next and FLAG_REPORTED != 0
-            }
-        }
-
-        fun markFailed() {
-            while (true) {
-                val cur = flags.get()
-                if (cur and FLAG_REPORTED != 0) return
-                if (flags.compareAndSet(cur, cur or FLAG_FAILED)) return
-            }
-        }
-
-        private companion object {
-            const val FLAG_SETTLED = 1
-            const val FLAG_READY_PENDING = 2
-            const val FLAG_REPORTED = 4
-            const val FLAG_FAILED = 8
-        }
     }
 
     // SUPPRESSION-RATIONALE: [worker-boundary] Preserve worker/cleanup fatal errors after independent arena close and latch countdown.
@@ -411,27 +354,33 @@ internal class ProfilerTraceListener(
         return transitioned
     }
 
-    /** Joins reader and collector threads without closing the socket FD; wakes blocked reads via shutdown(SHUT_RDWR) on timeout. */
+    /** Joins reader and collector threads with single-flight ownership; wakes blocked reads via shutdown(SHUT_RDWR) on timeout. */
     internal fun joinThreadsForDrain() {
-        if (workerThread == null && collectorThread == null) return
-        var workerJoined = false
-        var collectorJoined = false
-        workerThread?.let {
-            workerJoined = joinThreadForDrain(it, "listener", INTERRUPT_JOIN_TIMEOUT_MS, wakeSocket = true)
-        }
-        collectorThread?.let {
-            collectorJoined = joinThreadForDrain(it, "collector", postInterruptJoinMs = null, wakeSocket = false)
-        }
-        val complete = workerJoined &&
-            collectorJoined &&
-            collectionOutcome == CollectionOutcome.DRAINED &&
-            droppedEvents == 0 &&
-            state is TraceListenerState.Drained
-        runtimeRef.updateAndGet {
-            it.copy(
-                drainComplete = complete,
-                droppedEvents = if (!collectorJoined) it.droppedEvents + 1 else it.droppedEvents,
-            )
+        val candidate = CompletableFuture<Unit>()
+        val acquisition = acquireDrainSlot(runtimeRef, candidate)
+        val snapshot =
+            when (acquisition) {
+                DrainAcquisition.Unstarted -> return
+                is DrainAcquisition.Await -> {
+                    awaitDrainFuture(acquisition.future)
+                    return
+                }
+                is DrainAcquisition.Owned -> acquisition.snapshot
+            }
+        try {
+            val workerOutcome =
+                snapshot.worker?.let {
+                    joinThreadForDrain(it, "listener", INTERRUPT_JOIN_TIMEOUT_MS, wakeSocket = true)
+                } ?: resolveRetainedDrainOutcome(snapshot.workerStarted, workerTerminatedLatch.count == 0L)
+            val collectorOutcome =
+                snapshot.collector?.let {
+                    joinThreadForDrain(it, "collector", postInterruptJoinMs = null, wakeSocket = false)
+                } ?: resolveRetainedDrainOutcome(snapshot.collectorStarted, collectorTerminatedLatch.count == 0L)
+            recordDrainCompletion(runtimeRef, snapshot, workerOutcome, collectorOutcome, eventQueue.droppedCount)
+        } finally {
+            // Clear activeDrain before completing the future so waking waiters observe settled state.
+            runtimeRef.updateAndGet { it.copy(activeDrain = null) }
+            val _ = candidate.complete(Unit)
         }
     }
 
@@ -497,7 +446,7 @@ internal class ProfilerTraceListener(
         label: String,
         postInterruptJoinMs: Long?,
         wakeSocket: Boolean,
-    ): Boolean =
+    ): ThreadDrainOutcome =
         try {
             thread.join(JOIN_TIMEOUT_MS)
             if (thread.isAlive) {
@@ -512,13 +461,13 @@ internal class ProfilerTraceListener(
                 if (postInterruptJoinMs != null) {
                     thread.join(postInterruptJoinMs)
                 }
-                false
+                ThreadDrainOutcome.TIMED_OUT
             } else {
-                true
+                ThreadDrainOutcome.JOINED
             }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
-            false
+            ThreadDrainOutcome.CALLER_INTERRUPTED
         }
 
     // SUPPRESSION-RATIONALE: [host-boundary] Report command write failures as TraceCommandWriteResult.Threw to callers.
@@ -748,46 +697,5 @@ internal class ProfilerTraceListener(
             is TraceEvent.FsMutation,
             -> fallback
         }
-    }
-}
-
-private fun logCommandWrite(
-    logger: Logger,
-    result: TraceCommandWriteResult,
-) {
-    when (result) {
-        TraceCommandWriteResult.Written -> Unit
-        is TraceCommandWriteResult.NativeFailure -> logger.fine("Failed to send pass-through command: errno=${result.errno}")
-        is TraceCommandWriteResult.ShortWrite -> logger.fine("Failed to send pass-through command: bytes=${result.bytes}")
-        is TraceCommandWriteResult.Threw -> logger.fine("Failed to send pass-through command: ${result.cause.javaClass.simpleName}")
-    }
-}
-
-private data class DecodedTraceEvent(
-    val event: TraceEvent,
-    val diagnosticRecord: BenchmarkRawSyscallDiagnostics.Record?,
-)
-
-internal sealed interface TraceCommandWriteResult {
-    data object Written : TraceCommandWriteResult
-
-    data class NativeFailure(
-        val errno: Int,
-    ) : TraceCommandWriteResult
-
-    data class Threw(
-        val cause: Exception,
-    ) : TraceCommandWriteResult
-
-    data class ShortWrite(
-        val bytes: Long,
-    ) : TraceCommandWriteResult
-
-    companion object {
-        fun from(result: LinuxNative.SyscallResult<Long, *>): TraceCommandWriteResult =
-            when (result) {
-                is LinuxNative.SyscallResult.Success -> if (result.value == 1L) Written else ShortWrite(result.value)
-                is LinuxNative.SyscallResult.Error -> NativeFailure(result.errno)
-            }
     }
 }
