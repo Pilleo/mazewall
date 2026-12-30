@@ -144,8 +144,110 @@ class XrayReportAggregatorTest {
         val symlink = tmp.resolve("link.json")
         Files.createSymbolicLink(symlink, realJson)
         assertEquals(
-            ExitCode.ERR_INVALID_INPUT,
+            ExitCode.ERR_INVALID_CONFIGURATION,
             assertThrows(SbobFailureException::class.java) { XrayReportAggregator.aggregateJsonFiles(listOf(symlink)) }.exitCode,
+        )
+
+        val realDir = Files.createDirectories(tmp.resolve("real-dir"))
+        val dirReport = realDir.resolve("r.json")
+        Files.writeString(dirReport, withPrefixes.toJson())
+        val symDir = tmp.resolve("sym-dir")
+        Files.createSymbolicLink(symDir, realDir)
+        assertEquals(
+            ExitCode.ERR_INVALID_CONFIGURATION,
+            assertThrows(SbobFailureException::class.java) {
+                XrayReportAggregator.aggregateJsonFiles(listOf(symDir.resolve("r.json")))
+            }.exitCode,
+        )
+        assertEquals(
+            ExitCode.ERR_INVALID_CONFIGURATION,
+            assertThrows(SbobFailureException::class.java) {
+                XrayReportAggregator.aggregateJsonFiles(listOf(symDir.resolve("../real-dir/r.json")))
+            }.exitCode,
+        )
+    }
+
+    @Test
+    fun `strips reachability on mixed merges handles imageContext rejects negative counts and sorts gaps totally`() {
+        val sha = "1".repeat(64)
+        val appWitness = XrayWitness("JVM_EFFECT_PROCESS_EXEC", "A#m", "exec", reachability = XrayReachability.APP_REACHABLE)
+        val withApp =
+            XrayReport(
+                subjectName = "app",
+                completeness = XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS,
+                appPackagePrefixes = listOf("com.acme"),
+                imageContext = XrayImageContext(imageFormat = "oci", runsAsRoot = true, nonJvmFileCount = 2),
+                artifacts =
+                    listOf(
+                        XrayArtifactReport(
+                            id = "com.acme:shared",
+                            sha256 = sha,
+                            location = "shared.jar",
+                            effects = listOf(JvmEffect.JVM_EFFECT_PROCESS_EXEC),
+                            appReachableEffects = setOf(JvmEffect.JVM_EFFECT_PROCESS_EXEC),
+                            witnesses = listOf(appWitness),
+                        ),
+                    ),
+                guaranteeGaps =
+                    listOf(
+                        XrayGuaranteeGap(
+                            XrayGuaranteeGapCode.ISOLATED_PER_JAR_ANALYSIS,
+                            XrayGuaranteeGapSeverity.LIMITATION,
+                            "<scan>",
+                            "w",
+                            "i",
+                            sampleWitnesses = listOf("a\u0000b"),
+                        ),
+                    ),
+            )
+        val libOnly =
+            XrayReport(
+                subjectName = "lib",
+                completeness = XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS,
+                appPackagePrefixes = emptyList(),
+                guaranteeGaps =
+                    listOf(
+                        XrayGuaranteeGap(
+                            XrayGuaranteeGapCode.ISOLATED_PER_JAR_ANALYSIS,
+                            XrayGuaranteeGapSeverity.LIMITATION,
+                            "<scan>",
+                            "w",
+                            "i",
+                            sampleWitnesses = listOf("a", "b"),
+                        ),
+                    ),
+            )
+        val mixedForward = XrayReportAggregator.aggregate(listOf(withApp, libOnly))
+        val mixedReverse = XrayReportAggregator.aggregate(listOf(libOnly, withApp))
+        assertEquals(mixedForward, mixedReverse)
+        assertTrue(mixedForward.appPackagePrefixes.isEmpty())
+        assertTrue(
+            mixedForward.artifacts
+                .single()
+                .appReachableEffects
+                .isEmpty(),
+        )
+        assertTrue(
+            mixedForward.artifacts
+                .single()
+                .witnesses
+                .all { it.reachability == null },
+        )
+        assertTrue(mixedForward.imageContext == null)
+        assertTrue(
+            mixedForward.guaranteeGaps.any {
+                it.code == XrayGuaranteeGapCode.NON_JVM_IMAGE_CONTENT_UNSCANNED && it.severity == XrayGuaranteeGapSeverity.WARNING
+            },
+        )
+        assertTrue(mixedForward.enforcementReadiness().controls.all { it.jarOnlyBlockingArtifacts.isEmpty() })
+
+        val sameCtx = XrayReportAggregator.aggregate(listOf(withApp, withApp.copy(subjectName = "app2")))
+        assertEquals(withApp.imageContext, sameCtx.imageContext)
+
+        val negative = withApp.copy(unanalyzedArtifactCount = -1)
+        assertEquals(
+            ExitCode.ERR_INVALID_INPUT,
+            assertThrows(SbobFailureException::class.java) { XrayReportAggregator.aggregate(listOf(negative)) }.exitCode,
         )
     }
 }

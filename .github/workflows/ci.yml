@@ -961,6 +961,7 @@ jobs:
                       scripts/ci_cache_key.sh \
                       scripts/confined_build_lane.sh \
                       scripts/confined_ci_image.sh \
+                      scripts/generate-xray-showcase.sh \
                       scripts/run_confined_helper_tests.sh \
                       scripts/run_containerized_tests.sh \
                       scripts/setup_ci_podman.sh \

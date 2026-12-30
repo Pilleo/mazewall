@@ -1,6 +1,7 @@
 package io.mazewall.sbob.core
 
 import io.mazewall.sbob.core.internal.DependencyManifestParser
+import io.mazewall.sbob.core.internal.GavCoordinate
 import io.mazewall.sbob.core.internal.MavenGavResolutionOptions
 import io.mazewall.sbob.core.internal.MavenGavResolver
 import io.mazewall.sbob.core.internal.MavenPomParser
@@ -13,6 +14,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -278,6 +280,370 @@ class DependencyManifestParserAndCycloneDxTest {
         assertTrue("mazewall:sbob:envVar" in propNames)
         assertTrue("mazewall:sbob:readsFullEnv" in propNames)
         assertTrue("mazewall:sbob:requiresNativeAccess" in propNames)
+    }
+
+    @Test
+    fun `manifest parser traverses nested CycloneDX preserves skipped count rejects colons and filters non-jar purls`(
+        @TempDir tmp: Path,
+    ) {
+        val skippedEntries = (1..30).joinToString(",") { """{ "type": "library", "purl": "pkg:npm/pkg-$it@1.0.0" }""" }
+        val nestedSbom = tmp.resolve("nested.cdx.json")
+        Files.writeString(
+            nestedSbom,
+            """
+            {
+              "bomFormat": "CycloneDX",
+              "specVersion": "1.5",
+              "components": [
+                {
+                  "type": "application",
+                  "name": "outer",
+                  "components": [
+                    { "type": "library", "purl": "PKG:MAVEN/com.acme/inner@1.2.3" },
+                    { "type": "library", "purl": "pkg:maven/com.acme/web@1.0.0?type=war" },
+                    { "type": "library", "purl": "pkg:maven/com.acme/src@1.0.0?classifier=sources" }
+                  ]
+                },
+                $skippedEntries
+              ]
+            }
+            """.trimIndent(),
+        )
+        val parsed = DependencyManifestParser.parseCycloneDxJson(nestedSbom)
+        assertEquals(listOf(GavCoordinate("com.acme", "inner", "1.2.3")), parsed.coordinates)
+        assertEquals(33, parsed.skippedNonMavenCount)
+        assertEquals(25, parsed.skippedNonMavenComponents.size)
+
+        val colonSbom = tmp.resolve("colon.cdx.json")
+        Files.writeString(
+            colonSbom,
+            """
+            {
+              "bomFormat": "CycloneDX",
+              "components": [
+                { "type": "library", "group": "com.acme", "name": "foo:1.0.0", "version": "linux" }
+              ]
+            }
+            """.trimIndent(),
+        )
+        assertEquals(
+            ExitCode.ERR_INVALID_CONFIGURATION,
+            assertThrows(SbobFailureException::class.java) { DependencyManifestParser.parseCycloneDxJson(colonSbom) }.exitCode,
+        )
+
+        val escapedBidiSbom = tmp.resolve("bidi.cdx.json")
+        Files.writeString(
+            escapedBidiSbom,
+            """
+            {
+              "bomFormat": "CycloneDX",
+              "metadata": { "component": { "name": "app\u202E" } },
+              "components": [
+                { "type": "library", "purl": "pkg:maven/com.acme/inner@1.2.3" }
+              ]
+            }
+            """.trimIndent(),
+        )
+        assertEquals(
+            ExitCode.ERR_INVALID_CONFIGURATION,
+            assertThrows(SbobFailureException::class.java) { DependencyManifestParser.parseCycloneDxJson(escapedBidiSbom) }.exitCode,
+        )
+    }
+
+    @Test
+    fun `local POM rejects absolute and symlinked relativePath inherits parent deps and handles DM override after BOM`(
+        @TempDir tmp: Path,
+    ) {
+        val repoDir = tmp.resolve("repo")
+        val cacheDir = tmp.resolve("cache")
+        val jar = buildEmptyJar(tmp.resolve("empty.jar"))
+        stageLocalArtifact(repoDir, "com.acme", "parent-dep", "1.0.0", jar)
+        stageLocalArtifact(repoDir, "com.acme", "override-lib", "2.0.0", jar)
+        stageLocalArtifact(repoDir, "com.acme", "override-lib", "1.0.0", jar)
+        stageLocalPom(
+            repoDir,
+            "com.acme",
+            "my-bom",
+            "1.0.0",
+            """
+            <project>
+              <modelVersion>4.0.0</modelVersion>
+              <groupId>com.acme</groupId>
+              <artifactId>my-bom</artifactId>
+              <version>1.0.0</version>
+              <packaging>pom</packaging>
+              <dependencyManagement>
+                <dependencies>
+                  <dependency>
+                    <groupId>com.acme</groupId>
+                    <artifactId>override-lib</artifactId>
+                    <version>1.0.0</version>
+                  </dependency>
+                </dependencies>
+              </dependencyManagement>
+            </project>
+            """.trimIndent(),
+        )
+
+        val absParentPom = tmp.resolve("abs/pom.xml")
+        Files.createDirectories(absParentPom.parent)
+        Files.writeString(
+            absParentPom,
+            """
+            <project>
+              <modelVersion>4.0.0</modelVersion>
+              <groupId>com.acme</groupId>
+              <artifactId>app</artifactId>
+              <version>1.0.0</version>
+              <parent>
+                <groupId>com.acme</groupId>
+                <artifactId>parent</artifactId>
+                <version>1.0.0</version>
+                <relativePath>/etc/passwd</relativePath>
+              </parent>
+            </project>
+            """.trimIndent(),
+        )
+        assertEquals(
+            ExitCode.ERR_INVALID_CONFIGURATION,
+            assertThrows(SbobFailureException::class.java) {
+                MavenGavResolver.resolveLocalPom(
+                    absParentPom,
+                    MavenGavResolutionOptions(repositories = listOf(repoDir.toUri().toASCIIString()), m2CacheDir = cacheDir),
+                )
+            }.exitCode,
+        )
+
+        val projectRoot = Files.createDirectories(tmp.resolve("reactor"))
+        val realDir = Files.createDirectories(tmp.resolve("outside"))
+        Files.writeString(realDir.resolve("pom.xml"), "<project><groupId>com.acme</groupId><artifactId>parent</artifactId><version>1.0.0</version></project>")
+        val linkDir = projectRoot.resolve("linkdir")
+        Files.createSymbolicLink(linkDir, realDir)
+        val symChildPom = projectRoot.resolve("child-sym.xml")
+        Files.writeString(
+            symChildPom,
+            """
+            <project>
+              <modelVersion>4.0.0</modelVersion>
+              <parent>
+                <groupId>com.acme</groupId>
+                <artifactId>parent</artifactId>
+                <version>1.0.0</version>
+                <relativePath>linkdir/pom.xml</relativePath>
+              </parent>
+              <artifactId>child</artifactId>
+            </project>
+            """.trimIndent(),
+        )
+        assertEquals(
+            ExitCode.ERR_INVALID_CONFIGURATION,
+            assertThrows(SbobFailureException::class.java) {
+                MavenGavResolver.resolveLocalPom(
+                    symChildPom,
+                    MavenGavResolutionOptions(repositories = listOf(repoDir.toUri().toASCIIString()), m2CacheDir = cacheDir),
+                )
+            }.exitCode,
+        )
+    }
+
+    @Test
+    fun `local POM inherits parent dependencies and applies direct DM override declared after BOM import`(
+        @TempDir tmp: Path,
+    ) {
+        val repoDir = tmp.resolve("repo")
+        val cacheDir = tmp.resolve("cache")
+        val jar = buildEmptyJar(tmp.resolve("empty.jar"))
+        stageLocalArtifact(repoDir, "com.acme", "parent-dep", "1.0.0", jar)
+        stageLocalArtifact(repoDir, "com.acme", "override-lib", "2.0.0", jar)
+        stageLocalArtifact(repoDir, "com.acme", "override-lib", "1.0.0", jar)
+        stageLocalPom(
+            repoDir,
+            "com.acme",
+            "my-bom",
+            "1.0.0",
+            """
+            <project>
+              <modelVersion>4.0.0</modelVersion>
+              <groupId>com.acme</groupId>
+              <artifactId>my-bom</artifactId>
+              <version>1.0.0</version>
+              <packaging>pom</packaging>
+              <dependencyManagement>
+                <dependencies>
+                  <dependency>
+                    <groupId>com.acme</groupId>
+                    <artifactId>override-lib</artifactId>
+                    <version>1.0.0</version>
+                  </dependency>
+                </dependencies>
+              </dependencyManagement>
+            </project>
+            """.trimIndent(),
+        )
+        val projectRoot = Files.createDirectories(tmp.resolve("reactor"))
+        Files.writeString(
+            projectRoot.resolve("pom.xml"),
+            """
+            <project>
+              <modelVersion>4.0.0</modelVersion>
+              <groupId>com.acme</groupId>
+              <artifactId>parent</artifactId>
+              <version>1.0.0</version>
+              <packaging>pom</packaging>
+              <dependencies>
+                <dependency>
+                  <groupId>com.acme</groupId>
+                  <artifactId>parent-dep</artifactId>
+                  <version>1.0.0</version>
+                </dependency>
+              </dependencies>
+            </project>
+            """.trimIndent(),
+        )
+        val childDir = Files.createDirectories(projectRoot.resolve("child"))
+        val childPom = childDir.resolve("pom.xml")
+        Files.writeString(
+            childPom,
+            """
+            <project>
+              <modelVersion>4.0.0</modelVersion>
+              <parent>
+                <groupId>com.acme</groupId>
+                <artifactId>parent</artifactId>
+                <version>1.0.0</version>
+                <relativePath>../pom.xml</relativePath>
+              </parent>
+              <artifactId>child</artifactId>
+              <dependencyManagement>
+                <dependencies>
+                  <dependency>
+                    <groupId>com.acme</groupId>
+                    <artifactId>my-bom</artifactId>
+                    <version>1.0.0</version>
+                    <type>pom</type>
+                    <scope>import</scope>
+                  </dependency>
+                  <dependency>
+                    <groupId>com.acme</groupId>
+                    <artifactId>override-lib</artifactId>
+                    <version>2.0.0</version>
+                  </dependency>
+                </dependencies>
+              </dependencyManagement>
+              <dependencies>
+                <dependency>
+                  <groupId>com.acme</groupId>
+                  <artifactId>override-lib</artifactId>
+                </dependency>
+              </dependencies>
+            </project>
+            """.trimIndent(),
+        )
+        val (_, jars) =
+            MavenGavResolver.resolveLocalPom(
+                childPom,
+                MavenGavResolutionOptions(repositories = listOf(repoDir.toUri().toASCIIString()), m2CacheDir = cacheDir),
+            )
+        val names = jars.map { it.fileName.toString() }.toSet()
+        assertTrue("parent-dep-1.0.0.jar" in names)
+        assertTrue("override-lib-2.0.0.jar" in names)
+        assertFalse("override-lib-1.0.0.jar" in names)
+    }
+
+    @Test
+    fun `resolveAll no-transitive scans multiple versions ignores dep ranges and exporter ensures unique bom-ref without synthetic purls`(
+        @TempDir tmp: Path,
+    ) {
+        val repoDir = tmp.resolve("repo")
+        val cacheDir = tmp.resolve("cache")
+        val jar = buildEmptyJar(tmp.resolve("empty.jar"))
+        stageLocalArtifact(repoDir, "com.acme", "multi", "1.0.0", jar)
+        stageLocalPom(
+            repoDir,
+            "com.acme",
+            "multi",
+            "2.0.0",
+            """
+            <project>
+              <modelVersion>4.0.0</modelVersion>
+              <groupId>com.acme</groupId>
+              <artifactId>multi</artifactId>
+              <version>2.0.0</version>
+              <dependencies>
+                <dependency>
+                  <groupId>com.acme</groupId>
+                  <artifactId>unresolvable</artifactId>
+                  <version>[1.0,2.0)</version>
+                </dependency>
+              </dependencies>
+            </project>
+            """.trimIndent(),
+        )
+        val multi2Dir = repoDir.resolve("com/acme/multi/2.0.0")
+        val bytes = Files.readAllBytes(jar)
+        Files.write(multi2Dir.resolve("multi-2.0.0.jar"), bytes)
+        Files.writeString(multi2Dir.resolve("multi-2.0.0.jar.sha256"), Sha256.hex(bytes))
+
+        val jars =
+            MavenGavResolver.resolveAll(
+                listOf(GavCoordinate("com.acme", "multi", "1.0.0"), GavCoordinate("com.acme", "multi", "2.0.0")),
+                MavenGavResolutionOptions(repositories = listOf(repoDir.toUri().toASCIIString()), m2CacheDir = cacheDir, transitive = false),
+            )
+        assertEquals(setOf("multi-1.0.0.jar", "multi-2.0.0.jar"), jars.map { it.fileName.toString() }.toSet())
+
+        val report =
+            XrayReport(
+                subjectName = "multi",
+                completeness = XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS,
+                artifacts =
+                    listOf(
+                        XrayArtifactReport(
+                            id = "com.acme:dup",
+                            version = "1.0.0",
+                            sha256 = "A".repeat(64),
+                            location = "a.jar",
+                            systemProperties = listOf("java.home"),
+                            readsFullSysProps = true,
+                            hasDynamicSysProp = true,
+                        ),
+                        XrayArtifactReport(
+                            id = "com.acme:dup",
+                            version = "1.0.0",
+                            sha256 = "B".repeat(64),
+                            location = "b.jar",
+                        ),
+                        XrayArtifactReport(
+                            id = "jar:my-shaded",
+                            version = "1.0.0",
+                            sha256 = "c".repeat(64),
+                            location = "my-shaded.jar",
+                        ),
+                    ),
+            )
+        val root = Json.parseToJsonElement(report.toCycloneDxJson()).jsonObject
+        val components = root["components"]!!.jsonArray.map { it.jsonObject }
+        val bomRefs = components.map { it["bom-ref"]!!.jsonPrimitive.content }
+        assertEquals(bomRefs.size, bomRefs.toSet().size)
+        val dupComp = components.first { it["name"]!!.jsonPrimitive.content == "dup" }
+        val hashContent =
+            dupComp["hashes"]!!
+                .jsonArray
+                .single()
+                .jsonObject["content"]!!
+                .jsonPrimitive
+                .content
+        assertEquals("a".repeat(64), hashContent)
+        val props =
+            dupComp["properties"]!!
+                .jsonArray
+                .map { it.jsonObject["name"]!!.jsonPrimitive.content }
+                .toSet()
+        assertTrue("mazewall:sbob:systemProperty" in props)
+        assertTrue("mazewall:sbob:readsFullSysProps" in props)
+        assertTrue("mazewall:sbob:hasDynamicSysProp" in props)
+        val synthetic = components.single { it["bom-ref"]!!.jsonPrimitive.content == "jar:my-shaded" }
+        assertTrue("group" !in synthetic)
+        assertTrue("purl" !in synthetic)
     }
 
     private fun buildEmptyJar(path: Path): Path {

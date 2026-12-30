@@ -211,6 +211,111 @@ class SbobCliM3FeaturesTest {
         val tight = CliXrayOptionsSupport.formatGitHubSummary(diff, maxBytes = 120)
         assertTrue(tight.toByteArray(StandardCharsets.UTF_8).size <= 120)
         assertFalse(tight.contains("Suggested xray-policy.yaml snippet"))
+
+        val tiny = CliXrayOptionsSupport.formatGitHubSummary(diff, maxBytes = 20)
+        assertTrue(tiny.toByteArray(StandardCharsets.UTF_8).size <= 20)
+        assertFalse(tiny.contains("</details>"))
+
+        val largeArtifacts =
+            listOf(
+                XrayArtifactReport(
+                    id = "com.acme:net-service",
+                    sha256 = "4".repeat(64),
+                    location = "net.jar",
+                    effects = listOf(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP),
+                ),
+            ) +
+                (1..25).map { idx ->
+                    XrayArtifactReport(
+                        id = "com.acme:reader-long-artifact-name-$idx",
+                        sha256 = idx.toString(16).padStart(64, '0'),
+                        location = "reader-$idx.jar",
+                        effects = listOf(JvmEffect.JVM_EFFECT_FS_READ),
+                    )
+                }
+        val largeDiff = XrayReportDiffer.diff(baseline, candidate.copy(artifacts = largeArtifacts))
+        val fullLarge = CliXrayOptionsSupport.formatGitHubSummary(largeDiff)
+        val truncatedLimit = fullLarge.toByteArray(StandardCharsets.UTF_8).size - 1200
+        val truncatedWithSnippet = CliXrayOptionsSupport.formatGitHubSummary(largeDiff, maxBytes = truncatedLimit)
+        assertTrue(truncatedWithSnippet.toByteArray(StandardCharsets.UTF_8).size <= truncatedLimit)
+        assertTrue(
+            truncatedWithSnippet.contains("<summary>Suggested xray-policy.yaml snippet (review before adopting)</summary>"),
+        )
+        assertTrue(truncatedWithSnippet.contains("Truncated to stay within GitHub Step Summary size limits"))
+        assertEquals(0, Regex("(?m)^```").findAll(truncatedWithSnippet).count() % 2)
+        assertTrue(truncatedWithSnippet.trimEnd().endsWith("</details>"))
+    }
+
+    @Test
+    fun `formatGitHubSummary closes unclosed markdown fence when truncating mid-fence`() {
+        val baseline =
+            XrayReport(subjectName = "base", completeness = XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS)
+        val candidate =
+            XrayReport(subjectName = "cand", completeness = XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS)
+        val allHighImpactEffects =
+            listOf(
+                JvmEffect.JVM_EFFECT_PROCESS_EXEC,
+                JvmEffect.JVM_EFFECT_NET_CONNECT_TCP,
+                JvmEffect.JVM_EFFECT_NET_BIND_LISTEN,
+                JvmEffect.JVM_EFFECT_NET_ACCEPT,
+                JvmEffect.JVM_EFFECT_NET_DATAGRAM,
+                JvmEffect.JVM_EFFECT_NET_UNIX_SOCKET,
+                JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE,
+                JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD,
+                JvmEffect.JVM_EFFECT_FFI_DOWNCALL,
+                JvmEffect.JVM_EFFECT_IO_URING,
+                JvmEffect.JVM_EFFECT_JVM_ATTACH_JMX,
+            )
+        val multiEffectArtifacts =
+            (1..10).map { idx ->
+                XrayArtifactReport(
+                    id = "com.acme:multi-effect-artifact-$idx",
+                    sha256 = (idx + 100).toString(16).padStart(64, '0'),
+                    location = "multi-$idx.jar",
+                    effects = allHighImpactEffects,
+                )
+            }
+        val fenceDiff = XrayReportDiffer.diff(baseline, candidate.copy(artifacts = multiEffectArtifacts))
+        val fenceBody = fenceDiff.toMarkdown().trimEnd('\n')
+        val yamlIdx = fenceBody.indexOf("```yaml\n")
+        assertTrue(yamlIdx > 0)
+        val fullFence = CliXrayOptionsSupport.formatGitHubSummary(fenceDiff)
+        val headerBytes = fullFence.substring(0, fullFence.indexOf("<details>")).toByteArray(StandardCharsets.UTF_8).size
+        val bodyBeforeFenceBytes = fenceBody.substring(0, yamlIdx + 40).toByteArray(StandardCharsets.UTF_8).size
+        val fenceLimit = headerBytes + bodyBeforeFenceBytes + 220
+        val truncatedMidFence = CliXrayOptionsSupport.formatGitHubSummary(fenceDiff, maxBytes = fenceLimit)
+        assertTrue(truncatedMidFence.toByteArray(StandardCharsets.UTF_8).size <= fenceLimit)
+        assertTrue(truncatedMidFence.contains("```yaml"))
+        assertTrue(truncatedMidFence.contains("Truncated to stay within GitHub Step Summary size limits"))
+        assertEquals(0, Regex("(?m)^```").findAll(truncatedMidFence).count() % 2)
+        assertTrue(truncatedMidFence.trimEnd().endsWith("</details>"))
+    }
+
+    @Test
+    fun `xray-compare rejects manifests xray rejects symlinked parent manifest collision and xray-aggregate sanitizes subject`(
+        @TempDir tmp: Path,
+    ) {
+        val pom = tmp.resolve("pom.xml")
+        Files.writeString(pom, "<project><modelVersion>4.0.0</modelVersion><groupId>a</groupId><artifactId>b</artifactId><version>1.0</version></project>")
+        val cmpPom = runCli(listOf("xray-compare", pom.toString(), pom.toString()))
+        assertEquals(18, cmpPom.first)
+        assertTrue(cmpPom.third.contains("xray-compare"))
+
+        val realDir = Files.createDirectories(tmp.resolve("real"))
+        val realLock = realDir.resolve("deps.lockfile")
+        Files.writeString(realLock, "com.acme:lib:1.0.0=runtimeClasspath\n")
+        val symDir = tmp.resolve("sym")
+        Files.createSymbolicLink(symDir, realDir)
+        val symCollision = runCli(listOf("xray", "--gradle-lockfile", symDir.resolve("deps.lockfile").toString(), "--output", realLock.toString()))
+        assertEquals(18, symCollision.first)
+
+        val rep = tmp.resolve("rep.json")
+        Files.writeString(rep, XrayReport(subjectName = "ok", completeness = XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS).toJson())
+        val agg = runCli(listOf("xray-aggregate", "--subject", "bad\u001B[31m\u202Esubj", "--report", rep.toString(), "--format", "json"))
+        assertEquals(0, agg.first, agg.third)
+        assertTrue(agg.second.contains("badsubj"))
+        assertFalse(agg.second.contains('\u001B'))
+        assertFalse(agg.second.contains('\u202E'))
     }
 
     private fun runCli(args: List<String>): Triple<Int, String, String> {

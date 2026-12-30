@@ -140,7 +140,7 @@ internal object MavenPomParser {
 
     private data class AssembledPom(
         val rootRaw: RawPom,
-        val context: PomContext,
+        val chain: List<Pair<RawPom, PomContext>>,
         val managed: Map<ManagedKey, ManagedEntry>,
     )
 
@@ -157,9 +157,14 @@ internal object MavenPomParser {
         budget.activeBoms.add(coordinate.displayCoordinates)
         val skips = SkipCounter()
         val assembled = assemblePom(coordinate, bomDepth = 0, budget = budget, fetchPom = fetchPom)
+        val seenKeys = HashSet<ManagedKey>()
         val deps =
-            assembled.rootRaw.dependencies.mapNotNull { rawDep ->
-                resolveDependency(rawDep, assembled.context, assembled.managed, inheritedExclusions, coordinate, skips)
+            buildList {
+                for ((rawPom, pomCtx) in assembled.chain) {
+                    for (rawDep in rawPom.dependencies) {
+                        resolveDependency(rawDep, pomCtx, assembled.managed, inheritedExclusions, coordinate, skips, seenKeys)?.let(::add)
+                    }
+                }
             }
         return EffectivePom(
             coordinate = coordinate,
@@ -244,7 +249,7 @@ internal object MavenPomParser {
         for (idx in chain.indices) {
             collectDependencyManagement(chain[idx].raw.dependencyManagement, contexts[idx], managed, bomDepth, budget, fetchPom)
         }
-        return AssembledPom(rootRaw = rootRaw, context = contexts.first(), managed = managed)
+        return AssembledPom(rootRaw = rootRaw, chain = chain.mapIndexed { idx, entry -> entry.raw to contexts[idx] }, managed = managed)
     }
 
     private fun buildPomContext(
@@ -323,6 +328,7 @@ internal object MavenPomParser {
         budget: BomBudget,
         fetchPom: (GavCoordinate) -> ByteArray,
     ) {
+        val bomImports = mutableListOf<Triple<String, String, String>>()
         for (raw in entries) {
             val g = PomInterpolator.interpolate(raw.groupId, ctx)
             val a = PomInterpolator.interpolate(raw.artifactId, ctx)
@@ -331,7 +337,7 @@ internal object MavenPomParser {
             val scope = PomInterpolator.interpolate(raw.scope, ctx).lowercase(Locale.ROOT)
             val classifier = raw.classifier?.let { PomInterpolator.interpolate(it, ctx) }?.takeIf { it.isNotBlank() }
             if (scope == "import" && type == "pom") {
-                importBom(g, a, v, ctx, managed, bomDepth, budget, fetchPom)
+                bomImports.add(Triple(g, a, v))
             } else {
                 val key = ManagedKey(g, a, type, classifier.orEmpty())
                 if (key !in managed) {
@@ -340,6 +346,9 @@ internal object MavenPomParser {
                     managed[key] = ManagedEntry(version = v, type = type, scope = scope, optional = optional, exclusions = exclusions)
                 }
             }
+        }
+        for ((g, a, v) in bomImports) {
+            importBom(g, a, v, ctx, managed, bomDepth, budget, fetchPom)
         }
     }
 
@@ -387,12 +396,15 @@ internal object MavenPomParser {
         inheritedExclusions: Set<PomExclusion>,
         owner: GavCoordinate,
         skips: SkipCounter,
+        seenKeys: MutableSet<ManagedKey>,
     ): ResolvedPomDependency? {
         val groupId = PomInterpolator.interpolate(raw.groupId, ctx)
         val artifactId = PomInterpolator.interpolate(raw.artifactId, ctx)
         val rawClassifier = raw.classifier?.let { PomInterpolator.interpolate(it, ctx) }?.takeIf { it.isNotBlank() }
         val rawType = PomInterpolator.interpolate(raw.type, ctx).lowercase(Locale.ROOT).ifBlank { "jar" }
-        val managedEntry = managed[ManagedKey(groupId, artifactId, rawType, rawClassifier.orEmpty())]
+        val key = ManagedKey(groupId, artifactId, rawType, rawClassifier.orEmpty())
+        if (!seenKeys.add(key)) return null
+        val managedEntry = managed[key]
         val scope =
             PomInterpolator
                 .interpolate(raw.scope, ctx)

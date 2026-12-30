@@ -28,102 +28,6 @@ import java.util.Locale
 
 // @ref: docs/architecture/proposal-sbob-dependency-xray.md
 
-/** Strictly validated Maven artifact coordinate (`group:artifact:version[:classifier]`). */
-public data class GavCoordinate(
-    public val groupId: String,
-    public val artifactId: String,
-    public val version: String,
-    public val classifier: String? = null,
-) {
-    init {
-        validateToken("groupId", groupId, isGroupId = true)
-        validateToken("artifactId", artifactId, isGroupId = false)
-        validateToken("version", version, isGroupId = false)
-        if (version.endsWith("-SNAPSHOT", ignoreCase = true) || TIMESTAMPED_SNAPSHOT_REGEX.containsMatchIn(version)) {
-            throwInvalidConfig("SNAPSHOT versions are not permitted for deterministic X-Ray resolution: '$displayCoordinates'")
-        }
-        if (classifier != null) validateToken("classifier", classifier, isGroupId = false)
-    }
-
-    /** Canonical colon-separated coordinate string. */
-    public val displayCoordinates: String
-        get() = if (classifier == null) "$groupId:$artifactId:$version" else "$groupId:$artifactId:$version:$classifier"
-
-    /** Group and artifact pair (`groupId:artifactId`). */
-    public val groupArtifactKey: String
-        get() = "$groupId:$artifactId"
-
-    /** Returns the Maven2 repository-relative path for [extension] (omitting classifier for `pom`). */
-    public fun toRepositoryRelativePath(extension: String): String {
-        val ext = extension.removePrefix(".").trim()
-        if (!EXTENSION_REGEX.matches(ext) || ext.contains("..")) throwInvalidConfig("Invalid Maven artifact extension: '$extension'")
-        val effectiveClassifier = if (ext.equals("pom", ignoreCase = true)) null else classifier
-        val classifierSuffix = effectiveClassifier?.let { "-$it" }.orEmpty()
-        return "${groupId.replace('.', '/')}/$artifactId/$version/$artifactId-$version$classifierSuffix.$ext"
-    }
-
-    public companion object {
-        private val TOKEN_REGEX = Regex("^[A-Za-z0-9._+-]+$")
-        private val EXTENSION_REGEX = Regex("^[A-Za-z0-9]+(\\.[A-Za-z0-9]+)*$")
-        private val TIMESTAMPED_SNAPSHOT_REGEX = Regex("""-\d{8}\.\d{6}-\d+$""")
-        private const val MIN_PARTS = 3
-        private const val MAX_PARTS = 4
-
-        /** Parses `group:artifact:version[:classifier]` strictly, failing closed with [ExitCode.ERR_INVALID_CONFIGURATION]. */
-        public fun parse(raw: String): GavCoordinate {
-            if (raw.isEmpty() || raw.any { ch -> ch.isWhitespace() || ch.isISOControl() }) {
-                throwInvalidConfig("Invalid Maven coordinate '$raw': expected group:artifact:version[:classifier]")
-            }
-            val parts = raw.split(':')
-            if (parts.size !in MIN_PARTS..MAX_PARTS) {
-                throwInvalidConfig("Invalid Maven coordinate '$raw': expected 3 or 4 colon-separated segments")
-            }
-            val classifier = if (parts.size == MAX_PARTS) parts[MIN_PARTS] else null
-            return GavCoordinate(groupId = parts[0], artifactId = parts[1], version = parts[2], classifier = classifier)
-        }
-
-        private fun validateToken(
-            label: String,
-            value: String,
-            isGroupId: Boolean,
-        ) {
-            val invalid =
-                value.isEmpty() || value.startsWith('.') || value.startsWith('-') ||
-                    value.contains("..") || value.contains('/') || value.contains('\\') || !TOKEN_REGEX.matches(value)
-            if (invalid) throwInvalidConfig("Invalid Maven coordinate $label '$value'")
-            if (isGroupId && value.split('.').any { seg -> seg.isEmpty() }) {
-                throwInvalidConfig("Invalid Maven coordinate groupId '$value': contains empty dot-segment")
-            }
-        }
-    }
-}
-
-/** Configuration for [MavenGavResolver]. */
-public data class MavenGavResolutionOptions(
-    public val repositories: List<String> = emptyList(),
-    public val m2CacheDir: Path? = null,
-    public val transitive: Boolean = true,
-    public val offline: Boolean = false,
-    public val userAgent: String = "sbob-cli/0.1.0",
-    public val connectTimeout: Duration = Duration.ofSeconds(DEFAULT_CONNECT_TIMEOUT_SECONDS),
-    public val requestTimeout: Duration = Duration.ofSeconds(DEFAULT_REQUEST_TIMEOUT_SECONDS),
-    public val totalTimeout: Duration = Duration.ofSeconds(DEFAULT_TOTAL_TIMEOUT_SECONDS),
-) {
-    public companion object {
-        private const val DEFAULT_CONNECT_TIMEOUT_SECONDS = 10L
-        private const val DEFAULT_REQUEST_TIMEOUT_SECONDS = 30L
-        private const val DEFAULT_TOTAL_TIMEOUT_SECONDS = 120L
-    }
-}
-
-/** Deterministic result returned by [MavenGavResolver.resolve]. */
-public data class ResolvedGavArtifacts(
-    public val root: GavCoordinate,
-    public val jarPaths: List<Path>,
-    public val resolvedCoordinates: List<GavCoordinate>,
-    public val skippedOptionalOrProvided: Int,
-)
-
 /**
  * Hardened offline/remote Maven2 GAV resolver with XXE-safe effective-POM assembly,
  * nearest-wins BFS mediation, mandatory remote SHA-256/SHA-1 verification, and strict cache confinement.
@@ -133,7 +37,26 @@ public object MavenGavResolver {
     private const val GOOGLE_MIRROR_URL = "https://maven-central.storage-download.googleapis.com/maven2/"
     private const val MAX_TRANSITIVE_DEPTH = 16
     private const val MAX_RESOLVED_ARTIFACTS = 500
+    private const val MAX_QUEUE_SIZE = MAX_RESOLVED_ARTIFACTS * 8
     private const val MAX_SINGLE_JAR_BYTES = 128L * 1024L * 1024L
+
+    private data class SelectionKey(
+        val groupId: String,
+        val artifactId: String,
+        val classifier: String?,
+        val version: String?,
+    )
+
+    private fun selectionKey(
+        coordinate: GavCoordinate,
+        transitive: Boolean,
+    ): SelectionKey =
+        SelectionKey(
+            groupId = coordinate.groupId,
+            artifactId = coordinate.artifactId,
+            classifier = coordinate.classifier,
+            version = if (transitive) null else coordinate.version,
+        )
 
     /** Parses [rawCoordinate] and resolves its JAR (and optional transitive closure). */
     public fun resolve(
@@ -164,8 +87,13 @@ public object MavenGavResolver {
         if (roots.isEmpty()) {
             throwInvalidConfig("Expected at least one Maven coordinate to resolve")
         }
+        validateDistinctRootCount(roots, options.transitive, "Manifest")
         return withSession(options) { session ->
-            executeMultiRootResolution(roots, session).jarPaths
+            val outcome = executeMultiRootResolution(roots, session)
+            if (outcome.jarPaths.isEmpty()) {
+                throwInvalidConfig("No JAR-packaged artifacts were resolved from the provided Maven coordinates")
+            }
+            outcome.jarPaths
         }
     }
 
@@ -180,9 +108,24 @@ public object MavenGavResolver {
             if (jarDeps.isEmpty()) {
                 throwInvalidConfig("Local POM '$pomPath' declares no resolvable compile/runtime JAR dependencies")
             }
+            validateDistinctRootCount(jarDeps.map { it.coordinate }, options.transitive, "Local POM '$pomPath'")
             val outcome = executeMultiRootResolution(jarDeps.map { it.coordinate }, session, jarDeps.map { it.exclusions })
+            if (outcome.jarPaths.isEmpty()) {
+                throwInvalidConfig("Local POM '$pomPath' resolved no JAR-packaged artifacts")
+            }
             localPom.subjectName to outcome.jarPaths
         }
+
+    private fun validateDistinctRootCount(
+        roots: List<GavCoordinate>,
+        transitive: Boolean,
+        label: String,
+    ) {
+        val count = roots.mapTo(HashSet()) { selectionKey(it, transitive) }.size
+        if (count > MAX_RESOLVED_ARTIFACTS) {
+            throwInvalidInput("$label declares $count distinct root artifact(s), exceeding limit ($MAX_RESOLVED_ARTIFACTS)")
+        }
+    }
 
     private fun <T> withSession(
         options: MavenGavResolutionOptions,
@@ -219,7 +162,8 @@ public object MavenGavResolver {
         session: ResolutionSession,
         rootExclusions: List<Set<PomExclusion>> = emptyList(),
     ): MultiRootOutcome {
-        val selected = LinkedHashMap<ModuleKey, GavCoordinate>()
+        val transitive = session.options.transitive
+        val selected = LinkedHashMap<SelectionKey, GavCoordinate>()
         val jarPaths = mutableListOf<Path>()
         val resolvedCoords = mutableListOf<GavCoordinate>()
         val queue = ArrayDeque<QueueNode>()
@@ -230,19 +174,32 @@ public object MavenGavResolver {
 
         while (queue.isNotEmpty()) {
             val node = queue.removeFirst()
-            val moduleKey = ModuleKey(node.coordinate.groupId, node.coordinate.artifactId, node.coordinate.classifier)
-            if (moduleKey in selected) continue
+            val key = selectionKey(node.coordinate, transitive)
+            if (key in selected) continue
             if (selected.size >= MAX_RESOLVED_ARTIFACTS) {
                 throwInvalidInput("Transitive dependency count exceeded limit ($MAX_RESOLVED_ARTIFACTS) at ${node.coordinate.displayCoordinates}")
             }
-            selected[moduleKey] = node.coordinate
-            val effectivePom = MavenPomParser.parseEffectivePom(node.coordinate, node.exclusions) { pomCoord -> readPomBytes(pomCoord, session) }
-            if (effectivePom.isJarPackaging) {
-                jarPaths.add(resolveArtifactFile(node.coordinate, "jar", MAX_SINGLE_JAR_BYTES, session))
-                resolvedCoords.add(node.coordinate)
+            selected[key] = node.coordinate
+            if (transitive) {
+                val effectivePom = MavenPomParser.parseEffectivePom(node.coordinate, node.exclusions) { pomCoord -> readPomBytes(pomCoord, session) }
+                if (effectivePom.isJarPackaging) {
+                    jarPaths.add(resolveArtifactFile(node.coordinate, "jar", MAX_SINGLE_JAR_BYTES, session))
+                    resolvedCoords.add(node.coordinate)
+                }
+                skippedOptionalOrProvided += effectivePom.skippedOptionalOrProvided
+                enqueueDependencies(node, effectivePom.dependencies, selected, queue)
+            } else {
+                val rawPom =
+                    MavenPomParser.parseRawPomXml(
+                        readPomBytes(node.coordinate, session),
+                        node.coordinate.displayCoordinates,
+                        fallbackArtifactId = node.coordinate.artifactId,
+                    )
+                if (rawPom.packaging in MavenPomParser.JAR_PACKAGINGS) {
+                    jarPaths.add(resolveArtifactFile(node.coordinate, "jar", MAX_SINGLE_JAR_BYTES, session))
+                    resolvedCoords.add(node.coordinate)
+                }
             }
-            skippedOptionalOrProvided += effectivePom.skippedOptionalOrProvided
-            if (session.options.transitive) enqueueDependencies(node, effectivePom.dependencies, selected, queue)
         }
         return MultiRootOutcome(jarPaths = jarPaths, resolvedCoords = resolvedCoords, skippedOptionalOrProvided = skippedOptionalOrProvided)
     }
@@ -250,7 +207,7 @@ public object MavenGavResolver {
     private fun enqueueDependencies(
         parent: QueueNode,
         dependencies: List<ResolvedPomDependency>,
-        selected: Map<ModuleKey, GavCoordinate>,
+        selected: Map<SelectionKey, GavCoordinate>,
         queue: ArrayDeque<QueueNode>,
     ) {
         if (dependencies.isEmpty()) return
@@ -258,8 +215,12 @@ public object MavenGavResolver {
             throwInvalidInput("Transitive dependency depth exceeded limit ($MAX_TRANSITIVE_DEPTH) at ${parent.coordinate.displayCoordinates}")
         }
         for (dep in dependencies) {
-            val depKey = ModuleKey(dep.coordinate.groupId, dep.coordinate.artifactId, dep.coordinate.classifier)
-            if (depKey !in selected) queue.addLast(QueueNode(dep.coordinate, parent.depth + 1, parent.exclusions + dep.exclusions))
+            val depKey = selectionKey(dep.coordinate, transitive = true)
+            if (depKey in selected) continue
+            if (queue.size >= MAX_QUEUE_SIZE) {
+                throwInvalidInput("Transitive dependency queue exceeded limit ($MAX_QUEUE_SIZE) at ${dep.coordinate.displayCoordinates}")
+            }
+            queue.addLast(QueueNode(dep.coordinate, parent.depth + 1, parent.exclusions + dep.exclusions))
         }
     }
 
@@ -269,11 +230,11 @@ public object MavenGavResolver {
     ): ByteArray =
         try {
             val pomPath = resolveArtifactFile(coordinate, "pom", MavenPomParser.MAX_POM_BYTES.toLong(), session)
-            val size = Files.size(pomPath)
-            if (size > MavenPomParser.MAX_POM_BYTES) {
-                throwInvalidInput("POM for ${coordinate.displayCoordinates} exceeds ${MavenPomParser.MAX_POM_BYTES} bytes ($size)")
+            val bytes = Files.newInputStream(pomPath, LinkOption.NOFOLLOW_LINKS).use { stream -> stream.readNBytes(MavenPomParser.MAX_POM_BYTES + 1) }
+            if (bytes.size > MavenPomParser.MAX_POM_BYTES) {
+                throwInvalidInput("POM for ${coordinate.displayCoordinates} exceeds ${MavenPomParser.MAX_POM_BYTES} bytes")
             }
-            Files.newInputStream(pomPath, LinkOption.NOFOLLOW_LINKS).use { stream -> stream.readAllBytes() }
+            bytes
         } catch (ex: IOException) {
             throwInvalidInput("Failed reading POM for ${coordinate.displayCoordinates}: ${ex.message.orEmpty()}", ex)
         }
@@ -297,12 +258,6 @@ private val REDIRECT_CODES = setOf(301, 302, 303, HTTP_TEMP_REDIRECT, HTTP_PERM_
 private val SCHEME_PREFIX_REGEX = Regex("^[A-Za-z][A-Za-z0-9+.-]*:")
 private val WHITESPACE_REGEX = Regex("\\s+")
 private val HEX_REGEX = Regex("^[0-9a-fA-F]+$")
-
-private data class ModuleKey(
-    val groupId: String,
-    val artifactId: String,
-    val classifier: String?,
-)
 
 private data class QueueNode(
     val coordinate: GavCoordinate,

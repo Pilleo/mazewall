@@ -88,7 +88,7 @@ class XrayPolicySnippetGeneratorTest {
     }
 
     @Test
-    fun `sanitizes ANSI BiDi escapes yaml quotes caps rules at 25 and annotates non-suppressible remainders`() {
+    fun `escapes yaml quotes caps rules at 25 skips unsafe IDs and annotates non-suppressible remainders`() {
         val baseline =
             XrayReport(
                 subjectName = "base",
@@ -97,16 +97,24 @@ class XrayPolicySnippetGeneratorTest {
             )
         val escalatedArtifacts =
             (1..28).map { idx ->
-                val id = if (idx == 1) "com.evil:\"quoted\"\\dir\u001B[31m\u202E" else "com.example:lib-$idx"
+                val id =
+                    when (idx) {
+                        1 -> "com.evil:\"quoted\"\\dir"
+                        2 -> "com.evil:*"
+                        3 -> "com.evil:bidi\u202E"
+                        4 -> "com.evil:nonprint\uFFFE"
+                        5 -> "com.evil:ls\u2028"
+                        else -> "com.example:lib-$idx"
+                    }
                 XrayArtifactReport(
                     id = id,
                     sha256 = idx.toString(16).padStart(64, '0'),
                     location = "lib-$idx.jar",
                     effects = listOf(JvmEffect.JVM_EFFECT_PROCESS_EXEC),
-                    requiresNativeAccess = idx == 2,
-                    roles = if (idx == 3) listOf(XrayArtifactRole.JVM_AGENT) else listOf(XrayArtifactRole.LIBRARY),
-                    bundledNativeLibraries = if (idx == 4) listOf("libx.so") else emptyList(),
-                    guaranteeGapCodes = if (idx == 5) listOf(XrayGuaranteeGapCode.UNANALYZED_CLASSFILE) else emptyList(),
+                    requiresNativeAccess = idx == 6,
+                    roles = if (idx == 7) listOf(XrayArtifactRole.JVM_AGENT) else listOf(XrayArtifactRole.LIBRARY),
+                    bundledNativeLibraries = if (idx == 8) listOf("libx.so") else emptyList(),
+                    guaranteeGapCodes = if (idx == 9) listOf(XrayGuaranteeGapCode.UNANALYZED_CLASSFILE) else emptyList(),
                 )
             }
         val candidate =
@@ -119,10 +127,12 @@ class XrayPolicySnippetGeneratorTest {
         val diff = XrayReportDiffer.diff(baseline, candidate)
         val snippet = assertNotNull(diff.renderSuggestedPolicyYaml())
 
-        assertFalse(snippet.contains('\u001B'))
         assertFalse(snippet.contains('\u202E'))
+        assertFalse(snippet.contains('\uFFFE'))
+        assertFalse(snippet.contains('\u2028'))
+        assertFalse(snippet.contains("\"com.evil:*\""))
         assertTrue(snippet.contains("""com.evil:\"quoted\"\\dir"""))
-        assertTrue(snippet.contains("# ... +3 additional escalated artifact(s) omitted"))
+        assertTrue(snippet.contains("artifact IDs with wildcards or unsafe characters"))
         assertTrue(snippet.contains("completeness regression"))
         assertTrue(snippet.contains("unanalyzed artifact increase"))
         assertTrue(snippet.contains("--enable-native-access"))
@@ -131,7 +141,79 @@ class XrayPolicySnippetGeneratorTest {
         assertTrue(snippet.contains("added guarantee gaps"))
 
         val parsed = XrayPolicy.parseYaml(snippet)
-        assertEquals(25, parsed.ignoreRules.size)
+        assertEquals(24, parsed.ignoreRules.size)
+        val reDiff = XrayReportDiffer.diff(baseline, candidate, parsed)
+        assertTrue(reDiff.hasEscalation)
+    }
+
+    @Test
+    fun `filters non-escalating ADDED FS_READ high-impact refs and surfaces matched role and readiness notes`() {
+        val baseline =
+            XrayReport(
+                subjectName = "base",
+                completeness = XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS,
+                artifacts =
+                    listOf(
+                        XrayArtifactReport(
+                            id = "com.example:matched",
+                            sha256 = "a".repeat(64),
+                            location = "matched.jar",
+                            roles = listOf(XrayArtifactRole.LIBRARY),
+                        ),
+                    ),
+            )
+        val addedFsReadOnly =
+            XrayReport(
+                subjectName = "cand",
+                completeness = XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS,
+                artifacts =
+                    baseline.artifacts +
+                        XrayArtifactReport(
+                            id = "com.example:new-native",
+                            sha256 = "b".repeat(64),
+                            location = "new-native.jar",
+                            effects = listOf(JvmEffect.JVM_EFFECT_FS_READ),
+                            requiresNativeAccess = true,
+                            referencedHighImpactArtifacts = listOf("com.example:other"),
+                            guaranteeGapCodes = listOf(XrayGuaranteeGapCode.ISOLATED_PER_JAR_ANALYSIS),
+                        ),
+            )
+        val fsReadDiff = XrayReportDiffer.diff(baseline, addedFsReadOnly)
+        assertTrue(fsReadDiff.hasEscalation)
+        assertNull(fsReadDiff.renderSuggestedPolicyYaml())
+
+        val matchedCandidate =
+            XrayReport(
+                subjectName = "cand",
+                completeness = XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS,
+                artifacts =
+                    listOf(
+                        XrayArtifactReport(
+                            id = "com.example:matched",
+                            sha256 = "c".repeat(64),
+                            location = "matched.jar",
+                            roles = listOf(XrayArtifactRole.LIBRARY, XrayArtifactRole.SERVICE_PROVIDER),
+                            effects = listOf(JvmEffect.JVM_EFFECT_FS_READ),
+                        ),
+                        XrayArtifactReport(
+                            id = "com.example:new-exec",
+                            sha256 = "d".repeat(64),
+                            location = "new-exec.jar",
+                            effects = listOf(JvmEffect.JVM_EFFECT_PROCESS_EXEC),
+                            referencedHighImpactArtifacts = listOf("com.example:other"),
+                            guaranteeGapCodes = listOf(XrayGuaranteeGapCode.ISOLATED_PER_JAR_ANALYSIS),
+                        ),
+                    ),
+            )
+        val matchedDiff = XrayReportDiffer.diff(baseline, matchedCandidate)
+        val snippet = assertNotNull(matchedDiff.renderSuggestedPolicyYaml())
+        assertTrue(snippet.contains("added artifact roles"))
+        assertFalse(snippet.contains("added high-impact refs"))
+        assertFalse(snippet.contains("added guarantee gaps"))
+        val parsed = XrayPolicy.parseYaml(snippet)
+        assertEquals(2, parsed.ignoreRules.size)
+        val reDiff = XrayReportDiffer.diff(baseline, matchedCandidate, parsed)
+        assertTrue(reDiff.hasEscalation)
     }
 
     private fun <T> assertNotNull(value: T?): T {

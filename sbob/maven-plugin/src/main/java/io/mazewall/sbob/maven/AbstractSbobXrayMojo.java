@@ -175,6 +175,13 @@ public abstract class AbstractSbobXrayMojo extends AbstractMojo {
     }
 
     protected void appendCommonOptions(List<String> args, boolean includeReachabilityOptions) throws MojoExecutionException {
+        appendCommonOptions(args, includeReachabilityOptions, true);
+    }
+
+    protected void appendCommonOptions(
+            List<String> args,
+            boolean includeReachabilityOptions,
+            boolean includeScanOptions) throws MojoExecutionException {
         if (allowPartial) {
             args.add("--allow-partial");
         }
@@ -188,18 +195,20 @@ public abstract class AbstractSbobXrayMojo extends AbstractMojo {
                 args.add(pkg);
             }
         }
-        for (String sinkFile : splitList(extraSinks)) {
-            args.add("--extra-sinks");
-            args.add(sinkFile);
+        if (includeScanOptions) {
+            for (String sinkFile : splitList(extraSinks)) {
+                args.add("--extra-sinks");
+                args.add(sinkFile);
+            }
         }
         if (maxWitnesses != null) {
-            if (maxWitnesses < 0) {
-                throw new MojoExecutionException("maxWitnesses must be non-negative (got " + maxWitnesses + ").");
+            if (maxWitnesses < 1) {
+                throw new MojoExecutionException("maxWitnesses must be a positive integer (got " + maxWitnesses + ").");
             }
             args.add("--max-witnesses");
             args.add(Integer.toString(maxWitnesses));
         }
-        if (targetJdkHome != null) {
+        if (includeScanOptions && targetJdkHome != null) {
             args.add("--target-jdk-home");
             args.add(targetJdkHome.toPath().toAbsolutePath().normalize().toString());
         }

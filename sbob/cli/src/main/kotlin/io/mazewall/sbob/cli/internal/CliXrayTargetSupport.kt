@@ -62,6 +62,7 @@ internal object CliXrayTargetSupport {
     fun validateGavSupportFlags(
         parsed: ParsedCliArgs,
         hasGav: Boolean,
+        allowManifests: Boolean = true,
     ) {
         if (hasGav) return
         val stray =
@@ -71,7 +72,8 @@ internal object CliXrayTargetSupport {
                 if (parsed.hasSeenFlag("no-transitive")) add("--no-transitive")
             }
         if (stray.isNotEmpty()) {
-            CliFileIoSupport.failConfig("${stray.joinToString(", ")} require --gav, --pom, --gradle-lockfile, or --sbom")
+            val required = if (allowManifests) "--gav, --pom, --gradle-lockfile, or --sbom" else "--gav"
+            CliFileIoSupport.failConfig("${stray.joinToString(", ")} require $required")
         }
     }
 
@@ -80,6 +82,7 @@ internal object CliXrayTargetSupport {
     fun classifyPositionalTarget(
         raw: String,
         allowJsonReport: Boolean,
+        allowManifests: Boolean = true,
     ): Pair<String, Path> {
         if (raw.isBlank()) {
             CliFileIoSupport.failConfig("Positional target must not be blank")
@@ -109,34 +112,47 @@ internal object CliXrayTargetSupport {
                     Files.isRegularFile(indexJson, LinkOption.NOFOLLOW_LINKS)
             return (if (isOciDir) "image" else "dir") to path
         }
-        return classifyRegularFileTarget(raw, path, allowJsonReport)
+        return classifyRegularFileTarget(raw, path, allowJsonReport, allowManifests)
     }
 
     private fun classifyRegularFileTarget(
         raw: String,
         path: Path,
         allowJsonReport: Boolean,
+        allowManifests: Boolean,
     ): Pair<String, Path> {
         if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
             CliFileIoSupport.failConfig(
-                "Ambiguous positional target '$raw': specify --jar, --image, --dir, or --rootfs-dir explicitly",
+                "Ambiguous positional target '$raw': specify --jar, --image, --dir, --rootfs-dir, " +
+                    "--classpath-file, --gav, --pom, --gradle-lockfile, or --sbom explicitly",
             )
         }
         val lower = (path.fileName?.toString() ?: raw).lowercase(Locale.ROOT)
         return when {
-            lower == "pom.xml" -> "pom" to path
-            lower.endsWith(".lockfile") -> "gradle-lockfile" to path
+            lower == "pom.xml" ->
+                if (allowManifests) {
+                    "pom" to path
+                } else {
+                    CliFileIoSupport.failConfig("Manifest file '$raw' is not supported by xray-compare; scan with xray first or pass a JSON report")
+                }
+            lower.endsWith(".lockfile") ->
+                if (allowManifests) {
+                    "gradle-lockfile" to path
+                } else {
+                    CliFileIoSupport.failConfig("Manifest file '$raw' is not supported by xray-compare; scan with xray first or pass a JSON report")
+                }
             lower.endsWith(".jar") || lower.endsWith(".war") -> "jar" to path
             isImageArchiveSuffix(lower) -> "image" to path
             lower.endsWith(".json") ->
                 if (allowJsonReport) {
                     "json" to path
                 } else {
-                    CliFileIoSupport.failConfig("JSON file '$raw' is an X-Ray report; use xray-diff, xray-compare, or --sbom")
+                    CliFileIoSupport.failConfig("JSON file '$raw' is an X-Ray report; use xray-diff, xray-compare, xray-aggregate, or --sbom")
                 }
             else ->
                 CliFileIoSupport.failConfig(
-                    "Ambiguous positional target '$raw': specify --jar, --image, --dir, or --rootfs-dir explicitly",
+                    "Ambiguous positional target '$raw': specify --jar, --image, --dir, --rootfs-dir, " +
+                        "--classpath-file, --gav, --pom, --gradle-lockfile, or --sbom explicitly",
                 )
         }
     }
@@ -208,19 +224,26 @@ internal object CliXrayTargetSupport {
                 subjectName = manifest.subjectName,
                 options = options,
             )
-        if (manifest.skippedNonMavenComponents.isEmpty()) {
+        if (manifest.skippedNonMavenCount == 0) {
             return report
         }
         val skippedGap =
             XrayGuaranteeGap(
                 code = XrayGuaranteeGapCode.NON_JVM_IMAGE_CONTENT_UNSCANNED,
                 severity = XrayGuaranteeGapSeverity.LIMITATION,
-                subject = manifest.subjectName,
-                why = "Skipped ${manifest.skippedNonMavenComponents.size} non-Maven or unresolvable CycloneDX component(s) during JVM X-Ray scan.",
+                subject = "<scan>",
+                why = "Skipped ${manifest.skippedNonMavenCount} non-Maven or unresolvable CycloneDX component(s) during JVM X-Ray scan.",
                 whatCannotBeGuaranteed = "Non-JVM or non-JAR components listed in the SBOM were not statically analyzed for OS capabilities.",
                 sampleWitnesses = manifest.skippedNonMavenComponents,
             )
-        return report.copy(guaranteeGaps = report.guaranteeGaps + skippedGap)
+        val sortedGaps =
+            (report.guaranteeGaps + skippedGap).sortedWith(
+                compareByDescending<XrayGuaranteeGap> { it.severity.ordinal }
+                    .thenBy { it.code.name }
+                    .thenBy { it.subject }
+                    .thenBy { it.why },
+            )
+        return report.copy(guaranteeGaps = sortedGaps)
     }
 
     private fun buildGavOptions(

@@ -26,6 +26,7 @@ public data class ParsedDependencyManifest(
     public val subjectName: String,
     public val coordinates: List<GavCoordinate>,
     public val skippedNonMavenComponents: List<String> = emptyList(),
+    public val skippedNonMavenCount: Int = skippedNonMavenComponents.size,
 )
 
 /** Strict, bounded, no-symlink parsers for `gradle.lockfile` and CycloneDX JSON SBOMs. */
@@ -33,11 +34,20 @@ public object DependencyManifestParser {
     internal const val MAX_MANIFEST_BYTES: Long = 4L * 1024L * 1024L
     internal const val MAX_MANIFEST_COORDINATES: Int = 500
     private const val MAX_SKIPPED_SAMPLES = 25
+    private const val MAX_COMPONENT_DEPTH = 16
+    private const val MAX_TOTAL_COMPONENTS = 10_000
+    private const val MAVEN_PURL_PREFIX = "pkg:maven/"
 
     private val preferredGradleConfigs = setOf("runtimeclasspath", "compileclasspath", "productionruntimeclasspath")
     private val excludedGradleConfigFragments = listOf("test", "annotationprocessor", "kapt")
     private val allowedCycloneDxTypes = setOf("library", "framework", "application")
-    private val skippedMavenTypes = setOf("pom", "sources", "javadoc", "test-jar")
+    private val skippedMavenClassifiers = setOf("sources", "javadoc", "tests")
+
+    private class ComponentWalkState {
+        var totalSeen: Int = 0
+        val coordinates: MutableSet<GavCoordinate> = linkedSetOf()
+        val skipped: MutableList<String> = mutableListOf()
+    }
 
     public fun parseGradleLockfile(path: Path): ParsedDependencyManifest {
         val text = readBoundedUtf8NoSymlink(path, "Gradle lockfile")
@@ -82,19 +92,14 @@ public object DependencyManifestParser {
             root["components"] as? JsonArray
                 ?: failConfig("CycloneDX SBOM '$path' must contain a \"components\" array")
         val subject = extractCycloneDxSubject(root, path)
-        val coordinates = linkedSetOf<GavCoordinate>()
-        val skipped = mutableListOf<String>()
-        for ((idx, element) in components.withIndex()) {
-            val comp =
-                element as? JsonObject
-                    ?: failConfig("CycloneDX SBOM '$path' components[$idx] must be a JSON object")
-            processCycloneDxComponent(comp, idx, path, coordinates, skipped)
-        }
-        validateCoordinateSet(coordinates.toList(), "CycloneDX SBOM '$path'")
+        val state = ComponentWalkState()
+        walkComponentArray(components, "components", depth = 0, path = path, state = state)
+        validateCoordinateSet(state.coordinates.toList(), "CycloneDX SBOM '$path'")
         return ParsedDependencyManifest(
             subjectName = subject,
-            coordinates = coordinates.toList(),
-            skippedNonMavenComponents = skipped.take(MAX_SKIPPED_SAMPLES),
+            coordinates = state.coordinates.toList(),
+            skippedNonMavenComponents = state.skipped.take(MAX_SKIPPED_SAMPLES),
+            skippedNonMavenCount = state.skipped.size,
         )
     }
 
@@ -137,6 +142,34 @@ public object DependencyManifestParser {
         return text
     }
 
+    private fun walkComponentArray(
+        components: JsonArray,
+        arrayPath: String,
+        depth: Int,
+        path: Path,
+        state: ComponentWalkState,
+    ) {
+        if (depth > MAX_COMPONENT_DEPTH) {
+            failConfig("CycloneDX SBOM '$path' nested components exceeded max depth ($MAX_COMPONENT_DEPTH) at $arrayPath")
+        }
+        for ((idx, element) in components.withIndex()) {
+            state.totalSeen += 1
+            if (state.totalSeen > MAX_TOTAL_COMPONENTS) {
+                failConfig("CycloneDX SBOM '$path' exceeded max component count ($MAX_TOTAL_COMPONENTS)")
+            }
+            val itemPath = "$arrayPath[$idx]"
+            val comp =
+                element as? JsonObject
+                    ?: failConfig("CycloneDX SBOM '$path' $itemPath must be a JSON object")
+            processCycloneDxComponent(comp, itemPath, path, state)
+            val nestedEl = comp["components"] ?: continue
+            val nested =
+                nestedEl as? JsonArray
+                    ?: failConfig("CycloneDX SBOM '$path' $itemPath.components must be a JSON array")
+            walkComponentArray(nested, "$itemPath.components", depth + 1, path, state)
+        }
+    }
+
     private fun selectGradleLockCoordinates(rawEntries: List<Pair<GavCoordinate, Set<String>>>): List<GavCoordinate> {
         val hasPreferred = rawEntries.any { (_, configs) -> configs.any { it in preferredGradleConfigs } }
         val filtered =
@@ -171,10 +204,10 @@ public object DependencyManifestParser {
     ): String {
         val metadata = root["metadata"] as? JsonObject
         val component = metadata?.get("component") as? JsonObject
-        val name = optionalString(component, "name")
+        val name = optionalString(component, "name", path, "metadata.component.name")
         if (name != null) {
-            val group = optionalString(component, "group")
-            val version = optionalString(component, "version")
+            val group = optionalString(component, "group", path, "metadata.component.group")
+            val version = optionalString(component, "version", path, "metadata.component.version")
             val base = if (group != null) "$group:$name" else name
             return if (version != null) "$base:$version" else base
         }
@@ -183,29 +216,34 @@ public object DependencyManifestParser {
 
     private fun processCycloneDxComponent(
         comp: JsonObject,
-        idx: Int,
+        itemPath: String,
         path: Path,
-        coordinates: MutableSet<GavCoordinate>,
-        skipped: MutableList<String>,
+        state: ComponentWalkState,
     ) {
-        val purl = optionalString(comp, "purl")
+        val purl = optionalString(comp, "purl", path, "$itemPath.purl")
         if (purl != null) {
-            if (purl.startsWith("pkg:maven/")) {
-                parseMavenPurl(purl, "CycloneDX SBOM '$path' components[$idx]")?.let(coordinates::add)
-                    ?: skipped.add(purl)
+            if (purl.startsWith(MAVEN_PURL_PREFIX, ignoreCase = true)) {
+                parseMavenPurl(purl, "CycloneDX SBOM '$path' $itemPath")?.let(state.coordinates::add)
+                    ?: state.skipped.add(purl)
             } else {
-                skipped.add(purl)
+                state.skipped.add(purl)
             }
             return
         }
-        val type = optionalString(comp, "type")?.lowercase(Locale.ROOT) ?: "library"
-        val group = optionalString(comp, "group")
-        val name = optionalString(comp, "name")
-        val version = optionalString(comp, "version")
+        val type = optionalString(comp, "type", path, "$itemPath.type")?.lowercase(Locale.ROOT) ?: "library"
+        val group = optionalString(comp, "group", path, "$itemPath.group")
+        val name = optionalString(comp, "name", path, "$itemPath.name")
+        val version = optionalString(comp, "version", path, "$itemPath.version")
         if (type in allowedCycloneDxTypes && group != null && name != null && version != null) {
-            coordinates.add(parseCoordinateOrFail("$group:$name:$version", "CycloneDX SBOM '$path' components[$idx]"))
+            val coord =
+                try {
+                    GavCoordinate(groupId = group, artifactId = name, version = version)
+                } catch (ex: SbobFailureException) {
+                    failConfig("CycloneDX SBOM '$path' $itemPath has invalid Maven coordinate: ${ex.message.orEmpty()}", ex)
+                }
+            state.coordinates.add(coord)
         } else {
-            skipped.add(listOfNotNull(group, name, version).joinToString(":").ifEmpty { "<component#$idx>" })
+            state.skipped.add(listOfNotNull(group, name, version).joinToString(":").ifEmpty { "<$itemPath>" })
         }
     }
 
@@ -217,7 +255,7 @@ public object DependencyManifestParser {
         val queryIdx = withoutFragment.indexOf('?')
         val mainPart = if (queryIdx >= 0) withoutFragment.substring(0, queryIdx) else withoutFragment
         val queryPart = if (queryIdx >= 0) withoutFragment.substring(queryIdx + 1) else ""
-        val remainder = mainPart.removePrefix("pkg:maven/")
+        val remainder = mainPart.substring(MAVEN_PURL_PREFIX.length)
         val atIdx = remainder.lastIndexOf('@')
         if (atIdx <= 0 || atIdx == remainder.lastIndex) {
             failConfig("$context has malformed Maven PURL '$purl'")
@@ -232,10 +270,12 @@ public object DependencyManifestParser {
         val version = decodePurlSegment(remainder.substring(atIdx + 1), context, purl)
         val qualifiers = parsePurlQualifiers(queryPart, context, purl)
         val type = qualifiers["type"]?.lowercase(Locale.ROOT)
-        if (type != null && type in skippedMavenTypes) {
+        val classifier = qualifiers["classifier"]?.takeIf { it.isNotBlank() }
+        val isSkippedType = type != null && type !in MavenPomParser.JAR_PACKAGINGS
+        val isSkippedClassifier = classifier != null && classifier.lowercase(Locale.ROOT) in skippedMavenClassifiers
+        if (isSkippedType || isSkippedClassifier) {
             return null
         }
-        val classifier = qualifiers["classifier"]?.takeIf { it.isNotBlank() }
         return try {
             GavCoordinate(groupId = group, artifactId = artifact, version = version, classifier = classifier)
         } catch (ex: SbobFailureException) {
@@ -275,9 +315,15 @@ public object DependencyManifestParser {
     private fun optionalString(
         obj: JsonObject?,
         key: String,
+        path: Path,
+        fieldPath: String,
     ): String? {
         val el = obj?.get(key) as? JsonPrimitive ?: return null
-        return if (el.isString) el.content.trim().takeIf { it.isNotEmpty() } else null
+        if (!el.isString) return null
+        if (el.content.any(::isDisallowedManifestChar)) {
+            failConfig("CycloneDX SBOM '$path' $fieldPath contains disallowed control or BiDi characters")
+        }
+        return el.content.trim().takeIf { it.isNotEmpty() }
     }
 
     private fun parseCoordinateOrFail(

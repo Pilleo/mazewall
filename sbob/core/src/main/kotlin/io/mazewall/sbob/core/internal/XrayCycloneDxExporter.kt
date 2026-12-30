@@ -11,15 +11,22 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.util.Locale
 
 // @ref: docs/architecture/proposal-sbob-dependency-xray.md
 
 /** Deterministic, timestamp-free CycloneDX 1.5 JSON exporter embedding SBoB capability nutrition labels. */
 internal object XrayCycloneDxExporter {
+    private const val SHORT_SHA_LEN = 12
     private val sha256Regex = Regex("^[0-9a-f]{64}$")
+    private val syntheticPrefixes = setOf("jar", "module", "app")
 
     fun renderCycloneDxJson(report: XrayReport): String {
-        val sortedArtifacts = report.artifacts.sortedWith(compareBy({ it.id }, { it.sha256 }))
+        val sortedArtifacts =
+            report.artifacts.sortedWith(
+                compareBy({ it.id }, { it.sha256.lowercase(Locale.ROOT) }, { it.location }, { it.version.orEmpty() }),
+            )
+        val usedBomRefs = HashSet<String>(sortedArtifacts.size)
         val doc =
             buildJsonObject {
                 put("bomFormat", "CycloneDX")
@@ -29,11 +36,27 @@ internal object XrayCycloneDxExporter {
                 put(
                     "components",
                     buildJsonArray {
-                        sortedArtifacts.forEach { add(buildComponent(it)) }
+                        sortedArtifacts.forEach { art -> add(buildComponent(art, allocateBomRef(art, usedBomRefs))) }
                     },
                 )
             }
         return doc.toString()
+    }
+
+    private fun allocateBomRef(
+        art: XrayArtifactReport,
+        usedBomRefs: MutableSet<String>,
+    ): String {
+        if (usedBomRefs.add(art.id)) return art.id
+        val normalizedSha = art.sha256.lowercase(Locale.ROOT)
+        val base = if (normalizedSha.isNotEmpty()) "${art.id}@${normalizedSha.take(SHORT_SHA_LEN)}" else art.id
+        if (usedBomRefs.add(base)) return base
+        var counter = 2
+        while (true) {
+            val candidate = "$base#$counter"
+            if (usedBomRefs.add(candidate)) return candidate
+            counter++
+        }
     }
 
     private fun buildMetadata(report: XrayReport): JsonObject {
@@ -70,25 +93,29 @@ internal object XrayCycloneDxExporter {
         }
     }
 
-    private fun buildComponent(art: XrayArtifactReport): JsonObject {
+    private fun buildComponent(
+        art: XrayArtifactReport,
+        bomRef: String,
+    ): JsonObject {
         val isApp = XrayArtifactRole.APP_ARCHIVE in art.roles
         val (group, name) = splitArtifactGroupAndName(art.id)
         val purl = buildMavenPurl(group, name, art.version)
+        val normalizedSha = art.sha256.lowercase(Locale.ROOT)
         val props = buildComponentProperties(art)
         return buildJsonObject {
             put("type", if (isApp) "application" else "library")
-            put("bom-ref", art.id)
+            put("bom-ref", bomRef)
             group?.let { put("group", it) }
             put("name", name)
             art.version?.takeIf { it.isNotBlank() }?.let { put("version", it) }
             purl?.let { put("purl", it) }
-            if (sha256Regex.matches(art.sha256)) {
+            if (sha256Regex.matches(normalizedSha)) {
                 put(
                     "hashes",
                     buildJsonArray {
                         addJsonObject {
                             put("alg", "SHA-256")
-                            put("content", art.sha256)
+                            put("content", normalizedSha)
                         }
                     },
                 )
@@ -132,6 +159,12 @@ internal object XrayCycloneDxExporter {
                 .forEach { addProperty(this, "mazewall:sbob:envVar", it) }
             if (art.readsFullEnv) addProperty(this, "mazewall:sbob:readsFullEnv", "true")
             if (art.hasDynamicEnv) addProperty(this, "mazewall:sbob:hasDynamicEnv", "true")
+            art.systemProperties
+                .distinct()
+                .sorted()
+                .forEach { addProperty(this, "mazewall:sbob:systemProperty", it) }
+            if (art.readsFullSysProps) addProperty(this, "mazewall:sbob:readsFullSysProps", "true")
+            if (art.hasDynamicSysProp) addProperty(this, "mazewall:sbob:hasDynamicSysProp", "true")
             if (art.requiresNativeAccess) addProperty(this, "mazewall:sbob:requiresNativeAccess", "true")
             art.bundledNativeLibraries
                 .distinct()
@@ -150,9 +183,15 @@ internal object XrayCycloneDxExporter {
         if (colonIdx <= 0 || colonIdx == base.lastIndex) return null to id
         val group = base.substring(0, colonIdx)
         val rest = base.substring(colonIdx + 1)
-        if (':' in rest) return null to id
+        if (':' in rest || group in syntheticPrefixes || !isValidMavenSegment(group) || !isValidMavenSegment(rest)) {
+            return null to id
+        }
         return group to rest
     }
+
+    private fun isValidMavenSegment(segment: String): Boolean =
+        segment.isNotEmpty() &&
+            segment.none { ch -> ch == '/' || ch == '\\' || ch == '#' || ch.isWhitespace() }
 
     private fun buildMavenPurl(
         group: String?,

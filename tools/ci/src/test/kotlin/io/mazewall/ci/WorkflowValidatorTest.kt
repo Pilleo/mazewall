@@ -794,6 +794,7 @@ class WorkflowValidatorTest {
         val jobs = ciDoc["jobs"] as Map<*, *>
         val integrations = jobs["integrations-and-consumers"] as Map<*, *>
         val perms = integrations["permissions"] as Map<*, *>
+        assertEquals(setOf("contents", "actions"), perms.keys)
         assertEquals("read", perms["contents"])
         assertEquals("read", perms["actions"])
         assertFalse(perms.values.any { it == "write" }, "integrations-and-consumers must stay read-only")
@@ -805,21 +806,43 @@ class WorkflowValidatorTest {
         val autodiff = stepMaps.single { it["name"] == "Dogfood SBoB X-Ray Action (auto-diff)" }
         val verify = stepMaps.single { it["name"] == "Verify SBoB X-Ray Dogfood Outputs" }
 
+        listOf(prep, scan, autodiff, verify).forEach { step ->
+            assertEquals("needs.prepare-ci-tool.outputs.integrations_spring_demos == 'true'", step["if"])
+        }
         assertEquals("./.github/actions/sbob-xray", scan["uses"])
         assertEquals("./.github/actions/sbob-xray", autodiff["uses"])
-        assertEquals("scan", (scan["with"] as Map<*, *>)["mode"])
-        assertEquals("auto-diff", (autodiff["with"] as Map<*, *>)["mode"])
-        assertEquals("false", (scan["with"] as Map<*, *>)["upload-sarif"])
-        assertEquals("false", (autodiff["with"] as Map<*, *>)["upload-sarif"])
-        assertEquals("false", (scan["with"] as Map<*, *>)["allow-partial"])
-        assertEquals("false", (autodiff["with"] as Map<*, *>)["allow-partial"])
-        assertTrue((prep["run"] as String).contains("sha256sum"))
+        val scanWith = scan["with"] as Map<*, *>
+        val autodiffWith = autodiff["with"] as Map<*, *>
+        assertEquals("scan", scanWith["mode"])
+        assertEquals("auto-diff", autodiffWith["mode"])
+        assertEquals("\${{ steps.sbob-dogfood-prep.outputs.cli_jar_sha256 }}", scanWith["cli-jar-sha256"])
+        assertEquals("\${{ steps.sbob-dogfood-prep.outputs.cli_jar_sha256 }}", autodiffWith["cli-jar-sha256"])
+        assertEquals("false", scanWith["upload-sarif"])
+        assertEquals("false", autodiffWith["upload-sarif"])
+        assertEquals("false", scanWith["allow-partial"])
+        assertEquals("false", autodiffWith["allow-partial"])
+        assertEquals("true", autodiffWith["upload-baseline-artifact"])
+        assertTrue(scanWith["upload-baseline-artifact"] in setOf(null, "false"))
+        assertTrue(scanWith["comment-on-pr"] in setOf(null, "false"))
+        assertTrue(autodiffWith["comment-on-pr"] in setOf(null, "false"))
+        val prepRun = prep["run"] as String
+        assertTrue(prepRun.contains("sha256sum"))
+        assertFalse(prepRun.contains("\${{"), "Prep step run block must not interpolate expressions directly")
         val verifyRun = verify["run"] as String
         assertFalse(verifyRun.contains("\${{"), "Verify step run block must not interpolate expressions directly")
         val verifyEnv = verify["env"] as Map<*, *>
         assertEquals(
-            setOf("SCAN_EXIT", "SCAN_SARIF", "SCAN_HTML", "SCAN_SUMMARY", "DIFF_EXIT", "DIFF_SARIF", "DIFF_HTML", "DIFF_SUMMARY"),
-            verifyEnv.keys,
+            mapOf(
+                "SCAN_EXIT" to "\${{ steps.sbob-dogfood-scan.outputs.exit-code }}",
+                "SCAN_SARIF" to "\${{ steps.sbob-dogfood-scan.outputs.sarif-file }}",
+                "SCAN_HTML" to "\${{ steps.sbob-dogfood-scan.outputs.html-file }}",
+                "SCAN_SUMMARY" to "\${{ steps.sbob-dogfood-scan.outputs.summary-file }}",
+                "DIFF_EXIT" to "\${{ steps.sbob-dogfood-autodiff.outputs.exit-code }}",
+                "DIFF_SARIF" to "\${{ steps.sbob-dogfood-autodiff.outputs.sarif-file }}",
+                "DIFF_HTML" to "\${{ steps.sbob-dogfood-autodiff.outputs.html-file }}",
+                "DIFF_SUMMARY" to "\${{ steps.sbob-dogfood-autodiff.outputs.summary-file }}",
+            ),
+            verifyEnv,
         )
     }
 

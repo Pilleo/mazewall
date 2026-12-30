@@ -98,7 +98,8 @@ internal object CliXrayOptionsSupport {
             "image" -> DependencyXrayScanner.scanImage(targetPath, options)
             "rootfs-dir" -> DependencyXrayScanner.scanRootfsDir(targetPath, options)
             "jar" -> DependencyXrayScanner.scanJar(targetPath, options)
-            else -> DependencyXrayScanner.scanDirectory(targetPath, options)
+            "dir" -> DependencyXrayScanner.scanDirectory(targetPath, options)
+            else -> CliFileIoSupport.failConfig("Unsupported X-Ray scan target mode: '$mode'")
         }
 
     fun readXrayJsonNoSymlink(
@@ -210,22 +211,22 @@ internal object CliXrayOptionsSupport {
         val headerBytes = utf8Length(header)
         val snippetBytes = utf8Length(snippetBlock)
         val bodyBytes = utf8Length(body)
-        val openBytes = utf8Length(GITHUB_SUMMARY_OPEN)
-        val closeBytes = utf8Length(GITHUB_SUMMARY_CLOSE)
-        val overheadBytes = openBytes + closeBytes
-        val prefix =
-            if (snippetBlock.isNotEmpty() && headerBytes + snippetBytes + overheadBytes + bodyBytes <= maxBytes) {
-                "$header$snippetBlock"
-            } else {
-                header
-            }
+        val overheadBytes = utf8Length(GITHUB_SUMMARY_OPEN) + utf8Length(GITHUB_SUMMARY_CLOSE)
         val noticeBytes = utf8Length(GITHUB_SUMMARY_TRUNCATION)
+        val includeSnippet =
+            snippetBlock.isNotEmpty() &&
+                (
+                    headerBytes + snippetBytes + overheadBytes + bodyBytes <= maxBytes ||
+                        (headerBytes + overheadBytes + bodyBytes > maxBytes && headerBytes + snippetBytes + overheadBytes + noticeBytes <= maxBytes)
+                )
+        val prefix = if (includeSnippet) "$header$snippetBlock" else header
+        val prefixBytes = utf8Length(prefix)
         return when {
-            utf8Length(prefix) + overheadBytes + bodyBytes <= maxBytes -> "$prefix$GITHUB_SUMMARY_OPEN$body$GITHUB_SUMMARY_CLOSE"
-            headerBytes + overheadBytes + noticeBytes <= maxBytes -> {
-                val availableForBody = maxBytes - headerBytes - overheadBytes - noticeBytes
-                val truncatedBody = truncateUtf8(body, availableForBody)
-                "$header$GITHUB_SUMMARY_OPEN$truncatedBody$GITHUB_SUMMARY_TRUNCATION$GITHUB_SUMMARY_CLOSE"
+            prefixBytes + overheadBytes + bodyBytes <= maxBytes -> "$prefix$GITHUB_SUMMARY_OPEN$body$GITHUB_SUMMARY_CLOSE"
+            prefixBytes + overheadBytes + noticeBytes <= maxBytes -> {
+                val availableForBody = maxBytes - prefixBytes - overheadBytes - noticeBytes
+                val truncatedBody = MarkdownFenceTruncator.truncate(body, availableForBody)
+                "$prefix$GITHUB_SUMMARY_OPEN$truncatedBody$GITHUB_SUMMARY_TRUNCATION$GITHUB_SUMMARY_CLOSE"
             }
             overheadBytes + noticeBytes <= maxBytes -> {
                 val truncatedHeader = truncateUtf8(header, maxBytes - overheadBytes - noticeBytes)
@@ -235,8 +236,7 @@ internal object CliXrayOptionsSupport {
                 val truncatedHeader = truncateUtf8(header, maxBytes - overheadBytes)
                 "$truncatedHeader$GITHUB_SUMMARY_OPEN$GITHUB_SUMMARY_CLOSE"
             }
-            closeBytes <= maxBytes -> GITHUB_SUMMARY_CLOSE
-            else -> truncateUtf8(GITHUB_SUMMARY_CLOSE.trimStart(), maxBytes)
+            else -> truncateUtf8(header, maxBytes)
         }
     }
 
@@ -405,7 +405,7 @@ internal object CliXrayOptionsSupport {
         maxChars: Int,
     ): String = if (text.length <= maxChars) text else truncatePrefix(text, maxChars) + "..."
 
-    private fun truncateUtf8(
+    internal fun truncateUtf8(
         text: String,
         maxBytes: Int,
     ): String {
@@ -431,7 +431,7 @@ internal object CliXrayOptionsSupport {
         return if (lastNewlineIndex > 0) text.substring(0, lastNewlineIndex) else text.substring(0, lastGoodIndex)
     }
 
-    private fun utf8Length(text: String): Int {
+    internal fun utf8Length(text: String): Int {
         var total = 0
         var index = 0
         while (index < text.length) {
@@ -472,5 +472,82 @@ internal object CliXrayOptionsSupport {
                 ExitCode.ERR_INVALID_CONFIGURATION,
                 "Invalid --max-witnesses '$raw'; expected positive integer",
             )
+    }
+}
+
+private object MarkdownFenceTruncator {
+    private const val MIN_FENCE_LEN = 3
+    private const val MAX_ATTEMPTS = 4
+
+    private data class FenceState(
+        val char: Char? = null,
+        val length: Int = 0,
+    )
+
+    fun truncate(
+        body: String,
+        maxBytes: Int,
+    ): String {
+        var budget = maxBytes
+        var result = ""
+        var attempt = 0
+        while (budget > 0 && attempt < MAX_ATTEMPTS) {
+            val truncated = CliXrayOptionsSupport.truncateUtf8(body, budget)
+            val suffix = unclosedFenceSuffix(truncated)
+            val fits = suffix.isEmpty() || CliXrayOptionsSupport.utf8Length(truncated) + CliXrayOptionsSupport.utf8Length(suffix) <= maxBytes
+            if (fits) {
+                result = truncated + suffix
+                break
+            }
+            budget = (maxBytes - CliXrayOptionsSupport.utf8Length(suffix)).coerceAtLeast(0)
+            attempt++
+        }
+        return result
+    }
+
+    private fun unclosedFenceSuffix(markdown: String): String {
+        var state = FenceState()
+        for (rawLine in markdown.lineSequence()) {
+            state = nextFenceState(state, rawLine)
+        }
+        return state.char?.let { "\n" + it.toString().repeat(state.length) }.orEmpty()
+    }
+
+    private fun nextFenceState(
+        current: FenceState,
+        rawLine: String,
+    ): FenceState {
+        val stripped = stripUpToThreeLeadingSpaces(rawLine)
+        val first = stripped.firstOrNull()
+        val count =
+            if (first == '`' || first == '~') {
+                stripped.takeWhile { it == first }.length
+            } else {
+                0
+            }
+        return if (count < MIN_FENCE_LEN) {
+            current
+        } else {
+            val rest = stripped.substring(count)
+            applyFenceMarker(current, checkNotNull(first), count, rest)
+        }
+    }
+
+    private fun applyFenceMarker(
+        current: FenceState,
+        markerChar: Char,
+        markerLen: Int,
+        rest: String,
+    ): FenceState =
+        when {
+            current.char == null && !(markerChar == '`' && '`' in rest) -> FenceState(markerChar, markerLen)
+            current.char == markerChar && markerLen >= current.length && rest.isBlank() -> FenceState()
+            else -> current
+        }
+
+    private fun stripUpToThreeLeadingSpaces(line: String): String {
+        var idx = 0
+        while (idx < line.length && idx < MIN_FENCE_LEN && line[idx] == ' ') idx++
+        return line.substring(idx)
     }
 }

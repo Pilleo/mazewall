@@ -126,10 +126,17 @@ internal object CliXrayDiffCommand {
         updateBaseline: Boolean,
     ): Triple<ResolvedBaseline, String, String> {
         CliXrayTargetSupport.rejectMixedPositionalFlags(parsed, listOf("baseline") + candidateFlags)
-        val (baseMode, basePath) = CliXrayTargetSupport.classifyPositionalTarget(parsed.positionals[0], allowJsonReport = true)
+        val (rawBaseMode, rawBasePath) = CliXrayTargetSupport.classifyPositionalTarget(parsed.positionals[0], allowJsonReport = true)
+        val baseMode = rawBaseMode
         if (updateBaseline && baseMode != "json") {
             CliFileIoSupport.failConfig("--update-baseline requires a JSON baseline report (got '${parsed.positionals[0]}')")
         }
+        val basePath =
+            if (baseMode in setOf("pom", "gradle-lockfile", "sbom")) {
+                CliFileIoSupport.validateReadableNoSymlink(rawBasePath, "X-Ray baseline $baseMode manifest")
+            } else {
+                rawBasePath
+            }
         val (rawCandMode, candPath) = CliXrayTargetSupport.classifyPositionalTarget(parsed.positionals[1], allowJsonReport = true)
         val baselineAbs = if (baseMode == "json") CliFileIoSupport.validateAtomicOutputTarget(basePath, "X-Ray baseline") else null
         val candMode = if (rawCandMode == "json") "candidate" else rawCandMode
@@ -160,6 +167,7 @@ internal object CliXrayDiffCommand {
             "gav" -> null
             "candidate" -> CliFileIoSupport.validateReadableNoSymlink(Path.of(candidateRaw), "X-Ray candidate")
             "classpath-file" -> CliFileIoSupport.validateReadableNoSymlink(Path.of(candidateRaw), "X-Ray classpath file")
+            "pom", "gradle-lockfile", "sbom" -> CliFileIoSupport.validateReadableNoSymlink(Path.of(candidateRaw), "X-Ray $mode manifest")
             else -> Path.of(candidateRaw)
         }
 

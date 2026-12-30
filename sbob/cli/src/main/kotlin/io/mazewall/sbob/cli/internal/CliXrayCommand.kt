@@ -46,16 +46,10 @@ internal object CliXrayCommand {
             } else {
                 null
             }
-        val collisionInputs =
-            buildList {
-                if (mode != "gav") {
-                    add((if (mode in setOf("pom", "gradle-lockfile", "sbom")) "--$mode" else mode) to Path.of(targetRaw))
-                }
-                classpathFile?.entries?.forEach { add("--classpath-file entry" to it) }
-                options.extraSinksPaths.forEach { add("--extra-sinks" to it) }
-            }
+        val manifestPath = resolveManifestPath(mode, targetRaw)
+        val collisionInputs = buildCollisionInputs(mode, targetRaw, manifestPath, classpathFile, options)
         CliXrayOptionsSupport.rejectInputOutputCollisions(targets, collisionInputs)
-        val report = loadReport(mode, targetRaw, classpathFile, parsed, options)
+        val report = loadReport(mode, manifestPath?.toString() ?: targetRaw, classpathFile, parsed, options)
         val renderedByFormat = mutableMapOf<XrayOutputFormat, String>()
         for ((_, fmt, dest) in multiOutputs) {
             val content = renderedByFormat.getOrPut(fmt) { report.render(fmt) }
@@ -74,6 +68,32 @@ internal object CliXrayCommand {
             )
         }
     }
+
+    private fun resolveManifestPath(
+        mode: String,
+        targetRaw: String,
+    ): Path? =
+        if (mode in setOf("pom", "gradle-lockfile", "sbom")) {
+            CliFileIoSupport.validateReadableNoSymlink(Path.of(targetRaw), "X-Ray $mode manifest")
+        } else {
+            null
+        }
+
+    private fun buildCollisionInputs(
+        mode: String,
+        targetRaw: String,
+        manifestPath: Path?,
+        classpathFile: CliXrayTargetSupport.ParsedClasspathFile?,
+        options: io.mazewall.sbob.core.DependencyXrayOptions,
+    ): List<Pair<String, Path>> =
+        buildList {
+            if (mode != "gav") {
+                val label = if (manifestPath != null) "--$mode" else mode
+                add(label to (manifestPath ?: Path.of(targetRaw)))
+            }
+            classpathFile?.entries?.forEach { add("--classpath-file entry" to it) }
+            options.extraSinksPaths.forEach { add("--extra-sinks" to it) }
+        }
 
     private fun loadReport(
         mode: String,

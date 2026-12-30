@@ -1,6 +1,6 @@
 # SBoB Dependency & Container Image X-Ray
 
-`sbob xray`, `sbob xray-compare`, and `sbob xray-diff` generate offline, zero-code-change capability nutrition labels for JVM JARs, class directories, container rootfs trees, OCI/Docker image archives, and Maven coordinates on **macOS, Linux, and Windows** (no Linux kernel features or `-javaagent` required).
+`sbob xray`, `sbob xray-compare`, `sbob xray-diff`, and `sbob xray-aggregate` generate offline, zero-code-change capability nutrition labels for JVM JARs, class directories, container rootfs trees, OCI/Docker image archives, and Maven coordinates on **macOS, Linux, and Windows** (no Linux kernel features or `-javaagent` required).
 
 For architecture internals and schemas, see [proposal-sbob-dependency-xray.md](../architecture/proposal-sbob-dependency-xray.md), [proposal-sbob-xray-diff.md](../architecture/proposal-sbob-xray-diff.md), [proposal-sbob-static-generator.md](../architecture/proposal-sbob-static-generator.md), and [ADR-007 (Library Capability Summaries)](../decisions/ADR-007-library-capability-summaries-over-bytecode-heuristics.md).
 
@@ -42,9 +42,10 @@ sbob --help               # or -h
 sbob xray --help          # per-command options and examples
 sbob xray-compare --help
 sbob xray-diff --help
+sbob xray-aggregate --help
 ```
 
-Positional target shorthand infers `.jar`/`.war` archives, `pom.xml`, `*.lockfile`, container archives (`.tar`, `.tar.gz`, `.tgz`, `.tar.zst`, `.tar.zstd`), OCI layout directories (`oci-layout` + `index.json`), plain class directories, and JSON reports (for `xray-diff`, `xray-compare`, and `xray-aggregate`). Use explicit flags (`--jar`, `--dir`, `--classpath-file`, `--image`, `--rootfs-dir`, `--gav`, `--pom`, `--gradle-lockfile`, `--sbom`, `--baseline`, `--candidate`, `--report`) to disambiguate non-standard filenames, scan a UTF-8 classpath list file (`# subject=<name>` supported), or mark a directory as a container rootfs. `sbob xray` and `sbob xray-aggregate` also support `--format sarif`/`--sarif-out <file>` and `--format cyclonedx`/`--cyclonedx-out <file>` (timestamp-free CycloneDX 1.5 JSON enriched with `mazewall:sbob:*` capability properties).
+Positional target shorthand infers `.jar`/`.war` archives, `pom.xml` and `*.lockfile` (for `xray` and `xray-diff` only), container archives (`.tar`, `.tar.gz`, `.tgz`, `.tar.zst`, `.tar.zstd`), OCI layout directories (`oci-layout` + `index.json`), plain class directories, and JSON reports (for `xray-diff`, `xray-compare`, and `xray-aggregate`). Use explicit flags (`--jar`, `--dir`, `--classpath-file`, `--image`, `--rootfs-dir`, `--gav`, `--pom`, `--gradle-lockfile`, `--sbom`, `--baseline`, `--candidate`, `--report`) to disambiguate non-standard filenames, scan a UTF-8 classpath list file (`# subject=<name>` supported), or mark a directory as a container rootfs. `sbob xray` and `sbob xray-aggregate` also support `--format sarif`/`--sarif-out <file>` and `--format cyclonedx`/`--cyclonedx-out <file>` (timestamp-free CycloneDX 1.5 JSON enriched with `mazewall:sbob:*` capability properties).
 
 For real-world capability labels generated directly from Maven Central (`jackson` vs `gson`, `okhttp` vs `httpclient5`, `logback` vs `log4j-core`, and `sbob-cli` self-scan), see the [SBoB Dependency X-Ray Showcase](../showcase/index.md).
 
@@ -114,7 +115,7 @@ sbob xray-compare \
 - **Local caching (`~/.m2/repository` / `--m2-cache`):** Reuses cached artifacts when present and writes newly fetched `.pom`/`.jar` files plus `.sha256` sidecars under `~/.m2/repository` (or `--m2-cache <dir>`).
 - **Mandatory SHA-256 / SHA-1 verification:** Every remote `.pom` and `.jar` must pass `.sha256` verification (falling back to `.sha1`). Existing cache sidecars are also verified. Missing or mismatched checksums fail closed with exit **`21`**.
 - **Default mirror & `--maven-repo` privacy:** Maven Central (`https://repo.maven.apache.org/maven2/`) is used **only** when `--maven-repo` is omitted. Passing `--maven-repo <url-or-dir>` replaces defaults completely so private coordinates never leak to public Maven Central. Plaintext non-loopback `http://` URLs and HTTPS-to-HTTP redirects are rejected.
-- **Input hygiene:** `-SNAPSHOT` dependencies, path-traversal segments, non-Maven CycloneDX components (recorded transparently as `NON_JVM_IMAGE_CONTENT_UNSCANNED` limitations), and mixing positional targets with conflicting target flags fail closed cleanly. `xray-compare` requires at least 2 inputs; `xray-aggregate` requires at least 1 X-Ray JSON report.
+- **Input hygiene:** `-SNAPSHOT` dependencies, path-traversal segments, and mixing positional targets with conflicting target flags fail closed cleanly. Non-Maven or non-JAR CycloneDX components are skipped transparently and recorded as `NON_JVM_IMAGE_CONTENT_UNSCANNED` limitations (failing closed with exit `18` only if zero Maven JAR coordinates remain). `xray-compare` requires at least 2 inputs; `xray-aggregate` requires at least 1 X-Ray JSON report.
 
 ## Blocking Capability Escalations in CI (GitHub Actions, Gradle, Maven)
 

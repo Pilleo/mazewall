@@ -5,7 +5,9 @@ import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.TreeSet;
 import org.apache.maven.plugin.MojoExecutionException;
@@ -42,12 +44,11 @@ public class SbobXrayAggregateMojo extends AbstractSbobXrayMojo {
         }
         List<String> args = new ArrayList<>();
         args.add("xray-aggregate");
-        args.add("--subject");
-        args.add(resolveSubjectName());
+        args.add("--subject=" + resolveSubjectName());
         for (Path reportPath : resolvedReports) {
             appendPathOption(args, "--report", reportPath);
         }
-        appendCommonOptions(args, false);
+        appendCommonOptions(args, false, false);
         appendPathOption(args, "--json-out", resolveFileOrDefault(aggregateJsonFile, "xray-aggregate.json"));
         appendPathOption(args, "--markdown-out", resolveFileOrDefault(aggregateMarkdownFile, "xray-aggregate.md"));
         appendPathOption(args, "--html-out", resolveFileOrDefault(aggregateHtmlFile, "xray-aggregate.html"));
@@ -66,12 +67,28 @@ public class SbobXrayAggregateMojo extends AbstractSbobXrayMojo {
 
     private TreeSet<Path> collectExplicitReportFiles() throws MojoExecutionException {
         TreeSet<Path> result = new TreeSet<>();
+        Path projectBase = (project != null && project.getBasedir() != null)
+                ? project.getBasedir().toPath().toAbsolutePath().normalize()
+                : null;
         for (String raw : splitList(reportFiles)) {
-            Path candidate;
+            Path parsed;
             try {
-                candidate = Path.of(raw).toAbsolutePath().normalize();
+                parsed = Path.of(raw);
             } catch (InvalidPathException ex) {
                 throw new MojoExecutionException("Invalid reportFiles entry '" + raw + "': " + ex.getMessage(), ex);
+            }
+            Path unresolved = (!parsed.isAbsolute() && projectBase != null)
+                    ? projectBase.resolve(parsed)
+                    : parsed.toAbsolutePath();
+            validateNoSymlinkBeforeDotDot(unresolved, raw, "reportFiles");
+            Path candidate = unresolved.normalize();
+            if (!parsed.isAbsolute() && projectBase != null) {
+                validateIntermediateSymlinksUnderBase(projectBase, candidate, "reportFiles");
+            } else {
+                Path parent = candidate.getParent();
+                if (parent != null && Files.isSymbolicLink(parent)) {
+                    throw new MojoExecutionException("Refusing symlinked parent directory in reportFiles: " + parent);
+                }
             }
             validateExistingRegularReport(candidate, "reportFiles");
             result.add(candidate);
@@ -95,10 +112,14 @@ public class SbobXrayAggregateMojo extends AbstractSbobXrayMojo {
             }
             Path baseDir = module.getBasedir().toPath().toAbsolutePath().normalize();
             Path reportPath = resolveModuleReportPath(module, baseDir, relPath, usingDefaultRel);
+            validateIntermediateSymlinksUnderBase(baseDir, reportPath, "module report");
             if (Files.isSymbolicLink(reportPath)) {
                 throw new MojoExecutionException("Refusing symlinked module X-Ray report: " + reportPath);
             }
-            if (Files.isRegularFile(reportPath, LinkOption.NOFOLLOW_LINKS)) {
+            if (Files.exists(reportPath, LinkOption.NOFOLLOW_LINKS)) {
+                if (!Files.isRegularFile(reportPath, LinkOption.NOFOLLOW_LINKS)) {
+                    throw new MojoExecutionException("Module X-Ray report path is not a regular file: " + reportPath);
+                }
                 result.add(reportPath);
             }
         }
@@ -111,9 +132,10 @@ public class SbobXrayAggregateMojo extends AbstractSbobXrayMojo {
             Path relPath,
             boolean usingDefaultRel) throws MojoExecutionException {
         if (usingDefaultRel && module.getBuild() != null && isNonBlank(module.getBuild().getDirectory())) {
-            return Path.of(module.getBuild().getDirectory(), "sbob", "xray", "xray-report.json")
-                    .toAbsolutePath()
-                    .normalize();
+            Path buildDir = Path.of(module.getBuild().getDirectory());
+            Path resolvedBuildDir = buildDir.isAbsolute() ? buildDir : baseDir.resolve(buildDir);
+            validateNoSymlinkBeforeDotDot(resolvedBuildDir, module.getBuild().getDirectory(), "module build directory");
+            return resolvedBuildDir.normalize().resolve("sbob").resolve("xray").resolve("xray-report.json");
         }
         Path candidate = baseDir.resolve(relPath).normalize();
         if (!candidate.startsWith(baseDir)) {
@@ -121,6 +143,48 @@ public class SbobXrayAggregateMojo extends AbstractSbobXrayMojo {
                     "moduleReportRelativePath escapes module base directory: " + relPath);
         }
         return candidate;
+    }
+
+    private static void validateIntermediateSymlinksUnderBase(
+            Path baseDir,
+            Path candidate,
+            String source) throws MojoExecutionException {
+        if (!candidate.startsWith(baseDir)) {
+            return;
+        }
+        Path relative = baseDir.relativize(candidate);
+        Path cursor = baseDir;
+        for (Path segment : relative) {
+            cursor = cursor.resolve(segment);
+            if (Files.isSymbolicLink(cursor)) {
+                throw new MojoExecutionException("Refusing symlink in " + source + " path: " + cursor);
+            }
+        }
+    }
+
+    private static void validateNoSymlinkBeforeDotDot(
+            Path absPath,
+            String raw,
+            String source) throws MojoExecutionException {
+        Path root = absPath.getRoot();
+        Deque<Path> stack = new ArrayDeque<>();
+        for (Path part : absPath) {
+            String segment = part.toString();
+            if (".".equals(segment)) {
+                continue;
+            }
+            if ("..".equals(segment)) {
+                Path popped = stack.pollLast();
+                if (popped != null && Files.isSymbolicLink(popped)) {
+                    throw new MojoExecutionException(
+                            "Refusing to traverse symlinked ancestor before '..' in " + source + ": " + raw);
+                }
+            } else {
+                Path parent = stack.peekLast();
+                Path next = (parent != null ? parent : root);
+                stack.addLast(next != null ? next.resolve(part) : part);
+            }
+        }
     }
 
     private static Path validateRelativeReportPath(String raw) throws MojoExecutionException {

@@ -28,7 +28,13 @@ internal object CliXrayAggregateCommand {
         out: PrintWriter,
     ) {
         val reportPaths = resolveReportPaths(parsed)
-        val subjectName = parsed.optionalSingle("subject")?.trim()?.takeIf { it.isNotEmpty() } ?: "aggregate"
+        val subjectName =
+            parsed
+                .optionalSingle("subject")
+                ?.let(CliXrayOptionsSupport::sanitizeInline)
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?: "aggregate"
         val maxWitnesses = CliXrayOptionsSupport.parseMaxWitnesses(parsed.optionalSingle("max-witnesses"))
         val format = CliXrayCommand.parseFormat(parsed.optionalSingle("format"))
         val outputPath = parsed.optionalSingle("output")?.let(Path::of)
@@ -60,9 +66,10 @@ internal object CliXrayAggregateCommand {
         val htmlSummaryPath = outputPath ?: multiOutputs.firstOrNull { (_, fmt, _) -> fmt == XrayOutputFormat.HTML }?.third
         emitStdout(out, merged, format, htmlSummaryPath, rendered)
         if (merged.completeness == XrayCompleteness.PARTIAL_UNVERIFIED && !parsed.hasFlag("allow-partial")) {
+            val safeSubject = CliXrayOptionsSupport.sanitizeInline(merged.subjectName)
             throw SbobFailureException(
                 ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
-                "Aggregated X-Ray scan '${merged.subjectName}' is PARTIAL_UNVERIFIED " +
+                "Aggregated X-Ray scan '$safeSubject' is PARTIAL_UNVERIFIED " +
                     "(${merged.unanalyzedArtifactCount} unanalyzed artifact(s), " +
                     "${merged.guaranteeGaps.size} gap(s)); pass --allow-partial to accept incomplete results",
             )

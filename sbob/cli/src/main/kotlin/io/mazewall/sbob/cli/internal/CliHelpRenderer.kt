@@ -176,7 +176,7 @@ Exit codes:
                             "--candidate <json>       Candidate X-Ray JSON report",
                             "--classpath-file <file>  Candidate UTF-8 file listing one JAR/dir path per line (relative to CWD; # subject=<name>)",
                             "--gav <g:a:v[:c]>        Resolve candidate Maven coordinate (--maven-repo, --m2-cache, --no-transitive)",
-                            "--pom / --gradle-lockfile / --sbom  Resolve candidate dependencies from manifest before building",
+                            "--pom / --gradle-lockfile / --sbom  Resolve candidate/baseline manifest (--maven-repo, --m2-cache, --no-transitive)",
                             "--format <fmt>           text | markdown | json | sarif | html (default: text)",
                             "--output <file>          Write primary diff format to file",
                             "--json-out/--markdown-out/--sarif-out/--html-out/--text-out <file>  Write additional formats",

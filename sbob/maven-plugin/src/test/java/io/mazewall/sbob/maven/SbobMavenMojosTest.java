@@ -445,7 +445,7 @@ class SbobMavenMojosTest {
 
         assertEquals(1, captured.size());
         List<String> cmd = captured.get(0);
-        assertEquals(List.of("/fake/sbob", "xray-aggregate", "--subject", "com.example:reactor"), cmd.subList(0, 4));
+        assertEquals(List.of("/fake/sbob", "xray-aggregate", "--subject=com.example:reactor"), cmd.subList(0, 3));
         assertTrue(cmd.contains(repA.toAbsolutePath().normalize().toString()));
         assertTrue(cmd.contains(repB.toAbsolutePath().normalize().toString()));
         assertTrue(cmd.contains("--cyclonedx-out"));
@@ -466,11 +466,40 @@ class SbobMavenMojosTest {
         symlinkMojo.reportFiles = symlinkReport.toString();
         assertThrows(MojoExecutionException.class, symlinkMojo::execute);
 
+        Path realSub = Files.createDirectories(modADir.resolve("real-sub"));
+        Files.writeString(realSub.resolve("xray-report.json"), "{}");
+        Files.createSymbolicLink(modADir.resolve("link-sub"), realSub);
+        SbobXrayAggregateMojo intermediateSymMojo = new TestAggregateMojo(captured, 0);
+        intermediateSymMojo.reactorProjects = List.of(modA);
+        intermediateSymMojo.moduleReportRelativePath = "link-sub/xray-report.json";
+        assertThrows(MojoExecutionException.class, intermediateSymMojo::execute);
+
+        Files.createDirectories(modADir.resolve("dir-as-report.json"));
+        SbobXrayAggregateMojo dirReportMojo = new TestAggregateMojo(captured, 0);
+        dirReportMojo.reactorProjects = List.of(modA);
+        dirReportMojo.moduleReportRelativePath = "dir-as-report.json";
+        assertThrows(MojoExecutionException.class, dirReportMojo::execute);
+
         SbobXrayAggregateMojo explicitMojo = new TestAggregateMojo(captured, 0);
-        explicitMojo.reportFiles = repA + "," + repB;
+        explicitMojo.project = root;
+        explicitMojo.reportFiles = "mod-a/target/sbob/xray/xray-report.json," + repB;
         explicitMojo.subjectName = "custom\nname";
+        explicitMojo.extraSinks = tempDir.resolve("extra.tsv").toString();
+        explicitMojo.targetJdkHome = tempDir.toFile();
+        explicitMojo.maxWitnesses = 0;
+        assertThrows(MojoExecutionException.class, explicitMojo::execute);
+
+        explicitMojo.maxWitnesses = 3;
         explicitMojo.execute();
-        assertEquals("custom name", captured.get(1).get(3));
+        List<String> explicitCmd = captured.get(1);
+        assertEquals("--subject=custom name", explicitCmd.get(2));
+        assertFalse(explicitCmd.contains("--extra-sinks"));
+        assertFalse(explicitCmd.contains("--target-jdk-home"));
+        assertTrue(explicitCmd.contains("--max-witnesses"));
+
+        SbobXrayAggregateMojo partialFailMojo = new TestAggregateMojo(captured, 21);
+        partialFailMojo.reportFiles = repA.toString();
+        assertThrows(MojoFailureException.class, partialFailMojo::execute);
 
         List<List<String>> xrayCaptured = new ArrayList<>();
         SbobXrayMojo xrayMojo = new TestXrayMojo(xrayCaptured, 0);

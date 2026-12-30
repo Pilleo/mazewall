@@ -40,7 +40,7 @@ internal object LocalMavenPomLoader {
         }
         val contexts = chain.map { entry -> buildRawPomContext(entry.raw, entry.groupFallback, entry.versionFallback, mergedProps) }
         val rootCtx = contexts.first()
-        val subjectName = "${rootCtx.groupId}:${rootCtx.artifactId}:${rootCtx.version}"
+        val subjectName = formatSubjectName(rootCtx, fallbackArtifactId)
         val managed =
             MavenPomParser.collectLocalDependencyManagement(
                 chain.mapIndexed { idx, entry -> entry.raw.dependencyManagement to contexts[idx] },
@@ -48,9 +48,16 @@ internal object LocalMavenPomLoader {
                 fetchRemotePom,
             )
         val skips = MavenPomParser.SkipCounter()
+        val seenKeys = HashSet<MavenPomParser.ManagedKey>()
         val deps =
-            rootRaw.dependencies.mapNotNull { rawDep ->
-                resolveLocalDependency(rawDep, rootCtx, managed, subjectName, skips)
+            buildList {
+                for (idx in chain.indices) {
+                    val ownerCtx = contexts[idx]
+                    val ownerLabel = formatSubjectName(ownerCtx, fallbackArtifactId)
+                    for (rawDep in chain[idx].raw.dependencies) {
+                        resolveLocalDependency(rawDep, ownerCtx, managed, ownerLabel, skips, seenKeys)?.let(::add)
+                    }
+                }
             }
         return LocalProjectPom(
             subjectName = subjectName,
@@ -58,6 +65,15 @@ internal object LocalMavenPomLoader {
             skippedOptionalOrProvided = skips.optionalOrProvided,
         )
     }
+
+    private fun formatSubjectName(
+        ctx: PomContext,
+        fallbackArtifactId: String,
+    ): String =
+        listOf(ctx.groupId, ctx.artifactId, ctx.version)
+            .filter { it.isNotBlank() }
+            .joinToString(":")
+            .ifBlank { fallbackArtifactId }
 
     private fun loadLocalParentChain(
         rootPath: Path,
@@ -122,18 +138,73 @@ internal object LocalMavenPomLoader {
         baseDir: Path?,
         relativePath: String?,
     ): Path? {
-        if (baseDir == null || relativePath == null) return null
-        val candidate =
+        val trimmed = relativePath?.trim().orEmpty()
+        if (baseDir == null || trimmed.isEmpty()) return null
+        if ('\\' in trimmed) {
+            throwInvalidConfig("Invalid backslash in local Maven <relativePath>: '$trimmed'")
+        }
+        val rel =
             try {
-                val resolved = baseDir.resolve(relativePath).normalize()
-                if (Files.isDirectory(resolved, LinkOption.NOFOLLOW_LINKS)) resolved.resolve("pom.xml") else resolved
+                Path.of(trimmed)
             } catch (_: InvalidPathException) {
                 return null
             }
-        if (Files.isSymbolicLink(candidate)) {
-            throwInvalidConfig("Refusing symlinked local parent POM: $candidate")
+        if (rel.isAbsolute) {
+            throwInvalidConfig("Absolute local Maven <relativePath> is not allowed: '$trimmed'")
         }
-        return candidate.takeIf { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }
+        val walked = walkRelativeNoSymlinks(baseDir.toAbsolutePath().normalize(), rel, trimmed)
+        val candidate =
+            if (Files.isDirectory(walked, LinkOption.NOFOLLOW_LINKS)) {
+                val pomChild = walked.resolve("pom.xml")
+                if (Files.isSymbolicLink(pomChild)) {
+                    throwInvalidConfig("Refusing symlinked local parent POM: $pomChild")
+                }
+                pomChild
+            } else {
+                walked
+            }
+        val lowerName =
+            candidate
+                .fileName
+                ?.toString()
+                ?.lowercase(Locale.ROOT)
+                .orEmpty()
+        return candidate.takeIf {
+            if (!Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS)) {
+                false
+            } else if (!lowerName.endsWith(".xml")) {
+                throwInvalidConfig("Refusing non-XML local parent <relativePath>: '$trimmed'")
+            } else {
+                true
+            }
+        }
+    }
+
+    private fun walkRelativeNoSymlinks(
+        baseDir: Path,
+        rel: Path,
+        rawRelativePath: String,
+    ): Path {
+        var cursor = baseDir
+        for (part in rel) {
+            val segment = part.toString()
+            when (segment) {
+                "." -> Unit
+                ".." -> {
+                    if (Files.isSymbolicLink(cursor)) {
+                        throwInvalidConfig("Refusing symlinked directory in local <relativePath> '$rawRelativePath': $cursor")
+                    }
+                    cursor = cursor.parent ?: throwInvalidConfig("Local <relativePath> '$rawRelativePath' escapes filesystem root")
+                }
+                else -> {
+                    cursor = cursor.resolve(segment)
+                    if (Files.isSymbolicLink(cursor)) {
+                        throwInvalidConfig("Refusing symlinked path segment in local <relativePath> '$rawRelativePath': $cursor")
+                    }
+                }
+            }
+        }
+        return cursor
     }
 
     private fun tryLoadMatchingLocalParent(
@@ -141,13 +212,13 @@ internal object LocalMavenPomLoader {
         expected: MavenPomParser.RawParentRef,
     ): Pair<Path, MavenPomParser.RawPom>? {
         val bytes = readLocalPomBytes(candidate, "Local parent POM")
-        val parsed = MavenPomParser.parseRawPomXml(bytes, candidate.toString(), expected.artifactId)
+        val parsed = MavenPomParser.parseRawPomXml(bytes, candidate.toString(), fallbackArtifactId = "")
         val actualGroup = parsed.groupId ?: parsed.parent?.groupId
         val actualVersion = parsed.version ?: parsed.parent?.version
         val matches =
             actualGroup == expected.groupId &&
                 parsed.artifactId == expected.artifactId &&
-                (actualVersion == null || actualVersion == expected.version)
+                actualVersion == expected.version
         return if (matches) candidate to parsed else null
     }
 
@@ -155,6 +226,7 @@ internal object LocalMavenPomLoader {
         path: Path,
         label: String,
     ): ByteArray {
+        validatePathNoSymlinkBeforeDotDotAndParent(path, label)
         val attrs =
             try {
                 Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
@@ -183,6 +255,35 @@ internal object LocalMavenPomLoader {
         }
     }
 
+    private fun validatePathNoSymlinkBeforeDotDotAndParent(
+        path: Path,
+        label: String,
+    ) {
+        val abs = path.toAbsolutePath()
+        val norm = abs.normalize()
+        if (Files.isSymbolicLink(path) || Files.isSymbolicLink(norm)) {
+            throwInvalidConfig("Refusing symlink $label: $path")
+        }
+        val root = abs.root
+        val stack = ArrayDeque<Path>()
+        for (part in abs) {
+            when (part.toString()) {
+                "." -> Unit
+                ".." -> {
+                    val popped = stack.removeLastOrNull()
+                    if (popped != null && Files.isSymbolicLink(popped)) {
+                        throwInvalidConfig("Refusing to traverse symlinked ancestor before '..' for $label: $path")
+                    }
+                }
+                else -> stack.addLast((stack.lastOrNull() ?: root)?.resolve(part) ?: part)
+            }
+        }
+        val parent = norm.parent
+        if (parent != null && Files.isSymbolicLink(parent)) {
+            throwInvalidConfig("Refusing $label inside symlinked directory: $parent")
+        }
+    }
+
     private fun canonicalLocalPath(path: Path): Path =
         try {
             path.toRealPath(LinkOption.NOFOLLOW_LINKS)
@@ -196,12 +297,15 @@ internal object LocalMavenPomLoader {
         managed: Map<MavenPomParser.ManagedKey, MavenPomParser.ManagedEntry>,
         ownerLabel: String,
         skips: MavenPomParser.SkipCounter,
+        seenKeys: MutableSet<MavenPomParser.ManagedKey>,
     ): ResolvedPomDependency? {
         val groupId = PomInterpolator.interpolate(raw.groupId, ctx)
         val artifactId = PomInterpolator.interpolate(raw.artifactId, ctx)
         val classifier = raw.classifier?.let { PomInterpolator.interpolate(it, ctx) }?.takeIf { it.isNotBlank() }
         val rawType = PomInterpolator.interpolate(raw.type, ctx).lowercase(Locale.ROOT).ifBlank { "jar" }
-        val managedEntry = managed[MavenPomParser.ManagedKey(groupId, artifactId, rawType, classifier.orEmpty())]
+        val key = MavenPomParser.ManagedKey(groupId, artifactId, rawType, classifier.orEmpty())
+        if (!seenKeys.add(key)) return null
+        val managedEntry = managed[key]
         val scope = PomInterpolator.interpolate(raw.scope, ctx).lowercase(Locale.ROOT).ifBlank { managedEntry?.scope.orEmpty() }
         val optional = resolveOptionalFlag(raw.optionalRaw, ctx, managedEntry)
         val version = PomInterpolator.interpolate(raw.version, ctx).ifBlank { managedEntry?.version.orEmpty() }
