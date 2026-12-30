@@ -508,6 +508,93 @@ class CorridorSealCommandTest {
         assertTrue(CorridorSealCommand.verifyManifestCorridorPlan(manifestPath, expectedSha)!!.contains("sha256 mismatch"))
     }
 
+    @Test
+    fun `corridor-seal fails closed on LD_PRELOAD or LD_AUDIT and scrubs all five injection vars from probe env`() {
+        val fixture = exportReviewedFixture()
+        val targetAgent = tempDir.resolve("libmazewall_live_stack.so").also { Files.write(it, byteArrayOf(1)) }
+        val probeAgent = tempDir.resolve("libmazewall_manifest_probe.so").also { Files.write(it, byteArrayOf(2)) }
+        val outDir = Files.createDirectories(tempDir.resolve("seal-env-out"))
+
+        for (linkerVar in listOf("LD_PRELOAD", "LD_AUDIT")) {
+            val stderr = ByteArrayOutputStream()
+            val dryRunExit =
+                CorridorSealCommand.execute(
+                    listOf(
+                        "--artifacts",
+                        fixture.manifestPath.toString(),
+                        "--plan",
+                        fixture.planPath.toString(),
+                        "--approve-review",
+                        fixture.reviewSha256.take(12),
+                        "--target-main",
+                        "com.example.seal.SealFixture",
+                        "--target-agent",
+                        targetAgent.toString(),
+                        "--probe-agent",
+                        probeAgent.toString(),
+                        "--out-dir",
+                        outDir.toString(),
+                        "--dry-run",
+                    ),
+                    stdout = PrintStream(ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
+                    stderr = PrintStream(stderr, true, StandardCharsets.UTF_8),
+                    envLookup = { name -> if (name == linkerVar) "/tmp/injected.so" else null },
+                )
+            assertEquals(2, dryRunExit, "Expected fail-closed exit 2 for $linkerVar")
+            assertTrue(
+                stderr.toString(StandardCharsets.UTF_8).contains("FORBIDDEN ENVIRONMENT: $linkerVar"),
+                "Expected diagnostic mentioning $linkerVar, got: ${stderr.toString(StandardCharsets.UTF_8)}",
+            )
+        }
+
+        // Empty string is permitted by fail-closed check (matches live_startup_capture.cpp) and scrubbed from probe child.
+        val fakeJava = tempDir.resolve("fake-java-env.sh")
+        val envDump = tempDir.resolve("probe-env.txt")
+        Files.writeString(
+            fakeJava,
+            """
+            #!/bin/sh
+            env > "$envDump"
+            exit 17
+            """.trimIndent() + "\n",
+        )
+        assertTrue(fakeJava.toFile().setExecutable(true))
+
+        val probeStderr = ByteArrayOutputStream()
+        val probeExit =
+            CorridorSealCommand.execute(
+                listOf(
+                    "--artifacts",
+                    fixture.manifestPath.toString(),
+                    "--plan",
+                    fixture.planPath.toString(),
+                    "--approve-review",
+                    fixture.reviewSha256.take(12),
+                    "--target-main",
+                    "com.example.seal.SealFixture",
+                    "--target-agent",
+                    targetAgent.toString(),
+                    "--probe-agent",
+                    probeAgent.toString(),
+                    "--out-dir",
+                    outDir.toString(),
+                    "--java",
+                    fakeJava.toString(),
+                ),
+                stdout = PrintStream(ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
+                stderr = PrintStream(probeStderr, true, StandardCharsets.UTF_8),
+                envLookup = { "" },
+            )
+        assertEquals(17, probeExit)
+        val childEnvLines = Files.readAllLines(envDump)
+        for (forbidden in listOf("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "LD_PRELOAD", "LD_AUDIT")) {
+            assertTrue(
+                childEnvLines.none { it.startsWith("$forbidden=") },
+                "Probe child inherited forbidden env var $forbidden",
+            )
+        }
+    }
+
     private data class ExportedFixture(
         val manifestPath: Path,
         val planPath: Path,

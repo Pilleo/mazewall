@@ -506,20 +506,43 @@ class CorridorPlanCommandTest {
         assertTrue(reviewText.contains("write_corridors: 1"), "Expected write_corridors summary: $reviewText")
         assertTrue(reviewText.contains("[WRITE] route=FOS_OPEN0"), "Expected [WRITE] tag: $reviewText")
 
-        assertFailsWith<IllegalArgumentException> {
-            CorridorPlanCommand.parseArgs(
-                listOf(
-                    "--profile",
-                    profilePath.toString(),
-                    "--artifacts",
-                    manifestPath.toString(),
-                    "--write-root",
-                    "relative/out",
-                    "--out",
-                    tempDir.resolve("bad-write-plan.json").toString(),
-                ),
-            )
-        }
+        val overrideError =
+            assertFailsWith<IllegalArgumentException> {
+                CorridorPlanCommand.parseArgs(
+                    listOf(
+                        "--profile",
+                        profilePath.toString(),
+                        "--artifacts",
+                        manifestPath.toString(),
+                        "--write-root",
+                        "relative/out",
+                        "--out",
+                        tempDir.resolve("bad-write-plan.json").toString(),
+                    ),
+                )
+            }
+        assertEquals(
+            "corridor-plan cannot combine --artifacts with --entry, --pin-jar, --read-root, or --write-root",
+            overrideError.message,
+        )
+        val relativeError =
+            assertFailsWith<IllegalArgumentException> {
+                CorridorPlanCommand.parseArgs(
+                    listOf(
+                        "--profile",
+                        profilePath.toString(),
+                        "--entry",
+                        "com.example.write.WriteFixture#writeFile(Ljava/nio/file/Path;)V",
+                        "--pin-jar",
+                        "app=$appJar",
+                        "--write-root",
+                        "relative/out",
+                        "--out",
+                        tempDir.resolve("bad-write-plan.json").toString(),
+                    ),
+                )
+            }
+        assertTrue(relativeError.message.orEmpty().contains("corridor-plan --write-root must be absolute"))
     }
 
     private fun writeProfileDocument(

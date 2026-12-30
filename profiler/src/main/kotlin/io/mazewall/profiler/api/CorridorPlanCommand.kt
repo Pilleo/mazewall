@@ -85,7 +85,7 @@ public object CorridorPlanCommand {
             entry = manifest.entry
             pinJars = manifest.classPath.map { PinnedJarSpec(it.role, it.path, request.includeCanonicalPath) }
             readRoot = manifest.readRoot
-            writeRoot = request.writeRoot ?: manifest.writeRoot
+            writeRoot = manifest.writeRoot
         } else {
             entry = LiveCorridorPlanExporter.parseCorridorEntry(requireNotNull(request.entrySpec))
             pinJars = request.pinJars
@@ -422,15 +422,9 @@ public object CorridorPlanCommand {
         val profile = requireNotNull(singleValues["--profile"]) { "corridor-plan requires --profile" }
         val output = requireNotNull(singleValues["--out"]) { "corridor-plan requires --out" }
         val artifactsPath = singleValues["--artifacts"]?.let(Path::of)
-        val writeRoot =
-            singleValues["--write-root"]?.let { raw ->
-                val path = Path.of(raw)
-                require(path.isAbsolute) { "corridor-plan --write-root must be absolute: $path" }
-                path
-            }
         if (artifactsPath != null) {
-            require("--entry" !in singleValues && rawPins.isEmpty() && "--read-root" !in singleValues) {
-                "corridor-plan cannot combine --artifacts with --entry, --pin-jar, or --read-root"
+            require("--entry" !in singleValues && rawPins.isEmpty() && "--read-root" !in singleValues && "--write-root" !in singleValues) {
+                "corridor-plan cannot combine --artifacts with --entry, --pin-jar, --read-root, or --write-root"
             }
             require(artifactsPath.isAbsolute) { "corridor-plan --artifacts path must be absolute: $artifactsPath" }
             return CorridorPlanCliRequest(
@@ -441,9 +435,15 @@ public object CorridorPlanCommand {
                 outputPath = Path.of(output),
                 artifactsPath = artifactsPath,
                 includeCanonicalPath = includeCanonicalPath,
-                writeRoot = writeRoot,
+                writeRoot = null,
             )
         }
+        val writeRoot =
+            singleValues["--write-root"]?.let { raw ->
+                val path = Path.of(raw)
+                require(path.isAbsolute) { "corridor-plan --write-root must be absolute: $path" }
+                path
+            }
         val entry = requireNotNull(singleValues["--entry"]) { "corridor-plan requires --entry" }
         require(rawPins.isNotEmpty()) { "corridor-plan requires at least one --pin-jar" }
         val pinJars = rawPins.map { parsePinJar(it, includeCanonicalPath) }

@@ -75,6 +75,9 @@ CONDITIONAL	0	libzip	libzip.so	present
 CONDITIONAL	1	libsimdsort	libsimdsort.so	absent
 BINDING	0	1	libnio	0xe950
 BINDING	1	2	libnio	0xe9e0
+BINDING	2	3	libjava	0xd100
+BINDING	3	4	libjava	0xd200
+BINDING	4	5	libjava	0xd300
 DISPATCH	0	jni	libjvm	0x178caa0
 DISPATCH	1	jvmti	libjvm	0x1795fa0
 DEPENDENCY	0	libnio	0x15ee0	libc	0x127990
@@ -87,4 +90,6 @@ DEPENDENCY	6	libjvm	0x178cb58	libjvm	0xaf7300
 DEPENDENCY	7	libjvm	0x178cb70	libjvm	0xaf6980
 DEPENDENCY	8	libjvm	0x178cb88	libjvm	0xb0f040
 DEPENDENCY	9	libjvm	0x178cba8	libjvm	0xb05e90
+DEPENDENCY	10	libjava	0x21e38	libc	0x127990
+DEPENDENCY	11	libjava	0x219d8	libc	0x2a980
 END
