@@ -389,7 +389,8 @@ internal class TestInspectorBridge(
                 }
                 is SupervisorEvent.InspectionExpired -> {
                     faultInjectedNotifs.remove(event.notifId)
-                    activeHandler.get()?.onInspectionExpired(event.notifId)
+                    val syscallName = if (event.nr >= 0) syscallByNr[event.nr]?.linuxName else null
+                    activeHandler.get()?.onInspectionExpired(event.notifId, event.pid, event.nr, syscallName)
                 }
             }
         }

@@ -207,13 +207,15 @@ class TestSupervisorSessionTest {
                 SupervisorEvent.CommitOk(11L),
                 SupervisorEvent.CommitStale(12L),
                 SupervisorEvent.FutexCounts(13L, mapOf(101 to 3L, 102 to 0L)),
-                SupervisorEvent.InspectionExpired(14L),
+                SupervisorEvent.InspectionExpired(14L, 4242, 42),
             )
         val allEvents = events.flatMap { TestSupervisorProtocol.encodeEvent(it).toList() }.toByteArray()
         val decodedEvents = TestSupervisorProtocol.decodeEventsStream(allEvents)
         assertEquals(5, decodedEvents.size)
         val expiredEvent = decodedEvents[4] as SupervisorEvent.InspectionExpired
         assertEquals(14L, expiredEvent.notifId)
+        assertEquals(4242, expiredEvent.pid)
+        assertEquals(42, expiredEvent.nr)
 
         org.junit.jupiter.api.assertThrows<IllegalArgumentException> {
             io.mazewall.profiler.internal.testing.CommitDecision
@@ -242,12 +244,33 @@ class TestSupervisorSessionTest {
         org.junit.jupiter.api
             .assertThrows<IllegalArgumentException> { TestSupervisorProtocol.decodeEvent(TestSupervisorProtocol.RESP_COMMIT_STALE, ByteArray(1)) }
         org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { TestSupervisorProtocol.decodeEvent(TestSupervisorProtocol.RESP_INSPECTION_EXPIRED, ByteArray(8)) }
+        org.junit.jupiter.api
             .assertThrows<IllegalArgumentException> { TestSupervisorProtocol.decodeEvent(TestSupervisorProtocol.RESP_FUTEX_COUNTS, ByteArray(1)) }
         val badLen = byteArrayOf(TestSupervisorProtocol.EVENT_NOTIF, 0x7F, 0x00, 0x00, 0x00)
         val badDecoder = TestSupervisorProtocol.FrameStreamDecoder()
         badDecoder.append(badLen, badLen.size)
         org.junit.jupiter.api
             .assertThrows<IllegalArgumentException> { badDecoder.nextFrame() }
+    }
+
+    @Test
+    fun `expiring in-flight non-futex notification emits InspectionExpired with pid and nr and sends CONTINUE`() {
+        val arch = Arch.current()
+        val connectNr = Syscall.CONNECT.numberFor(arch)
+        val nowNanos = AtomicLong(1_000_000_000L)
+        val harness = MockSupervisorHarness(arch, clockNanos = nowNanos::get)
+        harness.use { h ->
+            h.sendAndSync(SupervisorCommand.SetMode(ruleMask = 1, forwardFutex = false, resetFutexCounts = true), requestId = 1L)
+            h.enqueueNotif(FakeNotif(id = 500L, pid = 4242, nr = connectNr))
+            h.awaitCondition { h.hasNotifEvent(500L) }
+            nowNanos.addAndGet(TimeUnit.SECONDS.toNanos(6L))
+            h.awaitCondition { h.hasReply(500L) && h.expiredEventOrNull(500L) != null }
+            assertEquals(NativeConstants.SECCOMP_USER_NOTIF_FLAG_CONTINUE.toInt(), h.replyFlags(500L))
+            val expired = checkNotNull(h.expiredEventOrNull(500L))
+            assertEquals(4242, expired.pid)
+            assertEquals(connectNr, expired.nr)
+        }
     }
 
     private fun verifyBypass(
@@ -409,6 +432,8 @@ class TestSupervisorSessionTest {
         fun commitOkCount(): Int = eventsOut.count { it is SupervisorEvent.CommitOk }
 
         fun hasCommitStale(id: Long): Boolean = eventsOut.any { it is SupervisorEvent.CommitStale && it.notifId == id }
+
+        fun expiredEventOrNull(id: Long): SupervisorEvent.InspectionExpired? = eventsOut.filterIsInstance<SupervisorEvent.InspectionExpired>().firstOrNull { it.notifId == id }
 
         fun hasFutexResponse(reqId: Long): Boolean = eventsOut.any { it is SupervisorEvent.FutexCounts && it.requestId == reqId }
 

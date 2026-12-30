@@ -596,7 +596,7 @@ private class SampleRequest(
 )
 
 private fun readRawTaskComm(tid: Int): String? {
-    if (tid <= 0) return null
+    if (tid <= 0 || !TestSupervisorLauncher.isLinuxOs()) return null
     val native = LinuxNative.snapshot()
     return NativeArena.ofConfined().use { arena ->
         val pathSeg = arena.allocateFrom("/proc/self/task/$tid/comm")

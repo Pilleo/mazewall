@@ -24,13 +24,82 @@ internal fun joinBarrierThreadQuietly(
     }
 }
 
+internal fun formatInspectionExpiredContext(
+    tid: Int,
+    syscallNr: Int,
+    syscallName: String?,
+): String? {
+    if (tid <= 0 && syscallNr < 0 && syscallName == null) return null
+    val parts = ArrayList<String>(3)
+    if (tid > 0) parts += "tid=$tid"
+    when {
+        syscallName != null && syscallNr >= 0 -> {
+            parts += "syscall=${ViolationDiagnostics.sanitizeAsciiText(syscallName)}"
+            parts += "nr=$syscallNr"
+        }
+        syscallName != null -> parts += "syscall=${ViolationDiagnostics.sanitizeAsciiText(syscallName)}"
+        syscallNr >= 0 -> parts += "nr=$syscallNr"
+    }
+    return parts.joinToString(", ")
+}
+
+internal fun buildInspectionExpiredViolation(
+    notifId: Long,
+    tid: Int = 0,
+    syscallNr: Int = -1,
+    syscallName: String? = null,
+): KernelViolation {
+    val normalizedNr = if (syscallNr >= 0) syscallNr else -1
+    val ctx = formatInspectionExpiredContext(tid, normalizedNr, syscallName)
+    val detail =
+        if (ctx != null) {
+            "Syscall notification $notifId ($ctx) exceeded 5 s daemon deadline, released uninspected, report as Mazewall bug"
+        } else {
+            "Syscall notification $notifId exceeded 5 s daemon deadline, released uninspected, report as Mazewall bug"
+        }
+    return KernelViolation(
+        rule = ViolationRule.INSPECTION_TIMEOUT,
+        syscallName = syscallName?.let(ViolationDiagnostics::sanitizeAsciiText) ?: "inspection-timeout",
+        syscallNumber = normalizedNr,
+        thread =
+            ViolationThread(
+                tid = tid.coerceAtLeast(0),
+                logicalThreadId = -1L,
+                threadName = "unknown",
+                isVirtualThread = false,
+            ),
+        timing = ViolationTiming(offsetMillis = 0.0, afterScopeClose = false),
+        fdMetadata = null,
+        detail = detail,
+        stackTrace = emptyList(),
+    )
+}
+
+internal fun buildSyntheticScopeViolation(
+    rule: ViolationRule,
+    detail: String,
+): KernelViolation {
+    val current = Thread.currentThread()
+    return KernelViolation(
+        rule = rule,
+        syscallName = "scope-close",
+        syscallNumber = -1,
+        thread = ViolationThread(tid = 0, logicalThreadId = current.threadId(), threadName = current.name, isVirtualThread = current.isVirtual),
+        timing = ViolationTiming(offsetMillis = 0.0, afterScopeClose = true),
+        fdMetadata = null,
+        detail = detail,
+        stackTrace = emptyList(),
+    )
+}
+
 internal fun buildInspectionTimeoutAssertion(
     scopeName: String,
     timeoutCount: Int,
+    expiredSample: String? = null,
 ): MazewallAssertionError {
-    val current = Thread.currentThread()
+    val sampleSuffix = expiredSample?.let { " (first: ${ViolationDiagnostics.sanitizeAsciiText(it)})" }.orEmpty()
     val detail =
-        "$timeoutCount syscall notification(s) exceeded 5 s daemon deadline, " +
+        "$timeoutCount syscall notification(s) exceeded 5 s daemon deadline$sampleSuffix, " +
             "released uninspected, report as Mazewall bug"
     return MazewallAssertionError(
         scopeName = scopeName,
@@ -43,11 +112,11 @@ internal fun buildInspectionTimeoutAssertion(
                     thread =
                         ViolationThread(
                             tid = 0,
-                            logicalThreadId = current.threadId(),
-                            threadName = current.name,
-                            isVirtualThread = current.isVirtual,
+                            logicalThreadId = -1L,
+                            threadName = "unknown",
+                            isVirtualThread = false,
                         ),
-                    timing = ViolationTiming(offsetMillis = 0.0, afterScopeClose = true),
+                    timing = ViolationTiming(offsetMillis = 0.0, afterScopeClose = false),
                     fdMetadata = null,
                     detail = detail,
                     stackTrace = emptyList(),

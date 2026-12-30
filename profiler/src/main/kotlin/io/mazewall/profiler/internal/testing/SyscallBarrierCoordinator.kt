@@ -144,10 +144,21 @@ internal class SyscallBarrierCoordinator(
         releaseStaggered?.let { releaseSink.scheduleStaggered(barrier.staggerDelay.toMillis(), it) }
     }
 
-    fun onInspectionExpired(notifId: Long) {
+    fun onInspectionExpired(
+        notifId: Long,
+        tid: Int = 0,
+        syscallNr: Int = -1,
+        syscallName: String? = null,
+    ) {
+        val ctx = formatInspectionExpiredContext(tid, syscallNr, syscallName)
+        val sample = ctx?.let { "notif=$notifId, $it" }
         synchronized(lock) {
             pendingCandidates.remove(notifId)
-            telemetry = telemetry.copy(inspectionTimeouts = telemetry.inspectionTimeouts + 1)
+            telemetry =
+                telemetry.copy(
+                    inspectionTimeouts = telemetry.inspectionTimeouts + 1,
+                    firstExpiredSample = telemetry.firstExpiredSample ?: sample,
+                )
         }
     }
 
@@ -226,7 +237,7 @@ internal class SyscallBarrierCoordinator(
             if (telemetry.inspectionTimeouts == 0) {
                 null
             } else {
-                buildInspectionTimeoutAssertion("withBarrier", telemetry.inspectionTimeouts)
+                buildInspectionTimeoutAssertion("withBarrier", telemetry.inspectionTimeouts, telemetry.firstExpiredSample)
             }
         }
 
@@ -290,6 +301,7 @@ internal class SyscallBarrierCoordinator(
         val lastNearMissPreview: String? = null,
         val lastNearMissOrigin: String? = null,
         val inspectionTimeouts: Int = 0,
+        val firstExpiredSample: String? = null,
         val observedCandidateSyscalls: Int = 0,
         val ioUringSubmissionsObserved: Int = 0,
     )
@@ -526,6 +538,15 @@ internal class SyscallBarrierCoordinator(
 
                 override fun onInspectionExpired(notifId: Long) {
                     coordinator.onInspectionExpired(notifId)
+                }
+
+                override fun onInspectionExpired(
+                    notifId: Long,
+                    tid: Int,
+                    syscallNr: Int,
+                    syscallName: String?,
+                ) {
+                    coordinator.onInspectionExpired(notifId, tid, syscallNr, syscallName)
                 }
             }
 

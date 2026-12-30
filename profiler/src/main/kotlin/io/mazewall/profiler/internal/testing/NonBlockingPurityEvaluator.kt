@@ -125,21 +125,14 @@ internal class NonBlockingPurityEvaluator(
         }
     }
 
-    fun onInspectionExpired(notifId: Long) {
+    fun onInspectionExpired(
+        notifId: Long,
+        tid: Int = 0,
+        syscallNr: Int = -1,
+        syscallName: String? = null,
+    ) {
         pendingByNotif.remove(notifId)
-        val current = Thread.currentThread()
-        violations.add(
-            KernelViolation(
-                rule = ViolationRule.INSPECTION_TIMEOUT,
-                syscallName = "inspection-timeout",
-                syscallNumber = -1,
-                thread = ViolationThread(tid = 0, logicalThreadId = current.threadId(), threadName = current.name, isVirtualThread = current.isVirtual),
-                timing = ViolationTiming(offsetMillis = 0.0, afterScopeClose = true),
-                fdMetadata = null,
-                detail = "Syscall notification $notifId exceeded 5 s daemon deadline, released uninspected, report as Mazewall bug",
-                stackTrace = emptyList(),
-            ),
-        )
+        violations.add(buildInspectionExpiredViolation(notifId, tid, syscallNr, syscallName))
     }
 
     fun violations(): List<KernelViolation> = violations.toList()
@@ -347,6 +340,15 @@ internal class NonBlockingPurityEvaluator(
 
                         override fun onInspectionExpired(notifId: Long) {
                             evaluator.onInspectionExpired(notifId)
+                        }
+
+                        override fun onInspectionExpired(
+                            notifId: Long,
+                            tid: Int,
+                            syscallNr: Int,
+                            syscallName: String?,
+                        ) {
+                            evaluator.onInspectionExpired(notifId, tid, syscallNr, syscallName)
                         }
                     }
                 val value =
