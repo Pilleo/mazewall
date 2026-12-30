@@ -460,9 +460,11 @@ public object TestProfiler {
      * Transitions the shared `TestSupervisorDaemonMain --fd3` daemon to pass-through mode and stops helper threads.
      * The daemon stays alive via `ParentPidfd` until JVM exit so any installed `TSYNC` filter remains valid.
      *
-     * Invoked automatically at JUnit test-plan finish (via `TestProfilerTestPlanCleanupListener`) with a JVM
-     * shutdown-hook fallback. May also be called explicitly at most once per JVM; once a session has been
-     * installed and shut down, subsequent `TestProfiler` calls in the same JVM fail fast with [IllegalStateException].
+     * On classpath runners (Gradle, Maven, `IsolatedProcessTester`), `TestProfilerTestPlanCleanupListener` is
+     * auto-registered via `META-INF/services` to invoke shutdown at JUnit test-plan finish; named-module
+     * `--module-path` runners fall back to the JVM shutdown hook or explicit `shutdown()`. May also be called
+     * explicitly at most once per JVM; once a session has been installed and shut down, subsequent `TestProfiler`
+     * calls in the same JVM fail fast with [IllegalStateException].
      */
     @JvmStatic
     public fun shutdown() {

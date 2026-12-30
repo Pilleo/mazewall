@@ -113,6 +113,7 @@ internal object TestSupervisorDaemonMain {
                             writeReadyAck(native, clientFd)
                             configureNonBlocking(native, clientFd)
                         },
+                        onEnterPassThrough = ::closeStandardStreams,
                     )
                 } finally {
                     if (listenerFd.isLiveForIo()) listenerFd.close(native.fileSystem)
@@ -123,6 +124,13 @@ internal object TestSupervisorDaemonMain {
         } finally {
             pinnedParent.close(native)
         }
+    }
+
+    private fun closeStandardStreams() {
+        System.out.flush()
+        System.out.close()
+        System.err.flush()
+        System.err.close()
     }
 
     private fun readTestHello(
@@ -152,7 +160,7 @@ internal object TestSupervisorDaemonMain {
                     res
                 }.let { result ->
                     if (parentExited) return@use null
-                    result.getOrThrow("read test-supervisor HELLO")
+                    result.getOrThrow("read TestSupervisorDaemonMain HELLO")
                 }
             val bytes = ByteArray(TestSupervisorProtocol.HELLO_SIZE_BYTES)
             ManagedSegment.copy(buf, 0L, bytes, 0, bytes.size)
@@ -166,7 +174,7 @@ internal object TestSupervisorDaemonMain {
         NativeArena.ofConfined().use { arena ->
             val ack = arena.allocate(1L)
             ack.writeByte(0L, TestSupervisorProtocol.READY_ACK_BYTE)
-            SocketIo.writeFully(native.memory, clientFd, ack, 1L).getOrThrow("write test-supervisor READY_ACK")
+            SocketIo.writeFully(native.memory, clientFd, ack, 1L).getOrThrow("write TestSupervisorDaemonMain READY_ACK")
         }
     }
 

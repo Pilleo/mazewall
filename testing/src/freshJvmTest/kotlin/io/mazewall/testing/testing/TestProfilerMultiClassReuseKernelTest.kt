@@ -24,7 +24,7 @@ import org.junit.platform.launcher.listeners.SummaryGeneratingListener
 import java.io.PrintWriter
 import java.io.StringWriter
 import java.time.Duration
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicLong
 
 @NeedsFreshJvm
@@ -74,9 +74,7 @@ class TestProfilerMultiClassReuseKernelTest : BaseIntegrationTest() {
         assertEquals(2L, summary.testsSucceededCount, "Expected 2 fixture tests to succeed:\n$failureDetails")
 
         val currentPid = ProcessHandle.current().pid()
-        assertTrue(ReuseState.firstRan.get(), "Expected FirstClassFixture to execute")
-        assertTrue(ReuseState.secondRan.get(), "Expected SecondClassFixture to execute")
-        assertTrue(ReuseState.firstResetCalled.get(), "Expected FirstClassFixture @AfterAll to call resetToIdle()")
+        assertEquals(listOf("first", "reset", "second"), ReuseState.events.toList())
         assertEquals(currentPid, ReuseState.firstPid.get())
         assertEquals(currentPid, ReuseState.secondPid.get())
         assertFalse(TestProfilerRuntime.hasLiveSession(), "Expected TestProfilerTestPlanCleanupListener to tear down session")
@@ -108,16 +106,12 @@ class TestProfilerMultiClassReuseKernelTest : BaseIntegrationTest() {
     }
 
     object ReuseState {
-        val firstRan: AtomicBoolean = AtomicBoolean(false)
-        val firstResetCalled: AtomicBoolean = AtomicBoolean(false)
-        val secondRan: AtomicBoolean = AtomicBoolean(false)
+        val events: CopyOnWriteArrayList<String> = CopyOnWriteArrayList()
         val firstPid: AtomicLong = AtomicLong(-1L)
         val secondPid: AtomicLong = AtomicLong(-1L)
 
         fun reset() {
-            firstRan.set(false)
-            firstResetCalled.set(false)
-            secondRan.set(false)
+            events.clear()
             firstPid.set(-1L)
             secondPid.set(-1L)
         }
@@ -137,7 +131,7 @@ class TestProfilerMultiClassReuseKernelTest : BaseIntegrationTest() {
                 assertEquals(42, 40 + 2)
             }
             ReuseState.firstPid.set(ProcessHandle.current().pid())
-            ReuseState.firstRan.set(true)
+            ReuseState.events.add("first")
         }
 
         companion object {
@@ -145,7 +139,7 @@ class TestProfilerMultiClassReuseKernelTest : BaseIntegrationTest() {
             @AfterAll
             fun resetBetweenClasses() {
                 TestProfiler.resetToIdle()
-                ReuseState.firstResetCalled.set(true)
+                ReuseState.events.add("reset")
             }
         }
     }
@@ -165,7 +159,7 @@ class TestProfilerMultiClassReuseKernelTest : BaseIntegrationTest() {
                 assertEquals(55, (1..10).sum())
             }
             ReuseState.secondPid.set(ProcessHandle.current().pid())
-            ReuseState.secondRan.set(true)
+            ReuseState.events.add("second")
         }
     }
 }

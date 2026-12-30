@@ -29,7 +29,10 @@ import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder.request
 import org.junit.platform.launcher.core.LauncherFactory
 import java.util.ServiceLoader
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 class TestProfilerMultiClassLifecycleTest {
@@ -41,7 +44,7 @@ class TestProfilerMultiClassLifecycleTest {
         val activeHandler = AtomicReference<InspectedNotifHandler?>(null)
         val firstHandler = noopHandler()
         val secondHandler = noopHandler()
-        val clearedCount = AtomicReference(0)
+        val clearedCount = AtomicInteger(0)
 
         coord.withActiveScope(
             ruleMask = 1,
@@ -63,7 +66,7 @@ class TestProfilerMultiClassLifecycleTest {
                         drainSync = { events.add("reset-drain") },
                         setActiveHandler = { activeHandler.set(it) },
                         clearFdTable = {
-                            clearedCount.set(clearedCount.get() + 1)
+                            clearedCount.incrementAndGet()
                             events.add("reset-clear")
                         },
                     )
@@ -90,7 +93,7 @@ class TestProfilerMultiClassLifecycleTest {
                 events.add("reset-handler:${it != null}")
             },
             clearFdTable = {
-                clearedCount.set(clearedCount.get() + 1)
+                clearedCount.incrementAndGet()
                 events.add("reset-clear")
             },
         )
@@ -117,9 +120,88 @@ class TestProfilerMultiClassLifecycleTest {
 
         val gate = RuntimeLifecycleGate()
         gate.markShutdown(hadSession = true)
-        assertThrows<IllegalStateException> {
-            gate.ensureUsable()
+        val postShutdownEx =
+            assertThrows<IllegalStateException> {
+                TestProfilerRuntime.resetToIdle(
+                    coordinator = coord,
+                    applyMode = { _, _, _ -> error("must not apply mode after shutdown") },
+                    drainSync = { error("must not drain after shutdown") },
+                    setActiveHandler = { error("must not clear handler after shutdown") },
+                    clearFdTable = { error("must not clear fdTable after shutdown") },
+                    gate = gate,
+                )
+            }
+        assertTrue(postShutdownEx.message.orEmpty().contains("resetToIdle()"))
+    }
+
+    @Test
+    fun `resetToIdle rejects cross-thread call during active scope and preserves interrupt flag`() {
+        val coord = RuntimeScopeCoordinator()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val activeHandler = AtomicReference<InspectedNotifHandler?>(null)
+        val holderFailure = AtomicReference<Throwable?>(null)
+        val clearCalled = AtomicInteger(0)
+
+        val holder =
+            Thread.ofPlatform().start {
+                try {
+                    coord.withActiveScope(
+                        ruleMask = 1,
+                        forwardFutex = false,
+                        resetFutexCounts = false,
+                        handler = noopHandler(),
+                        applyMode = { _, _, _ -> },
+                        drainSync = {},
+                        setActiveHandler = { activeHandler.set(it) },
+                    ) {
+                        entered.countDown()
+                        check(release.await(5L, TimeUnit.SECONDS))
+                    }
+                } catch (t: Throwable) {
+                    holderFailure.set(t)
+                }
+            }
+        assertTrue(entered.await(5L, TimeUnit.SECONDS))
+        try {
+            val crossEx =
+                assertThrows<IllegalStateException> {
+                    TestProfilerRuntime.resetToIdle(
+                        coordinator = coord,
+                        applyMode = { _, _, _ -> error("must not run while another thread owns scope") },
+                        drainSync = {},
+                        setActiveHandler = {},
+                        clearFdTable = { clearCalled.incrementAndGet() },
+                    )
+                }
+            assertTrue(crossEx.message.orEmpty().contains("resetToIdle()"))
+            assertEquals(0, clearCalled.get())
+        } finally {
+            release.countDown()
+            holder.join(5_000L)
         }
+        assertNull(holderFailure.get())
+
+        val interruptedDuringApply = AtomicBoolean(true)
+        val interruptedDuringDrain = AtomicBoolean(true)
+        var restoredAfter = false
+        try {
+            Thread.currentThread().interrupt()
+            TestProfilerRuntime.resetToIdle(
+                coordinator = coord,
+                applyMode = { _, _, _ -> interruptedDuringApply.set(Thread.currentThread().isInterrupted) },
+                drainSync = { interruptedDuringDrain.set(Thread.currentThread().isInterrupted) },
+                setActiveHandler = { activeHandler.set(it) },
+                clearFdTable = { clearCalled.incrementAndGet() },
+            )
+            restoredAfter = Thread.interrupted()
+        } finally {
+            Thread.interrupted()
+        }
+        assertFalse(interruptedDuringApply.get())
+        assertFalse(interruptedDuringDrain.get())
+        assertTrue(restoredAfter, "Expected interrupt flag to be restored after resetToIdle()")
+        assertEquals(1, clearCalled.get())
     }
 
     @Test
@@ -134,6 +216,7 @@ class TestProfilerMultiClassLifecycleTest {
 
     @Test
     fun `JUnit TestExecutionListener runs shutdown at testPlanExecutionFinished before LauncherSessionListener closes`() {
+        // Classpath META-INF/services auto-registration is exercised live in TestProfilerMultiClassReuseKernelTest.
         val discovered =
             ServiceLoader
                 .load(TestExecutionListener::class.java)
@@ -189,11 +272,10 @@ class TestProfilerMultiClassLifecycleTest {
             events.toList(),
         )
         assertFalse(TestProfilerRuntime.hasLiveSession())
-        TestProfiler.resetToIdle()
     }
 
     @Test
-    fun `shutdown removes registered JVM shutdown hook and is idempotent`() {
+    fun `SessionShutdownHookHandle replaces old hook, ignores wrong hook, rejects post-close install, and serializes races`() {
         val registered = CopyOnWriteArrayList<Thread>()
         val unregistered = CopyOnWriteArrayList<Thread>()
         val handle =
@@ -201,20 +283,56 @@ class TestProfilerMultiClassLifecycleTest {
                 register = { registered.add(it) },
                 unregister = { unregistered.add(it) },
             )
-        val hook = Thread { }.apply { name = "test-runtime-hook" }
+        val hook1 = Thread { }.apply { name = "test-runtime-hook-1" }
+        val hook2 = Thread { }.apply { name = "test-runtime-hook-2" }
+        val wrongHook = Thread { }.apply { name = "wrong-hook" }
 
         assertFalse(handle.isInstalled())
-        handle.install(hook)
+        assertTrue(handle.install(hook1))
         assertTrue(handle.isInstalled())
-        assertEquals(listOf(hook), registered.toList())
+        assertEquals(listOf(hook1), registered.toList())
 
-        handle.uninstall()
+        handle.uninstall(wrongHook)
+        assertTrue(handle.isInstalled())
+        assertTrue(unregistered.isEmpty())
+
+        assertTrue(handle.install(hook2))
+        assertEquals(listOf(hook1, hook2), registered.toList())
+        assertEquals(listOf(hook1), unregistered.toList())
+
+        handle.markClosedAndUninstall()
         assertFalse(handle.isInstalled())
-        assertEquals(listOf(hook), unregistered.toList())
+        assertEquals(listOf(hook1, hook2), unregistered.toList())
 
-        handle.uninstall()
-        handle.uninstall(hook)
-        assertEquals(listOf(hook), unregistered.toList())
+        assertFalse(handle.install(hook1), "install after markClosedAndUninstall must return false without registering")
+        assertEquals(listOf(hook1, hook2), registered.toList())
+
+        handle.markClosedAndUninstall()
+        handle.uninstall(hook2)
+        assertEquals(listOf(hook1, hook2), unregistered.toList())
+
+        repeat(200) { iter ->
+            val raceReg = CopyOnWriteArrayList<Thread>()
+            val raceUnreg = CopyOnWriteArrayList<Thread>()
+            val raceHandle = SessionShutdownHookHandle(register = { raceReg.add(it) }, unregister = { raceUnreg.add(it) })
+            val raceHook = Thread { }.apply { name = "race-hook-$iter" }
+            val start = CountDownLatch(1)
+            val tInstall =
+                Thread.ofPlatform().start {
+                    start.await(5L, TimeUnit.SECONDS)
+                    raceHandle.install(raceHook)
+                }
+            val tClose =
+                Thread.ofPlatform().start {
+                    start.await(5L, TimeUnit.SECONDS)
+                    raceHandle.markClosedAndUninstall()
+                }
+            start.countDown()
+            tInstall.join(5_000L)
+            tClose.join(5_000L)
+            assertFalse(raceHandle.isInstalled(), "iteration $iter leaked installed hook")
+            assertEquals(raceReg.toSet(), raceUnreg.toSet(), "iteration $iter registered=${raceReg.size} unregistered=${raceUnreg.size}")
+        }
 
         TestProfilerRuntime.shutdown()
         TestProfilerRuntime.shutdown()

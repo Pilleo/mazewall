@@ -21,7 +21,6 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
-import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.close
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.socket.SocketIo
@@ -172,7 +171,11 @@ internal object TestProfilerRuntime {
     private val lifecycleGate = RuntimeLifecycleGate()
     private val scopeCoordinator = RuntimeScopeCoordinator()
     private val sessionRef = AtomicReference<RuntimeSession?>(null)
-    private val sessionStarter = SingleFlightSessionStarter(lifecycleLock, lifecycleGate, sessionRef) { it.enterPassThroughAndStop() }
+    private val sessionStarter =
+        SingleFlightSessionStarter(lifecycleLock, lifecycleGate, sessionRef) { discarded ->
+            discarded.enterPassThroughAndStop()
+            LiveStackCorrelator.stopSamplerForShutdown()
+        }
     private val shutdownHookHandle =
         SessionShutdownHookHandle(
             register = TestSupervisorLauncher::registerShutdownHook,
@@ -353,7 +356,9 @@ internal object TestProfilerRuntime {
         drainSync: () -> Unit,
         setActiveHandler: (InspectedNotifHandler?) -> Unit,
         clearFdTable: () -> Unit,
+        gate: RuntimeLifecycleGate = RuntimeLifecycleGate(),
     ) {
+        gate.ensureUsable()
         coordinator.resetToIdle(
             applyMode = applyMode,
             drainSync = drainSync,
@@ -363,12 +368,14 @@ internal object TestProfilerRuntime {
     }
 
     fun shutdown() {
-        val session = sessionStarter.beginShutdown()
-        finishShutdown(session)
+        when (val attempt = sessionStarter.beginShutdownIfStarted()) {
+            SingleFlightSessionStarter.ShutdownAttempt.NotStarted -> lifecycleGate.markShutdown(hadSession = false)
+            is SingleFlightSessionStarter.ShutdownAttempt.Started -> finishShutdown(attempt.session)
+        }
     }
 
     private fun finishShutdown(session: RuntimeSession?) {
-        shutdownHookHandle.uninstall()
+        shutdownHookHandle.markClosedAndUninstall()
         session?.enterPassThroughAndStop()
         LiveStackCorrelator.stopSamplerForShutdown()
     }
@@ -383,48 +390,38 @@ internal object TestProfilerRuntime {
         }
 
     private fun startRuntimeSession(): RuntimeSession {
+        lifecycleGate.ensureUsable()
         prewarmLoomPoller()
         val native = LinuxNative.snapshot()
         val arch = Arch.current()
-        val samplerTid = LiveStackCorrelator.ensureSamplerStarted()
-        val supervisor = TestSupervisorLauncher.launch(native)
-        val inspector = TestInspectorBridge(native, arch)
+        lifecycleGate.ensureUsable()
+        var samplerStarted = false
         var tsyncInstalled = false
-        val clientFd =
-            try {
-                val inspectorTid = inspector.startAndCaptureTid()
-                val fd = installFilterAndHandshake(native, arch, supervisor.parentSock, inspectorTid, samplerTid)
-                tsyncInstalled = true
-                fd
-            } finally {
-                if (!tsyncInstalled) {
-                    val _ = inspector.stopAndJoin()
-                    supervisor.retire()
+        try {
+            val samplerTid = LiveStackCorrelator.ensureSamplerStarted()
+            samplerStarted = true
+            lifecycleGate.ensureUsable()
+            val supervisor = TestSupervisorLauncher.launch(native)
+            val inspector = TestInspectorBridge(native, arch)
+            val clientFd =
+                try {
+                    lifecycleGate.ensureUsable()
+                    val inspectorTid = inspector.startAndCaptureTid()
+                    val fd = installFilterAndHandshake(native, arch, supervisor.parentSock, inspectorTid, samplerTid)
+                    tsyncInstalled = true
+                    fd
+                } finally {
+                    if (!tsyncInstalled) {
+                        val _ = inspector.stopAndJoin()
+                        supervisor.retire()
+                    }
                 }
+            return completePostTsyncStartup(native, supervisor, inspector, clientFd, shutdownHookHandle, ::shutdown)
+        } finally {
+            if (!tsyncInstalled && samplerStarted) {
+                LiveStackCorrelator.stopSamplerForShutdown()
             }
-        val runtimeHook =
-            Thread {
-                shutdown()
-            }.apply { name = "mazewall-test-prof-runtime-shutdown" }
-        shutdownHookHandle.install(runtimeHook)
-        TestSupervisorLauncher.detachShutdownHook(supervisor.shutdownHook)
-        return ResourceRetirement.runWithRollback(
-            action = {
-                val session = RuntimeSession(supervisor, inspector, clientFd, runtimeHook, shutdownHookHandle)
-                for (tid in LiveStackCorrelator.discoverJvmHousekeepingTids()) {
-                    session.enqueueCommand(SupervisorCommand.RegisterBypassTid(tid, enabled = true))
-                }
-                inspector.beginLoop(clientFd)
-                session
-            },
-            rollback = {
-                shutdownHookHandle.uninstall(runtimeHook)
-                val stopped = inspector.stopAndJoin()
-                if (stopped && clientFd.isLiveForIo()) clientFd.close(native.fileSystem)
-                // Keep daemon alive via ParentPidfd after TSYNC install so listenerFd never closes (avoids ENOSYS).
-                val _ = supervisor
-            },
-        )
+        }
     }
 
     internal fun buildLaunchRequest(

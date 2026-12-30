@@ -1,6 +1,6 @@
 # Testing with Mazewall
 
-This guide covers dev/test-only cooperative OS-boundary verification with `:profiler` (`io.mazewall:profiler`, annotated `@MazewallExperimental` and `@ApiStatus.Experimental`) on **Linux `x86_64`** and **JDK 25+**. Artifacts are currently built and staged locally (see [local snapshot installation](../../GETTING_STARTED.md#installation); Maven Central is not yet published), Linux `aarch64` is not yet CI-qualified, and both `--enable-native-access` and `@AfterAll` `TestProfiler.shutdown()` are currently explicit.
+This guide covers dev/test-only cooperative OS-boundary verification with `:profiler` (`io.mazewall:profiler`, annotated `@MazewallExperimental` and `@ApiStatus.Experimental`) on **Linux `x86_64`** and **JDK 25+**. Artifacts are currently built and staged locally (see [local snapshot installation](../../GETTING_STARTED.md#installation); Maven Central is not yet published), Linux `aarch64` is not yet CI-qualified, and `--enable-native-access` is currently explicit.
 
 For design specs, liveness proofs, and runnable tour sources, see [proposal-testing-profiler.md](../architecture/proposal-testing-profiler.md), [scoped-sbob-profiling.md](../architecture/scoped-sbob-profiling.md), and [demos/README.md](../../demos/README.md).
 
@@ -56,7 +56,7 @@ tasks.register<Test>("kernelVerifyTest") {
     classpath = testSourceSet.map { it.runtimeClasspath }.get()
     useJUnitPlatform { includeTags("mazewall-kernel") }
     jvmArgs("--enable-native-access=ALL-UNNAMED") // or io.mazewall.platform on --module-path
-    forkEvery = 1
+    forkEvery = 0 // or 1 for full per-class JVM isolation; call TestProfiler.resetToIdle() between classes when reusing a fork
 }
 ```
 
@@ -85,7 +85,7 @@ Projects compiling `src/main` at Java 17 (such as Spring Boot apps) can compile 
   <configuration>
     <argLine>--enable-native-access=ALL-UNNAMED</argLine> <!-- append @{argLine} if using JaCoCo -->
     <forkCount>1</forkCount>
-    <reuseForks>false</reuseForks>
+    <reuseForks>true</reuseForks> <!-- call TestProfiler.resetToIdle() between classes; or set false for per-class isolation -->
   </configuration>
 </plugin>
 ```
@@ -93,8 +93,8 @@ Projects compiling `src/main` at Java 17 (such as Spring Boot apps) can compile 
 ### Lifecycle & Isolation Rules
 
 - **Serialize concurrent tests:** Annotate profiler test classes with JUnit `@ResourceLock("mazewall-profiler")` (Layer 1 `/proc/self/fd` is JVM-wide; Layer 2 serializes active rules within a fork).
-- **Install once, multiplex across `@Test` methods:** `TestProfiler` installs its `seccomp_unotify` filter and `--test-supervisor` once per JVM fork and multiplexes rules across all `@Test` methods in that fork (when idle, notifications fast-path `CONTINUE`).
-- **Single `@AfterAll` `TestProfiler.shutdown()`:** Call `TestProfiler.shutdown()` at most once per JVM fork (never in `@AfterEach`). `shutdown()` switches the daemon to pass-through mode while keeping it alive via `ParentPidfd` until exit; subsequent `TestProfiler` calls in that JVM fail fast via `RuntimeLifecycleGate` with `IllegalStateException`.
+- **Install once, multiplex across `@Test` methods and classes:** `TestProfiler` installs its `seccomp_unotify` filter and daemon once per JVM fork and multiplexes rules across all `@Test` methods (and across multiple test classes when calling `TestProfiler.resetToIdle()` between classes, e.g., in `@AfterAll`, leaving the daemon reusable).
+- **Automatic teardown (`TestProfilerTestPlanCleanupListener` & shutdown-hook fallback):** On classpath runners (Gradle, Maven, `IsolatedProcessTester`), `TestProfilerTestPlanCleanupListener` is auto-registered via `META-INF/services/org.junit.platform.launcher.TestExecutionListener` to invoke shutdown at `testPlanExecutionFinished` before suite leak listeners run; named-module `--module-path` and non-JUnit runners fall back to the JVM shutdown hook (or an optional single explicit `TestProfiler.shutdown()`). Once a session is installed and shut down, subsequent `TestProfiler` calls in that JVM fail fast via `RuntimeLifecycleGate` with `IllegalStateException`.
 - **Keep separate from `ProcessLockdown.install(...)`:** Run `TestProfiler` tests in a separate Gradle `Test` task or Maven fork from `:enforcer` `ProcessLockdown` tests so process-wide seccomp filters do not collide.
 
 ## Layer 1 (`ScopedProfiler`): Container-Safe Transaction TCP Verification
@@ -439,7 +439,7 @@ Verified on Linux `6.18.65 x86_64` with OpenJDK `25.0.5.1` against unmodified up
 - **Barrier pool starvation (`1 of 2 parties`):** Ensure JDBC (`HikariCP maximumPoolSize`) and worker/carrier pool capacity are `>= parties` so the second party does not block in user space waiting for a connection.
 - **TLS ciphertext or binary DB wire bytes:** `socketWriteContaining` sees ciphertext under TLS 1.3 or UTF-16BE on H2; switch to protocol-agnostic `SyscallMatchers.socketWriteFromStack(port, classNamePrefix, methodName)`.
 - **H2 loopback TCP in Spring Boot tests:** Switching to `jdbc:h2:tcp://127.0.0.1:<port>/mem:...` requires `-ifNotExists` on `Server.createTcpServer("-tcp", "-tcpPort", "0", "-ifNotExists")` and `spring.sql.init.mode=always`.
-- **`IllegalStateException` after `TestProfiler.shutdown()`:** Call `TestProfiler.shutdown()` once in `@AfterAll` per JVM fork, never per `@Test` method.
+- **`IllegalStateException` after `TestProfiler.shutdown()`:** Use `TestProfiler.resetToIdle()` between test classes in a shared JVM fork and let `TestProfilerTestPlanCleanupListener` (classpath) or the JVM shutdown hook tear down once at the end; never call `TestProfiler.shutdown()` per `@Test` method.
 - **Mixing `TestProfiler` and `ProcessLockdown.install(...)`:** Isolate them in separate JVM forks so process-wide seccomp filters do not collide.
 - **Spring MVC `MockServletContext` disk probes:** `forbidDiskIo(true, true)` exempts read-only classpath JARs and exploded `java.class.path` roots (`0` violations on service/repository/REST calls), while full MockMvc Thymeleaf renders still emit relative `src/main/webapp/*` `stat` probes outside `java.class.path`.
 - **`INSPECTION_TIMEOUT` and peer-tool routing:** `INSPECTION_TIMEOUT` fires fail-closed only when a non-futex notification exceeds the 5 s daemon deadline (futex liveness keeps a 25 ms non-failing valve). See [testing-profiler-target-strategy.md](../internals/research/testing-profiler-target-strategy.md) for peer tool routing when `Tooling:` hints fire.

@@ -26,11 +26,18 @@ internal class LaunchedTestSupervisor(
     private val native: NativeEngine,
     private val process: Process,
     val parentSock: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
-    // SUPPRESSION-RATIONALE: [lifecycle] Retain strong reference to keep the daemon stdout pump thread alive for the session.
-    @Suppress("unused") private val stdoutPump: ChildStdoutPump,
+    private val stdoutPump: ChildStdoutPump,
     val shutdownHook: Thread,
     private val retired: AtomicBoolean,
 ) : Retireable {
+    fun awaitStdoutStopped(timeoutMs: Long = STDOUT_STOP_TIMEOUT_MS) {
+        try {
+            stdoutPump.thread.join(timeoutMs)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+    }
+
     override fun retire() {
         if (!retired.compareAndSet(false, true)) return
         TestSupervisorLauncher.detachShutdownHook(shutdownHook)
@@ -43,6 +50,11 @@ internal class LaunchedTestSupervisor(
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         }
+        awaitStdoutStopped()
+    }
+
+    private companion object {
+        const val STDOUT_STOP_TIMEOUT_MS: Long = 2_000L
     }
 }
 

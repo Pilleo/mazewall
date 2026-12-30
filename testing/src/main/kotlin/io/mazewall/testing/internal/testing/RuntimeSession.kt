@@ -14,32 +14,50 @@ import java.util.concurrent.atomic.AtomicReference
 
 // @ref: docs/architecture/proposal-testing-profiler.md
 
+/**
+ * Serializes JVM shutdown-hook installation and permanent teardown under a strict leaf lock.
+ * Once [markClosedAndUninstall] runs, subsequent [install] calls return `false` without registering.
+ */
 internal class SessionShutdownHookHandle(
     private val register: (Thread) -> Unit,
     private val unregister: (Thread) -> Unit,
 ) {
-    private val hookRef = AtomicReference<Thread?>(null)
+    private val lock = Any()
+    private var activeHook: Thread? = null
+    private var closed: Boolean = false
 
-    fun install(hook: Thread) {
-        val previous = hookRef.getAndSet(hook)
-        if (previous != null && previous !== hook) {
-            unregister(previous)
+    fun install(hook: Thread): Boolean =
+        synchronized(lock) {
+            if (closed) return@synchronized false
+            val previous = activeHook
+            if (previous != null && previous !== hook) {
+                unregister(previous)
+                activeHook = null
+            }
+            register(hook)
+            activeHook = hook
+            true
         }
-        register(hook)
-    }
 
-    fun uninstall() {
-        val hook = hookRef.getAndSet(null) ?: return
-        unregister(hook)
+    fun markClosedAndUninstall() {
+        synchronized(lock) {
+            closed = true
+            val hook = activeHook ?: return
+            activeHook = null
+            unregister(hook)
+        }
     }
 
     fun uninstall(expected: Thread) {
-        if (hookRef.compareAndSet(expected, null)) {
-            unregister(expected)
+        synchronized(lock) {
+            if (activeHook === expected) {
+                activeHook = null
+                unregister(expected)
+            }
         }
     }
 
-    fun isInstalled(): Boolean = hookRef.get() != null
+    fun isInstalled(): Boolean = synchronized(lock) { activeHook != null }
 }
 
 internal class RuntimeSession(
@@ -76,12 +94,56 @@ internal class RuntimeSession(
         inspector.enqueueCommand(SupervisorCommand.EnterPassThrough)
         val stopped = inspector.stopAndJoin()
         if (stopped && clientFd.isLiveForIo()) clientFd.close(LinuxNative.snapshot().fileSystem)
-        // Keep daemon alive via ParentPidfd until JVM exits so TSYNC filter never sees ENOSYS.
-        val _ = supervisor
+        // Wait for daemon stdout/stderr EOF (closed on EnterPassThrough / disconnect) so mazewall-test-daemon-out exits.
+        supervisor.awaitStdoutStopped()
     }
 
     private companion object {
         private const val SESSION_COMMAND_SYNC_TIMEOUT_SEC = 10L
         private val sessionRequestIds = AtomicLong(1L)
     }
+}
+
+internal fun completePostTsyncStartup(
+    native: io.mazewall.platform.engine.NativeEngine,
+    supervisor: LaunchedTestSupervisor,
+    inspector: TestInspectorBridge,
+    clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+    shutdownHookHandle: SessionShutdownHookHandle,
+    onShutdown: () -> Unit,
+): RuntimeSession {
+    val runtimeHook = Thread(onShutdown).apply { name = "mazewall-test-prof-runtime-shutdown" }
+    val hookInstalled = shutdownHookHandle.install(runtimeHook)
+    TestSupervisorLauncher.detachShutdownHook(supervisor.shutdownHook)
+    if (!hookInstalled) {
+        retirePostTsyncResources(native, supervisor, inspector, clientFd)
+        error("TestProfiler.shutdown() was called while the supervisor session was starting.")
+    }
+    return io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
+        action = {
+            val session = RuntimeSession(supervisor, inspector, clientFd, runtimeHook, shutdownHookHandle)
+            for (tid in LiveStackCorrelator.discoverJvmHousekeepingTids()) {
+                session.enqueueCommand(SupervisorCommand.RegisterBypassTid(tid, enabled = true))
+            }
+            inspector.beginLoop(clientFd)
+            session
+        },
+        rollback = {
+            shutdownHookHandle.uninstall(runtimeHook)
+            retirePostTsyncResources(native, supervisor, inspector, clientFd)
+        },
+    )
+}
+
+internal fun retirePostTsyncResources(
+    native: io.mazewall.platform.engine.NativeEngine,
+    supervisor: LaunchedTestSupervisor,
+    inspector: TestInspectorBridge,
+    clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+) {
+    val stopped = inspector.stopAndJoin()
+    if (stopped && clientFd.isLiveForIo()) clientFd.close(native.fileSystem)
+    supervisor.awaitStdoutStopped()
+    LiveStackCorrelator.stopSamplerForShutdown()
+    // Keep daemon alive via ParentPidfd after TSYNC install so listenerFd never closes (avoids ENOSYS).
 }

@@ -134,6 +134,9 @@ class JdbcTestProfilerExampleTest {
             closeIgnoringException { httpServer.stop(0) }
             closeIgnoringException { h2Server.stop() }
             closeIgnoringException { Files.deleteIfExists(orphanFile) }
+            // IsolatedTestRunner exits via System.exit(0) without a JUnit LauncherSession/TestPlan,
+            // so omitting manual TestProfiler.shutdown() here exercises the JVM shutdown-hook fallback.
+            // Automatic TestProfilerTestPlanCleanupListener teardown is covered by TestProfilerMultiClassReuseKernelTest.
         }
     }
 

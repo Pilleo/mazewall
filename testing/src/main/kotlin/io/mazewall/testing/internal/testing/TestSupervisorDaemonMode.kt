@@ -58,13 +58,14 @@ internal class TestSupervisorDaemonMode(
         parentPidfd: Int,
         initialBypassTids: Set<Int> = emptySet(),
         onLoopReady: () -> Unit = {},
+        onEnterPassThrough: () -> Unit = {},
     ) {
         NativeArena.ofConfined().use { arena ->
             val buffers = LoopBuffers(arena)
             val ledger = NotificationLedger(initialBypassTids)
             val config = ModeConfig()
             val io = SocketChannelState()
-            val ctx = LoopContext(socketFd, listenerFd, parentPidfd, buffers, ledger, config, io)
+            val ctx = LoopContext(socketFd, listenerFd, parentPidfd, buffers, ledger, config, io, onEnterPassThrough)
             onLoopReady()
             try {
                 with(arena) {
@@ -148,6 +149,7 @@ internal class TestSupervisorDaemonMode(
         ctx.io.closeSocket()
         ctx.config.enterPassThrough()
         releaseAll(ctx, ctx.ledger.drainAll())
+        ctx.notifyEnterPassThroughOnce()
     }
 
     context(arena: NativeArena)
@@ -262,6 +264,7 @@ internal class TestSupervisorDaemonMode(
             SupervisorCommand.EnterPassThrough -> {
                 ctx.config.enterPassThrough()
                 releaseAll(ctx, ctx.ledger.drainAll())
+                ctx.notifyEnterPassThroughOnce()
             }
         }
     }
@@ -678,7 +681,17 @@ internal class TestSupervisorDaemonMode(
         val ledger: NotificationLedger,
         val config: ModeConfig,
         val io: SocketChannelState,
+        private val onEnterPassThrough: () -> Unit,
     ) {
+        private var passThroughNotified: Boolean = false
+
+        fun notifyEnterPassThroughOnce() {
+            if (!passThroughNotified) {
+                passThroughNotified = true
+                onEnterPassThrough()
+            }
+        }
+
         fun runPoll(
             native: NativeEngine,
             nfds: Long,

@@ -57,6 +57,33 @@ class TestSupervisorSessionTest {
     }
 
     @Test
+    fun `onEnterPassThrough fires exactly once on EnterPassThrough followed by disconnect and on disconnect alone`() {
+        val arch = Arch.current()
+        val commandCalls =
+            java.util.concurrent.atomic
+                .AtomicInteger(0)
+        MockSupervisorHarness(arch, onEnterPassThrough = { commandCalls.incrementAndGet() }).use { h ->
+            h.sendAndSync(SupervisorCommand.EnterPassThrough, requestId = 10L)
+            h.triggerClientHup()
+            h.awaitCondition { commandCalls.get() == 1 }
+            // Give poll loop a brief cycle to process POLLHUP before asserting single-shot guarantee.
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(25L))
+            assertEquals(1, commandCalls.get(), "onEnterPassThrough must fire only once across EnterPassThrough + POLLHUP")
+        }
+
+        val disconnectCalls =
+            java.util.concurrent.atomic
+                .AtomicInteger(0)
+        MockSupervisorHarness(arch, onEnterPassThrough = { disconnectCalls.incrementAndGet() }).use { h ->
+            h.sendAndSync(SupervisorCommand.SetMode(ruleMask = 1, forwardFutex = false, resetFutexCounts = true), requestId = 1L)
+            h.triggerClientHup()
+            h.awaitCondition { disconnectCalls.get() == 1 }
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(25L))
+            assertEquals(1, disconnectCalls.get(), "onEnterPassThrough must fire once on client disconnect")
+        }
+    }
+
+    @Test
     fun `processes SetMode and QueryFutex without starvation when listenerFd never returns EAGAIN`() {
         val arch = Arch.current()
         val futexNr = Syscall.FUTEX.numberFor(arch)
@@ -349,7 +376,9 @@ class TestSupervisorSessionTest {
         private val continuousNotifNr: Int? = null,
         private val continuousPid: Int = 0,
         private val nextNotifId: AtomicLong = AtomicLong(1L),
+        private val onEnterPassThrough: () -> Unit = {},
     ) : AutoCloseable {
+        private val socketHup = AtomicBoolean(false)
         private val parentExited = AtomicBoolean(false)
         private val listenerHup = AtomicBoolean(false)
         private val listenerPollReady = AtomicBoolean(false)
@@ -376,7 +405,13 @@ class TestSupervisorSessionTest {
             thread =
                 Thread({
                     try {
-                        mode.runLoop(socketFd, listenerFd, PARENT_PIDFD, initialBypassTids = initialBypassTids)
+                        mode.runLoop(
+                            socketFd = socketFd,
+                            listenerFd = listenerFd,
+                            parentPidfd = PARENT_PIDFD,
+                            initialBypassTids = initialBypassTids,
+                            onEnterPassThrough = onEnterPassThrough,
+                        )
                     } catch (t: Throwable) {
                         runFailure.set(t)
                     }
@@ -415,6 +450,10 @@ class TestSupervisorSessionTest {
 
         fun triggerListenerHup() {
             listenerHup.set(true)
+        }
+
+        fun triggerClientHup() {
+            socketHup.set(true)
         }
 
         fun idValidCallCount(id: Long): Int = synchronized(lock) { validCalls[id] ?: 0 }
@@ -594,6 +633,7 @@ class TestSupervisorSessionTest {
                 val hasIn = synchronized(lock) { clientReadBuffer.isNotEmpty() || clientToDaemon.isNotEmpty() }
                 if (hasIn && wantIn) revents = revents or NativeConstants.POLLIN.toInt()
                 if ((events and NativeConstants.POLLOUT.toInt()) != 0) revents = revents or NativeConstants.POLLOUT.toInt()
+                if (socketHup.get()) revents = revents or NativeConstants.POLLHUP.toInt()
             }
             if (fd == PARENT_PIDFD && parentExited.get()) {
                 revents = revents or NativeConstants.POLLIN.toInt()

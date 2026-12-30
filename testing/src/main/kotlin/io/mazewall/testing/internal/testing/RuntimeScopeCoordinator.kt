@@ -17,7 +17,8 @@ internal class RuntimeLifecycleGate {
     fun ensureUsable() {
         check(!shutdownAfterInstall.get()) {
             "TestProfiler.shutdown() has already transitioned the process-wide seccomp supervisor into pass-through mode; " +
-                "call TestProfiler.shutdown() at most once per JVM (e.g., in @AfterAll)."
+                "use TestProfiler.resetToIdle() between test classes in the same JVM fork and rely on automatic " +
+                "test-plan or JVM shutdown-hook teardown (or call TestProfiler.shutdown() at most once per JVM)."
         }
     }
 }

@@ -119,6 +119,75 @@ class SingleFlightSessionStarterTest {
         assertSame(fatal, joinErr!!.cause)
     }
 
+    @Test
+    fun `beginShutdownIfStarted leaves gate usable when NotStarted and is idempotent across live and repeated calls`() {
+        val gate = RuntimeLifecycleGate()
+        val sessionRef = AtomicReference<String?>()
+        val starter =
+            SingleFlightSessionStarter(
+                lifecycleLock = Any(),
+                lifecycleGate = gate,
+                sessionRef = sessionRef,
+                onDiscard = {},
+            )
+
+        assertTrue(starter.beginShutdownIfStarted() is SingleFlightSessionStarter.ShutdownAttempt.NotStarted)
+        gate.ensureUsable()
+
+        assertEquals("live-session", starter.ensureStarted { "live-session" })
+        val first = starter.beginShutdownIfStarted()
+        assertInstanceOf(SingleFlightSessionStarter.ShutdownAttempt.Started::class.java, first)
+        assertEquals("live-session", (first as SingleFlightSessionStarter.ShutdownAttempt.Started).session)
+
+        assertTrue(starter.beginShutdownIfStarted() is SingleFlightSessionStarter.ShutdownAttempt.NotStarted)
+        val failure =
+            org.junit.jupiter.api.assertThrows<IllegalStateException> {
+                gate.ensureUsable()
+            }
+        assertTrue(failure.message.orEmpty().contains("resetToIdle()"))
+    }
+
+    @Test
+    fun `beginShutdownIfStarted returns Started(null) mid-startup and discards in-flight session`() {
+        val factoryEntered = CountDownLatch(1)
+        val releaseFactory = CountDownLatch(1)
+        val discarded = AtomicReference<String?>()
+        val gate = RuntimeLifecycleGate()
+        val starter =
+            SingleFlightSessionStarter<String>(
+                lifecycleLock = Any(),
+                lifecycleGate = gate,
+                sessionRef = AtomicReference(),
+                onDiscard = { discarded.set(it) },
+            )
+        val failure = AtomicReference<Throwable?>()
+        val starterThread =
+            Thread.ofPlatform().start {
+                try {
+                    starter.ensureStarted {
+                        factoryEntered.countDown()
+                        check(releaseFactory.await(5, TimeUnit.SECONDS))
+                        "late-session"
+                    }
+                } catch (t: Throwable) {
+                    failure.set(t)
+                }
+            }
+        assertTrue(factoryEntered.await(5, TimeUnit.SECONDS))
+
+        val attempt = starter.beginShutdownIfStarted()
+        assertInstanceOf(SingleFlightSessionStarter.ShutdownAttempt.Started::class.java, attempt)
+        assertEquals(null, (attempt as SingleFlightSessionStarter.ShutdownAttempt.Started).session)
+
+        releaseFactory.countDown()
+        starterThread.join(5_000)
+
+        assertEquals("late-session", discarded.get())
+        assertInstanceOf(IllegalStateException::class.java, failure.get())
+        org.junit.jupiter.api
+            .assertThrows<IllegalStateException> { gate.ensureUsable() }
+    }
+
     private fun awaitParked(thread: Thread) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
         while (System.nanoTime() < deadline) {
