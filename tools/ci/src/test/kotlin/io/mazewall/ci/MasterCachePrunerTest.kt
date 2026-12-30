@@ -109,7 +109,10 @@ class MasterCachePrunerTest {
         assertTrue(MasterCachePruner.classifyMasterCacheKey("actionlint-v1-Linux-X64-v1.7.12") is CacheFamily.SingleActive)
         assertTrue(MasterCachePruner.isKnownMasterCachePrefix("actionlint-v1-Linux-X64-"))
         assertTrue(MasterCachePruner.classifyMasterCacheKey("go-ig-enricher-deps-v1-Linux-X64-$hash64a") is CacheFamily.SingleActive)
-        assertTrue(MasterCachePruner.classifyMasterCacheKey("go-ig-enricher-build-cache-v1-Linux-X64-$hash64a") is CacheFamily.SingleActive)
+        assertTrue(MasterCachePruner.classifyMasterCacheKey("go-ig-enricher-build-cache-v1-Linux-X64-$hash64a") is CacheFamily.Retired)
+        assertTrue(MasterCachePruner.classifyMasterCacheKey("go-jvm-enricher-build-cache-v1-Linux-X64-$hash64a") is CacheFamily.Retired)
+        assertTrue(MasterCachePruner.classifyMasterCacheKey("go-ig-enricher-build-cache-v2-Linux-X64-$hash64a") is CacheFamily.SingleActive)
+        assertTrue(MasterCachePruner.classifyMasterCacheKey("go-jvm-enricher-build-cache-v2-Linux-X64-$hash64a") is CacheFamily.SingleActive)
         assertTrue(MasterCachePruner.classifyMasterCacheKey("mystery-future-cache-v9-abc") is CacheFamily.Unclassified)
     }
 
@@ -509,6 +512,7 @@ class MasterCachePrunerTest {
                 override fun countActiveRuns(
                     repo: String,
                     branch: String,
+                    excludeRunId: Long?,
                 ) = Result.success(activeRuns)
 
                 override fun listWorkflowRuns(
@@ -618,6 +622,7 @@ class MasterCachePrunerTest {
                 override fun countActiveRuns(
                     repo: String,
                     branch: String,
+                    excludeRunId: Long?,
                 ) = Result.success(1)
 
                 override fun listWorkflowRuns(
@@ -650,5 +655,92 @@ class MasterCachePrunerTest {
         assertTrue("engaging burst-mode pruning (20m createdAt grace)" in out.toString())
         // id=2 and id=4 are newest per bucket (KeepLatest); id=3 is 10m old (< 20m burst grace); id=1 (idx=1 in k1, 25m old) is deleted with extraKeep=0.
         assertEquals(listOf(1L), deletedIds)
+    }
+
+    @Test
+    fun `execute uses 3m idle grace when no active runs exist and passes GITHUB_RUN_ID`() {
+        val shaOld = "0".repeat(40)
+        val shaNew = "1".repeat(40)
+        val k1 = "936071e43cbe311a"
+        val h1 = "3".repeat(64)
+        val h2 = "4".repeat(64)
+        val caches =
+            listOf(
+                entry(1L, "container-gradle-build-cache-v2-Linux-X64-$k1-$h1-$h2-$shaOld", 400_000_000L).copy(
+                    createdAt = now.minusSeconds(5L * 60L),
+                    lastAccessedAt = now.minusSeconds(5L * 60L),
+                ),
+                entry(2L, "container-gradle-build-cache-v2-Linux-X64-$k1-$h1-$h2-$shaNew", 400_000_000L).copy(
+                    createdAt = now.minusSeconds(1L * 60L),
+                    lastAccessedAt = now.minusSeconds(1L * 60L),
+                ),
+                // 3 opaque gradle-build-cache-v2 entries (total > 6.0 GB): two fresh (1m/2m) fill minKeep=2,
+                // while the 8m-old orphan is evicted in stage-2 under IDLE_MIN_AGE_MINUTES = 3L.
+                entry(10L, "gradle-build-cache-v2-${"1".repeat(32)}", 2_500_000_000L).copy(
+                    createdAt = now.minusSeconds(1L * 60L),
+                    lastAccessedAt = now.minusSeconds(1L * 60L),
+                ),
+                entry(11L, "gradle-build-cache-v2-${"2".repeat(32)}", 2_500_000_000L).copy(
+                    createdAt = now.minusSeconds(2L * 60L),
+                    lastAccessedAt = now.minusSeconds(2L * 60L),
+                ),
+                entry(12L, "gradle-build-cache-v2-${"3".repeat(32)}", 2_500_000_000L).copy(
+                    createdAt = now.minusSeconds(8L * 60L),
+                    lastAccessedAt = now.minusSeconds(8L * 60L),
+                ),
+            )
+        var capturedExcludeRunId: Long? = null
+        val deletedIds = mutableListOf<Long>()
+        val client =
+            object : GitHubApiClient {
+                override fun resolveDefaultRepo() = Result.success("Pilleo/mazewall")
+
+                override fun listCaches(repo: String) = Result.success(caches)
+
+                override fun deleteCache(
+                    repo: String,
+                    id: Long,
+                ): DeleteCacheResult {
+                    deletedIds.add(id)
+                    return DeleteCacheResult.Deleted
+                }
+
+                override fun countActiveRuns(
+                    repo: String,
+                    branch: String,
+                    excludeRunId: Long?,
+                ): Result<Int> {
+                    capturedExcludeRunId = excludeRunId
+                    return Result.success(0)
+                }
+
+                override fun listWorkflowRuns(
+                    repo: String,
+                    workflowFile: String,
+                    limit: Int,
+                ) = Result.success(emptyList<WorkflowRunSummary>())
+
+                override fun listRunJobs(
+                    repo: String,
+                    runId: Long,
+                    attempt: Int,
+                ) = Result.success(emptyList<WorkflowJobSummary>())
+
+                override fun coreRateLimitRemaining() = Result.success(900)
+            }
+        val exit =
+            MasterCachePruner.execute(
+                repoArg = "Pilleo/mazewall",
+                branch = "master",
+                apply = true,
+                client = client,
+                now = now,
+                env = mapOf("GITHUB_RUN_ID" to "777"),
+                out = PrintWriter(StringWriter(), true),
+                err = PrintWriter(StringWriter(), true),
+            )
+        assertEquals(0, exit)
+        assertEquals(777L, capturedExcludeRunId)
+        assertEquals(listOf(1L, 12L), deletedIds.sorted())
     }
 }

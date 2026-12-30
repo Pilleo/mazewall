@@ -42,10 +42,22 @@ class GhCliClientTest {
                             ),
                             ByteArray(0),
                         )
-                    args.last().contains("workflows/ci.yml/runs") && args.last().contains("status=in_progress") ->
-                        ProcessOutcome(0, utf8("""{"total_count":1}"""), ByteArray(0))
-                    args.last().contains("workflows/ci.yml/runs") && args.last().contains("status=queued") ->
-                        ProcessOutcome(0, utf8("""{"total_count":2}"""), ByteArray(0))
+                    args.last().contains("actions/runs?status=in_progress") ->
+                        ProcessOutcome(
+                            0,
+                            utf8(
+                                """{"total_count":3,"workflow_runs":[{"id":1,"path":".github/workflows/ci.yml","name":"CI"},{"id":2,"path":".github/workflows/cache-cleanup.yml","name":"Cleanup Closed PR Caches"},{"id":3,"path":".github/workflows/nightly-mutation.yml","name":"Nightly Mutation"}]}""",
+                            ),
+                            ByteArray(0),
+                        )
+                    args.last().contains("actions/runs?status=queued") ->
+                        ProcessOutcome(
+                            0,
+                            utf8(
+                                """{"total_count":3,"workflow_runs":[{"id":4,"path":".github/workflows/ci.yml","name":"CI"},{"id":5,"path":".github/workflows/other.yml","name":"Cleanup Closed PR Caches"}]}""",
+                            ),
+                            ByteArray(0),
+                        )
                     args.last().contains("workflows/ci.yml/runs") ->
                         ProcessOutcome(
                             0,
@@ -75,7 +87,8 @@ class GhCliClientTest {
         assertEquals(DeleteCacheResult.Deleted, client.deleteCache("Pilleo/mazewall", 7L))
         assertEquals(DeleteCacheResult.AlreadyGone, client.deleteCache("Pilleo/mazewall", 404L))
         assertTrue(client.deleteCache("Pilleo/mazewall", 500L) is DeleteCacheResult.Failed)
-        assertEquals(3, client.countActiveRuns("Pilleo/mazewall", "master").getOrThrow())
+        assertEquals(4, client.countActiveRuns("Pilleo/mazewall", "master").getOrThrow())
+        assertEquals(3, client.countActiveRuns("Pilleo/mazewall", "master", excludeRunId = 1L).getOrThrow())
         val runs = client.listWorkflowRuns("Pilleo/mazewall", "ci.yml", 10).getOrThrow()
         assertEquals(2, runs.single().runAttempt)
         assertEquals("master", runs.single().headBranch)

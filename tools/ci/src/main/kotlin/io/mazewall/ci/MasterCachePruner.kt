@@ -85,6 +85,7 @@ internal data class PrunePlan(
 
 internal object MasterCachePruner {
     const val DEFAULT_MIN_AGE_MINUTES = 15L
+    const val IDLE_MIN_AGE_MINUTES = 3L
     const val HIGH_WATER_MARK_BYTES = 6_000_000_000L
     const val WARN_THRESHOLD_BYTES = 8_500_000_000L
     const val OPAQUE_MIN_AGE_HOURS = 24L
@@ -118,15 +119,17 @@ internal object MasterCachePruner {
         "go-agentless-deps-v1-",
         "go-build-cache-v3-",
         "go-jvm-enricher-deps-v1-",
-        "go-jvm-enricher-build-cache-v1-",
+        "go-jvm-enricher-build-cache-v2-",
         "go-ig-enricher-deps-v1-",
-        "go-ig-enricher-build-cache-v1-",
+        "go-ig-enricher-build-cache-v2-",
     )
 
     private val RETIRED_PREFIXES = listOf(
         "confined-dependencies-v4-",
         "confined-cc-v1-",
         "setup-go-",
+        "go-jvm-enricher-build-cache-v1-",
+        "go-ig-enricher-build-cache-v1-",
     )
 
     internal fun opaqueMinKeep(
@@ -291,7 +294,7 @@ internal object MasterCachePruner {
                 highWaterMarkBytes = highWaterMarkBytes,
                 keptHomeWindows = keptHomeWindows,
                 supersededHomeWindows = supersededHomeWindows,
-                highPressureGraceMinutes = if (burstMode) BURST_EMERGENCY_MIN_AGE_MINUTES else OPAQUE_HIGH_PRESSURE_GRACE_MINUTES,
+                highPressureGraceMinutes = effectiveMinAgeMinutes,
             ),
         )
 
@@ -634,7 +637,7 @@ internal object MasterCachePruner {
         repoArg: String?,
         branch: String,
         apply: Boolean,
-        minAgeMinutes: Long = DEFAULT_MIN_AGE_MINUTES,
+        minAgeMinutes: Long? = null,
         client: GitHubApiClient = GhCliClient,
         now: Instant = Instant.now(),
         env: Map<String, String> = System.getenv(),
@@ -649,8 +652,9 @@ internal object MasterCachePruner {
                     return 1
                 }
 
+        val excludeRunId = env["GITHUB_RUN_ID"]?.trim()?.toLongOrNull()
         val activeRuns =
-            client.countActiveRuns(repo, branch).getOrElse { failure ->
+            client.countActiveRuns(repo, branch, excludeRunId).getOrElse { failure ->
                 err.println("ERROR: Active-run safety check failed: ${failure.message}")
                 return 1
             }
@@ -662,19 +666,20 @@ internal object MasterCachePruner {
         val totalBefore = caches.sumOf { it.sizeInBytes }
         val burstMode = activeRuns > 0
         if (burstMode && totalBefore < HIGH_WATER_MARK_BYTES) {
-            val msg = "Skipping master cache pruning: $activeRuns active (in_progress/queued) run(s) on '$branch'."
+            val msg = "Skipping master cache pruning: $activeRuns active (in_progress/queued) run(s) across repository."
             out.println(msg)
             appendSummaryIfConfigured(env, "## Master Cache Prune Skipped\n\n$msg\n", err)
             return 0
         }
+        val resolvedMinAge = minAgeMinutes ?: if (burstMode) BURST_EMERGENCY_MIN_AGE_MINUTES else IDLE_MIN_AGE_MINUTES
         if (burstMode) {
             val msg =
-                "Active run(s) detected on '$branch' ($activeRuns), but cache total is " +
+                "Active run(s) detected across repository ($activeRuns), but cache total is " +
                     "${formatGiB(totalBefore)} (>= ${formatGiB(HIGH_WATER_MARK_BYTES)}); " +
-                    "engaging burst-mode pruning (${BURST_EMERGENCY_MIN_AGE_MINUTES}m createdAt grace)."
+                    "engaging burst-mode pruning (${maxOf(resolvedMinAge, BURST_EMERGENCY_MIN_AGE_MINUTES)}m createdAt grace)."
             out.println(msg)
         }
-        val plan = planPrune(caches, branch, now, minAgeMinutes, burstMode = burstMode)
+        val plan = planPrune(caches, branch, now, resolvedMinAge, burstMode = burstMode)
         val candidates = plan.decisions.filter { it.delete }
 
         var deletedCount = 0

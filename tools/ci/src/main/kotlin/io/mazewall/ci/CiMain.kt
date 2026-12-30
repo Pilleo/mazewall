@@ -21,7 +21,7 @@ internal sealed interface CiCommand {
         val repo: String?,
         val branch: String,
         val apply: Boolean,
-        val minAgeMinutes: Long,
+        val minAgeMinutes: Long? = null,
     ) : CiCommand
 
     data class PerfReport(
@@ -221,7 +221,7 @@ internal object CiMain {
         var repo: String? = null
         var branch = "master"
         var apply = false
-        var minAgeMinutes = MasterCachePruner.DEFAULT_MIN_AGE_MINUTES
+        var minAgeMinutes: Long? = null
         var index = 1
         while (index < args.size) {
             when (val token = args[index]) {

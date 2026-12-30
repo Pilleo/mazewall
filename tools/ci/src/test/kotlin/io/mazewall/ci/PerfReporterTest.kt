@@ -279,6 +279,7 @@ class PerfReporterTest {
                 override fun countActiveRuns(
                     repo: String,
                     branch: String,
+                    excludeRunId: Long?,
                 ) = Result.success(0)
 
                 override fun listWorkflowRuns(
