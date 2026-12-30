@@ -396,8 +396,8 @@ internal class PayloadMemoryReader(
         args: LongArray,
     ): Long? =
         when (syscall) {
-            Syscall.OPEN -> args.getOrElse(1) { 0L }
-            Syscall.OPENAT -> args.getOrElse(2) { 0L }
+            Syscall.OPEN -> args.getOrNull(1)
+            Syscall.OPENAT -> args.getOrNull(2)
             Syscall.OPENAT2 -> readOpenAt2Flags(tid, args)
             else -> null
         }

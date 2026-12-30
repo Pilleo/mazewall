@@ -37,7 +37,12 @@ internal class TestObservationRecorder(
         val entry = buildEntry(obs) ?: return
         val notifId = obs.eventMeta.notifId
         if (notifId > 0L) {
-            pendingByNotif[notifId] = entry
+            synchronized(pendingByNotif) {
+                check(pendingByNotif.size < MAX_RECORDED_EVENTS || pendingByNotif.containsKey(notifId)) {
+                    "TestObservationRecorder exceeded max limit of $MAX_RECORDED_EVENTS pending events"
+                }
+                pendingByNotif[notifId] = entry
+            }
         } else {
             appendCommitted(entry)
         }
@@ -90,10 +95,12 @@ internal class TestObservationRecorder(
     }
 
     private fun appendCommitted(entry: RecordedEntry) {
-        check(committed.size < MAX_RECORDED_EVENTS) {
-            "TestObservationRecorder exceeded max limit of $MAX_RECORDED_EVENTS committed events"
+        synchronized(committed) {
+            check(committed.size < MAX_RECORDED_EVENTS) {
+                "TestObservationRecorder exceeded max limit of $MAX_RECORDED_EVENTS committed events"
+            }
+            committed.add(entry)
         }
-        committed.add(entry)
     }
 
     private fun buildEntry(obs: IoSyscallObservation): RecordedEntry? =
@@ -245,10 +252,10 @@ internal class TestObservationRecorder(
     private fun resolveTransportProtocol(obs: IoSyscallObservation): String? =
         when (IoBoundaryEffectRules.resolveSocketDomain(obs)) {
             SocketFamily.Unix -> "UNIX"
+            SocketFamily.Netlink -> "NETLINK"
             SocketFamily.Inet,
             SocketFamily.Inet6,
             -> semanticsProtocol(SocketSemantics.fromRaw(obs.eventMeta.sockType))
-            SocketFamily.Netlink,
             SocketFamily.Unspec,
             is SocketFamily.Unknown,
             -> null

@@ -199,6 +199,10 @@ public object SbobTestProfiler {
      * kernel syscall observations into a `ProfileDocument` v1 payload, parses them via
      * [SinkSiteReconciler.parseProfileDocumentJson], and reconciles them against [manifest].
      *
+     * Note: the default `IoBoundarySpec.builder().build()` keeps `allowIoUring = false` and
+     * `allowFileBackedMmap = false`; exceptions thrown by [block] or boundary
+     * [MazewallAssertionError] failures take precedence over reconciliation.
+     *
      * Throws [SbobEscapeAssertionError] when [failOnOutOfModelEscape] is enabled and any
      * out-of-model escape is observed, or when [SinkSiteReconciliationReport.primaryObservedCoveragePercent]
      * falls below [minPrimaryCoveragePercent].

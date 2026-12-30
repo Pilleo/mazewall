@@ -20,6 +20,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 // @ref: docs/architecture/proposal-testing-profiler.md
 
@@ -737,16 +738,19 @@ internal class IoBoundaryEvaluator(
             spec: IoBoundarySpec,
             initialCorr: TaskCorrelation,
             forceCapture: Boolean = false,
-        ): () -> List<StackTraceElement> =
-            if (spec.captureStackTraces || forceCapture) {
-                {
-                    ActiveTaskRegistry
-                        .resolveAtFreeze(ctx.tid, initialCorr.osThreadName, trappedSyscall = ctx.syscall)
-                        .stackTrace
+        ): () -> List<StackTraceElement> {
+            if (!spec.captureStackTraces && !forceCapture) return { emptyList() }
+            val cached = AtomicReference<List<StackTraceElement>?>(null)
+            return {
+                cached.get() ?: run {
+                    val captured =
+                        ActiveTaskRegistry
+                            .resolveAtFreeze(ctx.tid, initialCorr.osThreadName, trappedSyscall = ctx.syscall)
+                            .stackTrace
+                    if (cached.compareAndSet(null, captured)) captured else cached.get().orEmpty()
                 }
-            } else {
-                { emptyList() }
             }
+        }
 
         private fun inspectFdResultForNotif(
             ctx: InspectedNotifContext,

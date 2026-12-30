@@ -191,6 +191,60 @@ class SbobReconciliationAndMapperParityTest {
         assertTrue(json.contains("\"unix:/tmp/daemon.sock\":[\"UNIX\"]"), json)
     }
 
+    @Test
+    fun `TestObservationRecorder emits NETLINK protocol for netlink connect bind and sendto`() {
+        val recorder = TestObservationRecorder(Arch.AMD64)
+        val leafStack = sampleLeafStack()
+        val peer = NetworkEndpoint("netlink:0", null)
+
+        recorder.recordAndCommit(
+            obs(
+                syscall = Syscall.CONNECT,
+                fdMeta = socketMeta(fd = 20, kind = FdKind.OTHER, peer = peer),
+                sockDomain = NativeConstants.AF_NETLINK,
+                sockType = NativeConstants.SOCK_RAW,
+                stack = leafStack,
+            ),
+        )
+        recorder.recordAndCommit(
+            obs(
+                syscall = Syscall.BIND,
+                fdMeta = socketMeta(fd = 21, kind = FdKind.OTHER, peer = peer),
+                sockDomain = NativeConstants.AF_NETLINK,
+                sockType = NativeConstants.SOCK_RAW,
+                stack = leafStack,
+            ),
+        )
+        recorder.recordAndCommit(
+            obs(
+                syscall = Syscall.SENDTO,
+                fdMeta = socketMeta(fd = 22, kind = FdKind.OTHER, peer = peer),
+                sockDomain = NativeConstants.AF_NETLINK,
+                sockType = NativeConstants.SOCK_RAW,
+                stack = leafStack,
+            ),
+        )
+
+        val json = recorder.toProfileDocumentJson()
+        val parsed = SinkSiteReconciler.parseProfileDocumentJson(json)
+        assertEquals(3, parsed.size, json)
+
+        assertEquals("connect", parsed[0].syscall)
+        assertEquals(emptySet<JvmEffect>(), parsed[0].effects)
+        assertEquals(listOf("netlink:0"), parsed[0].resources)
+
+        assertEquals("bind", parsed[1].syscall)
+        assertEquals(emptySet<JvmEffect>(), parsed[1].effects)
+        assertEquals(listOf("netlink:0"), parsed[1].resources)
+
+        assertEquals("sendto", parsed[2].syscall)
+        assertEquals(emptySet<JvmEffect>(), parsed[2].effects)
+        assertEquals(listOf("netlink:0"), parsed[2].resources)
+
+        assertTrue(json.contains("\"transportProtocol\":\"NETLINK\""), json)
+        assertTrue(json.contains("\"netlink:0\":[\"NETLINK\"]"), json)
+    }
+
     private fun sampleLeafStack(): List<StackTraceElement> =
         listOf(
             StackTraceElement("sun.nio.fs.UnixNativeDispatcher", "open0", "UnixNativeDispatcher.java", 42),

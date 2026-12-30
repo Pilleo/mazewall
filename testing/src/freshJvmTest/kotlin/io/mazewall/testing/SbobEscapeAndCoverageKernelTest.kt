@@ -148,9 +148,8 @@ class SbobEscapeAndCoverageKernelTest : BaseIntegrationTest() {
         return Arena.ofConfined().use { arena ->
             val pathSeg = arena.allocateFrom(path.toString())
             val fd = openatHandle.invokeExact(AT_FDCWD, pathSeg, O_RDONLY, 0) as Int
-            if (fd >= 0) {
-                assertEquals(0, closeHandle.invokeExact(fd) as Int)
-            }
+            assertTrue(fd >= 0, "FFM openat failed: $fd")
+            assertEquals(0, closeHandle.invokeExact(fd) as Int)
             fd
         }
     }
