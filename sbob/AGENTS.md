@@ -6,12 +6,12 @@ The `:sbob:*` modules implement static Software Bill of Behavior (SBoB) analysis
 
 - `:sbob:annotations` — Zero-dependency CLASS-retention annotations for static reachability binding.
 - `:sbob:schema` — Shared SBOB schema and profile models.
-- `:sbob:core` — Core static analysis, JDK OS-boundary sink derivation (`SinkCatalogTable` + union-only extra sinks), X-Ray scanning (app-reachable tracing), advisory `XrayPolicy` / `BoundedYamlConfigLoader`, and `XrayLibraryComparator`.
+- `:sbob:core` — Core static analysis, JDK OS-boundary sink derivation (`SinkCatalogTable` + union-only extra sinks), X-Ray scanning (app-reachable tracing), advisory `XrayPolicy` / `BoundedYamlConfigLoader` + suggested policy snippet generation, `XrayReportAggregator`, pre-build manifest parsers (`pom.xml`, `gradle.lockfile`, CycloneDX), CycloneDX 1.5 export, and `XrayLibraryComparator`.
 - `:sbob:graalvm-feature` — GraalVM native-image feature integration.
-- `:sbob:cli` — Command-line interface for SBoB analysis, `sbob xray` (`--entry-class`, `--app-package`, `--extra-sinks`, `--sarif-out`, `--format sarif`, `--classpath-file`, multi-output), `sbob xray-diff` (`--policy`, `--github-summary`, `--update-baseline`, `--classpath-file`), and `sbob xray-compare` (side-by-side matrix).
-- `:sbob:gradle-plugin` — `io.mazewall.sbob` Gradle plugin (incl. Configuration-Cache-safe `xraySbob`, `xrayDiffSbob`, `xrayCompareSbob`, and root `xrayAggregate` via `sbob.xray { ... }` with default HTML outputs, `sarifReportFile`, `diffHtmlFile`, `--gav` / `gavCoordinate`, `entryClass`, `appPackages`, `policyFile`, `extraSinksFiles`).
-- `:sbob:maven-plugin` — JDK 17+ `io.mazewall.sbob:sbob-maven-plugin` Maven plugin (`xray`, `xray-diff`, `xray-compare`) with deterministic `META-INF/maven/plugin.xml` and 3-tier fail-closed `sbob-cli` runtime resolver (`cliExecutable`/`cliJar` override, JDK 25+ Maven artifact resolution, SHA-256-verified `jlink` archive download).
-- Composite CI action: [`.github/actions/sbob-xray/action.yml`](../.github/actions/sbob-xray/action.yml) (`scan`/`xray`/`diff`/`auto-diff`/`compare`, `env:`-hardened, auto-download with mandatory SHA-256 verification or `cli-jar` override, `html-out`, SHA-pinned `upload-sarif`, sticky PR comments, `$GITHUB_STEP_SUMMARY`).
+- `:sbob:cli` — Command-line interface for SBoB analysis, `sbob xray` (`--entry-class`, `--app-package`, `--extra-sinks`, `--sarif-out`, `--format sarif`, `--cyclonedx-out`, `--format cyclonedx`, `--classpath-file`, `--pom`, `--gradle-lockfile`, `--sbom`, multi-output), `sbob xray-diff` (`--policy`, `--github-summary` incl. suggested policy snippet, `--update-baseline`, `--classpath-file`, `--pom`, `--gradle-lockfile`, `--sbom`), `sbob xray-compare` (side-by-side matrix), and `sbob xray-aggregate`.
+- `:sbob:gradle-plugin` — `io.mazewall.sbob` Gradle plugin (incl. Configuration-Cache-safe `xraySbob`, `xrayDiffSbob`, `xrayCompareSbob`, and root `xrayAggregate` delegating to `XrayReportAggregator`).
+- `:sbob:maven-plugin` — JDK 17+ `io.mazewall.sbob:sbob-maven-plugin` Maven plugin (`xray`, `xray-diff`, `xray-compare`, aggregator `xray-aggregate`, `cycloneDxReportFile`) with deterministic `META-INF/maven/plugin.xml` and 3-tier fail-closed `sbob-cli` runtime resolver (`cliExecutable`/`cliJar` override, JDK 25+ Maven artifact resolution, SHA-256-verified `jlink` archive download).
+- Composite CI action: [`.github/actions/sbob-xray/action.yml`](../.github/actions/sbob-xray/action.yml) (`scan`/`xray`/`diff`/`auto-diff`/`compare`, dogfooded in `.github/workflows/ci.yml`, `env:`-hardened, auto-download with mandatory SHA-256 verification or `cli-jar` override, `html-out`, SHA-pinned `upload-sarif`, sticky PR comments, `$GITHUB_STEP_SUMMARY`).
 - `:sbob:runtime` — Runtime SBoB policy enforcement backed by `:enforcer`.
 - `:sbob:agent` — Self-contained `-javaagent` bundle for HotSpot `premain` injection.
 - `:sbob:spring-boot` — Spring Boot 4.2 AOT live kernel E2E integration and tests.
@@ -21,6 +21,7 @@ The `:sbob:*` modules implement static Software Bill of Behavior (SBoB) analysis
 ## Architecture specs (`read_if`)
 
 - Dependency X-Ray guide: [docs/guides/sbob-xray.md](../docs/guides/sbob-xray.md)
+- X-Ray showcase: [docs/showcase/index.md](../docs/showcase/index.md)
 - Spring Boot guide: [docs/guides/sbob-spring-boot.md](../docs/guides/sbob-spring-boot.md)
 - Static generator: [docs/architecture/proposal-sbob-static-generator.md](../docs/architecture/proposal-sbob-static-generator.md)
 - Dependency X-Ray (`sbob xray` / `xraySbob`): [docs/architecture/proposal-sbob-dependency-xray.md](../docs/architecture/proposal-sbob-dependency-xray.md)

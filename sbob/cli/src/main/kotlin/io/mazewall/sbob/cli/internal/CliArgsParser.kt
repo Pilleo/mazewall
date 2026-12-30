@@ -56,6 +56,7 @@ internal object CliArgsParser {
             "xray" to 0..1,
             "xray-diff" to 0..2,
             "xray-compare" to 0..Int.MAX_VALUE,
+            "xray-aggregate" to 0..Int.MAX_VALUE,
         )
     private val switchFlags =
         setOf(
@@ -119,10 +120,12 @@ internal object CliArgsParser {
                         "allow-partial",
                         "app-package",
                         "classpath-file",
+                        "cyclonedx-out",
                         "dir",
                         "entry-class",
                         "extra-sinks",
                         "format",
+                        "gradle-lockfile",
                         "html-out",
                         "image",
                         "image-tag",
@@ -132,8 +135,10 @@ internal object CliArgsParser {
                         "max-witnesses",
                         "output",
                         "platform",
+                        "pom",
                         "rootfs-dir",
                         "sarif-out",
+                        "sbom",
                         "target-jdk-home",
                         "text-out",
                     )
@@ -152,6 +157,7 @@ internal object CliArgsParser {
                         "fail-on-escalation",
                         "format",
                         "github-summary",
+                        "gradle-lockfile",
                         "html-out",
                         "image",
                         "image-tag",
@@ -162,8 +168,10 @@ internal object CliArgsParser {
                         "output",
                         "platform",
                         "policy",
+                        "pom",
                         "rootfs-dir",
                         "sarif-out",
+                        "sbom",
                         "target-jdk-home",
                         "text-out",
                         "update-baseline",
@@ -187,6 +195,21 @@ internal object CliArgsParser {
                         "text-out",
                     )
             ),
+            "xray-aggregate" to
+                setOf(
+                    "allow-partial",
+                    "cyclonedx-out",
+                    "format",
+                    "html-out",
+                    "json-out",
+                    "markdown-out",
+                    "max-witnesses",
+                    "output",
+                    "report",
+                    "sarif-out",
+                    "subject",
+                    "text-out",
+                ),
             "seal-jar" to (generatorFlags + setOf("input-jar", "output-jar")),
             "seal-classpath-dir" to (generatorFlags + setOf("input-dir", "output-dir")),
             "seal-native" to (

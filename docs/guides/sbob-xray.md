@@ -44,7 +44,9 @@ sbob xray-compare --help
 sbob xray-diff --help
 ```
 
-Positional target shorthand infers `.jar`/`.war` archives, container archives (`.tar`, `.tar.gz`, `.tgz`, `.tar.zst`, `.tar.zstd`), OCI layout directories (`oci-layout` + `index.json`), plain class directories, and JSON reports (for `xray-diff` and `xray-compare`). Use explicit flags (`--jar`, `--dir`, `--classpath-file`, `--image`, `--rootfs-dir`, `--gav`, `--baseline`, `--candidate`, `--report`) to disambiguate non-standard filenames, scan a UTF-8 classpath list file (`# subject=<name>` supported), or mark a directory as a container rootfs. `sbob xray` also supports `--format sarif` and `--sarif-out <file>` for scan-mode SARIF output (including the `SBOB_XRAY_STATIC_LIMITATIONS` notification).
+Positional target shorthand infers `.jar`/`.war` archives, `pom.xml`, `*.lockfile`, container archives (`.tar`, `.tar.gz`, `.tgz`, `.tar.zst`, `.tar.zstd`), OCI layout directories (`oci-layout` + `index.json`), plain class directories, and JSON reports (for `xray-diff`, `xray-compare`, and `xray-aggregate`). Use explicit flags (`--jar`, `--dir`, `--classpath-file`, `--image`, `--rootfs-dir`, `--gav`, `--pom`, `--gradle-lockfile`, `--sbom`, `--baseline`, `--candidate`, `--report`) to disambiguate non-standard filenames, scan a UTF-8 classpath list file (`# subject=<name>` supported), or mark a directory as a container rootfs. `sbob xray` and `sbob xray-aggregate` also support `--format sarif`/`--sarif-out <file>` and `--format cyclonedx`/`--cyclonedx-out <file>` (timestamp-free CycloneDX 1.5 JSON enriched with `mazewall:sbob:*` capability properties).
+
+For real-world capability labels generated directly from Maven Central (`jackson` vs `gson`, `okhttp` vs `httpclient5`, `logback` vs `log4j-core`, and `sbob-cli` self-scan), see the [SBoB Dependency X-Ray Showcase](../showcase/index.md).
 
 ## Reading the Capability Nutrition Label & Guarantee Banner
 
@@ -90,12 +92,16 @@ The self-contained HTML report (`--html-out`, zero external CDNs or network requ
 | `R5` | `APP_OR_POSTURE_BLOCKED` | Blocked directly by application code or container/JVM posture (e.g., shell `ENTRYPOINT`). |
 | `R6` | `INCOMPLETE_SCAN` | Scan is incomplete or contains unresolved required artifacts/classfiles. |
 
-## Comparing Maven Central Libraries (`--gav`)
+## Comparing Maven Central Libraries & Pre-Build Manifests (`--gav`, `--pom`, `--gradle-lockfile`, `--sbom`)
 
-Pass `--gav group:artifact:version[:classifier]` to `xray`, `xray-compare`, or the candidate slot of `xray-diff` to inspect published artifacts directly:
+Pass `--gav group:artifact:version[:classifier]` to `xray`, `xray-compare`, or the candidate slot of `xray-diff` to inspect published artifacts directly — or scan a repository **before compiling** via `--pom pom.xml`, `--gradle-lockfile gradle.lockfile`, or `--sbom bom.cdx.json`:
 
 ```bash
 sbob xray --gav com.fasterxml.jackson.core:jackson-databind:2.18.2 --html-out jackson.html
+
+sbob xray --pom pom.xml --cyclonedx-out target/sbob.cdx.json
+sbob xray --gradle-lockfile gradle.lockfile --json-out xray.json
+sbob xray --sbom bom.cdx.json --html-out sbom-xray.html
 
 sbob xray-compare \
   --gav com.fasterxml.jackson.core:jackson-databind:2.18.2 \
@@ -104,11 +110,11 @@ sbob xray-compare \
   --markdown-out compare.md
 ```
 
-- **Transitive `compile` + `runtime` effective-POM closure:** Walks `<parent>` chains, `<properties>` interpolation, `<dependencyManagement>`, and `<scope>import</scope>` BOMs using nearest-wins mediation. Skips `provided`, `test`, `system`, and `optional=true` dependencies and honors `<exclusions>`. Pass `--no-transitive` to resolve only the root JAR.
+- **Transitive `compile` + `runtime` effective-POM closure:** Walks `<parent>` chains (including local `<relativePath>` parents for `--pom`), `<properties>` interpolation, `<dependencyManagement>`, and `<scope>import</scope>` BOMs using nearest-wins mediation. Skips `provided`, `test`, `system`, and `optional=true` dependencies and honors `<exclusions>`. Lockfile and CycloneDX scans default to `--no-transitive` since they already list resolved coordinates.
 - **Local caching (`~/.m2/repository` / `--m2-cache`):** Reuses cached artifacts when present and writes newly fetched `.pom`/`.jar` files plus `.sha256` sidecars under `~/.m2/repository` (or `--m2-cache <dir>`).
 - **Mandatory SHA-256 / SHA-1 verification:** Every remote `.pom` and `.jar` must pass `.sha256` verification (falling back to `.sha1`). Existing cache sidecars are also verified. Missing or mismatched checksums fail closed with exit **`21`**.
 - **Default mirror & `--maven-repo` privacy:** Maven Central (`https://repo.maven.apache.org/maven2/`) is used **only** when `--maven-repo` is omitted. Passing `--maven-repo <url-or-dir>` replaces defaults completely so private coordinates never leak to public Maven Central. Plaintext non-loopback `http://` URLs and HTTPS-to-HTTP redirects are rejected.
-- **Input hygiene:** `-SNAPSHOT` versions, path-traversal segments, and mixing positional targets with conflicting target flags fail closed with exit **`18`**. `xray-compare` requires at least 2 inputs across `--gav`, `--jar`, `--report`, or positional arguments.
+- **Input hygiene:** `-SNAPSHOT` dependencies, path-traversal segments, non-Maven CycloneDX components (recorded transparently as `NON_JVM_IMAGE_CONTENT_UNSCANNED` limitations), and mixing positional targets with conflicting target flags fail closed cleanly. `xray-compare` requires at least 2 inputs; `xray-aggregate` requires at least 1 X-Ray JSON report.
 
 ## Blocking Capability Escalations in CI (GitHub Actions, Gradle, Maven)
 
@@ -166,20 +172,25 @@ sbob {
 - **Default HTML & SARIF:** `xraySbob` emits `build/reports/sbob/xray/xray-report.{json,md,html}` by default (plus optional `sarifReportFile`), and `xrayDiffSbob` emits `xray-diff.{json,md,html}` (override via `diffHtmlFile`). Call `clearDefaultReports()` inside `xray { ... }` to unset all default JSON/Markdown/HTML outputs.
 - **Baseline refresh:** Run `./gradlew xrayDiffSbob --update-baseline` (when `failOnEscalation` is `false`, or `-Psbob.xray.updateBaseline=true`) to bootstrap or refresh the raw baseline.
 - **`--gav` scanning & comparison:** Pass `--gav g:a:v[:c]` (or set `gavCoordinate`, `mavenRepositories`, `m2CacheDir`, `resolveTransitiveGav`) on `xraySbob`, or compare JARs, JSON reports, and `--gav` coordinates side by side via `xrayCompareSbob` (add dependencies to `sbobXrayCompare`).
-- **Multi-project aggregation:** Run `./gradlew xrayAggregate` on the root project to merge subproject `xraySbob` JSON reports into `build/reports/sbob/xray/xray-aggregate.{json,md,html}`.
+- **Multi-project aggregation:** Run `./gradlew xrayAggregate` on the root project (or `sbob xray-aggregate ...` from the CLI) to merge subproject `xraySbob` JSON reports into `build/reports/sbob/xray/xray-aggregate.{json,md,html}`.
 
 ### Maven Plugin (`io.mazewall.sbob:sbob-maven-plugin`)
 
-The thin JDK 17+ Maven plugin exposes `xray`, `xray-diff`, and `xray-compare` (default phase `verify`, `threadSafe=true`), delegating execution to `sbob-cli` via a 3-tier fail-closed resolver (`cliExecutable`/`cliJar` override -> JDK 25+ Maven artifact resolution of `io.mazewall:sbob-cli:jar:all:<version>` -> SHA-256-verified Tier 3 `jlink` archive download when `cliArchiveSha256` is configured):
+The thin JDK 17+ Maven plugin exposes `xray`, `xray-diff`, `xray-compare`, and the reactor aggregator goal `xray-aggregate` (default phase `verify`, `threadSafe=true`), delegating execution to `sbob-cli` via a 3-tier fail-closed resolver (`cliExecutable`/`cliJar` override -> JDK 25+ Maven artifact resolution of `io.mazewall:sbob-cli:jar:all:<version>` -> SHA-256-verified Tier 3 `jlink` archive download when `cliArchiveSha256` is configured):
 
 ```bash
-# Scan the project runtime classpath (writes target/sbob/xray/xray-report.{json,md,html} + optional SARIF)
+# Scan the project runtime classpath (writes target/sbob/xray/xray-report.{json,md,html} + optional SARIF/CycloneDX)
 mvn io.mazewall.sbob:sbob-maven-plugin:<version>:xray \
-  -Dsbob.sarifReportFile=target/sbob/xray/xray-report.sarif
+  -Dsbob.sarifReportFile=target/sbob/xray/xray-report.sarif \
+  -Dsbob.cycloneDxReportFile=target/sbob/xray/xray-report.cdx.json
 
 # Bootstrap or refresh baseline, then gate PR builds on capability escalation (exit 14)
 mvn io.mazewall.sbob:sbob-maven-plugin:<version>:xray-diff -Dsbob.updateBaseline=true
 mvn io.mazewall.sbob:sbob-maven-plugin:<version>:xray-diff -Dsbob.failOnEscalation=true
+
+# Aggregate subproject JSON reports across a multi-module reactor
+mvn io.mazewall.sbob:sbob-maven-plugin:<version>:xray-aggregate \
+  -Dsbob.aggregateCycloneDxFile=target/sbob/xray/xray-aggregate.cdx.json
 ```
 
 To run without a JDK 25+ installation or Maven Central access, pass `-Dsbob.cliExecutable=<path>/bin/sbob`, `-Dsbob.cliJar=<path>/sbob-cli-all.jar -Dsbob.javaHome=<jdk25-home>` (optionally with `-Dsbob.cliJarSha256=<sha256>`), or `-Dsbob.cliArchiveSha256=<sha256>` for verified Tier 3 caching under the local Maven repository. Use `xray-compare` with `-Dsbob.compareTargets=...` / `-Dsbob.compareGavs=...` to emit `target/sbob/xray/xray-compare.{json,md,html}`.
@@ -188,7 +199,7 @@ To run without a JDK 25+ installation or Maven Central access, pass `-Dsbob.cliE
 
 ### Advisory Suppression Policy (`xray-policy.yaml`)
 
-`--policy <xray-policy.yaml>` suppresses known-accepted escalations in `xray-diff` while recording every suppression and omitted witness path in the `policyAudit` trail (JSON, Markdown, text, SARIF notification, and `$GITHUB_STEP_SUMMARY`). Policy files are advisory-only and never alter the raw snapshot written by `--update-baseline`.
+`--policy <xray-policy.yaml>` suppresses known-accepted escalations in `xray-diff` while recording every suppression and omitted witness path in the `policyAudit` trail (JSON, Markdown, text, SARIF notification, and `$GITHUB_STEP_SUMMARY`). Policy files are advisory-only and never alter the raw snapshot written by `--update-baseline`. When suppressible escalations occur, `xray-diff` automatically prints a ready-to-paste `xray-policy.yaml` snippet in text, Markdown, and a collapsible `<details>` block inside `$GITHUB_STEP_SUMMARY` (with `TODO:` reason placeholders to fill in before adopting).
 
 ```yaml
 version: 1

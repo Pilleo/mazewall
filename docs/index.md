@@ -24,7 +24,9 @@ sbob xray-diff before.jar after.jar --fail-on-escalation --html-out diff.html
 ```
 
 Read the [SBoB Dependency X-Ray Guide](guides/sbob-xray.html) for readiness
-pills (`R0`–`R6`), `--maven-repo`, advisory policies, CI gating, and exit codes.
+pills (`R0`–`R6`), pre-build manifests (`--pom`, `--gradle-lockfile`, `--sbom`),
+CycloneDX export, advisory policy snippets, CI gating, and exit codes, or browse the
+[live comparison showcase](showcase/index.html).
 
 ## Read the Article Series
 

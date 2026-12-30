@@ -276,4 +276,9 @@ public data class XrayDiffReport(
 
     /** Renders a self-contained offline interactive HTML diff report. */
     public fun toHtml(): String = XrayDiffRenderer.renderHtml(this)
+
+    /** Renders a deterministic advisory `xray-policy.yaml` snippet covering suppressible escalations, or `null` if none exist. */
+    public fun renderSuggestedPolicyYaml(): String? =
+        io.mazewall.sbob.core.internal.XrayPolicySnippetGenerator
+            .renderSuggestedPolicyYaml(this)
 }

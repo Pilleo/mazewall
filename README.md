@@ -56,11 +56,12 @@ sbob xray-compare \
 sbob xray-diff before.jar after.jar --fail-on-escalation --html-out diff.html
 ```
 
-See the [SBoB X-Ray guide](docs/guides/sbob-xray.md) for the guarantee banner,
-clickable `R0`–`R6` readiness pills, `--classpath-file`, `--maven-repo` privacy behavior,
-`xray-policy.yaml`, the turnkey `auto-diff` GitHub Action (SHA-256-verified auto-download,
+See the [SBoB X-Ray guide](docs/guides/sbob-xray.md) and [live comparison showcase](docs/showcase/index.md) for the guarantee banner,
+clickable `R0`–`R6` readiness pills, `--classpath-file`, pre-build manifest scanning (`--pom`, `--gradle-lockfile`, `--sbom`),
+CycloneDX 1.5 export (`--cyclonedx-out`), `--maven-repo` privacy behavior,
+`xray-policy.yaml` (plus ready-to-paste escalation snippets), the turnkey `auto-diff` GitHub Action (SHA-256-verified auto-download,
 SARIF upload, sticky PR comments), Gradle tasks (`xraySbob`, `xrayDiffSbob`,
-`xrayCompareSbob`, `xrayAggregate`), the JDK 17+ `sbob-maven-plugin`, and exit codes.
+`xrayCompareSbob`, `xrayAggregate`), the JDK 17+ `sbob-maven-plugin` (incl. `xray-aggregate`), and exit codes.
 
 ## Quickstart: Process-wide lockdown
 

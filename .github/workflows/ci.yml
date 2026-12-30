@@ -130,6 +130,7 @@ jobs:
         timeout-minutes: 30
         permissions:
             contents: read
+            actions: read
         steps:
             - name: Checkout Code
               if: needs.prepare-ci-tool.outputs.integrations_any == 'true'
@@ -160,6 +161,80 @@ jobs:
                       :integrations:spring:mazewall-spring-boot-starter:check \
                       :integrations:spring:mazewall-spring-boot-starter:jar \
                       --max-workers=2 --build-cache --configuration-cache --continue --console=plain
+            - name: Prepare SBoB X-Ray Dogfood Inputs
+              id: sbob-dogfood-prep
+              if: needs.prepare-ci-tool.outputs.integrations_spring_demos == 'true'
+              run: |
+                  set -euo pipefail
+                  ./gradlew :sbob:cli:cliBundleJar --build-cache --configuration-cache --console=plain
+                  shopt -s nullglob
+                  jars=(sbob/cli/build/libs/sbob-cli-*-all.jar)
+                  if [[ ${#jars[@]} -ne 1 ]]; then
+                      echo "Expected exactly 1 sbob-cli-*-all.jar, found ${#jars[@]}: ${jars[*]}" >&2
+                      exit 1
+                  fi
+                  cli_jar="${jars[0]}"
+                  cli_sha="$(sha256sum "$cli_jar" | awk '{print $1}')"
+                  {
+                      printf 'cli_jar=%s\n' "$cli_jar"
+                      printf 'cli_jar_sha256=%s\n' "$cli_sha"
+                  } >> "$GITHUB_OUTPUT"
+            - name: Dogfood SBoB X-Ray Action (scan)
+              id: sbob-dogfood-scan
+              if: needs.prepare-ci-tool.outputs.integrations_spring_demos == 'true'
+              uses: ./.github/actions/sbob-xray
+              with:
+                  mode: scan
+                  cli-jar: ${{ steps.sbob-dogfood-prep.outputs.cli_jar }}
+                  cli-jar-sha256: ${{ steps.sbob-dogfood-prep.outputs.cli_jar_sha256 }}
+                  target-jar: ${{ steps.sbob-dogfood-prep.outputs.cli_jar }}
+                  entry-class: io.mazewall.sbob.cli.SbobCli
+                  app-packages: io.mazewall.sbob
+                  sarif-out: sbob/cli/build/reports/sbob/dogfood/sbob-cli-xray.sarif
+                  html-out: sbob/cli/build/reports/sbob/dogfood/sbob-cli-xray.html
+                  summary-out: sbob/cli/build/reports/sbob/dogfood/sbob-cli-xray-summary.md
+                  sarif-category: sbob-cli-dogfood
+                  write-summary: "true"
+                  upload-sarif: "false"
+                  allow-partial: "false"
+            - name: Dogfood SBoB X-Ray Action (auto-diff)
+              id: sbob-dogfood-autodiff
+              if: needs.prepare-ci-tool.outputs.integrations_spring_demos == 'true'
+              uses: ./.github/actions/sbob-xray
+              with:
+                  mode: auto-diff
+                  cli-jar: ${{ steps.sbob-dogfood-prep.outputs.cli_jar }}
+                  cli-jar-sha256: ${{ steps.sbob-dogfood-prep.outputs.cli_jar_sha256 }}
+                  target-jar: ${{ steps.sbob-dogfood-prep.outputs.cli_jar }}
+                  entry-class: io.mazewall.sbob.cli.SbobCli
+                  app-packages: io.mazewall.sbob
+                  sarif-out: sbob/cli/build/reports/sbob/dogfood/sbob-cli-autodiff.sarif
+                  html-out: sbob/cli/build/reports/sbob/dogfood/sbob-cli-autodiff.html
+                  summary-out: sbob/cli/build/reports/sbob/dogfood/sbob-cli-autodiff-summary.md
+                  sarif-category: sbob-cli-dogfood-autodiff
+                  fail-on-escalation: "false"
+                  write-summary: "true"
+                  upload-sarif: "false"
+                  upload-baseline-artifact: "true"
+                  allow-partial: "false"
+            - name: Verify SBoB X-Ray Dogfood Outputs
+              if: needs.prepare-ci-tool.outputs.integrations_spring_demos == 'true'
+              env:
+                  SCAN_EXIT: ${{ steps.sbob-dogfood-scan.outputs.exit-code }}
+                  SCAN_SARIF: ${{ steps.sbob-dogfood-scan.outputs.sarif-file }}
+                  SCAN_HTML: ${{ steps.sbob-dogfood-scan.outputs.html-file }}
+                  SCAN_SUMMARY: ${{ steps.sbob-dogfood-scan.outputs.summary-file }}
+                  DIFF_EXIT: ${{ steps.sbob-dogfood-autodiff.outputs.exit-code }}
+                  DIFF_SARIF: ${{ steps.sbob-dogfood-autodiff.outputs.sarif-file }}
+                  DIFF_HTML: ${{ steps.sbob-dogfood-autodiff.outputs.html-file }}
+                  DIFF_SUMMARY: ${{ steps.sbob-dogfood-autodiff.outputs.summary-file }}
+              run: |
+                  set -euo pipefail
+                  test "$SCAN_EXIT" = "0"
+                  test "$DIFF_EXIT" = "0"
+                  for f in "$SCAN_SARIF" "$SCAN_HTML" "$SCAN_SUMMARY" "$DIFF_SARIF" "$DIFF_HTML" "$DIFF_SUMMARY"; do
+                      test -s "$f"
+                  done
             - name: Run JVMTI-eBPF Host Quality Checks
               if: needs.prepare-ci-tool.outputs.integrations_tier_e == 'true'
               run: |

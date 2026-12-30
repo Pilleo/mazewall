@@ -1797,6 +1797,7 @@ public final class io/mazewall/sbob/core/XrayDiffReport {
 	public final fun getUnchangedArtifactCount ()I
 	public fun hashCode ()I
 	public final fun render (Lio/mazewall/sbob/core/XrayDiffFormat;)Ljava/lang/String;
+	public final fun renderSuggestedPolicyYaml ()Ljava/lang/String;
 	public final fun toHtml ()Ljava/lang/String;
 	public final fun toJson ()Ljava/lang/String;
 	public final fun toMarkdown ()Ljava/lang/String;
@@ -1947,6 +1948,7 @@ public final class io/mazewall/sbob/core/XrayLibraryComparator {
 }
 
 public final class io/mazewall/sbob/core/XrayOutputFormat : java/lang/Enum {
+	public static final field CYCLONEDX Lio/mazewall/sbob/core/XrayOutputFormat;
 	public static final field HTML Lio/mazewall/sbob/core/XrayOutputFormat;
 	public static final field JSON Lio/mazewall/sbob/core/XrayOutputFormat;
 	public static final field MARKDOWN Lio/mazewall/sbob/core/XrayOutputFormat;
@@ -2082,6 +2084,7 @@ public final class io/mazewall/sbob/core/XrayReport {
 	public final fun getUnanalyzedArtifactCount ()I
 	public fun hashCode ()I
 	public final fun render (Lio/mazewall/sbob/core/XrayOutputFormat;)Ljava/lang/String;
+	public final fun toCycloneDxJson ()Ljava/lang/String;
 	public final fun toHtml ()Ljava/lang/String;
 	public final fun toJson ()Ljava/lang/String;
 	public final fun toMarkdown ()Ljava/lang/String;
@@ -2093,6 +2096,14 @@ public final class io/mazewall/sbob/core/XrayReport {
 public final class io/mazewall/sbob/core/XrayReport$Companion {
 	public final fun fromJson (Ljava/lang/String;)Lio/mazewall/sbob/core/XrayReport;
 	public final fun readJson (Ljava/nio/file/Path;)Lio/mazewall/sbob/core/XrayReport;
+}
+
+public final class io/mazewall/sbob/core/XrayReportAggregator {
+	public static final field INSTANCE Lio/mazewall/sbob/core/XrayReportAggregator;
+	public final fun aggregate (Ljava/util/List;Ljava/lang/String;I)Lio/mazewall/sbob/core/XrayReport;
+	public static synthetic fun aggregate$default (Lio/mazewall/sbob/core/XrayReportAggregator;Ljava/util/List;Ljava/lang/String;IILjava/lang/Object;)Lio/mazewall/sbob/core/XrayReport;
+	public final fun aggregateJsonFiles (Ljava/util/List;Ljava/lang/String;I)Lio/mazewall/sbob/core/XrayReport;
+	public static synthetic fun aggregateJsonFiles$default (Lio/mazewall/sbob/core/XrayReportAggregator;Ljava/util/List;Ljava/lang/String;IILjava/lang/Object;)Lio/mazewall/sbob/core/XrayReport;
 }
 
 public final class io/mazewall/sbob/core/XrayReportDiffer {

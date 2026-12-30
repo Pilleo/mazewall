@@ -96,6 +96,8 @@ abstract class GenerateMavenPluginDescriptorTask : DefaultTask() {
         val description: String,
         val phase: String,
         val requiresDependencyResolution: String? = null,
+        val aggregator: Boolean = false,
+        val inheritedByDefault: Boolean = true,
         val parameters: List<MojoParamSpec>,
         val requirements: List<MojoRequirementSpec>,
     )
@@ -296,6 +298,7 @@ abstract class GenerateMavenPluginDescriptorTask : DefaultTask() {
                                         "\${project.build.directory}/sbob/xray/xray-report.html",
                                     ),
                                     MojoParamSpec("sarifReportFile", "java.io.File", false, true, "Optional output path for the SARIF X-Ray report.", "\${sbob.sarifReportFile}"),
+                                    MojoParamSpec("cycloneDxReportFile", "java.io.File", false, true, "Optional output path for the CycloneDX 1.5 JSON SBOM.", "\${sbob.cycloneDxReportFile}"),
                                     MojoParamSpec("textReportFile", "java.io.File", false, true, "Optional output path for the plain-text X-Ray report.", "\${sbob.textReportFile}"),
                                 ),
                     ),
@@ -430,6 +433,82 @@ abstract class GenerateMavenPluginDescriptorTask : DefaultTask() {
                                     MojoParamSpec("compareTextFile", "java.io.File", false, true, "Optional output path for the plain-text X-Ray comparison report.", "\${sbob.compareTextFile}"),
                                 ),
                     ),
+                    MojoDescriptorSpec(
+                        goal = "xray-aggregate",
+                        implementation = "io.mazewall.sbob.maven.SbobXrayAggregateMojo",
+                        description = "Aggregate subproject X-Ray JSON reports into a single deduplicated report.",
+                        phase = "verify",
+                        aggregator = true,
+                        inheritedByDefault = false,
+                        requirements = sharedReqs,
+                        parameters =
+                            sharedParams +
+                                listOf(
+                                    MojoParamSpec(
+                                        "reactorProjects",
+                                        "java.util.List",
+                                        true,
+                                        false,
+                                        "Reactor Maven projects scanned for subproject X-Ray JSON reports.",
+                                        defaultValue = "\${reactorProjects}",
+                                    ),
+                                    MojoParamSpec(
+                                        "reportFiles",
+                                        "java.lang.String",
+                                        false,
+                                        true,
+                                        "Optional comma- or newline-separated explicit X-Ray JSON report paths.",
+                                        "\${sbob.reportFiles}",
+                                    ),
+                                    MojoParamSpec(
+                                        "moduleReportRelativePath",
+                                        "java.lang.String",
+                                        false,
+                                        true,
+                                        "Module-relative path to each subproject X-Ray JSON report.",
+                                        "\${sbob.moduleReportRelativePath}",
+                                        "target/sbob/xray/xray-report.json",
+                                    ),
+                                    MojoParamSpec(
+                                        "subjectName",
+                                        "java.lang.String",
+                                        false,
+                                        true,
+                                        "Optional subject name for the aggregated report.",
+                                        "\${sbob.subjectName}",
+                                    ),
+                                    MojoParamSpec(
+                                        "aggregateJsonFile",
+                                        "java.io.File",
+                                        false,
+                                        true,
+                                        "Output path for the aggregated JSON X-Ray report.",
+                                        "\${sbob.aggregateJsonFile}",
+                                        "\${project.build.directory}/sbob/xray/xray-aggregate.json",
+                                    ),
+                                    MojoParamSpec(
+                                        "aggregateMarkdownFile",
+                                        "java.io.File",
+                                        false,
+                                        true,
+                                        "Output path for the aggregated Markdown X-Ray report.",
+                                        "\${sbob.aggregateMarkdownFile}",
+                                        "\${project.build.directory}/sbob/xray/xray-aggregate.md",
+                                    ),
+                                    MojoParamSpec(
+                                        "aggregateHtmlFile",
+                                        "java.io.File",
+                                        false,
+                                        true,
+                                        "Output path for the aggregated HTML X-Ray report.",
+                                        "\${sbob.aggregateHtmlFile}",
+                                        "\${project.build.directory}/sbob/xray/xray-aggregate.html",
+                                    ),
+                                    MojoParamSpec("aggregateSarifFile", "java.io.File", false, true, "Optional output path for the aggregated SARIF X-Ray report.", "\${sbob.aggregateSarifFile}"),
+                                    MojoParamSpec("aggregateCycloneDxFile", "java.io.File", false, true, "Optional output path for the aggregated CycloneDX 1.5 JSON SBOM.", "\${sbob.aggregateCycloneDxFile}"),
+                                    MojoParamSpec("aggregateTextFile", "java.io.File", false, true, "Optional output path for the aggregated plain-text X-Ray report.", "\${sbob.aggregateTextFile}"),
+                                ),
+                    ),
                 )
             return buildString {
                 append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
@@ -453,9 +532,9 @@ abstract class GenerateMavenPluginDescriptorTask : DefaultTask() {
                     append("      <requiresDirectInvocation>false</requiresDirectInvocation>\n")
                     append("      <requiresProject>true</requiresProject>\n")
                     append("      <requiresReports>false</requiresReports>\n")
-                    append("      <aggregator>false</aggregator>\n")
+                    append("      <aggregator>").append(mojo.aggregator).append("</aggregator>\n")
                     append("      <requiresOnline>false</requiresOnline>\n")
-                    append("      <inheritedByDefault>true</inheritedByDefault>\n")
+                    append("      <inheritedByDefault>").append(mojo.inheritedByDefault).append("</inheritedByDefault>\n")
                     append("      <phase>").append(escapeXml(mojo.phase)).append("</phase>\n")
                     append("      <implementation>").append(escapeXml(mojo.implementation)).append("</implementation>\n")
                     append("      <language>java</language>\n")

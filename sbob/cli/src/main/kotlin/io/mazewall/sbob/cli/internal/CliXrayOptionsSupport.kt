@@ -45,6 +45,7 @@ internal object CliXrayOptionsSupport {
     private const val UTF8_MAX_3BYTE = 0xFFFF
     private const val UTF8_3BYTE_LEN = 3
     private const val UTF8_4BYTE_LEN = 4
+    private const val MIN_MARKDOWN_FENCE_LEN = 3
     private const val GITHUB_SUMMARY_OPEN = "<details>\n<summary>Full X-Ray Diff Report</summary>\n\n"
     private const val GITHUB_SUMMARY_CLOSE = "\n\n</details>\n"
     private const val GITHUB_SUMMARY_TRUNCATION =
@@ -200,15 +201,27 @@ internal object CliXrayOptionsSupport {
         if (maxBytes <= 0) return ""
         val header = neutralizeDetailsTags(buildGitHubSummaryHeader(diff, bootstrappedPath))
         val body = neutralizeDetailsTags(diff.toMarkdown().trimEnd('\n'))
+        val snippetBlock =
+            if (diff.hasEscalation) {
+                diff.renderSuggestedPolicyYaml()?.let(::buildSuggestedPolicyDetailsBlock).orEmpty()
+            } else {
+                ""
+            }
         val headerBytes = utf8Length(header)
+        val snippetBytes = utf8Length(snippetBlock)
+        val bodyBytes = utf8Length(body)
         val openBytes = utf8Length(GITHUB_SUMMARY_OPEN)
         val closeBytes = utf8Length(GITHUB_SUMMARY_CLOSE)
         val overheadBytes = openBytes + closeBytes
-        if (headerBytes + overheadBytes + utf8Length(body) <= maxBytes) {
-            return "$header$GITHUB_SUMMARY_OPEN$body$GITHUB_SUMMARY_CLOSE"
-        }
+        val prefix =
+            if (snippetBlock.isNotEmpty() && headerBytes + snippetBytes + overheadBytes + bodyBytes <= maxBytes) {
+                "$header$snippetBlock"
+            } else {
+                header
+            }
         val noticeBytes = utf8Length(GITHUB_SUMMARY_TRUNCATION)
         return when {
+            utf8Length(prefix) + overheadBytes + bodyBytes <= maxBytes -> "$prefix$GITHUB_SUMMARY_OPEN$body$GITHUB_SUMMARY_CLOSE"
             headerBytes + overheadBytes + noticeBytes <= maxBytes -> {
                 val availableForBody = maxBytes - headerBytes - overheadBytes - noticeBytes
                 val truncatedBody = truncateUtf8(body, availableForBody)
@@ -225,6 +238,27 @@ internal object CliXrayOptionsSupport {
             closeBytes <= maxBytes -> GITHUB_SUMMARY_CLOSE
             else -> truncateUtf8(GITHUB_SUMMARY_CLOSE.trimStart(), maxBytes)
         }
+    }
+
+    private fun buildSuggestedPolicyDetailsBlock(snippet: String): String {
+        val safeSnippet = neutralizeDetailsTags(snippet)
+        val fence = yamlFence(safeSnippet)
+        return "<details>\n<summary>Suggested xray-policy.yaml snippet (review before adopting)</summary>\n\n" +
+            "${fence}yaml\n$safeSnippet\n$fence\n\n</details>\n\n"
+    }
+
+    private fun yamlFence(content: String): String {
+        var longest = 0
+        var current = 0
+        for (ch in content) {
+            if (ch == '`') {
+                current++
+                if (current > longest) longest = current
+            } else {
+                current = 0
+            }
+        }
+        return "`".repeat(maxOf(MIN_MARKDOWN_FENCE_LEN, longest + 1))
     }
 
     fun sanitizeInline(raw: String): String {
@@ -431,7 +465,7 @@ internal object CliXrayOptionsSupport {
             code in BIDI_ISOLATE_START..BIDI_ISOLATE_END
     }
 
-    private fun parseMaxWitnesses(raw: String?): Int {
+    internal fun parseMaxWitnesses(raw: String?): Int {
         if (raw == null) return DependencyXrayOptions.DEFAULT_MAX_WITNESSES
         return raw.toIntOrNull()?.takeIf { it >= 1 }
             ?: throw SbobFailureException(

@@ -787,6 +787,42 @@ class WorkflowValidatorTest {
         assertTrue(uploadSarifDesc.contains("rejected in compare"), uploadSarifDesc)
     }
 
+    @Test
+    fun `ci workflow dogfoods sbob-xray composite action with read-only permissions and env-mapped outputs`() {
+        val ciPath = repoRoot.resolve(".github/workflows/ci.yml")
+        val ciDoc = WorkflowValidator.loadSingleYamlMapping(ciPath, ".github/workflows/ci.yml").getOrThrow()
+        val jobs = ciDoc["jobs"] as Map<*, *>
+        val integrations = jobs["integrations-and-consumers"] as Map<*, *>
+        val perms = integrations["permissions"] as Map<*, *>
+        assertEquals("read", perms["contents"])
+        assertEquals("read", perms["actions"])
+        assertFalse(perms.values.any { it == "write" }, "integrations-and-consumers must stay read-only")
+
+        val steps = integrations["steps"] as List<*>
+        val stepMaps = steps.map { it as Map<*, *> }
+        val prep = stepMaps.single { it["name"] == "Prepare SBoB X-Ray Dogfood Inputs" }
+        val scan = stepMaps.single { it["name"] == "Dogfood SBoB X-Ray Action (scan)" }
+        val autodiff = stepMaps.single { it["name"] == "Dogfood SBoB X-Ray Action (auto-diff)" }
+        val verify = stepMaps.single { it["name"] == "Verify SBoB X-Ray Dogfood Outputs" }
+
+        assertEquals("./.github/actions/sbob-xray", scan["uses"])
+        assertEquals("./.github/actions/sbob-xray", autodiff["uses"])
+        assertEquals("scan", (scan["with"] as Map<*, *>)["mode"])
+        assertEquals("auto-diff", (autodiff["with"] as Map<*, *>)["mode"])
+        assertEquals("false", (scan["with"] as Map<*, *>)["upload-sarif"])
+        assertEquals("false", (autodiff["with"] as Map<*, *>)["upload-sarif"])
+        assertEquals("false", (scan["with"] as Map<*, *>)["allow-partial"])
+        assertEquals("false", (autodiff["with"] as Map<*, *>)["allow-partial"])
+        assertTrue((prep["run"] as String).contains("sha256sum"))
+        val verifyRun = verify["run"] as String
+        assertFalse(verifyRun.contains("\${{"), "Verify step run block must not interpolate expressions directly")
+        val verifyEnv = verify["env"] as Map<*, *>
+        assertEquals(
+            setOf("SCAN_EXIT", "SCAN_SARIF", "SCAN_HTML", "SCAN_SUMMARY", "DIFF_EXIT", "DIFF_SARIF", "DIFF_HTML", "DIFF_SUMMARY"),
+            verifyEnv.keys,
+        )
+    }
+
     private fun findRepoRoot(): Path {
         var current = Path.of(".").toAbsolutePath().normalize()
         while (!Files.exists(current.resolve(".git"))) {

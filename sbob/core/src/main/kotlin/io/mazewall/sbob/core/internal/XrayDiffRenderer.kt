@@ -30,6 +30,7 @@ private const val RULE_ROLE = "SBOB_XRAY_NEW_PRIVILEGED_ROLE"
 private const val RULE_GAP_CODE = "SBOB_XRAY_NEW_GAP_CODE"
 private const val RULE_HIGH_IMPACT_REF = "SBOB_XRAY_NEW_HIGH_IMPACT_REF"
 private const val RULE_ADDED_HIGH_IMPACT = "SBOB_XRAY_ADDED_HIGH_IMPACT_ARTIFACT"
+private const val MIN_MARKDOWN_FENCE_LEN = 3
 
 private val ruleDescriptions: Map<String, String> =
     mapOf(
@@ -87,6 +88,13 @@ internal object XrayDiffRenderer {
                     appendLine("  [${art.status.name}] ${term(art.id)}${term(versionTransition(art))} @ ${term(art.location)}")
                 }
             }
+            if (diff.hasEscalation) {
+                diff.renderSuggestedPolicyYaml()?.let { snippet ->
+                    appendLine()
+                    appendLine("SUGGESTED XRAY-POLICY.YAML SNIPPET (advisory; review before adopting)")
+                    snippet.lineSequence().forEach { line -> appendLine("  $line") }
+                }
+            }
         }
 
     fun renderMarkdown(diff: XrayDiffReport): String =
@@ -126,6 +134,11 @@ internal object XrayDiffRenderer {
                 appendLine("## Non-Escalated Changes (${other.size})")
                 other.forEach { art ->
                     appendLine("- `${art.status.name}` ${mdCode(art.id)}${versionTransition(art, markdown = true)}")
+                }
+            }
+            if (diff.hasEscalation) {
+                diff.renderSuggestedPolicyYaml()?.let { snippet ->
+                    appendMarkdownSuggestedPolicy(this, snippet)
                 }
             }
         }
@@ -319,6 +332,33 @@ internal object XrayDiffRenderer {
                 sb.appendLine("- **${mdCode(w.category)}**$reachTag ${mdCode(w.caller)}$locSuffix — ${MarkdownSanitizer.sanitizeMd(w.detail)}$chainSuffix")
             }
         }
+    }
+
+    private fun appendMarkdownSuggestedPolicy(
+        sb: StringBuilder,
+        snippet: String,
+    ) {
+        val fence = yamlFence(snippet)
+        sb.appendLine()
+        sb.appendLine("### Suggested Advisory Policy Snippet (`xray-policy.yaml`)")
+        sb.appendLine()
+        sb.appendLine("${fence}yaml")
+        sb.appendLine(snippet)
+        sb.appendLine(fence)
+    }
+
+    private fun yamlFence(content: String): String {
+        var longest = 0
+        var current = 0
+        for (ch in content) {
+            if (ch == '`') {
+                current++
+                if (current > longest) longest = current
+            } else {
+                current = 0
+            }
+        }
+        return "`".repeat(maxOf(MIN_MARKDOWN_FENCE_LEN, longest + 1))
     }
 
     private fun guaranteeLimitationsJson(diff: XrayDiffReport): JsonObject =

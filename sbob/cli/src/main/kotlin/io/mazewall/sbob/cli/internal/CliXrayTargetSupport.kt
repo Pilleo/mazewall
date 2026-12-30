@@ -2,7 +2,11 @@ package io.mazewall.sbob.cli.internal
 
 import io.mazewall.sbob.core.DependencyXrayOptions
 import io.mazewall.sbob.core.DependencyXrayScanner
+import io.mazewall.sbob.core.XrayGuaranteeGap
+import io.mazewall.sbob.core.XrayGuaranteeGapCode
+import io.mazewall.sbob.core.XrayGuaranteeGapSeverity
 import io.mazewall.sbob.core.XrayReport
+import io.mazewall.sbob.core.internal.DependencyManifestParser
 import io.mazewall.sbob.core.internal.GavCoordinate
 import io.mazewall.sbob.core.internal.MavenGavResolutionOptions
 import io.mazewall.sbob.core.internal.MavenGavResolver
@@ -24,6 +28,7 @@ internal object CliXrayTargetSupport {
     internal const val MAX_CLASSPATH_FILE_BYTES: Long = 1L * 1024L * 1024L
     internal const val MAX_CLASSPATH_ENTRIES: Int = 4096
     private const val SUBJECT_COMMENT_PREFIX = "# subject="
+    private val mavenSupportModes = setOf("gav", "pom", "gradle-lockfile", "sbom")
 
     fun resolveSingleRawInput(
         parsed: ParsedCliArgs,
@@ -66,9 +71,11 @@ internal object CliXrayTargetSupport {
                 if (parsed.hasSeenFlag("no-transitive")) add("--no-transitive")
             }
         if (stray.isNotEmpty()) {
-            CliFileIoSupport.failConfig("${stray.joinToString(", ")} require --gav")
+            CliFileIoSupport.failConfig("${stray.joinToString(", ")} require --gav, --pom, --gradle-lockfile, or --sbom")
         }
     }
+
+    fun supportsMavenResolutionFlags(mode: String): Boolean = mode in mavenSupportModes
 
     fun classifyPositionalTarget(
         raw: String,
@@ -117,13 +124,15 @@ internal object CliXrayTargetSupport {
         }
         val lower = (path.fileName?.toString() ?: raw).lowercase(Locale.ROOT)
         return when {
+            lower == "pom.xml" -> "pom" to path
+            lower.endsWith(".lockfile") -> "gradle-lockfile" to path
             lower.endsWith(".jar") || lower.endsWith(".war") -> "jar" to path
             isImageArchiveSuffix(lower) -> "image" to path
             lower.endsWith(".json") ->
                 if (allowJsonReport) {
                     "json" to path
                 } else {
-                    CliFileIoSupport.failConfig("JSON file '$raw' is an X-Ray report; use xray-diff or xray-compare")
+                    CliFileIoSupport.failConfig("JSON file '$raw' is an X-Ray report; use xray-diff, xray-compare, or --sbom")
                 }
             else ->
                 CliFileIoSupport.failConfig(
@@ -147,13 +156,7 @@ internal object CliXrayTargetSupport {
         options: DependencyXrayOptions,
     ): XrayReport {
         val coord = GavCoordinate.parse(rawGav)
-        val gavOptions =
-            MavenGavResolutionOptions(
-                repositories = parsed.multi("maven-repo"),
-                m2CacheDir = parsed.optionalSingle("m2-cache")?.let(Path::of),
-                transitive = !parsed.hasFlag("no-transitive"),
-                userAgent = "sbob-cli/${SbobCliVersion.version}",
-            )
+        val gavOptions = buildGavOptions(parsed, transitiveDefault = true)
         val resolved = MavenGavResolver.resolve(coord, gavOptions)
         return DependencyXrayScanner.scanFiles(
             files = resolved.jarPaths,
@@ -161,6 +164,75 @@ internal object CliXrayTargetSupport {
             options = options,
         )
     }
+
+    fun scanPom(
+        pomPath: Path,
+        parsed: ParsedCliArgs,
+        options: DependencyXrayOptions,
+    ): XrayReport {
+        val gavOptions = buildGavOptions(parsed, transitiveDefault = true)
+        val (subjectName, jars) = MavenGavResolver.resolveLocalPom(pomPath, gavOptions)
+        return DependencyXrayScanner.scanFiles(
+            files = jars,
+            subjectName = subjectName,
+            options = options,
+        )
+    }
+
+    fun scanGradleLockfile(
+        lockfilePath: Path,
+        parsed: ParsedCliArgs,
+        options: DependencyXrayOptions,
+    ): XrayReport {
+        val manifest = DependencyManifestParser.parseGradleLockfile(lockfilePath)
+        val gavOptions = buildGavOptions(parsed, transitiveDefault = false)
+        val jars = MavenGavResolver.resolveAll(manifest.coordinates, gavOptions)
+        return DependencyXrayScanner.scanFiles(
+            files = jars,
+            subjectName = manifest.subjectName,
+            options = options,
+        )
+    }
+
+    fun scanSbom(
+        sbomPath: Path,
+        parsed: ParsedCliArgs,
+        options: DependencyXrayOptions,
+    ): XrayReport {
+        val manifest = DependencyManifestParser.parseCycloneDxJson(sbomPath)
+        val gavOptions = buildGavOptions(parsed, transitiveDefault = false)
+        val jars = MavenGavResolver.resolveAll(manifest.coordinates, gavOptions)
+        val report =
+            DependencyXrayScanner.scanFiles(
+                files = jars,
+                subjectName = manifest.subjectName,
+                options = options,
+            )
+        if (manifest.skippedNonMavenComponents.isEmpty()) {
+            return report
+        }
+        val skippedGap =
+            XrayGuaranteeGap(
+                code = XrayGuaranteeGapCode.NON_JVM_IMAGE_CONTENT_UNSCANNED,
+                severity = XrayGuaranteeGapSeverity.LIMITATION,
+                subject = manifest.subjectName,
+                why = "Skipped ${manifest.skippedNonMavenComponents.size} non-Maven or unresolvable CycloneDX component(s) during JVM X-Ray scan.",
+                whatCannotBeGuaranteed = "Non-JVM or non-JAR components listed in the SBOM were not statically analyzed for OS capabilities.",
+                sampleWitnesses = manifest.skippedNonMavenComponents,
+            )
+        return report.copy(guaranteeGaps = report.guaranteeGaps + skippedGap)
+    }
+
+    private fun buildGavOptions(
+        parsed: ParsedCliArgs,
+        transitiveDefault: Boolean,
+    ): MavenGavResolutionOptions =
+        MavenGavResolutionOptions(
+            repositories = parsed.multi("maven-repo"),
+            m2CacheDir = parsed.optionalSingle("m2-cache")?.let(Path::of),
+            transitive = if (parsed.hasSeenFlag("no-transitive")) !parsed.hasFlag("no-transitive") else transitiveDefault,
+            userAgent = "sbob-cli/${SbobCliVersion.version}",
+        )
 
     internal data class ParsedClasspathFile(
         val validatedPath: Path,

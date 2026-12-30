@@ -126,23 +126,26 @@ Exit codes:
                 CommandHelp(
                     usage =
                         "sbob xray [<target> | --image <tar|tar.gz|oci-dir> | --rootfs-dir <dir> | --jar <path> | --dir <dir> | " +
-                            "--classpath-file <file> | --gav <g:a:v[:c]>] [options]",
-                    summary = "Scan a JAR/WAR, directory, classpath file, container image, rootfs, or Maven GAV for OS capabilities.",
+                            "--classpath-file <file> | --gav <g:a:v[:c]> | --pom <pom.xml> | --gradle-lockfile <file> | --sbom <cdx.json>] [options]",
+                    summary = "Scan a JAR/WAR, directory, classpath file, container image, rootfs, Maven GAV, POM, Gradle lockfile, or CycloneDX SBOM for OS capabilities.",
                     flags =
                         listOf(
-                            "<target>                 Positional .jar/.war, image archive, OCI dir, or JAR directory (use -- before leading '-')",
+                            "<target>                 Positional .jar/.war, pom.xml, *.lockfile, image archive, OCI dir, or JAR directory (use -- before leading '-')",
                             "--image <path>           Docker tar/tar.gz/tar.zst, OCI archive, or OCI layout directory",
                             "--rootfs-dir <dir>       Unpacked container root filesystem directory",
                             "--jar <path>             JAR/WAR/fat-JAR path",
                             "--dir <dir>              Directory of JARs/WARs/class trees",
                             "--classpath-file <file>  UTF-8 file listing one JAR/dir path per line (relative to CWD; # subject=<name>)",
                             "--gav <g:a:v[:c]>        Resolve Maven coordinate (compile+runtime closure; opt-in network)",
+                            "--pom <pom.xml>          Resolve dependencies from a local Maven pom.xml before building",
+                            "--gradle-lockfile <file> Resolve runtime/compile JARs from a gradle.lockfile before building",
+                            "--sbom <cdx.json>        Resolve pkg:maven/ components from a CycloneDX JSON SBOM",
                             "--maven-repo <url|dir>   Repeatable Maven repository (replaces Maven Central when specified)",
                             "--m2-cache <dir>         Override local Maven cache directory (default: ~/.m2/repository)",
-                            "--no-transitive          Resolve only the root --gav JAR",
-                            "--format <fmt>           text | markdown | json | sarif | html (default: text)",
+                            "--no-transitive          Resolve only root coordinates (default for lockfile/sbom)",
+                            "--format <fmt>           text | markdown | json | sarif | html | cyclonedx (default: text)",
                             "--output <file>          Write primary report format to file",
-                            "--json-out/--markdown-out/--sarif-out/--html-out/--text-out <file>  Write additional report formats",
+                            "--json-out/--markdown-out/--sarif-out/--html-out/--cyclonedx-out/--text-out <file>  Write additional report formats",
                             "--entry-class <cls>      Application entry class for reachability analysis",
                             "--app-package <pkg>      Repeatable application package prefix",
                             "--extra-sinks <tsv>      Repeatable union-only extra sink catalog TSV",
@@ -154,9 +157,9 @@ Exit codes:
                         ),
                     examples =
                         listOf(
-                            "sbob xray build/libs/app.jar --sarif-out xray.sarif --html-out xray.html",
-                            "sbob xray --classpath-file runtime.cp --format sarif --sarif-out xray.sarif",
-                            "sbob xray app-image.tar.gz --platform linux/amd64 --format markdown --markdown-out xray.md",
+                            "sbob xray build/libs/app.jar --sarif-out xray.sarif --html-out xray.html --cyclonedx-out sbom.cdx.json",
+                            "sbob xray --pom pom.xml --maven-repo https://repo.maven.apache.org/maven2/ --html-out xray.html",
+                            "sbob xray --gradle-lockfile gradle.lockfile --json-out xray.json",
                             "sbob xray --gav com.fasterxml.jackson.core:jackson-databind:2.18.2 --json-out jackson.json",
                         ),
                 ),
@@ -164,7 +167,8 @@ Exit codes:
                 CommandHelp(
                     usage =
                         "sbob xray-diff ([<baseline> <candidate>] | --baseline <json> (<candidate> | --candidate <json> | " +
-                            "--image <path> | --rootfs-dir <dir> | --jar <path> | --dir <dir> | --classpath-file <file> | --gav <g:a:v[:c]>)) [options]",
+                            "--image <path> | --rootfs-dir <dir> | --jar <path> | --dir <dir> | --classpath-file <file> | " +
+                            "--gav <g:a:v[:c]> | --pom <pom.xml> | --gradle-lockfile <file> | --sbom <cdx.json>)) [options]",
                     summary = "Diff baseline and candidate X-Ray reports or live targets for capability escalations.",
                     flags =
                         listOf(
@@ -172,11 +176,12 @@ Exit codes:
                             "--candidate <json>       Candidate X-Ray JSON report",
                             "--classpath-file <file>  Candidate UTF-8 file listing one JAR/dir path per line (relative to CWD; # subject=<name>)",
                             "--gav <g:a:v[:c]>        Resolve candidate Maven coordinate (--maven-repo, --m2-cache, --no-transitive)",
+                            "--pom / --gradle-lockfile / --sbom  Resolve candidate dependencies from manifest before building",
                             "--format <fmt>           text | markdown | json | sarif | html (default: text)",
                             "--output <file>          Write primary diff format to file",
                             "--json-out/--markdown-out/--sarif-out/--html-out/--text-out <file>  Write additional formats",
                             "--write-candidate <file> Persist scanned candidate X-Ray JSON",
-                            "--github-summary <file>  Write bounded GitHub Step Summary Markdown",
+                            "--github-summary <file>  Write bounded GitHub Step Summary Markdown (incl. suggested xray-policy.yaml)",
                             "--policy <yaml>          Advisory xray-policy.yaml (ignore / omitPaths with audit trail)",
                             "--fail-on-escalation     Exit 14 on any capability, posture, or readiness escalation",
                             "--update-baseline        Create or update JSON baseline (incompatible with --fail-on-escalation)",
@@ -216,6 +221,27 @@ Exit codes:
                             "sbob xray-compare lib-a.jar lib-b.jar --html-out compare.html",
                             "sbob xray-compare --gav com.fasterxml.jackson.core:jackson-databind:2.18.2 --gav com.google.code.gson:gson:2.11.0",
                             "sbob xray-compare --jar app.jar --report prev.json --format markdown",
+                        ),
+                ),
+            "xray-aggregate" to
+                CommandHelp(
+                    usage = "sbob xray-aggregate (<report.json>... | --report <report.json>...) [options]",
+                    summary = "Merge multiple module X-Ray JSON reports into one deduplicated, deterministic report.",
+                    flags =
+                        listOf(
+                            "<report.json>...         Positional X-Ray JSON report paths (cannot mix with --report)",
+                            "--report <json>          Repeatable X-Ray JSON report input",
+                            "--subject <name>         Subject name for the aggregated report (default: aggregate)",
+                            "--format <fmt>           text | markdown | json | sarif | html | cyclonedx (default: text)",
+                            "--output <file>          Write primary aggregate format to file",
+                            "--json-out/--markdown-out/--sarif-out/--html-out/--cyclonedx-out/--text-out <file>  Write additional formats",
+                            "--max-witnesses <n>      Maximum witness chains per capability category",
+                            "--allow-partial          Exit 0 instead of 21 when any input report is PARTIAL_UNVERIFIED",
+                        ),
+                    examples =
+                        listOf(
+                            "sbob xray-aggregate mod-a/target/sbob/xray/xray-report.json mod-b/target/sbob/xray/xray-report.json --subject app --html-out aggregate.html",
+                            "sbob xray-aggregate --report a.json --report b.json --cyclonedx-out aggregate.cdx.json",
                         ),
                 ),
             "seal-jar" to
@@ -338,15 +364,19 @@ Exit codes:
             appendLine("  reconcile          (--jar <path> | --extracted-root <dir> | --classpath-dir <dir> | --classes-dir <dir> [--dependency-jar <jar>] --entry-class <cls> | --sink-sites <file>)")
             appendLine("                     (--trace <json|yaml> | --profile-doc <json>) [--container <name>] [--format text|json] [--output <file>]")
             appendLine("                     [--sink-sites-out <file>] [--admission-draft-out <file>] [--fail-on-escape] [--min-coverage <pct>] [--min-steady-state-coverage <pct>]")
-            appendLine("  xray               [<target> | --image <tar|tar.gz|oci-dir> | --rootfs-dir <dir> | --jar <path> | --dir <dir> | --classpath-file <file> | --gav <g:a:v[:c]>]")
+            appendLine(
+                "  xray               [<target> | --image <tar|tar.gz|oci-dir> | --rootfs-dir <dir> | --jar <path> | --dir <dir> | " +
+                    "--classpath-file <file> | --gav <g:a:v[:c]> | --pom <pom.xml> | --gradle-lockfile <file> | --sbom <cdx.json>]",
+            )
             appendLine("                     [--maven-repo <url|dir>]... [--m2-cache <dir>] [--no-transitive]")
-            appendLine("                     [--platform <os/arch>] [--image-tag <repo:tag>] [--format text|markdown|json|sarif|html] [--output <file>]")
-            appendLine("                     [--json-out <file>] [--markdown-out <file>] [--sarif-out <file>] [--html-out <file>] [--text-out <file>]")
+            appendLine("                     [--platform <os/arch>] [--image-tag <repo:tag>] [--format text|markdown|json|sarif|html|cyclonedx] [--output <file>]")
+            appendLine("                     [--json-out <file>] [--markdown-out <file>] [--sarif-out <file>] [--html-out <file>] [--cyclonedx-out <file>] [--text-out <file>]")
             appendLine("                     [--entry-class <cls>] [--app-package <pkg>] [--extra-sinks <tsv>]")
             appendLine("                     [--max-witnesses <n>] [--allow-partial] [--target-jdk-home <dir>]")
             appendLine(
                 "  xray-diff          ([<baseline> <candidate>] | --baseline <json> " +
-                    "(<candidate> | --candidate <json> | --image <path> | --rootfs-dir <dir> | --jar <path> | --dir <dir> | --classpath-file <file> | --gav <g:a:v[:c]>))",
+                    "(<candidate> | --candidate <json> | --image <path> | --rootfs-dir <dir> | --jar <path> | --dir <dir> | " +
+                    "--classpath-file <file> | --gav <g:a:v[:c]> | --pom <pom.xml> | --gradle-lockfile <file> | --sbom <cdx.json>))",
             )
             appendLine("                     [--maven-repo <url|dir>]... [--m2-cache <dir>] [--no-transitive]")
             appendLine("                     [--format text|markdown|json|sarif|html] [--output <file>] [--write-candidate <file>]")
@@ -359,6 +389,10 @@ Exit codes:
             appendLine("                     [--format text|markdown|json|html] [--output <file>]")
             appendLine("                     [--json-out <file>] [--markdown-out <file>] [--html-out <file>] [--text-out <file>]")
             appendLine("                     [--extra-sinks <tsv>]... [--target-jdk-home <dir>] [--max-witnesses <n>] [--allow-partial]")
+            appendLine("  xray-aggregate     (<report.json>... | --report <report.json>...) [--subject <name>]")
+            appendLine("                     [--format text|markdown|json|sarif|html|cyclonedx] [--output <file>]")
+            appendLine("                     [--json-out <file>] [--markdown-out <file>] [--sarif-out <file>] [--html-out <file>] [--cyclonedx-out <file>] [--text-out <file>]")
+            appendLine("                     [--max-witnesses <n>] [--allow-partial]")
             appendLine("  seal-jar           --input-jar <path> --output-jar <path>")
             appendLine("  seal-classpath-dir --input-dir <dir> [--output-dir <dir>]")
             appendLine("  seal-native        --input-binary <elf> (--sbob-dir <dir> | --classes-dir <dir> [--dependency-jar <jar>] --entry-class <cls>)")

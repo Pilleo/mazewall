@@ -19,7 +19,7 @@ import java.util.Locale
 // @ref: docs/architecture/proposal-sbob-xray-diff.md
 
 internal object CliXrayDiffCommand {
-    private val candidateFlags = listOf("candidate", "image", "rootfs-dir", "jar", "dir", "gav", "classpath-file")
+    private val candidateFlags = listOf("candidate", "image", "rootfs-dir", "jar", "dir", "gav", "classpath-file", "pom", "gradle-lockfile", "sbom")
     private val multiOutputSpecs =
         listOf(
             "json-out" to XrayDiffFormat.JSON,
@@ -67,7 +67,12 @@ internal object CliXrayDiffCommand {
             CliFileIoSupport.failConfig("Conflicting flags: --update-baseline cannot be combined with --fail-on-escalation")
         }
         val (baseline, candMode, candRaw) = resolveTargets(parsed, updateBaseline)
-        CliXrayTargetSupport.validateGavSupportFlags(parsed, hasGav = candMode == "gav")
+        CliXrayTargetSupport.validateGavSupportFlags(
+            parsed,
+            hasGav =
+                CliXrayTargetSupport.supportsMavenResolutionFlags(baseline.mode) ||
+                    CliXrayTargetSupport.supportsMavenResolutionFlags(candMode),
+        )
         val outputs = parseOutputRequest(parsed)
         val options = CliXrayOptionsSupport.parseOptions(parsed)
         val resolvedCandidatePath = resolveCandidatePath(candMode, candRaw)
@@ -84,7 +89,8 @@ internal object CliXrayDiffCommand {
         val candidateInputs =
             buildList {
                 resolvedCandidatePath?.let { path ->
-                    add((if (candMode == "candidate") "--candidate" else candMode) to path)
+                    val label = if (candMode == "candidate" || candMode in setOf("pom", "gradle-lockfile", "sbom")) "--$candMode" else candMode
+                    add(label to path)
                 }
                 classpathFile?.entries?.forEach { add("--classpath-file entry" to it) }
             }
@@ -218,11 +224,12 @@ internal object CliXrayDiffCommand {
     }
 
     private fun loadBaseline(ctx: DiffContext): XrayReport =
-        if (ctx.baseline.mode == "json") {
-            val baselineAbs = checkNotNull(ctx.baseline.validatedAbs)
-            CliXrayOptionsSupport.readXrayJsonNoSymlink(baselineAbs, "X-Ray baseline")
-        } else {
-            CliXrayOptionsSupport.scanTarget(ctx.baseline.mode, ctx.baseline.path, ctx.options)
+        when (ctx.baseline.mode) {
+            "json" -> CliXrayOptionsSupport.readXrayJsonNoSymlink(checkNotNull(ctx.baseline.validatedAbs), "X-Ray baseline")
+            "pom" -> CliXrayTargetSupport.scanPom(ctx.baseline.path, ctx.parsed, ctx.options)
+            "gradle-lockfile" -> CliXrayTargetSupport.scanGradleLockfile(ctx.baseline.path, ctx.parsed, ctx.options)
+            "sbom" -> CliXrayTargetSupport.scanSbom(ctx.baseline.path, ctx.parsed, ctx.options)
+            else -> CliXrayOptionsSupport.scanTarget(ctx.baseline.mode, ctx.baseline.path, ctx.options)
         }
 
     private fun parseOutputRequest(parsed: ParsedCliArgs): OutputRequest =
@@ -374,6 +381,9 @@ internal object CliXrayDiffCommand {
     private fun loadCandidate(ctx: DiffContext): XrayReport =
         when (ctx.mode) {
             "gav" -> CliXrayTargetSupport.scanGav(ctx.candidateRaw, ctx.parsed, ctx.options)
+            "pom" -> CliXrayTargetSupport.scanPom(checkNotNull(ctx.candidatePath), ctx.parsed, ctx.options)
+            "gradle-lockfile" -> CliXrayTargetSupport.scanGradleLockfile(checkNotNull(ctx.candidatePath), ctx.parsed, ctx.options)
+            "sbom" -> CliXrayTargetSupport.scanSbom(checkNotNull(ctx.candidatePath), ctx.parsed, ctx.options)
             "classpath-file" -> CliXrayTargetSupport.scanClasspathFile(checkNotNull(ctx.classpathFile), ctx.options)
             "candidate" -> CliXrayOptionsSupport.readXrayJsonNoSymlink(checkNotNull(ctx.candidatePath), "X-Ray candidate")
             else -> CliXrayOptionsSupport.scanTarget(ctx.mode, checkNotNull(ctx.candidatePath), ctx.options)

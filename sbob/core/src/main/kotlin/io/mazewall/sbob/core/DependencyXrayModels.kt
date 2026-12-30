@@ -15,6 +15,7 @@ public enum class XrayOutputFormat {
     JSON,
     SARIF,
     HTML,
+    CYCLONEDX,
 }
 
 /** Completeness status classifying an offline X-Ray scan. */
@@ -284,6 +285,7 @@ public data class XrayReport(
             XrayOutputFormat.JSON -> toJson()
             XrayOutputFormat.SARIF -> toSarif()
             XrayOutputFormat.HTML -> toHtml()
+            XrayOutputFormat.CYCLONEDX -> toCycloneDxJson()
         }
 
     /** Renders a terminal-ready Capability Nutrition Label leading with guarantee gaps. */
@@ -300,6 +302,11 @@ public data class XrayReport(
 
     /** Renders a self-contained offline HTML X-Ray Card with strict CSP and safe text DOM rendering. */
     public fun toHtml(): String = XrayReportRenderer.renderHtml(this)
+
+    /** Renders a deterministic timestamp-free CycloneDX 1.5 JSON SBOM enriched with SBoB capability properties. */
+    public fun toCycloneDxJson(): String =
+        io.mazewall.sbob.core.internal.XrayCycloneDxExporter
+            .renderCycloneDxJson(this)
 
     /** Derives fail-closed per-process enforcement readiness triage from this report's fields. */
     public fun enforcementReadiness(): XrayEnforcementReadiness = EnforcementReadinessAnalyzer.analyze(this)

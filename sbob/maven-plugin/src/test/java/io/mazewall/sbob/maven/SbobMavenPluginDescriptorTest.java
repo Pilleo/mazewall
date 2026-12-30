@@ -80,13 +80,14 @@ class SbobMavenPluginDescriptorTest {
             assertEquals("io.mazewall.sbob", descriptor.getGroupId());
             assertEquals("sbob-maven-plugin", descriptor.getArtifactId());
             assertEquals("sbob", descriptor.getGoalPrefix());
-            assertEquals(3, descriptor.getMojos().size());
+            assertEquals(4, descriptor.getMojos().size());
         }
 
         Map<String, Class<?>> expectedMojos = new LinkedHashMap<>();
         expectedMojos.put("xray", SbobXrayMojo.class);
         expectedMojos.put("xray-diff", SbobXrayDiffMojo.class);
         expectedMojos.put("xray-compare", SbobXrayCompareMojo.class);
+        expectedMojos.put("xray-aggregate", SbobXrayAggregateMojo.class);
 
         Map<String, Element> actualMojos = new HashMap<>();
         NodeList mojoNodes = root.getElementsByTagName("mojo");
@@ -104,6 +105,13 @@ class SbobMavenPluginDescriptorTest {
             assertEquals(mojoClass.getName(), childText(mojoEl, "implementation"));
             assertEquals("verify", childText(mojoEl, "phase"));
             assertEquals("true", childText(mojoEl, "threadSafe"));
+            if ("xray-aggregate".equals(goal)) {
+                assertEquals("true", childText(mojoEl, "aggregator"));
+                assertEquals("false", childText(mojoEl, "inheritedByDefault"));
+            } else {
+                assertEquals("false", childText(mojoEl, "aggregator"));
+                assertEquals("true", childText(mojoEl, "inheritedByDefault"));
+            }
             if ("xray".equals(goal) || "xray-diff".equals(goal)) {
                 assertEquals("runtime", childText(mojoEl, "requiresDependencyResolution"));
             }

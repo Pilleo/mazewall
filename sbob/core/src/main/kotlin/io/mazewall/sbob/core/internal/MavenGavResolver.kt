@@ -132,7 +132,7 @@ public object MavenGavResolver {
     private const val MAVEN_CENTRAL_URL = "https://repo.maven.apache.org/maven2/"
     private const val GOOGLE_MIRROR_URL = "https://maven-central.storage-download.googleapis.com/maven2/"
     private const val MAX_TRANSITIVE_DEPTH = 16
-    private const val MAX_RESOLVED_ARTIFACTS = 200
+    private const val MAX_RESOLVED_ARTIFACTS = 500
     private const val MAX_SINGLE_JAR_BYTES = 128L * 1024L * 1024L
 
     /** Parses [rawCoordinate] and resolves its JAR (and optional transitive closure). */
@@ -145,7 +145,49 @@ public object MavenGavResolver {
     public fun resolve(
         root: GavCoordinate,
         options: MavenGavResolutionOptions = MavenGavResolutionOptions(),
-    ): ResolvedGavArtifacts {
+    ): ResolvedGavArtifacts =
+        withSession(options) { session ->
+            val outcome = executeMultiRootResolution(listOf(root), session)
+            ResolvedGavArtifacts(
+                root = root,
+                jarPaths = outcome.jarPaths,
+                resolvedCoordinates = outcome.resolvedCoords,
+                skippedOptionalOrProvided = outcome.skippedOptionalOrProvided,
+            )
+        }
+
+    /** Resolves multiple root Maven coordinates sharing one HTTP client, nearest-wins mediation table, and checksum cache. */
+    public fun resolveAll(
+        roots: List<GavCoordinate>,
+        options: MavenGavResolutionOptions = MavenGavResolutionOptions(),
+    ): List<Path> {
+        if (roots.isEmpty()) {
+            throwInvalidConfig("Expected at least one Maven coordinate to resolve")
+        }
+        return withSession(options) { session ->
+            executeMultiRootResolution(roots, session).jarPaths
+        }
+    }
+
+    /** Parses a local project `pom.xml` (walking local `<relativePath>` parents safely) and resolves its dependencies. */
+    public fun resolveLocalPom(
+        pomPath: Path,
+        options: MavenGavResolutionOptions = MavenGavResolutionOptions(),
+    ): Pair<String, List<Path>> =
+        withSession(options) { session ->
+            val localPom = MavenPomParser.parseLocalProjectPom(pomPath) { pomCoord -> readPomBytes(pomCoord, session) }
+            val jarDeps = localPom.dependencies.filter { it.type in MavenPomParser.JAR_PACKAGINGS }
+            if (jarDeps.isEmpty()) {
+                throwInvalidConfig("Local POM '$pomPath' declares no resolvable compile/runtime JAR dependencies")
+            }
+            val outcome = executeMultiRootResolution(jarDeps.map { it.coordinate }, session, jarDeps.map { it.exclusions })
+            localPom.subjectName to outcome.jarPaths
+        }
+
+    private fun <T> withSession(
+        options: MavenGavResolutionOptions,
+        block: (ResolutionSession) -> T,
+    ): T {
         val normalizedRepos = options.repositories.ifEmpty { defaultRepositories(isCiEnvironment()) }.map(::validateAndNormalizeRepo)
         val cacheRoot = (options.m2CacheDir ?: Path.of(System.getProperty("user.home"), ".m2", "repository")).toAbsolutePath().normalize()
         val deadline = Instant.now() + options.totalTimeout
@@ -156,9 +198,9 @@ public object MavenGavResolver {
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .connectTimeout(options.connectTimeout)
                 .build()
-                .use { client -> executeResolution(root, ResolutionSession(options, normalizedRepos, cacheRoot, deadline, client)) }
+                .use { client -> block(ResolutionSession(options, normalizedRepos, cacheRoot, deadline, client)) }
         } else {
-            executeResolution(root, ResolutionSession(options, normalizedRepos, cacheRoot, deadline, httpClient = null))
+            block(ResolutionSession(options, normalizedRepos, cacheRoot, deadline, httpClient = null))
         }
     }
 
@@ -166,14 +208,24 @@ public object MavenGavResolver {
 
     private fun isCiEnvironment(): Boolean = System.getenv("CI").equals("true", ignoreCase = true) || System.getenv("GITHUB_ACTIONS").equals("true", ignoreCase = true)
 
-    private fun executeResolution(
-        root: GavCoordinate,
+    private data class MultiRootOutcome(
+        val jarPaths: List<Path>,
+        val resolvedCoords: List<GavCoordinate>,
+        val skippedOptionalOrProvided: Int,
+    )
+
+    private fun executeMultiRootResolution(
+        roots: List<GavCoordinate>,
         session: ResolutionSession,
-    ): ResolvedGavArtifacts {
+        rootExclusions: List<Set<PomExclusion>> = emptyList(),
+    ): MultiRootOutcome {
         val selected = LinkedHashMap<ModuleKey, GavCoordinate>()
         val jarPaths = mutableListOf<Path>()
         val resolvedCoords = mutableListOf<GavCoordinate>()
-        val queue = ArrayDeque<QueueNode>().apply { add(QueueNode(root, depth = 0, exclusions = emptySet())) }
+        val queue = ArrayDeque<QueueNode>()
+        roots.forEachIndexed { idx, coord ->
+            queue.addLast(QueueNode(coord, depth = 0, exclusions = rootExclusions.getOrElse(idx) { emptySet() }))
+        }
         var skippedOptionalOrProvided = 0
 
         while (queue.isNotEmpty()) {
@@ -192,7 +244,7 @@ public object MavenGavResolver {
             skippedOptionalOrProvided += effectivePom.skippedOptionalOrProvided
             if (session.options.transitive) enqueueDependencies(node, effectivePom.dependencies, selected, queue)
         }
-        return ResolvedGavArtifacts(root = root, jarPaths = jarPaths, resolvedCoordinates = resolvedCoords, skippedOptionalOrProvided = skippedOptionalOrProvided)
+        return MultiRootOutcome(jarPaths = jarPaths, resolvedCoords = resolvedCoords, skippedOptionalOrProvided = skippedOptionalOrProvided)
     }
 
     private fun enqueueDependencies(

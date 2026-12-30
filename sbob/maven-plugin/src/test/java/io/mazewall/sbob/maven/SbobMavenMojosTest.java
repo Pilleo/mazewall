@@ -405,6 +405,101 @@ class SbobMavenMojosTest {
         }
     }
 
+    @Test
+    void xrayAggregateMojoDiscoversReactorReportsValidatesPathsAndPassesCycloneDx() throws Exception {
+        List<List<String>> captured = new ArrayList<>();
+        SbobXrayAggregateMojo mojo = new TestAggregateMojo(captured, 0);
+        Path rootDir = Files.createDirectories(tempDir.resolve("reactor-root"));
+        Path modADir = Files.createDirectories(rootDir.resolve("mod-a"));
+        Path modBDir = Files.createDirectories(rootDir.resolve("mod-b"));
+        Path repA = Files.createDirectories(modADir.resolve("target/sbob/xray")).resolve("xray-report.json");
+        Path repB = Files.createDirectories(modBDir.resolve("target/sbob/xray")).resolve("xray-report.json");
+        Files.writeString(repA, "{}");
+        Files.writeString(repB, "{}");
+
+        MavenProject root = new MavenProject();
+        root.setGroupId("com.example");
+        root.setArtifactId("reactor");
+        root.setFile(rootDir.resolve("pom.xml").toFile());
+        Build rootBuild = new Build();
+        rootBuild.setDirectory(rootDir.resolve("target").toString());
+        root.setBuild(rootBuild);
+
+        MavenProject modA = new MavenProject();
+        modA.setFile(modADir.resolve("pom.xml").toFile());
+        Build buildA = new Build();
+        buildA.setDirectory(modADir.resolve("target").toString());
+        modA.setBuild(buildA);
+
+        MavenProject modB = new MavenProject();
+        modB.setFile(modBDir.resolve("pom.xml").toFile());
+        Build buildB = new Build();
+        buildB.setDirectory(modBDir.resolve("target").toString());
+        modB.setBuild(buildB);
+
+        mojo.project = root;
+        mojo.reactorProjects = List.of(root, modA, modB);
+        mojo.aggregateCycloneDxFile = rootDir.resolve("target/sbob/xray/agg.cdx.json").toFile();
+        mojo.aggregateSarifFile = rootDir.resolve("target/sbob/xray/agg.sarif").toFile();
+        mojo.execute();
+
+        assertEquals(1, captured.size());
+        List<String> cmd = captured.get(0);
+        assertEquals(List.of("/fake/sbob", "xray-aggregate", "--subject", "com.example:reactor"), cmd.subList(0, 4));
+        assertTrue(cmd.contains(repA.toAbsolutePath().normalize().toString()));
+        assertTrue(cmd.contains(repB.toAbsolutePath().normalize().toString()));
+        assertTrue(cmd.contains("--cyclonedx-out"));
+        assertTrue(cmd.contains("--sarif-out"));
+
+        SbobXrayAggregateMojo escapeMojo = new TestAggregateMojo(captured, 0);
+        escapeMojo.reactorProjects = List.of(modA);
+        escapeMojo.moduleReportRelativePath = "../outside.json";
+        assertThrows(MojoExecutionException.class, escapeMojo::execute);
+
+        SbobXrayAggregateMojo emptyMojo = new TestAggregateMojo(captured, 0);
+        emptyMojo.reactorProjects = List.of(root);
+        assertThrows(MojoExecutionException.class, emptyMojo::execute);
+
+        Path symlinkReport = modADir.resolve("symlink-report.json");
+        Files.createSymbolicLink(symlinkReport, repA);
+        SbobXrayAggregateMojo symlinkMojo = new TestAggregateMojo(captured, 0);
+        symlinkMojo.reportFiles = symlinkReport.toString();
+        assertThrows(MojoExecutionException.class, symlinkMojo::execute);
+
+        SbobXrayAggregateMojo explicitMojo = new TestAggregateMojo(captured, 0);
+        explicitMojo.reportFiles = repA + "," + repB;
+        explicitMojo.subjectName = "custom\nname";
+        explicitMojo.execute();
+        assertEquals("custom name", captured.get(1).get(3));
+
+        List<List<String>> xrayCaptured = new ArrayList<>();
+        SbobXrayMojo xrayMojo = new TestXrayMojo(xrayCaptured, 0);
+        xrayMojo.targetJar = repA.toFile();
+        xrayMojo.cycloneDxReportFile = tempDir.resolve("xray.cdx.json").toFile();
+        xrayMojo.execute();
+        assertTrue(xrayCaptured.get(0).contains("--cyclonedx-out"));
+    }
+
+    private static final class TestAggregateMojo extends SbobXrayAggregateMojo {
+        private final List<List<String>> captured;
+        private final int exitCode;
+
+        TestAggregateMojo(List<List<String>> captured, int exitCode) {
+            this.captured = captured;
+            this.exitCode = exitCode;
+        }
+
+        @Override
+        protected SbobCliRuntimeResolver.ResolvedCliCommand resolveCliCommand() {
+            return new SbobCliRuntimeResolver.ResolvedCliCommand(List.of("/fake/sbob"), "fake");
+        }
+
+        @Override
+        protected SbobCliProcessRunner createProcessRunner() {
+            return fakeRunner(captured, exitCode);
+        }
+    }
+
     private static SbobCliProcessRunner fakeRunner(List<List<String>> captured, int exitCode) {
         return new SbobCliProcessRunner() {
             @Override
