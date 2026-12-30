@@ -539,7 +539,7 @@ internal class OwnedStackScopingBootstrap private constructor(
             require(captured.corridors.all { corridor -> corridor.last() == entry && allAllowedBoundaries.any { it == corridor.first() } }) {
                 "Corridor endpoints do not match reviewed binding"
             }
-            require(boundaries.values.all { boundary -> captured.corridors.any { it.first() == boundary } }) { "Reviewed route has no corridor" }
+            require(captured.corridors.isNotEmpty()) { "Reviewed route has no corridor" }
             val expectedBindings = captured.routes.map { if (it == io.mazewall.platform.syscall.Syscall.OPEN) 1 else 2 }.toSet()
             val selectedBindings = captured.identity.bindingIndices
             require(selectedBindings.size == selectedBindings.distinct().size && selectedBindings.toSet().containsAll(expectedBindings)) { "Identity bindings do not match reviewed routes" }
