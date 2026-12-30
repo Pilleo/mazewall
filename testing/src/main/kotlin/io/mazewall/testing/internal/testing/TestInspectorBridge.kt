@@ -95,6 +95,8 @@ internal class TestInspectorBridge(
         return future
     }
 
+    fun isStopped(): Boolean = loopState.get() !is InspectorLoopState.Running
+
     fun stopAndJoin(): Boolean {
         val transitioned = loopState.compareAndSet(InspectorLoopState.Running, InspectorLoopState.Stopped)
         val t = thread

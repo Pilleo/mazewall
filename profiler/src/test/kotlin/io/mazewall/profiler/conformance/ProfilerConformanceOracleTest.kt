@@ -27,7 +27,6 @@ import io.mazewall.profiler.compiler.ObservedExecDetail
 import io.mazewall.profiler.compiler.ObservedTransportProtocol
 import io.mazewall.profiler.compiler.SbobObservationEvidence
 import io.mazewall.profiler.internal.decoder.ConnectResolution
-import org.junit.jupiter.api.Assertions.assertDoesNotThrow
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertDoesNotThrow
 import org.junit.jupiter.api.io.TempDir

@@ -262,4 +262,45 @@ class TestingJavaApiTest {
                 notTriggered.getSkippedOccurrences() + ":" + notTriggered.getStaleDrops();
         };
     }
+
+    @Test
+    void ioBoundaryReadOnlyPrefixesBuilderAcceptsVarargsAndCollection() {
+        IoBoundarySpec varargSpec = IoBoundarySpec.builder()
+                .scopeName("java-ro-varargs")
+                .forbidDiskIo(true)
+                .allowReadOnlyPathPrefixes("/opt/config/", "/var/cache/ro")
+                .build();
+        assertEquals(java.util.Set.of("/opt/config", "/var/cache/ro"), varargSpec.getAllowedReadOnlyPathPrefixes());
+
+        IoBoundarySpec collectionSpec = IoBoundarySpec.builder()
+                .scopeName("java-ro-collection")
+                .forbidDiskIo(true)
+                .allowReadOnlyPathPrefixes(List.of("/etc/app/", "/opt/static"))
+                .build();
+        assertEquals(java.util.Set.of("/etc/app", "/opt/static"), collectionSpec.getAllowedReadOnlyPathPrefixes());
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> IoBoundarySpec.builder().allowReadOnlyPathPrefixes("relative/path"));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> IoBoundarySpec.builder().allowReadOnlyPathPrefixes("/opt/../etc"));
+    }
+
+    @SuppressWarnings("unused")
+    private void verifyBeginIoBoundaryAndResetToIdleCompile(IoBoundarySpec spec) {
+        try (IoBoundaryHandle handle = TestProfiler.beginIoBoundary(spec)) {
+            if (handle.getScopeId() > 0L && !handle.isSkipped()) {
+                handle.end();
+            } else {
+                handle.abort();
+            }
+        }
+        try (IoBoundaryHandle configured = TestProfiler.beginIoBoundary(builder -> builder
+                .scopeName("java-begin-consumer")
+                .allowReadOnlyPathPrefixes("/opt/data")
+                .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS))) {
+            configured.abort();
+        }
+        TestProfiler.resetToIdle();
+    }
 }

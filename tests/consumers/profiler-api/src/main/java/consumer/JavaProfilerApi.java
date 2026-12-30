@@ -13,6 +13,7 @@ import io.mazewall.testing.api.ContentionBudgetSpec;
 import io.mazewall.testing.api.FaultInjectionArrival;
 import io.mazewall.testing.api.FaultInjectionResult;
 import io.mazewall.testing.api.FaultNotTriggeredException;
+import io.mazewall.testing.api.IoBoundaryHandle;
 import io.mazewall.testing.api.IoBoundarySpec;
 import io.mazewall.testing.api.KernelFaultErrno;
 import io.mazewall.testing.api.MazewallAssertionError;
@@ -97,6 +98,8 @@ final class JavaProfilerApi {
                 .scopeName("consumer-io")
                 .maxActiveDbSockets(2)
                 .allowFileBackedMmap(false)
+                .allowReadOnlyPathPrefixes("/opt/config", "/var/cache/ro")
+                .allowReadOnlyPathPrefixes(List.of("/opt/config"))
                 .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
                 .build();
         TestProfiler.assertIoBoundary(spec, () -> {
@@ -104,6 +107,20 @@ final class JavaProfilerApi {
                 throw new IOException("checked");
             }
         });
+        try (IoBoundaryHandle handle = TestProfiler.beginIoBoundary(spec)) {
+            if (handle.getScopeId() > 0L && !handle.isSkipped()) {
+                handle.end();
+            } else {
+                handle.abort();
+            }
+        }
+        try (IoBoundaryHandle configured = TestProfiler.beginIoBoundary(builder -> builder
+                .scopeName("consumer-io-configured")
+                .allowReadOnlyPathPrefixes("/opt/data")
+                .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS))) {
+            configured.abort();
+        }
+        TestProfiler.resetToIdle();
         return TestProfiler.assertIoBoundaryValue(spec, () -> "ok");
     }
 

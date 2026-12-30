@@ -52,6 +52,30 @@ class PackageCycleArchitectureTest {
 
         noClasses()
             .that()
+            .resideInAPackage("io.mazewall.profiler..")
+            .should()
+            .dependOnClassesThat()
+            .resideInAPackage("io.mazewall.testing..")
+            .check(allClasses)
+
+        noClasses()
+            .that()
+            .resideInAPackage("io.mazewall.testing..")
+            .should()
+            .dependOnClassesThat()
+            .resideInAPackage("io.mazewall.portal..")
+            .check(allClasses)
+
+        noClasses()
+            .that()
+            .resideInAPackage("io.mazewall.portal..")
+            .should()
+            .dependOnClassesThat()
+            .resideInAPackage("io.mazewall.testing..")
+            .check(allClasses)
+
+        noClasses()
+            .that()
             .resideInAnyPackage(
                 "io.mazewall.enforcer..",
                 "io.mazewall.seccomp..",

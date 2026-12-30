@@ -127,10 +127,19 @@ internal object TestSupervisorDaemonMain {
     }
 
     private fun closeStandardStreams() {
-        System.out.flush()
-        System.out.close()
-        System.err.flush()
-        System.err.close()
+        try {
+            try {
+                System.out.flush()
+            } finally {
+                System.out.close()
+            }
+        } finally {
+            try {
+                System.err.flush()
+            } finally {
+                System.err.close()
+            }
+        }
     }
 
     private fun readTestHello(

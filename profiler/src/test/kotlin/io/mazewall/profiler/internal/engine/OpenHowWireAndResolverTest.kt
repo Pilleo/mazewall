@@ -166,11 +166,11 @@ class OpenHowWireAndResolverTest {
 
         NativeArena.ofConfined().use { arena ->
             context(arena) {
-                assertNull(OpenHowFlagDecoder.readOpenHowFlags(throwingIllegalState, tid, longArrayOf(-100L, 0x1000L, 0x2000L, 24L)))
-                assertNull(OpenHowFlagDecoder.readOpenHowFlags(throwingContainment, tid, longArrayOf(-100L, 0x1000L, 0x2000L, 24L)))
-                assertNull(OpenHowFlagDecoder.readOpenHowFlags(throwingIllegalState, tid, longArrayOf(-100L, 0x1000L, 0L, 24L)))
-                assertNull(OpenHowFlagDecoder.readOpenHowFlags(throwingIllegalState, tid, longArrayOf(-100L, 0x1000L, 0x2000L, 16L)))
-                assertNull(OpenHowFlagDecoder.readOpenHowFlags(throwingIllegalState, tid, longArrayOf(-100L, 0x1000L, 0x2000L, 8192L)))
+                assertNull(readOpenHowFlags(throwingIllegalState, tid, longArrayOf(-100L, 0x1000L, 0x2000L, 24L)))
+                assertNull(readOpenHowFlags(throwingContainment, tid, longArrayOf(-100L, 0x1000L, 0x2000L, 24L)))
+                assertNull(readOpenHowFlags(throwingIllegalState, tid, longArrayOf(-100L, 0x1000L, 0L, 24L)))
+                assertNull(readOpenHowFlags(throwingIllegalState, tid, longArrayOf(-100L, 0x1000L, 0x2000L, 16L)))
+                assertNull(readOpenHowFlags(throwingIllegalState, tid, longArrayOf(-100L, 0x1000L, 0x2000L, 8192L)))
 
                 val connectFailure =
                     ConnectAddressResolver(throwingContainment).resolveSockaddr(

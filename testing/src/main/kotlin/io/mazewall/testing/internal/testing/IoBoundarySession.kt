@@ -61,7 +61,7 @@ internal object IoBoundarySession {
             var committed = false
             bindCleanup {
                 if (!committed) {
-                    activeScope.close(null)
+                    activeScope.close(null, skipIpcIfStopped = true)
                 }
             }
             timing.startNanos.set(System.nanoTime())
@@ -161,7 +161,7 @@ private class ActiveIoBoundaryHandle(
         timing.closeNanos.set(System.nanoTime())
         timing.afterClose.set(true)
         val retirement = ResourceRetirement()
-        retirement.attempt { activeScope.close(null) }
+        retirement.attempt { activeScope.close(null, skipIpcIfStopped = true) }
         if (layer1Handle != null) {
             retirement.attempt { InternalSnapshotGuard.guarded { layer1Handle.abort() } }
         }

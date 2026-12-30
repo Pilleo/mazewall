@@ -484,9 +484,9 @@ internal class TestSupervisorDaemonMode(
             mask: Int,
             forward: Boolean,
         ) {
+            if (passThrough) return
             ruleMask = mask
             forwardFutex = forward
-            passThrough = false
         }
 
         fun enterPassThrough() {

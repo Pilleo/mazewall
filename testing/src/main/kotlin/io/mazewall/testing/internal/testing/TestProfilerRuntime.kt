@@ -21,6 +21,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.close
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.socket.SocketIo
@@ -139,8 +140,10 @@ internal object TestProfilerRuntime {
     private val sessionRef = AtomicReference<RuntimeSession?>(null)
     private val sessionStarter =
         SingleFlightSessionStarter(lifecycleLock, lifecycleGate, sessionRef) { discarded ->
-            discarded.enterPassThroughAndStop()
-            LiveStackCorrelator.stopSamplerForShutdown()
+            val retirement = ResourceRetirement()
+            retirement.attempt { discarded.enterPassThroughAndStop() }
+            retirement.attempt { LiveStackCorrelator.stopSamplerForShutdown() }
+            retirement.finish()
         }
     private val shutdownHookHandle =
         SessionShutdownHookHandle(
@@ -254,6 +257,7 @@ internal object TestProfilerRuntime {
                 val _ = session.queryFutexCounts(emptyList())
             },
             setActiveHandler = { session.activeHandler.set(it) },
+            isSessionStopped = session::isStopped,
         )
     }
 
@@ -266,7 +270,18 @@ internal object TestProfilerRuntime {
         applyMode: (Int, Boolean, Boolean) -> Unit,
         drainSync: () -> Unit,
         setActiveHandler: (InspectedNotifHandler?) -> Unit,
-    ): ActiveRuntimeScopeHandle = coordinator.openActiveScopeHandle(ruleMask, forwardFutex, resetFutexCounts, handler, applyMode, drainSync, setActiveHandler)
+        isSessionStopped: () -> Boolean = { false },
+    ): ActiveRuntimeScopeHandle =
+        coordinator.openActiveScopeHandle(
+            ruleMask,
+            forwardFutex,
+            resetFutexCounts,
+            handler,
+            applyMode,
+            drainSync,
+            setActiveHandler,
+            isSessionStopped = isSessionStopped,
+        )
 
     fun <T> withExclusiveScope(block: () -> T): T {
         val session = ensureStarted()
@@ -373,9 +388,13 @@ internal object TestProfilerRuntime {
     }
 
     private fun finishShutdown(session: RuntimeSession?) {
-        shutdownHookHandle.markClosedAndUninstall()
-        session?.enterPassThroughAndStop()
-        LiveStackCorrelator.stopSamplerForShutdown()
+        val retirement = ResourceRetirement()
+        retirement.attempt { shutdownHookHandle.markClosedAndUninstall() }
+        if (session != null) {
+            retirement.attempt { session.enterPassThroughAndStop() }
+        }
+        retirement.attempt { LiveStackCorrelator.stopSamplerForShutdown() }
+        retirement.finish()
     }
 
     private fun ensureStarted(): RuntimeSession = sessionStarter.ensureStarted(::startRuntimeSession)
@@ -414,7 +433,7 @@ internal object TestProfilerRuntime {
                         supervisor.retire()
                     }
                 }
-            return completePostTsyncStartup(native, supervisor, inspector, clientFd, shutdownHookHandle, ::shutdown)
+            return completePostTsyncStartup(native, supervisor, inspector, clientFd, lifecycleGate, shutdownHookHandle, ::shutdown)
         } finally {
             if (!tsyncInstalled && samplerStarted) {
                 LiveStackCorrelator.stopSamplerForShutdown()

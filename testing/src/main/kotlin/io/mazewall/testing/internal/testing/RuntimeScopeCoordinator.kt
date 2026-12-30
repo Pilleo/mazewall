@@ -1,5 +1,6 @@
 package io.mazewall.testing.internal.testing
 
+import io.mazewall.platform.fd.FailureBoundary
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -15,14 +16,17 @@ internal class ScopeToken internal constructor(
 internal class ActiveRuntimeScopeHandle internal constructor(
     val token: ScopeToken,
     private val verifyTop: (ScopeToken) -> Unit,
-    private val closeScope: (ScopeToken, Throwable?) -> Unit,
+    private val closeScope: (ScopeToken, Throwable?, Boolean) -> Unit,
 ) {
     fun verifyTopOfStack() {
         verifyTop(token)
     }
 
-    fun close(primaryFailure: Throwable? = null) {
-        closeScope(token, primaryFailure)
+    fun close(
+        primaryFailure: Throwable? = null,
+        skipIpcIfStopped: Boolean = false,
+    ) {
+        closeScope(token, primaryFailure, skipIpcIfStopped)
     }
 }
 
@@ -156,13 +160,21 @@ internal class RuntimeScopeCoordinator {
         applyMode: (Int, Boolean, Boolean) -> Unit,
         drainSync: () -> Unit,
         setActiveHandler: (InspectedNotifHandler?) -> Unit,
+        isSessionStopped: () -> Boolean = { false },
     ): ActiveRuntimeScopeHandle {
         val token = openActiveScope(ruleMask, forwardFutex, resetFutexCounts, handler, applyMode, drainSync, setActiveHandler)
         return ActiveRuntimeScopeHandle(
             token = token,
             verifyTop = ::verifyTopOfStack,
-            closeScope = { tok, primaryFailure ->
-                closeActiveScope(tok, applyMode, drainSync, setActiveHandler, primaryFailure)
+            closeScope = { tok, primaryFailure, skipIpcIfStopped ->
+                closeActiveScope(
+                    tok,
+                    applyMode,
+                    drainSync,
+                    setActiveHandler,
+                    primaryFailure,
+                    skipIpc = skipIpcIfStopped && isSessionStopped(),
+                )
             },
         )
     }
@@ -186,6 +198,7 @@ internal class RuntimeScopeCoordinator {
         drainSync: () -> Unit,
         setActiveHandler: (InspectedNotifHandler?) -> Unit,
         primaryFailure: Throwable? = null,
+        skipIpc: Boolean = false,
     ) {
         val current = Thread.currentThread()
         val parent =
@@ -195,7 +208,7 @@ internal class RuntimeScopeCoordinator {
                 composeLocked()
             }
         try {
-            restoreParent(parent, applyMode, drainSync, setActiveHandler, primaryFailure)
+            restoreParent(parent, applyMode, drainSync, setActiveHandler, primaryFailure, skipIpc = skipIpc)
         } finally {
             releaseOwnership(current)
         }
@@ -304,48 +317,35 @@ internal class RuntimeScopeCoordinator {
         restoreParent(parent, applyMode, drainSync, setActiveHandler, primaryFailure)
     }
 
-    // SUPPRESSION-RATIONALE: [cleanup-safety] Teardown must never mask block()'s exception or skip handler restoration.
-    @Suppress("TooGenericExceptionCaught")
     private fun restoreParent(
         parent: ComposedScope,
         applyMode: (Int, Boolean, Boolean) -> Unit,
         drainSync: () -> Unit,
         setActiveHandler: (InspectedNotifHandler?) -> Unit,
         primaryFailure: Throwable?,
+        skipIpc: Boolean = false,
     ) {
         val wasInterrupted = Thread.interrupted()
-        var teardownFailure: Throwable? = null
+        var mergedFailure: Throwable? = primaryFailure
         try {
-            try {
-                applyMode(parent.ruleMask, parent.forwardFutex, false)
-                drainSync()
-            } catch (t: Error) {
-                teardownFailure = t
-                if (primaryFailure == null) {
-                    throw t
-                }
-            } catch (t: Exception) {
-                teardownFailure = t
-            } finally {
-                setActiveHandler(parent.handler)
+            if (!skipIpc) {
+                mergedFailure =
+                    FailureBoundary.foldFailure(mergedFailure) {
+                        applyMode(parent.ruleMask, parent.forwardFutex, false)
+                        drainSync()
+                    }
             }
+            mergedFailure =
+                FailureBoundary.foldFailure(mergedFailure) {
+                    setActiveHandler(parent.handler)
+                }
         } finally {
             if (wasInterrupted) {
                 Thread.currentThread().interrupt()
             }
         }
-        handleTeardownFailure(primaryFailure, teardownFailure)
-    }
-
-    private fun handleTeardownFailure(
-        primaryFailure: Throwable?,
-        teardownFailure: Throwable?,
-    ) {
-        if (teardownFailure == null) return
-        if (primaryFailure != null && primaryFailure !== teardownFailure) {
-            primaryFailure.addSuppressed(teardownFailure)
-        } else if (primaryFailure == null) {
-            throw teardownFailure
+        if (mergedFailure != null && mergedFailure !== primaryFailure) {
+            throw mergedFailure
         }
     }
 

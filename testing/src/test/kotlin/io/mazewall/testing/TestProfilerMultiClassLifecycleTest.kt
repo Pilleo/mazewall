@@ -317,19 +317,28 @@ class TestProfilerMultiClassLifecycleTest {
             val raceHandle = SessionShutdownHookHandle(register = { raceReg.add(it) }, unregister = { raceUnreg.add(it) })
             val raceHook = Thread { }.apply { name = "race-hook-$iter" }
             val start = CountDownLatch(1)
+            val installStarted = AtomicBoolean(false)
+            val closeStarted = AtomicBoolean(false)
             val tInstall =
                 Thread.ofPlatform().start {
-                    start.await(5L, TimeUnit.SECONDS)
-                    raceHandle.install(raceHook)
+                    if (start.await(5L, TimeUnit.SECONDS)) {
+                        installStarted.set(true)
+                        raceHandle.install(raceHook)
+                    }
                 }
             val tClose =
                 Thread.ofPlatform().start {
-                    start.await(5L, TimeUnit.SECONDS)
-                    raceHandle.markClosedAndUninstall()
+                    if (start.await(5L, TimeUnit.SECONDS)) {
+                        closeStarted.set(true)
+                        raceHandle.markClosedAndUninstall()
+                    }
                 }
             start.countDown()
             tInstall.join(5_000L)
             tClose.join(5_000L)
+            assertTrue(!tInstall.isAlive && !tClose.isAlive, "iteration $iter race threads did not exit within timeout")
+            assertTrue(installStarted.get(), "iteration $iter tInstall timed out waiting on start latch")
+            assertTrue(closeStarted.get(), "iteration $iter tClose timed out waiting on start latch")
             assertFalse(raceHandle.isInstalled(), "iteration $iter leaked installed hook")
             assertEquals(raceReg.toSet(), raceUnreg.toSet(), "iteration $iter registered=${raceReg.size} unregistered=${raceUnreg.size}")
         }

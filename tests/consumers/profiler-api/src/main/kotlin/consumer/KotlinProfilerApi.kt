@@ -12,6 +12,7 @@ import io.mazewall.testing.api.ContentionBudgetSpec
 import io.mazewall.testing.api.FaultInjectionArrival
 import io.mazewall.testing.api.FaultInjectionResult
 import io.mazewall.testing.api.FaultNotTriggeredException
+import io.mazewall.testing.api.IoBoundaryHandle
 import io.mazewall.testing.api.IoBoundarySpec
 import io.mazewall.testing.api.KernelFaultErrno
 import io.mazewall.testing.api.MazewallAssertionError
@@ -51,9 +52,26 @@ internal fun probeIoBoundaryAndNonBlocking(): Boolean {
             .scopeName("consumer-io")
             .maxActiveDbSockets(2)
             .allowFileBackedMmap(false)
+            .allowReadOnlyPathPrefixes("/opt/config", "/var/cache/ro")
+            .allowReadOnlyPathPrefixes(listOf("/opt/config"))
             .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
             .build()
     TestProfiler.assertIoBoundary(ioSpec) {}
+    TestProfiler.beginIoBoundary(ioSpec).use { handle: IoBoundaryHandle ->
+        if (handle.scopeId > 0L && !handle.isSkipped) {
+            handle.end()
+        } else {
+            handle.abort()
+        }
+    }
+    TestProfiler
+        .beginIoBoundary { builder ->
+            builder
+                .scopeName("consumer-io-configured")
+                .allowReadOnlyPathPrefixes("/opt/data")
+                .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
+        }.use(IoBoundaryHandle::abort)
+    TestProfiler.resetToIdle()
     val ioValue: String? = TestProfiler.assertIoBoundaryValue(ioSpec) { "ok" }
 
     val nbSpec =

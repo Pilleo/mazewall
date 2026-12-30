@@ -532,6 +532,153 @@ class IoBoundaryHandleAndReadPrefixesTest {
         assertNull(activeHandler.get())
     }
 
+    @Test
+    fun `RuntimeScopeCoordinator promotes fatal teardown Error over non-fatal primary Exception and guards setActiveHandler`() {
+        val coordinator = RuntimeScopeCoordinator()
+        val primaryException = IllegalStateException("primary exception")
+        val teardownError = AssertionError("fatal teardown error")
+        val activeHandler = AtomicReference<InspectedNotifHandler?>(null)
+        val noopHandler =
+            object : InspectedNotifHandler {
+                override fun handle(ctx: InspectedNotifContext): NotifDecision = NotifDecision.Continue
+
+                override fun onInspectionExpired(notifId: Long) = Unit
+            }
+        val promoted =
+            assertThrows<AssertionError> {
+                coordinator.withActiveScope(
+                    ruleMask = 1,
+                    forwardFutex = false,
+                    resetFutexCounts = false,
+                    handler = noopHandler,
+                    applyMode = { mask, _, _ ->
+                        if (mask == 0) throw teardownError
+                    },
+                    drainSync = {},
+                    setActiveHandler = { activeHandler.set(it) },
+                ) {
+                    throw primaryException
+                }
+            }
+        assertSame(teardownError, promoted)
+        assertTrue(promoted.suppressed.any { it === primaryException })
+        assertNull(activeHandler.get())
+
+        val handlerFailure = IllegalStateException("setActiveHandler boom")
+        val preserved =
+            assertThrows<IllegalStateException> {
+                coordinator.withActiveScope(
+                    ruleMask = 1,
+                    forwardFutex = false,
+                    resetFutexCounts = false,
+                    handler = noopHandler,
+                    applyMode = { _, _, _ -> },
+                    drainSync = {},
+                    setActiveHandler = { handler ->
+                        if (handler == null) throw handlerFailure
+                        activeHandler.set(handler)
+                    },
+                ) {
+                    throw primaryException
+                }
+            }
+        assertSame(primaryException, preserved)
+        assertTrue(preserved.suppressed.any { it === handlerFailure })
+    }
+
+    @Test
+    fun `beginIoBoundary on stopped TestInspectorBridge skips IPC on abort and pops cleanly while end fails with ExecutionException`() {
+        val bridge =
+            io.mazewall.testing.internal.testing.TestInspectorBridge(
+                io.mazewall.enforcer.api
+                    .MockNativeEngine(),
+                io.mazewall.platform.syscall.Arch
+                    .current(),
+            )
+        assertTrue(bridge.stopAndJoin())
+        assertTrue(bridge.isStopped())
+
+        val directExecEx =
+            assertThrows<java.util.concurrent.ExecutionException> {
+                bridge.submitFutexQuery(1L, emptyList()).get(5L, TimeUnit.SECONDS)
+            }
+        val directCause = directExecEx.cause
+        assertTrue(directCause is IllegalStateException && directCause.message.orEmpty().contains("stopped"))
+
+        val coordinator = RuntimeScopeCoordinator()
+        val layer1Aborts = AtomicInteger(0)
+        val stoppedHooks =
+            IoBoundarySessionHooks(
+                openScope = { ruleMask, forwardFutex, handler ->
+                    TestProfilerRuntime.openActiveHandlerWithSession(
+                        coordinator = coordinator,
+                        ruleMask = ruleMask,
+                        forwardFutex = forwardFutex,
+                        handler = handler,
+                        applyMode = { mask, _, _ ->
+                            if (mask == 0) {
+                                bridge.submitFutexQuery(2L, emptyList()).get(5L, TimeUnit.SECONDS)
+                            }
+                        },
+                        drainSync = {
+                            bridge.submitFutexQuery(3L, emptyList()).get(5L, TimeUnit.SECONDS)
+                        },
+                        setActiveHandler = { bridge.activeHandler.set(it) },
+                        isSessionStopped = bridge::isStopped,
+                    )
+                },
+                snapshotFds = { emptySet() },
+                openLayer1Handle = { _ ->
+                    object : ScopeHandle {
+                        override fun end(): ScopedBillOfBehavior = ScopedBillOfBehavior("test", emptyList())
+
+                        override fun abort() {
+                            layer1Aborts.incrementAndGet()
+                        }
+
+                        override fun close() = abort()
+                    }
+                },
+                scanPreExistingIoUring = { emptyList() },
+            )
+        val spec =
+            IoBoundarySpec
+                .builder()
+                .scopeName("stopped-session")
+                .maxDbBytesTransferred(1024L)
+                .orphanWindow(Duration.ZERO)
+                .build()
+
+        // abort() / close() skips IPC when session is stopped while still popping coordinator/handler/registration/Layer1.
+        IoBoundarySession.begin(spec, stoppedHooks).use { handle ->
+            assertTrue(handle.scopeId > 0L)
+        }
+        assertEquals(0L, TestProfiler.currentScopeId())
+        assertNull(bridge.activeHandler.get())
+        assertEquals(1, layer1Aborts.get())
+        coordinator.resetToIdle(
+            applyMode = { _, _, _ -> },
+            drainSync = {},
+            setActiveHandler = { bridge.activeHandler.set(it) },
+            clearFdTable = {},
+        )
+
+        // end() fails closed with ExecutionException(IllegalStateException("...stopped")) and still cleans up all state.
+        val endHandle = IoBoundarySession.begin(spec, stoppedHooks)
+        val endEx = assertThrows<java.util.concurrent.ExecutionException> { endHandle.end() }
+        val endCause = endEx.cause
+        assertTrue(endCause is IllegalStateException && endCause.message.orEmpty().contains("stopped"))
+        assertEquals(0L, TestProfiler.currentScopeId())
+        assertNull(bridge.activeHandler.get())
+        assertEquals(2, layer1Aborts.get())
+        coordinator.resetToIdle(
+            applyMode = { _, _, _ -> },
+            drainSync = {},
+            setActiveHandler = { bridge.activeHandler.set(it) },
+            clearFdTable = {},
+        )
+    }
+
     private fun assertFlagged(
         spec: IoBoundarySpec,
         expectedRule: ViolationRule,
@@ -601,7 +748,7 @@ class IoBoundaryHandleAndReadPrefixesTest {
                     ActiveRuntimeScopeHandle(
                         token = token,
                         verifyTop = { tok -> coordinator.verifyTopOfStack(tok) },
-                        closeScope = { tok, primaryFailure ->
+                        closeScope = { tok, primaryFailure, _ ->
                             coordinator.closeActiveScope(
                                 token = tok,
                                 applyMode = { _, _, _ ->

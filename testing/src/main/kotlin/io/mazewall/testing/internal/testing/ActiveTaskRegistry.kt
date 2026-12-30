@@ -307,13 +307,25 @@ internal object ActiveTaskRegistry {
         val _ = MatchedThread(entry, null)
         val _ = VirtualCandidatePicker.matchesUnmappedCarrier(candidate, 1, "ForkJoinPool-1-", dir)
         val _ = VirtualCandidatePicker.selectMostActiveCandidate(listOf(candidate), threadOf = { it.threadRef.get() })
+        val nativeFrame = StackTraceElement("sun.nio.ch.Net", "poll", "Net.java", -2)
+        val _ =
+            VirtualCandidatePicker.claimUnmappedCarrierMatch(
+                tid = 1,
+                osName = "ForkJoinPool-1-",
+                candidates = listOf(candidate),
+                captureStack = true,
+                carriers = dir,
+                threadOf = { it.threadRef.get() },
+                stackSampler = { _, _ -> listOf(nativeFrame) },
+            )
+        dir.clear()
         val syntheticFrames =
             listOf(
                 StackTraceElement("jdk.internal.vm.Continuation", "yield", "Continuation.java", -2),
                 StackTraceElement("java.lang.VirtualThread", "park", "VirtualThread.java", 1),
                 StackTraceElement("java.util.concurrent.locks.LockSupport", "parkNanos", "LockSupport.java", 1),
                 StackTraceElement("jdk.internal.misc.Unsafe", "park", "Unsafe.java", -2),
-                StackTraceElement("sun.nio.ch.Net", "poll", "Net.java", -2),
+                nativeFrame,
                 StackTraceElement("com.example.App", "query", "App.kt", 1),
             )
         for (frame in syntheticFrames) {

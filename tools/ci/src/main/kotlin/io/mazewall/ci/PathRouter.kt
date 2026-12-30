@@ -429,10 +429,12 @@ internal object PathRouter {
             path.startsWith("platform/") ||
             ENFORCER_PREFIXES.any(path::startsWith) ||
             path.startsWith("test-support/") ||
-            isKotlinProfilerPath(path) ||
-            path.startsWith("testing/")
+            isKotlinProfilerPath(path)
         ) {
             return IntegrationsFlags(buildLogic = false, springDemos = true, demos = false, consumers = false, tierE = true)
+        }
+        if (path.startsWith("testing/")) {
+            return IntegrationsFlags(buildLogic = false, springDemos = false, demos = true, consumers = true, tierE = false)
         }
         if (path.startsWith("profiler-jvmti-ebpf/")) {
             return IntegrationsFlags(buildLogic = false, springDemos = false, demos = false, consumers = false, tierE = true)

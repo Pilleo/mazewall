@@ -364,8 +364,10 @@ class PathRouterTest {
         assertEquals(listOf(BaselineKernelTarget.TESTING), testingOnly.baselineKernelTasks)
         assertFalse(testingOnly.verifyBaselineResults)
         assertFalse(testingOnly.runConfined)
-        assertTrue(testingOnly.runSpringDemos)
-        assertTrue(testingOnly.runTierE)
+        assertFalse(testingOnly.runSpringDemos)
+        assertTrue(testingOnly.runDemos)
+        assertTrue(testingOnly.runConsumers)
+        assertFalse(testingOnly.runTierE)
         assertEquals(
             listOf("run" to "true", "tasks" to ":testing:kernelCheck", "verify_baseline" to "false"),
             testingOnly.githubOutputPairs(RoutingScope.BASELINE_KERNEL),

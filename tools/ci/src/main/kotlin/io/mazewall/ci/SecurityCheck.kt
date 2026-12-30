@@ -156,7 +156,12 @@ internal object SecurityCheck {
                     if (TSYNC_NEW_LISTENER_OR_RE.containsMatchIn(line)) {
                         violations.add("$rel:$lineNo: forbidden combination $FLAG_TSYNC / $FLAG_NEW_LISTENER")
                     }
-                    if (rel.startsWith("platform/src/main/kotlin/io/mazewall/ffi/") && WIDENED_FFI_LAYOUT_RE.containsMatchIn(line)) {
+                    if ((
+                            rel.startsWith("platform/src/main/kotlin/io/mazewall/ffi/") ||
+                                rel.startsWith("testing/src/main/kotlin/io/mazewall/testing/ffi/")
+                        ) &&
+                        WIDENED_FFI_LAYOUT_RE.containsMatchIn(line)
+                    ) {
                         violations.add("$rel:$lineNo: widened sock_filter field layout (JAVA_LONG/NATIVE_LONG for k/code/jt/jf)")
                     }
                     if (RUNTIME_EXEC_RE.containsMatchIn(line)) {

@@ -84,6 +84,21 @@ class TestSupervisorSessionTest {
     }
 
     @Test
+    fun `SetMode after EnterPassThrough does not re-enable forwarding`() {
+        val arch = Arch.current()
+        val writeNr = Syscall.WRITE.numberFor(arch)
+        MockSupervisorHarness(arch).use { h ->
+            h.sendAndSync(SupervisorCommand.SetMode(ruleMask = 1, forwardFutex = false, resetFutexCounts = true), requestId = 1L)
+            h.sendAndSync(SupervisorCommand.EnterPassThrough, requestId = 2L)
+            h.sendAndSync(SupervisorCommand.SetMode(ruleMask = 1, forwardFutex = true, resetFutexCounts = false), requestId = 3L)
+            h.enqueueNotif(FakeNotif(id = 301L, pid = 302, nr = writeNr))
+            h.awaitCondition { h.hasReply(301L) }
+            assertEquals(NativeConstants.SECCOMP_USER_NOTIF_FLAG_CONTINUE.toInt(), h.replyFlags(301L))
+            assertTrue(!h.hasNotifEvent(301L), "SetMode after EnterPassThrough must never re-arm forwarding")
+        }
+    }
+
+    @Test
     fun `processes SetMode and QueryFutex without starvation when listenerFd never returns EAGAIN`() {
         val arch = Arch.current()
         val futexNr = Syscall.FUTEX.numberFor(arch)

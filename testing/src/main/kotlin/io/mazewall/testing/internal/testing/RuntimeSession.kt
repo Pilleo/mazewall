@@ -7,8 +7,10 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.close
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
@@ -67,8 +69,12 @@ internal class RuntimeSession(
     private val shutdownHook: Thread,
     private val shutdownHookHandle: SessionShutdownHookHandle,
 ) {
+    private val stopped = AtomicBoolean(false)
+
     val activeHandler: AtomicReference<InspectedNotifHandler?> get() = inspector.activeHandler
     val fdTable: FdDescriptorTable get() = inspector.fdTable
+
+    fun isStopped(): Boolean = stopped.get() || inspector.isStopped()
 
     fun enqueueCommand(cmd: SupervisorCommand) {
         inspector.enqueueCommand(cmd)
@@ -90,12 +96,18 @@ internal class RuntimeSession(
     }
 
     fun enterPassThroughAndStop() {
-        shutdownHookHandle.uninstall(shutdownHook)
-        inspector.enqueueCommand(SupervisorCommand.EnterPassThrough)
-        val stopped = inspector.stopAndJoin()
-        if (stopped && clientFd.isLiveForIo()) clientFd.close(LinuxNative.snapshot().fileSystem)
+        stopped.set(true)
+        var inspectorStopped = false
+        val retirement = ResourceRetirement()
+        retirement.attempt { shutdownHookHandle.uninstall(shutdownHook) }
+        retirement.attempt { inspector.enqueueCommand(SupervisorCommand.EnterPassThrough) }
+        retirement.attempt { inspectorStopped = inspector.stopAndJoin() }
+        retirement.attempt {
+            if (inspectorStopped && clientFd.isLiveForIo()) clientFd.close(LinuxNative.snapshot().fileSystem)
+        }
         // Wait for daemon stdout/stderr EOF (closed on EnterPassThrough / disconnect) so mazewall-test-daemon-out exits.
-        supervisor.awaitStdoutStopped()
+        retirement.attempt { supervisor.awaitStdoutStopped() }
+        retirement.finish()
     }
 
     private companion object {
@@ -109,6 +121,7 @@ internal fun completePostTsyncStartup(
     supervisor: LaunchedTestSupervisor,
     inspector: TestInspectorBridge,
     clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+    lifecycleGate: RuntimeLifecycleGate,
     shutdownHookHandle: SessionShutdownHookHandle,
     onShutdown: () -> Unit,
 ): RuntimeSession {
@@ -116,10 +129,11 @@ internal fun completePostTsyncStartup(
     val hookInstalled = shutdownHookHandle.install(runtimeHook)
     TestSupervisorLauncher.detachShutdownHook(supervisor.shutdownHook)
     if (!hookInstalled) {
+        lifecycleGate.markShutdown(hadSession = true)
         retirePostTsyncResources(native, supervisor, inspector, clientFd)
         error("TestProfiler.shutdown() was called while the supervisor session was starting.")
     }
-    return io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
+    return ResourceRetirement.runWithRollback(
         action = {
             val session = RuntimeSession(supervisor, inspector, clientFd, runtimeHook, shutdownHookHandle)
             for (tid in LiveStackCorrelator.discoverJvmHousekeepingTids()) {
@@ -129,7 +143,8 @@ internal fun completePostTsyncStartup(
             session
         },
         rollback = {
-            shutdownHookHandle.uninstall(runtimeHook)
+            lifecycleGate.markShutdown(hadSession = true)
+            shutdownHookHandle.markClosedAndUninstall()
             retirePostTsyncResources(native, supervisor, inspector, clientFd)
         },
     )
@@ -141,9 +156,14 @@ internal fun retirePostTsyncResources(
     inspector: TestInspectorBridge,
     clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
 ) {
-    val stopped = inspector.stopAndJoin()
-    if (stopped && clientFd.isLiveForIo()) clientFd.close(native.fileSystem)
-    supervisor.awaitStdoutStopped()
-    LiveStackCorrelator.stopSamplerForShutdown()
+    var stopped = false
+    val retirement = ResourceRetirement()
+    retirement.attempt { stopped = inspector.stopAndJoin() }
+    retirement.attempt {
+        if (stopped && clientFd.isLiveForIo()) clientFd.close(native.fileSystem)
+    }
+    retirement.attempt { supervisor.awaitStdoutStopped() }
+    retirement.attempt { LiveStackCorrelator.stopSamplerForShutdown() }
+    retirement.finish()
     // Keep daemon alive via ParentPidfd after TSYNC install so listenerFd never closes (avoids ENOSYS).
 }

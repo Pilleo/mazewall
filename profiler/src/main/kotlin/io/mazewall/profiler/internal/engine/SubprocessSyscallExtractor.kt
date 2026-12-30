@@ -21,7 +21,6 @@ import io.mazewall.profiler.compiler.ClassifiedEndpoint
 import io.mazewall.profiler.compiler.EndpointClassifier
 import io.mazewall.profiler.compiler.ObservedBindKind
 import io.mazewall.profiler.internal.decoder.ConnectResolution
-import io.mazewall.profiler.internal.decoder.OpenHowFlagDecoder
 
 internal class SubprocessSyscallExtractor(
     private val engine: NativeEngine,
@@ -240,7 +239,7 @@ internal class SubprocessSyscallExtractor(
         when (syscall) {
             Syscall.OPEN -> args.getOrNull(1)
             Syscall.OPENAT -> args.getOrNull(2)
-            Syscall.OPENAT2 -> OpenHowFlagDecoder.readOpenHowFlags(memoryReader, tid, args)
+            Syscall.OPENAT2 -> readOpenHowFlags(memoryReader, tid, args)
             else -> null
         }
 

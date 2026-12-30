@@ -295,7 +295,7 @@ class SuppressionRationaleArchitectureTest {
                 "io.mazewall.testing.internal.scoped.ScopedBehaviorEngine.ActiveScopeHandle",
             )
 
-        // Ratchet cap: 6 pure in-memory JDK streams + 15 public *.api AutoCloseable types + 8 JDK/public-interface adapters.
+        // Ratchet cap: 6 pure in-memory JDK streams + 14 public *.api AutoCloseable types + 8 JDK/public-interface adapters (= 28).
         // Zero pure internal Mazewall classes allowed.
         const val MAX_MISSING_USE_IGNORE_ENTRIES = 31
 
