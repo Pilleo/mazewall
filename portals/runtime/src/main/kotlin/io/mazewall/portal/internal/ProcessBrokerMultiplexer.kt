@@ -9,6 +9,8 @@ import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalInvocationEvidence
 import io.mazewall.portal.PortalInvocationTiming
 import io.mazewall.portal.PortalMalformedPayloadException
+import io.mazewall.portal.PortalStateLostException
+import io.mazewall.portal.PortalTimeoutException
 import io.mazewall.portal.SlotRetirementReason
 import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.spi.PortalGrantTransfer
@@ -85,6 +87,80 @@ internal class MultiplexedPool(
         }
     }
 
+    fun checkoutPinned(
+        targetEpoch: Int,
+        expectedTenant: String?,
+        isolationGroup: String,
+        hooks: BrokerHandleCallHooks,
+        deadline: Deadline,
+    ): SlotCheckout {
+        try {
+            while (true) {
+                ensureNotStopped()
+                if (deadline.remainingNanos() <= 0L) {
+                    throw PortalTimeoutException(
+                        "timed out waiting for pinned multiplexed portal worker epoch $targetEpoch",
+                        PortalInvocationEvidence.NOT_STARTED,
+                    )
+                }
+                val observedVersion = lock.withLock { signalVersion }
+                val slot = resolveLivePinnedSlot(targetEpoch, expectedTenant, isolationGroup, hooks)
+                val mux = getOrCreate(slot) ?: failPinnedStateLost(isolationGroup, targetEpoch)
+                mux.start()
+                val permit = mux.tryAcquirePermit()
+                if (permit != null) return SlotCheckout(slot, mux, permit)
+                awaitNextSlotOrThrow(deadline, observedVersion)
+            }
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw PortalCallException(
+                "interrupted while waiting for pinned multiplexed portal worker epoch $targetEpoch",
+                PortalInvocationEvidence.NOT_STARTED,
+                interrupted,
+            )
+        }
+    }
+
+    private fun ensureNotStopped() {
+        rejectFailedAdmission()
+        if (stopped) {
+            throw PortalCallException("portal channel is closed", PortalInvocationEvidence.NOT_STARTED)
+        }
+    }
+
+    private fun resolveLivePinnedSlot(
+        targetEpoch: Int,
+        expectedTenant: String?,
+        isolationGroup: String,
+        hooks: BrokerHandleCallHooks,
+    ): WorkerSlot {
+        if (!hooks.isEpochLive(targetEpoch)) {
+            failPinnedStateLost(isolationGroup, targetEpoch)
+        }
+        val slot = hooks.lookupPinnedSlot(targetEpoch) ?: failPinnedStateLost(isolationGroup, targetEpoch)
+        if (!isSlotEligible(slot)) {
+            if (!slot.process.isAlive || slot.channel.isClosedForIo()) {
+                retireFailedSlot(slot, RecycleReason.WORKER_FAILURE, PortalPeerClosedException())
+            }
+            failPinnedStateLost(isolationGroup, targetEpoch)
+        }
+        if (hooks.isTenantLeasePolicy && expectedTenant != null && hooks.tenantOfSlot(slot) != expectedTenant) {
+            throw PortalCallException("portal handle tenant mismatch", PortalInvocationEvidence.NOT_STARTED)
+        }
+        return slot
+    }
+
+    private fun failPinnedStateLost(
+        isolationGroup: String,
+        targetEpoch: Int,
+    ): Nothing =
+        throw PortalStateLostException(
+            group = isolationGroup,
+            reason = "portal worker epoch $targetEpoch is no longer live",
+            workerEpoch = targetEpoch,
+            cause = null,
+        )
+
     fun stopAll() {
         val active = lock.withLock {
             stopped = true
@@ -104,7 +180,9 @@ internal class MultiplexedPool(
             throw PortalCallException("portal channel is closed", PortalInvocationEvidence.NOT_STARTED)
         }
         if (isPoolDepletedInCooldown(deadline)) {
-            throw PortalCallException("Portal worker restart budget cooldown active", PortalInvocationEvidence.NOT_STARTED)
+            throw PortalCallException("Portal worker restart budget cooldown active", PortalInvocationEvidence.NOT_STARTED).also {
+                it.retryableNotStarted = true
+            }
         }
     }
 
@@ -327,14 +405,18 @@ internal class SlotMultiplexer(
 
     fun registerCall(call: InFlightCall) {
         if (!isUsable) {
-            throw PortalCallException("portal worker slot is retiring", PortalInvocationEvidence.NOT_STARTED)
+            throw PortalCallException("portal worker slot is retiring", PortalInvocationEvidence.NOT_STARTED).also {
+                it.retryableNotStarted = true
+            }
         }
         check(inFlight.putIfAbsent(call.request.requestId, call) == null) {
             "duplicate in-flight portal requestId=${call.request.requestId}"
         }
         if (!isUsable) {
             val _ = inFlight.remove(call.request.requestId, call)
-            throw PortalCallException("portal worker slot is retiring", PortalInvocationEvidence.NOT_STARTED)
+            throw PortalCallException("portal worker slot is retiring", PortalInvocationEvidence.NOT_STARTED).also {
+                it.retryableNotStarted = true
+            }
         }
     }
 
@@ -503,15 +585,16 @@ internal fun <T> callMultiplexedFlow(
     method: PortalMethod,
     payload: ByteArray,
     fds: List<Capability.ReadFd>,
-    decodeReply: (ByteArray) -> T,
+    decodeReply: (WorkerSlot, ByteArray) -> T,
     deadline: Deadline,
     replyLease: PortalReplyBudget.ReplyLease?,
     dispatch: AuxiliaryDispatch = AuxiliaryDispatch(),
     callbackSpec: PortalCallbackSpec? = null,
 ): T {
-    PortalGrantTransfer.verify(context.policy.grantIssuer, method, fds)
+    val slotTarget = dispatch.slotTarget
+    verifyMuxGrantsIfNeeded(context, method, fds, slotTarget)
     val admittedAt = System.nanoTime()
-    val checkout = muxPool.checkout(deadline)
+    val checkout = checkoutMultiplexedSlot(context, muxPool, slotTarget, deadline)
     val slot = checkout.slot
     val mux = checkout.multiplexer
     val permit = checkout.permit
@@ -539,7 +622,7 @@ internal fun <T> callMultiplexedFlow(
                 mux = mux,
                 call = call,
                 dispatch = dispatch,
-                decodeReply = decodeReply,
+                decodeReply = { bytes -> decodeReply(slot, bytes) },
                 replyLease = replyLease,
                 deadline = deadline,
                 currentState = { callState },
@@ -548,13 +631,7 @@ internal fun <T> callMultiplexedFlow(
             ),
         )
     } catch (e: PortalCallException) {
-        if (!healthyOutcome && (e.evidence != PortalInvocationEvidence.NOT_STARTED || slot.crash.retirementReason == SlotRetirementReason.PROTOCOL_VIOLATION)) {
-            failMuxSlot(slot, mux, e)
-            slot.crash.report
-                .get()
-                ?.let(e::attachWorkerCrash)
-        }
-        raiseBrokerFailure(e)
+        handleMuxCallException(healthyOutcome, slot, mux, e)
     } catch (interrupted: InterruptedException) {
         handleInterruptedCall(
             onCleanup = { if (!healthyOutcome) failMuxSlot(slot, mux, interrupted) },
@@ -572,6 +649,7 @@ internal fun <T> callMultiplexedFlow(
         mux.unregisterCall(call.request.requestId, call)
         call.markCallerFinished()
         permit.release()
+        context.handleHooks?.onMultiplexedPermitReleased?.invoke(slot)
         context.recordTiming(
             PortalInvocationTiming(
                 queueWait = Duration.ofNanos(dispatchedAt - admittedAt),
@@ -581,6 +659,53 @@ internal fun <T> callMultiplexedFlow(
     }
     return outcome.valueOrThrow()
 }
+
+private fun verifyMuxGrantsIfNeeded(
+    context: BrokerCallContext,
+    method: PortalMethod,
+    fds: List<Capability.ReadFd>,
+    slotTarget: SlotTarget,
+) {
+    if ((slotTarget as? SlotTarget.Pinned)?.isHandleRelease != true) {
+        PortalGrantTransfer.verify(context.policy.grantIssuer, method, fds)
+    }
+}
+
+private fun handleMuxCallException(
+    healthyOutcome: Boolean,
+    slot: WorkerSlot,
+    mux: SlotMultiplexer,
+    e: PortalCallException,
+): Nothing {
+    if (!healthyOutcome && (e.evidence != PortalInvocationEvidence.NOT_STARTED || slot.crash.retirementReason == SlotRetirementReason.PROTOCOL_VIOLATION)) {
+        failMuxSlot(slot, mux, e)
+        slot.crash.report
+            .get()
+            ?.let(e::attachWorkerCrash)
+    }
+    raiseBrokerFailure(e)
+}
+
+private fun checkoutMultiplexedSlot(
+    context: BrokerCallContext,
+    muxPool: MultiplexedPool,
+    target: SlotTarget,
+    deadline: Deadline,
+): SlotCheckout =
+    when (target) {
+        SlotTarget.Any -> muxPool.checkout(deadline)
+        is SlotTarget.Pinned -> {
+            val hooks =
+                context.handleHooks
+                    ?: throw PortalStateLostException(
+                        group = context.isolationGroup,
+                        reason = "pinned portal worker epoch ${target.workerEpoch} is unavailable",
+                        workerEpoch = target.workerEpoch,
+                        cause = null,
+                    )
+            muxPool.checkoutPinned(target.workerEpoch, target.expectedTenant, context.isolationGroup, hooks, deadline)
+        }
+    }
 
 private fun failMuxSlot(
     slot: WorkerSlot,

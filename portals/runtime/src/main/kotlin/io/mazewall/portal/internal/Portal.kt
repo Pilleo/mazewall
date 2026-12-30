@@ -2,7 +2,6 @@ package io.mazewall.portal.internal
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalInvocationEvidence
-import io.mazewall.portal.ProcessBroker
 import io.mazewall.portal.spi.PortalGeneratedNames
 import io.mazewall.portal.wire.PortalGeneratedContract
 import io.mazewall.portal.wire.PortalWireBroker
@@ -16,7 +15,7 @@ internal object Portal {
     public fun <T : Any> create(
         type: Class<T>,
         schemaId: String,
-        broker: () -> ProcessBroker,
+        broker: () -> PortalWireBroker,
     ): T {
         val stubName = PortalGeneratedNames.stubBinaryName(type)
         val stubClass =

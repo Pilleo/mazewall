@@ -133,6 +133,7 @@ public object PortalWorkerMain {
         val guestClasspath: List<Path> = emptyList(),
         val runtimeConfig: RuntimePortalWorkerConfig? = null,
         val maxConcurrency: Int = 1,
+        val maxHandles: Int = PortalWorkerArgs.DEFAULT_MAX_HANDLES_PER_WORKER,
         val inheritedFd: Int? = null,
         val maxOpenFiles: Int? = null,
         val logSeccompDenials: Boolean = false,
@@ -239,6 +240,7 @@ public object PortalWorkerMain {
                                                 dispatcher = dispatcher,
                                                 maxConcurrency = plan.maxConcurrency,
                                                 callbackLimits = startup?.callbackLimits ?: PortalCallbackLimits.defaults(),
+                                                maxHandles = plan.maxHandles,
                                             )
                                         if (plan.parentSession != null) {
                                             val checked = requireNotNull(startup)
@@ -335,6 +337,7 @@ public object PortalWorkerMain {
                             requireLandlock = requireLandlock,
                             requireLandlockSignalScope = requireLandlockSignalScope,
                             maxConcurrency = plan.maxConcurrency,
+                            maxHandles = plan.maxHandles,
                             callbackLimitsProvider = { startup?.callbackLimits ?: PortalCallbackLimits.defaults() },
                         ),
                     )
@@ -560,6 +563,7 @@ public object PortalWorkerMain {
         val requireLandlock: Boolean = true,
         val requireLandlockSignalScope: Boolean = true,
         val maxConcurrency: Int = 1,
+        val maxHandles: Int = PortalWorkerArgs.DEFAULT_MAX_HANDLES_PER_WORKER,
         val callbackLimitsProvider: () -> PortalCallbackLimits = { PortalCallbackLimits.defaults() },
     )
 
@@ -614,6 +618,7 @@ public object PortalWorkerMain {
                             dispatcher = config.createDispatcher(),
                             maxConcurrency = config.maxConcurrency,
                             callbackLimits = config.callbackLimitsProvider(),
+                            maxHandles = config.maxHandles,
                         )
                     config.publishReady(current)
                     initialized to current

@@ -12,22 +12,21 @@ preserving typed Java/Kotlin call ergonomics across an `AF_UNIX` IPC boundary.
 ## Module Topology
 
 - **`:portals:runtime` (`io.mazewall:portals-runtime`)** — Five JPMS packages:
-  - `io.mazewall.portal`: public API (`PortalRuntime`, `Portals.isolate` / `IsolatedPortal` /
-    `PortalIsolateConfig`, `RawPortal`, `RawPortalHandler`, `PortalBlob`, `Capability.ReadFd`,
-    `@PortalCallback`, `PortalCallbackContext`, `PortalCallbackLimits`, `PortalClasspath`,
-    `PortalContainmentPolicy`, `PortalNativeImageSpec`, `PortalNativeLibrarySpec`,
-    `PortalTypeAdapter`, `PortalWorkerLogSink`, `PortalDeathEvent`, health/denial types).
-    Prefers `PortalRuntime.open(...)`, Kotlin named-arg constructors, and Java `.builder()`.
+  - `io.mazewall.portal`: public API (`PortalRuntime`, `Portals.isolate`/`IsolatedPortal`/
+    `PortalIsolateConfig`, `RawPortal`/`RawPortalHandler`, `PortalBlob`, `Capability.ReadFd`,
+    `@PortalCallback`/`PortalCallbackContext`/`PortalCallbackLimits`, `@PortalHandle`/`PortalHandles`,
+    `PortalIdempotentTransaction`, `PortalClasspath`, `PortalContainmentPolicy`, `PortalNativeImageSpec`,
+    `PortalNativeLibrarySpec`, `PortalTypeAdapter`, `PortalWorkerLogSink`, `PortalDeathEvent`, health/denial types).
   - `io.mazewall.portal.wire`: unqualified `@MazewallInternal` stub ABI (`PortalWireBroker`,
     `PortalMethod`, `PortalCodec`, `PortalRequestWriter`, `PortalReplyBudget`, `ReplyBudgetProfile`,
-    `PortalDeclaredExceptionMapper`, `PortalCallbackScope`, `PortalCallbackWire`/`Dispatcher`/
-    `Outcome`/`Spec`, `PortalWorkerCallbackSink`, `@PortalGeneratedContract`).
+    `PortalDeclaredExceptionMapper`, `PortalCallbackScope`/`Wire`/`Dispatcher`/`Outcome`/`Spec`,
+    `PortalWorkerCallbackSink`, `PortalHandleProxy`/`StubFactory`/`TableScope`, `WorkerHandleTable`,
+    `@PortalGeneratedContract`).
   - `io.mazewall.portal.spi` (`to :portals:worker, :portals:codegen, :portals:testing`) and
     `io.mazewall.portal.spi.schema` (`to :portals:worker, :portals:codegen, :portals:processor,
     :portals:testing`): `@MazewallInternal` transport/launch SPI (`PortalChannel`, `PortalIo`,
     `JdkUnixDomainPortalChannel`, `WorkerBundleMaterializer`) plus pure-JDK `BoundaryTypeName`,
-    `BoundaryTypes`, `PortalWireSchema`, `RuntimePortalSynthesizer`, and `java.lang.classfile`
-    synthesis.
+    `BoundaryTypes`, `PortalWireSchema`, `RuntimePortalSynthesizer`, and `java.lang.classfile` synthesis.
   - `io.mazewall.portal.internal` (unexported): `ProcessBroker`, `PortalBrokerTransport`, cgroup v2,
     `PortalIsolatedLauncherMain`, `PortalAuditSession`, `PortalCachePaths`, and broker state machines.
 - **`:portals:worker` (`io.mazewall:portals-worker`)** — Child entrypoints (`PortalWorkerMain`,
@@ -51,9 +50,9 @@ preserving typed Java/Kotlin call ergonomics across an `AF_UNIX` IPC boundary.
   (`PortalLoopbackHarness`, `PortalLoopbackOptions`, `PortalLoopbackFault`) running real
   runtime-synthesized stubs, `PortalCodec`, `PortalReplyBudget`, `PortalDeclaredExceptionMapper`,
   `PortalProtocolViolationContext`, `@PortalCallback` wire exchanges + `PortalCallbackScope`,
-  `Capability.ReadFd` grants, and `PortalBlob` over an in-memory frame queue to an isolated child
-  `URLClassLoader` (zero OS process startup; never depended upon by `:portals:runtime` or exposed as a
-  `PortalContainmentPolicy`).
+  `@PortalHandle` sessions (`activeHandleCount`, `maxHandlesPerWorker`), `Capability.ReadFd`, and
+  `PortalBlob` over an in-memory frame queue to an isolated child `URLClassLoader` (zero OS process
+  startup; never depended upon by `:portals:runtime` or exposed as a `PortalContainmentPolicy`).
 
 ## Worker Launch, Containment & Transport
 
@@ -169,6 +168,29 @@ preserving typed Java/Kotlin call ergonomics across an `AF_UNIX` IPC boundary.
   closes `masterFd`; forged `Response` in `AwaitingCallbackAbortAck` -> `PROTOCOL_VIOLATION` + kill
   with host exception suppressed). `PortalWorkerCallbackSession.closeIfIdle()` invalidates escaped proxies.
 
+### Stateful Remote Handles (`@PortalHandle`) & `PortalIdempotentTransaction`
+
+- **Contract & synthesis:** `@PortalHandle` marks a `public` non-generic, non-`sealed` `AutoCloseable`
+  interface (`1..64` business methods; `close()` maps to internal `HANDLE_RELEASE`). Allowed ONLY as
+  direct non-null root return (`Kind.HandleT`); rejected in params/DTOs/nullables/sub-handles, on
+  methods with `@PortalCallback`, and with `nativeImage` or `OneShot`. Zero-diff stateless fingerprint;
+  `RuntimeHandleClassGenerator` synthesizes `java.lang.classfile` handle stubs (`PortalHandleProxy`)
+  and worker dispatchers.
+- **Pinning & H-1..H-5:** Workers return positive 4-byte `slotId > 0`; broker binds `(workerEpoch, slotId)`
+  in `BrokerHandleRegistry` (`PortalHandles.isLive`/`workerEpoch`/`onDeath`), killing workers with
+  `PROTOCOL_VIOLATION` on zero/duplicate/overflow (`maxHandlesPerWorker`, default `1,024`).
+  `WorkerHandleTable` validates `handleTypeId`, closes outside locks (including capacity exhaustion),
+  never reuses slots; `liveHandles` removes a slot strictly after `HANDLE_RELEASE` returns (before
+  `ReleaseWorker`). Callback-thread `close()` enqueues on a coalesced deferred drainer (H-1), cancelled
+  by `retireAllEpochs` on shutdown (H-3). Pinned slots never recycle/scale-in/tenant-evict (deferred
+  `MaxCalls`/`MaxUptime` fires on unpin); `@PortalGrantFrom` is verified on handle methods in `Portals`
+  and `PortalRuntime` (H-4/H-5); GC `Cleaner` warns and reclaims leaked handles.
+- **`PortalIdempotentTransaction`:** Opt-in retry coordinator (Kotlin + Java `Supplier`/`Function`,
+  `maxRetries` `0..16`, single non-resetting monotonic `totalDeadline`, guaranteed per-attempt `close()`,
+  `retryOnUnknownCompletion = false`). Retries `PortalStateLostException`, transient startup failures,
+  and typed `retryableNotStarted`; never retries `COMPLETED`, remote/malformed/timeout/budget/tenant/
+  grant/closed-handle failures, or `Error`.
+
 ### One-Way `Capability.ReadFd` & Dual-Mode `PortalBlob`
 
 - **`Capability.ReadFd`:** Broker resolves `openReadOnly` under immutable `grantRoots` via `openat2` +
@@ -214,7 +236,8 @@ Treat every reply byte, frame length, enum ordinal, and remote error from a work
     (`PortalTypeAdapter` in `Portals.isolate`).
   - `Kind.Parameter`: `Kind.Value` plus `Capability.ReadFd`, direct non-null `PortalBlob`,
     `@PortalInputSnapshotAdapter` `InputStream`, or direct non-null `@PortalCallback` (`Kind.CallbackT`).
-  - `Kind.Result`: `Kind.Value` plus `Unit` and direct non-null `PortalBlob`.
+  - `Kind.Result`: `Kind.Value` plus `Unit`, direct non-null `PortalBlob`, and direct non-null
+    `@PortalHandle` (`Kind.HandleT`).
   - Rejected: `non-sealed` subtypes, nullable generic type arguments, `java.io.Serializable`, nested
     resources/blobs inside DTOs or collections, and unannotated streams.
 
@@ -246,64 +269,44 @@ Treat every reply byte, frame length, enum ordinal, and remote error from a work
 ## Entrypoints: `Portals.isolate`, `RawPortal`, Native Workers & Leyden AOT
 
 - **Zero-plugin `Portals.isolate`:** Compiles pure-JDK schemas (`RuntimeSchemaCompiler` + Class-File
-  API nullability) and synthesizes zero-reflection stubs/dispatchers via `java.lang.classfile`
-  (hidden classes same-module; isolated child `ClassLoader` cross-module; zero `--add-opens` or
-  `Unsafe`). Supports Kotlin `suspend fun` (`PortalSuspendBridge`, zero `kotlinx-coroutines`),
-  allow-listed declared exceptions (`declaredIndex`), `STATEFUL_SINGLETON` + `resetStatefulGroup()`,
-  `openReadOnly(Path)`, `PortalRuntimeOptions`, and end-to-end `PortalTypeAdapter` (`--runtime-type-adapter`,
-  stateless public no-arg concrete classes, `fromWire` metered inside `PortalReplyBudget`).
-- **Zero-plumbing `PortalClasspath` & `PortalCachePaths`:** `PortalCachePaths` unifies default cache
-  resolution across `PortalRuntimeConfig`, `PortalClasspath`, and `PortalNativeLibraryBundle`. Before
-  Landlock installs, `PortalClasspath` packs exploded IDE/Gradle/Maven output dirs (covering Gradle
-  `classes/{java,kotlin}/{main,test}` + `resources/{main,test}`, Maven `target/{classes,test-classes}`,
-  and IntelliJ `out/{production,test}/<mod>` under verified roots), locates `implementationClassName`
-  across multi-module exploded dirs/JARs via pure filesystem/ZIP probes (zero host classloading or
-  `<clinit>`), applies uniform fail-closed `guestJarAllowlist` + `META-INF/mazewall/worker-deps.txt`
-  filtering to both regular classpaths (`mvn test`, `java -cp`, `bootRun`) and Spring Boot
-  `BOOT-INF/classes/` + `BOOT-INF/lib/` (version-resilient prefixes, 512 MiB cap, duplicate-entry
-  rejection) into content-addressed `0400` snapshots in `VerifiedWorkerCache` (`0700` non-UPG dirs,
-  `createLink` atomic publish, `(st_dev, st_ino)` pins). Full and partial Shadow/Shade uber-JARs
-  (including JARs retaining a trusted `module-info.class` alongside foreign packages verified via both
-  `ModuleDescriptor.packages()` and ZIP `.class` entries) fail fast with artifact-exclusion remediation.
+  nullability) and synthesizes zero-reflection stubs/dispatchers via `java.lang.classfile` (hidden
+  classes same-module; isolated child `ClassLoader` cross-module; zero `--add-opens`/`Unsafe`).
+  Supports `suspend fun` (`PortalSuspendBridge`, zero `kotlinx-coroutines`), allow-listed declared
+  exceptions (`declaredIndex`), `STATEFUL_SINGLETON` + `resetStatefulGroup()`, `openReadOnly(Path)`,
+  `PortalRuntimeOptions`, and `PortalTypeAdapter` (`--runtime-type-adapter`, `fromWire` metered in `PortalReplyBudget`).
+- **Zero-plumbing `PortalClasspath` & `PortalCachePaths`:** Unifies default cache resolution across
+  `PortalRuntimeConfig`, `PortalClasspath`, and `PortalNativeLibraryBundle`. Pre-Landlock, packs
+  exploded Gradle/Maven/IntelliJ outputs, locates `implementationClassName` via filesystem/ZIP probes
+  (zero host classloading/`<clinit>`), applies fail-closed `guestJarAllowlist` + `META-INF/mazewall/worker-deps.txt`
+  filtering to regular and Spring Boot (`BOOT-INF/{classes,lib}/`, 512 MiB cap, duplicate-entry check)
+  classpaths into content-addressed `0400` `VerifiedWorkerCache` snapshots (`0700` non-UPG dirs, atomic
+  `createLink`, `(st_dev, st_ino)` pins). Shadow/Shade uber-JARs (including trusted `module-info.class`
+  + foreign packages) fail fast with artifact-exclusion remediation.
 - **Codegen-free `RawPortal`:** `(toolId, ByteArray, List<Capability.ReadFd>) -> ByteArray` over
-  `--raw-classpath` (`RawPortalClasspathValidation`: ZIP magic, symlink-free raw paths, non-UPG/UPG
-  write checks with `system.posix_acl_access == ENODATA`) with `warmUp()`, `health()`, `diagnostics()`,
-  and timeout-taking `invoke(...)`.
-- **Ephemeral scratch (`PortalScratchPolicy.EphemeralDir`):** Default `Disabled` denies all FS writes.
-  `EphemeralDir` creates a broker-owned `0700` directory as the sole Landlock `readWritePaths` target
+  `--raw-classpath` (`RawPortalClasspathValidation`: ZIP magic, symlink-free paths, ACL-clean write
+  checks) with `warmUp()`, `health()`, `diagnostics()`, and timeout `invoke(...)`.
+- **Ephemeral scratch (`PortalScratchPolicy.EphemeralDir`):** Default `Disabled` denies FS writes.
+  `EphemeralDir` creates a broker-owned `0700` dir as sole Landlock `readWritePaths` target
   (`-Djava.io.tmpdir=<dir>`), allowing only the 14 temp-file syscalls (`TRUNCATE`, `FTRUNCATE`,
-  `RENAME*`, `UNLINK*`, `MKDIR*`, `RMDIR`, `CREAT`, `UTIME*`, `UTIMENSAT`). Cleanup uses iterative
-  `NoFollowTreeDelete` (`SecureDirectoryStream` capped at 64 open FDs with O(1) `renameat` hoisting
-  and owner `0700` restoration, immune to hostile deep `mkdir(0000)` chains).
+  `RENAME*`, `UNLINK*`, `MKDIR*`, `RMDIR`, `CREAT`, `UTIME*`, `UTIMENSAT`), cleaned via iterative
+  `NoFollowTreeDelete` (`SecureDirectoryStream`, 64-FD cap, `renameat` hoisting, `0700` restoration).
 - **Native backends (Path A & Path B):**
   - *Path A (`PortalNativeImageSpec`, `PortalNativeWorker` & `@PortalNativeEntrypoint`):* 2-arg
-    `Portals.isolate(contract, config)` launches an attested static GraalVM 25 Native Image ELF
-    (`UserPrivateGroupTrust` `0775` alignment, shared `PortalNativeImageElfCheck` `PT_DYNAMIC`/`PT_INTERP`/
-    baseline + opt-in `allowedDependencies` `DT_NEEDED` check) over FD-3 `AF_UNIX` with `ProcAccess.NONE`
-    pre-exec Landlock and strict W^X `TSYNC` Seccomp (`allowMmapExec = false`). `PortalNativeImageSpec`
-    provides `fromDigestFile(binaryPath[, digestFile])` (symlink-free absolute paths, `PosixPathTrust`/UPG,
-    `<= 4 KiB`, strict single-line basename match) and `toBuilder()`. `@PortalNativeEntrypoint` emits
-    zero-reflection Java dispatchers (static enum switches, compile-time `*_METHOD_ID` & `SCHEMA_FINGERPRINT`
-    constants, deferred `Function0` DTO construction before `requireExhausted()`, `PortalAuxiliaryCodec`
-    cleanup, `PortalDeclaredExceptionMapper.wrapDeclared` — zero `reflect-config.json` or
-    `--initialize-at-build-time`). The broker passes `--expected-schema-fingerprint`; `PortalNativeWorker.run`
-    (3-arg) fails closed pre-containment on drift (2-arg hand-written `null` stays compatible) and rejects
-    `typeAdapters`, `@PortalHandle`, `@PortalCallback`, and `isolatePerCall = true` (reserved for
-    `ServiceLoader` `NativeIsolateExecutor`). Bundled `portal_native_pthread_entry.c` + code-32 stderr hints.
-  - *Path B (`PortalNativeLibrarySpec`):* Hardened HotSpot `.so` bundle (per-group on
-    `PortalRuntimeConfig` or on `PortalIsolateConfig`). Copy-first -> seal (`0500` `.so`, `0400`
-    explicit non-open JPMS adapter JARs supporting multi-adapter `additionalAdapterModules`, reporting
-    caller-supplied paths in errors) -> verify SHA-256 + ELF64 `DT_NEEDED` + Multi-Release
-    `module-info.class`; grants `LANDLOCK_ACCESS_FS_EXECUTE` exclusively on the `0500` staging dir,
-    injects broker-owned `LD_LIBRARY_PATH=<pinned0500Dir>` strictly after stripping injection vars
-    (verified by `PortalLaunchContract.checkMarkers` against `java.library.path` + `0500` owner dir),
-    and scopes `--enable-native-access` to verified adapters (never `ALL-UNNAMED`). Combining with
-    `PortalScratchPolicy.EphemeralDir` enforces `fstatvfs(2)` `ST_NOEXEC` (failing closed with
-    `PortalIsolationException`, removing the scratch dir) because `LANDLOCK_ACCESS_FS_EXECUTE` does not
-    block `dlopen`/`mmap(PROT_EXEC)` under HotSpot W^X.
-- **JDK 25 Leyden Tier A (`-XX:AOTCache`):** `PortalAotCacheAttestation` pins optional `0400`
-  owner-owned `worker.aot` + `.attest` sidecars (`nlink == 1`, `(bundleSha256, javaVmVersion, dev, ino)`,
-  `PathPin.Pinned` `fstat(2)` check, rejecting `jdk.internal.vm.ci` or conflicting env module flags).
+    `Portals.isolate(contract, config)` launches an attested static GraalVM 25 ELF (`UserPrivateGroupTrust`
+    `0775` alignment, `PortalNativeImageElfCheck` `PT_DYNAMIC`/`PT_INTERP`/baseline + opt-in
+    `allowedDependencies`) over FD-3 `AF_UNIX` with `ProcAccess.NONE` pre-exec Landlock and W^X `TSYNC`
+    Seccomp (`allowMmapExec = false`). `fromDigestFile(binaryPath[, digestFile])` (`<= 4 KiB`, strict
+    basename match) + `toBuilder()`. `@PortalNativeEntrypoint` emits zero-reflection dispatchers (static
+    enum switches, compile-time `*_METHOD_ID`/`SCHEMA_FINGERPRINT`, deferred DTOs, `PortalAuxiliaryCodec`,
+    `PortalDeclaredExceptionMapper`). Broker passes `--expected-schema-fingerprint`; 3-arg `PortalNativeWorker.run`
+    fails closed on drift and rejects `typeAdapters`, `@PortalHandle`, `@PortalCallback`, `isolatePerCall`.
+  - *Path B (`PortalNativeLibrarySpec`):* Hardened HotSpot `.so` bundle (copy-first -> seal `0500` `.so`/
+    `0400` non-open JPMS adapter JARs + `additionalAdapterModules` -> verify SHA-256 + ELF64 `DT_NEEDED` +
+    Multi-Release `module-info.class`; `LANDLOCK_ACCESS_FS_EXECUTE` on `0500` dir only; broker-owned
+    `LD_LIBRARY_PATH` after stripping injection vars; `--enable-native-access` scoped to adapters). With
+    `EphemeralDir`, enforces `fstatvfs(2)` `ST_NOEXEC` (removing scratch dir on failure).
+- **JDK 25 Leyden Tier A (`-XX:AOTCache`):** `PortalAotCacheAttestation` pins `0400` `worker.aot` +
+  `.attest` sidecars (`nlink == 1`, `(bundleSha256, javaVmVersion, dev, ino)`, `PathPin.Pinned` `fstat(2)`).
 
 ## Resilience, Observability & Deferred Internal Surface
 
@@ -327,4 +330,4 @@ Treat every reply byte, frame length, enum ordinal, and remote error from a work
   `ExceptionInInitializerError` (`IOException`/`SecurityException` causes) as `COMPLETED` failures
   while VM `Error`s stay fatal. `PortalDenialObservation` streams Landlock/Seccomp audit denials;
   optional `requires static jdk.jfr` emits `WorkerSpawn`, `WorkerRetire`, and `Rpc` events.
-- **Deferred internal building blocks:** `@PortalHandle`, `PortalHandleToken`/`Pin`, `PortalHandles`, and `pipe2` helpers remain `@MazewallInternal`.
+- **Deferred internal building blocks:** `pipe2` helpers remain `@MazewallInternal`.

@@ -265,6 +265,189 @@ internal class RuntimePortalSchemaAndClassfileTest {
         }
     }
 
+    @Test
+    fun `compiles @PortalHandle schemas with zero-diff stateless fingerprint, scoped handleMethodId, and fail-closed rejections`(
+        @TempDir tempDir: Path,
+    ) {
+        val jar = compileJar(tempDir, "handles.jar", handleSchemaSources())
+        URLClassLoader(arrayOf(jar.toUri().toURL()), RuntimePortalSchemaAndClassfileTest::class.java.classLoader).use { loader ->
+            // Zero-diff fingerprint invariant: non-handle contracts hash identically to legacy 3-arg overload
+            val stateless = loader.loadClass("unit.handle.StatelessOnlyService")
+            val statelessSchema = RuntimeSchemaCompiler.compile(stateless)
+            assertFalse(statelessSchema.hasHandles)
+            assertEquals(
+                PortalWireSchema.fingerprint(stateless.name, statelessSchema.descriptor.methods, statelessSchema.descriptor.adapterIds),
+                statelessSchema.fingerprint,
+            )
+
+            // Valid @PortalHandle contract (including orthogonal sibling callback method)
+            val svcA = loader.loadClass("unit.handle.ArchiveServiceA")
+            val svcB = loader.loadClass("unit.handle.ArchiveServiceB")
+            val schemaA = RuntimeSchemaCompiler.compile(svcA)
+            val schemaB = RuntimeSchemaCompiler.compile(svcB)
+            assertTrue(schemaA.hasHandles)
+            assertTrue(schemaA.hasCallbacks)
+            assertEquals(1, schemaA.handles.size)
+            val handleA = schemaA.handles.single()
+            val handleB = schemaB.handles.single()
+            assertEquals(listOf("readEntry"), handleA.methods.map { it.method.name })
+            assertNotEquals(handleA.handleTypeId, handleB.handleTypeId)
+            assertNotEquals(handleA.methods.single().id, handleB.methods.single().id)
+            assertTrue(PortalWireSchema.describe(schemaA.descriptor, workerEnabled = true).contains("handle=unit.handle.ArchiveSession"))
+
+            // Synthesize zero-reflection stub constructor and dispatcher without error
+            val stubCtor = RuntimeCodecClassGenerator.synthesizeStubConstructor(schemaA)
+            val dispatcher = RuntimePortalSynthesizer.synthesizeDispatcher(svcA, schemaA.fingerprint)
+            assertTrue(dispatcher.methodIds.contains(handleA.methods.single().id))
+            assertTrue(stubCtor.type().parameterCount() == 1)
+
+            // Boundary-valid 64 business methods on @PortalHandle
+            val maxMethodsSchema = RuntimeSchemaCompiler.compile(loader.loadClass("unit.handle.MaxMethodsHandleService"))
+            val maxHandle = maxMethodsSchema.handles.single()
+            assertEquals(64, maxHandle.methods.size)
+
+            // Fail-closed schema rejections
+            val rejected =
+                listOf(
+                    "unit.handle.ArchiveSession", // root annotated @PortalHandle
+                    "unit.handle.BadNonCloseableService",
+                    "unit.handle.BadZeroMethodHandleService",
+                    "unit.handle.BadTooManyMethodsHandleService",
+                    "unit.handle.BadParamHandleService",
+                    "unit.handle.BadDtoHandleService",
+                    "unit.handle.BadNullableHandleService",
+                    "unit.handle.BadSubHandleService",
+                    "unit.handle.BadHandleMethodCallbackService",
+                    "unit.handle.BadOpenMethodCallbackService",
+                )
+            for (fqcn in rejected) {
+                assertThrows(IllegalArgumentException::class.java, {
+                    RuntimeSchemaCompiler.compile(loader.loadClass(fqcn))
+                }, "expected RuntimeSchemaCompiler to reject $fqcn")
+            }
+        }
+    }
+
+    private fun handleSchemaSources(): Map<String, String> =
+        mapOf(
+            "org.jspecify.annotations.Nullable" to
+                """
+                package org.jspecify.annotations;
+                import java.lang.annotation.ElementType;
+                import java.lang.annotation.Retention;
+                import java.lang.annotation.RetentionPolicy;
+                import java.lang.annotation.Target;
+                @Retention(RetentionPolicy.RUNTIME)
+                @Target({ElementType.PARAMETER, ElementType.METHOD, ElementType.FIELD, ElementType.RECORD_COMPONENT, ElementType.TYPE_USE})
+                public @interface Nullable {}
+                """.trimIndent(),
+            "unit.handle.StatelessOnlyService" to "package unit.handle; public interface StatelessOnlyService { String ping(String s); }",
+            "unit.handle.PingCallback" to
+                """
+                package unit.handle;
+                import io.mazewall.portal.PortalCallback;
+                @PortalCallback
+                public interface PingCallback { String onPing(String v); }
+                """.trimIndent(),
+            "unit.handle.ArchiveSession" to
+                """
+                package unit.handle;
+                import io.mazewall.portal.PortalHandle;
+                @PortalHandle
+                public interface ArchiveSession extends AutoCloseable {
+                    String readEntry(String name);
+                    @Override void close();
+                }
+                """.trimIndent(),
+            "unit.handle.ArchiveServiceA" to
+                """
+                package unit.handle;
+                public interface ArchiveServiceA {
+                    ArchiveSession open(String path);
+                    String ask(String msg, PingCallback cb);
+                }
+                """.trimIndent(),
+            "unit.handle.ArchiveServiceB" to
+                """
+                package unit.handle;
+                public interface ArchiveServiceB { ArchiveSession open(String path); }
+                """.trimIndent(),
+            "unit.handle.NonCloseableHandle" to
+                """
+                package unit.handle;
+                import io.mazewall.portal.PortalHandle;
+                @PortalHandle
+                public interface NonCloseableHandle { String read(); }
+                """.trimIndent(),
+            "unit.handle.BadNonCloseableService" to "package unit.handle; public interface BadNonCloseableService { NonCloseableHandle open(); }",
+            "unit.handle.BadParamHandleService" to "package unit.handle; public interface BadParamHandleService { void use(ArchiveSession s); }",
+            "unit.handle.HandleHolder" to "package unit.handle; public record HandleHolder(ArchiveSession session) {}",
+            "unit.handle.BadDtoHandleService" to "package unit.handle; public interface BadDtoHandleService { HandleHolder open(); }",
+            "unit.handle.BadNullableHandleService" to
+                """
+                package unit.handle;
+                import org.jspecify.annotations.Nullable;
+                public interface BadNullableHandleService { @Nullable ArchiveSession open(); }
+                """.trimIndent(),
+            "unit.handle.SubHandle" to
+                """
+                package unit.handle;
+                import io.mazewall.portal.PortalHandle;
+                @PortalHandle
+                public interface SubHandle extends AutoCloseable {
+                    ArchiveSession nested();
+                    @Override void close();
+                }
+                """.trimIndent(),
+            "unit.handle.BadSubHandleService" to "package unit.handle; public interface BadSubHandleService { SubHandle open(); }",
+            "unit.handle.HandleWithCb" to
+                """
+                package unit.handle;
+                import io.mazewall.portal.PortalHandle;
+                @PortalHandle
+                public interface HandleWithCb extends AutoCloseable {
+                    String work(PingCallback cb);
+                    @Override void close();
+                }
+                """.trimIndent(),
+            "unit.handle.BadHandleMethodCallbackService" to "package unit.handle; public interface BadHandleMethodCallbackService { HandleWithCb open(); }",
+            "unit.handle.BadOpenMethodCallbackService" to "package unit.handle; public interface BadOpenMethodCallbackService { ArchiveSession open(PingCallback cb); }",
+            "unit.handle.ZeroMethodHandle" to
+                """
+                package unit.handle;
+                import io.mazewall.portal.PortalHandle;
+                @PortalHandle
+                public interface ZeroMethodHandle extends AutoCloseable {
+                    @Override void close();
+                }
+                """.trimIndent(),
+            "unit.handle.BadZeroMethodHandleService" to "package unit.handle; public interface BadZeroMethodHandleService { ZeroMethodHandle open(); }",
+            "unit.handle.SixtyFourMethodHandle" to
+                buildString {
+                    appendLine("package unit.handle;")
+                    appendLine("import io.mazewall.portal.PortalHandle;")
+                    appendLine("@PortalHandle public interface SixtyFourMethodHandle extends AutoCloseable {")
+                    for (i in 0 until 64) {
+                        appendLine("    int m$i();")
+                    }
+                    appendLine("    @Override void close();")
+                    appendLine("}")
+                },
+            "unit.handle.MaxMethodsHandleService" to "package unit.handle; public interface MaxMethodsHandleService { SixtyFourMethodHandle open(); }",
+            "unit.handle.SixtyFiveMethodHandle" to
+                buildString {
+                    appendLine("package unit.handle;")
+                    appendLine("import io.mazewall.portal.PortalHandle;")
+                    appendLine("@PortalHandle public interface SixtyFiveMethodHandle extends AutoCloseable {")
+                    for (i in 0 until 65) {
+                        appendLine("    int m$i();")
+                    }
+                    appendLine("    @Override void close();")
+                    appendLine("}")
+                },
+            "unit.handle.BadTooManyMethodsHandleService" to "package unit.handle; public interface BadTooManyMethodsHandleService { SixtyFiveMethodHandle open(); }",
+        )
+
     private class LoopbackWireBroker(
         private val dispatcher: RuntimePortalSynthesizer.SynthesizedDispatcher,
         private val impl: Any,

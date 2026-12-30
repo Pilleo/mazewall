@@ -8,6 +8,8 @@ import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.platform.socket.SocketManager
+import io.mazewall.portal.internal.BrokerHandleCallHooks
+import io.mazewall.portal.internal.BrokerHandleRegistry
 import io.mazewall.portal.internal.BrokerObservation
 import io.mazewall.portal.internal.BrokerRegistries
 import io.mazewall.portal.internal.BrokerRuntimeState
@@ -25,6 +27,8 @@ import io.mazewall.portal.internal.PortalLifecycleCounters
 import io.mazewall.portal.internal.PortalOperationOwner
 import io.mazewall.portal.internal.PortalRecycleCoordinator
 import io.mazewall.portal.internal.PortalWorkerLaunchHandle
+import io.mazewall.portal.internal.ProcessBrokerHandleDeps
+import io.mazewall.portal.internal.ProcessBrokerHandleSupport
 import io.mazewall.portal.internal.ProcessBrokerLifecycleCoordinator
 import io.mazewall.portal.internal.ProcessBrokerLifecycleDeps
 import io.mazewall.portal.internal.ProcessBrokerReplyCalls
@@ -49,6 +53,7 @@ import io.mazewall.portal.spi.PortalWorkerLaunch
 import io.mazewall.portal.spi.ProcessBrokerLifecycle
 import io.mazewall.portal.spi.openGrantedRead
 import io.mazewall.portal.wire.PortalCallbackSpec
+import io.mazewall.portal.wire.PortalHandleStubFactory
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalRequestWriter
 import io.mazewall.portal.wire.PortalWireBroker
@@ -61,7 +66,6 @@ import java.nio.file.Path
 import java.util.Collections
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import java.util.logging.Logger
@@ -78,7 +82,7 @@ import java.util.logging.Logger
  */
 @MazewallInternal
 public class ProcessBroker internal constructor(
-    private val limits: PortalRuntimeLimits = PortalRuntimeLimits(),
+    internal val limits: PortalRuntimeLimits = PortalRuntimeLimits(),
     sockets: SocketManager = LazyLinuxSocketManager,
     launcher: ProcessLauncher = RealProcessLauncher,
     workerClasspath: String = defaultPortalWorkerClasspath(),
@@ -140,7 +144,7 @@ public class ProcessBroker internal constructor(
     private val cgroupController: PortalCgroupController = RealPortalCgroupController
 
     private val nextId = AtomicInteger(1)
-    private val idle = ArrayBlockingQueue<WorkerSlot>(limits.workers)
+    internal val idle = ArrayBlockingQueue<WorkerSlot>(limits.workers)
     private val rejectFailedAdmission: () -> Unit = {
         // The runtime's stateful gate owns the public state-loss outcome.
         if (policy.instanceMode != PortalInstanceMode.STATEFUL_SINGLETON) {
@@ -157,7 +161,7 @@ public class ProcessBroker internal constructor(
     private val spawned = AtomicInteger(0)
 
     /** Every live slot (idle AND checked-out), so [close] can destroy mid-call workers too. */
-    private val registries = BrokerRegistries(
+    internal val registries = BrokerRegistries(
         idle = idle,
         trackedSlots = Collections.newSetFromMap(ConcurrentHashMap()),
         provisionalSlots = Collections.newSetFromMap(ConcurrentHashMap()),
@@ -175,6 +179,13 @@ public class ProcessBroker internal constructor(
     private val deathDispatcher = PortalDeathDispatcher(logger)
     private val lifecycleCounters = PortalLifecycleCounters()
     private val startupRetirement = StartupRetirement(effectiveSockets, cgroupController, logger)
+    internal val handleRegistry =
+        BrokerHandleRegistry(
+            limits = limits,
+            isolationGroup = isolationGroup,
+            logger = logger,
+            onEpochRetired = { multiplexedPool?.signalAvailable() },
+        )
     private val slotDestroyer = SlotDestroyer(
         effectiveSockets,
         cgroupController,
@@ -184,8 +195,9 @@ public class ProcessBroker internal constructor(
         { report -> observationRef.updateAndGet { it.copy(crashCount = it.crashCount + 1L, oomKillCount = if (report.oomKilled) it.oomKillCount + 1L else it.oomKillCount, lastCrash = report) } },
         isolationGroup,
         onDeathObserved = deathDispatcher::publish,
+        onEpochRetired = handleRegistry::retireEpoch,
     )
-    private val workerOwnership: WorkerOwnership = WorkerOwnership(
+    internal val workerOwnership: WorkerOwnership = WorkerOwnership(
         policy = policy,
         registries = registries,
         destroyer = slotDestroyer,
@@ -197,7 +209,7 @@ public class ProcessBroker internal constructor(
             multiplexedPool?.signalAvailable()
         },
         logger = logger,
-    )
+    ).also { it.attachHandleRegistry(handleRegistry) }
     private val startupHandshake = StartupHandshake(
         workerProfile = workerProfile,
         launchContract = launchContract,
@@ -241,11 +253,20 @@ public class ProcessBroker internal constructor(
     private val recycleCoordinator: PortalRecycleCoordinator =
         PortalRecycleCoordinator(limits, registries, workerOwnership, rejectFailedAdmission, {
             lifecycleCoordinator.spawnWorker()
-        }, { runtimeState.lifecycle }, logger, counters = lifecycleCounters).also(workerOwnership::attachRecycleCoordinator)
+        }, { runtimeState.lifecycle }, logger, counters = lifecycleCounters).also {
+            workerOwnership.attachRecycleCoordinator(it)
+            it.attachHandleRegistry(handleRegistry)
+        }
     private val elasticScaler: PortalElasticScaler =
-        PortalElasticScaler(limits, registries, workerOwnership, recycleCoordinator, counters = lifecycleCounters, spawnFromZeroFn = {
-            lifecycleCoordinator.spawnWorker(scaleFromZero = true)
-        }).also(recycleCoordinator::attachElasticScaler)
+        PortalElasticScaler(
+            limits,
+            registries,
+            workerOwnership,
+            recycleCoordinator,
+            counters = lifecycleCounters,
+            spawnFromZeroFn = { lifecycleCoordinator.spawnWorker(scaleFromZero = true) },
+            hasActiveHandles = handleRegistry::hasActiveHandles,
+        ).also(recycleCoordinator::attachElasticScaler)
     private val protocolViolationHandler: (WorkerSlot, String) -> Unit = { slot, reason ->
         markSlotProtocolViolation(slot, reason)
         val _ = observationRef.updateAndGet { it.copy(protocolViolationCount = it.protocolViolationCount + 1L) }
@@ -259,13 +280,44 @@ public class ProcessBroker internal constructor(
             rejectFailedAdmission,
             protocolViolationHandler,
         )
-    private val callContext =
+    private val callContext: io.mazewall.portal.internal.BrokerCallContext =
         newBrokerCallContext(this, policy, nextId, recycleCoordinator::checkoutWorker, workerOwnership, slotDestroyer, multiplexedPool) { timing ->
             observationRef.updateAndGet { it.copy(invocation = timing) }
         }.withReleaseAfterCall(recycleCoordinator::releaseAfterCall)
             .withIsolationGroup(isolationGroup)
             .withProtocolViolationHandler(protocolViolationHandler)
             .withCallbackBounds(ResolvedCallbackBounds.from(limits))
+            .withHandleHooks(
+                BrokerHandleCallHooks(
+                    checkoutPinnedSlot = { epoch, tenant, deadline -> handleSupport.checkoutPinnedSlot(epoch, tenant, deadline) },
+                    releaseAfterHandleRelease = recycleCoordinator::releaseAfterHandleRelease,
+                    lookupPinnedSlot = { epoch -> handleRegistry.entryForEpoch(epoch)?.slot },
+                    isEpochLive = handleRegistry::isEpochLive,
+                    tenantOfSlot = recycleCoordinator::tenantOf,
+                    isTenantLeasePolicy = limits.recyclePolicy is PortalRecyclePolicy.TenantLease,
+                    onMultiplexedPermitReleased = handleRegistry::onSlotReturnedToIdle,
+                ),
+            )
+    private val handleSupport: ProcessBrokerHandleSupport =
+        ProcessBrokerHandleSupport(
+            ProcessBrokerHandleDeps(
+                broker = this,
+                limits = limits,
+                policy = policy,
+                registries = registries,
+                admission = admission,
+                callContext = callContext,
+                workerOwnership = workerOwnership,
+                recycleCoordinator = recycleCoordinator,
+                handleRegistry = handleRegistry,
+                rejectFailedAdmission = rejectFailedAdmission,
+                ownedWireCopies = OWNED_WIRE_COPIES,
+                newRequestWriter = ::newRequestWriter,
+                isBrokerRunning = { runtimeState.lifecycle == ProcessBrokerLifecycle.Running },
+                isolationGroup = isolationGroup,
+                logger = logger,
+            ),
+        )
     internal val replies =
         ProcessBrokerReplyCalls(
             broker = this,
@@ -295,6 +347,7 @@ public class ProcessBroker internal constructor(
                 startupRetirement = startupRetirement,
                 recycleCoordinator = recycleCoordinator,
                 elasticScaler = elasticScaler,
+                handleRegistry = handleRegistry,
                 multiplexedPool = multiplexedPool,
                 generationCaptures = generationCaptures,
                 deathDispatcher = deathDispatcher,
@@ -314,18 +367,11 @@ public class ProcessBroker internal constructor(
         lifecycleCoordinator.start()
     }
 
-    /** Test/diagnostics view of live (tracked) worker slots. */
-    internal fun trackedWorkers(): Int = registries.trackedSlots.size
-
     @MazewallInternal
     public fun idleSize(): Int = idle.size
 
     @MazewallInternal
     public fun lifecycleState(): ProcessBrokerLifecycle = runtimeState.lifecycle
-
-    internal fun provisionalWorkers(): Int = registries.provisionalSlots.size + registries.provisionalAttempts.size
-
-    internal fun isRestartCooldownActive(): Boolean = workerOwnership.isRestartCooldownActive()
 
     public fun echo(text: String): String {
         val payload = text.toByteArray(StandardCharsets.UTF_8)
@@ -454,6 +500,60 @@ public class ProcessBroker internal constructor(
             OutboundBlobRequest(method, granted, encode, maxBulkOutputBytes, callbacks),
         )
 
+    /** Generated entry for opening a `@PortalHandle` bound to the serving worker's epoch. */
+    @MazewallInternal
+    public override fun <H : AutoCloseable> invokeHandleOpen(
+        method: PortalMethod,
+        handleTypeId: Int,
+        handleContractName: String,
+        vararg granted: Capability.ReadFd,
+        encode: ((PortalRequestWriter) -> Unit)?,
+        factory: PortalHandleStubFactory<H>,
+    ): H = handleSupport.invokeHandleOpen(method, handleContractName, granted, encode, factory)
+
+    /** Generated entry for a 0-argument `@PortalHandle` RPC pinned to [pin]'s worker epoch. */
+    @MazewallInternal
+    public override fun <T> invokePinnedValidated(
+        pin: PortalHandlePin,
+        method: PortalMethod,
+        vararg granted: Capability.ReadFd,
+        replyProfile: ReplyBudgetProfile,
+        decodeReply: (ByteArray) -> T,
+    ): T = handleSupport.invokePinnedValidated(pin, method, granted, replyProfile, decodeReply)
+
+    /** Generated entry for an encoded `@PortalHandle` RPC pinned to [pin]'s worker epoch. */
+    @MazewallInternal
+    public override fun <T> invokePinnedEncoded(
+        pin: PortalHandlePin,
+        method: PortalMethod,
+        vararg granted: Capability.ReadFd,
+        replyProfile: ReplyBudgetProfile,
+        encode: (PortalRequestWriter) -> Unit,
+        decodeReply: (ByteArray) -> T,
+    ): T = handleSupport.invokePinnedEncoded(pin, method, granted, replyProfile, encode, decodeReply)
+
+    /** Generated entry for a DTO-returning `@PortalHandle` RPC pinned to [pin]'s worker epoch. */
+    @MazewallInternal
+    public override fun <T> invokePinnedReconstructed(
+        pin: PortalHandlePin,
+        method: PortalMethod,
+        vararg granted: Capability.ReadFd,
+        encode: ((PortalRequestWriter) -> Unit)?,
+        decodeReply: (ByteArray) -> (() -> T),
+    ): T = handleSupport.invokePinnedReconstructed(pin, method, granted, encode, decodeReply)
+
+    /** Generated entry for an outbound `PortalBlob`-returning `@PortalHandle` RPC pinned to [pin]'s worker epoch. */
+    @Suppress("MissingUseCall") // SUPPRESSION-RATIONALE: [ownership-transfer] Returned PortalBlob transfers ownership to the caller.
+    @MazewallInternal
+    @MazewallExperimental
+    public override fun invokePinnedOutboundBlob(
+        pin: PortalHandlePin,
+        method: PortalMethod,
+        vararg granted: Capability.ReadFd,
+        encode: ((PortalRequestWriter) -> Unit)?,
+        maxBulkOutputBytes: Long,
+    ): PortalBlob = handleSupport.invokePinnedOutboundBlob(pin, method, granted, encode, maxBulkOutputBytes)
+
     /** Creates a bounded request writer honoring this broker's configured request payload limit. */
     public fun newRequestWriter(): PortalRequestWriter = PortalRequestWriter(maxBytes = limits.maxRequestBytes)
 
@@ -485,11 +585,6 @@ public class ProcessBroker internal constructor(
         return openGrantedRead(root.directory, relative, provenance, expectedRootIdentity = root.identity)
     }
 
-    internal fun sleep(millis: Int) {
-        val buf = byteArrayOf((millis ushr 24).toByte(), (millis ushr 16).toByte(), (millis ushr 8).toByte(), millis.toByte())
-        val _ = call(PortalMethod.Sleep, buf, emptyList())
-    }
-
     @MazewallInternal
     public fun spawnedWorkers(): Int = spawned.get()
 
@@ -507,12 +602,6 @@ public class ProcessBroker internal constructor(
 
     internal val cgroupUsage: List<PortalCgroupUsage>
         get() = registries.trackedSlots.mapNotNull { slot -> slot.direct?.cgroup?.let(cgroupController::sample) }.sortedBy { it.directory }
-
-    internal fun crashIdleWorkerProcess() {
-        val slot = idle.poll(limits.callTimeoutMs, TimeUnit.MILLISECONDS) ?: throw PortalCallException("no idle worker to crash")
-        slot.process.terminate()
-        idle.put(slot)
-    }
 
     internal fun call(
         method: PortalMethod,

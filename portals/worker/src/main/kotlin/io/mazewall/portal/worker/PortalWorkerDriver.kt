@@ -10,13 +10,16 @@ import io.mazewall.portal.Capability
 import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalCallbackLimits
 import io.mazewall.portal.spi.PortalFrame
+import io.mazewall.portal.spi.PortalInternalMethods
 import io.mazewall.portal.spi.PortalPayload
 import io.mazewall.portal.spi.PortalPeerClosedException
 import io.mazewall.portal.spi.PortalRemoteFailureCodec
 import io.mazewall.portal.spi.PortalWorkerArgs
 import io.mazewall.portal.wire.PortalAuxiliaryDescriptors
+import io.mazewall.portal.wire.PortalHandleTableScope
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalWorkerCallbackSink
+import io.mazewall.portal.wire.WorkerHandleTable
 
 internal sealed interface PortalWorkerReceive {
     data class Frame(
@@ -58,6 +61,11 @@ internal fun interface PortalWorkerDispatcher {
         capabilities: List<Capability.ReadFd>,
         callbackSink: PortalWorkerCallbackSink?,
     ): ByteArray = dispatch(method, payload, capabilities)
+
+    fun releaseHandles(
+        table: WorkerHandleTable,
+        payload: ByteArray,
+    ): ByteArray = PortalHandleTableScope.handleReleasePayload(table, payload)
 }
 
 /** Authoritative worker loop supporting sequential (`maxConcurrency == 1`) and opt-in multiplexed dispatch. */
@@ -66,12 +74,18 @@ internal class PortalWorkerDriver(
     private val dispatcher: PortalWorkerDispatcher,
     private val maxConcurrency: Int = 1,
     private val callbackLimits: PortalCallbackLimits = PortalCallbackLimits.defaults(),
+    private val maxHandles: Int = PortalWorkerArgs.DEFAULT_MAX_HANDLES_PER_WORKER,
 ) {
     init {
         require(maxConcurrency in 1..PortalWorkerArgs.MAX_CONCURRENCY_PER_WORKER) {
             "portal worker maxConcurrency must be in 1..${PortalWorkerArgs.MAX_CONCURRENCY_PER_WORKER}"
         }
+        require(maxHandles in 1..PortalWorkerArgs.MAX_HANDLES_PER_WORKER_LIMIT) {
+            "portal worker maxHandles must be in 1..${PortalWorkerArgs.MAX_HANDLES_PER_WORKER_LIMIT}"
+        }
     }
+
+    private val handleTable = WorkerHandleTable(maxEntries = maxHandles)
 
     constructor(
         transport: PortalWorkerTransport,
@@ -105,12 +119,16 @@ internal class PortalWorkerDriver(
                         dispatcher = dispatcher,
                         maxConcurrency = maxConcurrency,
                         callbackLimits = callbackLimits,
+                        handleTable = handleTable,
                         isStopped = { state == PortalWorkerState.Stopped },
                         markStopped = { state = PortalWorkerState.Stopped },
                     ).run()
                 }
             },
-            cleanup = { attempt(transport::retire) },
+            cleanup = {
+                attempt(handleTable::close)
+                attempt(transport::retire)
+            },
         )
     }
 
@@ -154,16 +172,9 @@ internal class PortalWorkerDriver(
         val outcome =
             FailureBoundary.runCatchingAll(
                 action = {
-                    PortalAuxiliaryDescriptors.withScope(auxScope) {
-                        WorkerDispatchOutcome.Succeeded(
-                            dispatcher.dispatchWithCallbacks(
-                                dispatch.request.method,
-                                dispatch.request.payload.unsafeBytes(),
-                                received.capabilities,
-                                callbackSession,
-                            ),
-                        )
-                    }
+                    WorkerDispatchOutcome.Succeeded(
+                        invokeSequentialMethod(dispatch, received.capabilities, auxScope, callbackSession),
+                    )
                 },
                 onFailure = { failure -> WorkerDispatchOutcome.Failed(PortalWorkerFailureEncoder.unwrapInvocation(failure)) },
             )
@@ -197,6 +208,28 @@ internal class PortalWorkerDriver(
                 }
             }
         sendSequentialReply(dispatchEvent)
+    }
+
+    private fun invokeSequentialMethod(
+        dispatch: PortalWorkerTransition.Dispatch,
+        capabilities: List<Capability.ReadFd>,
+        auxScope: PortalAuxiliaryDescriptors.WorkerScope,
+        callbackSession: PortalWorkerCallbackSession?,
+    ): ByteArray {
+        if (dispatch.request.method == PortalInternalMethods.HANDLE_RELEASE) {
+            require(capabilities.isEmpty()) { "HANDLE_RELEASE must not carry file descriptors" }
+            return dispatcher.releaseHandles(handleTable, dispatch.request.payload.unsafeBytes())
+        }
+        return PortalHandleTableScope.withTable(handleTable) {
+            PortalAuxiliaryDescriptors.withScope(auxScope) {
+                dispatcher.dispatchWithCallbacks(
+                    dispatch.request.method,
+                    dispatch.request.payload.unsafeBytes(),
+                    capabilities,
+                    callbackSession,
+                )
+            }
+        }
     }
 
     private fun sendSequentialReply(dispatchEvent: PortalWorkerEvent) {

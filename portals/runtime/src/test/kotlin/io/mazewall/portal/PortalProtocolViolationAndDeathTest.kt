@@ -204,7 +204,7 @@ class PortalProtocolViolationAndDeathTest {
                         method = PortalMethod.Echo,
                         payload = byteArrayOf(1),
                         fds = emptyList(),
-                        decodeReply = { throw IllegalStateException("ordinary host exception") },
+                        decodeReply = { _, _ -> throw IllegalStateException("ordinary host exception") },
                         deadline = io.mazewall.platform.lifecycle.Deadline
                             .afterMillis(5_000L),
                         replyLease = null,
@@ -241,7 +241,7 @@ class PortalProtocolViolationAndDeathTest {
                         method = PortalMethod.Echo,
                         payload = byteArrayOf(2),
                         fds = emptyList(),
-                        decodeReply = {
+                        decodeReply = { _, _ ->
                             PortalProtocolViolation.report("mux semantic violation")
                             "unreachable"
                         },

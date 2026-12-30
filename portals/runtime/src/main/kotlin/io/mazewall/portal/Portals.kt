@@ -10,6 +10,7 @@ import io.mazewall.portal.internal.PortalBrokerPolicy
 import io.mazewall.portal.internal.PortalCallDeadline
 import io.mazewall.portal.internal.PortalRequestByteBudget
 import io.mazewall.portal.internal.PortalStatefulInvocationGate
+import io.mazewall.portal.internal.ScopedWireBroker
 import io.mazewall.portal.spi.PortalGrantIssuer
 import io.mazewall.portal.spi.PortalGrantProvenance
 import io.mazewall.portal.spi.PortalGrantTransfer
@@ -19,12 +20,8 @@ import io.mazewall.portal.spi.schema.BoundaryTypes
 import io.mazewall.portal.spi.schema.PortalGenericTypeResolver
 import io.mazewall.portal.spi.schema.RuntimeCodecClassGenerator
 import io.mazewall.portal.spi.schema.RuntimeSchemaCompiler
-import io.mazewall.portal.wire.PortalCallbackSpec
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalReplyBudget
-import io.mazewall.portal.wire.PortalRequestWriter
-import io.mazewall.portal.wire.PortalWireBroker
-import io.mazewall.portal.wire.ReplyBudgetProfile
 import java.io.File
 import java.nio.file.Path
 import java.util.Collections
@@ -257,6 +254,12 @@ public object Portals {
         require(config.nativeImage == null || !schema.hasCallbacks) {
             "@PortalCallback contracts are not supported with GraalVM Native Image workers (PortalIsolateConfig.nativeImage) yet: ${contract.name}"
         }
+        require(config.nativeImage == null || !schema.hasHandles) {
+            "@PortalHandle contracts are not supported with GraalVM Native Image workers (PortalIsolateConfig.nativeImage): ${contract.name}"
+        }
+        require(!schema.hasHandles || config.limits.recyclePolicy !is PortalRecyclePolicy.OneShot) {
+            "PortalRecyclePolicy.OneShot is incompatible with @PortalHandle contracts because handles require worker affinity across calls: ${contract.name}"
+        }
         val resolved = resolveWorkerClasspath(contract, implementationClassName, config)
         val stubConstructor = RuntimeCodecClassGenerator.synthesizeStubConstructor(schema)
         val runtimeLaunch =
@@ -286,6 +289,7 @@ public object Portals {
                 effectiveLimits = effectiveLimits,
                 issuer = issuer,
                 denials = denials,
+                hasHandles = schema.hasHandles,
             )
         val wireBroker =
             IsolatedPortalWireBroker(
@@ -335,13 +339,14 @@ public object Portals {
     private fun resolveEffectiveLimits(
         schema: io.mazewall.portal.spi.schema.RuntimeServiceSchema,
         config: PortalIsolateConfig,
-    ): PortalRuntimeLimits =
-        when (config.containmentPolicy) {
+    ): PortalRuntimeLimits {
+        val allMethods = schema.methods + schema.handles.flatMap { it.methods }
+        return when (config.containmentPolicy) {
             PortalContainmentPolicy.CrossPlatformDevOnly -> {
                 require(config.grantRoots.isEmpty) {
                     "PortalContainmentPolicy.CrossPlatformDevOnly does not support non-empty PortalGrantRoots"
                 }
-                require(schema.methods.none { method -> method.parameters.any { it.kind is BoundaryTypes.Kind.ReadFd } }) {
+                require(allMethods.none { method -> method.parameters.any { it.kind is BoundaryTypes.Kind.ReadFd } }) {
                     "PortalContainmentPolicy.CrossPlatformDevOnly does not support Capability.ReadFd contract parameters"
                 }
                 config.limits.copy(maxCapabilities = 0)
@@ -350,7 +355,7 @@ public object Portals {
             PortalContainmentPolicy.LinuxContainerSeccompOnly,
             -> {
                 val hasAuxiliaryParams =
-                    schema.methods.any { method ->
+                    allMethods.any { method ->
                         method.replyKind is BoundaryTypes.Kind.Blob ||
                             method.parameters.any {
                                 it.kind is BoundaryTypes.Kind.Blob ||
@@ -364,15 +369,18 @@ public object Portals {
                 }
             }
         }
+    }
 
-    private fun scopedSlotsByMethodId(schema: io.mazewall.portal.spi.schema.RuntimeServiceSchema): Map<Int, List<PortalGrantRootId?>> =
-        schema.methods.associate { method ->
+    private fun scopedSlotsByMethodId(schema: io.mazewall.portal.spi.schema.RuntimeServiceSchema): Map<Int, List<PortalGrantRootId?>> {
+        val allMethods = schema.methods + schema.handles.flatMap { it.methods }
+        return allMethods.associate { method ->
             val roots =
                 method.parameters
                     .filter { it.kind is BoundaryTypes.Kind.ReadFd }
                     .map { it.grantRoot?.let(::PortalGrantRootId) }
             method.id to if (roots.all { it == null }) emptyList() else roots
         }
+    }
 
     private const val PORTAL_HANDLE_ANNOTATION: String = "io.mazewall.portal.PortalHandle"
     private const val PORTAL_CALLBACK_ANNOTATION: String = "io.mazewall.portal.PortalCallback"
@@ -423,6 +431,7 @@ public object Portals {
         effectiveLimits: PortalRuntimeLimits,
         issuer: PortalGrantIssuer,
         denials: PortalDenialReader,
+        hasHandles: Boolean,
     ): IsolatedBrokerOwner {
         val audit = config.options.observation?.let { PortalAuditMonitor(it, denials) }
         val policy =
@@ -441,6 +450,7 @@ public object Portals {
                 containmentPolicy = config.containmentPolicy,
                 additionalJdkModules = config.additionalJdkModules,
                 expectedNativeSchemaFingerprint = expectedNativeSchemaFingerprint,
+                hasHandles = hasHandles,
             )
         val modulePathString = resolved?.modulePath.orEmpty().joinToString(File.pathSeparator) { it.toString() }
         return IsolatedBrokerOwner(
@@ -470,110 +480,12 @@ public object Portals {
         private val contractName: String,
         private val grantIssuer: PortalGrantIssuer,
         private val scopedSlotsByMethodId: Map<Int, List<PortalGrantRootId?>>,
-    ) : PortalWireBroker {
+    ) : ScopedWireBroker() {
         private val transfers = ConcurrentHashMap<Int, PortalGrantTransfer>()
 
-        override fun <T> invokeValidated(
+        override fun <T> withCallScope(
             method: PortalMethod,
-            payload: ByteArray,
-            vararg granted: Capability.ReadFd,
-            decodeReply: (ByteArray) -> T,
-        ): T = invokeValidated(method, payload, *granted, replyProfile = ReplyBudgetProfile.STRUCTURED, decodeReply = decodeReply)
-
-        override fun <T> invokeValidated(
-            method: PortalMethod,
-            payload: ByteArray,
-            vararg granted: Capability.ReadFd,
-            replyProfile: ReplyBudgetProfile,
-            decodeReply: (ByteArray) -> T,
-        ): T =
-            withCallScope(method) { broker ->
-                broker.invokeValidated(method, payload, *granted, replyProfile = replyProfile, decodeReply = decodeReply)
-            }
-
-        override fun <T> invokeEncoded(
-            method: PortalMethod,
-            vararg granted: Capability.ReadFd,
-            encode: (PortalRequestWriter) -> Unit,
-            decodeReply: (ByteArray) -> T,
-        ): T = invokeEncoded(method, *granted, replyProfile = ReplyBudgetProfile.STRUCTURED, encode = encode, decodeReply = decodeReply)
-
-        override fun <T> invokeEncoded(
-            method: PortalMethod,
-            vararg granted: Capability.ReadFd,
-            replyProfile: ReplyBudgetProfile,
-            encode: (PortalRequestWriter) -> Unit,
-            decodeReply: (ByteArray) -> T,
-        ): T =
-            withCallScope(method) { broker ->
-                broker.invokeEncoded(method, *granted, replyProfile = replyProfile, encode = encode, decodeReply = decodeReply)
-            }
-
-        override fun <T> invokeReconstructed(
-            method: PortalMethod,
-            vararg granted: Capability.ReadFd,
-            encode: ((PortalRequestWriter) -> Unit)?,
-            decodeReply: (ByteArray) -> (() -> T),
-        ): T =
-            withCallScope(method) { broker ->
-                broker.invokeReconstructed(method, *granted, encode = encode, decodeReply = decodeReply)
-            }
-
-        // SUPPRESSION-RATIONALE: [ownership-transfer] Returned PortalBlob transfers ownership to the caller.
-        @Suppress("MissingUseCall")
-        @io.mazewall.enforcer.api.MazewallExperimental
-        override fun invokeOutboundBlob(
-            method: PortalMethod,
-            vararg granted: Capability.ReadFd,
-            encode: ((PortalRequestWriter) -> Unit)?,
-            maxBulkOutputBytes: Long,
-        ): PortalBlob =
-            withCallScope(method) { broker ->
-                broker.invokeOutboundBlob(method, *granted, encode = encode, maxBulkOutputBytes = maxBulkOutputBytes)
-            }
-
-        override fun <T> invokeWithCallbacks(
-            method: PortalMethod,
-            vararg granted: Capability.ReadFd,
-            replyProfile: ReplyBudgetProfile,
-            encode: ((PortalRequestWriter) -> Unit)?,
-            callbacks: PortalCallbackSpec,
-            decodeReply: (ByteArray) -> T,
-        ): T =
-            withCallScope(method) { broker ->
-                broker.invokeWithCallbacks(
-                    method = method,
-                    granted = granted,
-                    replyProfile = replyProfile,
-                    encode = encode,
-                    callbacks = callbacks,
-                    decodeReply = decodeReply,
-                )
-            }
-
-        // SUPPRESSION-RATIONALE: [ownership-transfer] Returned PortalBlob transfers ownership to the caller.
-        @Suppress("MissingUseCall")
-        @io.mazewall.enforcer.api.MazewallExperimental
-        override fun invokeOutboundBlobWithCallbacks(
-            method: PortalMethod,
-            vararg granted: Capability.ReadFd,
-            encode: ((PortalRequestWriter) -> Unit)?,
-            maxBulkOutputBytes: Long,
-            callbacks: PortalCallbackSpec,
-        ): PortalBlob =
-            withCallScope(method) { broker ->
-                broker.invokeOutboundBlobWithCallbacks(
-                    method = method,
-                    granted = granted,
-                    encode = encode,
-                    maxBulkOutputBytes = maxBulkOutputBytes,
-                    callbacks = callbacks,
-                )
-            }
-
-        private inline fun <T> withCallScope(
-            method: PortalMethod,
-            crossinline action: (ProcessBroker) -> T,
+            action: (ProcessBroker) -> T,
         ): T {
             owner.assertOpen()
             val deadline = PortalCallDeadline.effectiveDeadline(limits.callTimeoutMs)

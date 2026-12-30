@@ -368,6 +368,7 @@ internal object RuntimeCallbackHostEmitter {
                 cb.areturn()
             }
             Kind.Blob -> error("PortalBlob is not supported as a @PortalCallback return")
+            is Kind.HandleT -> error("@PortalHandle is not supported as a @PortalCallback return")
             is Kind.Value -> {
                 emitBox(cb, cbMethod.method.returnType)
                 val returnSlot = cb.allocateLocal(TypeKind.REFERENCE)

@@ -435,7 +435,7 @@ internal class PortalsTypedCallbackIntegrationTest {
                     method = PortalMethod.Echo,
                     payload = byteArrayOf(1),
                     fds = emptyList(),
-                    decodeReply = { bytes -> bytes.size },
+                    decodeReply = { _, bytes -> bytes.size },
                     deadline = Deadline.afterMillis(5_000L),
                     replyLease = null,
                     callbackSpec = null,
@@ -467,7 +467,7 @@ internal class PortalsTypedCallbackIntegrationTest {
                         method = PortalMethod.Echo,
                         payload = byteArrayOf(1),
                         fds = emptyList(),
-                        decodeReply = { String(it) },
+                        decodeReply = { _, bytes -> String(bytes) },
                         deadline = Deadline.afterMillis(5_000L),
                         replyLease = null,
                         callbackSpec =

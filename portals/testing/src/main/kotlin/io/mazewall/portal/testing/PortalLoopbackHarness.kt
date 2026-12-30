@@ -119,6 +119,9 @@ public class PortalLoopbackHarness<S : Any> private constructor(
     public val protocolViolationCount: Long
         get() = broker.protocolViolations.get()
 
+    public val activeHandleCount: Int
+        get() = broker.activeHandleCount
+
     public val recordedFrames: List<PortalLoopbackFrameRecord>
         get() = broker.snapshotFrames()
 
@@ -138,8 +141,8 @@ public class PortalLoopbackHarness<S : Any> private constructor(
         broker.pendingFault.compareAndSet(PortalLoopbackFault.StateLost, null)
     }
 
-    /** Advances [workerEpoch], causing any previously minted [PortalHandlePin] to fail closed as stale. */
-    public fun simulateWorkerRestart(): Int = broker.epoch.incrementAndGet()
+    /** Advances [workerEpoch], closes active worker handles, and invalidates host [PortalHandlePin]s. */
+    public fun simulateWorkerRestart(): Int = broker.simulateWorkerRestart()
 
     /** Opens a read-only regular file capability for passing into loopback contract calls. */
     public fun openReadOnly(path: Path): Capability.ReadFd {
@@ -156,15 +159,21 @@ public class PortalLoopbackHarness<S : Any> private constructor(
     public fun createHandlePin(
         slotId: Int,
         onClose: (PortalHandleToken) -> Unit = {},
-    ): PortalHandlePin =
-        PortalHandlePin(
-            token = PortalHandleToken.pack(workerEpoch, slotId),
-            currentEpoch = { workerEpoch },
-            onClose = onClose,
+    ): PortalHandlePin {
+        val pinnedEpoch = workerEpoch
+        return PortalHandlePin(
+            token = PortalHandleToken.pack(pinnedEpoch, slotId),
+            isolationGroup = broker.groupId,
+            contractName = "LoopbackHandle",
+            ownerTenantId = null,
+            isEpochLive = { workerEpoch == pinnedEpoch && !broker.closed.get() },
+            onReleaseSync = onClose,
+            onReleaseDeferred = onClose,
         )
+    }
 
     override fun close() {
-        broker.closed.set(true)
+        broker.close()
         workerLoader?.close()
     }
 
@@ -195,6 +204,7 @@ public class PortalLoopbackHarness<S : Any> private constructor(
                 replyRuntimeBytes = replyRuntimeBytes,
                 callTimeoutMs = PortalLoopbackOptions.DEFAULT_CALL_TIMEOUT_MS,
                 callbackLimits = PortalCallbackLimits.defaults(),
+                maxHandlesPerWorker = PortalLoopbackOptions.DEFAULT_MAX_HANDLES_PER_WORKER,
             )
 
         /**
@@ -215,6 +225,7 @@ public class PortalLoopbackHarness<S : Any> private constructor(
                 replyRuntimeBytes = maxOf(options.maxTotalReplyBytes, RuntimePortalSynthesizer.DEFAULT_REPLY_RUNTIME_BYTES),
                 callTimeoutMs = options.callTimeoutMs,
                 callbackLimits = options.callbackLimits,
+                maxHandlesPerWorker = options.maxHandlesPerWorker,
             )
 
         /**
@@ -244,6 +255,7 @@ public class PortalLoopbackHarness<S : Any> private constructor(
                 replyRuntimeBytes = replyRuntimeBytes,
                 callTimeoutMs = PortalLoopbackOptions.DEFAULT_CALL_TIMEOUT_MS,
                 callbackLimits = PortalCallbackLimits.defaults(),
+                maxHandlesPerWorker = PortalLoopbackOptions.DEFAULT_MAX_HANDLES_PER_WORKER,
             )
         }
 
@@ -269,6 +281,7 @@ public class PortalLoopbackHarness<S : Any> private constructor(
                 replyRuntimeBytes = maxOf(options.maxTotalReplyBytes, RuntimePortalSynthesizer.DEFAULT_REPLY_RUNTIME_BYTES),
                 callTimeoutMs = options.callTimeoutMs,
                 callbackLimits = options.callbackLimits,
+                maxHandlesPerWorker = options.maxHandlesPerWorker,
             )
         }
 
@@ -281,6 +294,7 @@ public class PortalLoopbackHarness<S : Any> private constructor(
             replyRuntimeBytes: Long,
             callTimeoutMs: Long,
             callbackLimits: PortalCallbackLimits,
+            maxHandlesPerWorker: Int,
         ): PortalLoopbackHarness<S> {
             val synthesized = RuntimePortalSynthesizer.synthesizeLoopback(contract, typeAdapters)
             val parentLoader = contract.classLoader
@@ -316,6 +330,7 @@ public class PortalLoopbackHarness<S : Any> private constructor(
                         replyRuntimeBytes = replyRuntimeBytes,
                         callTimeoutMs = callTimeoutMs,
                         callbackLimits = callbackLimits,
+                        maxHandlesPerWorker = maxHandlesPerWorker,
                     )
                 transferred = true
                 harness
@@ -331,6 +346,7 @@ public class PortalLoopbackHarness<S : Any> private constructor(
             replyRuntimeBytes: Long,
             callTimeoutMs: Long,
             callbackLimits: PortalCallbackLimits,
+            maxHandlesPerWorker: Int,
         ): PortalLoopbackHarness<S> {
             val knownMethods = synthesized.dispatcher.methodIds.toSet()
             val broker =
@@ -354,6 +370,7 @@ public class PortalLoopbackHarness<S : Any> private constructor(
                     maxRequestBytes = DEFAULT_MAX_REQUEST_BYTES,
                     callTimeoutMs = callTimeoutMs,
                     callbackLimits = callbackLimits,
+                    maxHandlesPerWorker = maxHandlesPerWorker,
                 )
             val stub = synthesized.instantiateStub(broker)
             return PortalLoopbackHarness(stub, workerLoader, broker)

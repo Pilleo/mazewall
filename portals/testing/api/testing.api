@@ -90,6 +90,7 @@ public final class io/mazewall/portal/testing/PortalLoopbackHarness : java/lang/
 	public static final field Companion Lio/mazewall/portal/testing/PortalLoopbackHarness$Companion;
 	public final fun clearFault ()V
 	public fun close ()V
+	public final fun getActiveHandleCount ()I
 	public final fun getCallCount ()I
 	public final fun getProtocolViolationCount ()J
 	public final fun getRecordedFrames ()Ljava/util/List;
@@ -132,22 +133,25 @@ public final class io/mazewall/portal/testing/PortalLoopbackHarness$Companion {
 public final class io/mazewall/portal/testing/PortalLoopbackOptions {
 	public static final field Companion Lio/mazewall/portal/testing/PortalLoopbackOptions$Companion;
 	public static final field DEFAULT_CALL_TIMEOUT_MS J
+	public static final field DEFAULT_MAX_HANDLES_PER_WORKER I
 	public fun <init> ()V
-	public fun <init> (JJLio/mazewall/portal/PortalCallbackLimits;Ljava/util/List;Ljava/util/List;)V
-	public synthetic fun <init> (JJLio/mazewall/portal/PortalCallbackLimits;Ljava/util/List;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (JJLio/mazewall/portal/PortalCallbackLimits;Ljava/util/List;Ljava/util/List;I)V
+	public synthetic fun <init> (JJLio/mazewall/portal/PortalCallbackLimits;Ljava/util/List;Ljava/util/List;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public static final fun builder ()Lio/mazewall/portal/testing/PortalLoopbackOptions$Builder;
 	public final fun component1 ()J
 	public final fun component2 ()J
 	public final fun component3 ()Lio/mazewall/portal/PortalCallbackLimits;
 	public final fun component4 ()Ljava/util/List;
 	public final fun component5 ()Ljava/util/List;
-	public final fun copy (JJLio/mazewall/portal/PortalCallbackLimits;Ljava/util/List;Ljava/util/List;)Lio/mazewall/portal/testing/PortalLoopbackOptions;
-	public static synthetic fun copy$default (Lio/mazewall/portal/testing/PortalLoopbackOptions;JJLio/mazewall/portal/PortalCallbackLimits;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Lio/mazewall/portal/testing/PortalLoopbackOptions;
+	public final fun component6 ()I
+	public final fun copy (JJLio/mazewall/portal/PortalCallbackLimits;Ljava/util/List;Ljava/util/List;I)Lio/mazewall/portal/testing/PortalLoopbackOptions;
+	public static synthetic fun copy$default (Lio/mazewall/portal/testing/PortalLoopbackOptions;JJLio/mazewall/portal/PortalCallbackLimits;Ljava/util/List;Ljava/util/List;IILjava/lang/Object;)Lio/mazewall/portal/testing/PortalLoopbackOptions;
 	public static final fun defaults ()Lio/mazewall/portal/testing/PortalLoopbackOptions;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getCallTimeoutMs ()J
 	public final fun getCallbackLimits ()Lio/mazewall/portal/PortalCallbackLimits;
 	public final fun getImplementationClasspath ()Ljava/util/List;
+	public final fun getMaxHandlesPerWorker ()I
 	public final fun getMaxTotalReplyBytes ()J
 	public final fun getTypeAdapters ()Ljava/util/List;
 	public fun hashCode ()I
@@ -160,6 +164,7 @@ public final class io/mazewall/portal/testing/PortalLoopbackOptions$Builder {
 	public final fun callTimeoutMs (J)Lio/mazewall/portal/testing/PortalLoopbackOptions$Builder;
 	public final fun callbackLimits (Lio/mazewall/portal/PortalCallbackLimits;)Lio/mazewall/portal/testing/PortalLoopbackOptions$Builder;
 	public final fun implementationClasspath (Ljava/util/List;)Lio/mazewall/portal/testing/PortalLoopbackOptions$Builder;
+	public final fun maxHandlesPerWorker (I)Lio/mazewall/portal/testing/PortalLoopbackOptions$Builder;
 	public final fun maxTotalReplyBytes (J)Lio/mazewall/portal/testing/PortalLoopbackOptions$Builder;
 	public final fun typeAdapters (Ljava/util/List;)Lio/mazewall/portal/testing/PortalLoopbackOptions$Builder;
 }

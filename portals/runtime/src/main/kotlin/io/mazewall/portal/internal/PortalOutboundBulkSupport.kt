@@ -62,6 +62,7 @@ private data class OutboundMemfdCall(
     val decodeBytesWritten: (ByteArray) -> Long = ::decodeOutboundBytesWritten,
     val auxiliaryBlobs: List<PortalBlob> = emptyList(),
     val callbackSpec: PortalCallbackSpec? = null,
+    val slotTarget: SlotTarget = SlotTarget.Any,
 )
 
 /**
@@ -119,7 +120,7 @@ private fun callWithOutboundMemfdSpec(spec: OutboundMemfdCall): PortalBlob {
             },
             deadline = spec.deadline,
             replyLease = spec.replyLease,
-            dispatch = AuxiliaryDispatch(blobs = spec.auxiliaryBlobs, fds = listOf(masterFd), holdPermitThroughReplyValidation = true),
+            dispatch = AuxiliaryDispatch(blobs = spec.auxiliaryBlobs, fds = listOf(masterFd), holdPermitThroughReplyValidation = true, slotTarget = spec.slotTarget),
             callbackSpec = spec.callbackSpec,
         ).also { returned = true }
     } catch (failure: Throwable) {
@@ -138,6 +139,7 @@ internal class OutboundBlobRequest(
     val encode: ((PortalRequestWriter) -> Unit)?,
     val maxBulkOutputBytes: Long,
     val callbackSpec: PortalCallbackSpec? = null,
+    val slotTarget: SlotTarget = SlotTarget.Any,
 )
 
 // SUPPRESSION-RATIONALE: [ownership-transfer] Returned PortalBlob transfers ownership to the caller.
@@ -190,6 +192,7 @@ internal fun invokeOutboundBlobFlow(
                         replyLease = replyLease,
                         auxiliaryBlobs = auxBlobs,
                         callbackSpec = request.callbackSpec,
+                        slotTarget = request.slotTarget,
                     ),
                 )
             } else {
@@ -201,7 +204,7 @@ internal fun invokeOutboundBlobFlow(
                     decodeReply = { replyBytes -> decodeDevOutboundBlob(replyBytes, request.maxBulkOutputBytes) },
                     deadline = callDeadline,
                     replyLease = replyLease,
-                    dispatch = AuxiliaryDispatch(),
+                    dispatch = AuxiliaryDispatch(slotTarget = request.slotTarget),
                     callbackSpec = request.callbackSpec,
                 )
             }

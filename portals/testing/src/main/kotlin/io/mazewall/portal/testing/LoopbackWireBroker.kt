@@ -12,11 +12,12 @@ import io.mazewall.portal.Capability
 import io.mazewall.portal.PortalBlob
 import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalCallbackLimits
+import io.mazewall.portal.PortalHandlePin
 import io.mazewall.portal.PortalInvocationEvidence
 import io.mazewall.portal.PortalMalformedPayloadException
 import io.mazewall.portal.PortalRemoteCallException
 import io.mazewall.portal.PortalStateLostException
-import io.mazewall.portal.PortalTimeoutException
+import io.mazewall.portal.PortalTenantContext
 import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.spi.PortalKind
 import io.mazewall.portal.spi.PortalRemoteFailure
@@ -26,6 +27,8 @@ import io.mazewall.portal.wire.PortalAuxiliaryDescriptors
 import io.mazewall.portal.wire.PortalAuxiliaryEntry
 import io.mazewall.portal.wire.PortalCallbackScope
 import io.mazewall.portal.wire.PortalCallbackSpec
+import io.mazewall.portal.wire.PortalHandleStubFactory
+import io.mazewall.portal.wire.PortalHandleTableScope
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalRequestWriter
 import io.mazewall.portal.wire.PortalWireBroker
@@ -61,7 +64,7 @@ internal sealed interface LoopbackWorkerResult {
 @MazewallInternal
 @Suppress("ConcurrentMutableStateBudget") // SUPPRESSION-RATIONALE: [test-harness] Single-JVM test-only loopback counters and fault hooks; not production concurrency state.
 internal class LoopbackWireBroker(
-    private val groupId: String,
+    val groupId: String,
     private val dispatch: (
         methodWire: Int,
         payload: ByteArray,
@@ -73,6 +76,7 @@ internal class LoopbackWireBroker(
     private val maxRequestBytes: Int,
     private val callTimeoutMs: Long = PortalLoopbackOptions.DEFAULT_CALL_TIMEOUT_MS,
     private val callbackLimits: PortalCallbackLimits = PortalCallbackLimits.defaults(),
+    maxHandlesPerWorker: Int = PortalLoopbackOptions.DEFAULT_MAX_HANDLES_PER_WORKER,
 ) : PortalWireBroker {
     val nextRequestId = AtomicInteger(1)
     val callCount = AtomicInteger(0)
@@ -82,6 +86,32 @@ internal class LoopbackWireBroker(
     val protocolViolations = AtomicLong(0L)
     val pendingFault = AtomicReference<PortalLoopbackFault?>()
     private val frameQueue = ArrayDeque<PortalLoopbackFrameRecord>()
+    private val handleSupport =
+        LoopbackHandleSupport(
+            groupId = groupId,
+            maxHandlesPerWorker = maxHandlesPerWorker,
+            currentEpoch = epoch::get,
+            isClosed = closed::get,
+            nextRequestId = nextRequestId::getAndIncrement,
+            recordFrame = ::recordFrame,
+            onProtocolViolation = ::recordProtocolViolation,
+        )
+
+    val activeHandleCount: Int
+        get() = handleSupport.activeHandleCount
+
+    fun simulateWorkerRestart(): Int = advanceEpoch()
+
+    fun close() {
+        closed.set(true)
+        handleSupport.close()
+    }
+
+    private fun advanceEpoch(): Int {
+        val next = epoch.incrementAndGet()
+        handleSupport.rotateEpoch(next)
+        return next
+    }
 
     fun snapshotFrames(): List<PortalLoopbackFrameRecord> = synchronized(frameQueue) { frameQueue.toList() }
 
@@ -185,6 +215,117 @@ internal class LoopbackWireBroker(
         maxBulkOutputBytes: Long,
         callbacks: PortalCallbackSpec,
     ): PortalBlob = executeOutboundBlob(method, granted.toList(), encode, maxBulkOutputBytes, callbackSpec = callbacks)
+
+    override fun <H : AutoCloseable> invokeHandleOpen(
+        method: PortalMethod,
+        handleTypeId: Int,
+        handleContractName: String,
+        vararg granted: Capability.ReadFd,
+        encode: ((PortalRequestWriter) -> Unit)?,
+        factory: PortalHandleStubFactory<H>,
+    ): H {
+        val ownerTenantId = PortalTenantContext.currentTenant()
+        val decodeHandle: (ByteArray) -> H = { replyBytes ->
+            handleSupport.registerAndInstantiate(this, epoch.get(), handleContractName, ownerTenantId, replyBytes, factory)
+        }
+        return if (encode == null) {
+            executeWithDuplicatedGrants(method, ByteArray(0), granted.toList(), emptyList(), decodeHandle, replyProfile = ReplyBudgetProfile.FLAT_SCALAR) { it }
+        } else {
+            executeEncoded(method, granted.toList(), encode, decodeHandle, replyProfile = ReplyBudgetProfile.FLAT_SCALAR) { it }
+        }
+    }
+
+    override fun <T> invokePinnedValidated(
+        pin: PortalHandlePin,
+        method: PortalMethod,
+        vararg granted: Capability.ReadFd,
+        replyProfile: ReplyBudgetProfile,
+        decodeReply: (ByteArray) -> T,
+    ): T =
+        pin.withPinnedCall { liveToken ->
+            executeWithDuplicatedGrants(
+                method = method,
+                payload = PortalHandleTableScope.encodeSlotId(liveToken.slotId),
+                granted = granted.toList(),
+                auxiliary = emptyList(),
+                decodeReply = decodeReply,
+                replyProfile = replyProfile,
+            ) { it }
+        }
+
+    override fun <T> invokePinnedEncoded(
+        pin: PortalHandlePin,
+        method: PortalMethod,
+        vararg granted: Capability.ReadFd,
+        replyProfile: ReplyBudgetProfile,
+        encode: (PortalRequestWriter) -> Unit,
+        decodeReply: (ByteArray) -> T,
+    ): T =
+        pin.withPinnedCall { liveToken ->
+            executeEncoded(
+                method = method,
+                granted = granted.toList(),
+                encode = { writer ->
+                    writer.int(liveToken.slotId)
+                    encode(writer)
+                },
+                decodeReply = decodeReply,
+                replyProfile = replyProfile,
+            ) { it }
+        }
+
+    override fun <T> invokePinnedReconstructed(
+        pin: PortalHandlePin,
+        method: PortalMethod,
+        vararg granted: Capability.ReadFd,
+        encode: ((PortalRequestWriter) -> Unit)?,
+        decodeReply: (ByteArray) -> (() -> T),
+    ): T =
+        pin.withPinnedCall { liveToken ->
+            if (encode == null) {
+                executeWithDuplicatedGrants(
+                    method = method,
+                    payload = PortalHandleTableScope.encodeSlotId(liveToken.slotId),
+                    granted = granted.toList(),
+                    auxiliary = emptyList(),
+                    decodeReply = decodeReply,
+                    replyProfile = ReplyBudgetProfile.STRUCTURED,
+                ) { it() }
+            } else {
+                executeEncoded(
+                    method = method,
+                    granted = granted.toList(),
+                    encode = { writer ->
+                        writer.int(liveToken.slotId)
+                        encode(writer)
+                    },
+                    decodeReply = decodeReply,
+                    replyProfile = ReplyBudgetProfile.STRUCTURED,
+                ) { it() }
+            }
+        }
+
+    // SUPPRESSION-RATIONALE: [ownership-transfer] Returned PortalBlob transfers ownership to the caller.
+    @Suppress("MissingUseCall")
+    override fun invokePinnedOutboundBlob(
+        pin: PortalHandlePin,
+        method: PortalMethod,
+        vararg granted: Capability.ReadFd,
+        encode: ((PortalRequestWriter) -> Unit)?,
+        maxBulkOutputBytes: Long,
+    ): PortalBlob =
+        pin.withPinnedCall { liveToken ->
+            executeOutboundBlob(
+                method = method,
+                granted = granted.toList(),
+                encode = { writer ->
+                    writer.int(liveToken.slotId)
+                    encode?.invoke(writer)
+                },
+                maxBulkOutputBytes = maxBulkOutputBytes,
+                callbackSpec = null,
+            )
+        }
 
     // SUPPRESSION-RATIONALE: [ownership-transfer] Returned PortalBlob transfers ownership to the caller.
     @Suppress("MissingUseCall")
@@ -325,9 +466,15 @@ internal class LoopbackWireBroker(
         finish: (D) -> T,
     ): T {
         checkCallAllowed()
-        return PortalCallbackScope.withActivePortalCall(groupId, callbackLimits.maxCallbackDepth) {
-            PortalCallbackScope.withMonotonicDeadline(callTimeoutMs) { deadline ->
-                executeScopedCall(method, payload, grants, deadline, decodeReply, replyProfile, callbackSpec, finish)
+        return try {
+            PortalCallbackScope.withActivePortalCall(groupId, callbackLimits.maxCallbackDepth) {
+                PortalCallbackScope.withMonotonicDeadline(callTimeoutMs) { deadline ->
+                    executeScopedCall(method, payload, grants, deadline, decodeReply, replyProfile, callbackSpec, finish)
+                }
+            }
+        } finally {
+            if (!PortalCallbackScope.isInsideWorkerCallback()) {
+                handleSupport.drainDeferredReleases()
             }
         }
     }
@@ -346,7 +493,7 @@ internal class LoopbackWireBroker(
         callCount.incrementAndGet()
         recordFrame(requestId, method, PortalKind.Request, payload.size)
 
-        pollCallLevelFault(callbackSpec != null)?.let { fault ->
+        pollPendingLoopbackFault(pendingFault) { fault -> callbackSpec == null || !isLoopbackCallbackPhaseFault(fault) }?.let { fault ->
             return handleFault(fault, requestId, method, deadline, decodeReply, replyProfile, finish)
         }
 
@@ -365,13 +512,17 @@ internal class LoopbackWireBroker(
                         isClosed = closed::get,
                         recordFrame = { kind, size -> recordFrame(requestId, method, kind, size) },
                         recordViolation = ::recordProtocolViolation,
-                        pollCallbackFault = ::pollCallbackLevelFault,
+                        pollCallbackFault = { pollPendingLoopbackFault(pendingFault, ::isLoopbackCallbackPhaseFault) },
                     ),
                 )
             }
         val workerResult =
             try {
-                dispatch(method.wire, payload, grants, session)
+                // SUPPRESSION-RATIONALE: [borrowed-reference] WorkerHandleTable is owned by LoopbackHandleSupport and closed on epoch rotation or close().
+                @Suppress("MissingUseCall")
+                PortalHandleTableScope.withTable(handleSupport.currentTable()) {
+                    dispatch(method.wire, payload, grants, session)
+                }
             } finally {
                 session?.close()
             }
@@ -379,7 +530,7 @@ internal class LoopbackWireBroker(
         session?.pendingHostAbort?.let { hostException ->
             val ack = PortalRemoteFailureCodec.hostAbortAckPayload()
             recordFrame(requestId, method, PortalKind.Error, ack.size)
-            throw wrapHostCallbackException(hostException)
+            throw wrapLoopbackHostCallbackException(hostException)
         }
         return finishWorkerResult(workerResult, requestId, method, deadline, decodeReply, replyProfile, finish)
     }
@@ -399,32 +550,12 @@ internal class LoopbackWireBroker(
                 decodeWithBudget(workerResult.payload, deadline, decodeReply, replyProfile, finish)
             }
             is LoopbackWorkerResult.Error -> {
-                val encodedError = encodeBoundedFailure(workerResult.failure, maxRequestBytes)
+                val encodedError = encodeLoopbackBoundedFailure(workerResult.failure, maxRequestBytes)
                 recordFrame(requestId, method, PortalKind.Error, encodedError.size)
                 val decoded = PortalRemoteFailureCodec.decode(encodedError)
                 throw PortalRemoteCallException(decoded.type, decoded.message, decoded.stackSummary, decoded.declaredIndex)
             }
         }
-
-    private fun pollCallLevelFault(hasCallbacks: Boolean): PortalLoopbackFault? {
-        while (true) {
-            val current = pendingFault.get() ?: return null
-            if (hasCallbacks && isCallbackPhaseFault(current)) return null
-            if (pendingFault.compareAndSet(current, null)) return current
-        }
-    }
-
-    private fun pollCallbackLevelFault(): PortalLoopbackFault? {
-        while (true) {
-            val current = pendingFault.get() ?: return null
-            if (!isCallbackPhaseFault(current)) return null
-            if (pendingFault.compareAndSet(current, null)) return current
-        }
-    }
-
-    private fun isCallbackPhaseFault(fault: PortalLoopbackFault): Boolean =
-        fault is PortalLoopbackFault.CallbackMalformedPayload ||
-            fault is PortalLoopbackFault.CallbackQuotaExceeded
 
     private fun <D, T> handleFault(
         fault: PortalLoopbackFault,
@@ -439,7 +570,7 @@ internal class LoopbackWireBroker(
             PortalLoopbackFault.UnknownCompletion ->
                 throw PortalCallException("simulated unknown completion", PortalInvocationEvidence.UNKNOWN_COMPLETION)
             is PortalLoopbackFault.WorkerCrash -> {
-                epoch.incrementAndGet()
+                val _ = advanceEpoch()
                 throw PortalCallException(fault.message, PortalInvocationEvidence.UNKNOWN_COMPLETION)
             }
             is PortalLoopbackFault.MalformedPayload -> {
@@ -447,7 +578,7 @@ internal class LoopbackWireBroker(
                 try {
                     decodeWithBudget(fault.rawPayload, deadline, decodeReply, replyProfile, finish)
                 } catch (malformed: PortalMalformedPayloadException) {
-                    epoch.incrementAndGet()
+                    val _ = advanceEpoch()
                     throw malformed
                 }
             }
@@ -502,64 +633,12 @@ internal class LoopbackWireBroker(
 
     private fun recordProtocolViolation() {
         protocolViolations.incrementAndGet()
-        epoch.incrementAndGet()
+        val _ = advanceEpoch()
     }
-
-    private fun wrapHostCallbackException(hostException: Exception): Exception =
-        when (hostException) {
-            is PortalTimeoutException ->
-                if (hostException.evidence == PortalInvocationEvidence.UNKNOWN_COMPLETION) {
-                    hostException
-                } else {
-                    PortalTimeoutException(
-                        hostException.message ?: "host callback timed out",
-                        PortalInvocationEvidence.UNKNOWN_COMPLETION,
-                        hostException,
-                    )
-                }
-            is PortalCallException ->
-                if (hostException.evidence == PortalInvocationEvidence.UNKNOWN_COMPLETION) {
-                    hostException
-                } else {
-                    PortalCallException(
-                        hostException.message ?: "host callback failed",
-                        PortalInvocationEvidence.UNKNOWN_COMPLETION,
-                        hostException,
-                    )
-                }
-            else -> hostException
-        }
 
     @MazewallInternal
     companion object {
         val IS_LINUX_HOST: Boolean =
             System.getProperty("os.name").lowercase(Locale.ROOT).contains("linux")
-
-        fun encodeBoundedFailure(
-            failure: PortalRemoteFailure,
-            maxBytes: Int,
-        ): ByteArray {
-            var encoded = PortalRemoteFailureCodec.encode(failure)
-            var frameCount = failure.stackSummary.size - 1
-            while (encoded.size > maxBytes && frameCount >= 0) {
-                encoded =
-                    PortalRemoteFailureCodec.encode(
-                        failure.copy(stackSummary = failure.stackSummary.take(frameCount)),
-                    )
-                frameCount--
-            }
-            var msgLen = failure.message.length
-            while (encoded.size > maxBytes && msgLen > 0) {
-                msgLen /= 2
-                if (msgLen > 0 && Character.isHighSurrogate(failure.message[msgLen - 1])) {
-                    msgLen--
-                }
-                encoded =
-                    PortalRemoteFailureCodec.encode(
-                        failure.copy(message = failure.message.take(msgLen), stackSummary = emptyList()),
-                    )
-            }
-            return encoded
-        }
     }
 }

@@ -120,7 +120,7 @@ internal class RuntimeCodecDecodeEmitter(
             is Kind.ListT -> emitDecodeList(cb, adaptersSlot, readerSlot, kind)
             is Kind.SetT -> emitDecodeSet(cb, adaptersSlot, readerSlot, kind)
             is Kind.MapT -> emitDecodeMap(cb, adaptersSlot, readerSlot, kind)
-            is Kind.RecordT, Kind.ReadFd, is Kind.CallbackT ->
+            is Kind.RecordT, Kind.ReadFd, is Kind.CallbackT, is Kind.HandleT ->
                 error("non-inline kind passed to emitDecodeStructured: $kind")
             Kind.UnitT -> cb.getstatic(CD_UNIT, "INSTANCE", CD_UNIT)
             Kind.BooleanT, Kind.ByteT, Kind.ShortT, Kind.IntT,

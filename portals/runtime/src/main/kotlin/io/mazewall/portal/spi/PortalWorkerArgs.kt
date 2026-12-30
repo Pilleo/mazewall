@@ -25,6 +25,7 @@ public object PortalWorkerArgs {
     public const val DEV_UNCONTAINED_SOCKET: String = "--dev-uncontained-socket"
     public const val WORKER_MAX_OPEN_FILES: String = PortalOpenFileLimit.ARGUMENT
     public const val WORKER_MAX_CONCURRENCY: String = "--worker-max-concurrency"
+    public const val WORKER_MAX_HANDLES: String = "--worker-max-handles"
 
     private const val OPEN_FILE_LIMIT_PREFIX_INDEX = 1
 
@@ -84,5 +85,19 @@ public object PortalWorkerArgs {
         return requireNotNull(parsed) { "invalid $WORKER_MAX_CONCURRENCY value: $raw" }
     }
 
+    public fun parseMaxHandles(args: Array<String>): Int {
+        val raw =
+            optionalValue(
+                args = args,
+                flag = WORKER_MAX_HANDLES,
+                duplicateMessage = "duplicate $WORKER_MAX_HANDLES flag",
+                missingMessage = "missing value for $WORKER_MAX_HANDLES",
+            ) ?: return DEFAULT_MAX_HANDLES_PER_WORKER
+        val parsed = raw.toIntOrNull()?.takeIf { it in 1..MAX_HANDLES_PER_WORKER_LIMIT && it.toString() == raw }
+        return requireNotNull(parsed) { "invalid $WORKER_MAX_HANDLES value: $raw" }
+    }
+
     public const val MAX_CONCURRENCY_PER_WORKER: Int = 256
+    public const val DEFAULT_MAX_HANDLES_PER_WORKER: Int = 1_024
+    public const val MAX_HANDLES_PER_WORKER_LIMIT: Int = 65_536
 }

@@ -30,6 +30,7 @@ internal data class PortalBrokerPolicy(
     val containmentPolicy: PortalContainmentPolicy = PortalContainmentPolicy.LinuxKernelStrict,
     val additionalJdkModules: Set<String> = emptySet(),
     val expectedNativeSchemaFingerprint: String? = null,
+    val hasHandles: Boolean = false,
 ) {
     init {
         if (expectedNativeSchemaFingerprint != null) {

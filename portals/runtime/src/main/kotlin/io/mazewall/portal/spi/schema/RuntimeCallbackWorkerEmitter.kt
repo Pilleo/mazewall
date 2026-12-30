@@ -297,6 +297,7 @@ internal object RuntimeCallbackWorkerEmitter {
                 }
             }
             Kind.Blob -> error("PortalBlob is not supported as a @PortalCallback return")
+            is Kind.HandleT -> error("@PortalHandle is not supported as a @PortalCallback return")
             is Kind.Value -> {
                 val reconstruct = containsRecord(replyKind)
                 val resultSlot = cb.allocateLocal(TypeKind.REFERENCE)

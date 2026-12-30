@@ -314,8 +314,8 @@ internal object PortalCodecDecodeEmitter {
             is Kind.EmptyObjectT -> CodeBlock.of("%T", kind.typeName.toKotlinPoetClassName())
             Kind.Blob, is Kind.InputSnapshot -> decodeAuxiliary(kind as Kind.Parameter, reader)
             Kind.UnitT -> CodeBlock.of("Unit")
-            Kind.ReadFd, is Kind.CallbackT, is Kind.RecordT, is Kind.AdaptedT ->
-                error("unsupported codegen decode kind (requires granted FD, callback sink, deferred construction, or runtime synthesis): $kind")
+            Kind.ReadFd, is Kind.CallbackT, is Kind.HandleT, is Kind.RecordT, is Kind.AdaptedT ->
+                error("unsupported codegen decode kind (requires granted FD, callback sink, handle open, deferred construction, or runtime synthesis): $kind")
             is Kind.SealedT -> decodeSealed(kind, reader, resolvedKotlinType, bindings)
             is Kind.NullableT -> decode(kind.element, reader, nullable = true, kotlinType = resolvedKotlinType, bindings = bindings)
             is Kind.OptionalT -> decodeOptional(kind, reader, resolvedKotlinType, bindings)

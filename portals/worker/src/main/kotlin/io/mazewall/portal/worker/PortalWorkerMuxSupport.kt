@@ -11,12 +11,15 @@ import io.mazewall.portal.Capability
 import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalCallbackLimits
 import io.mazewall.portal.spi.PortalFrame
+import io.mazewall.portal.spi.PortalInternalMethods
 import io.mazewall.portal.spi.PortalKind
 import io.mazewall.portal.spi.PortalPayload
 import io.mazewall.portal.spi.PortalPeerClosedException
 import io.mazewall.portal.spi.PortalRemoteFailureCodec
 import io.mazewall.portal.wire.PortalAuxiliaryDescriptors
+import io.mazewall.portal.wire.PortalHandleTableScope
 import io.mazewall.portal.wire.PortalMethod
+import io.mazewall.portal.wire.WorkerHandleTable
 import java.util.ArrayDeque
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
@@ -285,6 +288,7 @@ internal class PortalWorkerMuxRunner(
     private val dispatcher: PortalWorkerDispatcher,
     private val maxConcurrency: Int,
     private val callbackLimits: PortalCallbackLimits,
+    private val handleTable: WorkerHandleTable,
     private val isStopped: () -> Boolean,
     private val markStopped: () -> Unit,
 ) {
@@ -410,16 +414,7 @@ internal class PortalWorkerMuxRunner(
             val outcome =
                 FailureBoundary.runCatchingAll(
                     action = {
-                        PortalAuxiliaryDescriptors.withScope(auxScope) {
-                            WorkerDispatchOutcome.Succeeded(
-                                dispatcher.dispatchWithCallbacks(
-                                    received.frame.method,
-                                    received.frame.payload.unsafeBytes(),
-                                    received.capabilities,
-                                    callbackSession,
-                                ),
-                            )
-                        }
+                        WorkerDispatchOutcome.Succeeded(invokeMuxMethod(received, auxScope, callbackSession))
                     },
                     onFailure = { failure -> WorkerDispatchOutcome.Failed(PortalWorkerFailureEncoder.unwrapInvocation(failure)) },
                 )
@@ -457,6 +452,27 @@ internal class PortalWorkerMuxRunner(
         } catch (unexpected: Exception) {
             if (!capabilitiesClosed) closeDispatchResourcesSafely(auxScope, received.capabilities)
             failMultiplexed(unexpected)
+        }
+    }
+
+    private fun invokeMuxMethod(
+        received: PortalWorkerReceive.Frame,
+        auxScope: PortalAuxiliaryDescriptors.WorkerScope,
+        callbackSession: PortalWorkerCallbackSession?,
+    ): ByteArray {
+        if (received.frame.method == PortalInternalMethods.HANDLE_RELEASE) {
+            require(received.capabilities.isEmpty()) { "HANDLE_RELEASE must not carry file descriptors" }
+            return dispatcher.releaseHandles(handleTable, received.frame.payload.unsafeBytes())
+        }
+        return PortalHandleTableScope.withTable(handleTable) {
+            PortalAuxiliaryDescriptors.withScope(auxScope) {
+                dispatcher.dispatchWithCallbacks(
+                    received.frame.method,
+                    received.frame.payload.unsafeBytes(),
+                    received.capabilities,
+                    callbackSession,
+                )
+            }
         }
     }
 

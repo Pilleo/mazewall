@@ -3,6 +3,7 @@
 package io.mazewall.portal.spi.schema
 
 import io.mazewall.portal.Capability
+import io.mazewall.portal.PortalCallback
 import io.mazewall.portal.PortalGrantFrom
 import io.mazewall.portal.PortalGrantRootId
 import io.mazewall.portal.PortalHandle
@@ -18,6 +19,13 @@ import java.lang.reflect.Modifier
 import java.lang.reflect.Type
 import kotlin.coroutines.Continuation
 
+internal data class RuntimeHandleSchema(
+    val index: Int,
+    val handleClass: Class<*>,
+    val handleTypeId: Int,
+    val methods: List<RuntimeMethodSchema>,
+)
+
 internal data class RuntimeServiceSchema(
     val service: Class<*>,
     val methods: List<RuntimeMethodSchema>,
@@ -25,12 +33,20 @@ internal data class RuntimeServiceSchema(
     val fingerprint: String,
     val adapters: List<ValidatedTypeAdapter> = emptyList(),
     val adapterIndexById: Map<String, Int> = emptyMap(),
+    val handles: List<RuntimeHandleSchema> = emptyList(),
+    val handleIndexByClass: Map<Class<*>, Int> = emptyMap(),
 ) {
     val hasCallbacks: Boolean
         get() = methods.any { it.callbackSlots.isNotEmpty() }
 
+    val hasHandles: Boolean
+        get() = handles.isNotEmpty()
+
     val callbackMethodIds: IntArray
         get() = methods.filter { it.callbackSlots.isNotEmpty() }.map { it.id }.toIntArray()
+
+    val allMethodIds: IntArray
+        get() = (methods.map { it.id } + handles.flatMap { handle -> handle.methods.map { it.id } }).toIntArray()
 }
 
 internal data class RuntimeCallbackMethodSchema(
@@ -71,6 +87,8 @@ internal data class RuntimeParameterSchema(
 )
 
 internal object RuntimeSchemaCompiler {
+    private const val MAX_HANDLE_METHODS: Int = 64
+
     fun compile(
         service: Class<*>,
         typeAdapters: List<PortalTypeAdapter<*, *>> = emptyList(),
@@ -92,13 +110,35 @@ internal object RuntimeSchemaCompiler {
                 .sortedBy(::signature)
         require(effective.isNotEmpty()) { "portal service ${service.name} has no callable methods" }
 
-        val seenIds = linkedMapOf<Int, Method>()
-        val methods = effective.map { method -> compileMethod(service, method, seenIds, adapterSpecs) }
+        val seenIds = linkedMapOf<Int, String>()
+        val methods =
+            effective.map { method ->
+                compileMethod(
+                    owner = service,
+                    method = method,
+                    id = PortalWireSchema.methodId(service, method),
+                    seenIds = seenIds,
+                    adapterSpecs = adapterSpecs,
+                    allowHandleReturn = true,
+                    allowCallbacks = true,
+                )
+            }
+        val handles = compileHandles(service, methods, seenIds, adapterSpecs)
+        val handleIndexByClass = handles.associate { handle -> handle.handleClass to handle.index }
+        val wireHandles =
+            handles.map { handle ->
+                PortalWireHandleDescriptor(
+                    handleClassName = handle.handleClass.name,
+                    handleTypeId = handle.handleTypeId,
+                    methods = handle.methods.map(::toWireMethod),
+                )
+            }
         val descriptor =
             PortalWireServiceDescriptor(
                 service = service,
                 methods = methods.map(::toWireMethod),
                 adapterIds = validatedAdapters.map { it.adapter.id },
+                handles = java.util.List.copyOf(wireHandles),
             )
         val fingerprint = PortalWireSchema.fingerprint(descriptor)
         return RuntimeServiceSchema(
@@ -108,7 +148,67 @@ internal object RuntimeSchemaCompiler {
             fingerprint = fingerprint,
             adapters = java.util.List.copyOf(validatedAdapters),
             adapterIndexById = adapterIndexById,
+            handles = java.util.List.copyOf(handles),
+            handleIndexByClass = handleIndexByClass,
         )
+    }
+
+    private fun compileHandles(
+        rootService: Class<*>,
+        rootMethods: List<RuntimeMethodSchema>,
+        seenIds: MutableMap<Int, String>,
+        adapterSpecs: Map<Class<*>, BoundaryTypes.AdapterSpec>,
+    ): List<RuntimeHandleSchema> {
+        val handleClasses =
+            rootMethods
+                .asSequence()
+                .filter { it.replyKind is BoundaryTypes.Kind.HandleT }
+                .map { it.replyType as Class<*> }
+                .distinct()
+                .sortedBy { it.name }
+                .toList()
+        if (handleClasses.isEmpty()) return emptyList()
+        val seenTypeIds = linkedMapOf<Int, String>()
+        return handleClasses.mapIndexed { index, handleClass ->
+            val typeId = PortalWireSchema.handleTypeId(rootService, handleClass)
+            val prevType = seenTypeIds.putIfAbsent(typeId, handleClass.name)
+            require(prevType == null) {
+                "portal handle type id collision on ${rootService.name}: ${prevType.orEmpty()} and ${handleClass.name} both map to $typeId"
+            }
+            val effective =
+                handleClass.methods
+                    .asSequence()
+                    .filterNot { it.isSynthetic || it.isBridge || Modifier.isStatic(it.modifiers) }
+                    .filterNot { it.declaringClass == Any::class.java }
+                    .filterNot { it.name == "close" && it.parameterCount == 0 }
+                    .groupBy(::signature)
+                    .map { (sig, candidates) -> resolveCandidate(handleClass, sig, candidates) }
+                    .sortedBy(::signature)
+            require(effective.isNotEmpty()) {
+                "portal @PortalHandle interface ${handleClass.name} must declare at least 1 business method besides close()"
+            }
+            require(effective.size <= MAX_HANDLE_METHODS) {
+                "portal @PortalHandle interface ${handleClass.name} declares ${effective.size} business methods, exceeding limit $MAX_HANDLE_METHODS"
+            }
+            val compiledMethods =
+                effective.map { method ->
+                    compileMethod(
+                        owner = handleClass,
+                        method = method,
+                        id = PortalWireSchema.handleMethodId(rootService, handleClass, method),
+                        seenIds = seenIds,
+                        adapterSpecs = adapterSpecs,
+                        allowHandleReturn = false,
+                        allowCallbacks = false,
+                    )
+                }
+            RuntimeHandleSchema(
+                index = index,
+                handleClass = handleClass,
+                handleTypeId = typeId,
+                methods = java.util.List.copyOf(compiledMethods),
+            )
+        }
     }
 
     private fun validateContractType(service: Class<*>) {
@@ -116,6 +216,12 @@ internal object RuntimeSchemaCompiler {
         require(Modifier.isPublic(service.modifiers)) { "Portals.isolate contract must be public: ${service.name}" }
         require(!service.isLocalClass && !service.isAnonymousClass) {
             "Portals.isolate contract must be a top-level or static nested interface: ${service.name}"
+        }
+        require(!service.isAnnotationPresent(PortalHandle::class.java)) {
+            "Portals.isolate root contract cannot be annotated with @PortalHandle: ${service.name}"
+        }
+        require(!service.isAnnotationPresent(PortalCallback::class.java)) {
+            "Portals.isolate root contract cannot be annotated with @PortalCallback: ${service.name}"
         }
         RuntimePortalProtocol.validateContractClassName(service.name)
         var enclosing = service.enclosingClass
@@ -141,16 +247,18 @@ internal object RuntimeSchemaCompiler {
     }
 
     private fun compileMethod(
-        service: Class<*>,
+        owner: Class<*>,
         method: Method,
-        seenIds: MutableMap<Int, Method>,
+        id: Int,
+        seenIds: MutableMap<Int, String>,
         adapterSpecs: Map<Class<*>, BoundaryTypes.AdapterSpec>,
+        allowHandleReturn: Boolean,
+        allowCallbacks: Boolean,
     ): RuntimeMethodSchema {
-        val id = PortalWireSchema.methodId(service, method)
-        val previous = seenIds.putIfAbsent(id, method)
+        val label = "${owner.name}.${signature(method)}"
+        val previous = seenIds.putIfAbsent(id, label)
         require(previous == null) {
-            "portal method id collision on ${service.name}: ${signature(checkNotNull(previous))} and " +
-                "${signature(method)} both map to $id"
+            "portal method id collision: ${previous.orEmpty()} and $label both map to $id"
         }
         val isSuspend =
             method.parameterCount > 0 &&
@@ -158,12 +266,12 @@ internal object RuntimeSchemaCompiler {
                 method.returnType == Any::class.java
         val resolvedTypes =
             if (isSuspend) {
-                PortalGenericTypeResolver.resolveSuspendMethodTypes(service, method)
+                PortalGenericTypeResolver.resolveSuspendMethodTypes(owner, method)
             } else {
-                PortalGenericTypeResolver.resolveMethodTypes(service, method)
+                PortalGenericTypeResolver.resolveMethodTypes(owner, method)
             }
         val replyType = resolvedTypes.returnType
-        val returnContext = BoundaryTypes.PathContext.returnType(service.name, method.name)
+        val returnContext = BoundaryTypes.PathContext.returnType(owner.name, method.name)
         require(!BoundaryTypes.hasMethodReturnNullableTypeArgument(method)) {
             "portal boundary ${returnContext.path}: nullable generic type arguments are not supported"
         }
@@ -173,23 +281,19 @@ internal object RuntimeSchemaCompiler {
             } else {
                 BoundaryTypes.kindOfResult(replyType, returnContext, adapters = adapterSpecs)
             }
-        val returnNullable = BoundaryTypes.isMethodReturnNullable(method)
-        if (returnKind is BoundaryTypes.Kind.Blob) {
-            require(!returnNullable) {
-                "portal PortalBlob return type must be non-null: ${service.name}.${method.name}"
-            }
-        }
+        val returnNullable = resolveReturnNullability(method, isSuspend, returnKind)
+        validateReturnConstraints(owner, method, returnContext, returnKind, returnNullable, allowHandleReturn)
         val parameters =
             resolvedTypes.parameters.mapIndexed { index, paramType ->
-                compileParameter(service, method, index, method.parameters[index], paramType, adapterSpecs)
+                compileParameter(owner, method, index, method.parameters[index], paramType, adapterSpecs)
             }
-        validateScopedReadFdSlots(service, method, parameters)
-        val callbackSlots = compileCallbackSlots(service, method, replyType, parameters)
+        validateScopedReadFdSlots(owner, method, parameters)
+        val callbackSlots = compileCallbackSlots(owner, method, replyType, parameters, allowCallbacks)
         val capabilityCount = parameters.count { it.kind is BoundaryTypes.Kind.ReadFd }
         val blobCount = parameters.count { it.kind is BoundaryTypes.Kind.Blob }
         val outboundBlobCount = if (returnKind is BoundaryTypes.Kind.Blob) 1 else 0
         require(capabilityCount + blobCount + outboundBlobCount <= PortalFrame.MAX_FDS) {
-            "portal method ${service.name}.${method.name} declares ${capabilityCount + blobCount + outboundBlobCount} FD slots " +
+            "portal method ${owner.name}.${method.name} declares ${capabilityCount + blobCount + outboundBlobCount} FD slots " +
                 "($capabilityCount ReadFd, $blobCount inbound PortalBlob, $outboundBlobCount outbound PortalBlob), " +
                 "exceeding limit ${PortalFrame.MAX_FDS}"
         }
@@ -215,14 +319,15 @@ internal object RuntimeSchemaCompiler {
         method: Method,
         replyType: Type,
         parameters: List<RuntimeParameterSchema>,
+        allowCallbacks: Boolean,
     ): List<RuntimeCallbackSlotSchema> {
         val callbackParams = parameters.withIndex().filter { it.value.kind is BoundaryTypes.Kind.CallbackT }
         if (callbackParams.isEmpty()) return emptyList()
-        require(!service.isAnnotationPresent(PortalHandle::class.java)) {
-            "@PortalCallback parameters are not supported on @PortalHandle contract ${service.name}"
+        require(allowCallbacks && !service.isAnnotationPresent(PortalHandle::class.java)) {
+            "combining @PortalHandle and @PortalCallback on the same method is deferred to v5.1: ${service.name}.${method.name}"
         }
         require(replyType !is Class<*> || !replyType.isAnnotationPresent(PortalHandle::class.java)) {
-            "@PortalCallback parameters cannot be combined with @PortalHandle return on ${service.name}.${method.name}"
+            "combining @PortalHandle and @PortalCallback on the same method is deferred to v5.1: ${service.name}.${method.name}"
         }
         require(callbackParams.size <= BoundaryCallbackDescriptor.MAX_CALLBACK_SLOTS_PER_METHOD) {
             "portal method ${service.name}.${method.name} declares ${callbackParams.size} @PortalCallback parameters, " +
@@ -256,6 +361,40 @@ internal object RuntimeSchemaCompiler {
                 kind = cbKind,
                 methods = java.util.List.copyOf(compiledMethods),
             )
+        }
+    }
+
+    private fun resolveReturnNullability(
+        method: Method,
+        isSuspend: Boolean,
+        returnKind: BoundaryTypes.Kind.Result,
+    ): Boolean =
+        if (isSuspend && returnKind is BoundaryTypes.Kind.HandleT) {
+            ClassfileNullability.hasMethodParameterNullableTypeArgument(method, method.parameterCount - 1)
+        } else {
+            BoundaryTypes.isMethodReturnNullable(method)
+        }
+
+    private fun validateReturnConstraints(
+        owner: Class<*>,
+        method: Method,
+        returnContext: BoundaryTypes.PathContext,
+        returnKind: BoundaryTypes.Kind.Result,
+        returnNullable: Boolean,
+        allowHandleReturn: Boolean,
+    ) {
+        if (returnKind is BoundaryTypes.Kind.Blob) {
+            require(!returnNullable) {
+                "portal PortalBlob return type must be non-null: ${owner.name}.${method.name}"
+            }
+        }
+        if (returnKind is BoundaryTypes.Kind.HandleT) {
+            require(allowHandleReturn) {
+                "portal boundary ${returnContext.path}: sub-handles (@PortalHandle returned from a @PortalHandle method) are deferred to v5.1"
+            }
+            require(!returnNullable) {
+                "portal @PortalHandle return type must be non-null: ${owner.name}.${method.name}"
+            }
         }
     }
 
