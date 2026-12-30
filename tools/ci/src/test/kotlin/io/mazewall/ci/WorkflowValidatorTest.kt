@@ -787,6 +787,65 @@ class WorkflowValidatorTest {
         assertTrue(uploadSarifDesc.contains("rejected in compare"), uploadSarifDesc)
     }
 
+    @Test
+    fun `ci workflow dogfoods sbob-xray composite action with read-only permissions and env-mapped outputs`() {
+        val ciPath = repoRoot.resolve(".github/workflows/ci.yml")
+        val ciDoc = WorkflowValidator.loadSingleYamlMapping(ciPath, ".github/workflows/ci.yml").getOrThrow()
+        val jobs = ciDoc["jobs"] as Map<*, *>
+        val integrations = jobs["integrations-and-consumers"] as Map<*, *>
+        val perms = integrations["permissions"] as Map<*, *>
+        assertEquals(setOf("contents", "actions"), perms.keys)
+        assertEquals("read", perms["contents"])
+        assertEquals("read", perms["actions"])
+        assertFalse(perms.values.any { it == "write" }, "integrations-and-consumers must stay read-only")
+
+        val steps = integrations["steps"] as List<*>
+        val stepMaps = steps.map { it as Map<*, *> }
+        val prep = stepMaps.single { it["name"] == "Prepare SBoB X-Ray Dogfood Inputs" }
+        val scan = stepMaps.single { it["name"] == "Dogfood SBoB X-Ray Action (scan)" }
+        val autodiff = stepMaps.single { it["name"] == "Dogfood SBoB X-Ray Action (auto-diff)" }
+        val verify = stepMaps.single { it["name"] == "Verify SBoB X-Ray Dogfood Outputs" }
+
+        listOf(prep, scan, autodiff, verify).forEach { step ->
+            assertEquals("needs.prepare-ci-tool.outputs.integrations_spring_demos == 'true'", step["if"])
+        }
+        assertEquals("./.github/actions/sbob-xray", scan["uses"])
+        assertEquals("./.github/actions/sbob-xray", autodiff["uses"])
+        val scanWith = scan["with"] as Map<*, *>
+        val autodiffWith = autodiff["with"] as Map<*, *>
+        assertEquals("scan", scanWith["mode"])
+        assertEquals("auto-diff", autodiffWith["mode"])
+        assertEquals("\${{ steps.sbob-dogfood-prep.outputs.cli_jar_sha256 }}", scanWith["cli-jar-sha256"])
+        assertEquals("\${{ steps.sbob-dogfood-prep.outputs.cli_jar_sha256 }}", autodiffWith["cli-jar-sha256"])
+        assertEquals("false", scanWith["upload-sarif"])
+        assertEquals("false", autodiffWith["upload-sarif"])
+        assertEquals("false", scanWith["allow-partial"])
+        assertEquals("false", autodiffWith["allow-partial"])
+        assertEquals("true", autodiffWith["upload-baseline-artifact"])
+        assertTrue(scanWith["upload-baseline-artifact"] in setOf(null, "false"))
+        assertTrue(scanWith["comment-on-pr"] in setOf(null, "false"))
+        assertTrue(autodiffWith["comment-on-pr"] in setOf(null, "false"))
+        val prepRun = prep["run"] as String
+        assertTrue(prepRun.contains("sha256sum"))
+        assertFalse(prepRun.contains("\${{"), "Prep step run block must not interpolate expressions directly")
+        val verifyRun = verify["run"] as String
+        assertFalse(verifyRun.contains("\${{"), "Verify step run block must not interpolate expressions directly")
+        val verifyEnv = verify["env"] as Map<*, *>
+        assertEquals(
+            mapOf(
+                "SCAN_EXIT" to "\${{ steps.sbob-dogfood-scan.outputs.exit-code }}",
+                "SCAN_SARIF" to "\${{ steps.sbob-dogfood-scan.outputs.sarif-file }}",
+                "SCAN_HTML" to "\${{ steps.sbob-dogfood-scan.outputs.html-file }}",
+                "SCAN_SUMMARY" to "\${{ steps.sbob-dogfood-scan.outputs.summary-file }}",
+                "DIFF_EXIT" to "\${{ steps.sbob-dogfood-autodiff.outputs.exit-code }}",
+                "DIFF_SARIF" to "\${{ steps.sbob-dogfood-autodiff.outputs.sarif-file }}",
+                "DIFF_HTML" to "\${{ steps.sbob-dogfood-autodiff.outputs.html-file }}",
+                "DIFF_SUMMARY" to "\${{ steps.sbob-dogfood-autodiff.outputs.summary-file }}",
+            ),
+            verifyEnv,
+        )
+    }
+
     private fun findRepoRoot(): Path {
         var current = Path.of(".").toAbsolutePath().normalize()
         while (!Files.exists(current.resolve(".git"))) {

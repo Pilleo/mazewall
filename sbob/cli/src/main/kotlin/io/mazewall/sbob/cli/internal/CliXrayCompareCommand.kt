@@ -44,7 +44,7 @@ internal object CliXrayCompareCommand {
                 "xray-compare requires at least $MIN_INPUTS total inputs across positional targets, --jar, --report, and --gav (got ${entries.size})",
             )
         }
-        CliXrayTargetSupport.validateGavSupportFlags(parsed, hasGav = entries.any { it.mode == "gav" })
+        CliXrayTargetSupport.validateGavSupportFlags(parsed, hasGav = entries.any { it.mode == "gav" }, allowManifests = false)
         val options = CliXrayOptionsSupport.parseOptions(parsed)
         val outputPath = parsed.optionalSingle("output")?.let(Path::of)
         val multiOutputs = CliXrayOptionsSupport.resolveMultiOutputs(parsed, multiOutputSpecs)
@@ -150,7 +150,7 @@ internal object CliXrayCompareCommand {
                 )
             "gav" -> CompareEntry("gav", item.value, null, "--gav")
             else -> {
-                val (mode, path) = CliXrayTargetSupport.classifyPositionalTarget(item.value, allowJsonReport = true)
+                val (mode, path) = CliXrayTargetSupport.classifyPositionalTarget(item.value, allowJsonReport = true, allowManifests = false)
                 val validated =
                     if (mode == "json") {
                         CliFileIoSupport.validateReadableNoSymlink(path, "X-Ray report")

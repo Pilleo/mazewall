@@ -1,5 +1,6 @@
 package io.mazewall.sbob.core
 
+import io.mazewall.sbob.core.internal.XrayEscalationCriteria
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.SbobFailureException
@@ -9,37 +10,9 @@ import java.nio.file.Path
 
 /** Deterministic capability lockfile differ comparing baseline and candidate [XrayReport] snapshots. */
 public object XrayReportDiffer {
-    private val highImpactEffects =
-        setOf(
-            JvmEffect.JVM_EFFECT_PROCESS_EXEC,
-            JvmEffect.JVM_EFFECT_NET_CONNECT_TCP,
-            JvmEffect.JVM_EFFECT_NET_BIND_LISTEN,
-            JvmEffect.JVM_EFFECT_NET_ACCEPT,
-            JvmEffect.JVM_EFFECT_NET_DATAGRAM,
-            JvmEffect.JVM_EFFECT_NET_UNIX_SOCKET,
-            JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE,
-            JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD,
-            JvmEffect.JVM_EFFECT_FFI_DOWNCALL,
-            JvmEffect.JVM_EFFECT_IO_URING,
-            JvmEffect.JVM_EFFECT_JVM_ATTACH_JMX,
-        )
-    private val privilegedRoles =
-        setOf(
-            XrayArtifactRole.JVM_AGENT,
-            XrayArtifactRole.ANNOTATION_PROCESSOR,
-            XrayArtifactRole.GRADLE_PLUGIN,
-            XrayArtifactRole.MAVEN_PLUGIN,
-        )
-    private val escalatingAddedGapCodes =
-        setOf(
-            XrayGuaranteeGapCode.UNANALYZED_CLASSFILE,
-            XrayGuaranteeGapCode.UNANALYZED_ARTIFACT,
-            XrayGuaranteeGapCode.ZIP_HYGIENE_FALLBACK,
-            XrayGuaranteeGapCode.SHADED_OR_UNIDENTIFIED_ARTIFACT,
-            XrayGuaranteeGapCode.DUPLICATE_COORDINATE_IN_SCAN,
-            XrayGuaranteeGapCode.DUPLICATE_CLASS_BYTECODE_DIVERGENCE,
-            XrayGuaranteeGapCode.UNRESOLVED_IMAGE_JVM_PATH,
-        )
+    private val highImpactEffects: Set<JvmEffect> = XrayEscalationCriteria.highImpactEffects
+    private val privilegedRoles: Set<XrayArtifactRole> = XrayEscalationCriteria.privilegedRoles
+    private val escalatingAddedGapCodes: Set<XrayGuaranteeGapCode> = XrayEscalationCriteria.escalatingAddedGapCodes
 
     /** Computes the canonical escalation diff from [baseline] to [candidate]. */
     public fun diff(

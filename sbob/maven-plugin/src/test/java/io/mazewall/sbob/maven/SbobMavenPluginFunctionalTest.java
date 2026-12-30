@@ -146,6 +146,106 @@ class SbobMavenPluginFunctionalTest {
                 "Expected escalation diagnostic in Maven output:\n" + escalationResult.output());
     }
 
+    @Test
+    void runsMultiModuleReactorXrayAndAggregateOffline() throws Exception {
+        String mavenRepo = requiredProperty("sbob.maven.repo");
+        String cliJar = requiredProperty("sbob.cli.jar");
+        String java25Home = requiredProperty("sbob.java25.home");
+        String pluginVersion = requiredProperty("sbob.plugin.version");
+        String mavenExecutable = System.getProperty("sbob.maven.executable", "/usr/share/maven/bin/mvn");
+
+        Path rootDir = Files.createDirectories(tempDir.resolve("reactor"));
+        Path modADir = Files.createDirectories(rootDir.resolve("mod-a"));
+        Path modBDir = Files.createDirectories(rootDir.resolve("mod-b"));
+        Files.writeString(
+                rootDir.resolve("pom.xml"),
+                "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n"
+                        + "  <modelVersion>4.0.0</modelVersion>\n"
+                        + "  <groupId>com.example</groupId>\n"
+                        + "  <artifactId>sbob-reactor</artifactId>\n"
+                        + "  <version>1.0.0</version>\n"
+                        + "  <packaging>pom</packaging>\n"
+                        + "  <modules>\n"
+                        + "    <module>mod-a</module>\n"
+                        + "    <module>mod-b</module>\n"
+                        + "  </modules>\n"
+                        + "</project>\n",
+                StandardCharsets.UTF_8);
+        for (String mod : List.of("mod-a", "mod-b")) {
+            Files.writeString(
+                    rootDir.resolve(mod).resolve("pom.xml"),
+                    "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n"
+                            + "  <modelVersion>4.0.0</modelVersion>\n"
+                            + "  <parent>\n"
+                            + "    <groupId>com.example</groupId>\n"
+                            + "    <artifactId>sbob-reactor</artifactId>\n"
+                            + "    <version>1.0.0</version>\n"
+                            + "  </parent>\n"
+                            + "  <artifactId>" + mod + "</artifactId>\n"
+                            + "  <packaging>pom</packaging>\n"
+                            + "</project>\n",
+                    StandardCharsets.UTF_8);
+        }
+        Path jarA = buildSingleClassJar(
+                modADir.resolve("mod-a.jar"),
+                "com/example/ModA.java",
+                "com/example/ModA.class",
+                "package com.example;\npublic final class ModA { public String id() { return \"a\"; } }\n");
+        Path jarB = buildSingleClassJar(
+                modBDir.resolve("mod-b.jar"),
+                "com/example/ModB.java",
+                "com/example/ModB.class",
+                "package com.example;\npublic final class ModB { public String id() { return \"b\"; } }\n");
+
+        Path settingsXml = rootDir.resolve("settings.xml");
+        String repoUri = escapeXml(Path.of(mavenRepo).toUri().toASCIIString());
+        Files.writeString(
+                settingsXml,
+                "<settings xmlns=\"http://maven.apache.org/SETTINGS/1.0.0\">\n"
+                        + "  <mirrors><mirror><id>sbob-consumer-only</id><mirrorOf>*</mirrorOf><url>"
+                        + repoUri + "</url></mirror></mirrors>\n"
+                        + "  <profiles><profile><id>sbob-consumer</id><pluginRepositories><pluginRepository>"
+                        + "<id>sbob-consumer-only</id><url>" + repoUri + "</url>"
+                        + "<snapshots><enabled>true</enabled></snapshots><releases><enabled>true</enabled></releases>"
+                        + "</pluginRepository></pluginRepositories></profile></profiles>\n"
+                        + "  <activeProfiles><activeProfile>sbob-consumer</activeProfile></activeProfiles>\n"
+                        + "</settings>\n",
+                StandardCharsets.UTF_8);
+        Path localCache = Files.createDirectories(tempDir.resolve("m2-reactor-local"));
+        String pluginGoalPrefix = "io.mazewall.sbob:sbob-maven-plugin:" + pluginVersion + ":";
+
+        MvnResult scanA = runMaven(
+                mavenExecutable,
+                modADir,
+                List.of("-B", "-s", settingsXml.toString(), "-Dmaven.repo.local=" + localCache,
+                        pluginGoalPrefix + "xray", "-Dsbob.cliJar=" + cliJar, "-Dsbob.javaHome=" + java25Home,
+                        "-Dsbob.targetJar=" + jarA));
+        assertEquals(0, scanA.exitCode(), "mod-a xray failed:\n" + scanA.output());
+
+        MvnResult scanB = runMaven(
+                mavenExecutable,
+                modBDir,
+                List.of("-B", "-s", settingsXml.toString(), "-Dmaven.repo.local=" + localCache,
+                        pluginGoalPrefix + "xray", "-Dsbob.cliJar=" + cliJar, "-Dsbob.javaHome=" + java25Home,
+                        "-Dsbob.targetJar=" + jarB));
+        assertEquals(0, scanB.exitCode(), "mod-b xray failed:\n" + scanB.output());
+
+        Path aggCdx = rootDir.resolve("target/sbob/xray/xray-aggregate.cdx.json");
+        MvnResult aggRes = runMaven(
+                mavenExecutable,
+                rootDir,
+                List.of("-B", "-s", settingsXml.toString(), "-Dmaven.repo.local=" + localCache,
+                        pluginGoalPrefix + "xray-aggregate", "-Dsbob.cliJar=" + cliJar, "-Dsbob.javaHome=" + java25Home,
+                        "-Dsbob.aggregateCycloneDxFile=" + aggCdx));
+        assertEquals(0, aggRes.exitCode(), "xray-aggregate failed:\n" + aggRes.output());
+        assertNonEmpty(rootDir.resolve("target/sbob/xray/xray-aggregate.json"));
+        assertNonEmpty(rootDir.resolve("target/sbob/xray/xray-aggregate.md"));
+        assertNonEmpty(rootDir.resolve("target/sbob/xray/xray-aggregate.html"));
+        assertNonEmpty(aggCdx);
+        assertTrue(Files.readString(rootDir.resolve("target/sbob/xray/xray-aggregate.json")).contains("mod-a.jar"));
+        assertTrue(Files.readString(rootDir.resolve("target/sbob/xray/xray-aggregate.json")).contains("mod-b.jar"));
+    }
+
     private static String escapeXml(String raw) {
         return raw.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
     }

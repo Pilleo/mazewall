@@ -71,6 +71,7 @@ internal object CliCommandExecutor {
             "xray" to { p, out, _ -> CliXrayCommand.execute(p, out) },
             "xray-diff" to { p, out, _ -> CliXrayDiffCommand.execute(p, out) },
             "xray-compare" to { p, out, _ -> CliXrayCompareCommand.execute(p, out) },
+            "xray-aggregate" to { p, out, _ -> CliXrayAggregateCommand.execute(p, out) },
             "seal-jar" to { p, out, _ -> executeSealJar(p, out) },
             "seal-classpath-dir" to { p, out, _ ->
                 CliLibraryCommands.executeSealClasspathDir(p, out, parseGeneratorOptions(p, PackagingLayout.CLASSPATH_DIR))

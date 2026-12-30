@@ -488,7 +488,9 @@ class XrayM2TasksTest {
         assertEquals(2, forward.artifacts.size)
         assertEquals("1.0.0", forward.analyzerVersion)
         assertNull(forward.catalogSha256)
-        assertEquals(listOf("com.acme.a", "com.acme.b"), XrayTaskSupport.aggregateReports(listOf(r1Path, r2Path), "both").appPackagePrefixes)
+        val bothWithPrefixes = XrayTaskSupport.aggregateReports(listOf(r1Path, r2Path), "both")
+        assertEquals(listOf("com.acme.a", "com.acme.b"), bothWithPrefixes.appPackagePrefixes)
+        assertEquals(setOf(JvmEffect.JVM_EFFECT_PROCESS_EXEC, JvmEffect.JVM_EFFECT_FS_READ), bothWithPrefixes.artifacts.first { it.sha256 == sharedSha }.appReachableEffects)
         assertEquals(emptyList<String>(), forward.appPackagePrefixes)
         assertTrue(forward.guaranteeGaps.contains(gapA))
         assertTrue(forward.guaranteeGaps.contains(gapB))
@@ -504,7 +506,7 @@ class XrayM2TasksTest {
         assertEquals(listOf("p.one", "p.two"), mergedShared.systemProperties)
         assertEquals(listOf("liba.so", "libb.so"), mergedShared.bundledNativeLibraries)
         assertEquals(2, mergedShared.witnesses.size)
-        assertEquals(setOf(JvmEffect.JVM_EFFECT_PROCESS_EXEC, JvmEffect.JVM_EFFECT_FS_READ), mergedShared.appReachableEffects)
+        assertEquals(emptySet<JvmEffect>(), mergedShared.appReachableEffects)
 
         val secondShared = forward.artifacts.first { it.sha256 == otherSha }
         assertEquals("com.acme:shared@sub-c/shared-2.jar", secondShared.id)
@@ -639,10 +641,21 @@ class XrayM2TasksTest {
         assertEquals(XrayCompleteness.PARTIAL_UNVERIFIED, cappedFwd.completeness)
 
         val lib1 = cappedFwd.artifacts.single { it.sha256 == sha1 }
-        assertEquals(listOf(wShortChain, wEmptyLocs, wFs1, wFs2), lib1.witnesses)
+        assertEquals(listOf(wShortChain, wEmptyLocs, wFs1.copy(reachability = null), wFs2.copy(reachability = null)), lib1.witnesses)
         val uncapped = XrayTaskSupport.aggregateReports(listOf(p1, p2, p2b), "uncapped", maxWitnessesPerCategory = 10)
         val uncappedLib1 = uncapped.artifacts.single { it.sha256 == sha1 }
-        assertEquals(listOf(wShortChain, wEmptyLocs, wNullLocs, wExtra1, wFs1, wFs2, wFs3), uncappedLib1.witnesses)
+        assertEquals(
+            listOf(
+                wShortChain,
+                wEmptyLocs,
+                wNullLocs,
+                wExtra1.copy(reachability = null),
+                wFs1.copy(reachability = null),
+                wFs2.copy(reachability = null),
+                wFs3.copy(reachability = null),
+            ),
+            uncappedLib1.witnesses,
+        )
         assertTrue(cappedFwd.guaranteeGaps.any { it.code == XrayGuaranteeGapCode.ZIP_HYGIENE_FALLBACK && it.subject == lib1.id })
         val consumer = cappedFwd.artifacts.single { it.id == "com.acme:consumer" }
         assertEquals(listOf(lib1.id), consumer.referencedHighImpactArtifacts)

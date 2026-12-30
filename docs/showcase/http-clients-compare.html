@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none';">
+  <title>SBoB X-Ray Library Comparison</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --panel-alt: #162032;
+      --border: #334155;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --green: #22c55e;
+      --green-bg: #052e16;
+      --amber: #f59e0b;
+      --amber-bg: #422006;
+      --red: #ef4444;
+      --red-bg: #450a0a;
+      --blue: #38bdf8;
+      --blue-bg: #082f49;
+      --chip: #273549;
+      --chip-active: #0ea5e9;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    main { max-width: 1180px; margin: 0 auto; padding: 24px 16px 48px; }
+    header { margin-bottom: 16px; }
+    h1 { margin: 0; font-size: 1.45rem; }
+    h2 { margin: 0 0 10px; font-size: 1.05rem; letter-spacing: 0.02em; }
+    .sub { color: var(--muted); font-size: 0.88rem; margin-top: 4px; }
+    .banner { background: var(--amber-bg); border: 1px solid var(--amber); border-radius: 10px; padding: 11px 15px; margin-bottom: 16px; font-size: 0.85rem; }
+    .candidate-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin-bottom: 18px; }
+    .cand-card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+    .cand-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; font-size: 0.94rem; word-break: break-all; margin-bottom: 8px; }
+    .pill-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+    .badge { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.02em; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .badge-complete { background: var(--amber-bg); color: #fcd34d; border: 1px solid var(--amber); }
+    .badge-partial { background: var(--red-bg); color: #fca5a5; border: 1px solid var(--red); }
+    .readiness-tier-0 { background: var(--green-bg); border: 1px solid var(--green); color: #86efac; }
+    .readiness-tier-1 { background: var(--blue-bg); border: 1px solid var(--blue); color: #bae6fd; }
+    .readiness-tier-2 { background: #1e293b; border: 1px solid #94a3b8; color: #cbd5e1; }
+    .readiness-tier-3, .readiness-tier-4 { background: var(--amber-bg); border: 1px solid var(--amber); color: #fcd34d; }
+    .readiness-tier-5, .readiness-tier-6 { background: var(--red-bg); border: 1px solid var(--red); color: #fca5a5; }
+    .stat-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; font-size: 0.82rem; }
+    .stat-label { color: var(--muted); }
+    .stat-val { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; text-align: right; }
+    .tag { display: inline-block; padding: 2px 7px; border-radius: 5px; font-size: 0.72rem; margin: 2px 4px 0 0; background: var(--chip); border: 1px solid var(--border); }
+    .tag-risk { background: var(--red-bg); border-color: var(--red); color: #fca5a5; }
+    .controls { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 14px; }
+    .search { width: 100%; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 0.92rem; }
+    .filter-group { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .filter-title { font-size: 0.75rem; color: var(--muted); text-transform: uppercase; margin-right: 4px; }
+    .chip { background: var(--chip); border: 1px solid var(--border); color: var(--text); border-radius: 999px; padding: 4px 10px; font-size: 0.78rem; cursor: pointer; }
+    .chip.active { background: var(--chip-active); color: #082f49; border-color: var(--blue); font-weight: 700; }
+    .table-wrap { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+    th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    th { background: var(--panel-alt); color: var(--muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.03em; }
+    td.cap-cell { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 600; word-break: break-word; }
+    .status-badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.72rem; font-weight: 700; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .status-CLINIT { background: var(--red-bg); border: 1px solid var(--red); color: #fca5a5; }
+    .status-YES { background: var(--amber-bg); border: 1px solid var(--amber); color: #fcd34d; }
+    .status-NO { background: var(--green-bg); border: 1px solid var(--green); color: #86efac; }
+    .empty { color: var(--muted); padding: 18px; text-align: center; }
+  </style>
+</head>
+<body>
+  <main id="app"></main>
+  <script id="sbob-xray-compare-data" type="application/json">{"candidates":[{"subjectName":"com.squareup.okhttp3:okhttp:4.12.0","completeness":"COMPLETE_WITH_STATIC_LIMITATIONS","readinessTier":"LIBRARY_ONLY_BLOCKED","readinessRank":3,"effects":["JVM_EFFECT_FS_READ","JVM_EFFECT_FS_WRITE_MUTATE","JVM_EFFECT_NET_CONNECT_TCP","JVM_EFFECT_NET_DATAGRAM"],"clinitEffects":[],"riskFlags":[],"nativeLibraries":[],"envVars":[],"readsFullEnv":false,"hasDynamicEnv":false,"sysProps":["java.io.tmpdir","java.specification.version","java.vm.name","line.separator"],"guaranteeGapCount":7},{"subjectName":"org.apache.httpcomponents.client5:httpclient5:5.4.1","completeness":"COMPLETE_WITH_STATIC_LIMITATIONS","readinessTier":"LIBRARY_ONLY_BLOCKED","readinessRank":3,"effects":["JVM_EFFECT_FS_READ","JVM_EFFECT_FS_WRITE_MUTATE","JVM_EFFECT_NET_ACCEPT","JVM_EFFECT_NET_BIND_LISTEN","JVM_EFFECT_NET_CONNECT_TCP","JVM_EFFECT_NET_DATAGRAM"],"clinitEffects":[],"riskFlags":[],"nativeLibraries":[],"envVars":[],"readsFullEnv":false,"hasDynamicEnv":false,"sysProps":["http.agent","http.auth.ntlm.domain","http.keepAlive","java.version"],"guaranteeGapCount":8}],"matrix":[{"capability":"JVM_EFFECT_FS_READ","kind":"EFFECT","statusByCandidate":["YES","YES"],"uniqueToCandidateIndex":null},{"capability":"JVM_EFFECT_FS_WRITE_MUTATE","kind":"EFFECT","statusByCandidate":["YES","YES"],"uniqueToCandidateIndex":null},{"capability":"JVM_EFFECT_NET_ACCEPT","kind":"EFFECT","statusByCandidate":["NO","YES"],"uniqueToCandidateIndex":1},{"capability":"JVM_EFFECT_NET_BIND_LISTEN","kind":"EFFECT","statusByCandidate":["NO","YES"],"uniqueToCandidateIndex":1},{"capability":"JVM_EFFECT_NET_CONNECT_TCP","kind":"EFFECT","statusByCandidate":["YES","YES"],"uniqueToCandidateIndex":null},{"capability":"JVM_EFFECT_NET_DATAGRAM","kind":"EFFECT","statusByCandidate":["YES","YES"],"uniqueToCandidateIndex":null}]}</script>
+  <script>
+    (function () {
+      const dataEl = document.getElementById("sbob-xray-compare-data");
+      const report = JSON.parse(dataEl.textContent || "{}");
+      const root = document.getElementById("app");
+      const candidates = report.candidates || [];
+      const matrix = report.matrix || [];
+      const state = { mode: "ALL", query: "" };
+
+      function el(tag, className, text) {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text !== undefined && text !== null) node.textContent = String(text);
+        return node;
+      }
+
+      function envSummary(c) {
+        const dyn = c.hasDynamicEnv ? "(+dyn)" : "";
+        const n = (c.envVars || []).length;
+        if (c.readsFullEnv && n > 0) return n + "+<System.getenv()>" + dyn;
+        if (c.readsFullEnv) return "<System.getenv()>" + dyn;
+        if (c.hasDynamicEnv && n > 0) return n + dyn;
+        if (c.hasDynamicEnv) return "dyn";
+        return String(n);
+      }
+
+      function renderHeader() {
+        const hdr = el("header");
+        hdr.appendChild(el("h1", "", "SBoB X-Ray Library Comparison"));
+        hdr.appendChild(el("div", "sub", candidates.length + " candidate(s) compared across " + matrix.length + " capability row(s)"));
+        return hdr;
+      }
+
+      function renderBanner() {
+        const banner = el("section", "banner");
+        banner.appendChild(el("div", "", "Static comparison only: offline bytecode analysis cannot guarantee absence of dynamic, reflective, native, or non-JVM behavior."));
+        return banner;
+      }
+
+      function renderCandidates() {
+        const grid = el("section", "candidate-grid");
+        candidates.forEach(function (c) {
+          const card = el("article", "cand-card");
+          card.appendChild(el("div", "cand-name", c.subjectName || ""));
+          const pills = el("div", "pill-row");
+          pills.appendChild(el("span", c.completeness === "PARTIAL_UNVERIFIED" ? "badge badge-partial" : "badge badge-complete", c.completeness || "UNKNOWN"));
+          pills.appendChild(el("span", "badge readiness-tier-" + c.readinessRank, "R" + c.readinessRank + " " + (c.readinessTier || "")));
+          card.appendChild(pills);
+
+          const stats = el("div", "stat-grid");
+          function addStat(label, val) {
+            stats.appendChild(el("div", "stat-label", label));
+            stats.appendChild(el("div", "stat-val", val));
+          }
+          addStat("Effects", (c.effects || []).length);
+          addStat("<clinit> Effects", (c.clinitEffects || []).length);
+          addStat("Risk Flags", (c.riskFlags || []).length);
+          addStat("Native Libs", (c.nativeLibraries || []).length);
+          addStat("Env Reads", envSummary(c));
+          addStat("System Props", (c.sysProps || []).length);
+          addStat("Guarantee Gaps", c.guaranteeGapCount || 0);
+          card.appendChild(stats);
+
+          if ((c.riskFlags || []).length > 0) {
+            const flagRow = el("div");
+            c.riskFlags.forEach(function (f) {
+              flagRow.appendChild(el("span", "tag tag-risk", f));
+            });
+            card.appendChild(flagRow);
+          }
+          grid.appendChild(card);
+        });
+        return grid;
+      }
+
+      function rowMatchesMode(row, mode) {
+        const statuses = row.statusByCandidate || [];
+        if (mode === "DIFF") return new Set(statuses).size > 1;
+        if (mode === "UNIQUE") return row.uniqueToCandidateIndex !== null && row.uniqueToCandidateIndex !== undefined;
+        if (mode === "CRITICAL") return row.kind === "RISK_FLAG" || statuses.indexOf("CLINIT") >= 0;
+        return true;
+      }
+
+      function rowMatches(row) {
+        if (!rowMatchesMode(row, state.mode)) return false;
+        if (state.query) {
+          const q = state.query.toLowerCase();
+          const uniqueName = (row.uniqueToCandidateIndex !== null && row.uniqueToCandidateIndex !== undefined && candidates[row.uniqueToCandidateIndex])
+            ? candidates[row.uniqueToCandidateIndex].subjectName
+            : "";
+          const hay = [row.capability || "", row.kind || "", uniqueName].join(" ").toLowerCase();
+          if (hay.indexOf(q) < 0) return false;
+        }
+        return true;
+      }
+
+      const controls = el("section", "controls");
+      const searchInput = el("input", "search");
+      searchInput.type = "search";
+      searchInput.placeholder = "Filter matrix by capability, kind, or candidate name...";
+      const filterRow = el("div", "filter-group");
+      controls.appendChild(searchInput);
+      controls.appendChild(filterRow);
+      const tableWrap = el("section", "table-wrap");
+
+      const modes = [
+        { id: "ALL", label: "All" },
+        { id: "DIFF", label: "Differences Only" },
+        { id: "UNIQUE", label: "Unique Only" },
+        { id: "CRITICAL", label: "<clinit> & Risk Flags" },
+      ];
+
+      function renderFilters() {
+        filterRow.textContent = "";
+        filterRow.appendChild(el("span", "filter-title", "View"));
+        modes.forEach(function (m) {
+          const count = matrix.filter(function (row) { return rowMatchesMode(row, m.id); }).length;
+          const btn = el("button", state.mode === m.id ? "chip active" : "chip", m.label + " (" + count + ")");
+          btn.type = "button";
+          btn.setAttribute("aria-pressed", state.mode === m.id ? "true" : "false");
+          btn.addEventListener("click", function () {
+            state.mode = m.id;
+            rerender();
+          });
+          filterRow.appendChild(btn);
+        });
+      }
+
+      function renderMatrix() {
+        tableWrap.textContent = "";
+        const rows = matrix.filter(rowMatches);
+        if (rows.length === 0) {
+          tableWrap.appendChild(el("div", "empty", matrix.length === 0 ? "No OS effects or risk flags detected." : "No capabilities match the active filters."));
+          return;
+        }
+        const table = el("table");
+        const thead = el("thead");
+        const htr = el("tr");
+        htr.appendChild(el("th", "", "Capability"));
+        htr.appendChild(el("th", "", "Kind"));
+        candidates.forEach(function (c) { htr.appendChild(el("th", "", c.subjectName || "")); });
+        htr.appendChild(el("th", "", "Unique To"));
+        thead.appendChild(htr);
+        table.appendChild(thead);
+
+        const tbody = el("tbody");
+        rows.forEach(function (row) {
+          const tr = el("tr");
+          tr.appendChild(el("td", "cap-cell", row.capability));
+          const kindTd = el("td");
+          kindTd.appendChild(el("span", "tag", row.kind));
+          tr.appendChild(kindTd);
+          (row.statusByCandidate || []).forEach(function (st) {
+            const td = el("td");
+            td.appendChild(el("span", "status-badge status-" + st, st));
+            tr.appendChild(td);
+          });
+          const uniqueIdx = row.uniqueToCandidateIndex;
+          const uniqueName = (uniqueIdx !== null && uniqueIdx !== undefined && candidates[uniqueIdx])
+            ? candidates[uniqueIdx].subjectName
+            : "—";
+          tr.appendChild(el("td", "", uniqueName));
+          tbody.appendChild(tr);
+        });
+        table.appendChild(tbody);
+        tableWrap.appendChild(table);
+      }
+
+      function rerender() {
+        renderFilters();
+        renderMatrix();
+      }
+
+      searchInput.addEventListener("input", function () {
+        state.query = searchInput.value.trim();
+        rerender();
+      });
+
+      root.appendChild(renderHeader());
+      root.appendChild(renderBanner());
+      root.appendChild(renderCandidates());
+      root.appendChild(el("h2", "", "Capability Matrix"));
+      root.appendChild(controls);
+      root.appendChild(tableWrap);
+      rerender();
+    })();
+  </script>
+</body>
+</html>

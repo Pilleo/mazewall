@@ -11,13 +11,14 @@ import java.util.Locale
 // @ref: docs/architecture/proposal-sbob-dependency-xray.md
 
 internal object CliXrayCommand {
-    private val inputFlags = listOf("image", "rootfs-dir", "jar", "dir", "gav", "classpath-file")
+    private val inputFlags = listOf("image", "rootfs-dir", "jar", "dir", "gav", "classpath-file", "pom", "gradle-lockfile", "sbom")
     private val multiOutputSpecs =
         listOf(
             "json-out" to XrayOutputFormat.JSON,
             "markdown-out" to XrayOutputFormat.MARKDOWN,
             "sarif-out" to XrayOutputFormat.SARIF,
             "html-out" to XrayOutputFormat.HTML,
+            "cyclonedx-out" to XrayOutputFormat.CYCLONEDX,
             "text-out" to XrayOutputFormat.TEXT,
         )
 
@@ -26,7 +27,7 @@ internal object CliXrayCommand {
         out: PrintWriter,
     ) {
         val (mode, targetRaw) = resolveTarget(parsed)
-        CliXrayTargetSupport.validateGavSupportFlags(parsed, hasGav = mode == "gav")
+        CliXrayTargetSupport.validateGavSupportFlags(parsed, hasGav = CliXrayTargetSupport.supportsMavenResolutionFlags(mode))
         val format = parseFormat(parsed.optionalSingle("format"))
         val options = CliXrayOptionsSupport.parseOptions(parsed)
         val outputPath = parsed.optionalSingle("output")?.let(Path::of)
@@ -45,21 +46,10 @@ internal object CliXrayCommand {
             } else {
                 null
             }
-        val collisionInputs =
-            buildList {
-                if (mode != "gav") {
-                    add(mode to Path.of(targetRaw))
-                }
-                classpathFile?.entries?.forEach { add("--classpath-file entry" to it) }
-                options.extraSinksPaths.forEach { add("--extra-sinks" to it) }
-            }
+        val manifestPath = resolveManifestPath(mode, targetRaw)
+        val collisionInputs = buildCollisionInputs(mode, targetRaw, manifestPath, classpathFile, options)
         CliXrayOptionsSupport.rejectInputOutputCollisions(targets, collisionInputs)
-        val report =
-            when (mode) {
-                "gav" -> CliXrayTargetSupport.scanGav(targetRaw, parsed, options)
-                "classpath-file" -> CliXrayTargetSupport.scanClasspathFile(checkNotNull(classpathFile), options)
-                else -> CliXrayOptionsSupport.scanTarget(mode, Path.of(targetRaw), options)
-            }
+        val report = loadReport(mode, manifestPath?.toString() ?: targetRaw, classpathFile, parsed, options)
         val renderedByFormat = mutableMapOf<XrayOutputFormat, String>()
         for ((_, fmt, dest) in multiOutputs) {
             val content = renderedByFormat.getOrPut(fmt) { report.render(fmt) }
@@ -78,6 +68,48 @@ internal object CliXrayCommand {
             )
         }
     }
+
+    private fun resolveManifestPath(
+        mode: String,
+        targetRaw: String,
+    ): Path? =
+        if (mode in setOf("pom", "gradle-lockfile", "sbom")) {
+            CliFileIoSupport.validateReadableNoSymlink(Path.of(targetRaw), "X-Ray $mode manifest")
+        } else {
+            null
+        }
+
+    private fun buildCollisionInputs(
+        mode: String,
+        targetRaw: String,
+        manifestPath: Path?,
+        classpathFile: CliXrayTargetSupport.ParsedClasspathFile?,
+        options: io.mazewall.sbob.core.DependencyXrayOptions,
+    ): List<Pair<String, Path>> =
+        buildList {
+            if (mode != "gav") {
+                val label = if (manifestPath != null) "--$mode" else mode
+                add(label to (manifestPath ?: Path.of(targetRaw)))
+            }
+            classpathFile?.entries?.forEach { add("--classpath-file entry" to it) }
+            options.extraSinksPaths.forEach { add("--extra-sinks" to it) }
+        }
+
+    private fun loadReport(
+        mode: String,
+        targetRaw: String,
+        classpathFile: CliXrayTargetSupport.ParsedClasspathFile?,
+        parsed: ParsedCliArgs,
+        options: io.mazewall.sbob.core.DependencyXrayOptions,
+    ): io.mazewall.sbob.core.XrayReport =
+        when (mode) {
+            "gav" -> CliXrayTargetSupport.scanGav(targetRaw, parsed, options)
+            "pom" -> CliXrayTargetSupport.scanPom(Path.of(targetRaw), parsed, options)
+            "gradle-lockfile" -> CliXrayTargetSupport.scanGradleLockfile(Path.of(targetRaw), parsed, options)
+            "sbom" -> CliXrayTargetSupport.scanSbom(Path.of(targetRaw), parsed, options)
+            "classpath-file" -> CliXrayTargetSupport.scanClasspathFile(checkNotNull(classpathFile), options)
+            else -> CliXrayOptionsSupport.scanTarget(mode, Path.of(targetRaw), options)
+        }
 
     private fun resolveTarget(parsed: ParsedCliArgs): Pair<String, String> {
         CliXrayTargetSupport.rejectMixedPositionalFlags(parsed, inputFlags)
@@ -113,7 +145,7 @@ internal object CliXrayCommand {
         }
     }
 
-    private fun parseFormat(raw: String?): XrayOutputFormat {
+    internal fun parseFormat(raw: String?): XrayOutputFormat {
         val norm = raw?.lowercase(Locale.ROOT) ?: return XrayOutputFormat.TEXT
         return when (norm) {
             "text" -> XrayOutputFormat.TEXT
@@ -121,10 +153,11 @@ internal object CliXrayCommand {
             "json" -> XrayOutputFormat.JSON
             "sarif" -> XrayOutputFormat.SARIF
             "html" -> XrayOutputFormat.HTML
+            "cyclonedx", "cdx" -> XrayOutputFormat.CYCLONEDX
             else ->
                 throw SbobFailureException(
                     ExitCode.ERR_INVALID_CONFIGURATION,
-                    "Unsupported --format '$raw'; expected text | markdown | json | sarif | html",
+                    "Unsupported --format '$raw'; expected text | markdown | json | sarif | html | cyclonedx",
                 )
         }
     }

@@ -56,11 +56,12 @@ sbob xray-compare \
 sbob xray-diff before.jar after.jar --fail-on-escalation --html-out diff.html
 ```
 
-See the [SBoB X-Ray guide](docs/guides/sbob-xray.md) for the guarantee banner,
-clickable `R0`–`R6` readiness pills, `--classpath-file`, `--maven-repo` privacy behavior,
-`xray-policy.yaml`, the turnkey `auto-diff` GitHub Action (SHA-256-verified auto-download,
+See the [SBoB X-Ray guide](docs/guides/sbob-xray.md) and [live comparison showcase](docs/showcase/index.md) for the guarantee banner,
+clickable `R0`–`R6` readiness pills, `--classpath-file`, pre-build manifest scanning (`--pom`, `--gradle-lockfile`, `--sbom`),
+CycloneDX 1.5 export (`--cyclonedx-out`), `--maven-repo` privacy behavior,
+`xray-policy.yaml` (plus ready-to-paste escalation snippets), the turnkey `auto-diff` GitHub Action (SHA-256-verified auto-download,
 SARIF upload, sticky PR comments), Gradle tasks (`xraySbob`, `xrayDiffSbob`,
-`xrayCompareSbob`, `xrayAggregate`), the JDK 17+ `sbob-maven-plugin`, and exit codes.
+`xrayCompareSbob`, `xrayAggregate`), the JDK 17+ `sbob-maven-plugin` (incl. `xray-aggregate`), and exit codes.
 
 ## Quickstart: Process-wide lockdown
 
@@ -537,7 +538,7 @@ and regression checks.
 | `:enforcer` | Process lockdown, worker containment, Landlock, `MazewallProcess`, and `USER_NOTIF` supervision | Process lockdown & SBOB projection in preview; worker/`MazewallProcess` experimental |
 | `:profiler` | Developer tool — profiles workloads via `USER_NOTIF` and exports SBOB v0.4.0 YAML / policy DSL | Synchronous profiling in preview; generated policies require validation |
 | `:portals:runtime`, `:portals:worker`, `:portals:codegen` | Out-of-process worker isolation over framed `AF_UNIX` RPC, `SCM_RIGHTS` read FDs, and Gradle/KotlinPoet stubs | Experimental OS-process isolation (**Linux 5.13+** direct Portals / `RawPortal`; optional **Linux 7.0+ / ABI v8** root daemon) |
-| `:sbob:annotations`, `:sbob:schema`, `:sbob:core`, `:sbob:adapters`, `:sbob:graalvm-feature`, `:sbob:cli`, `:sbob:gradle-plugin`, `:sbob:maven-plugin`, `:sbob:runtime`, `:sbob:agent`, `:sbob:spring-boot`, `:sbob:micronaut` | Offline static AOT / GraalVM SBoB analysis & sealing, cross-platform `sbob xray` / `sbob xray-compare` / `sbob xray-diff` (`:sbob:cli`), Gradle `xraySbob` / `xrayDiffSbob` / `xrayCompareSbob` / `xrayAggregate` (`:sbob:gradle-plugin`), JDK 17+ Maven `sbob:xray` / `sbob:xray-diff` / `sbob:xray-compare` (`:sbob:maven-plugin`), `-javaagent` Stage K0 guard, and Stage K1 ratchet + explicit enclaves | Preview (`sbob xray` / `sbob xray-compare` / `sbob xray-diff` / Gradle & Maven X-Ray plugins cross-platform offline; `W2` path-scoped Stage K1 locked to Linux 7.0+ ABI v8+ `TSYNC`) |
+| `:sbob:annotations`, `:sbob:schema`, `:sbob:core`, `:sbob:adapters`, `:sbob:graalvm-feature`, `:sbob:cli`, `:sbob:gradle-plugin`, `:sbob:maven-plugin`, `:sbob:runtime`, `:sbob:agent`, `:sbob:spring-boot`, `:sbob:micronaut` | Offline static AOT / GraalVM SBoB analysis & sealing, cross-platform `sbob xray` / `sbob xray-compare` / `sbob xray-diff` / `sbob xray-aggregate` (`:sbob:cli`), Gradle `xraySbob` / `xrayDiffSbob` / `xrayCompareSbob` / `xrayAggregate` (`:sbob:gradle-plugin`), JDK 17+ Maven `sbob:xray` / `sbob:xray-diff` / `sbob:xray-compare` / `sbob:xray-aggregate` (`:sbob:maven-plugin`), `-javaagent` Stage K0 guard, and Stage K1 ratchet + explicit enclaves | Preview (`sbob xray` / `sbob xray-compare` / `sbob xray-diff` / `sbob xray-aggregate` / Gradle & Maven X-Ray plugins cross-platform offline; `W2` path-scoped Stage K1 locked to Linux 7.0+ ABI v8+ `TSYNC`) |
 | `:demos:sbob-demo` | 5-act end-to-end SBoB showcase | 🚫 Demo only |
 | `:demos:cli-demo` | Interactive CLI exploits showcase | 🚫 Demo only |
 | `:demos:agent-sandbox-demo` | Custom supervised tool compartments and offline JUnit controls | Experimental demo |

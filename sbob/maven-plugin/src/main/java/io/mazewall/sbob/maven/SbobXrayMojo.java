@@ -18,6 +18,7 @@ public class SbobXrayMojo extends AbstractSbobXrayMojo {
     protected File markdownReportFile;
     protected File htmlReportFile;
     protected File sarifReportFile;
+    protected File cycloneDxReportFile;
     protected File textReportFile;
 
     @Override
@@ -35,6 +36,7 @@ public class SbobXrayMojo extends AbstractSbobXrayMojo {
         appendPathOption(args, "--markdown-out", resolveFileOrDefault(markdownReportFile, "xray-report.md"));
         appendPathOption(args, "--html-out", resolveFileOrDefault(htmlReportFile, "xray-report.html"));
         appendOptionalOutput(args, "--sarif-out", sarifReportFile);
+        appendOptionalOutput(args, "--cyclonedx-out", cycloneDxReportFile);
         appendOptionalOutput(args, "--text-out", textReportFile);
         return args;
     }
