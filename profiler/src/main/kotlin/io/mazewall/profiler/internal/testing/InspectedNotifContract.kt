@@ -59,4 +59,13 @@ internal interface InspectedNotifHandler {
     }
 
     fun onInspectionExpired(notifId: Long)
+
+    fun onInspectionExpired(
+        notifId: Long,
+        tid: Int,
+        syscallNr: Int,
+        syscallName: String?,
+    ) {
+        onInspectionExpired(notifId)
+    }
 }

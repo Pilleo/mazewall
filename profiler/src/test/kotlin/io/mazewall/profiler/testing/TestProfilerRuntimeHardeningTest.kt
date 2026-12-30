@@ -318,6 +318,116 @@ class TestProfilerRuntimeHardeningTest {
         assertTrue(finalSnap.truncated)
     }
 
+    @Test
+    fun `CompositeInspectedNotifHandler forwards 4-arg onInspectionExpired with tid and syscall metadata`() {
+        val coord = RuntimeScopeCoordinator()
+        val activeHandler = AtomicReference<InspectedNotifHandler?>(null)
+        val expiredEvents = CopyOnWriteArrayList<String>()
+        val outer = expiryRecordingHandler("outer", expiredEvents)
+        val inner = expiryRecordingHandler("inner", expiredEvents)
+
+        coord.withActiveScope(1, false, false, outer, { _, _, _ -> }, {}, { activeHandler.set(it) }) {
+            coord.withActiveScope(2, false, false, inner, { _, _, _ -> }, {}, { activeHandler.set(it) }) {
+                activeHandler.get()!!.onInspectionExpired(99L, 777, 42, "connect")
+            }
+        }
+
+        assertEquals(listOf("outer:99:777:42:connect", "inner:99:777:42:connect"), expiredEvents.toList())
+    }
+
+    @Test
+    fun `TestInspectorBridge resolves syscall name when forwarding InspectionExpired`() {
+        val arch = Arch.current()
+        val connectNr = arch[Syscall.CONNECT]
+        val fs = MockNativeFileSystem()
+        val delivered = AtomicBoolean(false)
+        val expiredLatch = CountDownLatch(1)
+        val recorded = CopyOnWriteArrayList<String>()
+        val engine =
+            createStubBridgeEngine(
+                arch = arch,
+                fs = fs,
+                onClientRead = { buf ->
+                    if (delivered.compareAndSet(false, true)) {
+                        val frame = TestSupervisorProtocol.encodeEvent(SupervisorEvent.InspectionExpired(55L, 4242, connectNr))
+                        ManagedSegment.copy(frame, 0, buf, 0L, frame.size)
+                        LinuxNative.SyscallResult.Success(frame.size.toLong())
+                    } else {
+                        LinuxNative.SyscallResult.Error(NativeConstants.EAGAIN, -1L)
+                    }
+                },
+                onClientWrite = { _, count -> LinuxNative.SyscallResult.Success(count) },
+                onPoll = { LinuxNative.SyscallResult.Success(0L) },
+                hasClientEvent = { !delivered.get() },
+                onWakeupWrite = {},
+            )
+        val clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> =
+            FileDescriptor.acquired(CLIENT_FD, FileDescriptorRole.UnixSocket)
+        val bridge = TestInspectorBridge(engine, arch)
+        bridge.activeHandler.set(
+            object : InspectedNotifHandler {
+                override fun handle(ctx: InspectedNotifContext): NotifDecision = NotifDecision.ContinueUnstaged
+
+                override fun onInspectionExpired(notifId: Long) {
+                    recorded.add("1arg:$notifId")
+                    expiredLatch.countDown()
+                }
+
+                override fun onInspectionExpired(
+                    notifId: Long,
+                    tid: Int,
+                    syscallNr: Int,
+                    syscallName: String?,
+                ) {
+                    recorded.add("4arg:$notifId:$tid:$syscallNr:$syscallName")
+                    expiredLatch.countDown()
+                }
+            },
+        )
+        try {
+            assertTrue(bridge.startAndCaptureTid() > 0)
+            bridge.beginLoop(clientFd)
+            assertTrue(expiredLatch.await(5L, TimeUnit.SECONDS), "Expected bridge to dispatch InspectionExpired")
+            assertEquals(listOf("4arg:55:4242:$connectNr:${Syscall.CONNECT.linuxName}"), recorded.toList())
+        } finally {
+            assertTrue(bridge.stopAndJoin())
+            if (clientFd.isLiveForIo()) clientFd.close(fs)
+        }
+    }
+
+    @Test
+    fun `prewarmInspectorRuntime completes cleanly under MockNativeEngine and clears fdTable`() {
+        val arch = Arch.current()
+        val fs = MockNativeFileSystem()
+        val engine =
+            createStubBridgeEngine(
+                arch = arch,
+                fs = fs,
+                onClientRead = { _ -> LinuxNative.SyscallResult.Error(NativeConstants.EAGAIN, -1L) },
+                onClientWrite = { _, count -> LinuxNative.SyscallResult.Success(count) },
+                onPoll = { LinuxNative.SyscallResult.Success(0L) },
+                hasClientEvent = { false },
+                onWakeupWrite = {},
+            )
+        val fdTable =
+            io.mazewall.profiler.internal.testing
+                .FdDescriptorTable(engine)
+        val payloadReader =
+            io.mazewall.profiler.internal.testing.PayloadMemoryReader(
+                io.mazewall.ffi.memory.TraceeMemoryReader
+                    .captured(engine),
+            )
+        io.mazewall.profiler.internal.testing
+            .prewarmInspectorRuntime(engine, arch, fdTable, payloadReader, engine.process.gettid().value)
+        assertNull(
+            fdTable.inspectMetadata(
+                WARM_SOCKET_FD.toInt(),
+                io.mazewall.profiler.internal.testing
+            .FdClassifierConfig(),
+            ),
+        )
+    }
+
     private fun createStubBridgeEngine(
         arch: Arch,
         fs: MockNativeFileSystem,
@@ -398,6 +508,15 @@ class TestProfilerRuntimeHardeningTest {
 
             override fun onInspectionExpired(notifId: Long) {
                 expiredEvents.add("$name:$notifId")
+            }
+
+            override fun onInspectionExpired(
+                notifId: Long,
+                tid: Int,
+                syscallNr: Int,
+                syscallName: String?,
+            ) {
+                expiredEvents.add("$name:$notifId:$tid:$syscallNr:$syscallName")
             }
         }
 

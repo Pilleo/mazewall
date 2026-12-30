@@ -85,6 +85,8 @@ internal sealed interface SupervisorEvent {
 
     class InspectionExpired(
         val notifId: Long,
+        val pid: Int = 0,
+        val nr: Int = -1,
     ) : SupervisorEvent
 }
 
@@ -124,6 +126,7 @@ internal object TestSupervisorProtocol {
 
     private const val NOTIF_PAYLOAD_BYTES: Int = 64
     private const val COMMIT_RESP_BYTES: Int = 8
+    private const val INSPECTION_EXPIRED_BYTES: Int = 16
     private const val SET_MODE_BYTES: Int = 6
     private const val BYPASS_TID_BYTES: Int = 5
     private const val VALIDATE_COMMIT_BYTES: Int = 13
@@ -234,7 +237,12 @@ internal object TestSupervisorProtocol {
                 }
             is SupervisorEvent.CommitOk -> frame(RESP_COMMIT_OK, COMMIT_RESP_BYTES) { putLong(event.notifId) }
             is SupervisorEvent.CommitStale -> frame(RESP_COMMIT_STALE, COMMIT_RESP_BYTES) { putLong(event.notifId) }
-            is SupervisorEvent.InspectionExpired -> frame(RESP_INSPECTION_EXPIRED, COMMIT_RESP_BYTES) { putLong(event.notifId) }
+            is SupervisorEvent.InspectionExpired ->
+                frame(RESP_INSPECTION_EXPIRED, INSPECTION_EXPIRED_BYTES) {
+                    putLong(event.notifId)
+                    putInt(event.pid)
+                    putInt(event.nr)
+                }
             is SupervisorEvent.FutexCounts ->
                 frame(RESP_FUTEX_COUNTS, FUTEX_QUERY_HEADER_BYTES + event.counts.size * FUTEX_ENTRY_BYTES) {
                     putLong(event.requestId)
@@ -269,8 +277,8 @@ internal object TestSupervisorProtocol {
                 SupervisorEvent.CommitStale(bb.long)
             }
             RESP_INSPECTION_EXPIRED -> {
-                require(payload.size == COMMIT_RESP_BYTES) { "Invalid RESP_INSPECTION_EXPIRED length ${payload.size}" }
-                SupervisorEvent.InspectionExpired(bb.long)
+                require(payload.size == INSPECTION_EXPIRED_BYTES) { "Invalid RESP_INSPECTION_EXPIRED length ${payload.size}" }
+                SupervisorEvent.InspectionExpired(bb.long, bb.int, bb.int)
             }
             RESP_FUTEX_COUNTS -> decodeFutexCounts(bb, payload.size)
             else -> throw IllegalArgumentException("Unknown TestSupervisor event type: $type")

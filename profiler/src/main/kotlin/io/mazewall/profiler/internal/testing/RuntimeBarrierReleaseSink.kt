@@ -24,13 +24,83 @@ internal fun joinBarrierThreadQuietly(
     }
 }
 
+internal fun formatInspectionExpiredContext(
+    tid: Int,
+    syscallNr: Int,
+    syscallName: String?,
+): String? {
+    if (tid <= 0 && syscallNr < 0 && syscallName == null) return null
+    val parts = ArrayList<String>(2)
+    if (tid > 0) parts += "tid=$tid"
+    when {
+        syscallName != null && syscallNr >= 0 -> {
+            parts += "syscall=${ViolationDiagnostics.sanitizeAsciiText(syscallName)}"
+            parts += "nr=$syscallNr"
+        }
+        syscallName != null -> parts += "syscall=${ViolationDiagnostics.sanitizeAsciiText(syscallName)}"
+        syscallNr >= 0 -> parts += "syscall=nr=$syscallNr"
+    }
+    return parts.joinToString(", ")
+}
+
+internal fun buildInspectionExpiredViolation(
+    notifId: Long,
+    tid: Int = 0,
+    syscallNr: Int = -1,
+    syscallName: String? = null,
+): KernelViolation {
+    val current = Thread.currentThread()
+    val ctx = formatInspectionExpiredContext(tid, syscallNr, syscallName)
+    val detail =
+        if (ctx != null) {
+            "Syscall notification $notifId ($ctx) exceeded 5 s daemon deadline, released uninspected, report as Mazewall bug"
+        } else {
+            "Syscall notification $notifId exceeded 5 s daemon deadline, released uninspected, report as Mazewall bug"
+        }
+    return KernelViolation(
+        rule = ViolationRule.INSPECTION_TIMEOUT,
+        syscallName = syscallName?.let(ViolationDiagnostics::sanitizeAsciiText) ?: "inspection-timeout",
+        syscallNumber = syscallNr,
+        thread =
+            ViolationThread(
+                tid = tid.coerceAtLeast(0),
+                logicalThreadId = current.threadId(),
+                threadName = current.name,
+                isVirtualThread = current.isVirtual,
+            ),
+        timing = ViolationTiming(offsetMillis = 0.0, afterScopeClose = true),
+        fdMetadata = null,
+        detail = detail,
+        stackTrace = emptyList(),
+    )
+}
+
+internal fun buildSyntheticScopeViolation(
+    rule: ViolationRule,
+    detail: String,
+): KernelViolation {
+    val current = Thread.currentThread()
+    return KernelViolation(
+        rule = rule,
+        syscallName = "scope-close",
+        syscallNumber = -1,
+        thread = ViolationThread(tid = 0, logicalThreadId = current.threadId(), threadName = current.name, isVirtualThread = current.isVirtual),
+        timing = ViolationTiming(offsetMillis = 0.0, afterScopeClose = true),
+        fdMetadata = null,
+        detail = detail,
+        stackTrace = emptyList(),
+    )
+}
+
 internal fun buildInspectionTimeoutAssertion(
     scopeName: String,
     timeoutCount: Int,
+    expiredSample: String? = null,
 ): MazewallAssertionError {
     val current = Thread.currentThread()
+    val sampleSuffix = expiredSample?.let { " (first: ${ViolationDiagnostics.sanitizeAsciiText(it)})" }.orEmpty()
     val detail =
-        "$timeoutCount syscall notification(s) exceeded 5 s daemon deadline, " +
+        "$timeoutCount syscall notification(s) exceeded 5 s daemon deadline$sampleSuffix, " +
             "released uninspected, report as Mazewall bug"
     return MazewallAssertionError(
         scopeName = scopeName,

@@ -268,4 +268,15 @@ private class CompositeInspectedNotifHandler(
             handler.onInspectionExpired(notifId)
         }
     }
+
+    override fun onInspectionExpired(
+        notifId: Long,
+        tid: Int,
+        syscallNr: Int,
+        syscallName: String?,
+    ) {
+        for (handler in handlers) {
+            handler.onInspectionExpired(notifId, tid, syscallNr, syscallName)
+        }
+    }
 }

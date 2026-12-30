@@ -121,7 +121,14 @@ internal class SyscallFaultCoordinator(
         }
     }
 
-    fun onInspectionExpired(notifId: Long) {
+    fun onInspectionExpired(
+        notifId: Long,
+        tid: Int = 0,
+        syscallNr: Int = -1,
+        syscallName: String? = null,
+    ) {
+        val ctx = formatInspectionExpiredContext(tid, syscallNr, syscallName)
+        val sample = ctx?.let { "notif=$notifId, $it" }
         synchronized(lock) {
             val hadStaged = stagedPending.remove(notifId) != null
             val nextReserved = if (hadStaged) (telemetry.reservedInjections - 1).coerceAtLeast(0) else telemetry.reservedInjections
@@ -129,6 +136,7 @@ internal class SyscallFaultCoordinator(
                 telemetry.copy(
                     reservedInjections = nextReserved,
                     inspectionExpiredCount = telemetry.inspectionExpiredCount + 1,
+                    firstExpiredSample = telemetry.firstExpiredSample ?: sample,
                 )
         }
     }
@@ -136,7 +144,7 @@ internal class SyscallFaultCoordinator(
     fun <T> resultOrThrow(value: T): FaultInjectionResult<T> {
         val (arrivals, snapshot) = synchronized(lock) { injectedArrivals.toList() to telemetry }
         if (snapshot.inspectionExpiredCount > 0) {
-            throw buildInspectionTimeoutAssertion("withFault", snapshot.inspectionExpiredCount)
+            throw buildInspectionTimeoutAssertion("withFault", snapshot.inspectionExpiredCount, snapshot.firstExpiredSample)
         }
         if (fault.requireMatched && arrivals.isEmpty()) {
             throw FaultNotTriggeredException(
@@ -200,6 +208,7 @@ internal class SyscallFaultCoordinator(
         val lastNearMissOrigin: String? = null,
         val ioUringSubmissionsObserved: Int = 0,
         val inspectionExpiredCount: Int = 0,
+        val firstExpiredSample: String? = null,
     )
 
     internal companion object {
@@ -261,6 +270,15 @@ internal class SyscallFaultCoordinator(
 
                 override fun onInspectionExpired(notifId: Long) {
                     coordinator.onInspectionExpired(notifId)
+                }
+
+                override fun onInspectionExpired(
+                    notifId: Long,
+                    tid: Int,
+                    syscallNr: Int,
+                    syscallName: String?,
+                ) {
+                    coordinator.onInspectionExpired(notifId, tid, syscallNr, syscallName)
                 }
             }
 

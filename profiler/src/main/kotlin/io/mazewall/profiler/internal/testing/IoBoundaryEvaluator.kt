@@ -171,17 +171,17 @@ internal class IoBoundaryEvaluator(
         }
     }
 
-    fun onInspectionExpired(notifId: Long) {
+    fun onInspectionExpired(
+        notifId: Long,
+        tid: Int = 0,
+        syscallNr: Int = -1,
+        syscallName: String? = null,
+    ) {
         val staged = pendingByNotif.remove(notifId)
-        staged?.dbCommits?.values?.forEach { commit ->
-            if (commit.trackedInFlight) {
-                socketStates[commit.fdKey]?.decrementInFlight()
-            }
+        for (commit in staged?.dbCommits?.values.orEmpty()) {
+            if (commit.trackedInFlight) socketStates[commit.fdKey]?.decrementInFlight()
         }
-        addSyntheticViolation(
-            ViolationRule.INSPECTION_TIMEOUT,
-            "Syscall notification $notifId exceeded 5 s daemon deadline, released uninspected, report as Mazewall bug",
-        )
+        violations.add(buildInspectionExpiredViolation(notifId, tid, syscallNr, syscallName))
     }
 
     internal fun hasPending(notifId: Long): Boolean = notifId > 0L && pendingByNotif.containsKey(notifId)
@@ -473,19 +473,7 @@ internal class IoBoundaryEvaluator(
         rule: ViolationRule,
         detail: String,
     ) {
-        val current = Thread.currentThread()
-        violations.add(
-            KernelViolation(
-                rule = rule,
-                syscallName = "scope-close",
-                syscallNumber = -1,
-                thread = ViolationThread(tid = 0, logicalThreadId = current.threadId(), threadName = current.name, isVirtualThread = current.isVirtual),
-                timing = ViolationTiming(offsetMillis = 0.0, afterScopeClose = true),
-                fdMetadata = null,
-                detail = detail,
-                stackTrace = emptyList(),
-            ),
-        )
+        violations.add(buildSyntheticScopeViolation(rule, detail))
     }
 
     private fun socketIdentityKey(meta: ObservedFdMetadata): Long =
@@ -595,9 +583,14 @@ internal class IoBoundaryEvaluator(
                     abortedByFault: Boolean,
                 ) = evaluator.onCommit(notifId, valid, abortedByFault)
 
-                override fun onInspectionExpired(notifId: Long) {
-                    evaluator.onInspectionExpired(notifId)
-                }
+                override fun onInspectionExpired(notifId: Long) = evaluator.onInspectionExpired(notifId)
+
+                override fun onInspectionExpired(
+                    notifId: Long,
+                    tid: Int,
+                    syscallNr: Int,
+                    syscallName: String?,
+                ) = evaluator.onInspectionExpired(notifId, tid, syscallNr, syscallName)
             }
 
         private fun <T> runWithSnapshots(
