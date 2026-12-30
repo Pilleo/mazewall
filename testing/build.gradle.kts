@@ -78,6 +78,7 @@ dependencies {
     api(project(":platform"))
     api(project(":enforcer"))
     api(project(":profiler"))
+    api(project(":sbob:core"))
     compileOnly(libs.jetbrains.annotations)
     compileOnly(libs.junit.platform.launcher)
     compileOnly(libs.kotlinxCoroutines)
