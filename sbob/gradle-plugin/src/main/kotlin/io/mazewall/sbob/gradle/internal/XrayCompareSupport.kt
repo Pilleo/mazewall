@@ -80,7 +80,10 @@ internal object XrayCompareSupport {
                 .map { path -> XrayTaskSupport.validateReadableNoSymlink(path, "X-Ray report file") }
                 .distinct()
                 .sorted()
-        val gavs = request.gavCoordinates
+        val gavs =
+            request.gavCoordinates
+                .map { raw -> GavCoordinate.parse(raw).displayCoordinates }
+                .distinct()
         val totalInputs = jarPaths.size + reportPaths.size + gavs.size
         if (totalInputs < MIN_COMPARE_INPUTS) {
             throw SbobFailureException(
@@ -175,7 +178,7 @@ internal object XrayCompareSupport {
         allowPartial: Boolean,
     ) {
         if (partialLiveScans.isEmpty() || allowPartial) return
-        val subjects = partialLiveScans.joinToString(", ") { "'${it.subjectName}'" }
+        val subjects = partialLiveScans.joinToString(", ") { "'${XrayGitHubSummaryRenderer.sanitizeInline(it.subjectName)}'" }
         throw SbobFailureException(
             ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
             "X-Ray comparison includes PARTIAL_UNVERIFIED scan(s): $subjects; set allowPartial=true to accept incomplete results",

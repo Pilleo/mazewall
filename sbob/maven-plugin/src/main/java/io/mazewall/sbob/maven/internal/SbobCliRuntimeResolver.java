@@ -27,6 +27,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
@@ -62,12 +64,13 @@ public final class SbobCliRuntimeResolver {
 
     private static final int MIN_JDK_FOR_JAR = 25;
     private static final int MAX_REDIRECTS = 5;
-    private static final int SHA256_PREFIX_LEN = 12;
     private static final int DOWNLOAD_BUFFER_SIZE = 8192;
+    private static final int MAX_RELEASE_FILE_BYTES = 64 * 1024;
     private static final Duration HTTP_CONNECT_TIMEOUT = Duration.ofSeconds(15);
     private static final Duration HTTP_REQUEST_TIMEOUT = Duration.ofSeconds(120);
     private static final Pattern SHA256_HEX = Pattern.compile("^[0-9a-f]{64}$");
-    private static final Pattern UNSAFE_VERSION = Pattern.compile(".*[/\\\\\\s\\x00-\\x1F\\x7F].*");
+    private static final Pattern UNSAFE_VERSION = Pattern.compile(".*([/\\\\\\s%?#\\x00-\\x1F\\x7F]|\\.\\.).*");
+    private static final ConcurrentHashMap<Path, ReentrantLock> PROCESS_LOCKS = new ConcurrentHashMap<>();
 
     public record ResolvedCliCommand(List<String> commandPrefix, String sourceDescription) {}
 
@@ -252,10 +255,10 @@ public final class SbobCliRuntimeResolver {
         String archiveName = "sbob-cli-" + version + "-" + platform + "." + extension;
         String baseUrl = normalizeBaseUrl(
                 isNonBlank(config.releaseBaseUrl()) ? config.releaseBaseUrl() : DEFAULT_RELEASE_BASE_URL);
-        URI downloadUri = validateReleaseUrl(baseUrl + "/v" + version + "/" + archiveName, null);
+        URI downloadUri = validateReleaseUrl(baseUrl + "/v" + version + "/" + archiveName, null, false);
 
         Path cacheRoot = resolveLocalRepoRoot(config.session()).resolve("io/mazewall/sbob-cli-runtime");
-        String dirName = version + "-" + platform + "-" + expectedSha.substring(0, SHA256_PREFIX_LEN);
+        String dirName = version + "-" + platform + "-" + expectedSha;
         Path targetDir = cacheRoot.resolve(dirName);
         Path launcher = targetDir.resolve(isWindows ? "bin/sbob.bat" : "bin/sbob");
         if (isReadyLauncher(launcher, isWindows)) {
@@ -265,20 +268,36 @@ public final class SbobCliRuntimeResolver {
         try {
             Files.createDirectories(cacheRoot);
             Path lockFile = cacheRoot.resolve("." + dirName + ".lock");
-            try (FileChannel lockChannel = FileChannel.open(
-                    lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
-                    FileLock lock = lockChannel.lock()) {
-                if (!lock.isValid()) {
-                    throw new IOException("Failed to acquire valid lock for " + lockFile);
-                }
+            Path lockKey = resolveLockKey(cacheRoot, lockFile);
+            ReentrantLock jvmLock = PROCESS_LOCKS.computeIfAbsent(lockKey, ignored -> new ReentrantLock());
+            jvmLock.lock();
+            try {
                 if (isReadyLauncher(launcher, isWindows)) {
                     return new ResolvedCliCommand(List.of(launcher.toAbsolutePath().toString()), "cache:" + targetDir);
                 }
-                if (config.session() != null && config.session().isOffline()) {
-                    throw new MojoExecutionException(
-                            "Maven is running offline and cached sbob-cli runtime is missing: " + targetDir);
+                if (Files.isSymbolicLink(lockFile)) {
+                    throw new IOException("Refusing symlinked lock file: " + lockFile);
                 }
-                downloadVerifyAndExtract(downloadUri, expectedSha, extension, isWindows, cacheRoot, targetDir);
+                try (FileChannel lockChannel = FileChannel.open(
+                        lockFile,
+                        StandardOpenOption.CREATE,
+                        StandardOpenOption.WRITE,
+                        LinkOption.NOFOLLOW_LINKS);
+                        FileLock lock = lockChannel.lock()) {
+                    if (!lock.isValid()) {
+                        throw new IOException("Failed to acquire valid lock for " + lockFile);
+                    }
+                    if (isReadyLauncher(launcher, isWindows)) {
+                        return new ResolvedCliCommand(List.of(launcher.toAbsolutePath().toString()), "cache:" + targetDir);
+                    }
+                    if (config.session() != null && config.session().isOffline()) {
+                        throw new MojoExecutionException(
+                                "Maven is running offline and cached sbob-cli runtime is missing: " + targetDir);
+                    }
+                    downloadVerifyAndExtract(downloadUri, expectedSha, extension, isWindows, cacheRoot, targetDir);
+                }
+            } finally {
+                jvmLock.unlock();
             }
         } catch (IOException ex) {
             throw new MojoExecutionException("Failed to prepare Tier 3 sbob-cli runtime: " + ex.getMessage(), ex);
@@ -287,6 +306,14 @@ public final class SbobCliRuntimeResolver {
             throw new MojoExecutionException("Extracted sbob-cli runtime is missing launcher: " + launcher);
         }
         return new ResolvedCliCommand(List.of(launcher.toAbsolutePath().toString()), "download:" + downloadUri);
+    }
+
+    private static Path resolveLockKey(Path cacheRoot, Path lockFile) {
+        try {
+            return cacheRoot.toRealPath().resolve(lockFile.getFileName());
+        } catch (IOException ex) {
+            return lockFile.toAbsolutePath().normalize();
+        }
     }
 
     private void downloadVerifyAndExtract(
@@ -298,15 +325,39 @@ public final class SbobCliRuntimeResolver {
             Path targetDir) throws IOException, MojoExecutionException {
         Path tempArchive = Files.createTempFile(cacheRoot, "sbob-cli-dl-", "." + extension);
         Path tempExtract = Files.createTempDirectory(cacheRoot, "sbob-cli-ext-");
+        Throwable primary = null;
         try {
             downloadWithValidatedRedirects(downloadUri, tempArchive);
             verifySha256(tempArchive, expectedSha, "downloaded sbob-cli archive");
             extractor.extract(tempArchive, tempExtract);
             Path payloadRoot = locateExtractedRoot(tempExtract, isWindows);
             moveAtomically(payloadRoot, targetDir);
+        } catch (Throwable ex) {
+            primary = ex;
+            throw ex;
         } finally {
-            Files.deleteIfExists(tempArchive);
-            deleteTreeRecursively(tempExtract);
+            IOException cleanupError = null;
+            try {
+                Files.deleteIfExists(tempArchive);
+            } catch (IOException ex) {
+                cleanupError = ex;
+            }
+            try {
+                deleteTreeRecursively(tempExtract);
+            } catch (IOException ex) {
+                if (cleanupError == null) {
+                    cleanupError = ex;
+                } else {
+                    cleanupError.addSuppressed(ex);
+                }
+            }
+            if (cleanupError != null) {
+                if (primary != null) {
+                    primary.addSuppressed(cleanupError);
+                } else {
+                    throw cleanupError;
+                }
+            }
         }
     }
 
@@ -336,8 +387,16 @@ public final class SbobCliRuntimeResolver {
                     if (location.isEmpty()) {
                         throw new MojoExecutionException("Redirect response missing Location header from " + current);
                     }
-                    URI next = current.resolve(location);
-                    current = validateReleaseUrl(next.toString(), loopbackOrigin);
+                    URI next;
+                    try {
+                        next = current.resolve(location);
+                    } catch (IllegalArgumentException ex) {
+                        throw new MojoExecutionException("Invalid redirect Location header from " + current + ": " + location, ex);
+                    }
+                    current = validateReleaseUrl(next.toString(), loopbackOrigin, true);
+                    if ("https".equalsIgnoreCase(current.getScheme())) {
+                        loopbackOrigin = null;
+                    }
                     continue;
                 }
                 throw new MojoExecutionException("Failed to download sbob-cli archive from " + current + " (HTTP " + status + ")");
@@ -509,8 +568,13 @@ public final class SbobCliRuntimeResolver {
         }
         Path releaseFile = jdkHome.resolve("release");
         if (Files.isRegularFile(releaseFile, LinkOption.NOFOLLOW_LINKS)) {
-            try {
-                for (String line : Files.readAllLines(releaseFile, StandardCharsets.UTF_8)) {
+            try (InputStream in = Files.newInputStream(releaseFile, LinkOption.NOFOLLOW_LINKS)) {
+                byte[] bytes = in.readNBytes(MAX_RELEASE_FILE_BYTES + 1);
+                if (bytes.length > MAX_RELEASE_FILE_BYTES) {
+                    return -1;
+                }
+                String content = new String(bytes, StandardCharsets.UTF_8);
+                for (String line : content.split("\\R")) {
                     if (line.startsWith("JAVA_VERSION=")) {
                         String raw = line.substring("JAVA_VERSION=".length()).trim();
                         raw = raw.replace("\"", "");
@@ -579,6 +643,16 @@ public final class SbobCliRuntimeResolver {
     }
 
     private static boolean isReadyLauncher(Path launcher, boolean isWindows) {
+        Path binDir = launcher.getParent();
+        Path targetDir = binDir != null ? binDir.getParent() : null;
+        if (targetDir != null
+                && (Files.isSymbolicLink(targetDir) || !Files.isDirectory(targetDir, LinkOption.NOFOLLOW_LINKS))) {
+            return false;
+        }
+        if (binDir != null
+                && (Files.isSymbolicLink(binDir) || !Files.isDirectory(binDir, LinkOption.NOFOLLOW_LINKS))) {
+            return false;
+        }
         if (Files.isSymbolicLink(launcher) || !Files.isRegularFile(launcher, LinkOption.NOFOLLOW_LINKS)) {
             return false;
         }
@@ -593,7 +667,7 @@ public final class SbobCliRuntimeResolver {
         return trimmed;
     }
 
-    static URI validateReleaseUrl(String rawUrl, URI loopbackOrigin) throws MojoExecutionException {
+    static URI validateReleaseUrl(String rawUrl, URI loopbackOrigin, boolean isRedirect) throws MojoExecutionException {
         if (!isNonBlank(rawUrl)) {
             throw new MojoExecutionException("releaseBaseUrl must not be blank.");
         }
@@ -615,7 +689,11 @@ public final class SbobCliRuntimeResolver {
             return uri;
         }
         if ("http".equals(scheme) && isLoopbackHost(host)) {
-            if (loopbackOrigin == null || sameOrigin(uri, loopbackOrigin)) {
+            if (isRedirect) {
+                if (loopbackOrigin != null && sameOrigin(uri, loopbackOrigin)) {
+                    return uri;
+                }
+            } else if (loopbackOrigin == null || sameOrigin(uri, loopbackOrigin)) {
                 return uri;
             }
         }
@@ -644,7 +722,7 @@ public final class SbobCliRuntimeResolver {
     }
 
     private static String validatePluginVersion(String version) throws MojoExecutionException {
-        if (!isNonBlank(version) || "..".equals(version) || UNSAFE_VERSION.matcher(version).matches()) {
+        if (!isNonBlank(version) || ".".equals(version.trim()) || UNSAFE_VERSION.matcher(version).matches()) {
             throw new MojoExecutionException("Invalid plugin version for sbob-cli resolution: " + version);
         }
         return version.trim();

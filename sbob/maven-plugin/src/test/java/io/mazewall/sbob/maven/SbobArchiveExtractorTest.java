@@ -96,7 +96,7 @@ class SbobArchiveExtractorTest {
             String longName = "root/lib/" + "a".repeat(20) + ".txt";
             writeTarEntry(gzos, "././@LongLink", "", (byte) 'L', (longName + "\0").getBytes(StandardCharsets.UTF_8));
             writeTarEntry(gzos, "ignored", "", (byte) '0', "long".getBytes(StandardCharsets.UTF_8));
-            String paxEntry = "20 path=root/pax.txt\n";
+            String paxEntry = "21 path=root/pax.txt\n";
             writeTarEntry(gzos, "pax", "", (byte) 'x', paxEntry.getBytes(StandardCharsets.UTF_8));
             writeTarEntry(gzos, "ignored2", "", (byte) '0', "paxdata".getBytes(StandardCharsets.UTF_8));
             writeTarEntry(gzos, "global", "", (byte) 'g', "9 a=b\n".getBytes(StandardCharsets.UTF_8));
@@ -112,6 +112,68 @@ class SbobArchiveExtractorTest {
             assertTrue(Files.getPosixFilePermissions(dest.resolve("root/bin/sbob")).contains(PosixFilePermission.OWNER_EXECUTE));
             assertFalse(Files.getPosixFilePermissions(dest.resolve("root/bin/sbob.bat")).contains(PosixFilePermission.OWNER_EXECUTE));
         }
+    }
+
+    @Test
+    void parsesPosixPaxByteLengthsPreservesPendingPathAndUsesLastPath() throws IOException {
+        Path tarGz = tempDir.resolve("pax-utf8.tar.gz");
+        String pax1 = paxRecord("comment=line1\npath=root/fake.txt\n")
+                + paxRecord("path=root/first.txt\n")
+                + paxRecord("path=root/café.txt\n");
+        String pax2 = paxRecord("comment=no-path-here\n");
+        try (GZIPOutputStream gzos = new GZIPOutputStream(Files.newOutputStream(tarGz))) {
+            writeTarEntry(gzos, "pax1", "", (byte) 'x', pax1.getBytes(StandardCharsets.UTF_8));
+            writeTarEntry(gzos, "pax2", "", (byte) 'x', pax2.getBytes(StandardCharsets.UTF_8));
+            writeTarEntry(gzos, "fallback", "", (byte) '0', "bonjour".getBytes(StandardCharsets.UTF_8));
+            gzos.write(new byte[1024]);
+        }
+        Path dest = tempDir.resolve("pax-utf8-out");
+        new SbobArchiveExtractor().extract(tarGz, dest);
+        assertEquals("bonjour", Files.readString(dest.resolve("root/café.txt")));
+        assertFalse(Files.exists(dest.resolve("root/first.txt")));
+        assertFalse(Files.exists(dest.resolve("root/fake.txt")));
+
+        // Malformed PAX records fail closed
+        assertThrows(IOException.class, () -> new SbobArchiveExtractor().extract(
+                singleTar("bad-pax-len", (byte) 'x', "xx path=a\n".getBytes(StandardCharsets.UTF_8)), tempDir.resolve("p1")));
+        assertThrows(IOException.class, () -> new SbobArchiveExtractor().extract(
+                singleTar("bad-pax-oob", (byte) 'x', "99 path=a\n".getBytes(StandardCharsets.UTF_8)), tempDir.resolve("p2")));
+        assertThrows(IOException.class, () -> new SbobArchiveExtractor().extract(
+                singleTar("bad-pax-nl", (byte) 'x', "10 path=ax".getBytes(StandardCharsets.UTF_8)), tempDir.resolve("p3")));
+    }
+
+    @Test
+    void countsTarMetadataAndDirectoryEntriesAgainstLimits() throws IOException {
+        Path metaEntries = tempDir.resolve("meta-entries.tar.gz");
+        try (GZIPOutputStream gzos = new GZIPOutputStream(Files.newOutputStream(metaEntries))) {
+            writeTarEntry(gzos, "global", "", (byte) 'g', "6 a=b\n".getBytes(StandardCharsets.UTF_8));
+            writeTarEntry(gzos, "file.txt", "", (byte) '0', "x".getBytes(StandardCharsets.UTF_8));
+            gzos.write(new byte[1024]);
+        }
+        assertThrows(IOException.class, () -> new SbobArchiveExtractor(1, 1024L).extract(metaEntries, tempDir.resolve("m1")));
+
+        Path metaBytes = tempDir.resolve("meta-bytes.tar.gz");
+        try (GZIPOutputStream gzos = new GZIPOutputStream(Files.newOutputStream(metaBytes))) {
+            writeTarEntry(gzos, "global", "", (byte) 'g', paxRecord("comment=0123456789abcdef\n").getBytes(StandardCharsets.UTF_8));
+            gzos.write(new byte[1024]);
+        }
+        assertThrows(IOException.class, () -> new SbobArchiveExtractor(10, 10L).extract(metaBytes, tempDir.resolve("m2")));
+
+        Path dirBytes = tempDir.resolve("dir-bytes.tar.gz");
+        try (GZIPOutputStream gzos = new GZIPOutputStream(Files.newOutputStream(dirBytes))) {
+            writeTarEntry(gzos, "dir/", "", (byte) '5', new byte[12]);
+            gzos.write(new byte[1024]);
+        }
+        assertThrows(IOException.class, () -> new SbobArchiveExtractor(10, 10L).extract(dirBytes, tempDir.resolve("m3")));
+    }
+
+    private static String paxRecord(String body) {
+        int bodyBytes = body.getBytes(StandardCharsets.UTF_8).length;
+        int total = bodyBytes + 2; // space + at least 1 digit
+        while (total != bodyBytes + 1 + Integer.toString(total).length()) {
+            total = bodyBytes + 1 + Integer.toString(total).length();
+        }
+        return total + " " + body;
     }
 
     @Test

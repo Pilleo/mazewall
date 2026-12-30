@@ -132,11 +132,11 @@ public abstract class AbstractSbobXrayMojo extends AbstractMojo {
             Artifact projectArtifact = project.getArtifact();
             File mainFile = projectArtifact != null ? projectArtifact.getFile() : null;
             if (mainFile != null && Files.isRegularFile(mainFile.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-                entries.add(mainFile.toPath().toAbsolutePath().normalize().toString());
+                addClasspathEntry(entries, mainFile.toPath());
             } else if (project.getBuild() != null && isNonBlank(project.getBuild().getOutputDirectory())) {
                 Path classesDir = Path.of(project.getBuild().getOutputDirectory());
                 if (Files.isDirectory(classesDir, LinkOption.NOFOLLOW_LINKS)) {
-                    entries.add(classesDir.toAbsolutePath().normalize().toString());
+                    addClasspathEntry(entries, classesDir);
                 }
             }
             Set<Artifact> artifacts = project.getArtifacts();
@@ -150,8 +150,9 @@ public abstract class AbstractSbobXrayMojo extends AbstractMojo {
                         continue;
                     }
                     Path artifactPath = artifact.getFile().toPath();
-                    if (Files.exists(artifactPath, LinkOption.NOFOLLOW_LINKS)) {
-                        entries.add(artifactPath.toAbsolutePath().normalize().toString());
+                    if (Files.isRegularFile(artifactPath, LinkOption.NOFOLLOW_LINKS)
+                            || Files.isDirectory(artifactPath, LinkOption.NOFOLLOW_LINKS)) {
+                        addClasspathEntry(entries, artifactPath);
                     }
                 }
             }
@@ -254,6 +255,14 @@ public abstract class AbstractSbobXrayMojo extends AbstractMojo {
             return result.stdoutTail().trim();
         }
         return "";
+    }
+
+    private static void addClasspathEntry(TreeSet<String> entries, Path path) throws MojoExecutionException {
+        String normalized = path.toAbsolutePath().normalize().toString();
+        if (normalized.indexOf('\n') >= 0 || normalized.indexOf('\r') >= 0) {
+            throw new MojoExecutionException("Refusing classpath entry path containing newline characters.");
+        }
+        entries.add(normalized);
     }
 
     private static String sanitizeHeaderValue(String raw) {

@@ -135,7 +135,7 @@ Exit codes:
                             "--rootfs-dir <dir>       Unpacked container root filesystem directory",
                             "--jar <path>             JAR/WAR/fat-JAR path",
                             "--dir <dir>              Directory of JARs/WARs/class trees",
-                            "--classpath-file <file>  UTF-8 file listing one JAR/dir path per line (# subject=<name> supported)",
+                            "--classpath-file <file>  UTF-8 file listing one JAR/dir path per line (relative to CWD; # subject=<name>)",
                             "--gav <g:a:v[:c]>        Resolve Maven coordinate (compile+runtime closure; opt-in network)",
                             "--maven-repo <url|dir>   Repeatable Maven repository (replaces Maven Central when specified)",
                             "--m2-cache <dir>         Override local Maven cache directory (default: ~/.m2/repository)",
@@ -170,7 +170,7 @@ Exit codes:
                         listOf(
                             "--baseline <json>        Baseline X-Ray JSON report (optional when 2 positionals given)",
                             "--candidate <json>       Candidate X-Ray JSON report",
-                            "--classpath-file <file>  Candidate UTF-8 file listing one JAR/dir path per line (# subject=<name> supported)",
+                            "--classpath-file <file>  Candidate UTF-8 file listing one JAR/dir path per line (relative to CWD; # subject=<name>)",
                             "--gav <g:a:v[:c]>        Resolve candidate Maven coordinate (--maven-repo, --m2-cache, --no-transitive)",
                             "--format <fmt>           text | markdown | json | sarif | html (default: text)",
                             "--output <file>          Write primary diff format to file",

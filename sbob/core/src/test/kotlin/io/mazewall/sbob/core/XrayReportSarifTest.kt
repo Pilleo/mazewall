@@ -282,6 +282,183 @@ class XrayReportSarifTest {
         assertEquals(fingerprintOf(reachRes), fingerprintOf(shiftedReach))
     }
 
+    @Test
+    fun `keeps OS effect at warning when appPackagePrefixes unmatched or mixed with null reachability`() {
+        val report =
+            XrayReport(
+                subjectName = "unmatched-reach",
+                completeness = XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS,
+                appPackagePrefixes = listOf("com.app"),
+                artifacts =
+                    listOf(
+                        XrayArtifactReport(
+                            id = "com.dep:unanalyzed-witness",
+                            sha256 = "5".repeat(64),
+                            location = "u.jar",
+                            roles = listOf(XrayArtifactRole.LIBRARY),
+                            effects = listOf(JvmEffect.JVM_EFFECT_PROCESS_EXEC),
+                            appReachableEffects = emptySet(),
+                            witnesses =
+                                listOf(
+                                    XrayWitness(
+                                        category = "JVM_EFFECT_PROCESS_EXEC",
+                                        caller = "com/dep/A#run()V",
+                                        detail = "exec",
+                                        sourceFile = "A.java",
+                                        lineNumber = 12,
+                                        reachability = null,
+                                    ),
+                                ),
+                        ),
+                        XrayArtifactReport(
+                            id = "com.dep:mixed-witness",
+                            sha256 = "6".repeat(64),
+                            location = "m.jar",
+                            roles = listOf(XrayArtifactRole.LIBRARY),
+                            effects = listOf(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP),
+                            appReachableEffects = emptySet(),
+                            witnesses =
+                                listOf(
+                                    XrayWitness(
+                                        category = "JVM_EFFECT_NET_CONNECT_TCP",
+                                        caller = "com/dep/B#net()V",
+                                        detail = "connect",
+                                        sourceFile = "B.java",
+                                        lineNumber = 5,
+                                        reachability = XrayReachability.PRESENT_IN_JAR_ONLY,
+                                    ),
+                                    XrayWitness(
+                                        category = "JVM_EFFECT_NET_CONNECT_TCP",
+                                        caller = "com/dep/B#other()V",
+                                        detail = "connect2",
+                                        sourceFile = "B.java",
+                                        lineNumber = 9,
+                                        reachability = null,
+                                    ),
+                                ),
+                        ),
+                        XrayArtifactReport(
+                            id = "com.dep:no-witness",
+                            sha256 = "7".repeat(64),
+                            location = "n.jar",
+                            roles = listOf(XrayArtifactRole.LIBRARY),
+                            effects = listOf(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE),
+                            appReachableEffects = emptySet(),
+                            witnesses = emptyList(),
+                        ),
+                    ),
+            )
+        val results =
+            sarifRun(report)["results"]!!
+                .jsonArray
+                .map { it.jsonObject }
+                .filter { ruleId(it) == "SBOB_XRAY_OS_EFFECT" }
+        assertEquals(3, results.size)
+        results.forEach { res ->
+            assertEquals("warning", levelOf(res), "Expected warning for ${messageOf(res)}")
+            assertFalse("(jar-only)" in messageOf(res), "Unexpected (jar-only) in ${messageOf(res)}")
+        }
+    }
+
+    @Test
+    fun `covers shellWrappedEntrypoint unanalyzed count deepest app frame skipping percent encoding and notification sanitization`() {
+        val shellReport =
+            XrayReport(
+                subjectName = "shell-and-partial",
+                completeness = XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS,
+                unanalyzedArtifactCount = 1,
+                imageContext =
+                    XrayImageContext(
+                        imageFormat = "oci-layout",
+                        runsAsRoot = false,
+                        shellWrappedEntrypoint = true,
+                    ),
+            )
+        val shellResults =
+            sarifRun(shellReport)["results"]!!
+                .jsonArray
+                .map { it.jsonObject }
+                .associateBy(::ruleId)
+        assertEquals("error", levelOf(shellResults.getValue("SBOB_XRAY_SCAN_INCOMPLETE")))
+        assertEquals("error", levelOf(shellResults.getValue("SBOB_XRAY_IMAGE_POSTURE")))
+
+        val frameReport =
+            XrayReport(
+                subjectName = "skip-frames",
+                completeness = XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS,
+                appPackagePrefixes = listOf("com.app"),
+                artifacts =
+                    listOf(
+                        XrayArtifactReport(
+                            id = "com.dep:chain",
+                            sha256 = "8".repeat(64),
+                            location = "chain.jar",
+                            roles = listOf(XrayArtifactRole.LIBRARY),
+                            effects = listOf(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP),
+                            appReachableEffects = setOf(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP),
+                            witnesses =
+                                listOf(
+                                    XrayWitness(
+                                        category = "JVM_EFFECT_NET_CONNECT_TCP",
+                                        caller = "com/dep/Http#get()V",
+                                        detail = "connect",
+                                        callChain =
+                                            listOf(
+                                                "com/app/Main#main()V",
+                                                "com/app/Service#call()V",
+                                                "com/app/NoLoc#wrap()V",
+                                                "com/dep/Http#get()V",
+                                            ),
+                                        sourceFile = "Http.java",
+                                        lineNumber = 99,
+                                        reachability = XrayReachability.APP_REACHABLE,
+                                        callChainLocations = listOf("Main.java:10", "Service.java:33", null, "Http.java:99"),
+                                    ),
+                                ),
+                        ),
+                    ),
+            )
+        val frameRes = sarifRun(frameReport)["results"]!!.jsonArray.single().jsonObject
+        assertEquals("com/app/Service.java", uriOf(physLoc(frameRes)))
+        assertEquals(33, startLineOf(physLoc(frameRes)))
+
+        assertEquals(
+            "dir/my%20file%251%5Cname.jar",
+            io.mazewall.sbob.core.internal.XraySarifSupport
+                .toSarifUri("/dir/my file%1\\name.jar"),
+        )
+        assertEquals(
+            "a%20b%25c%5Cd/e",
+            io.mazewall.sbob.core.internal
+                .percentEncodeSarifUri("a b%c\\d/e"),
+        )
+
+        val rawDoc =
+            io.mazewall.sbob.core.internal.XraySarifSupport.renderDocument(
+                driverName = "test-driver",
+                ruleDescriptions = emptyMap(),
+                findings = emptyList(),
+                properties = JsonObject(emptyMap()),
+                notifications = listOf("TEST_ID" to "hello\u001B[31m\u202Eworld"),
+            )
+        val notifText =
+            Json
+                .parseToJsonElement(rawDoc)
+                .jsonObject["runs"]!!
+                .jsonArray[0]
+                .jsonObject["invocations"]!!
+                .jsonArray[0]
+                .jsonObject["toolExecutionNotifications"]!!
+                .jsonArray
+                .single()
+                .jsonObject["message"]!!
+                .jsonObject["text"]!!
+                .jsonPrimitive
+                .content
+        assertNoAnsiOrBidi(notifText)
+        assertEquals("helloworld", notifText)
+    }
+
     private fun sarifRun(report: XrayReport): JsonObject =
         Json
             .parseToJsonElement(report.toSarif())

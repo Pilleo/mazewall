@@ -624,7 +624,11 @@ private fun addScanArtifactSarifFindings(
         "$safeId privileged roles: ${privRoles.joinToString(", ") { it.name }}"
     }
     if (art.effects.isNotEmpty()) {
-        val jarOnly = hasAppPrefixes && art.appReachableEffects.isEmpty()
+        val jarOnly =
+            hasAppPrefixes &&
+                art.appReachableEffects.isEmpty() &&
+                art.witnesses.any { it.reachability == XrayReachability.PRESENT_IN_JAR_ONLY } &&
+                art.witnesses.none { it.reachability == null }
         val level = if (jarOnly) "note" else "warning"
         val reachSuffix = if (jarOnly) " (jar-only)" else ""
         addScanSarifIf(true, out, RULE_SCAN_OS_EFFECT, level, art, art.effects.mapTo(HashSet()) { it.name }, appPrefixes) {

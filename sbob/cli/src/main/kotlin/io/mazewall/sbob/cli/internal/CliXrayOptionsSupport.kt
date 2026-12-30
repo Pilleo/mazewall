@@ -416,6 +416,8 @@ internal object CliXrayOptionsSupport {
             else -> UTF8_4BYTE_LEN
         }
 
+    fun isDisallowedClasspathChar(ch: Char): Boolean = isControlChar(ch) || isBidiControlChar(ch) || ch == '\u2028' || ch == '\u2029'
+
     private fun isControlChar(ch: Char): Boolean {
         val code = ch.code
         return code <= C0_END || code in DEL_CHAR..C1_END

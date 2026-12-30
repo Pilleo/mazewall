@@ -585,6 +585,9 @@ tasks.register<Test>("functionalTest") {
     extensions.findByType<org.gradle.testing.jacoco.plugins.JacocoTaskExtension>()?.isEnabled = false
     outputs.doNotCacheIf("Spawns isolated offline Maven consumer build") { true }
     inputs.dir(sbobConsumerRepoDir).withPropertyName("sbobConsumerRepo").withPathSensitivity(org.gradle.api.tasks.PathSensitivity.RELATIVE)
+    inputs.files(sbobCliLibsDir.asFileTree.matching { include("sbob-cli-*-all.jar") })
+        .withPropertyName("sbobCliBundleJars")
+        .withPathSensitivity(org.gradle.api.tasks.PathSensitivity.RELATIVE)
     val consumerArgs =
         objects.newInstance(SbobMavenConsumerArguments::class.java).apply {
             mavenRepo.set(sbobConsumerRepoDir.map { it.asFile.absolutePath })

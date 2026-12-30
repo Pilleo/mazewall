@@ -285,6 +285,7 @@ public abstract class io/mazewall/sbob/gradle/XrayAggregateSbobTask : org/gradle
 	public abstract fun getAggregateMarkdownFile ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getAggregateTextFile ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getAllowPartial ()Lorg/gradle/api/provider/Property;
+	public abstract fun getMaxWitnessesPerCategory ()Lorg/gradle/api/provider/Property;
 	public abstract fun getReportFiles ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public abstract fun getSubjectName ()Lorg/gradle/api/provider/Property;
 }

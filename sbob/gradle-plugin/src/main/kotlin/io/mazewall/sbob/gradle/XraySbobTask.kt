@@ -35,6 +35,7 @@ public abstract class XraySbobTask : DefaultTask() {
                 "targetJdkReleaseFingerprint",
                 targetJdkHome.map { dir -> XrayTaskSupport.fingerprintTargetJdkHome(dir.asFile.toPath()) },
             ).optional(true)
+        outputs.upToDateWhen { !gavCoordinate.isPresent }
         outputs.doNotCacheIf("Ad-hoc --gav resolution") { gavCoordinate.isPresent }
     }
 

@@ -162,10 +162,13 @@ internal object CliXrayTargetSupport {
         )
     }
 
-    fun scanClasspathFile(
-        listPath: Path,
-        options: DependencyXrayOptions,
-    ): XrayReport {
+    internal data class ParsedClasspathFile(
+        val validatedPath: Path,
+        val subjectName: String,
+        val entries: List<Path>,
+    )
+
+    fun loadClasspathFile(listPath: Path): ParsedClasspathFile {
         val validated = CliFileIoSupport.validateReadableNoSymlink(listPath, "X-Ray classpath file")
         val bytes =
             CliFileIoSupport.readRegularBytesBounded(
@@ -177,8 +180,13 @@ internal object CliXrayTargetSupport {
         val text = decodeStrictUtf8(bytes, listPath)
         val (parsedSubject, entries) = parseClasspathEntries(text, listPath)
         val subjectName = parsedSubject ?: validated.fileName?.toString() ?: listPath.toString()
-        return DependencyXrayScanner.scanFiles(entries, subjectName, options)
+        return ParsedClasspathFile(validated, subjectName, entries)
     }
+
+    fun scanClasspathFile(
+        parsed: ParsedClasspathFile,
+        options: DependencyXrayOptions,
+    ): XrayReport = DependencyXrayScanner.scanFiles(parsed.entries, parsed.subjectName, options)
 
     private fun decodeStrictUtf8(
         bytes: ByteArray,
@@ -203,14 +211,18 @@ internal object CliXrayTargetSupport {
         val entries = mutableListOf<Path>()
         for ((index, rawLine) in text.lineSequence().withIndex()) {
             val lineNo = index + 1
-            if (rawLine.any(Char::isISOControl)) {
+            val cleanLine = if (index == 0) rawLine.removePrefix("\uFEFF") else rawLine
+            if (cleanLine.any(Char::isISOControl)) {
                 CliFileIoSupport.failConfig("X-Ray classpath file '$listPath' line $lineNo contains control characters")
             }
-            val trimmed = rawLine.trim()
+            val trimmed = cleanLine.trim()
             if (trimmed.isEmpty()) continue
             if (trimmed.startsWith("#")) {
                 subjectName = parseSubjectComment(trimmed, subjectName)
                 continue
+            }
+            if (cleanLine.any(CliXrayOptionsSupport::isDisallowedClasspathChar)) {
+                CliFileIoSupport.failConfig("X-Ray classpath file '$listPath' line $lineNo contains control or BiDi characters")
             }
             entries.add(validateClasspathEntryPath(trimmed, listPath, lineNo, entries.size))
         }

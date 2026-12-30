@@ -1,5 +1,6 @@
 package io.mazewall.sbob.gradle
 
+import io.mazewall.sbob.core.DependencyXrayOptions
 import io.mazewall.sbob.gradle.internal.XrayAggregateSupport
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.ConfigurableFileCollection
@@ -26,6 +27,9 @@ public abstract class XrayAggregateSbobTask : DefaultTask() {
 
     @get:Input
     public abstract val subjectName: Property<String>
+
+    @get:Input
+    public abstract val maxWitnessesPerCategory: Property<Int>
 
     @get:Input
     public abstract val allowPartial: Property<Boolean>
@@ -61,6 +65,7 @@ public abstract class XrayAggregateSbobTask : DefaultTask() {
                 subjectName = subjectName.getOrElse("aggregate"),
                 outputs = outputs,
                 allowPartial = allowPartial.getOrElse(false),
+                maxWitnessesPerCategory = maxWitnessesPerCategory.getOrElse(DependencyXrayOptions.DEFAULT_MAX_WITNESSES),
             )
         logger.lifecycle(
             "SBoB X-Ray Aggregate: {} | completeness={} | artifacts={} analyzed, {} unanalyzed | gaps={}",

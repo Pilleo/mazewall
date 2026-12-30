@@ -33,6 +33,7 @@ public abstract class XrayCompareSbobTask : DefaultTask() {
                 "targetJdkReleaseFingerprint",
                 targetJdkHome.map { dir -> XrayTaskSupport.fingerprintTargetJdkHome(dir.asFile.toPath()) },
             ).optional(true)
+        outputs.upToDateWhen { gavCoordinates.getOrElse(emptyList()).isEmpty() }
         outputs.doNotCacheIf("Ad-hoc --gav resolution") { gavCoordinates.getOrElse(emptyList()).isNotEmpty() }
     }
 

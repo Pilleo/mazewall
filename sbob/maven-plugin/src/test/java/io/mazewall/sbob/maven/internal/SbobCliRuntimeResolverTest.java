@@ -236,19 +236,39 @@ class SbobCliRuntimeResolverTest {
             SbobCliRuntimeResolver.ResolvedCliCommand redirected = freshResolver.resolve(
                     baseConfig(null, null, null, null, "http://127.0.0.1:" + port + "/redir", goodSha, false, null, null));
             assertTrue(Files.isRegularFile(Path.of(redirected.commandPrefix().get(0))));
+            assertTrue(redirected.commandPrefix().get(0).contains(goodSha));
             assertEquals(3, hits.get());
 
-            // Bad version segment rejected
-            assertThrows(MojoExecutionException.class, () -> SbobCliRuntimeResolver.validateReleaseUrl("ftp://github.com/a", null));
-            assertThrows(MojoExecutionException.class, () -> SbobCliRuntimeResolver.validateReleaseUrl(" ", null));
-            assertThrows(MojoExecutionException.class, () -> SbobCliRuntimeResolver.validateReleaseUrl("https:///nohost", null));
-            assertThrows(MojoExecutionException.class, () -> SbobCliRuntimeResolver.validateReleaseUrl("not a uri", null));
-            assertTrue(SbobCliRuntimeResolver.validateReleaseUrl("http://localhost:8080/a", null).getHost().equals("localhost"));
-            assertTrue(SbobCliRuntimeResolver.validateReleaseUrl("http://[::1]:8080/a", null).getHost().equals("[::1]"));
+            // URL validation including HTTPS -> http:// loopback redirect downgrade bypass
+            assertThrows(MojoExecutionException.class, () -> SbobCliRuntimeResolver.validateReleaseUrl("ftp://github.com/a", null, false));
+            assertThrows(MojoExecutionException.class, () -> SbobCliRuntimeResolver.validateReleaseUrl(" ", null, false));
+            assertThrows(MojoExecutionException.class, () -> SbobCliRuntimeResolver.validateReleaseUrl("https:///nohost", null, false));
+            assertThrows(MojoExecutionException.class, () -> SbobCliRuntimeResolver.validateReleaseUrl("not a uri", null, false));
+            assertTrue(SbobCliRuntimeResolver.validateReleaseUrl("http://localhost:8080/a", null, false).getHost().equals("localhost"));
+            assertTrue(SbobCliRuntimeResolver.validateReleaseUrl("http://[::1]:8080/a", null, false).getHost().equals("[::1]"));
             assertThrows(MojoExecutionException.class, () -> SbobCliRuntimeResolver.validateReleaseUrl(
-                    "http://127.0.0.1:9090/a", java.net.URI.create("http://127.0.0.1:8080/b")));
+                    "http://127.0.0.1:9090/a", java.net.URI.create("http://127.0.0.1:8080/b"), false));
+            assertThrows(MojoExecutionException.class, () -> SbobCliRuntimeResolver.validateReleaseUrl(
+                    "http://127.0.0.1:8080/a", null, true));
+            assertThrows(MojoExecutionException.class, () -> SbobCliRuntimeResolver.validateReleaseUrl(
+                    "http://localhost:8080/a", null, true));
+            assertThrows(MojoExecutionException.class, () -> SbobCliRuntimeResolver.validateReleaseUrl(
+                    "http://[::1]:8080/a", null, true));
+            assertEquals("127.0.0.1", SbobCliRuntimeResolver.validateReleaseUrl(
+                    "http://127.0.0.1:8080/a", java.net.URI.create("http://127.0.0.1:8080/b"), true).getHost());
+            assertThrows(MojoExecutionException.class, () -> SbobCliRuntimeResolver.validateReleaseUrl(
+                    "http://127.0.0.1:9090/a", java.net.URI.create("http://127.0.0.1:8080/b"), true));
 
-            // Invalid JAVA_25_HOME warns and falls through; HTTP 404 and missing Location fail cleanly
+            // Unsafe pluginVersion values rejected
+            for (String badVer : List.of(".", "..", "1.0..2", "1.0%20", "1.0?x=1", "1.0#frag")) {
+                SbobCliRuntimeResolver.ResolverConfig cfg = new SbobCliRuntimeResolver.ResolverConfig(
+                        null, null, null, null, baseUrl, goodSha, badVer, new MavenProject(),
+                        new MavenSession(null, new DefaultRepositorySystemSession(), new DefaultMavenExecutionRequest(), new DefaultMavenExecutionResult()),
+                        null, null, noOpLog());
+                assertThrows(MojoExecutionException.class, () -> freshResolver.resolve(cfg));
+            }
+
+            // Invalid JAVA_25_HOME warns and falls through; HTTP 404, missing Location, and malformed Location fail cleanly
             byte[] flatTar = createRuntimeTarGz(false);
             String flatSha = sha256Hex(flatTar);
             server.createContext("/flat/v1.0.0/sbob-cli-1.0.0-linux-x64.tar.gz", exchange -> {
@@ -263,6 +283,11 @@ class SbobCliRuntimeResolverTest {
             });
             server.createContext("/noloc/v1.0.0/sbob-cli-1.0.0-linux-x64.tar.gz", exchange -> {
                 exchange.sendResponseHeaders(307, -1);
+                exchange.close();
+            });
+            server.createContext("/badloc/v1.0.0/sbob-cli-1.0.0-linux-x64.tar.gz", exchange -> {
+                exchange.getResponseHeaders().add("Location", "http://[::1");
+                exchange.sendResponseHeaders(302, -1);
                 exchange.close();
             });
             Path jdk21 = createFakeJdk("jdk21-warn", "21.0.1");
@@ -281,6 +306,68 @@ class SbobCliRuntimeResolverTest {
                     baseConfig(null, null, null, null, "http://127.0.0.1:" + port + "/missing", "b".repeat(64), false, null, null)));
             assertThrows(MojoExecutionException.class, () -> flatResolver.resolve(
                     baseConfig(null, null, null, null, "http://127.0.0.1:" + port + "/noloc", "c".repeat(64), false, null, null)));
+            assertThrows(MojoExecutionException.class, () -> flatResolver.resolve(
+                    baseConfig(null, null, null, null, "http://127.0.0.1:" + port + "/badloc", "d".repeat(64), false, null, null)));
+
+            // Concurrent 4-thread resolve on cold cache avoids OverlappingFileLockException
+            Path concurrentRepo = tempDir.resolve("m2-concurrent");
+            SbobCliRuntimeResolver concurrentResolver = new SbobCliRuntimeResolver(
+                    HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build(),
+                    new SbobArchiveExtractor(),
+                    () -> 21,
+                    k -> null,
+                    SbobCliRuntimeResolver::probeJdkFeatureVersion,
+                    () -> "linux-x64",
+                    concurrentRepo);
+            java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(4);
+            java.util.concurrent.CountDownLatch startGate = new java.util.concurrent.CountDownLatch(1);
+            try {
+                List<java.util.concurrent.Future<SbobCliRuntimeResolver.ResolvedCliCommand>> futures = new java.util.ArrayList<>();
+                for (int i = 0; i < 4; i++) {
+                    futures.add(pool.submit(() -> {
+                        startGate.await();
+                        return concurrentResolver.resolve(
+                                baseConfig(null, null, null, null, baseUrl, goodSha, false, null, null));
+                    }));
+                }
+                startGate.countDown();
+                String expectedLauncher = null;
+                for (java.util.concurrent.Future<SbobCliRuntimeResolver.ResolvedCliCommand> f : futures) {
+                    SbobCliRuntimeResolver.ResolvedCliCommand resolved = f.get();
+                    assertTrue(Files.isExecutable(Path.of(resolved.commandPrefix().get(0))));
+                    if (expectedLauncher == null) {
+                        expectedLauncher = resolved.commandPrefix().get(0);
+                    } else {
+                        assertEquals(expectedLauncher, resolved.commandPrefix().get(0));
+                    }
+                }
+            } finally {
+                pool.shutdownNow();
+            }
+            assertEquals(4, hits.get());
+
+            // Oversized JDK release file returns -1
+            Path hugeJdk = tempDir.resolve("huge-jdk");
+            Files.createDirectories(hugeJdk.resolve("bin"));
+            Files.writeString(hugeJdk.resolve("release"), "JAVA_VERSION=\"25.0.0\"\n" + "X".repeat(70 * 1024));
+            assertEquals(-1, SbobCliRuntimeResolver.probeJdkFeatureVersion(hugeJdk));
+            // Symlinked lock file fails closed
+            Path symLockRepo = tempDir.resolve("m2-symlock");
+            Path symCacheRoot = symLockRepo.resolve("io/mazewall/sbob-cli-runtime");
+            Files.createDirectories(symCacheRoot);
+            Path targetDummy = tempDir.resolve("dummy-target");
+            Files.writeString(targetDummy, "x");
+            Files.createSymbolicLink(symCacheRoot.resolve(".1.0.0-linux-x64-" + goodSha + ".lock"), targetDummy);
+            SbobCliRuntimeResolver symLockResolver = new SbobCliRuntimeResolver(
+                    HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build(),
+                    new SbobArchiveExtractor(),
+                    () -> 21,
+                    k -> null,
+                    SbobCliRuntimeResolver::probeJdkFeatureVersion,
+                    () -> "linux-x64",
+                    symLockRepo);
+            assertThrows(MojoExecutionException.class, () -> symLockResolver.resolve(
+                    baseConfig(null, null, null, null, baseUrl, goodSha, false, null, null)));
         } finally {
             server.stop(0);
         }

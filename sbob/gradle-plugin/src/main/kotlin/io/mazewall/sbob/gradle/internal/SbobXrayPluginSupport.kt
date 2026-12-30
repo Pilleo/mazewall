@@ -258,6 +258,7 @@ internal object SbobXrayPluginSupport {
             task.group = TASK_GROUP
             task.description = "Aggregates subproject X-Ray JSON reports into a single combined report."
             task.subjectName.convention(projectName)
+            task.maxWitnessesPerCategory.set(xray.maxWitnessesPerCategory)
             task.allowPartial.set(xray.allowPartial)
             task.aggregateJsonFile.set(xray.aggregateJsonFile)
             task.aggregateMarkdownFile.set(xray.aggregateMarkdownFile)

@@ -488,7 +488,8 @@ class XrayM2TasksTest {
         assertEquals(2, forward.artifacts.size)
         assertEquals("1.0.0", forward.analyzerVersion)
         assertNull(forward.catalogSha256)
-        assertEquals(listOf("com.acme.a", "com.acme.b"), forward.appPackagePrefixes)
+        assertEquals(listOf("com.acme.a", "com.acme.b"), XrayTaskSupport.aggregateReports(listOf(r1Path, r2Path), "both").appPackagePrefixes)
+        assertEquals(emptyList<String>(), forward.appPackagePrefixes)
         assertTrue(forward.guaranteeGaps.contains(gapA))
         assertTrue(forward.guaranteeGaps.contains(gapB))
         assertTrue(forward.guaranteeGaps.any { it.code == XrayGuaranteeGapCode.DUPLICATE_COORDINATE_IN_SCAN })
@@ -514,6 +515,179 @@ class XrayM2TasksTest {
                 XrayTaskSupport.aggregateReports(emptyList(), "empty")
             }.exitCode,
         )
+    }
+
+    @Test
+    fun `gav tasks disable upToDateWhen and compare rejects duplicate gav coordinates`(
+        @TempDir tmp: Path,
+    ) {
+        val project = ProjectBuilder.builder().withProjectDir(tmp.resolve("utd-proj").toFile()).build()
+        project.pluginManager.apply("io.mazewall.sbob")
+        val scanTask = project.tasks.getByName("xraySbob") as XraySbobTask
+        val compareTask = project.tasks.getByName("xrayCompareSbob") as XrayCompareSbobTask
+        val upToDateSpec = { task: org.gradle.api.Task ->
+            (task.outputs as org.gradle.api.internal.TaskOutputsInternal).upToDateSpec.isSatisfiedBy(task as org.gradle.api.internal.TaskInternal)
+        }
+        assertTrue(upToDateSpec(scanTask))
+        scanTask.setGavCoordinateOption("com.acme:app:1.0.0")
+        assertFalse(upToDateSpec(scanTask))
+
+        assertTrue(upToDateSpec(compareTask))
+        compareTask.setGavOptions(listOf("com.acme:app:1.0.0", "com.acme:app:1.0.0"))
+        assertFalse(upToDateSpec(compareTask))
+
+        val dupEx = assertThrows(SbobFailureException::class.java) { compareTask.compareXray() }
+        assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, dupEx.exitCode)
+        assertTrue(dupEx.message.orEmpty().contains("got 1"))
+    }
+
+    @Test
+    fun `xrayAggregate caps witnesses handles tie-breakers completeness rename propagation and sanitizes partial errors`(
+        @TempDir tmp: Path,
+    ) {
+        val sha1 = "1".repeat(64)
+        val sha2 = "2".repeat(64)
+        val renamedGap =
+            XrayGuaranteeGap(
+                code = XrayGuaranteeGapCode.ZIP_HYGIENE_FALLBACK,
+                severity = XrayGuaranteeGapSeverity.WARNING,
+                subject = "com.acme:lib",
+                why = "zip fallback",
+                whatCannotBeGuaranteed = "entries",
+            )
+        val wShortChain = XrayWitness("EXEC", "c#m", "d", listOf("a\u0000b"), null, null, null, emptyList())
+        val wEmptyLocs = XrayWitness("EXEC", "c#m", "d", listOf("a", "b"), null, null, null, emptyList())
+        val wNullLocs = XrayWitness("EXEC", "c#m", "d", listOf("a", "b"), null, null, null, listOf(null, null))
+        val wExtra1 = XrayWitness("EXEC", "c#z1", "d1", emptyList(), "Z.java", 1, XrayReachability.APP_REACHABLE)
+        val wFs1 = XrayWitness("FS_READ", "c#f1", "d1", emptyList(), "F.java", 1, XrayReachability.APP_REACHABLE)
+        val wFs2 = XrayWitness("FS_READ", "c#f2", "d2", emptyList(), "F.java", 2, XrayReachability.APP_REACHABLE)
+        val wFs3 = XrayWitness("FS_READ", "c#f3", "d3", emptyList(), "F.java", 3, XrayReachability.APP_REACHABLE)
+
+        val r1 =
+            XrayReport(
+                subjectName = "s1",
+                completeness = XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS,
+                unanalyzedArtifactCount = 1,
+                guaranteeGaps = listOf(renamedGap),
+                artifacts =
+                    listOf(
+                        XrayArtifactReport(
+                            id = "com.acme:lib",
+                            sha256 = sha1,
+                            location = "s1/lib.jar",
+                            witnesses = listOf(wNullLocs, wEmptyLocs, wExtra1, wFs2, wFs3),
+                        ),
+                        XrayArtifactReport(
+                            id = "com.acme:consumer",
+                            sha256 = "3".repeat(64),
+                            location = "s1/consumer.jar",
+                            referencedHighImpactArtifacts = listOf("com.acme:lib"),
+                        ),
+                    ),
+            )
+        val r2 =
+            XrayReport(
+                subjectName = "s2",
+                completeness = XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS,
+                artifacts =
+                    listOf(
+                        XrayArtifactReport(
+                            id = "com.acme:lib",
+                            sha256 = sha1,
+                            location = "s1/lib.jar",
+                            witnesses = listOf(wShortChain, wFs1),
+                        ),
+                    ),
+            )
+        val r2b =
+            XrayReport(
+                subjectName = "s2b",
+                completeness = XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS,
+                artifacts =
+                    listOf(
+                        XrayArtifactReport(
+                            id = "com.acme:lib",
+                            sha256 = sha2,
+                            location = "s2/lib.jar",
+                        ),
+                    ),
+            )
+        val rIncompleteGap =
+            XrayReport(
+                subjectName = "s3",
+                completeness = XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS,
+                guaranteeGaps =
+                    listOf(
+                        XrayGuaranteeGap(
+                            code = XrayGuaranteeGapCode.UNANALYZED_ARTIFACT,
+                            severity = XrayGuaranteeGapSeverity.INCOMPLETE,
+                            subject = "<scan>",
+                            why = "unreadable",
+                            whatCannotBeGuaranteed = "completeness",
+                        ),
+                    ),
+            )
+
+        val p1 = Files.writeString(tmp.resolve("p1.json"), r1.toJson())
+        val p2 = Files.writeString(tmp.resolve("p2.json"), r2.toJson())
+        val p2b = Files.writeString(tmp.resolve("p2b.json"), r2b.toJson())
+        val p3 = Files.writeString(tmp.resolve("p3.json"), rIncompleteGap.toJson())
+
+        val cappedFwd = XrayTaskSupport.aggregateReports(listOf(p1, p2, p2b), "capped", maxWitnessesPerCategory = 2)
+        val cappedRev = XrayTaskSupport.aggregateReports(listOf(p2b, p2, p1), "capped", maxWitnessesPerCategory = 2)
+        assertEquals(cappedFwd, cappedRev)
+        assertEquals(XrayCompleteness.PARTIAL_UNVERIFIED, cappedFwd.completeness)
+
+        val lib1 = cappedFwd.artifacts.single { it.sha256 == sha1 }
+        assertEquals(listOf(wShortChain, wEmptyLocs, wFs1, wFs2), lib1.witnesses)
+        val uncapped = XrayTaskSupport.aggregateReports(listOf(p1, p2, p2b), "uncapped", maxWitnessesPerCategory = 10)
+        val uncappedLib1 = uncapped.artifacts.single { it.sha256 == sha1 }
+        assertEquals(listOf(wShortChain, wEmptyLocs, wNullLocs, wExtra1, wFs1, wFs2, wFs3), uncappedLib1.witnesses)
+        assertTrue(cappedFwd.guaranteeGaps.any { it.code == XrayGuaranteeGapCode.ZIP_HYGIENE_FALLBACK && it.subject == lib1.id })
+        val consumer = cappedFwd.artifacts.single { it.id == "com.acme:consumer" }
+        assertEquals(listOf(lib1.id), consumer.referencedHighImpactArtifacts)
+
+        assertEquals(
+            XrayCompleteness.PARTIAL_UNVERIFIED,
+            XrayTaskSupport.aggregateReports(listOf(p3), "inc-gap").completeness,
+        )
+        assertEquals(
+            ExitCode.ERR_INVALID_CONFIGURATION,
+            assertThrows(SbobFailureException::class.java) {
+                XrayTaskSupport.aggregateReports(listOf(p1), "bad-cap", maxWitnessesPerCategory = 0)
+            }.exitCode,
+        )
+
+        val partialEx =
+            assertThrows(SbobFailureException::class.java) {
+                XrayTaskSupport.enforceNotPartial(
+                    subjectName = "bad\u001B[31m\u202Esubj",
+                    completeness = XrayCompleteness.PARTIAL_UNVERIFIED,
+                    unanalyzedCount = 1,
+                    gapCount = 1,
+                    allowPartial = false,
+                )
+            }
+        assertFalse('\u001B' in partialEx.message.orEmpty())
+        assertFalse('\u202E' in partialEx.message.orEmpty())
+        assertTrue(partialEx.message.orEmpty().contains("badsubj"))
+
+        val badNameJar = writeJarWithCorruptClass(tmp.resolve("bad\u001B[31m.jar"), "com.acme", "bad", "1.0.0")
+        val cmpPartialEx =
+            assertThrows(SbobFailureException::class.java) {
+                XrayCompareSupport.executeCompare(
+                    XrayCompareSupport.CompareRequest(
+                        candidateJars = listOf(badNameJar, writeSimpleJar(tmp.resolve("ok.jar"), "com.acme", "ok", "1.0.0", withExec = false)),
+                        reportFiles = emptyList(),
+                        gavCoordinates = emptyList(),
+                        gavConfig = XrayCompareSupport.GavConfig(),
+                        options = XrayTaskSupport.buildOptions(XrayTaskSupport.XrayOptionsRequest()),
+                        outputs = XrayCompareSupport.CompareOutputs(),
+                        allowPartial = false,
+                    ),
+                )
+            }
+        assertFalse('\u001B' in cmpPartialEx.message.orEmpty())
     }
 
     @Test
@@ -592,6 +766,8 @@ class XrayM2TasksTest {
         )
         assertTrue(Files.isRegularFile(tmp.resolve("agg/report.txt")))
 
+        rootExt.xray.maxWitnessesPerCategory.set(2)
+        assertEquals(2, aggTask.maxWitnessesPerCategory.get())
         rootExt.xray.allowPartial.set(true)
         aggTask.aggregateXray()
         val aggMerged =

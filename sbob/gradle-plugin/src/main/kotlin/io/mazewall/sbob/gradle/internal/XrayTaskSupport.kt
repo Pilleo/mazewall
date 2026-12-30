@@ -240,7 +240,8 @@ internal object XrayTaskSupport {
     fun aggregateReports(
         reportFiles: List<Path>,
         subjectName: String,
-    ): XrayReport = XrayAggregateSupport.aggregateReports(reportFiles, subjectName)
+        maxWitnessesPerCategory: Int = DependencyXrayOptions.DEFAULT_MAX_WITNESSES,
+    ): XrayReport = XrayAggregateSupport.aggregateReports(reportFiles, subjectName, maxWitnessesPerCategory)
 
     fun renderGitHubSummary(
         diff: XrayDiffReport,
@@ -511,9 +512,10 @@ internal object XrayTaskSupport {
         allowPartial: Boolean,
     ) {
         if (completeness == XrayCompleteness.PARTIAL_UNVERIFIED && !allowPartial) {
+            val safeSubject = XrayGitHubSummaryRenderer.sanitizeInline(subjectName)
             throw SbobFailureException(
                 ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
-                "X-Ray scan for '$subjectName' is PARTIAL_UNVERIFIED " +
+                "X-Ray scan for '$safeSubject' is PARTIAL_UNVERIFIED " +
                     "($unanalyzedCount unanalyzed artifact(s), $gapCount gap(s)); set allowPartial=true to accept incomplete results",
             )
         }

@@ -273,6 +273,39 @@ class SbobMavenMojosTest {
         assertEquals(0, AbstractSbobXrayMojo.splitList("  , \n ").size());
     }
 
+    @Test
+    void writeRuntimeClasspathFileSkipsDanglingSymlinkAndRejectsNewlinePath() throws Exception {
+        Path targetDir = tempDir.resolve("nl-target");
+        Files.createDirectories(targetDir);
+        Path dangling = targetDir.resolve("dangling.jar");
+        Files.createSymbolicLink(dangling, tempDir.resolve("does-not-exist.jar"));
+        Path depDir = targetDir.resolve("dep-classes");
+        Files.createDirectories(depDir);
+
+        List<List<String>> captured = new ArrayList<>();
+        SbobXrayMojo mojo = new TestXrayMojo(captured, 0);
+        MavenProject project = new MavenProject();
+        Build build = new Build();
+        build.setDirectory(targetDir.toString());
+        project.setBuild(build);
+        Set<Artifact> artifacts = new LinkedHashSet<>();
+        artifacts.add(artifact("org.x", "dangling", "1.0", "compile", dangling.toFile()));
+        artifacts.add(artifact("org.y", "dir", "1.0", "runtime", depDir.toFile()));
+        project.setArtifacts(artifacts);
+        mojo.project = project;
+        mojo.execute();
+
+        String cpText = Files.readString(targetDir.resolve("sbob/xray/classpath.txt"));
+        assertFalse(cpText.contains("dangling.jar"));
+        assertTrue(cpText.contains("dep-classes"));
+
+        Path newlineJar = touchFile(targetDir.resolve("bad\nname.jar"));
+        Set<Artifact> nlArtifacts = new LinkedHashSet<>();
+        nlArtifacts.add(artifact("org.z", "nl", "1.0", "compile", newlineJar.toFile()));
+        project.setArtifacts(nlArtifacts);
+        assertThrows(MojoExecutionException.class, mojo::execute);
+    }
+
     private MavenProject createProjectWithArtifacts() throws IOException {
         Path targetDir = tempDir.resolve("target");
         Files.createDirectories(targetDir);

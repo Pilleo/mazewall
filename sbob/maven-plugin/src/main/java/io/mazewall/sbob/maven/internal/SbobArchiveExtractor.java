@@ -123,23 +123,30 @@ public final class SbobArchiveExtractor {
                 verifyTarChecksum(header);
                 byte typeFlag = header[TAR_TYPEFLAG_OFFSET];
                 long size = parseTarSize(header);
+                entries = incrementAndCheckEntries(entries);
                 if (typeFlag == 'L') {
-                    pendingLongName = readBoundedMetadataString(gzis, size, MAX_TAR_LONG_NAME_BYTES, "GNU LongName");
+                    totalBytes = addAndCheckTotalBytes(totalBytes, size);
+                    pendingLongName = decodeNullTrimmedUtf8(
+                            readBoundedMetadataBytes(gzis, size, MAX_TAR_LONG_NAME_BYTES, "GNU LongName"));
                     skipTarPadding(gzis, size);
                     continue;
                 }
                 if (typeFlag == 'x') {
-                    String paxPayload = readBoundedMetadataString(gzis, size, MAX_PAX_HEADER_BYTES, "PAX header");
-                    pendingPaxPath = parsePaxPath(paxPayload);
+                    totalBytes = addAndCheckTotalBytes(totalBytes, size);
+                    byte[] paxPayload = readBoundedMetadataBytes(gzis, size, MAX_PAX_HEADER_BYTES, "PAX header");
+                    String parsedPaxPath = parsePaxPath(paxPayload);
+                    if (parsedPaxPath != null) {
+                        pendingPaxPath = parsedPaxPath;
+                    }
                     skipTarPadding(gzis, size);
                     continue;
                 }
                 if (typeFlag == 'g') {
-                    readBoundedMetadataString(gzis, size, MAX_PAX_HEADER_BYTES, "global PAX header");
+                    totalBytes = addAndCheckTotalBytes(totalBytes, size);
+                    readBoundedMetadataBytes(gzis, size, MAX_PAX_HEADER_BYTES, "global PAX header");
                     skipTarPadding(gzis, size);
                     continue;
                 }
-                entries = incrementAndCheckEntries(entries);
                 String rawName = selectTarEntryName(header, pendingPaxPath, pendingLongName);
                 pendingPaxPath = null;
                 pendingLongName = null;
@@ -151,6 +158,7 @@ public final class SbobArchiveExtractor {
                 }
                 ResolvedEntry resolved = resolveSafeEntry(destRoot, rawName);
                 if (typeFlag == '5') {
+                    totalBytes = addAndCheckTotalBytes(totalBytes, size);
                     if (resolved != null) {
                         Files.createDirectories(resolved.absolutePath());
                     }
@@ -175,6 +183,13 @@ public final class SbobArchiveExtractor {
             throw new IOException("Archive exceeds maximum entry count limit (" + maxEntries + ")");
         }
         return next;
+    }
+
+    private long addAndCheckTotalBytes(long totalSoFar, long added) throws IOException {
+        if (added < 0L || added > maxTotalBytes - totalSoFar) {
+            throw new IOException("Archive exceeds maximum extracted byte limit (" + maxTotalBytes + ")");
+        }
+        return totalSoFar + added;
     }
 
     private long copyStreamBounded(
@@ -298,7 +313,7 @@ public final class SbobArchiveExtractor {
         return new String(bytes, offset, end - offset, StandardCharsets.UTF_8);
     }
 
-    private static String readBoundedMetadataString(InputStream input, long size, int maxBytes, String label)
+    private static byte[] readBoundedMetadataBytes(InputStream input, long size, int maxBytes, String label)
             throws IOException {
         if (size < 0L || size > maxBytes) {
             throw new IOException("Tar " + label + " size exceeds limit (" + maxBytes + " bytes): " + size);
@@ -315,7 +330,10 @@ public final class SbobArchiveExtractor {
             out.write(chunk, 0, read);
             remaining -= read;
         }
-        byte[] data = out.toByteArray();
+        return out.toByteArray();
+    }
+
+    private static String decodeNullTrimmedUtf8(byte[] data) {
         int len = data.length;
         while (len > 0 && data[len - 1] == 0) {
             len--;
@@ -323,21 +341,43 @@ public final class SbobArchiveExtractor {
         return new String(data, 0, len, StandardCharsets.UTF_8);
     }
 
-    private static String parsePaxPath(String paxPayload) {
+    private static String parsePaxPath(byte[] paxBytes) throws IOException {
         int idx = 0;
-        while (idx < paxPayload.length()) {
-            int space = paxPayload.indexOf(' ', idx);
-            int newline = paxPayload.indexOf('\n', idx);
-            if (space < 0 || newline < 0 || space > newline) {
-                break;
+        String lastPath = null;
+        while (idx < paxBytes.length) {
+            int space = idx;
+            while (space < paxBytes.length && paxBytes[space] != ' ') {
+                byte b = paxBytes[space];
+                if (b < '0' || b > '9') {
+                    throw new IOException("Invalid length prefix in PAX header");
+                }
+                space++;
             }
-            String record = paxPayload.substring(space + 1, newline);
+            if (space == idx || space >= paxBytes.length) {
+                throw new IOException("Malformed PAX header record");
+            }
+            int recordLen;
+            try {
+                recordLen = Integer.parseInt(new String(paxBytes, idx, space - idx, StandardCharsets.US_ASCII));
+            } catch (NumberFormatException ex) {
+                throw new IOException("Overflow in PAX header record length", ex);
+            }
+            int recordEnd = idx + recordLen;
+            if (recordLen <= (space - idx) + 1 || recordEnd <= idx || recordEnd > paxBytes.length) {
+                throw new IOException("Out-of-bounds PAX header record length: " + recordLen);
+            }
+            if (paxBytes[recordEnd - 1] != '\n') {
+                throw new IOException("PAX header record missing trailing newline");
+            }
+            int payloadStart = space + 1;
+            int payloadLen = (recordEnd - 1) - payloadStart;
+            String record = new String(paxBytes, payloadStart, payloadLen, StandardCharsets.UTF_8);
             if (record.startsWith("path=")) {
-                return record.substring("path=".length());
+                lastPath = record.substring("path=".length());
             }
-            idx = newline + 1;
+            idx = recordEnd;
         }
-        return null;
+        return lastPath;
     }
 
     private static void skipTarPadding(InputStream input, long entrySize) throws IOException {

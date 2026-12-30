@@ -39,18 +39,25 @@ internal object CliXrayCommand {
                 }
             }
         CliXrayOptionsSupport.validateOutputTargets(targets)
+        val classpathFile =
+            if (mode == "classpath-file") {
+                CliXrayTargetSupport.loadClasspathFile(Path.of(targetRaw))
+            } else {
+                null
+            }
         val collisionInputs =
             buildList {
                 if (mode != "gav") {
                     add(mode to Path.of(targetRaw))
                 }
+                classpathFile?.entries?.forEach { add("--classpath-file entry" to it) }
                 options.extraSinksPaths.forEach { add("--extra-sinks" to it) }
             }
         CliXrayOptionsSupport.rejectInputOutputCollisions(targets, collisionInputs)
         val report =
             when (mode) {
                 "gav" -> CliXrayTargetSupport.scanGav(targetRaw, parsed, options)
-                "classpath-file" -> CliXrayTargetSupport.scanClasspathFile(Path.of(targetRaw), options)
+                "classpath-file" -> CliXrayTargetSupport.scanClasspathFile(checkNotNull(classpathFile), options)
                 else -> CliXrayOptionsSupport.scanTarget(mode, Path.of(targetRaw), options)
             }
         val renderedByFormat = mutableMapOf<XrayOutputFormat, String>()

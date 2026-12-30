@@ -50,6 +50,7 @@ internal object CliXrayDiffCommand {
         val mode: String,
         val candidateRaw: String,
         val candidatePath: Path?,
+        val classpathFile: CliXrayTargetSupport.ParsedClasspathFile?,
         val options: DependencyXrayOptions,
         val policy: XrayPolicy?,
         val baseline: ResolvedBaseline,
@@ -70,23 +71,32 @@ internal object CliXrayDiffCommand {
         val outputs = parseOutputRequest(parsed)
         val options = CliXrayOptionsSupport.parseOptions(parsed)
         val resolvedCandidatePath = resolveCandidatePath(candMode, candRaw)
+        val classpathFile =
+            if (candMode == "classpath-file") {
+                CliXrayTargetSupport.loadClasspathFile(checkNotNull(resolvedCandidatePath))
+            } else {
+                null
+            }
         val policyPath =
             parsed.optionalSingle("policy")?.let { raw ->
                 CliFileIoSupport.validateReadableNoSymlink(Path.of(raw), "X-Ray policy")
             }
-        val candidateInput =
-            resolvedCandidatePath?.let { path ->
-                (if (candMode == "candidate") "--candidate" else candMode) to path
+        val candidateInputs =
+            buildList {
+                resolvedCandidatePath?.let { path ->
+                    add((if (candMode == "candidate") "--candidate" else candMode) to path)
+                }
+                classpathFile?.entries?.forEach { add("--classpath-file entry" to it) }
             }
         validateAllOutputs(
             outputs = outputs,
             baseline = baseline,
-            candidateInput = candidateInput,
+            candidateInputs = candidateInputs,
             policyNorm = policyPath,
             extraSinksNorms = options.extraSinksPaths,
         )
         val policy = policyPath?.let(XrayPolicy::readYaml)
-        val ctx = DiffContext(parsed, candMode, candRaw, resolvedCandidatePath, options, policy, baseline, outputs)
+        val ctx = DiffContext(parsed, candMode, candRaw, resolvedCandidatePath, classpathFile, options, policy, baseline, outputs)
         val baselineAbs = baseline.validatedAbs
         if (updateBaseline && baseline.mode == "json" && baselineAbs != null && !Files.exists(baselineAbs, LinkOption.NOFOLLOW_LINKS)) {
             executeBootstrap(parsed, out, ctx, baselineAbs)
@@ -227,7 +237,7 @@ internal object CliXrayDiffCommand {
     private fun validateAllOutputs(
         outputs: OutputRequest,
         baseline: ResolvedBaseline,
-        candidateInput: Pair<String, Path>?,
+        candidateInputs: List<Pair<String, Path>>,
         policyNorm: Path?,
         extraSinksNorms: List<Path>,
     ) {
@@ -247,7 +257,7 @@ internal object CliXrayDiffCommand {
         val inputs =
             buildList {
                 if (baseline.mode != "json") add("baseline" to baseline.path)
-                candidateInput?.let(::add)
+                addAll(candidateInputs)
                 policyNorm?.let { add("--policy" to it) }
                 extraSinksNorms.forEach { add("--extra-sinks" to it) }
             }
@@ -364,7 +374,7 @@ internal object CliXrayDiffCommand {
     private fun loadCandidate(ctx: DiffContext): XrayReport =
         when (ctx.mode) {
             "gav" -> CliXrayTargetSupport.scanGav(ctx.candidateRaw, ctx.parsed, ctx.options)
-            "classpath-file" -> CliXrayTargetSupport.scanClasspathFile(checkNotNull(ctx.candidatePath), ctx.options)
+            "classpath-file" -> CliXrayTargetSupport.scanClasspathFile(checkNotNull(ctx.classpathFile), ctx.options)
             "candidate" -> CliXrayOptionsSupport.readXrayJsonNoSymlink(checkNotNull(ctx.candidatePath), "X-Ray candidate")
             else -> CliXrayOptionsSupport.scanTarget(ctx.mode, checkNotNull(ctx.candidatePath), ctx.options)
         }

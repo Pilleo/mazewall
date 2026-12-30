@@ -99,7 +99,7 @@ internal object XraySarifSupport {
                                     addJsonObject {
                                         put("level", "note")
                                         putJsonObject("descriptor") { put("id", id) }
-                                        putJsonObject("message") { put("text", text) }
+                                        putJsonObject("message") { put("text", MarkdownSanitizer.sanitizeTerminal(text)) }
                                     }
                                 }
                             }

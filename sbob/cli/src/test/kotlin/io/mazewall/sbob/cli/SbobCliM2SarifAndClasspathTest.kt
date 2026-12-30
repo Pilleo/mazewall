@@ -194,6 +194,68 @@ class SbobCliM2SarifAndClasspathTest {
                 candCp.toString(),
             )
         assertEquals(ExitCode.ERR_INVALID_CONFIGURATION.code, colCode)
+
+        val execBytes = Files.readAllBytes(execJar)
+        val (entryColCode, _, _) =
+            runCli(
+                "xray-diff",
+                "--baseline",
+                baseJson.toString(),
+                "--classpath-file",
+                candCp.toString(),
+                "--sarif-out",
+                execJar.toString(),
+            )
+        assertEquals(ExitCode.ERR_INVALID_CONFIGURATION.code, entryColCode)
+        assertTrue(execBytes.contentEquals(Files.readAllBytes(execJar)))
+    }
+
+    @Test
+    fun `xray classpath-file handles UTF-8 BOM rejects BiDi LS PS entry collisions dir and FIFO`() {
+        val cleanJar = writeJar(tempDir.resolve("bom.jar"), mapOf("com/acme/Bom.class" to plainClass("com/acme/Bom")))
+        val jarBytes = Files.readAllBytes(cleanJar)
+
+        val bomCp =
+            tempDir.resolve("bom.cp").also {
+                val content = "\uFEFF# subject=bom-app\n$cleanJar\n"
+                Files.writeString(it, content, StandardCharsets.UTF_8)
+            }
+        val (bomCode, bomOut, bomErr) = runCli("xray", "--classpath-file", bomCp.toString(), "--format", "json")
+        assertEquals(0, bomCode, bomErr)
+        assertEquals(
+            "bom-app",
+            Json
+                .parseToJsonElement(bomOut)
+                .jsonObject["subjectName"]!!
+                .jsonPrimitive.content,
+        )
+
+        val (helpCode, helpOut, _) = runCli("xray", "--help")
+        assertEquals(0, helpCode)
+        assertTrue(helpOut.contains("relative to CWD"))
+
+        val (entryColCode, _, _) = runCli("xray", "--classpath-file", bomCp.toString(), "--sarif-out", cleanJar.toString())
+        assertEquals(ExitCode.ERR_INVALID_CONFIGURATION.code, entryColCode)
+        assertTrue(jarBytes.contentEquals(Files.readAllBytes(cleanJar)))
+
+        val bidiCp = tempDir.resolve("bidi.cp").also { Files.writeString(it, "$cleanJar\u202E\n", StandardCharsets.UTF_8) }
+        val lsCp = tempDir.resolve("ls.cp").also { Files.writeString(it, "$cleanJar\u2028\n", StandardCharsets.UTF_8) }
+        val psCp = tempDir.resolve("ps.cp").also { Files.writeString(it, "\u2029$cleanJar\n", StandardCharsets.UTF_8) }
+        val dirCp = Files.createDirectories(tempDir.resolve("dir.cp"))
+        for (bad in listOf(bidiCp, lsCp, psCp, dirCp)) {
+            assertEquals(ExitCode.ERR_INVALID_CONFIGURATION.code, runCli("xray", "--classpath-file", bad.toString()).first, "Expected exit 18 for $bad")
+        }
+
+        val fifoPath = tempDir.resolve("fifo.cp")
+        val mkfifoCreated =
+            try {
+                ProcessBuilder("mkfifo", fifoPath.toString()).start().waitFor() == 0 && Files.exists(fifoPath)
+            } catch (_: Exception) {
+                false
+            }
+        if (mkfifoCreated) {
+            assertEquals(ExitCode.ERR_INVALID_CONFIGURATION.code, runCli("xray", "--classpath-file", fifoPath.toString()).first)
+        }
     }
 
     private fun runCli(vararg args: String): Triple<Int, String, String> = runCli(args.toList())

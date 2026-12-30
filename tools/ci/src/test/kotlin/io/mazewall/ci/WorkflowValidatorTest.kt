@@ -662,6 +662,10 @@ class WorkflowValidatorTest {
         }
         val prepareScript = prepareStep["run"] as String
         assertTrue(prepareScript.contains("Refusing unverified auto-download"))
+        assertTrue(prepareScript.contains("owner and repo must not be '.' or '..'"))
+        assertTrue(prepareScript.contains("repo_hash"))
+        assertTrue(prepareScript.contains("\${expected_sha256}"))
+        assertFalse(prepareScript.contains("\${expected_sha256:0:16}"))
 
         val restoreCache = steps.single { it["id"] == "restore-cli-cache" }
         val saveCache = steps.single { it["name"] == "Save SBoB CLI Archive Cache" }
@@ -703,6 +707,15 @@ class WorkflowValidatorTest {
 
         assertTrue(runScript.contains("sha256sum -c -"))
         assertTrue(runScript.contains("shasum -a 256 -c -"))
+        assertTrue(runScript.contains("cygpath -u"))
+        assertTrue(runScript.contains("--proto-redir '=https'"))
+        assertTrue(runScript.contains("--paginate --slurp"))
+        assertTrue(runScript.contains("head_repository_id"))
+        assertTrue(runScript.contains("repository_id"))
+        assertTrue(runScript.contains("head -c \"\$(( max_json_bytes + 1 ))\""))
+        assertTrue(runScript.contains("is_complete_baseline_json"))
+        assertTrue(runScript.contains("PARTIAL_UNVERIFIED"))
+        assertTrue(runScript.contains("LC_ALL=C awk"))
         assertTrue(runScript.contains("--enable-native-access=ALL-UNNAMED"))
         assertTrue(runScript.contains("! -L \"\$GITHUB_OUTPUT\""))
         assertTrue(runScript.contains("! -L \"\$GITHUB_STEP_SUMMARY\""))
@@ -752,9 +765,21 @@ class WorkflowValidatorTest {
         assertTrue(commentScript.contains("<!-- sbob-xray-category:"))
         assertTrue(commentScript.contains("max_body_bytes=60000"))
         assertTrue(commentScript.contains("jq -Rs '{body: .}'"))
+        assertTrue(commentScript.contains("user.get(\"type\") == \"Bot\""))
+        assertTrue(commentScript.contains("(.user.type // \"\") == \"Bot\""))
+        assertTrue(commentScript.contains("body.startswith(prefix)"))
+        assertTrue(commentScript.contains("startswith(\$m1 + \"\\n\" + \$m2 + \"\\n\")"))
+        assertTrue(commentScript.contains("LC_ALL=C awk"))
         assertTrue(commentScript.contains("HTTP 403"))
         assertTrue(commentScript.contains("HTTP 404"))
         assertTrue(commentScript.contains("::warning::"))
+
+        // Every mktemp template must end with trailing XXXXXX for BSD/macOS compatibility.
+        val mktempTemplates = Regex("""mktemp(?:\s+-d)?\s+"([^"]+)"""").findAll(rawAction).map { it.groupValues[1] }.toList()
+        assertTrue(mktempTemplates.isNotEmpty(), "Expected mktemp templates in action.yml")
+        for (tmpl in mktempTemplates) {
+            assertTrue(tmpl.endsWith("XXXXXX"), "mktemp template must end with XXXXXX: $tmpl")
+        }
 
         val policyDesc = (inputs["policy"] as Map<*, *>)["description"] as String
         val uploadSarifDesc = (inputs["upload-sarif"] as Map<*, *>)["description"] as String
