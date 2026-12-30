@@ -14,18 +14,20 @@ preserving typed Java/Kotlin call ergonomics across an `AF_UNIX` IPC boundary.
 - **`:portals:runtime` (`io.mazewall:portals-runtime`)** — Five JPMS packages:
   - `io.mazewall.portal`: public API (`PortalRuntime`, `Portals.isolate` / `IsolatedPortal` /
     `PortalIsolateConfig`, `RawPortal`, `RawPortalHandler`, `PortalBlob`, `Capability.ReadFd`,
-    `PortalClasspath`, `PortalContainmentPolicy`, `PortalNativeImageSpec`, `PortalNativeLibrarySpec`,
-    `PortalTypeAdapter`, `PortalWorkerLogSink`, `PortalDeathEvent`, config/health/denial types).
-    Prefers `PortalRuntime.open(config)` / `open(config, PortalRuntimeOptions)`, Kotlin named-arg
-    constructors, and Java `.builder()` factories.
-  - `io.mazewall.portal.wire`: unqualified `@MazewallInternal` generated-stub ABI (`PortalWireBroker`,
+    `@PortalCallback`, `PortalCallbackContext`, `PortalCallbackLimits`, `PortalClasspath`,
+    `PortalContainmentPolicy`, `PortalNativeImageSpec`, `PortalNativeLibrarySpec`,
+    `PortalTypeAdapter`, `PortalWorkerLogSink`, `PortalDeathEvent`, health/denial types).
+    Prefers `PortalRuntime.open(...)`, Kotlin named-arg constructors, and Java `.builder()`.
+  - `io.mazewall.portal.wire`: unqualified `@MazewallInternal` stub ABI (`PortalWireBroker`,
     `PortalMethod`, `PortalCodec`, `PortalRequestWriter`, `PortalReplyBudget`, `ReplyBudgetProfile`,
-    `PortalDeclaredExceptionMapper`, `@PortalGeneratedContract`).
-  - `io.mazewall.portal.spi` (`to :portals:worker, :portals:codegen`) and `io.mazewall.portal.spi.schema`
-    (`to :portals:worker, :portals:codegen, :portals:processor`): `@MazewallInternal` transport/launch
-    SPI (`PortalChannel`, `PortalIo`, `JdkUnixDomainPortalChannel`, `WorkerBundleMaterializer`) plus
-    pure-JDK `BoundaryTypeName`, `BoundaryTypes`, `PortalWireSchema`, `RuntimePortalSynthesizer`, and
-    `java.lang.classfile` bytecode synthesis helpers.
+    `PortalDeclaredExceptionMapper`, `PortalCallbackScope`, `PortalCallbackWire`/`Dispatcher`/
+    `Outcome`/`Spec`, `PortalWorkerCallbackSink`, `@PortalGeneratedContract`).
+  - `io.mazewall.portal.spi` (`to :portals:worker, :portals:codegen, :portals:testing`) and
+    `io.mazewall.portal.spi.schema` (`to :portals:worker, :portals:codegen, :portals:processor,
+    :portals:testing`): `@MazewallInternal` transport/launch SPI (`PortalChannel`, `PortalIo`,
+    `JdkUnixDomainPortalChannel`, `WorkerBundleMaterializer`) plus pure-JDK `BoundaryTypeName`,
+    `BoundaryTypes`, `PortalWireSchema`, `RuntimePortalSynthesizer`, and `java.lang.classfile`
+    synthesis.
   - `io.mazewall.portal.internal` (unexported): `ProcessBroker`, `PortalBrokerTransport`, cgroup v2,
     `PortalIsolatedLauncherMain`, `PortalAuditSession`, `PortalCachePaths`, and broker state machines.
 - **`:portals:worker` (`io.mazewall:portals-worker`)** — Child entrypoints (`PortalWorkerMain`,
@@ -46,8 +48,9 @@ preserving typed Java/Kotlin call ergonomics across an `AF_UNIX` IPC boundary.
   `PortalNativeDispatcher` + `main(String[])` entrypoints via shared `JavaModelContractAnalyzer` and
   `PortalNativeDispatcherEmitter` (`io.mazewall.portal.processor.internal` exported to `:portals:codegen`).
 - **`:portals:testing` (`io.mazewall:portals-testing`)** — Test-only in-memory loopback harness
-  (`PortalLoopbackHarness`, `PortalLoopbackFault`) running real runtime-synthesized stubs, `PortalCodec`,
-  `PortalReplyBudget`, `PortalDeclaredExceptionMapper`, `PortalProtocolViolationContext`,
+  (`PortalLoopbackHarness`, `PortalLoopbackOptions`, `PortalLoopbackFault`) running real
+  runtime-synthesized stubs, `PortalCodec`, `PortalReplyBudget`, `PortalDeclaredExceptionMapper`,
+  `PortalProtocolViolationContext`, `@PortalCallback` wire exchanges + `PortalCallbackScope`,
   `Capability.ReadFd` grants, and `PortalBlob` over an in-memory frame queue to an isolated child
   `URLClassLoader` (zero OS process startup; never depended upon by `:portals:runtime` or exposed as a
   `PortalContainmentPolicy`).
@@ -131,9 +134,40 @@ preserving typed Java/Kotlin call ergonomics across an `AF_UNIX` IPC boundary.
   descriptors when `msg_control == NULL`; buffered-to-unbuffered transitions drain any already-buffered
   0-FD bytes cleanly before invoking `recvmsg(2)`.
 - **Multiplexing (`PortalWorkerProfile.maxConcurrencyPerWorker`):** Default `1` uses the synchronous
-  fast path; `> 1` splits `sendLock` / `receiveLock` with `ProcessBrokerMultiplexer` and concurrent
-  platform-thread worker dispatch (forbidden with `STATEFUL_SINGLETON`, non-`Reuse` recycle policies,
-  or elastic `minWorkers < workers`).
+  path; `> 1` splits `sendLock` / `receiveLock` via `ProcessBrokerMultiplexer` +
+  `ProcessBrokerMuxCallbacks` and non-blocking bounded on-demand daemon platform-thread dispatch
+  (`BoundedPlatformDispatcher` per ADR-003: `<= maxConcurrency` active threads + `<= maxConcurrency`
+  queued, fail-closed on overflow, zero `CallbackReply` reader deadlock) correlating concurrent RPCs
+  and `@PortalCallback` hops by `(requestId, callbackSeq)` (forbidden with `STATEFUL_SINGLETON`,
+  non-`Reuse`, or elastic pools).
+
+### Opt-In Typed Host Callbacks (`@PortalCallback`)
+
+- **Public API & placement:** `@PortalCallback` marks a `public` top-level or `static` nested,
+  non-generic, non-`sealed`, non-`AutoCloseable`, non-`@PortalHandle` interface (`1..64` abstract
+  non-generic non-`suspend` methods; params `Kind.Value`, return `Kind.Value`/`Unit`). Allowed ONLY
+  as direct non-null outer parameters (`1..8` per method; rejected in returns, DTOs, collections,
+  `Optional`, `sealed`, nullable, nested callbacks, `@PortalHandle` methods, or `nativeImage != null`;
+  zero-diff fingerprint for non-callback contracts). Non-callback methods pass `callbackSpec = null`
+  (`maxCallbackHops = 0`) and `callbackSink = null`; unsolicited `CallbackYield` -> `PROTOCOL_VIOLATION`.
+- **Confused-deputy, reentrancy & monotonic deadlines:** `PortalCallbackContext`
+  (`isInsideWorkerCallback()`, `currentCallbackDepth()`) delegates to `PortalCallbackScope`
+  (`ScopedValue`). Every call enforces: (1) unconditional acyclic group rejection (`NOT_STARTED`);
+  (2) dual-consent `PortalCallbackLimits.maxCallbackDepth` (default `1` blocks ALL cross-portal
+  calls; `2..8` requires outer & target consent); and (3) monotonic outer deadline clamp
+  (`min(ambient, callTimeoutMs)` in `Portals`, `PortalRuntime`, `PortalLoopbackHarness`).
+  `PortalSuspendBridge.submit` captures and rebinds `PortalCallbackScope`, `PortalCallDeadline`,
+  and `PortalTenantContext` across its virtual-thread boundary.
+- **Per-hop budget, wire framing & zero-secret `HOST_ABORT`:** `CallbackYield` (`[callbackSeq]
+  [slotIndex][methodIndex][args...]`) and `CallbackReply` (`[callbackSeq][status][body]`) enforce
+  `fdCount == 0`, strict `callbackSeq == hop`, `PortalCallbackLimits` (optional key-prefixed suffix
+  in `PortalParentAuthorization`), and `PortalKind.Error <= 64 KiB`. Host `executeCallbackYield`
+  binds per-hop `PortalReplyBudget.Meter` during untrusted decode + `requireExhausted()` and
+  **retires the `Reservation` BEFORE invoking user code** (zero O(N) accumulation or reader starvation).
+  `STATUS_DECLARED_ERROR` strips ISO control chars `<= 256` chars (no stack); undeclared exceptions
+  and response overflow send 0-byte `STATUS_HOST_ABORT` (honest worker survives; outbound `PortalBlob`
+  closes `masterFd`; forged `Response` in `AwaitingCallbackAbortAck` -> `PROTOCOL_VIOLATION` + kill
+  with host exception suppressed). `PortalWorkerCallbackSession.closeIfIdle()` invalidates escaped proxies.
 
 ### One-Way `Capability.ReadFd` & Dual-Mode `PortalBlob`
 
@@ -178,8 +212,8 @@ Treat every reply byte, frame length, enum ordinal, and remote error from a work
     enums, `List`/`Set`/`Optional`/`Map` (scalar or enum keys), validated records/POJOs with nullable
     components (`NullableT`), empty `data object`s, closed `sealed` hierarchies, and `Kind.AdaptedT`
     (`PortalTypeAdapter` in `Portals.isolate`).
-  - `Kind.Parameter`: `Kind.Value` plus `Capability.ReadFd`, direct non-null `PortalBlob`, or
-    `@PortalInputSnapshotAdapter` `InputStream`.
+  - `Kind.Parameter`: `Kind.Value` plus `Capability.ReadFd`, direct non-null `PortalBlob`,
+    `@PortalInputSnapshotAdapter` `InputStream`, or direct non-null `@PortalCallback` (`Kind.CallbackT`).
   - `Kind.Result`: `Kind.Value` plus `Unit` and direct non-null `PortalBlob`.
   - Rejected: `non-sealed` subtypes, nullable generic type arguments, `java.io.Serializable`, nested
     resources/blobs inside DTOs or collections, and unannotated streams.
@@ -281,25 +315,16 @@ Treat every reply byte, frame length, enum ordinal, and remote error from a work
   single-probe recovery, separate `maxBootRestarts` vs `maxCallRestarts`, and LRU-capped (`1,024`)
   per-tenant circuit isolation.
 - **Quarantine, crash reports, logs & telemetry:** `PortalProtocolViolation.report(...)` runs inside
-  a broker-owned `ScopedValue` frame across `validateCheckedOutReply` and deferred `invokeReconstructed`
-  constructors strictly before `ReleaseWorker`, retiring compromised workers with
-  `PROTOCOL_VIOLATION`. `SlotDestroyer` (including `process.onExit` routed through `onProcessExited`
-  under `slot.retirementLock`) samples cgroup peak/usage, exit/signal, and output lines before
-  winning `deathNotified` CAS so `PortalWorkerCrashReport` is always populated on immutable
-  broker-authoritative `PortalDeathEvent` (`workerEpoch: Int`) via `registerDeathListener`.
-  `PortalWorkerOutput` retains a bounded 64-line head+tail view (pinning up to 32 lines from HotSpot
-  `# A fatal error` headers alongside the last 32 lines) and strips internal startup markers
-  (`MAZEWALL_PORTAL_WORKER_READY`, `MAZEWALL_PORTAL_PARENT_AUTH_PENDING`) before `PortalWorkerLogSink`
-  drains rate-limited (`64` lines/s, `64 KiB`/s) sanitized worker JSON logs (`PortalWorkerLogBridge`).
-  Sequential and multiplexed RPC timeouts throw `PortalTimeoutException(UNKNOWN_COMPLETION)`; worker
-  startup failures wrap in `PortalWorkerStartupException` hoisting worker diagnostic lines (with
-  `guestJarAllowlist` / `META-INF/mazewall/worker-deps.txt` hints on missing classes); and worker
-  `PortalWorkerFailureEncoder` marshals containment-triggered `ExceptionInInitializerError`
-  (`IOException` / `SecurityException` cause chain, e.g. `Net.<clinit>` Seccomp `EPERM`) as a
-  `COMPLETED` remote failure so the worker survives while genuine VM `Error`s still propagate
-  fatally. `PortalDenialObservation` streams Landlock and
-  `SECCOMP_FILTER_FLAG_LOG` (`PortalDenialSource.SECCOMP`) audit denials. Optional `requires static
-  jdk.jfr` emits `WorkerSpawn`, `WorkerRetire`, and `@Threshold("10 ms")` `Rpc` events.
-- **Deferred internal building blocks (not public API):** `@PortalHandle`, `PortalHandleToken`,
-  `PortalHandlePin`, `PortalHandles`, `PortalCallbacks`, and `pipe2` stream helpers remain
-  `@MazewallInternal` (scheduled across remaining v5 milestones).
+  a broker-owned `ScopedValue` frame across reply validation, `invokeReconstructed`, and
+  `@PortalCallback` decode/execution strictly before `ReleaseWorker` -> `PROTOCOL_VIOLATION`.
+  `SlotDestroyer` (`process.onExit` -> `onProcessExited`) samples cgroup stats, exit/signal, and
+  output before `deathNotified` CAS so `PortalWorkerCrashReport` populates `PortalDeathEvent`
+  (`workerEpoch`) via `registerDeathListener`. `PortalWorkerOutput` keeps a bounded 64-line head+tail
+  view (pinning 32 lines from `# A fatal error` headers) and strips startup markers before
+  `PortalWorkerLogSink` drains rate-limited (`64` lines/s, `64 KiB`/s) JSON logs (`PortalWorkerLogBridge`).
+  Timeouts throw `PortalTimeoutException(UNKNOWN_COMPLETION)`; startup failures hoist diagnostics in
+  `PortalWorkerStartupException`; `PortalWorkerFailureEncoder` marshals containment-triggered
+  `ExceptionInInitializerError` (`IOException`/`SecurityException` causes) as `COMPLETED` failures
+  while VM `Error`s stay fatal. `PortalDenialObservation` streams Landlock/Seccomp audit denials;
+  optional `requires static jdk.jfr` emits `WorkerSpawn`, `WorkerRetire`, and `Rpc` events.
+- **Deferred internal building blocks:** `@PortalHandle`, `PortalHandleToken`/`Pin`, `PortalHandles`, and `pipe2` helpers remain `@MazewallInternal`.

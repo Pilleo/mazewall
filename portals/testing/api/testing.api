@@ -1,6 +1,23 @@
 public abstract interface class io/mazewall/portal/testing/PortalLoopbackFault {
 }
 
+public final class io/mazewall/portal/testing/PortalLoopbackFault$CallbackMalformedPayload : io/mazewall/portal/testing/PortalLoopbackFault {
+	public fun <init> ()V
+	public fun <init> ([B)V
+	public synthetic fun <init> ([BILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getRawPayload ()[B
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/portal/testing/PortalLoopbackFault$CallbackQuotaExceeded : io/mazewall/portal/testing/PortalLoopbackFault {
+	public static final field INSTANCE Lio/mazewall/portal/testing/PortalLoopbackFault$CallbackQuotaExceeded;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class io/mazewall/portal/testing/PortalLoopbackFault$CallbackReentrancy : io/mazewall/portal/testing/PortalLoopbackFault {
 	public static final field INSTANCE Lio/mazewall/portal/testing/PortalLoopbackFault$CallbackReentrancy;
 	public fun equals (Ljava/lang/Object;)Z
@@ -20,6 +37,13 @@ public final class io/mazewall/portal/testing/PortalLoopbackFault$MalformedPaylo
 
 public final class io/mazewall/portal/testing/PortalLoopbackFault$StateLost : io/mazewall/portal/testing/PortalLoopbackFault {
 	public static final field INSTANCE Lio/mazewall/portal/testing/PortalLoopbackFault$StateLost;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/portal/testing/PortalLoopbackFault$UnexpectedCallbackYield : io/mazewall/portal/testing/PortalLoopbackFault {
+	public static final field INSTANCE Lio/mazewall/portal/testing/PortalLoopbackFault$UnexpectedCallbackYield;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
@@ -74,10 +98,12 @@ public final class io/mazewall/portal/testing/PortalLoopbackHarness : java/lang/
 	public final fun injectFault (Lio/mazewall/portal/testing/PortalLoopbackFault;)V
 	public final fun isStateLost ()Z
 	public static final fun open (Ljava/lang/Class;Ljava/lang/Object;)Lio/mazewall/portal/testing/PortalLoopbackHarness;
+	public static final fun open (Ljava/lang/Class;Ljava/lang/Object;Lio/mazewall/portal/testing/PortalLoopbackOptions;)Lio/mazewall/portal/testing/PortalLoopbackHarness;
 	public static final fun open (Ljava/lang/Class;Ljava/lang/Object;Ljava/util/List;)Lio/mazewall/portal/testing/PortalLoopbackHarness;
 	public static final fun open (Ljava/lang/Class;Ljava/lang/Object;Ljava/util/List;J)Lio/mazewall/portal/testing/PortalLoopbackHarness;
 	public static final fun open (Ljava/lang/Class;Ljava/lang/Object;Ljava/util/List;JJ)Lio/mazewall/portal/testing/PortalLoopbackHarness;
 	public static final fun open (Ljava/lang/Class;Ljava/lang/String;)Lio/mazewall/portal/testing/PortalLoopbackHarness;
+	public static final fun open (Ljava/lang/Class;Ljava/lang/String;Lio/mazewall/portal/testing/PortalLoopbackOptions;)Lio/mazewall/portal/testing/PortalLoopbackHarness;
 	public static final fun open (Ljava/lang/Class;Ljava/lang/String;Ljava/util/List;)Lio/mazewall/portal/testing/PortalLoopbackHarness;
 	public static final fun open (Ljava/lang/Class;Ljava/lang/String;Ljava/util/List;Ljava/util/List;)Lio/mazewall/portal/testing/PortalLoopbackHarness;
 	public static final fun open (Ljava/lang/Class;Ljava/lang/String;Ljava/util/List;Ljava/util/List;J)Lio/mazewall/portal/testing/PortalLoopbackHarness;
@@ -89,15 +115,57 @@ public final class io/mazewall/portal/testing/PortalLoopbackHarness : java/lang/
 
 public final class io/mazewall/portal/testing/PortalLoopbackHarness$Companion {
 	public final fun open (Ljava/lang/Class;Ljava/lang/Object;)Lio/mazewall/portal/testing/PortalLoopbackHarness;
+	public final fun open (Ljava/lang/Class;Ljava/lang/Object;Lio/mazewall/portal/testing/PortalLoopbackOptions;)Lio/mazewall/portal/testing/PortalLoopbackHarness;
 	public final fun open (Ljava/lang/Class;Ljava/lang/Object;Ljava/util/List;)Lio/mazewall/portal/testing/PortalLoopbackHarness;
 	public final fun open (Ljava/lang/Class;Ljava/lang/Object;Ljava/util/List;J)Lio/mazewall/portal/testing/PortalLoopbackHarness;
 	public final fun open (Ljava/lang/Class;Ljava/lang/Object;Ljava/util/List;JJ)Lio/mazewall/portal/testing/PortalLoopbackHarness;
 	public final fun open (Ljava/lang/Class;Ljava/lang/String;)Lio/mazewall/portal/testing/PortalLoopbackHarness;
+	public final fun open (Ljava/lang/Class;Ljava/lang/String;Lio/mazewall/portal/testing/PortalLoopbackOptions;)Lio/mazewall/portal/testing/PortalLoopbackHarness;
 	public final fun open (Ljava/lang/Class;Ljava/lang/String;Ljava/util/List;)Lio/mazewall/portal/testing/PortalLoopbackHarness;
 	public final fun open (Ljava/lang/Class;Ljava/lang/String;Ljava/util/List;Ljava/util/List;)Lio/mazewall/portal/testing/PortalLoopbackHarness;
 	public final fun open (Ljava/lang/Class;Ljava/lang/String;Ljava/util/List;Ljava/util/List;J)Lio/mazewall/portal/testing/PortalLoopbackHarness;
 	public final fun open (Ljava/lang/Class;Ljava/lang/String;Ljava/util/List;Ljava/util/List;JJ)Lio/mazewall/portal/testing/PortalLoopbackHarness;
 	public static synthetic fun open$default (Lio/mazewall/portal/testing/PortalLoopbackHarness$Companion;Ljava/lang/Class;Ljava/lang/Object;Ljava/util/List;JJILjava/lang/Object;)Lio/mazewall/portal/testing/PortalLoopbackHarness;
 	public static synthetic fun open$default (Lio/mazewall/portal/testing/PortalLoopbackHarness$Companion;Ljava/lang/Class;Ljava/lang/String;Ljava/util/List;Ljava/util/List;JJILjava/lang/Object;)Lio/mazewall/portal/testing/PortalLoopbackHarness;
+}
+
+public final class io/mazewall/portal/testing/PortalLoopbackOptions {
+	public static final field Companion Lio/mazewall/portal/testing/PortalLoopbackOptions$Companion;
+	public static final field DEFAULT_CALL_TIMEOUT_MS J
+	public fun <init> ()V
+	public fun <init> (JJLio/mazewall/portal/PortalCallbackLimits;Ljava/util/List;Ljava/util/List;)V
+	public synthetic fun <init> (JJLio/mazewall/portal/PortalCallbackLimits;Ljava/util/List;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public static final fun builder ()Lio/mazewall/portal/testing/PortalLoopbackOptions$Builder;
+	public final fun component1 ()J
+	public final fun component2 ()J
+	public final fun component3 ()Lio/mazewall/portal/PortalCallbackLimits;
+	public final fun component4 ()Ljava/util/List;
+	public final fun component5 ()Ljava/util/List;
+	public final fun copy (JJLio/mazewall/portal/PortalCallbackLimits;Ljava/util/List;Ljava/util/List;)Lio/mazewall/portal/testing/PortalLoopbackOptions;
+	public static synthetic fun copy$default (Lio/mazewall/portal/testing/PortalLoopbackOptions;JJLio/mazewall/portal/PortalCallbackLimits;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Lio/mazewall/portal/testing/PortalLoopbackOptions;
+	public static final fun defaults ()Lio/mazewall/portal/testing/PortalLoopbackOptions;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCallTimeoutMs ()J
+	public final fun getCallbackLimits ()Lio/mazewall/portal/PortalCallbackLimits;
+	public final fun getImplementationClasspath ()Ljava/util/List;
+	public final fun getMaxTotalReplyBytes ()J
+	public final fun getTypeAdapters ()Ljava/util/List;
+	public fun hashCode ()I
+	public final fun toBuilder ()Lio/mazewall/portal/testing/PortalLoopbackOptions$Builder;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/portal/testing/PortalLoopbackOptions$Builder {
+	public final fun build ()Lio/mazewall/portal/testing/PortalLoopbackOptions;
+	public final fun callTimeoutMs (J)Lio/mazewall/portal/testing/PortalLoopbackOptions$Builder;
+	public final fun callbackLimits (Lio/mazewall/portal/PortalCallbackLimits;)Lio/mazewall/portal/testing/PortalLoopbackOptions$Builder;
+	public final fun implementationClasspath (Ljava/util/List;)Lio/mazewall/portal/testing/PortalLoopbackOptions$Builder;
+	public final fun maxTotalReplyBytes (J)Lio/mazewall/portal/testing/PortalLoopbackOptions$Builder;
+	public final fun typeAdapters (Ljava/util/List;)Lio/mazewall/portal/testing/PortalLoopbackOptions$Builder;
+}
+
+public final class io/mazewall/portal/testing/PortalLoopbackOptions$Companion {
+	public final fun builder ()Lio/mazewall/portal/testing/PortalLoopbackOptions$Builder;
+	public final fun defaults ()Lio/mazewall/portal/testing/PortalLoopbackOptions;
 }
 

@@ -11,6 +11,7 @@ private data class WorkerLifecycleLimits(
     val standbyWorkers: Int = 0,
     val minWorkers: Int = 1,
     val idleKeepAlive: Duration = DEFAULT_IDLE_KEEP_ALIVE,
+    val callbackLimits: PortalCallbackLimits = PortalCallbackLimits.defaults(),
 )
 
 /** Immutable finite host-approved worker, admission, deadline, recycle, and protocol bounds. */
@@ -33,6 +34,7 @@ public class PortalRuntimeLimits private constructor(
     public val standbyWorkers: Int get() = lifecycle.standbyWorkers
     public val minWorkers: Int get() = lifecycle.minWorkers
     public val idleKeepAlive: Duration get() = lifecycle.idleKeepAlive
+    public val callbackLimits: PortalCallbackLimits get() = lifecycle.callbackLimits
 
     /** Creates default runtime limits. */
     public constructor() : this(workers = 1)
@@ -103,6 +105,7 @@ public class PortalRuntimeLimits private constructor(
             .standbyWorkers(standbyWorkers)
             .minWorkers(minWorkers)
             .idleKeepAlive(idleKeepAlive)
+            .callbackLimits(callbackLimits)
 
     /**
      * Returns a modified copy. When [workers] is shrunk below the current [minWorkers],
@@ -163,7 +166,7 @@ public class PortalRuntimeLimits private constructor(
         "PortalRuntimeLimits(workers=$workers, maxAdmissions=$maxAdmissions, callTimeout=$callTimeout, " +
             "startupTimeout=$startupTimeout, closeTimeout=$closeTimeout, maxRequestBytes=$maxRequestBytes, " +
             "maxResponseBytes=$maxResponseBytes, maxCapabilities=$maxCapabilities, recyclePolicy=$recyclePolicy, " +
-            "standbyWorkers=$standbyWorkers, minWorkers=$minWorkers, idleKeepAlive=$idleKeepAlive)"
+            "standbyWorkers=$standbyWorkers, minWorkers=$minWorkers, idleKeepAlive=$idleKeepAlive, callbackLimits=$callbackLimits)"
 
     public companion object {
         /** Returns default runtime limits. */
@@ -198,6 +201,7 @@ public class PortalRuntimeLimits private constructor(
         private var standbyWorkers: Int = 0
         private var minWorkers: Int? = null
         private var idleKeepAlive: Duration = DEFAULT_IDLE_KEEP_ALIVE
+        private var callbackLimits: PortalCallbackLimits = PortalCallbackLimits.defaults()
 
         public fun workers(workers: Int): Builder = apply { this.workers = workers }
 
@@ -223,6 +227,8 @@ public class PortalRuntimeLimits private constructor(
 
         public fun idleKeepAlive(idleKeepAlive: Duration): Builder = apply { this.idleKeepAlive = idleKeepAlive }
 
+        public fun callbackLimits(callbackLimits: PortalCallbackLimits): Builder = apply { this.callbackLimits = callbackLimits }
+
         public fun build(): PortalRuntimeLimits =
             PortalRuntimeLimits(
                 workers = workers,
@@ -239,6 +245,7 @@ public class PortalRuntimeLimits private constructor(
                         standbyWorkers = standbyWorkers,
                         minWorkers = minWorkers ?: workers,
                         idleKeepAlive = idleKeepAlive,
+                        callbackLimits = callbackLimits,
                     ),
             )
     }

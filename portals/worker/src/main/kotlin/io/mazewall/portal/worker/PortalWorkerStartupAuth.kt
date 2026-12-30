@@ -1,6 +1,7 @@
 package io.mazewall.portal.worker
 
 import io.mazewall.platform.lifecycle.Deadline
+import io.mazewall.portal.PortalCallbackLimits
 import io.mazewall.portal.PortalServiceManifest
 import io.mazewall.portal.spi.PortalLaunchContract
 import io.mazewall.portal.spi.PortalParentAuthorization
@@ -83,6 +84,12 @@ internal object PortalWorkerStartupAuth {
             isolatedLaunch = permit.isolatedLaunch,
             deadline = deadline,
             maxResponseBytes = permit.maxResponseBytes,
+            callbackLimits =
+                PortalCallbackLimits(
+                    maxCallbacksPerCall = permit.maxCallbacksPerCall,
+                    maxCallbackRequestBytes = permit.maxCallbackRequestBytes,
+                    maxCallbackResponseBytes = permit.maxCallbackResponseBytes,
+                ),
         )
     }
 

@@ -5,12 +5,14 @@ package io.mazewall.portal.spi.schema
 import io.mazewall.portal.Capability
 import io.mazewall.portal.PortalGrantFrom
 import io.mazewall.portal.PortalGrantRootId
+import io.mazewall.portal.PortalHandle
 import io.mazewall.portal.PortalInputSnapshotAdapter
 import io.mazewall.portal.PortalTypeAdapter
 import io.mazewall.portal.PortalTypeAdapterRegistry
 import io.mazewall.portal.ValidatedTypeAdapter
 import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.spi.RuntimePortalProtocol
+import io.mazewall.portal.wire.ReplyBudgetProfile
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.lang.reflect.Type
@@ -23,6 +25,27 @@ internal data class RuntimeServiceSchema(
     val fingerprint: String,
     val adapters: List<ValidatedTypeAdapter> = emptyList(),
     val adapterIndexById: Map<String, Int> = emptyMap(),
+) {
+    val hasCallbacks: Boolean
+        get() = methods.any { it.callbackSlots.isNotEmpty() }
+
+    val callbackMethodIds: IntArray
+        get() = methods.filter { it.callbackSlots.isNotEmpty() }.map { it.id }.toIntArray()
+}
+
+internal data class RuntimeCallbackMethodSchema(
+    val index: Int,
+    val method: Method,
+    val descriptor: BoundaryTypes.Kind.CallbackMethod,
+    val declaredExceptions: List<Class<out Throwable>>,
+)
+
+internal data class RuntimeCallbackSlotSchema(
+    val slotIndex: Int,
+    val parameterIndex: Int,
+    val callbackInterface: Class<*>,
+    val kind: BoundaryTypes.Kind.CallbackT,
+    val methods: List<RuntimeCallbackMethodSchema>,
 )
 
 internal data class RuntimeMethodSchema(
@@ -35,6 +58,8 @@ internal data class RuntimeMethodSchema(
     val capabilityCount: Int,
     val isSuspend: Boolean = false,
     val declaredExceptions: List<Class<out Throwable>> = emptyList(),
+    val callbackSlots: List<RuntimeCallbackSlotSchema> = emptyList(),
+    val callbackArgumentBudgetProfile: ReplyBudgetProfile = ReplyBudgetProfile.STRUCTURED,
 )
 
 internal data class RuntimeParameterSchema(
@@ -159,6 +184,7 @@ internal object RuntimeSchemaCompiler {
                 compileParameter(service, method, index, method.parameters[index], paramType, adapterSpecs)
             }
         validateScopedReadFdSlots(service, method, parameters)
+        val callbackSlots = compileCallbackSlots(service, method, replyType, parameters)
         val capabilityCount = parameters.count { it.kind is BoundaryTypes.Kind.ReadFd }
         val blobCount = parameters.count { it.kind is BoundaryTypes.Kind.Blob }
         val outboundBlobCount = if (returnKind is BoundaryTypes.Kind.Blob) 1 else 0
@@ -168,6 +194,7 @@ internal object RuntimeSchemaCompiler {
                 "exceeding limit ${PortalFrame.MAX_FDS}"
         }
         val declaredExceptions = method.exceptionTypes.map { it.asSubclass(Throwable::class.java) }.sortedBy { it.name }
+        val callbackBudgetProfile = BoundaryCallbackDescriptor.computeArgumentBudgetProfile(callbackSlots.map { it.kind })
         return RuntimeMethodSchema(
             method = method,
             id = id,
@@ -178,7 +205,58 @@ internal object RuntimeSchemaCompiler {
             capabilityCount = capabilityCount,
             isSuspend = isSuspend,
             declaredExceptions = java.util.List.copyOf(declaredExceptions),
+            callbackSlots = java.util.List.copyOf(callbackSlots),
+            callbackArgumentBudgetProfile = callbackBudgetProfile,
         )
+    }
+
+    private fun compileCallbackSlots(
+        service: Class<*>,
+        method: Method,
+        replyType: Type,
+        parameters: List<RuntimeParameterSchema>,
+    ): List<RuntimeCallbackSlotSchema> {
+        val callbackParams = parameters.withIndex().filter { it.value.kind is BoundaryTypes.Kind.CallbackT }
+        if (callbackParams.isEmpty()) return emptyList()
+        require(!service.isAnnotationPresent(PortalHandle::class.java)) {
+            "@PortalCallback parameters are not supported on @PortalHandle contract ${service.name}"
+        }
+        require(replyType !is Class<*> || !replyType.isAnnotationPresent(PortalHandle::class.java)) {
+            "@PortalCallback parameters cannot be combined with @PortalHandle return on ${service.name}.${method.name}"
+        }
+        require(callbackParams.size <= BoundaryCallbackDescriptor.MAX_CALLBACK_SLOTS_PER_METHOD) {
+            "portal method ${service.name}.${method.name} declares ${callbackParams.size} @PortalCallback parameters, " +
+                "exceeding limit ${BoundaryCallbackDescriptor.MAX_CALLBACK_SLOTS_PER_METHOD}"
+        }
+        return callbackParams.mapIndexed { slotIndex, indexed ->
+            val cbKind = indexed.value.kind as BoundaryTypes.Kind.CallbackT
+            val cbClass = indexed.value.type as Class<*>
+            val resolvedMethods = BoundaryCallbackDescriptor.resolveAbstractMethods(cbClass)
+            check(resolvedMethods.size == cbKind.methods.size) {
+                "callback method mismatch for ${cbClass.name}"
+            }
+            val compiledMethods =
+                cbKind.methods.mapIndexed { methodIdx, descriptor ->
+                    val reflected = resolvedMethods[methodIdx]
+                    val declaredEx = reflected.exceptionTypes
+                        .map { it.asSubclass(Throwable::class.java) }
+                        .distinct()
+                        .sortedBy { it.name }
+                    RuntimeCallbackMethodSchema(
+                        index = methodIdx,
+                        method = reflected,
+                        descriptor = descriptor,
+                        declaredExceptions = java.util.List.copyOf(declaredEx),
+                    )
+                }
+            RuntimeCallbackSlotSchema(
+                slotIndex = slotIndex,
+                parameterIndex = indexed.index,
+                callbackInterface = cbClass,
+                kind = cbKind,
+                methods = java.util.List.copyOf(compiledMethods),
+            )
+        }
     }
 
     private fun compileParameter(
@@ -204,6 +282,11 @@ internal object RuntimeSchemaCompiler {
         if (kind is BoundaryTypes.Kind.Blob) {
             require(!nullable) {
                 "portal PortalBlob parameter must be non-null: ${service.name}.${method.name}.${parameter.name}"
+            }
+        }
+        if (kind is BoundaryTypes.Kind.CallbackT) {
+            require(!nullable) {
+                "portal @PortalCallback parameter must be non-null: ${service.name}.${method.name}.${parameter.name}"
             }
         }
         val root = parameter.getAnnotation(PortalGrantFrom::class.java)?.root

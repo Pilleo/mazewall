@@ -8,6 +8,7 @@ import io.mazewall.enforcer.api.PortalWorkerContainment
 import io.mazewall.enforcer.api.PreExecWorkerContainmentReceipt
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.platform.socket.RealSocketManager
+import io.mazewall.portal.PortalCallbackLimits
 import io.mazewall.portal.PortalContainmentPolicy
 import io.mazewall.portal.spi.JdkUnixDomainPortalChannel
 import io.mazewall.portal.spi.PortalFrame
@@ -232,7 +233,13 @@ public object PortalWorkerMain {
                                                 onGuestLoader = { guestLoader = it },
                                                 runtimeConfig = plan.runtimeConfig,
                                             ) { rawHandle = it }
-                                        val initialized = PortalWorkerDriver(transport, dispatcher, maxConcurrency = plan.maxConcurrency)
+                                        val initialized =
+                                            PortalWorkerDriver(
+                                                transport = transport,
+                                                dispatcher = dispatcher,
+                                                maxConcurrency = plan.maxConcurrency,
+                                                callbackLimits = startup?.callbackLimits ?: PortalCallbackLimits.defaults(),
+                                            )
                                         if (plan.parentSession != null) {
                                             val checked = requireNotNull(startup)
                                             channel.sendControl(
@@ -292,41 +299,44 @@ public object PortalWorkerMain {
             var guestLoader: URLClassLoader? = null
             io.mazewall.platform.fd.ResourceRetirement.runWithCleanup(
                 action = {
-                    runWorker(
-                        transport,
-                        receiptLifetime = receiptLifetime,
-                        authorizeParent = {
-                            startup = authorizeRequiredStartup(
-                                plan = plan,
-                                channel = startupChannel,
-                                preExecLandlock = preExecLandlock,
-                            )
-                        },
-                        installContainment = installContainment,
-                        requiredPolicy = requiredPolicy,
-                        requireLandlock = requireLandlock,
-                        requireLandlockSignalScope = requireLandlockSignalScope,
-                        createDispatcher = {
-                            watchdog = PortalBrokerWatchdog.start(channel, watchdogActive)
-                            createWorkerDispatcher(
-                                rawConfig = plan.rawConfig,
-                                group = plan.group,
-                                auditCanary = plan.auditCanary,
-                                maxResponseBytes = startup?.maxResponseBytes ?: PortalFrame.MAX_PAYLOAD,
-                                guestClasspath = plan.guestClasspath,
-                                onGuestLoader = { guestLoader = it },
-                                runtimeConfig = plan.runtimeConfig,
-                            ) { rawHandle = it }
-                        },
-                        maxConcurrency = plan.maxConcurrency,
-                        publishReady = {
-                            if (plan.parentSession != null) {
-                                val checked = requireNotNull(startup)
-                                channel.sendControl(checked.toReady(policyBaselineProvider()).frame(), checked.deadline)
-                            } else {
-                                PortalWorkerBootstrapShell.publishStdoutReady(READY, "portal worker")
-                            }
-                        },
+                    runWorkerWithConfig(
+                        WorkerRunConfig(
+                            transport = transport,
+                            installContainment = installContainment,
+                            createDispatcher = {
+                                watchdog = PortalBrokerWatchdog.start(channel, watchdogActive)
+                                createWorkerDispatcher(
+                                    rawConfig = plan.rawConfig,
+                                    group = plan.group,
+                                    auditCanary = plan.auditCanary,
+                                    maxResponseBytes = startup?.maxResponseBytes ?: PortalFrame.MAX_PAYLOAD,
+                                    guestClasspath = plan.guestClasspath,
+                                    onGuestLoader = { guestLoader = it },
+                                    runtimeConfig = plan.runtimeConfig,
+                                ) { rawHandle = it }
+                            },
+                            publishReady = {
+                                if (plan.parentSession != null) {
+                                    val checked = requireNotNull(startup)
+                                    channel.sendControl(checked.toReady(policyBaselineProvider()).frame(), checked.deadline)
+                                } else {
+                                    PortalWorkerBootstrapShell.publishStdoutReady(READY, "portal worker")
+                                }
+                            },
+                            authorizeParent = {
+                                startup = authorizeRequiredStartup(
+                                    plan = plan,
+                                    channel = startupChannel,
+                                    preExecLandlock = preExecLandlock,
+                                )
+                            },
+                            requiredPolicy = requiredPolicy,
+                            receiptLifetime = receiptLifetime,
+                            requireLandlock = requireLandlock,
+                            requireLandlockSignalScope = requireLandlockSignalScope,
+                            maxConcurrency = plan.maxConcurrency,
+                            callbackLimitsProvider = { startup?.callbackLimits ?: PortalCallbackLimits.defaults() },
+                        ),
                     )
                 },
                 cleanup = {
@@ -420,6 +430,7 @@ public object PortalWorkerMain {
         val isolatedLaunch: io.mazewall.portal.spi.PortalIsolatedLaunchIdentity?,
         val deadline: io.mazewall.platform.lifecycle.Deadline,
         val maxResponseBytes: Int = PortalFrame.MAX_PAYLOAD,
+        val callbackLimits: PortalCallbackLimits = PortalCallbackLimits.defaults(),
     ) {
         fun toReady(policyBaseline: String): PortalWorkerReady =
             PortalWorkerReady(
@@ -538,6 +549,20 @@ public object PortalWorkerMain {
 
     internal fun isolatedLaunchId(args: Array<String>): java.util.UUID? = PortalWorkerLaunchArgs.isolatedLaunchId(args)
 
+    private data class WorkerRunConfig(
+        val transport: PortalWorkerTransport,
+        val installContainment: () -> InstallationReceipt,
+        val createDispatcher: () -> PortalWorkerDispatcher,
+        val publishReady: (InstallationReceipt) -> Unit,
+        val authorizeParent: () -> Unit = {},
+        val requiredPolicy: () -> io.mazewall.enforcer.api.PolicyDefinition<*>? = { null },
+        val receiptLifetime: PortalWorkerReceiptLifetime = PortalWorkerReceiptLifetime.Execution,
+        val requireLandlock: Boolean = true,
+        val requireLandlockSignalScope: Boolean = true,
+        val maxConcurrency: Int = 1,
+        val callbackLimitsProvider: () -> PortalCallbackLimits = { PortalCallbackLimits.defaults() },
+    )
+
     /** Owns startup until readiness; the driver acquires transport ownership only after publication. */
     internal fun runWorker(
         transport: PortalWorkerTransport,
@@ -551,23 +576,46 @@ public object PortalWorkerMain {
         requireLandlockSignalScope: Boolean = true,
         maxConcurrency: Int = 1,
     ) {
+        runWorkerWithConfig(
+            WorkerRunConfig(
+                transport = transport,
+                installContainment = installContainment,
+                createDispatcher = createDispatcher,
+                publishReady = publishReady,
+                authorizeParent = authorizeParent,
+                requiredPolicy = requiredPolicy,
+                receiptLifetime = receiptLifetime,
+                requireLandlock = requireLandlock,
+                requireLandlockSignalScope = requireLandlockSignalScope,
+                maxConcurrency = maxConcurrency,
+            ),
+        )
+    }
+
+    private fun runWorkerWithConfig(config: WorkerRunConfig) {
         var receipt: InstallationReceipt? = null
         val (driver, installed) =
             io.mazewall.platform.fd.ResourceRetirement.runWithFailureRollback(
                 action = {
-                    authorizeParent()
-                    val current = installContainment()
+                    config.authorizeParent()
+                    val current = config.installContainment()
                     receipt = current
-                    receiptLifetime.retain(current)
+                    config.receiptLifetime.retain(current)
                     PortalWorkerBootstrapShell.verifyInstallationReceipt(
                         receipt = current,
                         roleLabel = "worker",
-                        expectedPolicy = requiredPolicy(),
-                        requireLandlockSignalScope = requireLandlockSignalScope,
-                        requireLandlock = requireLandlock,
+                        expectedPolicy = config.requiredPolicy(),
+                        requireLandlockSignalScope = config.requireLandlockSignalScope,
+                        requireLandlock = config.requireLandlock,
                     )
-                    val initialized = PortalWorkerDriver(transport, createDispatcher(), maxConcurrency = maxConcurrency)
-                    publishReady(current)
+                    val initialized =
+                        PortalWorkerDriver(
+                            transport = config.transport,
+                            dispatcher = config.createDispatcher(),
+                            maxConcurrency = config.maxConcurrency,
+                            callbackLimits = config.callbackLimitsProvider(),
+                        )
+                    config.publishReady(current)
                     initialized to current
                 },
                 rollback = { failure ->
@@ -575,12 +623,12 @@ public object PortalWorkerMain {
                     attempt {
                         PortalWorkerBootstrapShell.writeBestEffortError("portal worker startup rejected", failure)
                     }
-                    attempt { transport.retire() }
-                    attempt { receipt?.let(receiptLifetime::executionEnded) }
+                    attempt { config.transport.retire() }
+                    attempt { receipt?.let(config.receiptLifetime::executionEnded) }
                 },
             )
         // Main return need not end a JVM containing guest-created non-daemon threads.
-        finishWorkerExecution(driver, installed, receiptLifetime)
+        finishWorkerExecution(driver, installed, config.receiptLifetime)
     }
 
     private fun finishWorkerExecution(

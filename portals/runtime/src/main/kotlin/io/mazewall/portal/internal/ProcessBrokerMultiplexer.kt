@@ -1,3 +1,4 @@
+// @ref: docs/architecture/portals.md
 package io.mazewall.portal.internal
 
 import io.mazewall.enforcer.api.MazewallExperimental
@@ -8,8 +9,6 @@ import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalInvocationEvidence
 import io.mazewall.portal.PortalInvocationTiming
 import io.mazewall.portal.PortalMalformedPayloadException
-import io.mazewall.portal.PortalRemoteCallException
-import io.mazewall.portal.PortalWorkerCrashReport
 import io.mazewall.portal.SlotRetirementReason
 import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.spi.PortalGrantTransfer
@@ -17,16 +16,14 @@ import io.mazewall.portal.spi.PortalKind
 import io.mazewall.portal.spi.PortalPayload
 import io.mazewall.portal.spi.PortalPeerClosedException
 import io.mazewall.portal.spi.PortalReadTimeoutException
+import io.mazewall.portal.wire.PortalCallbackSpec
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalReplyBudget
 import java.time.Duration
 import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ExecutionException
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
@@ -40,6 +37,7 @@ internal class MultiplexedPool(
     private val isPoolDepletedInCooldown: (Deadline) -> Boolean,
     private val scheduleRecycle: (WorkerSlot, RecycleReason) -> Unit,
     private val captureCrashReportNow: (WorkerSlot) -> Unit,
+    private val onProtocolViolation: (WorkerSlot, String) -> Unit = ::markSlotProtocolViolation,
 ) {
     private sealed interface SlotEntry {
         data class Active(
@@ -160,6 +158,7 @@ internal class MultiplexedPool(
                     maxConcurrency = maxConcurrencyPerWorker,
                     onAvailable = ::signalAvailable,
                     onTerminalFailure = ::retireFailedSlot,
+                    onProtocolViolation = onProtocolViolation,
                 ),
             )
         }
@@ -228,6 +227,7 @@ internal class MultiplexedPool(
             workerOwnership: WorkerOwnership,
             slotDestroyer: SlotDestroyer,
             rejectFailedAdmission: () -> Unit,
+            onProtocolViolation: (WorkerSlot, String) -> Unit = ::markSlotProtocolViolation,
         ): MultiplexedPool? =
             if (maxConcurrencyPerWorker > 1) {
                 MultiplexedPool(
@@ -238,6 +238,7 @@ internal class MultiplexedPool(
                     isPoolDepletedInCooldown = workerOwnership::isPoolDepletedInCooldown,
                     scheduleRecycle = workerOwnership::scheduleRecycle,
                     captureCrashReportNow = { slot -> slotDestroyer.captureCrashReport(slot) },
+                    onProtocolViolation = onProtocolViolation,
                 )
             } else {
                 null
@@ -279,6 +280,7 @@ internal class SlotMultiplexer(
     maxConcurrency: Int,
     private val onAvailable: () -> Unit,
     private val onTerminalFailure: (WorkerSlot, RecycleReason, Throwable) -> Unit,
+    private val onProtocolViolation: (WorkerSlot, String) -> Unit = ::markSlotProtocolViolation,
 ) {
     private val permits = Semaphore(maxConcurrency, true)
     private val inFlight = ConcurrentHashMap<Int, InFlightCall>()
@@ -345,7 +347,15 @@ internal class SlotMultiplexer(
 
     fun fail(cause: Throwable) {
         if (!failed.compareAndSet(false, true)) return
-        val reason = recycleReasonFor(slot.process.isAlive, cause)
+        if (cause is PortalMalformedPayloadException && slot.crash.retirementReason != SlotRetirementReason.PROTOCOL_VIOLATION) {
+            onProtocolViolation(slot, cause.message ?: "multiplexed portal protocol violation")
+        }
+        val reason =
+            if (slot.crash.retirementReason == SlotRetirementReason.PROTOCOL_VIOLATION) {
+                RecycleReason.WORKER_FAILURE
+            } else {
+                recycleReasonFor(slot.process.isAlive, cause)
+            }
         try {
             onTerminalFailure(slot, reason, cause)
         } finally {
@@ -387,48 +397,92 @@ internal class SlotMultiplexer(
         }
     }
 
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Release any pending callback reservation if frame body read fails after header reservation.
+    @Suppress("TooGenericExceptionCaught")
     private fun readSingleReply(): Boolean {
         val readDeadline = nextReadDeadline()
         var matchedCall: InFlightCall? = null
-        val reply =
+        var hopReservation: PortalReplyBudget.Reservation? = null
+        val frame =
             try {
-                slot.channel.receiveReply(readDeadline) { header ->
-                    val call = matchReplyHeader(header)
+                slot.channel.receiveReplyOrCallbackYield(readDeadline) { header ->
+                    val call = matchIncomingHeader(header)
                     matchedCall = call
-                    call.acquireReplyLease(header.payloadLen) { slot.channel.isClosedForIo() }
+                    hopReservation = reserveForIncomingHeader(call, header)
                 }
             } catch (_: PortalReadTimeoutException) {
+                hopReservation?.retire()
                 return true
             } catch (closed: PortalPeerClosedException) {
+                hopReservation?.retire()
                 if (!stopped.get()) fail(closed)
                 return false
+            } catch (failure: Throwable) {
+                hopReservation?.retire()
+                throw failure
             }
         val call =
             matchedCall
-                ?: inFlight[reply.requestId]
-                ?: throw protocolError("unexpected portal reply for requestId=${reply.requestId}")
-        val _ = inFlight.remove(reply.requestId, call)
-        call.completeReply(reply)
+                ?: inFlight[frame.requestId]
+                ?: run {
+                    hopReservation?.retire()
+                    throw PortalMalformedPayloadException("unexpected portal reply for requestId=${frame.requestId}")
+                }
+        if (frame.kind == PortalKind.CallbackYield) {
+            call.deliverCallback(frame, hopReservation)
+        } else {
+            hopReservation?.retire()
+            val _ = inFlight.remove(frame.requestId, call)
+            call.completeReply(frame)
+        }
         return true
     }
 
-    private fun matchReplyHeader(header: PortalFrame.ParsedHeader): InFlightCall {
+    private fun matchIncomingHeader(header: PortalFrame.ParsedHeader): InFlightCall {
         val call =
             inFlight[header.requestId]
-                ?: throw protocolError("unexpected portal reply for requestId=${header.requestId}")
-        val reason =
+                ?: throw PortalMalformedPayloadException("unexpected portal reply for requestId=${header.requestId}")
+        val mismatch =
             when {
-                header.kind != PortalKind.Response && header.kind != PortalKind.Error ->
-                    "unexpected portal reply kind=${header.kind}"
-                header.method != call.request.method ->
-                    "portal reply method mismatch for requestId=${header.requestId}"
+                header.method != call.request.method -> "portal reply method mismatch for requestId=${header.requestId}"
+                header.fdCount != 0 -> "worker→broker FDs are forbidden"
                 else -> null
             }
-        if (reason != null) throw protocolError(reason)
+        if (mismatch != null) throw PortalMalformedPayloadException(mismatch)
         return call
     }
 
-    private fun protocolError(message: String): PortalCallException = PortalCallException(message, PortalInvocationEvidence.UNKNOWN_COMPLETION)
+    private fun reserveForIncomingHeader(
+        call: InFlightCall,
+        header: PortalFrame.ParsedHeader,
+    ): PortalReplyBudget.Reservation? =
+        when (header.kind) {
+            PortalKind.CallbackYield ->
+                call.validateAndAcquireCallbackReservation(header.payloadLen) { slot.channel.isClosedForIo() }
+            PortalKind.Response -> {
+                val phase = call.currentPhase()
+                if (phase == MuxCallbackPhase.AWAITING_ABORT_ACK) {
+                    throw PortalMalformedPayloadException("forged response after host callback abort")
+                }
+                if (phase == MuxCallbackPhase.SERVICING_CALLBACK) {
+                    throw PortalMalformedPayloadException("unexpected Response while servicing callback")
+                }
+                call.acquireReplyLease(header.payloadLen) { slot.channel.isClosedForIo() }
+                null
+            }
+            PortalKind.Error -> {
+                if (call.currentPhase() == MuxCallbackPhase.SERVICING_CALLBACK) {
+                    throw PortalMalformedPayloadException("unexpected Error while servicing callback")
+                }
+                if (header.payloadLen > MAX_CALLBACK_ERROR_PAYLOAD_BYTES) {
+                    throw PortalMalformedPayloadException("portal error payload exceeds maximum encoded size: ${header.payloadLen}")
+                }
+                null
+            }
+            PortalKind.Request,
+            PortalKind.CallbackReply,
+            -> throw PortalMalformedPayloadException("unexpected portal reply kind=${header.kind}")
+        }
 
     private fun nextReadDeadline(): Deadline {
         val maxRemaining = inFlight.values.maxOfOrNull { it.deadline.remainingMillis() } ?: 0
@@ -437,87 +491,6 @@ internal class SlotMultiplexer(
 
     private companion object {
         const val IDLE_READ_SLICE_MS = 250L
-    }
-}
-
-internal class InFlightCall(
-    val request: PortalFrame,
-    private val replyLease: PortalReplyBudget.ReplyLease?,
-    val deadline: Deadline,
-) {
-    private val future = CompletableFuture<PortalFrame>()
-    private val aborted = AtomicBoolean(false)
-    private val leaseGate = Any()
-    private var callerFinished = false
-
-    fun acquireReplyLease(
-        payloadLen: Int,
-        channelClosed: () -> Boolean,
-    ) {
-        val lease = replyLease ?: return
-        synchronized(leaseGate) {
-            if (callerFinished) {
-                throw PortalCallException(
-                    "portal call already finished before reply header",
-                    PortalInvocationEvidence.UNKNOWN_COMPLETION,
-                )
-            }
-        }
-        var acquired = false
-        var retiredForFinishedCaller = false
-        try {
-            lease.acquire(payloadLen) { channelClosed() || aborted.get() }
-            acquired = true
-        } finally {
-            val mustRetire = synchronized(leaseGate) { acquired && callerFinished }
-            if (mustRetire) {
-                lease.retire()
-                retiredForFinishedCaller = true
-            }
-        }
-        if (retiredForFinishedCaller) {
-            throw PortalCallException(
-                "portal call already finished before reply header",
-                PortalInvocationEvidence.UNKNOWN_COMPLETION,
-            )
-        }
-    }
-
-    fun markCallerFinished() {
-        aborted.set(true)
-        synchronized(leaseGate) {
-            callerFinished = true
-        }
-        replyLease?.wakeWaiters()
-    }
-
-    fun completeReply(reply: PortalFrame) {
-        val _ = future.complete(reply)
-    }
-
-    fun abort(
-        cause: Throwable,
-        crash: PortalWorkerCrashReport?,
-    ) {
-        aborted.set(true)
-        replyLease?.wakeWaiters()
-        val message = cause.message ?: "portal multiplexed RPC failed"
-        val failure = PortalCallException(message, PortalInvocationEvidence.UNKNOWN_COMPLETION, cause, crash)
-        val _ = future.completeExceptionally(failure)
-    }
-
-    fun awaitReply(deadline: Deadline): PortalFrame {
-        while (true) {
-            val remaining = deadline.remainingMillis()
-            if (remaining <= 0L) throw PortalReadTimeoutException()
-            try {
-                return future.get(minOf(remaining.toLong(), BROKER_POLL_SLICE_MS.toLong()), TimeUnit.MILLISECONDS)
-            } catch (_: TimeoutException) {
-                // Re-check shared call deadline.
-            } catch (failed: ExecutionException) {
-                throw (failed.cause ?: failed)
-            }
-        }
     }
 }
 
@@ -534,6 +507,7 @@ internal fun <T> callMultiplexedFlow(
     deadline: Deadline,
     replyLease: PortalReplyBudget.ReplyLease?,
     dispatch: AuxiliaryDispatch = AuxiliaryDispatch(),
+    callbackSpec: PortalCallbackSpec? = null,
 ): T {
     PortalGrantTransfer.verify(context.policy.grantIssuer, method, fds)
     val admittedAt = System.nanoTime()
@@ -545,24 +519,33 @@ internal fun <T> callMultiplexedFlow(
     val dispatchedAt = System.nanoTime()
     var healthyOutcome = false
     var callState: PortalBrokerCallState = PortalBrokerCallState.Idle
+    val maxCallbackHops = if (callbackSpec != null) context.callbackBounds.maxCallbacksPerCall else 0
     val request = PortalFrame(PortalKind.Request, context.nextId.getAndIncrement(), method, PortalPayload.wrapOwned(payload), fds.size + dispatch.totalFds)
-    val call = InFlightCall(request, replyLease, deadline)
-    val outcome = try {
-        val reply = exchangeMultiplexedFrame(context, slot, mux, permit, fds, dispatch, call, deadline) { callState = it }
-        evaluateMultiplexedReply(
-            slot = slot,
-            reply = reply,
-            decodeReply = decodeReply,
+    val call =
+        InFlightCall(
+            request = request,
             replyLease = replyLease,
-            dispatch = dispatch,
-            onProtocolViolation = { violatedSlot, reason ->
-                context.onProtocolViolation(violatedSlot, reason)
-                violatedSlot.crash.retirementReason = SlotRetirementReason.PROTOCOL_VIOLATION
-                failMuxSlot(violatedSlot, mux, PortalMalformedPayloadException(reason))
-            },
-            currentState = { callState },
-            onStateChange = { callState = it },
-            onHealthyOutcome = { healthyOutcome = true },
+            deadline = deadline,
+            callbackSpec = callbackSpec,
+            callbackBounds = context.callbackBounds,
+            replyBudget = context.policy.replyBytes,
+        )
+    val outcome = try {
+        dispatchMultiplexedRequest(context, slot, mux, permit, fds, dispatch, call, maxCallbackHops, deadline) { callState = it }
+        runMultiplexedCallbackExchange(
+            MuxCallbackLoopSpec(
+                context = context,
+                slot = slot,
+                mux = mux,
+                call = call,
+                dispatch = dispatch,
+                decodeReply = decodeReply,
+                replyLease = replyLease,
+                deadline = deadline,
+                currentState = { callState },
+                onStateChange = { callState = it },
+                onHealthyOutcome = { healthyOutcome = true },
+            ),
         )
     } catch (e: PortalCallException) {
         if (!healthyOutcome && (e.evidence != PortalInvocationEvidence.NOT_STARTED || slot.crash.retirementReason == SlotRetirementReason.PROTOCOL_VIOLATION)) {
@@ -578,13 +561,15 @@ internal fun <T> callMultiplexedFlow(
             interrupted = interrupted,
         )
     } catch (expectedRpcFailure: Exception) {
+        if (healthyOutcome) throw expectedRpcFailure
         val transportFailure = PortalBrokerCallMachine.evaluate(callState, PortalBrokerCallEvent.TransportFailed)
         check(transportFailure.state == PortalBrokerCallState.Failed)
-        if (!healthyOutcome) failMuxSlot(slot, mux, expectedRpcFailure)
+        failMuxSlot(slot, mux, expectedRpcFailure)
         throw buildRpcTransportException(expectedRpcFailure, slot.crash.report.get())
     } catch (fatal: Error) {
         retireFatalMuxSlot(healthyOutcome, slot, mux, fatal, context.destroySlotNow)
     } finally {
+        mux.unregisterCall(call.request.requestId, call)
         call.markCallerFinished()
         permit.release()
         context.recordTiming(
@@ -597,41 +582,6 @@ internal fun <T> callMultiplexedFlow(
     return outcome.valueOrThrow()
 }
 
-private fun <T> evaluateMultiplexedReply(
-    slot: WorkerSlot,
-    reply: PortalFrame,
-    decodeReply: (ByteArray) -> T,
-    replyLease: PortalReplyBudget.ReplyLease?,
-    dispatch: AuxiliaryDispatch,
-    onProtocolViolation: (WorkerSlot, String) -> Unit,
-    currentState: () -> PortalBrokerCallState,
-    onStateChange: (PortalBrokerCallState) -> Unit,
-    onHealthyOutcome: () -> Unit,
-): BrokerCallOutcome<T> {
-    val transition = PortalBrokerCallMachine.evaluate(currentState(), PortalBrokerCallEvent.ReplyReceived(reply))
-    onStateChange(transition.state)
-    return dispatchBrokerCallEffect(
-        transition.effect,
-        onValidatePayload = { payloadBytes ->
-            validateCheckedOutReply(
-                payloadBytes = payloadBytes,
-                decodeReply = decodeReply,
-                replyLease = replyLease,
-                currentState = currentState,
-                onStateChange = onStateChange,
-                releaseWorker = onHealthyOutcome,
-                slot = slot,
-                onProtocolViolation = onProtocolViolation,
-            )
-        },
-        onRemoteError = { failure ->
-            dispatch.beforeReleaseOnRemoteError?.invoke()
-            onHealthyOutcome()
-            throw PortalRemoteCallException(failure.type, failure.message, failure.stackSummary, failure.declaredIndex)
-        },
-    )
-}
-
 private fun failMuxSlot(
     slot: WorkerSlot,
     mux: SlotMultiplexer,
@@ -642,7 +592,7 @@ private fun failMuxSlot(
 }
 
 @OptIn(MazewallExperimental::class)
-private fun exchangeMultiplexedFrame(
+private fun dispatchMultiplexedRequest(
     context: BrokerCallContext,
     slot: WorkerSlot,
     mux: SlotMultiplexer,
@@ -650,9 +600,10 @@ private fun exchangeMultiplexedFrame(
     fds: List<Capability.ReadFd>,
     dispatch: AuxiliaryDispatch,
     call: InFlightCall,
+    maxCallbackHops: Int,
     deadline: Deadline,
     onStateChange: (PortalBrokerCallState) -> Unit,
-): PortalFrame {
+) {
     try {
         mux.registerCall(call)
     } catch (notRegistered: PortalCallException) {
@@ -660,21 +611,15 @@ private fun exchangeMultiplexedFrame(
         permit.release()
         throw notRegistered
     }
-    var replyReceived = false
-    try {
-        PortalInvocationRetirement.dispatched(context.broker)
-        onStateChange(PortalBrokerCallMachine.evaluate(PortalBrokerCallState.Idle, PortalBrokerCallEvent.RequestSent(call.request)).state)
-        dispatch.bindAbort?.invoke(slot.channel::abortForProtocolFailure)
-        slot.channel.sendFrameWithAuxiliary(call.request, fds, dispatch.blobs, deadline, dispatch.fds)
-        dispatch.onDispatched?.invoke()
-        return call.awaitReply(deadline).also { replyReceived = true }
-    } finally {
-        mux.unregisterCall(call.request.requestId, call)
-        if (!replyReceived) call.markCallerFinished()
-        if (!dispatch.holdPermitThroughReplyValidation) {
-            permit.release()
-        }
-    }
+    PortalInvocationRetirement.dispatched(context.broker)
+    onStateChange(
+        PortalBrokerCallMachine
+            .evaluate(PortalBrokerCallState.Idle, PortalBrokerCallEvent.RequestSent(call.request, maxCallbackHops))
+            .state,
+    )
+    dispatch.bindAbort?.invoke(slot.channel::abortForProtocolFailure)
+    slot.channel.sendFrameWithAuxiliary(call.request, fds, dispatch.blobs, deadline, dispatch.fds)
+    dispatch.onDispatched?.invoke()
 }
 
 private fun ensureMultiplexedAuditCoverage(

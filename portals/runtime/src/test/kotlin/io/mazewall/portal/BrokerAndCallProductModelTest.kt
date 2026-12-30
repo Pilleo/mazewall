@@ -87,6 +87,8 @@ class BrokerAndCallProductModelTest {
             PortalBrokerCallState.Idle -> emptyList()
             is PortalBrokerCallState.AwaitingReply ->
                 listOf(PortalBrokerCallEvent.ReplyReceived(okReply), PortalBrokerCallEvent.TransportFailed)
+            is PortalBrokerCallState.AwaitingCallbackAbortAck ->
+                listOf(PortalBrokerCallEvent.TransportFailed)
             is PortalBrokerCallState.ValidatingReply ->
                 listOf(
                     PortalBrokerCallEvent.ReplyValidated,

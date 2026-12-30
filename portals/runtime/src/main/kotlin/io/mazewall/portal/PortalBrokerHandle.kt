@@ -4,6 +4,7 @@ import io.mazewall.enforcer.api.execution.ExecutionDiagnostics
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.portal.internal.PortalInvocationRetirement
 import io.mazewall.portal.internal.PortalOperationOwner
+import io.mazewall.portal.internal.ProcessBrokerReplyCalls
 import io.mazewall.portal.spi.PortalGrantProvenance
 
 /** Non-owning borrowed view of a [ProcessBroker]; prevents callers from calling `close()`. */
@@ -11,7 +12,7 @@ internal class PortalBrokerHandle(
     private val delegate: ProcessBroker,
 ) {
     val operations: PortalOperationOwner get() = delegate.operations
-    val replies: ProcessBroker.ReplyCalls get() = delegate.replies
+    val replies: ProcessBrokerReplyCalls get() = delegate.replies
 
     fun openReadOnly(
         rootId: PortalGrantRootId,

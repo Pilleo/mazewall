@@ -91,10 +91,10 @@ internal object PortalCodecEmitter {
             -> CodeBlock.of("%L.string(%L.toString())\n", writer, expression)
             is Kind.EnumT -> CodeBlock.of("%L.enumValue(%L)\n", writer, expression)
             is Kind.EmptyObjectT, Kind.UnitT -> CodeBlock.of("")
-            Kind.ReadFd -> error("ReadFd is not encoded in the payload")
             Kind.Blob, is Kind.InputSnapshot -> writeEncodedAuxiliary(kind as Kind.Parameter, writer, expression)
             is Kind.RecordT -> writeEncodedRecord(kind, writer, expression, names, isLocalVariable)
-            is Kind.AdaptedT -> error("PortalTypeAdapter is supported only by Portals.isolate runtime synthesis")
+            Kind.ReadFd, is Kind.CallbackT, is Kind.AdaptedT ->
+                error("unsupported codegen encode kind (requires granted FD, callback sink, or Portals.isolate runtime synthesis): $kind")
             is Kind.SealedT -> writeEncodedSealed(kind, writer, expression, names, isLocalVariable)
             is Kind.NullableT -> writeEncoded(kind.element, writer, expression, nullable = true, names = names, isLocalVariable = isLocalVariable)
             is Kind.OptionalT -> writeEncodedOptional(kind, writer, expression, names)
@@ -112,6 +112,7 @@ internal object PortalCodecEmitter {
             Kind.Blob -> CodeBlock.of("%L.%M(%L)\n", writer, MemberName("io.mazewall.portal.wire", "blob"), expression)
             is Kind.InputSnapshot -> CodeBlock.of("%L.inputSnapshot(%L, %L)\n", writer, expression, kind.maximumBytes)
             Kind.ReadFd -> error("ReadFd is not encoded in the payload")
+            is Kind.CallbackT -> error("@PortalCallback codegen is not enabled yet")
             is Kind.Value -> error("value kind passed to writeEncodedAuxiliary: $kind")
         }
 

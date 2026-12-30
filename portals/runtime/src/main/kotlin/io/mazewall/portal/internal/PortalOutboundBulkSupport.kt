@@ -28,6 +28,7 @@ import io.mazewall.portal.PortalInvocationEvidence
 import io.mazewall.portal.PortalMalformedPayloadException
 import io.mazewall.portal.PortalRuntimeLimits
 import io.mazewall.portal.wire.PortalAuxiliaryDescriptors
+import io.mazewall.portal.wire.PortalCallbackSpec
 import io.mazewall.portal.wire.PortalCodec
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalReplyBudget
@@ -49,6 +50,20 @@ internal data class PipeStreamOutcome<T>(
     val bytesStreamed: Long,
 )
 
+private data class OutboundMemfdCall(
+    val context: BrokerCallContext,
+    val method: PortalMethod,
+    val payload: ByteArray,
+    val deadline: Deadline,
+    val fds: List<Capability.ReadFd> = emptyList(),
+    val maxBulkOutputBytes: Long = DEFAULT_MAX_BULK_OUTPUT_BYTES,
+    val replyLease: PortalReplyBudget.ReplyLease? = null,
+    val engine: NativeEngine = LinuxNative,
+    val decodeBytesWritten: (ByteArray) -> Long = ::decodeOutboundBytesWritten,
+    val auxiliaryBlobs: List<PortalBlob> = emptyList(),
+    val callbackSpec: PortalCallbackSpec? = null,
+)
+
 /**
  * Broker-side zero-copy outbound `PortalBlob` RPC:
  * 1. Mints an unallocated sealable `memfd` (`masterFd`) and sends a duplicate inbound via `SCM_RIGHTS`.
@@ -56,7 +71,6 @@ internal data class PipeStreamOutcome<T>(
  * 3. Inside `decodeReply` (before releasing the worker slot or mux permit), seals `masterFd` with
  *    `F_SEAL_WRITE` and verifies `fstat(2)` size, retiring the worker immediately on `EBUSY` or mismatch.
  */
-@Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Closes masterFd or unreturned PortalBlob on any failure without masking the primary Throwable.
 internal fun callWithOutboundMemfd(
     context: BrokerCallContext,
     method: PortalMethod,
@@ -68,34 +82,52 @@ internal fun callWithOutboundMemfd(
     engine: NativeEngine = LinuxNative,
     decodeBytesWritten: (ByteArray) -> Long = ::decodeOutboundBytesWritten,
     auxiliaryBlobs: List<PortalBlob> = emptyList(),
-): PortalBlob {
-    require(maxBulkOutputBytes >= 0L) { "maxBulkOutputBytes must not be negative: $maxBulkOutputBytes" }
-    val masterFd = PortalBlob.createOutboundMemfd(engine)
+): PortalBlob =
+    callWithOutboundMemfdSpec(
+        OutboundMemfdCall(
+            context = context,
+            method = method,
+            payload = payload,
+            deadline = deadline,
+            fds = fds,
+            maxBulkOutputBytes = maxBulkOutputBytes,
+            replyLease = replyLease,
+            engine = engine,
+            decodeBytesWritten = decodeBytesWritten,
+            auxiliaryBlobs = auxiliaryBlobs,
+        ),
+    )
+
+@Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Closes masterFd or unreturned PortalBlob on any failure without masking the primary Throwable.
+private fun callWithOutboundMemfdSpec(spec: OutboundMemfdCall): PortalBlob {
+    require(spec.maxBulkOutputBytes >= 0L) { "maxBulkOutputBytes must not be negative: ${spec.maxBulkOutputBytes}" }
+    val masterFd = PortalBlob.createOutboundMemfd(spec.engine)
     var sealedBlob: PortalBlob? = null
     var returned = false
     var primaryFailure: Throwable? = null
     return try {
         callAdmittedWithDispatch(
-            context = context,
-            method = method,
-            payload = payload,
-            fds = fds,
+            context = spec.context,
+            method = spec.method,
+            payload = spec.payload,
+            fds = spec.fds,
             decodeReply = { replyBytes ->
-                val bytesWritten = decodeBytesWritten(replyBytes)
-                PortalBlob.sealOutboundMemfd(masterFd, bytesWritten, maxBulkOutputBytes, engine).also {
+                val bytesWritten = spec.decodeBytesWritten(replyBytes)
+                PortalBlob.sealOutboundMemfd(masterFd, bytesWritten, spec.maxBulkOutputBytes, spec.engine).also {
                     sealedBlob = it
                 }
             },
-            deadline = deadline,
-            replyLease = replyLease,
-            dispatch = AuxiliaryDispatch(blobs = auxiliaryBlobs, fds = listOf(masterFd), holdPermitThroughReplyValidation = true),
+            deadline = spec.deadline,
+            replyLease = spec.replyLease,
+            dispatch = AuxiliaryDispatch(blobs = spec.auxiliaryBlobs, fds = listOf(masterFd), holdPermitThroughReplyValidation = true),
+            callbackSpec = spec.callbackSpec,
         ).also { returned = true }
     } catch (failure: Throwable) {
         primaryFailure = failure
         throw failure
     } finally {
         if (!returned) {
-            closeUnreturnedMemfd(sealedBlob, masterFd, engine, primaryFailure)
+            closeUnreturnedMemfd(sealedBlob, masterFd, spec.engine, primaryFailure)
         }
     }
 }
@@ -105,6 +137,7 @@ internal class OutboundBlobRequest(
     val granted: Array<out Capability.ReadFd>,
     val encode: ((PortalRequestWriter) -> Unit)?,
     val maxBulkOutputBytes: Long,
+    val callbackSpec: PortalCallbackSpec? = null,
 )
 
 // SUPPRESSION-RATIONALE: [ownership-transfer] Returned PortalBlob transfers ownership to the caller.
@@ -146,18 +179,21 @@ internal fun invokeOutboundBlobFlow(
         encode = request.encode ?: {},
         callAdmitted = { payload, fds, auxBlobs, callDeadline, replyLease ->
             if (useLinuxMemfd) {
-                callWithOutboundMemfd(
-                    context = callContext,
-                    method = request.method,
-                    payload = payload,
-                    deadline = callDeadline,
-                    fds = fds,
-                    maxBulkOutputBytes = request.maxBulkOutputBytes,
-                    replyLease = replyLease,
-                    auxiliaryBlobs = auxBlobs,
+                callWithOutboundMemfdSpec(
+                    OutboundMemfdCall(
+                        context = callContext,
+                        method = request.method,
+                        payload = payload,
+                        deadline = callDeadline,
+                        fds = fds,
+                        maxBulkOutputBytes = request.maxBulkOutputBytes,
+                        replyLease = replyLease,
+                        auxiliaryBlobs = auxBlobs,
+                        callbackSpec = request.callbackSpec,
+                    ),
                 )
             } else {
-                callAdmittedFlow(
+                callAdmittedWithDispatch(
                     context = callContext,
                     method = request.method,
                     payload = payload,
@@ -165,6 +201,8 @@ internal fun invokeOutboundBlobFlow(
                     decodeReply = { replyBytes -> decodeDevOutboundBlob(replyBytes, request.maxBulkOutputBytes) },
                     deadline = callDeadline,
                     replyLease = replyLease,
+                    dispatch = AuxiliaryDispatch(),
+                    callbackSpec = request.callbackSpec,
                 )
             }
         },

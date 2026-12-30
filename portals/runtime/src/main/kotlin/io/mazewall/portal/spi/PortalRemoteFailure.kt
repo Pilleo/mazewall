@@ -1,6 +1,7 @@
 package io.mazewall.portal.spi
 
 import io.mazewall.platform.lifecycle.MazewallInternal
+import io.mazewall.portal.wire.PortalCallbackWire
 import io.mazewall.portal.wire.PortalCodec
 
 /** Bounded, non-serializing representation of a worker-side exception. */
@@ -32,6 +33,20 @@ public object PortalRemoteFailureCodec {
     public const val MAX_FRAME_LENGTH: Int = 512
     public const val UNDECLARED_INDEX: Int = -1
     public const val MAX_DECLARED_INDEX: Int = 1_024
+
+    private val cachedHostAbortAckPayload: ByteArray =
+        encode(
+            PortalRemoteFailure(
+                type = PortalCallbackWire.HOST_ABORT_ACK_TYPE,
+                message = PortalCallbackWire.HOST_ABORT_ACK_MESSAGE,
+                stackSummary = emptyList(),
+                declaredIndex = UNDECLARED_INDEX,
+            ),
+        )
+
+    /** Returns the canonical encoded `PortalRemoteFailure` payload sent by workers to ack `HOST_ABORT`. */
+    @JvmStatic
+    public fun hostAbortAckPayload(): ByteArray = cachedHostAbortAckPayload.copyOf()
 
     public fun encode(failure: PortalRemoteFailure): ByteArray {
         require(failure.type.isNotBlank() && failure.type.length <= MAX_FIELD_LENGTH) { "invalid remote exception type" }

@@ -81,12 +81,22 @@ internal object RuntimeClassfileDescs {
     val CD_ADAPTER: ClassDesc = ClassDesc.of("io.mazewall.portal.PortalTypeAdapter")
     val CD_ADAPTER_ARRAY: ClassDesc = ClassDesc.ofDescriptor("[Lio/mazewall/portal/PortalTypeAdapter;")
     val CD_ADAPTER_BRIDGE: ClassDesc = ClassDesc.of("io.mazewall.portal.wire.PortalTypeAdapterBridge")
+    val CD_CALLBACK_DISPATCHER: ClassDesc = ClassDesc.of("io.mazewall.portal.wire.PortalCallbackDispatcher")
+    val CD_CALLBACK_SPEC: ClassDesc = ClassDesc.of("io.mazewall.portal.wire.PortalCallbackSpec")
+    val CD_CALLBACK_OUTCOME: ClassDesc = ClassDesc.of("io.mazewall.portal.wire.PortalCallbackOutcome")
+    val CD_CALLBACK_OUTCOME_OK: ClassDesc = ClassDesc.of("io.mazewall.portal.wire.PortalCallbackOutcome\$Ok")
+    val CD_CALLBACK_OUTCOME_DECLARED_ERROR: ClassDesc = ClassDesc.of("io.mazewall.portal.wire.PortalCallbackOutcome\$DeclaredError")
+    val CD_CALLBACK_WIRE: ClassDesc = ClassDesc.of("io.mazewall.portal.wire.PortalCallbackWire")
+    val CD_WORKER_CALLBACK_SINK: ClassDesc = ClassDesc.of("io.mazewall.portal.wire.PortalWorkerCallbackSink")
 
     val MTD_VOID: MethodTypeDesc = MethodTypeDesc.of(CD_VOID)
     val MTD_FN0_SAM: MethodTypeDesc = MethodTypeDesc.of(CD_OBJECT)
     val MTD_FN1_SAM: MethodTypeDesc = MethodTypeDesc.of(CD_OBJECT, CD_OBJECT)
     val MTD_DISPATCH: MethodTypeDesc = MethodTypeDesc.of(CD_BYTE_ARRAY, CD_OBJECT, CD_INT, CD_BYTE_ARRAY, CD_LIST)
     val MTD_DISPATCH_ADAPTED: MethodTypeDesc = MethodTypeDesc.of(CD_BYTE_ARRAY, CD_OBJECT, CD_INT, CD_BYTE_ARRAY, CD_LIST, CD_ADAPTER_ARRAY)
+    val MTD_DISPATCH_CALLBACK: MethodTypeDesc = MethodTypeDesc.of(CD_BYTE_ARRAY, CD_OBJECT, CD_INT, CD_BYTE_ARRAY, CD_LIST, CD_WORKER_CALLBACK_SINK)
+    val MTD_DISPATCH_CALLBACK_ADAPTED: MethodTypeDesc =
+        MethodTypeDesc.of(CD_BYTE_ARRAY, CD_OBJECT, CD_INT, CD_BYTE_ARRAY, CD_LIST, CD_WORKER_CALLBACK_SINK, CD_ADAPTER_ARRAY)
     val MTD_ADAPTER_CONVERT: MethodTypeDesc = MethodTypeDesc.of(CD_OBJECT, CD_ADAPTER, CD_OBJECT)
     val MTD_SUSPEND_SUBMIT: MethodTypeDesc = MethodTypeDesc.of(CD_OBJECT, CD_CONTINUATION, CD_CLASS_ARRAY, CD_FUNCTION0)
     val MTD_SUSPEND_WORKER: MethodTypeDesc = MethodTypeDesc.of(CD_OBJECT, CD_FUNCTION1)
@@ -97,6 +107,14 @@ internal object RuntimeClassfileDescs {
     val MTD_BROKER_ENCODED: MethodTypeDesc = MethodTypeDesc.of(CD_OBJECT, CD_METHOD, CD_READ_FD_ARRAY, CD_REPLY_BUDGET_PROFILE, CD_FUNCTION1, CD_FUNCTION1)
     val MTD_BROKER_RECONSTRUCTED: MethodTypeDesc = MethodTypeDesc.of(CD_OBJECT, CD_METHOD, CD_READ_FD_ARRAY, CD_FUNCTION1, CD_FUNCTION1)
     val MTD_BROKER_OUTBOUND_BLOB: MethodTypeDesc = MethodTypeDesc.of(CD_PORTAL_BLOB, CD_METHOD, CD_READ_FD_ARRAY, CD_FUNCTION1, CD_LONG)
+    val MTD_BROKER_WITH_CALLBACKS: MethodTypeDesc =
+        MethodTypeDesc.of(CD_OBJECT, CD_METHOD, CD_READ_FD_ARRAY, CD_REPLY_BUDGET_PROFILE, CD_FUNCTION1, CD_CALLBACK_SPEC, CD_FUNCTION1)
+    val MTD_BROKER_OUTBOUND_BLOB_WITH_CALLBACKS: MethodTypeDesc =
+        MethodTypeDesc.of(CD_PORTAL_BLOB, CD_METHOD, CD_READ_FD_ARRAY, CD_FUNCTION1, CD_LONG, CD_CALLBACK_SPEC)
+    val MTD_CALLBACK_DISPATCHER_SAM: MethodTypeDesc = MethodTypeDesc.of(CD_FUNCTION0, CD_READER, CD_INT)
+    val MTD_CALLBACK_SPEC_INIT: MethodTypeDesc = MethodTypeDesc.of(CD_VOID, CD_CALLBACK_DISPATCHER, CD_REPLY_BUDGET_PROFILE)
+    val MTD_SINK_NEW_WRITER: MethodTypeDesc = MethodTypeDesc.of(CD_WRITER, CD_INT, CD_INT)
+    val MTD_SINK_INVOKE: MethodTypeDesc = MethodTypeDesc.of(CD_READER, CD_WRITER, CD_CLASS_ARRAY)
     val MTD_CONSUME_OUTBOUND_BLOB_SLOT: MethodTypeDesc = MethodTypeDesc.of(CD_READ_FD, CD_READER)
     val MTD_ENCODE_OUTBOUND_BLOB: MethodTypeDesc = MethodTypeDesc.of(CD_BYTE_ARRAY, CD_READ_FD, CD_PORTAL_BLOB)
 
@@ -356,5 +374,31 @@ internal object RuntimeClassfileDescs {
         cb.aload(valueSlot)
         cb.checkcast(spec.desc)
         cb.invokevirtual(CD_WRITER, spec.methodName, MethodTypeDesc.of(CD_VOID, spec.desc))
+    }
+
+    fun emitThrowMalformed(
+        cb: CodeBuilder,
+        message: String,
+    ) {
+        cb.new_(CD_MALFORMED)
+        cb.dup()
+        cb.ldcString(message)
+        cb.aconst_null()
+        cb.aconst_null()
+        cb.invokespecial(CD_MALFORMED, ConstantDescs.INIT_NAME, MethodTypeDesc.of(CD_VOID, CD_STRING, CD_STRING, ConstantDescs.CD_Throwable))
+        cb.athrow()
+    }
+
+    fun orderMostSpecificFirst(types: List<IndexedValue<Class<out Throwable>>>): List<IndexedValue<Class<out Throwable>>> {
+        val remaining = types.toMutableList()
+        val ordered = ArrayList<IndexedValue<Class<out Throwable>>>(types.size)
+        while (remaining.isNotEmpty()) {
+            val idx =
+                remaining.indexOfFirst { candidate ->
+                    remaining.all { other -> other.value === candidate.value || !candidate.value.isAssignableFrom(other.value) }
+                }
+            ordered.add(remaining.removeAt(if (idx >= 0) idx else 0))
+        }
+        return ordered
     }
 }

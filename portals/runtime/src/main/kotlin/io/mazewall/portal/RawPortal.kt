@@ -2,7 +2,6 @@
 package io.mazewall.portal
 
 import io.mazewall.enforcer.api.execution.ExecutionDiagnostics
-import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.portal.internal.PortalBrokerPolicy
@@ -94,7 +93,7 @@ public class RawPortal private constructor(
         require(!timeout.isZero && !timeout.isNegative) { "raw portal invocation timeout must be positive" }
         if (closed.get()) throw PortalRuntimeClosedException()
         val bounded = minOf(timeout, Duration.ofMillis(limits.callTimeoutMs))
-        val deadline = Deadline.afterMillis(bounded.toMillis().coerceAtLeast(1L))
+        val deadline = PortalCallDeadline.effectiveDeadline(bounded.toMillis().coerceAtLeast(1L))
         val exactWireBytes = RawPortalProtocol.exactRequestWireBytes(toolId, payload, limits.maxRequestBytes)
         return PortalCallDeadline.withDeadline(deadline) {
             transfer.run {

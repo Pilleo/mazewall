@@ -20,6 +20,7 @@ import io.mazewall.portal.spi.PortalProtocolViolationScope
 import io.mazewall.portal.wire.PortalCodec
 import io.mazewall.portal.wire.PortalReplyBudget
 import io.mazewall.portal.wire.PortalWireBroker
+import io.mazewall.portal.wire.PortalWorkerCallbackSink
 import io.mazewall.portal.wire.ReplyBudgetProfile
 import java.lang.invoke.MethodHandle
 
@@ -34,13 +35,28 @@ public object RuntimePortalSynthesizer {
     public class SynthesizedDispatcher(
         public val methodIds: IntArray,
         private val dispatchHandle: MethodHandle,
+        public val callbackMethodIds: IntArray = IntArray(0),
+        private val acceptsCallbackSink: Boolean = false,
     ) {
         public fun dispatch(
             implementation: Any,
             methodId: Int,
             payload: ByteArray,
             granted: List<Capability.ReadFd>,
-        ): ByteArray = dispatchHandle.invoke(implementation, methodId, payload, granted) as ByteArray
+        ): ByteArray = dispatch(implementation, methodId, payload, granted, callbackSink = null)
+
+        public fun dispatch(
+            implementation: Any,
+            methodId: Int,
+            payload: ByteArray,
+            granted: List<Capability.ReadFd>,
+            callbackSink: PortalWorkerCallbackSink?,
+        ): ByteArray =
+            if (acceptsCallbackSink) {
+                dispatchHandle.invoke(implementation, methodId, payload, granted, callbackSink) as ByteArray
+            } else {
+                dispatchHandle.invoke(implementation, methodId, payload, granted) as ByteArray
+            }
     }
 
     @MazewallInternal
@@ -65,7 +81,7 @@ public object RuntimePortalSynthesizer {
         }
         val handle = RuntimeCodecClassGenerator.synthesizeDispatcherHandle(schema)
         val methodIds = IntArray(schema.methods.size) { schema.methods[it].id }
-        return SynthesizedDispatcher(methodIds, handle)
+        return SynthesizedDispatcher(methodIds, handle, schema.callbackMethodIds, schema.hasCallbacks)
     }
 
     @JvmOverloads
@@ -77,7 +93,8 @@ public object RuntimePortalSynthesizer {
         val stubConstructor = RuntimeCodecClassGenerator.synthesizeStubConstructor(schema)
         val dispatchHandle = RuntimeCodecClassGenerator.synthesizeDispatcherHandle(schema)
         val methodIds = IntArray(schema.methods.size) { schema.methods[it].id }
-        return SynthesizedLoopback(contract, stubConstructor, SynthesizedDispatcher(methodIds, dispatchHandle), schema.fingerprint)
+        val dispatcher = SynthesizedDispatcher(methodIds, dispatchHandle, schema.callbackMethodIds, schema.hasCallbacks)
+        return SynthesizedLoopback(contract, stubConstructor, dispatcher, schema.fingerprint)
     }
 
     public fun <T> withReplyBudget(
@@ -108,7 +125,7 @@ public object RuntimePortalSynthesizer {
         }
     }
 
-    // SUPPRESSION-RATIONALE: [host-boundary] Isolate host decode Exceptions so PortalProtocolViolation.report() always escalates to PortalMalformedPayloadException while ordinary host exceptions propagate.
+    // SUPPRESSION-RATIONALE: [host-boundary] Ensure PortalProtocolViolation.report() always escalates to PortalMalformedPayloadException.
     @Suppress("TooGenericExceptionCaught")
     public fun <T> withProtocolViolationFrame(
         workerEpoch: Int,

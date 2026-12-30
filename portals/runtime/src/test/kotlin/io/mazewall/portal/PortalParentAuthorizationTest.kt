@@ -1,14 +1,17 @@
 package io.mazewall.portal
 
 import io.mazewall.portal.spi.PortalFrame
+import io.mazewall.portal.spi.PortalIsolatedLaunchIdentity
 import io.mazewall.portal.spi.PortalKind
 import io.mazewall.portal.spi.PortalParentAuthorization
 import io.mazewall.portal.spi.PortalParentGate
 import io.mazewall.portal.spi.PortalParentGatePhase
 import io.mazewall.portal.wire.PortalMethod
 import org.junit.jupiter.api.Test
+import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
 class PortalParentAuthorizationTest {
     @Test
@@ -103,5 +106,103 @@ class PortalParentAuthorizationTest {
         assertFailsWith<IllegalArgumentException> {
             PortalParentAuthorization.accept(badFrame, custom.session, 42, custom.launch, custom.resources)
         }
+    }
+
+    @Test
+    fun `C-3 callback bounds round-trip alone or with transport bounds and worst-case format 3 fits in MAX_CONTROL_BYTES`() {
+        val cbLimits =
+            PortalCallbackLimits(
+                maxCallbacksPerCall = 12,
+                maxCallbackRequestBytes = 16_384,
+                maxCallbackResponseBytes = 32_768,
+            )
+        // Callback-only optional suffix block (default transport bounds omitted)
+        val callbackOnly =
+            PortalParentAuthorization(
+                session = "0123456789abcdef0123456789abcdef",
+                childPid = 42,
+                launch = "a".repeat(64),
+                resources = "b".repeat(64),
+                maxCallbacksPerCall = cbLimits.maxCallbacksPerCall,
+                maxCallbackRequestBytes = cbLimits.maxCallbackRequestBytes,
+                maxCallbackResponseBytes = cbLimits.maxCallbackResponseBytes,
+            )
+        assertEquals(
+            callbackOnly,
+            PortalParentAuthorization.accept(
+                callbackOnly.frame(),
+                callbackOnly.session,
+                42,
+                callbackOnly.launch,
+                callbackOnly.resources,
+                expectedCallbackLimits = cbLimits,
+            ),
+        )
+        assertEquals(
+            callbackOnly,
+            PortalParentAuthorization.acceptAcknowledgement(
+                callbackOnly.acknowledgement(),
+                callbackOnly.session,
+                42,
+                callbackOnly.launch,
+                callbackOnly.resources,
+                expectedCallbackLimits = cbLimits,
+            ),
+        )
+        assertFailsWith<IllegalArgumentException> {
+            PortalParentAuthorization.acceptAcknowledgement(
+                callbackOnly.acknowledgement(),
+                callbackOnly.session,
+                42,
+                callbackOnly.launch,
+                callbackOnly.resources,
+                expectedCallbackLimits = PortalCallbackLimits.disabled(),
+            )
+        }
+
+        // Reject non-canonical default callback block
+        val nonCanonicalCb =
+            "format=2\nsession=${callbackOnly.session}\nchildPid=42\nlaunch=${callbackOnly.launch}\nresources=${callbackOnly.resources}\n" +
+                "maxCallbacksPerCall=${PortalCallbackLimits.DEFAULT_MAX_CALLBACKS_PER_CALL}\n" +
+                "maxCallbackRequestBytes=${PortalCallbackLimits.DEFAULT_MAX_CALLBACK_REQUEST_BYTES}\n" +
+                "maxCallbackResponseBytes=${PortalCallbackLimits.DEFAULT_MAX_CALLBACK_RESPONSE_BYTES}\n"
+        val badCbFrame = PortalFrame(PortalKind.Request, 0, PortalParentAuthorization.METHOD, nonCanonicalCb.toByteArray(Charsets.US_ASCII), 0)
+        assertFailsWith<IllegalArgumentException> {
+            PortalParentAuthorization.accept(badCbFrame, callbackOnly.session, 42, callbackOnly.launch, callbackOnly.resources)
+        }
+
+        // Worst-case format=3 (isolated launch + max-length transport + max-length callback bounds) MUST stay <= MAX_CONTROL_BYTES (640)
+        val isolatedId = UUID.fromString("ffffffff-ffff-ffff-ffff-ffffffffffff")
+        val maxIsolated =
+            PortalParentAuthorization(
+                session = "0123456789abcdef0123456789abcdef",
+                childPid = Int.MAX_VALUE.toLong(),
+                launch = "a".repeat(64),
+                resources = "b".repeat(64),
+                isolatedLaunch = PortalIsolatedLaunchIdentity(isolatedId, Int.MAX_VALUE.toLong()),
+                maxRequestBytes = PortalFrame.MAX_PAYLOAD - 1,
+                maxResponseBytes = PortalFrame.MAX_PAYLOAD - 1,
+                maxCapabilities = 7,
+                maxCallbacksPerCall = PortalCallbackLimits.MAX_ALLOWED_CALLBACKS_PER_CALL,
+                maxCallbackRequestBytes = PortalFrame.MAX_PAYLOAD - 1,
+                maxCallbackResponseBytes = PortalFrame.MAX_PAYLOAD - 1,
+            )
+        val maxControlBytes = 640
+        val recordBytes = maxIsolated.frame().payload.copyToByteArray()
+        assertTrue(
+            recordBytes.size <= maxControlBytes,
+            "worst-case format=3 authorization (${recordBytes.size} bytes) exceeds MAX_CONTROL_BYTES ($maxControlBytes)",
+        )
+        assertEquals(
+            maxIsolated,
+            PortalParentAuthorization.acceptIsolated(
+                maxIsolated.frame(),
+                maxIsolated.session,
+                maxIsolated.childPid,
+                maxIsolated.launch,
+                maxIsolated.resources,
+                isolatedId,
+            ),
+        )
     }
 }

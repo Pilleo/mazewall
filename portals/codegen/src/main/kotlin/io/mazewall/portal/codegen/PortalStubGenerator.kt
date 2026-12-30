@@ -354,6 +354,7 @@ internal object PortalStubGenerator {
                     handle.addStatement("val %N = %N[%L]", argumentName, grantedName, descriptorIndex++)
                     CodeBlock.of("%N", argumentName)
                 }
+                is Kind.CallbackT -> error("@PortalCallback codegen is not enabled yet")
                 Kind.Blob, is Kind.InputSnapshot, is Kind.Value ->
                     if (PortalCodecEmitter.containsRecord(kind)) {
                         val decode = PortalCodecEmitter.decodeDeferred(

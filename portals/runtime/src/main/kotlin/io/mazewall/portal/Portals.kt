@@ -4,12 +4,10 @@
 package io.mazewall.portal
 
 import io.mazewall.platform.fd.ResourceRetirement
-import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.portal.internal.PortalAuditMonitor
 import io.mazewall.portal.internal.PortalBrokerOwnership
 import io.mazewall.portal.internal.PortalBrokerPolicy
 import io.mazewall.portal.internal.PortalCallDeadline
-import io.mazewall.portal.internal.PortalInvocationRetirement
 import io.mazewall.portal.internal.PortalRequestByteBudget
 import io.mazewall.portal.internal.PortalStatefulInvocationGate
 import io.mazewall.portal.spi.PortalGrantIssuer
@@ -21,6 +19,7 @@ import io.mazewall.portal.spi.schema.BoundaryTypes
 import io.mazewall.portal.spi.schema.PortalGenericTypeResolver
 import io.mazewall.portal.spi.schema.RuntimeCodecClassGenerator
 import io.mazewall.portal.spi.schema.RuntimeSchemaCompiler
+import io.mazewall.portal.wire.PortalCallbackSpec
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalReplyBudget
 import io.mazewall.portal.wire.PortalRequestWriter
@@ -255,6 +254,9 @@ public object Portals {
             requireNativeImageCompatibleContract(contract)
         }
         val schema = RuntimeSchemaCompiler.compile(contract, config.typeAdapters)
+        require(config.nativeImage == null || !schema.hasCallbacks) {
+            "@PortalCallback contracts are not supported with GraalVM Native Image workers (PortalIsolateConfig.nativeImage) yet: ${contract.name}"
+        }
         val resolved = resolveWorkerClasspath(contract, implementationClassName, config)
         val stubConstructor = RuntimeCodecClassGenerator.synthesizeStubConstructor(schema)
         val runtimeLaunch =
@@ -530,12 +532,51 @@ public object Portals {
                 broker.invokeOutboundBlob(method, *granted, encode = encode, maxBulkOutputBytes = maxBulkOutputBytes)
             }
 
+        override fun <T> invokeWithCallbacks(
+            method: PortalMethod,
+            vararg granted: Capability.ReadFd,
+            replyProfile: ReplyBudgetProfile,
+            encode: ((PortalRequestWriter) -> Unit)?,
+            callbacks: PortalCallbackSpec,
+            decodeReply: (ByteArray) -> T,
+        ): T =
+            withCallScope(method) { broker ->
+                broker.invokeWithCallbacks(
+                    method = method,
+                    granted = granted,
+                    replyProfile = replyProfile,
+                    encode = encode,
+                    callbacks = callbacks,
+                    decodeReply = decodeReply,
+                )
+            }
+
+        // SUPPRESSION-RATIONALE: [ownership-transfer] Returned PortalBlob transfers ownership to the caller.
+        @Suppress("MissingUseCall")
+        @io.mazewall.enforcer.api.MazewallExperimental
+        override fun invokeOutboundBlobWithCallbacks(
+            method: PortalMethod,
+            vararg granted: Capability.ReadFd,
+            encode: ((PortalRequestWriter) -> Unit)?,
+            maxBulkOutputBytes: Long,
+            callbacks: PortalCallbackSpec,
+        ): PortalBlob =
+            withCallScope(method) { broker ->
+                broker.invokeOutboundBlobWithCallbacks(
+                    method = method,
+                    granted = granted,
+                    encode = encode,
+                    maxBulkOutputBytes = maxBulkOutputBytes,
+                    callbacks = callbacks,
+                )
+            }
+
         private inline fun <T> withCallScope(
             method: PortalMethod,
             crossinline action: (ProcessBroker) -> T,
         ): T {
             owner.assertOpen()
-            val deadline = PortalInvocationRetirement.activeDeadlineOrNull() ?: Deadline.afterMillis(limits.callTimeoutMs)
+            val deadline = PortalCallDeadline.effectiveDeadline(limits.callTimeoutMs)
             val transfer =
                 (method as? PortalMethod.Generated)?.let { generated ->
                     transfers.computeIfAbsent(generated.wire) {

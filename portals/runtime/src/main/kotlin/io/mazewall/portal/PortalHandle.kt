@@ -174,18 +174,3 @@ public object PortalHandles {
             else -> invoke(pin.requireLive(), method, arguments ?: emptyArray())
         }
 }
-
-/** Internal host-side callback scope for servicing worker `CallbackYield` frames on the caller thread. */
-@MazewallInternal
-public object PortalCallbacks {
-    public fun <T> withHandler(
-        maxCallbackHops: Int = io.mazewall.portal.internal.PortalBrokerCallMachine.DEFAULT_MAX_CALLBACK_HOPS,
-        handler: (ByteArray) -> ByteArray,
-        action: () -> T,
-    ): T =
-        io.mazewall.portal.internal.PortalCallbackContext.withCallbackHandler(
-            io.mazewall.portal.internal
-                .PortalCallbackHandler(maxCallbackHops = maxCallbackHops, handle = handler),
-            action,
-        )
-}

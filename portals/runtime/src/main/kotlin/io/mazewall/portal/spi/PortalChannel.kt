@@ -25,6 +25,7 @@ import io.mazewall.platform.socket.SocketManager
 import io.mazewall.portal.Capability
 import io.mazewall.portal.PortalBlob
 import io.mazewall.portal.PortalDescriptorIdentity
+import io.mazewall.portal.PortalMalformedPayloadException
 import java.nio.file.Path
 import java.util.concurrent.locks.ReentrantLock
 
@@ -86,10 +87,13 @@ public class PortalChannel(
         fun validateKind(kind: PortalKind) {
             when (this) {
                 GENERAL, CONTROL -> Unit
-                REPLY -> require(kind == PortalKind.Response || kind == PortalKind.Error) { "expected a Portal worker reply" }
+                REPLY ->
+                    if (kind != PortalKind.Response && kind != PortalKind.Error) {
+                        throw PortalMalformedPayloadException("expected a Portal worker reply")
+                    }
                 REPLY_OR_CALLBACK ->
-                    require(kind == PortalKind.Response || kind == PortalKind.Error || kind == PortalKind.CallbackYield) {
-                        "unexpected Portal frame kind $kind during callback exchange"
+                    if (kind != PortalKind.Response && kind != PortalKind.Error && kind != PortalKind.CallbackYield) {
+                        throw PortalMalformedPayloadException("unexpected Portal frame kind $kind during callback exchange")
                     }
             }
         }
@@ -404,12 +408,7 @@ public class PortalChannel(
                 "buffered read-ahead is forbidden when fdLimit > 0"
             }
             val headerBytes = readFrameHeader(bufferReadAhead, fdLimit, deadline)
-            val header = PortalFrame.parseHeader(headerBytes)
-            mode.validateKind(header.kind)
-            require(header.payloadLen <= payloadLimit && header.fdCount <= fdLimit) { "Portal response exceeds configured transport bounds" }
-            require(received.size == header.fdCount) {
-                "portal header declared ${header.fdCount} descriptors but received ${received.size} attached to frame start"
-            }
+            val header = parseAndValidateHeader(headerBytes, payloadLimit, fdLimit, mode)
             onHeader(header)
             val payload =
                 if (bufferReadAhead) {
@@ -420,6 +419,42 @@ public class PortalChannel(
             val delivery = PortalFrame(header.kind, header.requestId, header.method, PortalPayload.wrapOwned(payload), header.fdCount) to received.toList()
             received.clear() // Transfer ownership only after every allocation for delivery succeeded.
             delivery
+        }
+
+    private fun parseAndValidateHeader(
+        headerBytes: ByteArray,
+        payloadLimit: Int,
+        fdLimit: Int,
+        mode: ReceiveMode,
+    ): PortalFrame.ParsedHeader {
+        val isReplyMode = mode == ReceiveMode.REPLY || mode == ReceiveMode.REPLY_OR_CALLBACK
+        val header =
+            try {
+                PortalFrame.parseHeader(headerBytes)
+            } catch (invalid: IllegalArgumentException) {
+                failHeader(isReplyMode, invalid.message ?: "invalid portal reply header", invalid)
+            }
+        mode.validateKind(header.kind)
+        val violation =
+            when {
+                header.payloadLen > payloadLimit || header.fdCount > fdLimit -> "Portal response exceeds configured transport bounds"
+                received.size != header.fdCount ->
+                    "portal header declared ${header.fdCount} descriptors but received ${received.size} attached to frame start"
+                else -> null
+            }
+        if (violation != null) failHeader(isReplyMode, violation)
+        return header
+    }
+
+    private fun failHeader(
+        isReplyMode: Boolean,
+        message: String,
+        cause: Throwable? = null,
+    ): Nothing =
+        if (isReplyMode) {
+            throw PortalMalformedPayloadException(message, cause = cause)
+        } else {
+            throw IllegalArgumentException(message, cause)
         }
 
     private fun readFrameHeader(

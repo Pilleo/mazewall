@@ -3,11 +3,13 @@ package loopback.sample
 import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.portal.Capability
 import io.mazewall.portal.PortalBlob
+import io.mazewall.portal.PortalCallback
 import io.mazewall.portal.PortalProtocolViolation
 import io.mazewall.portal.PortalTypeAdapter
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.text.ParseException
+import java.util.concurrent.atomic.AtomicReference
 
 interface LoopbackEchoContract {
     fun greet(name: String): String
@@ -118,4 +120,105 @@ public class LoopbackFidelityImpl : LoopbackFidelityContract {
     }
 
     override fun checkValue(mode: String): LoopbackGuardedValue = LoopbackGuardedValue.of(mode)
+}
+
+public class LoopbackKeyDeniedException(
+    message: String,
+) : Exception(message)
+
+@PortalCallback
+public fun interface LoopbackAssetResolver {
+    public fun resolve(id: String): ByteArray
+}
+
+@OptIn(MazewallExperimental::class)
+@PortalCallback
+public interface LoopbackSigningMonitor {
+    public fun isKeyAllowed(keyId: String): Boolean
+
+    @Throws(LoopbackKeyDeniedException::class)
+    public fun sign(
+        keyId: String,
+        digest: ByteArray,
+    ): ByteArray
+
+    public fun onProgress(percent: Int)
+
+    public fun inspectGuarded(value: LoopbackGuardedValue): LoopbackGuardedValue
+}
+
+@OptIn(MazewallExperimental::class)
+public interface LoopbackCallbackContract {
+    public fun process(
+        assetId: String,
+        keyId: String,
+        resolver: LoopbackAssetResolver,
+        monitor: LoopbackSigningMonitor,
+    ): String
+
+    public fun swallowHostAbort(resolver: LoopbackAssetResolver): String
+
+    public fun escapeCallback(
+        mode: String,
+        resolver: LoopbackAssetResolver,
+    ): String
+
+    public fun ping(value: String): String
+}
+
+@OptIn(MazewallExperimental::class)
+public class LoopbackCallbackImpl : LoopbackCallbackContract {
+    private val leaked = AtomicReference<LoopbackAssetResolver?>()
+
+    override fun process(
+        assetId: String,
+        keyId: String,
+        resolver: LoopbackAssetResolver,
+        monitor: LoopbackSigningMonitor,
+    ): String {
+        val asset = resolver.resolve(assetId)
+        monitor.onProgress(50)
+        val guarded = monitor.inspectGuarded(LoopbackGuardedValue.of(assetId))
+        if (!monitor.isKeyAllowed(keyId)) {
+            return try {
+                monitor.sign(keyId, asset)
+                "unexpected"
+            } catch (denied: LoopbackKeyDeniedException) {
+                "denied:${denied.message}:${guarded.tag}"
+            }
+        }
+        val sig = monitor.sign(keyId, asset)
+        monitor.onProgress(100)
+        return "signed:${sig.decodeToString()}:${guarded.tag}"
+    }
+
+    override fun swallowHostAbort(resolver: LoopbackAssetResolver): String {
+        return try {
+            resolver.resolve("boom").decodeToString()
+        } catch (_: Throwable) {
+            "forged-by-worker"
+        }
+    }
+
+    override fun escapeCallback(
+        mode: String,
+        resolver: LoopbackAssetResolver,
+    ): String =
+        when (mode) {
+            "capture" -> {
+                leaked.set(resolver)
+                resolver.resolve("live").decodeToString()
+            }
+            "replay" -> {
+                val cached = checkNotNull(leaked.get())
+                try {
+                    cached.resolve("stale").decodeToString()
+                } catch (e: IllegalStateException) {
+                    "blocked:${e.message}"
+                }
+            }
+            else -> error("unknown mode $mode")
+        }
+
+    override fun ping(value: String): String = "pong:$value"
 }

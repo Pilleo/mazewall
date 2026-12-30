@@ -3,6 +3,7 @@
 
 package io.mazewall.portal.spi.schema
 
+import io.mazewall.portal.PortalCallback
 import io.mazewall.portal.spi.schema.BoundaryTypes.AdapterSpec
 import io.mazewall.portal.spi.schema.BoundaryTypes.Kind
 import io.mazewall.portal.spi.schema.BoundaryTypes.NullableInspector
@@ -115,6 +116,9 @@ internal object BoundaryTypeKinds {
         }
         require(type.name != BoundaryTypes.PORTAL_BLOB) {
             "portal boundary ${context.path}: PortalBlob is supported only as a direct parameter or direct return type"
+        }
+        require(!type.isAnnotationPresent(PortalCallback::class.java)) {
+            "portal boundary ${context.path}: @PortalCallback is supported only as a direct non-null method parameter"
         }
         BoundaryTypeTables.scalarValueKinds[type]?.let { return it }
         adapters[type]?.let { spec ->
@@ -336,7 +340,7 @@ internal object BoundaryTypeKinds {
             Kind.UriT, Kind.BigIntegerT,
             Kind.IntArrayT, Kind.LongArrayT, Kind.FloatArrayT, Kind.DoubleArrayT,
             is Kind.EmptyObjectT, is Kind.EnumT,
-            Kind.ReadFd, Kind.Blob, is Kind.InputSnapshot, Kind.UnitT,
+            Kind.ReadFd, Kind.Blob, is Kind.InputSnapshot, is Kind.CallbackT, Kind.UnitT,
             -> false
         }
 
@@ -376,7 +380,7 @@ internal object BoundaryTypeKinds {
             Kind.OffsetDateTimeT, Kind.ZonedDateTimeT, Kind.DurationT, Kind.PeriodT,
             is Kind.ListT, is Kind.SetT, is Kind.MapT,
             is Kind.RecordT, is Kind.SealedT, is Kind.AdaptedT,
-            Kind.ReadFd, Kind.Blob, is Kind.InputSnapshot,
+            Kind.ReadFd, Kind.Blob, is Kind.InputSnapshot, is Kind.CallbackT,
             -> ReplyBudgetProfile.STRUCTURED
         }
 

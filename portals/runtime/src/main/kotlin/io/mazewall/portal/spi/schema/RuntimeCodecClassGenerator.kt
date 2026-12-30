@@ -25,8 +25,10 @@ import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_VOID
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_WRITER
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.MTD_BROKER_ENCODED
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.MTD_BROKER_OUTBOUND_BLOB
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.MTD_BROKER_OUTBOUND_BLOB_WITH_CALLBACKS
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.MTD_BROKER_RECONSTRUCTED
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.MTD_BROKER_VALIDATED
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.MTD_BROKER_WITH_CALLBACKS
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.MTD_FN0_SAM
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.MTD_FN1_SAM
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.MTD_RETHROW_ORDINAL
@@ -90,6 +92,9 @@ internal object RuntimeCodecClassGenerator {
     ): S = contract.cast(constructor.invoke(broker))
 
     fun synthesizeDispatcherHandle(schema: RuntimeServiceSchema): MethodHandle {
+        if (schema.hasCallbacks) {
+            return RuntimeCallbackWorkerEmitter.synthesizeCallbackDispatcherHandle(schema)
+        }
         val contract = schema.service
         val hasAdapters = schema.adapters.isNotEmpty()
         val className = contract.name + "\$\$MazewallPortalDispatcher"
@@ -143,15 +148,6 @@ internal object RuntimeCodecClassGenerator {
             selfModule.addReads(defined.module)
         }
         return MethodHandles.lookup() to defined
-    }
-
-    private class SyntheticPortalClassLoader(
-        parent: ClassLoader?,
-    ) : ClassLoader(parent) {
-        fun define(
-            name: String,
-            bytes: ByteArray,
-        ): Class<*> = defineClass(name, bytes, 0, bytes.size)
     }
 
     private fun buildStubBytes(
@@ -237,19 +233,6 @@ internal object RuntimeCodecClassGenerator {
         }
     }
 
-    private data class StubCallSpec(
-        val stubDesc: ClassDesc,
-        val method: RuntimeMethodSchema,
-        val encodeName: String,
-        val decodeName: String,
-        val encodeImplType: MethodTypeDesc,
-        val encodedIndices: List<Int>,
-        val grantedIndices: List<Int>,
-        val reconstruct: Boolean,
-        val isOutboundBlob: Boolean,
-        val hasAdapters: Boolean,
-    )
-
     private fun emitStubMethod(
         clb: ClassBuilder,
         stubDesc: ClassDesc,
@@ -260,7 +243,7 @@ internal object RuntimeCodecClassGenerator {
     ) {
         val encodeName = "encodeMethod_$methodIndex"
         val decodeName = "decodeMethod_$methodIndex"
-        val encodedParams = method.parameters.withIndex().filter { it.value.kind !is Kind.ReadFd }
+        val encodedParams = method.parameters.withIndex().filter { it.value.kind !is Kind.ReadFd && it.value.kind !is Kind.CallbackT }
         val grantedParams = method.parameters.withIndex().filter { it.value.kind is Kind.ReadFd }
         val isOutboundBlob = method.replyKind is Kind.Blob
         val reconstruct = !isOutboundBlob && containsRecord(method.replyKind)
@@ -274,10 +257,14 @@ internal object RuntimeCodecClassGenerator {
         if (!isOutboundBlob) {
             emitStubDecodeHelper(clb, stubDesc, decodeName, method, reconstruct, adapterCtx, helpers)
         }
+        if (method.callbackSlots.isNotEmpty()) {
+            RuntimeCallbackHostEmitter.emitCallbackHelpers(clb, stubDesc, method, methodIndex, adapterCtx, helpers)
+        }
         val spec =
             StubCallSpec(
                 stubDesc = stubDesc,
                 method = method,
+                methodIndex = methodIndex,
                 encodeName = encodeName,
                 decodeName = decodeName,
                 encodeImplType = encodeImplType,
@@ -357,7 +344,19 @@ internal object RuntimeCodecClassGenerator {
                     cb.areturn()
                 }
                 Kind.Blob -> error("outbound PortalBlob uses invokeOutboundBlob")
-                is Kind.Value -> emitStubDecodeValue(cb, stubDesc, adaptersSlot, readerSlot, kind, method.replyNullable, reconstruct, adapterCtx, helpers)
+                is Kind.Value ->
+                    emitStubDecodeValue(
+                        cb = cb,
+                        stubDesc = stubDesc,
+                        adaptersSlot = adaptersSlot,
+                        readerSlot = readerSlot,
+                        kind = kind,
+                        nullable = method.replyNullable,
+                        reconstruct = reconstruct,
+                        materializeDeferred = method.callbackSlots.isNotEmpty(),
+                        adapterCtx = adapterCtx,
+                        helpers = helpers,
+                    )
             }
         }
     }
@@ -370,6 +369,7 @@ internal object RuntimeCodecClassGenerator {
         kind: Kind.Value,
         nullable: Boolean,
         reconstruct: Boolean,
+        materializeDeferred: Boolean,
         adapterCtx: RuntimeAdapterCodecCtx,
         helpers: RuntimeCodecHelperEmitter,
     ) {
@@ -386,6 +386,10 @@ internal object RuntimeCodecClassGenerator {
         cb.aload(readerSlot)
         cb.invokevirtual(CD_READER, "requireExhausted", MTD_VOID)
         cb.aload(resultSlot)
+        if (reconstruct && materializeDeferred) {
+            cb.checkcast(CD_FUNCTION0)
+            cb.invokeinterface(CD_FUNCTION0, "invoke", MTD_FN0_SAM)
+        }
         cb.areturn()
     }
 
@@ -490,6 +494,10 @@ internal object RuntimeCodecClassGenerator {
         loadParam: (Int) -> Unit,
     ) {
         val hasEncoded = spec.encodedIndices.isNotEmpty()
+        val hasCallbacks = spec.method.callbackSlots.isNotEmpty()
+        if (hasCallbacks) {
+            RuntimeCallbackHostEmitter.emitRequireCallbackParamsNonNull(cb, spec.method, loadParam)
+        }
         loadBroker()
         cb.new_(CD_GENERATED_METHOD)
         cb.dup()
@@ -499,7 +507,22 @@ internal object RuntimeCodecClassGenerator {
             emitGrantedArray(cb, spec.grantedIndices, loadParam)
             emitOptionalEncodeArg(cb, spec, hasEncoded, loadAdapters, loadParam)
             cb.loadConstant(PortalWireBroker.DEFAULT_MAX_BULK_OUTPUT_BYTES)
-            cb.invokeinterface(CD_BROKER, "invokeOutboundBlob", MTD_BROKER_OUTBOUND_BLOB)
+            if (hasCallbacks) {
+                RuntimeCallbackHostEmitter.emitBuildCallbackSpec(cb, spec.stubDesc, spec.method, spec.methodIndex, spec.hasAdapters, loadAdapters, loadParam)
+                cb.invokeinterface(CD_BROKER, "invokeOutboundBlobWithCallbacks", MTD_BROKER_OUTBOUND_BLOB_WITH_CALLBACKS)
+            } else {
+                cb.invokeinterface(CD_BROKER, "invokeOutboundBlob", MTD_BROKER_OUTBOUND_BLOB)
+            }
+            return
+        }
+        if (hasCallbacks) {
+            emitGrantedArray(cb, spec.grantedIndices, loadParam)
+            val profile = BoundaryTypes.replyBudgetProfileFor(spec.method.replyKind)
+            cb.getstatic(CD_REPLY_BUDGET_PROFILE, profile.name, CD_REPLY_BUDGET_PROFILE)
+            emitOptionalEncodeArg(cb, spec, hasEncoded, loadAdapters, loadParam)
+            RuntimeCallbackHostEmitter.emitBuildCallbackSpec(cb, spec.stubDesc, spec.method, spec.methodIndex, spec.hasAdapters, loadAdapters, loadParam)
+            emitDecodeLambda(cb, spec, loadAdapters, MTD_DECODE_BYTES, MTD_DECODE_ADAPTED)
+            cb.invokeinterface(CD_BROKER, "invokeWithCallbacks", MTD_BROKER_WITH_CALLBACKS)
             return
         }
         if (!spec.reconstruct && !hasEncoded) {
@@ -514,7 +537,7 @@ internal object RuntimeCodecClassGenerator {
         if (spec.reconstruct || hasEncoded) {
             emitOptionalEncodeArg(cb, spec, hasEncoded, loadAdapters, loadParam)
         }
-        emitDecodeLambda(cb, spec, loadAdapters)
+        emitDecodeLambda(cb, spec, loadAdapters, MTD_DECODE_BYTES, MTD_DECODE_ADAPTED)
         val (targetName, targetType) =
             when {
                 spec.reconstruct -> "invokeReconstructed" to MTD_BROKER_RECONSTRUCTED
@@ -523,59 +546,75 @@ internal object RuntimeCodecClassGenerator {
             }
         cb.invokeinterface(CD_BROKER, targetName, targetType)
     }
+}
 
-    private fun emitOptionalEncodeArg(
-        cb: CodeBuilder,
-        spec: StubCallSpec,
-        hasEncoded: Boolean,
-        loadAdapters: () -> Unit,
-        loadParam: (Int) -> Unit,
-    ) {
-        if (!hasEncoded) {
-            cb.aconst_null()
-            return
-        }
-        val adapterPrefix = if (spec.hasAdapters) listOf(CD_ADAPTER_ARRAY) else emptyList()
-        val parameterTypes = spec.method.method.parameterTypes
-        val capturedDescs = adapterPrefix + spec.encodedIndices.map { classDescOf(parameterTypes[it]) }
-        if (spec.hasAdapters) loadAdapters()
-        spec.encodedIndices.forEach(loadParam)
-        emitLambda(
-            cb = cb,
-            owner = spec.stubDesc,
-            interfaceMethodName = "invoke",
-            factoryType = MethodTypeDesc.of(CD_FUNCTION1, capturedDescs),
-            samMethodType = MTD_FN1_SAM,
-            implName = spec.encodeName,
-            implType = spec.encodeImplType,
-            instantiatedType = MethodTypeDesc.of(CD_OBJECT, CD_WRITER),
-        )
+private data class StubCallSpec(
+    val stubDesc: ClassDesc,
+    val method: RuntimeMethodSchema,
+    val methodIndex: Int,
+    val encodeName: String,
+    val decodeName: String,
+    val encodeImplType: MethodTypeDesc,
+    val encodedIndices: List<Int>,
+    val grantedIndices: List<Int>,
+    val reconstruct: Boolean,
+    val isOutboundBlob: Boolean,
+    val hasAdapters: Boolean,
+)
+
+private fun emitOptionalEncodeArg(
+    cb: CodeBuilder,
+    spec: StubCallSpec,
+    hasEncoded: Boolean,
+    loadAdapters: () -> Unit,
+    loadParam: (Int) -> Unit,
+) {
+    if (!hasEncoded) {
+        cb.aconst_null()
+        return
     }
+    val adapterPrefix = if (spec.hasAdapters) listOf(CD_ADAPTER_ARRAY) else emptyList()
+    val parameterTypes = spec.method.method.parameterTypes
+    val capturedDescs = adapterPrefix + spec.encodedIndices.map { classDescOf(parameterTypes[it]) }
+    if (spec.hasAdapters) loadAdapters()
+    spec.encodedIndices.forEach(loadParam)
+    emitLambda(
+        cb = cb,
+        owner = spec.stubDesc,
+        interfaceMethodName = "invoke",
+        factoryType = MethodTypeDesc.of(CD_FUNCTION1, capturedDescs),
+        samMethodType = MTD_FN1_SAM,
+        implName = spec.encodeName,
+        implType = spec.encodeImplType,
+        instantiatedType = MethodTypeDesc.of(CD_OBJECT, CD_WRITER),
+    )
+}
 
-    private fun emitDecodeLambda(
-        cb: CodeBuilder,
-        spec: StubCallSpec,
-        loadAdapters: () -> Unit,
-    ) {
-        val decodeFactoryType = if (spec.hasAdapters) MethodTypeDesc.of(CD_FUNCTION1, CD_ADAPTER_ARRAY) else MethodTypeDesc.of(CD_FUNCTION1)
-        val decodeImplType = if (spec.hasAdapters) MTD_DECODE_ADAPTED else MTD_DECODE_BYTES
-        if (spec.hasAdapters) loadAdapters()
-        emitLambda(cb, spec.stubDesc, "invoke", decodeFactoryType, MTD_FN1_SAM, spec.decodeName, decodeImplType, MTD_DECODE_BYTES)
-    }
+private fun emitDecodeLambda(
+    cb: CodeBuilder,
+    spec: StubCallSpec,
+    loadAdapters: () -> Unit,
+    mtdDecodeBytes: MethodTypeDesc,
+    mtdDecodeAdapted: MethodTypeDesc,
+) {
+    val decodeFactoryType = if (spec.hasAdapters) MethodTypeDesc.of(CD_FUNCTION1, CD_ADAPTER_ARRAY) else MethodTypeDesc.of(CD_FUNCTION1)
+    val decodeImplType = if (spec.hasAdapters) mtdDecodeAdapted else mtdDecodeBytes
+    if (spec.hasAdapters) loadAdapters()
+    emitLambda(cb, spec.stubDesc, "invoke", decodeFactoryType, MTD_FN1_SAM, spec.decodeName, decodeImplType, mtdDecodeBytes)
+}
 
-    private fun emitGrantedArray(
-        cb: CodeBuilder,
-        grantedIndices: List<Int>,
-        loadParam: (Int) -> Unit,
-    ) {
-        cb.loadConstant(grantedIndices.size)
-        cb.anewarray(CD_READ_FD)
-        grantedIndices.forEachIndexed { arrayIndex, paramIndex ->
-            cb.dup()
-            cb.loadConstant(arrayIndex)
-            loadParam(paramIndex)
-            cb.aastore()
-        }
+private fun emitGrantedArray(
+    cb: CodeBuilder,
+    grantedIndices: List<Int>,
+    loadParam: (Int) -> Unit,
+) {
+    cb.loadConstant(grantedIndices.size)
+    cb.anewarray(CD_READ_FD)
+    grantedIndices.forEachIndexed { arrayIndex, paramIndex ->
+        cb.dup()
+        cb.loadConstant(arrayIndex)
+        loadParam(paramIndex)
+        cb.aastore()
     }
 }
 

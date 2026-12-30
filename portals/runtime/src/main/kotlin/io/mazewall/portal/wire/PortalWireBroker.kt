@@ -57,6 +57,24 @@ public interface PortalWireBroker {
         maxBulkOutputBytes: Long = DEFAULT_MAX_BULK_OUTPUT_BYTES,
     ): PortalBlob = throw UnsupportedOperationException("PortalWireBroker does not support outbound PortalBlob")
 
+    public fun <T> invokeWithCallbacks(
+        method: PortalMethod,
+        vararg granted: Capability.ReadFd,
+        replyProfile: ReplyBudgetProfile = ReplyBudgetProfile.STRUCTURED,
+        encode: ((PortalRequestWriter) -> Unit)? = null,
+        callbacks: PortalCallbackSpec,
+        decodeReply: (ByteArray) -> T,
+    ): T = throw UnsupportedOperationException("PortalWireBroker does not support @PortalCallback invocations")
+
+    @MazewallExperimental
+    public fun invokeOutboundBlobWithCallbacks(
+        method: PortalMethod,
+        vararg granted: Capability.ReadFd,
+        encode: ((PortalRequestWriter) -> Unit)? = null,
+        maxBulkOutputBytes: Long = DEFAULT_MAX_BULK_OUTPUT_BYTES,
+        callbacks: PortalCallbackSpec,
+    ): PortalBlob = throw UnsupportedOperationException("PortalWireBroker does not support outbound PortalBlob with @PortalCallback")
+
     @MazewallInternal
     public companion object {
         public const val DEFAULT_MAX_BULK_OUTPUT_BYTES: Long = 256L * 1024L * 1024L
