@@ -16,7 +16,7 @@ locks and outputs do not overwrite historical consumer locks. Supply these
 properties to the monorepo Gradle wrapper with `-p <copied-fixture>`:
 
 - `consumerRepository`: absolute repository containing matching platform,
-  enforcer, runtime, worker, codegen and plugin marker publications.
+  enforcer, portals-runtime, portals-worker, codegen and plugin marker publications.
 - `consumerVersion`: the exact version of every MazeWall artifact.
 - `consumerEvidence`: absolute directory for compiled outputs and `graph.json`.
 

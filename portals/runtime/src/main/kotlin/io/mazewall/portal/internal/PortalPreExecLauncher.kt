@@ -98,6 +98,7 @@ internal object PortalPreExecLauncher {
     fun materializeLaunchContext(
         command: List<String>,
         preparation: JvmLaunchPreparation?,
+        brokerNativeLibraryDir: Path? = null,
     ): MaterializedLaunchContext {
         val builder = ProcessBuilder(command)
         preparation?.prepare(builder)
@@ -108,6 +109,11 @@ internal object PortalPreExecLauncher {
         val builderEnv = builder.environment()
         io.mazewall.portal.spi.PortalWorkerLaunchSecurity.ENV_JVM_INJECTION_VARS
             .forEach(builderEnv::remove)
+        // Inject broker-owned LD_LIBRARY_PATH strictly AFTER stripping caller/host injection env vars.
+        if (brokerNativeLibraryDir != null) {
+            PortalNativeLibraryBundle.verifyPinnedStagingDir(brokerNativeLibraryDir)
+            builderEnv["LD_LIBRARY_PATH"] = brokerNativeLibraryDir.toString()
+        }
         val env = java.util.Map.copyOf(builderEnv)
         val workingDir = builder.directory()?.toPath() ?: Path.of(System.getProperty("user.dir"))
         return MaterializedLaunchContext(preparedCommand, env, workingDir)
@@ -143,18 +149,14 @@ internal object PortalPreExecLauncher {
             PortalNativeLibraryBundle.verifyPinnedStagingDir(bundle.stagingDir)
         }
         val modulePath = spec.modulePath.joinToString(File.pathSeparator) { it.toString() }
-        // Inject broker-owned -Djava.library.path, --add-modules, and -Djava.io.tmpdir strictly AFTER validateWorkerJvmArgs passes.
+        // Inject broker-owned -Djava.library.path and -Djava.io.tmpdir strictly AFTER validateWorkerJvmArgs passes.
         val hardenedArgs =
             buildPreExecJvmArgs(spec.extraJvmArgs, verifiedAotCache = verifiedAotCache) +
                 resolvedScratchDir?.let { listOf("$JAVA_IO_TMPDIR_PREFIX$it") }.orEmpty() +
-                nativeLibraryBundle
-                    ?.let {
-                    listOf(
-                        "$JAVA_LIBRARY_PATH_PREFIX${it.stagingDir}",
-                        "--add-modules=${it.adapterModule.moduleName}",
-                    )
-                }.orEmpty()
-        val hardenedSpec = spec.copy(extraJvmArgs = hardenedArgs)
+                nativeLibraryBundle?.let { listOf("$JAVA_LIBRARY_PATH_PREFIX${it.stagingDir}") }.orEmpty()
+        val mergedAddModules =
+            (spec.addModules + nativeLibraryBundle?.adapterModules.orEmpty().map { it.moduleName }).distinct()
+        val hardenedSpec = spec.copy(extraJvmArgs = hardenedArgs, addModules = mergedAddModules)
         val initialCommand = JvmChildProcess.commandLine(hardenedSpec)
         val readOnlyPaths =
             resolvePreExecReadOnlyPaths(
@@ -163,7 +165,12 @@ internal object PortalPreExecLauncher {
                 extraReadOnlyPaths = extraReadOnlyPaths,
                 verifiedAotCache = verifiedAotCache,
             )
-        val context = materializeLaunchContext(initialCommand, preparation)
+        val context =
+            materializeLaunchContext(
+                command = initialCommand,
+                preparation = preparation,
+                brokerNativeLibraryDir = nativeLibraryBundle?.stagingDir,
+            )
         val pinnedReadOnlyPaths = LinkedHashMap<Path, PathPin>()
         for ((pinnedPath, expectedIdentity) in pinnedClasspathEntries) {
             val verifiedPath = PortalClasspath.verifyPinnedFile(pinnedPath, expectedIdentity)
@@ -174,12 +181,13 @@ internal object PortalPreExecLauncher {
             pinnedReadOnlyPaths[verifiedPath] = PathPin.Pinned(verifiedAotCache.dev, verifiedAotCache.ino)
         }
         if (nativeLibraryBundle != null) {
-            val adapter = nativeLibraryBundle.adapterModule
-            val verifiedAdapterPath = PortalClasspath.verifyPinnedFile(adapter.jarPath, adapter.identity)
-            require(verifiedAdapterPath.parent == nativeLibraryBundle.stagingDir) {
-                "Verified native adapter module JAR must reside inside pinned staging directory: $verifiedAdapterPath"
+            for (adapter in nativeLibraryBundle.adapterModules) {
+                val verifiedAdapterPath = PortalClasspath.verifyPinnedFile(adapter.jarPath, adapter.identity)
+                require(verifiedAdapterPath.parent == nativeLibraryBundle.stagingDir) {
+                    "Verified native adapter module JAR must reside inside pinned staging directory: $verifiedAdapterPath"
+                }
+                pinnedReadOnlyPaths[verifiedAdapterPath] = adapter.pathPin
             }
-            pinnedReadOnlyPaths[verifiedAdapterPath] = adapter.pathPin
             pinnedReadOnlyPaths.putAll(nativeLibraryBundle.stagedLibraries)
         }
         return PreExecLandlockLauncher.start(

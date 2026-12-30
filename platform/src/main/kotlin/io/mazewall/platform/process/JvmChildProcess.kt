@@ -51,6 +51,8 @@ public data class JvmChildSpec(
     val nativeAccessModules: List<String> = emptyList(),
     /** Optional JPMS module name used with [modulePath] to emit `-m <mainModule>/<mainClass>`. */
     val mainModule: String? = null,
+    /** Optional broker-owned JPMS module names passed to `--add-modules=<names>`. */
+    val addModules: List<String> = emptyList(),
 )
 
 @MazewallInternal
@@ -88,10 +90,16 @@ public object JvmChildProcess {
         require(spec.nativeAccessModules.all { it.isNotBlank() && ',' !in it }) {
             "JvmChildSpec.nativeAccessModules entries must be non-blank module names without commas"
         }
+        require(spec.addModules.all { it.isNotBlank() && ',' !in it && !it.startsWith("-") }) {
+            "JvmChildSpec.addModules entries must be non-blank module names without commas"
+        }
         val javaBin = System.getProperty("java.home") + "/bin/java"
         val args = mutableListOf<String>()
         args.add(javaBin)
         appendNativeAccessFlags(args, spec)
+        if (spec.addModules.isNotEmpty()) {
+            args.add("--add-modules=" + spec.addModules.joinToString(","))
+        }
         args.add("-Xmx" + spec.maxHeap.removePrefix("-Xmx"))
         if (spec.disableJvmci) {
             // UnlockExperimentalVMOptions must precede the flags it unlocks. On

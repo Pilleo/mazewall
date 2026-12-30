@@ -74,7 +74,8 @@ public class PortalNativeIsolateDispatch internal constructor(
             val executor =
                 loadAvailable(loader)
                     ?: error(
-                        "--isolate-per-call requires a GraalVM Native Image runtime with NativeIsolateExecutor",
+                        "--isolate-per-call requires a GraalVM Native Image runtime with a ServiceLoader-registered " +
+                            "NativeIsolateExecutor handling each method ID",
                     )
             return PortalNativeIsolateDispatch(executor)
         }

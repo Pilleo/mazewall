@@ -354,4 +354,57 @@ class PortalNativeWorkerMainTest {
             }
         assertTrue(unknown.message.orEmpty().contains("9999"))
     }
+
+    interface MethodIdContract {
+        fun add(
+            a: Int,
+            b: Int,
+        ): Int
+
+        fun add(
+            a: Long,
+            b: Long,
+        ): Long
+    }
+
+    @Test
+    fun `PortalNativeWorker methodId matches schema, bundles pthread trampoline resource, and rejects isolatePerCall with outer dispatcher`() {
+        val intAddMethod = MethodIdContract::class.java.getMethod("add", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+        val longAddMethod = MethodIdContract::class.java.getMethod("add", Long::class.javaPrimitiveType, Long::class.javaPrimitiveType)
+        assertEquals(
+            io.mazewall.portal.spi.schema.PortalWireSchema
+                .methodId(MethodIdContract::class.java, intAddMethod),
+            PortalNativeWorker.methodId(MethodIdContract::class.java, "add", Int::class.javaPrimitiveType!!, Int::class.javaPrimitiveType!!),
+        )
+        assertEquals(
+            io.mazewall.portal.spi.schema.PortalWireSchema
+                .methodId(MethodIdContract::class.java, longAddMethod),
+            PortalNativeWorker.methodId(MethodIdContract::class.java, "add", Long::class.javaPrimitiveType!!, Long::class.javaPrimitiveType!!),
+        )
+        assertFailsWith<IllegalArgumentException> {
+            PortalNativeWorker.methodId(String::class.java, "length")
+        }
+        assertFailsWith<IllegalArgumentException> {
+            PortalNativeWorker.methodId(MethodIdContract::class.java, "doesNotExist")
+        }
+
+        // Bundled C pthread trampoline resource is packaged inside portals-worker JAR/resources.
+        val cSource =
+            PortalNativeWorker::class.java.classLoader
+                .getResourceAsStream("META-INF/mazewall/native/portal_native_pthread_entry.c")
+                ?.bufferedReader(Charsets.UTF_8)
+                ?.use { it.readText() }
+        assertTrue(cSource != null && "__wrap_main" in cSource, "missing bundled portal_native_pthread_entry.c resource")
+
+        // isolatePerCall=true with outer PortalNativeDispatcher fails closed immediately with clear guidance.
+        val unsupported =
+            assertFailsWith<UnsupportedOperationException> {
+                PortalNativeWorkerMain.validateConfig(
+                    config = PortalNativeWorkerMain.NativeWorkerConfig(inheritedFd = 3, isolatePerCall = true),
+                    rejectOuterDispatcherWithIsolatePerCall = true,
+                )
+            }
+        assertTrue("NativeIsolateExecutor" in unsupported.message.orEmpty(), unsupported.message)
+        assertTrue("PortalRecyclePolicy.OneShot" in unsupported.message.orEmpty(), unsupported.message)
+    }
 }

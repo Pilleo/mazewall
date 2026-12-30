@@ -191,7 +191,7 @@ public object PortalCodec {
         constructor(
             private val buf: ByteArray,
             context: String? = null,
-        ) {
+        ) : PortalPrimitiveReader {
         private var pos: Int = 0
         private val baseContext: String? = context
         private var contextSegments: Array<String?> = EMPTY_CONTEXT_SEGMENTS
@@ -224,26 +224,26 @@ public object PortalCodec {
             }
         }
 
-        public fun boolean(): Boolean =
+        public override fun boolean(): Boolean =
             when (byte().toInt()) {
                 0 -> false
                 1 -> true
                 else -> throw malformed("noncanonical boolean byte")
             }
 
-        public fun byte(): Byte {
+        public override fun byte(): Byte {
             requireRemaining(1)
             return buf[pos++]
         }
 
-        public fun short(): Short {
+        public override fun short(): Short {
             requireRemaining(SHORT_BYTES)
             val v = (((buf[pos].toInt() and BYTE_MASK) shl SHORT_HIGH_SHIFT) or (buf[pos + 1].toInt() and BYTE_MASK)).toShort()
             pos += SHORT_BYTES
             return v
         }
 
-        public fun int(): Int {
+        public override fun int(): Int {
             requireRemaining(INT_BYTES)
             val v = readIntAt(buf, pos)
             pos += INT_BYTES
@@ -263,18 +263,18 @@ public object PortalCodec {
             throw malformed("varint exceeds maximum length")
         }
 
-        public fun long(): Long {
+        public override fun long(): Long {
             requireRemaining(LONG_BYTES)
             val v = readLongAt(buf, pos)
             pos += LONG_BYTES
             return v
         }
 
-        public fun float(): Float = Float.fromBits(int())
+        public override fun float(): Float = Float.fromBits(int())
 
-        public fun double(): Double = Double.fromBits(long())
+        public override fun double(): Double = Double.fromBits(long())
 
-        public fun char(): Char {
+        public override fun char(): Char {
             val decoded = short().toInt().toChar()
             if (decoded.isSurrogate()) {
                 throw malformed("unpaired UTF-16 surrogate char")

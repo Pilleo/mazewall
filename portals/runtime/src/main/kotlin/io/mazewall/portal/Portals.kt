@@ -208,9 +208,38 @@ public object Portals {
         contract: Class<S>,
         implementationClassName: String,
         config: PortalIsolateConfig = PortalIsolateConfig(),
+    ): IsolatedPortal<S> = isolateInternal(contract, implementationClassName, config)
+
+    /**
+     * Launches a Path A static GraalVM Native Image worker configured via [PortalIsolateConfig.nativeImage]
+     * without requiring a dummy guest implementation class name.
+     */
+    @JvmStatic
+    public fun <S : Any> isolate(
+        contract: Class<S>,
+        config: PortalIsolateConfig,
+    ): IsolatedPortal<S> {
+        val _ =
+            requireNotNull(config.nativeImage) {
+                "Portals.isolate(contract, config) without implementationClassName requires PortalIsolateConfig.nativeImage " +
+                    "(Path A PortalNativeImageSpec); for JVM workers, call Portals.isolate(contract, implementationClassName, config)"
+            }
+        return isolateInternal(contract, implementationClassName = null, config = config)
+    }
+
+    private fun <S : Any> isolateInternal(
+        contract: Class<S>,
+        implementationClassName: String?,
+        config: PortalIsolateConfig,
     ): IsolatedPortal<S> {
         PortalContainmentPolicy.requireAllowed(config.containmentPolicy)
         config.validateRuntimeRequirements()
+        if (implementationClassName != null) {
+            RuntimePortalProtocol.validateImplementationClassName(implementationClassName)
+            require(implementationClassName != contract.name) {
+                "Portals.isolate implementationClassName must differ from contract ${contract.name}"
+            }
+        }
         val typeAdapterClassNames = PortalTypeAdapterRegistry.validateLaunchableAdapterClasses(config.typeAdapters)
         config.options.capacityBudget?.check(
             PortalCapacityPlan.singleGroup(
@@ -222,17 +251,13 @@ public object Portals {
             ),
         )
         val schema = RuntimeSchemaCompiler.compile(contract, config.typeAdapters)
-        RuntimePortalProtocol.validateImplementationClassName(implementationClassName)
-        require(implementationClassName != contract.name) {
-            "Portals.isolate implementationClassName must differ from contract ${contract.name}"
-        }
         val resolved = resolveWorkerClasspath(contract, implementationClassName, config)
         val stubConstructor = RuntimeCodecClassGenerator.synthesizeStubConstructor(schema)
         val runtimeLaunch =
             if (config.nativeImage == null) {
                 RuntimePortalLaunchSpec(
                     contractClassName = contract.name,
-                    implementationClassName = implementationClassName,
+                    implementationClassName = requireNotNull(implementationClassName),
                     schemaFingerprint = schema.fingerprint,
                     guestClasspath = resolved?.guestClasspath.orEmpty(),
                     pinnedReadOnlyPaths = resolved?.pinnedReadOnlyPaths.orEmpty(),
@@ -274,7 +299,7 @@ public object Portals {
 
     private fun resolveWorkerClasspath(
         contract: Class<*>,
-        implementationClassName: String,
+        implementationClassName: String?,
         config: PortalIsolateConfig,
     ): ResolvedPortalClasspath? =
         if (config.nativeImage == null) {
@@ -357,6 +382,7 @@ public object Portals {
                 nativeImage = config.nativeImage,
                 nativeLibrary = config.nativeLibrary,
                 containmentPolicy = config.containmentPolicy,
+                additionalJdkModules = config.additionalJdkModules,
             )
         val modulePathString = resolved?.modulePath.orEmpty().joinToString(File.pathSeparator) { it.toString() }
         return IsolatedBrokerOwner(

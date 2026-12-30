@@ -228,7 +228,16 @@ internal class WorkerLaunchPreparer(
         val moduleSplit = resolveModuleSplit(classpath, canaries)
         val guestClasspath = resolveGuestClasspath(moduleSplit)
         val generation = generationCaptures.measure(deadline, active) { budget ->
-            PortalWorkerModulePath.measureGeneration(classpath, moduleSplit, guestClasspath, rawLaunch, workerLaunch, budget, runtimeLaunch, canaries.nativeLibBundle?.adapterModule)
+            PortalWorkerModulePath.measureGeneration(
+                classpath = classpath,
+                moduleSplit = moduleSplit,
+                guestClasspath = guestClasspath,
+                rawLaunch = rawLaunch,
+                workerLaunch = workerLaunch,
+                budget = budget,
+                runtimeLaunch = runtimeLaunch,
+                nativeAdapterModules = canaries.nativeLibBundle?.adapterModules.orEmpty(),
+            )
         }
         val (mode, expectedGeneration) =
             prepareLaunchMode(endpoint, devEndpoint, classpath, moduleSplit, guestClasspath, generation, canaries, parentSession, deadline, active)
@@ -418,7 +427,10 @@ internal class WorkerLaunchPreparer(
             classpath = inputs.classpath,
             moduleSplit = inputs.moduleSplit,
             extraJvmArgs = launchProfile.jvmArgs,
-            nativeAdapterModule = inputs.canaries.nativeLibBundle?.adapterModule,
+            nativeAdapterModules = inputs.canaries.nativeLibBundle
+                ?.adapterModules
+                .orEmpty(),
+            additionalJdkModules = policy.additionalJdkModules,
             grantNativeAccess = grantNativeAccess,
         )
     }
@@ -504,7 +516,8 @@ internal class WorkerLaunchPreparer(
                 classpath = classpath,
                 moduleSplit = moduleSplit,
                 extraJvmArgs = launchProfile.jvmArgs,
-                nativeAdapterModule = nativeLibBundle?.adapterModule,
+                nativeAdapterModules = nativeLibBundle?.adapterModules.orEmpty(),
+                additionalJdkModules = policy.additionalJdkModules,
             )
         val landlockCanary = canaries.landlock ?: return launchLegacyWorker(spec, deadline, active) to null
         return launchPreExecWorker(
@@ -580,7 +593,7 @@ internal class WorkerLaunchPreparer(
                 landlockCanary = landlockCanary,
                 policyBaseline = PortalWorkerReady.preExecBaselineForAbi(resolvedLaunch.landlockAbi, allowScratchFsWrites = scratchDir != null),
                 resolvedClasspath =
-                    (moduleSplit.modulePath + listOfNotNull(nativeLibBundle?.adapterModule?.jarPath))
+                    (moduleSplit.modulePath + nativeLibBundle?.adapterModules.orEmpty().map { it.jarPath })
                         .joinToString(File.pathSeparator) { it.toString() },
                 workerBundle = workerBundle,
                 aotCache = resolvedAotCache,

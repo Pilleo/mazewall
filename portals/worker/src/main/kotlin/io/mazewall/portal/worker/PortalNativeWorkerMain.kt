@@ -64,9 +64,10 @@ public object PortalNativeWorkerMain {
     public fun runMain(
         args: Array<String>,
         extraBuiltinDispatch: NativeExtraBuiltinDispatch? = null,
+        rejectOuterDispatcherWithIsolatePerCall: Boolean = false,
     ) {
         PortalWorkerBootstrapShell.runWithHalt("native portal worker failed") { onChannel ->
-            runWorker(args, extraBuiltinDispatch, onChannel)
+            runWorker(args, extraBuiltinDispatch, rejectOuterDispatcherWithIsolatePerCall, onChannel)
         }
     }
 
@@ -93,10 +94,15 @@ public object PortalNativeWorkerMain {
     private fun runWorker(
         args: Array<String>,
         extraBuiltinDispatch: NativeExtraBuiltinDispatch?,
+        rejectOuterDispatcherWithIsolatePerCall: Boolean,
         onChannel: (PortalChannel) -> Unit,
     ) {
         val config = parseArgs(args)
-        val isolateDispatch = validateConfig(config)
+        val isolateDispatch =
+            validateConfig(
+                config = config,
+                rejectOuterDispatcherWithIsolatePerCall = rejectOuterDispatcherWithIsolatePerCall,
+            )
         val engine = LinuxNative.snapshot()
         hardenProcessStartup(engine, config.maxOpenFiles)
         val sockets = RealSocketManager
@@ -128,9 +134,18 @@ public object PortalNativeWorkerMain {
 
     internal fun validateConfig(
         config: NativeWorkerConfig,
+        rejectOuterDispatcherWithIsolatePerCall: Boolean = false,
         isolateProviderLoader: () -> List<NativeIsolateExecutor> = PortalNativeIsolateDispatch::loadServiceProviders,
     ): PortalNativeIsolateDispatch? =
         if (config.isolatePerCall) {
+            if (rejectOuterDispatcherWithIsolatePerCall) {
+                throw UnsupportedOperationException(
+                    "--isolate-per-call is not supported with PortalNativeWorker.run(args, dispatcher): " +
+                        "an outer-isolate PortalNativeDispatcher cannot run inside a child GraalVM Isolate; " +
+                        "isolatePerCall requires a ServiceLoader-registered NativeIsolateExecutor handling each method ID " +
+                        "(or leave isolatePerCall = false and use PortalRecyclePolicy.OneShot for fresh-process isolation)",
+                )
+            }
             PortalNativeIsolateDispatch.requireAvailable(isolateProviderLoader)
         } else {
             null

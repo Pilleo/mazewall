@@ -12,9 +12,18 @@ plugins {
     id("mazewall.pitest-conventions")
 }
 
+description = "Restricted process-side worker entrypoint, Landlock/Seccomp containment, and Path A native worker SPI for Mazewall Portals"
+
+base {
+    archivesName.set("portals-${project.name}")
+}
+
 publishing {
     publications {
-        create<MavenPublication>("mavenJava") { from(components["java"]) }
+        create<MavenPublication>("mavenJava") {
+            artifactId = "portals-${project.name}"
+            from(components["java"])
+        }
     }
 }
 
@@ -98,6 +107,12 @@ fun findGraalNativeImageExecutable(): String? {
 
 val pthreadEntrySource = layout.projectDirectory.file("src/nativeImage/c/portal_native_pthread_entry.c")
 val pthreadEntryObject = layout.buildDirectory.file("native/portal_native_pthread_entry.o")
+
+tasks.named<Copy>("processResources") {
+    from(pthreadEntrySource) {
+        into("META-INF/mazewall/native")
+    }
+}
 
 val compileNativePthreadEntry =
     tasks.register<Exec>("compileNativePthreadEntry") {

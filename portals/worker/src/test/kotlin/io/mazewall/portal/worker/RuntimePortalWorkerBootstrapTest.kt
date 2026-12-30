@@ -321,6 +321,125 @@ internal class RuntimePortalWorkerBootstrapTest {
         }
     }
 
+    @Test
+    fun `sets guest ClassLoader as TCCL during construction and dispatch and restores previous TCCL in finally`(
+        @TempDir tempDir: Path,
+    ) {
+        val jar =
+            compileJarWithResources(
+                tempDir,
+                "runtime-tccl-svc.jar",
+                mapOf(
+                    "test.tccl.Plugin" to
+                        """
+                        package test.tccl;
+                        public interface Plugin {
+                            String id();
+                        }
+                        """.trimIndent(),
+                    "test.tccl.GuestPlugin" to
+                        """
+                        package test.tccl;
+                        public final class GuestPlugin implements Plugin {
+                            public GuestPlugin() {}
+                            @Override public String id() { return "guest-spi-ok"; }
+                        }
+                        """.trimIndent(),
+                    "test.tccl.TcclService" to
+                        """
+                        package test.tccl;
+                        public interface TcclService {
+                            String discover(boolean fail);
+                        }
+                        """.trimIndent(),
+                    "test.tccl.TcclServiceImpl" to
+                        """
+                        package test.tccl;
+                        import java.util.ServiceLoader;
+                        public final class TcclServiceImpl implements TcclService {
+                            private final String ctorDiscovery;
+                            public TcclServiceImpl() {
+                                this.ctorDiscovery = ServiceLoader.load(Plugin.class).findFirst().map(Plugin::id).orElse("missing");
+                            }
+                            @Override
+                            public String discover(boolean fail) {
+                                if (fail) {
+                                    throw new IllegalStateException("deliberate-guest-boom");
+                                }
+                                String callDiscovery = ServiceLoader.load(Plugin.class).findFirst().map(Plugin::id).orElse("missing");
+                                return ctorDiscovery + "|" + callDiscovery;
+                            }
+                        }
+                        """.trimIndent(),
+                ),
+                resources =
+                    mapOf(
+                        "META-INF/services/test.tccl.Plugin" to "test.tccl.GuestPlugin\n".encodeToByteArray(),
+                    ),
+            )
+        val (fingerprint, methodId) =
+            URLClassLoader(arrayOf(jar.toUri().toURL()), PortalWorkerMain::class.java.classLoader).use { loader ->
+                val svc = loader.loadClass("test.tccl.TcclService")
+                val loopback = RuntimePortalSynthesizer.synthesizeLoopback(svc)
+                loopback.fingerprint to loopback.dispatcher.methodIds.single()
+            }
+
+        val sentinelTccl = URLClassLoader(emptyArray(), PortalWorkerMain::class.java.classLoader)
+        val originalTccl = Thread.currentThread().contextClassLoader
+        sentinelTccl.use {
+            Thread.currentThread().contextClassLoader = sentinelTccl
+            try {
+                val config = RuntimePortalWorkerConfig("test.tccl.TcclService", "test.tccl.TcclServiceImpl", fingerprint, listOf(jar))
+                val handle = RuntimePortalWorkerBootstrap.createDispatcher(config, PortalWorkerMain::class.java.classLoader)
+                assertEquals(sentinelTccl, Thread.currentThread().contextClassLoader)
+                handle.closeable.use {
+                    val okReq = PortalRequestWriter().apply { writeBoolean(false) }.toByteArray()
+                    val reply = handle.dispatcher.dispatch(PortalMethod.Generated(methodId), okReq, emptyList())
+                    assertEquals("guest-spi-ok|guest-spi-ok", PortalCodec.Reader(reply).string())
+                    assertEquals(sentinelTccl, Thread.currentThread().contextClassLoader)
+
+                    val failReq = PortalRequestWriter().apply { writeBoolean(true) }.toByteArray()
+                    assertThrows(IllegalStateException::class.java) {
+                        handle.dispatcher.dispatch(PortalMethod.Generated(methodId), failReq, emptyList())
+                    }
+                    assertEquals(sentinelTccl, Thread.currentThread().contextClassLoader)
+                }
+            } finally {
+                Thread.currentThread().contextClassLoader = originalTccl
+            }
+        }
+    }
+
+    private fun compileJarWithResources(
+        tempDir: Path,
+        jarName: String,
+        sources: Map<String, String>,
+        resources: Map<String, ByteArray>,
+    ): Path {
+        val work = Files.createTempDirectory(tempDir, "rt-worker-tccl-")
+        val srcDir = Files.createDirectory(work.resolve("src"))
+        val outDir = Files.createDirectory(work.resolve("out"))
+        val files =
+            sources.map { (fqcn, code) ->
+                val file = srcDir.resolve(fqcn.replace('.', '/') + ".java")
+                Files.createDirectories(file.parent)
+                Files.writeString(file, code)
+            }
+        val compiler = requireNotNull(ToolProvider.getSystemJavaCompiler())
+        compiler.getStandardFileManager(null, null, null).use { fm ->
+            val ok = compiler.getTask(null, fm, null, listOf("-d", outDir.toString(), "-parameters"), null, fm.getJavaFileObjectsFromPaths(files)).call()
+            assertTrue(ok, "javac failed")
+        }
+        val entries = LinkedHashMap<String, ByteArray>()
+        Files.walk(outDir).use { stream ->
+            stream.filter { Files.isRegularFile(it) }.forEach { file ->
+                entries[outDir.relativize(file).toString().replace(File.separatorChar, '/')] = Files.readAllBytes(file)
+            }
+        }
+        entries.putAll(resources)
+        return writeJar(tempDir.resolve(jarName), entries)
+    }
+
     private fun compileAdapterFixtureJar(tempDir: Path): Path =
         compileJar(
             tempDir,

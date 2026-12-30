@@ -5,6 +5,7 @@ import io.mazewall.enforcer.api.PathPin
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.subprocess.ElfDynamicDependencyParser
 import io.mazewall.platform.subprocess.NoFollowTreeDelete
+import io.mazewall.portal.PortalNativeAdapterModule
 import io.mazewall.portal.PortalNativeLibraryArtifact
 import io.mazewall.portal.PortalNativeLibrarySpec
 import io.mazewall.portal.spi.ClasspathTrustContext
@@ -41,8 +42,11 @@ internal data class VerifiedAdapterModule(
 internal data class StagedNativeLibraryBundle(
     val stagingDir: Path,
     val stagedLibraries: Map<Path, PathPin.Pinned>,
-    val adapterModule: VerifiedAdapterModule,
+    val adapterModules: List<VerifiedAdapterModule>,
 ) {
+    val adapterModule: VerifiedAdapterModule
+        get() = adapterModules.first()
+
     val readExecutePaths: Set<Path>
         get() = buildSet {
             add(stagingDir)
@@ -98,7 +102,10 @@ internal object PortalNativeLibraryBundle {
         expectedMachine: Int = ElfDynamicDependencyParser.hostMachine(),
         trust: ClasspathTrustContext = defaultTrustContext(expectedUid),
     ): StagedNativeLibraryBundle {
-        val trustedAdapterSource = verifyRegularTrustedFile(spec.adapterModuleJar, "native adapter module JAR", expectedUid, trust)
+        val trustedAdapters =
+            spec.adapterModules.map { adapter ->
+                adapter to verifyRegularTrustedFile(adapter.jarPath, "native adapter module JAR ${adapter.moduleName}", expectedUid, trust)
+            }
         val trustedLibraries =
             spec.libraries.map { artifact ->
                 artifact to verifyRegularTrustedFile(artifact.path, "native library ${artifact.name}", expectedUid, trust)
@@ -122,11 +129,28 @@ internal object PortalNativeLibraryBundle {
                         )
                     stagedPins[dest] = pin
                 }
-                val adapter = stageTrustedAdapterModule(resolved, spec, trustedAdapterSource, expectedUid)
+                val stagedAdapters =
+                    trustedAdapters.mapIndexed { index, (adapter, sourcePath) ->
+                        stageTrustedAdapterModule(
+                            stagingDir = resolved,
+                            adapter = adapter,
+                            trustedSource = sourcePath,
+                            stagedFileName = stagedAdapterFileName(index),
+                            expectedUid = expectedUid,
+                        )
+                    }
                 // Seal staging directory to 0500 (non-writable) once all verified artifacts are pinned.
                 Files.setPosixFilePermissions(resolved, OWNER_RX_PERMS)
                 verifyPinnedStagingDir(resolved, expectedUid)
-                verifySealedStagedFile(adapter.jarPath, expectedUid, MODE_0400, adapter.identity, "staged native adapter module JAR")
+                for (stagedAdapter in stagedAdapters) {
+                    verifySealedStagedFile(
+                        stagedAdapter.jarPath,
+                        expectedUid,
+                        MODE_0400,
+                        stagedAdapter.identity,
+                        "staged native adapter module JAR ${stagedAdapter.moduleName}",
+                    )
+                }
                 for ((dest, pin) in stagedPins) {
                     verifySealedStagedFile(
                         dest,
@@ -139,7 +163,7 @@ internal object PortalNativeLibraryBundle {
                 StagedNativeLibraryBundle(
                     stagingDir = resolved,
                     stagedLibraries = java.util.Map.copyOf(stagedPins),
-                    adapterModule = adapter,
+                    adapterModules = java.util.List.copyOf(stagedAdapters),
                 )
             },
             rollback = { attempt { deleteStagedDir(stagingDir) } },
@@ -197,8 +221,9 @@ internal object PortalNativeLibraryBundle {
         expectedUid: Long = PosixPathTrust.currentUid(),
         trust: ClasspathTrustContext = defaultTrustContext(expectedUid),
     ): VerifiedAdapterModule {
-        val trustedSource = verifyRegularTrustedFile(spec.adapterModuleJar, "native adapter module JAR", expectedUid, trust)
-        return stageTrustedAdapterModule(stagingDir, spec, trustedSource, expectedUid)
+        val primary = spec.adapterModules.first()
+        val trustedSource = verifyRegularTrustedFile(primary.jarPath, "native adapter module JAR ${primary.moduleName}", expectedUid, trust)
+        return stageTrustedAdapterModule(stagingDir, primary, trustedSource, STAGED_ADAPTER_JAR_NAME, expectedUid)
     }
 
     /**
@@ -210,10 +235,13 @@ internal object PortalNativeLibraryBundle {
     internal fun verifyExplicitModuleDescriptor(
         jarPath: Path,
         expectedModuleName: String,
+        displayPath: Path = jarPath,
     ) {
-        scanAllZipModuleDescriptors(jarPath, expectedModuleName)
-        verifyResolvedModuleFinderDescriptor(jarPath, expectedModuleName)
+        scanAllZipModuleDescriptors(jarPath, expectedModuleName, displayPath)
+        verifyResolvedModuleFinderDescriptor(jarPath, expectedModuleName, displayPath)
     }
+
+    private fun stagedAdapterFileName(index: Int): String = if (index == 0) STAGED_ADAPTER_JAR_NAME else "adapter-$index.jar"
 
     private fun stageTrustedLibrary(
         stagingDir: Path,
@@ -225,7 +253,7 @@ internal object PortalNativeLibraryBundle {
     ): Pair<Path, PathPin.Pinned> {
         val dest = stagingDir.resolve(artifact.name)
         require(dest.parent == stagingDir && !Files.exists(dest, NOFOLLOW_LINKS)) {
-            "Staged native library destination already exists or escapes staging directory: $dest"
+            "Staged native library destination already exists or escapes staging directory: ${artifact.path}"
         }
         copyRegularFileNoFollow(trustedSource, dest)
         Files.setPosixFilePermissions(dest, OWNER_RX_PERMS)
@@ -233,40 +261,42 @@ internal object PortalNativeLibraryBundle {
         val identity = readVerifiedSealedFileIdentity(dest, expectedUid, MODE_0500, label)
         val actualSha = PortalNativeImageAttestation.computeSha256(dest)
         require(PortalNativeImageAttestation.constantTimeHexEquals(actualSha, artifact.normalizedSha256)) {
-            "Staged native library SHA-256 mismatch for ${artifact.name}: expected ${artifact.normalizedSha256}, got $actualSha"
+            "Native library SHA-256 mismatch for ${artifact.name} (${artifact.path}): expected ${artifact.normalizedSha256}, got $actualSha"
         }
         val elf =
             ElfDynamicDependencyParser.parse(
                 elfFile = dest,
                 expectedMachine = expectedMachine,
                 allowedTypes = setOf(ElfDynamicDependencyParser.ET_DYN),
+                displayPath = artifact.path,
             )
-        ElfDynamicDependencyParser.verifyAllowedDependencies(dest, elf, allowedDependencies)
+        ElfDynamicDependencyParser.verifyAllowedDependencies(artifact.path, elf, allowedDependencies)
         verifySealedStagedFile(dest, expectedUid, MODE_0500, identity, label)
         return dest to PathPin.Pinned(identity.dev, identity.ino)
     }
 
     private fun stageTrustedAdapterModule(
         stagingDir: Path,
-        spec: PortalNativeLibrarySpec,
+        adapter: PortalNativeAdapterModule,
         trustedSource: Path,
+        stagedFileName: String,
         expectedUid: Long,
     ): VerifiedAdapterModule {
-        val stagedAdapter = stagingDir.resolve(STAGED_ADAPTER_JAR_NAME)
+        val stagedAdapter = stagingDir.resolve(stagedFileName)
         require(stagedAdapter.parent == stagingDir && !Files.exists(stagedAdapter, NOFOLLOW_LINKS)) {
-            "Staged native adapter module JAR destination already exists: $stagedAdapter"
+            "Staged native adapter module JAR destination already exists for ${adapter.jarPath}"
         }
         copyRegularFileNoFollow(trustedSource, stagedAdapter)
         Files.setPosixFilePermissions(stagedAdapter, PosixPathTrust.READ_ONLY_OWNER_FILE_PERMISSIONS)
-        val label = "staged native adapter module JAR"
+        val label = "staged native adapter module JAR ${adapter.moduleName}"
         val identity = readVerifiedSealedFileIdentity(stagedAdapter, expectedUid, MODE_0400, label)
         val actualSha = PortalNativeImageAttestation.computeSha256(stagedAdapter)
-        require(PortalNativeImageAttestation.constantTimeHexEquals(actualSha, spec.adapterModuleSha256)) {
-            "Staged native adapter module JAR SHA-256 mismatch for $stagedAdapter: expected ${spec.adapterModuleSha256}, got $actualSha"
+        require(PortalNativeImageAttestation.constantTimeHexEquals(actualSha, adapter.normalizedSha256)) {
+            "Native adapter module JAR SHA-256 mismatch for ${adapter.jarPath}: expected ${adapter.normalizedSha256}, got $actualSha"
         }
-        verifyExplicitModuleDescriptor(stagedAdapter, spec.adapterModuleName)
+        verifyExplicitModuleDescriptor(stagedAdapter, adapter.moduleName, displayPath = adapter.jarPath)
         verifySealedStagedFile(stagedAdapter, expectedUid, MODE_0400, identity, label)
-        return VerifiedAdapterModule(spec.adapterModuleName, stagedAdapter, actualSha, identity)
+        return VerifiedAdapterModule(adapter.moduleName, stagedAdapter, actualSha, identity)
     }
 
     private fun copyRegularFileNoFollow(
@@ -342,6 +372,7 @@ internal object PortalNativeLibraryBundle {
     private fun scanAllZipModuleDescriptors(
         jarPath: Path,
         expectedModuleName: String,
+        displayPath: Path,
     ) {
         val seenDescriptorPaths = HashSet<String>()
         try {
@@ -350,14 +381,14 @@ internal object PortalNativeLibraryBundle {
                 while (entries.hasMoreElements()) {
                     val entry = entries.nextElement()
                     if (!isModuleDescriptorCandidate(entry.name)) continue
-                    validateModuleDescriptorEntry(zip, entry, jarPath, expectedModuleName, seenDescriptorPaths)
+                    validateModuleDescriptorEntry(zip, entry, displayPath, expectedModuleName, seenDescriptorPaths)
                 }
             }
         } catch (e: IOException) {
-            throw IllegalArgumentException("Failed to read native adapter module JAR: $jarPath", e)
+            throw IllegalArgumentException("Failed to read native adapter module JAR: $displayPath", e)
         }
         require(seenDescriptorPaths.isNotEmpty()) {
-            "Native adapter module JAR must contain an explicit module-info.class: $jarPath"
+            "Native adapter module JAR must contain an explicit module-info.class: $displayPath"
         }
     }
 
@@ -430,27 +461,28 @@ internal object PortalNativeLibraryBundle {
     private fun verifyResolvedModuleFinderDescriptor(
         jarPath: Path,
         expectedModuleName: String,
+        displayPath: Path,
     ) {
         val references =
             try {
                 ModuleFinder.of(jarPath).findAll()
             } catch (e: FindException) {
                 throw IllegalArgumentException(
-                    "JDK ModuleFinder failed to resolve native adapter module JAR: $jarPath",
+                    "JDK ModuleFinder failed to resolve native adapter module JAR: $displayPath",
                     e,
                 )
             } catch (e: InvalidModuleDescriptorException) {
                 throw IllegalArgumentException(
-                    "JDK ModuleFinder rejected malformed descriptor in native adapter module JAR: $jarPath",
+                    "JDK ModuleFinder rejected malformed descriptor in native adapter module JAR: $displayPath",
                     e,
                 )
             }
         val reference =
             requireNotNull(references.singleOrNull()) {
                 "JDK ModuleFinder did not resolve a single module descriptor for native adapter module JAR " +
-                    "(found ${references.size}): $jarPath"
+                    "(found ${references.size}): $displayPath"
             }
-        requireValidExplicitDescriptor(reference.descriptor(), expectedModuleName, "ModuleFinder($jarPath)")
+        requireValidExplicitDescriptor(reference.descriptor(), expectedModuleName, "ModuleFinder($displayPath)")
     }
 
     private fun requireValidExplicitDescriptor(

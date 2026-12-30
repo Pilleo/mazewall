@@ -12,9 +12,18 @@ plugins {
     id("mazewall.pitest-conventions")
 }
 
+description = "Process-isolated JVM portal broker runtime, wire codecs, and zero-plugin Portals.isolate API"
+
+base {
+    archivesName.set("portals-${project.name}")
+}
+
 publishing {
     publications {
-        create<MavenPublication>("mavenJava") { from(components["java"]) }
+        create<MavenPublication>("mavenJava") {
+            artifactId = "portals-${project.name}"
+            from(components["java"])
+        }
     }
 }
 

@@ -117,7 +117,7 @@ if (conventions) {
         }
     }
     dependencies {
-        portalApiImplementation "io.mazewall:runtime:$version"
+        portalApiImplementation "io.mazewall:portals-runtime:$version"
     }
 } else {
     sourceSets { api; portalWorker }
@@ -126,11 +126,11 @@ if (conventions) {
         archiveBaseName = 'consumer-api'
     }
     dependencies {
-        apiImplementation "io.mazewall:runtime:$version"
+        apiImplementation "io.mazewall:portals-runtime:$version"
         implementation files(apiJar)
-        implementation "io.mazewall:runtime:$version"
+        implementation "io.mazewall:portals-runtime:$version"
         portalWorkerImplementation files(apiJar)
-        portalWorkerImplementation "io.mazewall:runtime:$version"
+        portalWorkerImplementation "io.mazewall:portals-runtime:$version"
     }
     portalCodegen {
         interfaces.set(['fixture.Echo', 'fixture.Digest'])
@@ -167,7 +167,7 @@ tasks.register('verifyPublishedPlugin') {
                 [coordinate: id.toString(), path: f.path, sha256: sha(f)]
             }.sort { it.coordinate }
         }
-        assert graphs.plugin.any { it.coordinate == "io.mazewall:worker:$version" }
+        assert graphs.plugin.any { it.coordinate == "io.mazewall:portals-worker:$version" }
         assert graphs.plugin.any { it.coordinate == "io.mazewall:codegen:$version" }
         graphs.each { name, artifacts ->
             assert artifacts.every { !it.coordinate.startsWith('io.mazewall:profiler:') } :
@@ -176,7 +176,7 @@ tasks.register('verifyPublishedPlugin') {
         assert graphs.plugin.any { it.coordinate == 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.21' }
         def loaded = [:]
         ['io.mazewall.portal.codegen.PortalCodegenPlugin': 'codegen',
-         'io.mazewall.portal.worker.PortalWorkerMain': 'worker'].each { name, module ->
+         'io.mazewall.portal.worker.PortalWorkerMain': 'portals-worker'].each { name, module ->
             def type = Class.forName(name, false, plugins.getPlugin('io.mazewall.portal.codegen').class.classLoader)
             def f = new File(type.protectionDomain.codeSource.location.toURI()).canonicalFile
             def original = new File(graphs.plugin.find { it.coordinate == "io.mazewall:$module:$version" }.path)
@@ -245,7 +245,7 @@ def binaryCandidateRuntime = configurations.create('binaryCandidateRuntime') {
     canBeConsumed = false
     canBeResolved = true
 }
-dependencies.add(binaryCandidateRuntime.name, "io.mazewall:runtime:$version")
+dependencies.add(binaryCandidateRuntime.name, "io.mazewall:portals-runtime:$version")
 
 def baselineHost = providers.gradleProperty('portalBaselineHostJar').map { new File(it).canonicalFile }
 def baselineApi = providers.gradleProperty('portalBaselineApiJar').map { new File(it).canonicalFile }
@@ -267,7 +267,7 @@ def binaryChecks = [java: 'fixture.JavaDigestConsumer', kotlin: 'fixture.KotlinD
                     assert jar.getEntry('io/mazewall/portal/PortalRuntime.class') == null : "Baseline JAR shadows the candidate runtime: $archive"
                 }
             }
-            def runtimeJar = new File(repository, "io/mazewall/runtime/$version/runtime-${version}.jar").canonicalFile
+            def runtimeJar = new File(repository, "io/mazewall/portals-runtime/$version/portals-runtime-${version}.jar").canonicalFile
             assert binaryCandidateRuntime.files.contains(runtimeJar) : "Candidate runtime is absent from the classpath: $runtimeJar"
             nativeDirectory.mkdirs()
         }
@@ -349,7 +349,7 @@ def wave4WorkerRuntime = configurations.create('wave4WorkerRuntime') {
     canBeConsumed = false
     canBeResolved = true
 }
-dependencies.add(wave4WorkerRuntime.name, "io.mazewall:worker:$version")
+dependencies.add(wave4WorkerRuntime.name, "io.mazewall:portals-worker:$version")
 
 tasks.register('portalWave4Comparison', JavaExec) {
     group = 'verification'
@@ -375,7 +375,7 @@ tasks.register('portalComparisonSelfCheck') {
     dependsOn tasks.named('verifyPublishedPlugin'), tasks.named('verifyPublishedDigestWorker')
     inputs.files(wave4WorkerRuntime)
     doLast {
-        assert !wave4WorkerRuntime.files.isEmpty() : 'wave4WorkerRuntime must resolve io.mazewall:worker'
+        assert !wave4WorkerRuntime.files.isEmpty() : 'wave4WorkerRuntime must resolve io.mazewall:portals-worker'
     }
 }
 tasks.register('portalComparison') {

@@ -20,7 +20,7 @@ public class PortalRequestWriter
         public val maxBytes: Int = PortalCodec.MAX_PAYLOAD_BYTES,
         public val maxCollectionElements: Int = PortalCodec.MAX_COLLECTION_ELEMENTS,
         public val maxTotalElements: Int = DEFAULT_MAX_TOTAL_ELEMENTS,
-    ) {
+    ) : PortalPrimitiveWriter {
     init {
         require(maxBytes in 0..PortalCodec.MAX_PAYLOAD_BYTES) {
             "portal writer maxBytes $maxBytes exceeds protocol bound ${PortalCodec.MAX_PAYLOAD_BYTES}$BLOB_PAYLOAD_HINT"
@@ -64,22 +64,22 @@ public class PortalRequestWriter
     internal val visitedElements: Int
         get() = totalElementsVisited
 
-    public fun boolean(value: Boolean) {
+    public override fun boolean(value: Boolean) {
         byte(if (value) 1 else 0)
     }
 
-    public fun byte(value: Byte) {
+    public override fun byte(value: Byte) {
         ensureCapacity(1)
         buffer[position++] = value
     }
 
-    public fun short(value: Short) {
+    public override fun short(value: Short) {
         ensureCapacity(SHORT_BYTES)
         writeShortAt(buffer, position, value)
         position += SHORT_BYTES
     }
 
-    public fun int(value: Int) {
+    public override fun int(value: Int) {
         ensureCapacity(INT_BYTES)
         writeIntAt(buffer, position, value)
         position += INT_BYTES
@@ -98,7 +98,7 @@ public class PortalRequestWriter
         byte(remaining.toByte())
     }
 
-    public fun long(value: Long) {
+    public override fun long(value: Long) {
         ensureCapacity(LONG_BYTES)
         writeLongAt(buffer, position, value)
         position += LONG_BYTES
@@ -125,15 +125,15 @@ public class PortalRequestWriter
         varint(table.wireOrdinalByDeclOrdinal[value.ordinal])
     }
 
-    public fun float(value: Float) {
+    public override fun float(value: Float) {
         int(value.toRawBits())
     }
 
-    public fun double(value: Double) {
+    public override fun double(value: Double) {
         long(value.toRawBits())
     }
 
-    public fun char(value: Char) {
+    public override fun char(value: Char) {
         checkWriterOpen(finished)
         if (value.isSurrogate()) {
             invalidInput("encoded char cannot be an unpaired UTF-16 surrogate")

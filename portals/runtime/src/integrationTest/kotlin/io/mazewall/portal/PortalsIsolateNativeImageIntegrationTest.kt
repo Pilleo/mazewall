@@ -3,7 +3,6 @@
 package io.mazewall.portal
 
 import io.mazewall.portal.spi.PosixPathTrust
-import io.mazewall.portal.spi.schema.RuntimeSchemaCompiler
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -26,6 +25,7 @@ import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import java.util.jar.JarFile
 import javax.tools.ToolProvider
 
 @Execution(ExecutionMode.SAME_THREAD)
@@ -47,7 +47,6 @@ internal class PortalsIsolateNativeImageIntegrationTest {
         assertThrows(IllegalArgumentException::class.java) {
             Portals.isolate(
                 contract = NativeMathService::class.java,
-                implementationClassName = "test.nativeimg.NativeMathWorker",
                 config =
                     PortalIsolateConfig(
                         limits = PortalRuntimeLimits(workers = 1),
@@ -60,7 +59,6 @@ internal class PortalsIsolateNativeImageIntegrationTest {
         Portals
             .isolate(
                 contract = NativeMathService::class.java,
-                implementationClassName = "test.nativeimg.NativeMathWorker",
                 config =
                     PortalIsolateConfig(
                         limits = PortalRuntimeLimits(workers = 1),
@@ -93,14 +91,18 @@ internal class PortalsIsolateNativeImageIntegrationTest {
         assumeTrue(nativeImageBin != null, "GraalVM native-image not available; skipping Path A native-image build test")
         val gccBin = findExecutableOnPath("gcc")
         assumeTrue(gccBin != null, "gcc not available; skipping Path A native-image build test")
-        val pthreadSource = findPthreadEntrySource()
-        assumeTrue(pthreadSource != null, "portal_native_pthread_entry.c not found")
-
         val runtimeCp = workerRuntimeClasspath()
-        val schema = RuntimeSchemaCompiler.compile(NativeMathService::class.java)
-        val methodIds = schema.methods.associate { it.method.name to it.id }
-        val workerSource = nativeWorkerSource(methodIds.getValue("add"), methodIds.getValue("greet"), methodIds.getValue("reverse"))
-        val cacheKey = computeBuildCacheKey(workerSource, pthreadSource!!, runtimeCp)
+        val pthreadSource = extractBundledPthreadEntry(tempDir, runtimeCp)
+        val contractClassesDir =
+            Path.of(
+                NativeMathService::class.java
+                    .protectionDomain
+                    .codeSource
+                    .location
+                    .toURI(),
+            )
+        val workerSource = nativeWorkerSource()
+        val cacheKey = computeBuildCacheKey(workerSource, pthreadSource, runtimeCp)
 
         val cacheDir = ensureTrustedCacheDir()
         val cachedBinary = cacheDir.resolve("native-math-worker-$cacheKey")
@@ -114,6 +116,7 @@ internal class PortalsIsolateNativeImageIntegrationTest {
         Files.writeString(srcFile, workerSource)
 
         val classesDir = Files.createDirectory(buildDir.resolve("classes"))
+        val compileCp = (runtimeCp + listOf(contractClassesDir)).joinToString(File.pathSeparator)
         val compiler = requireNotNull(ToolProvider.getSystemJavaCompiler()) { "JDK javac required" }
         compiler.getStandardFileManager(null, null, null).use { fm ->
             val errors = java.io.StringWriter()
@@ -123,7 +126,7 @@ internal class PortalsIsolateNativeImageIntegrationTest {
                         errors,
                         fm,
                         null,
-                        listOf("-d", classesDir.toString(), "-classpath", runtimeCp.joinToString(File.pathSeparator)),
+                        listOf("-d", classesDir.toString(), "-classpath", compileCp),
                         null,
                         fm.getJavaFileObjectsFromPaths(listOf(srcFile)),
                     ).call()
@@ -150,12 +153,13 @@ internal class PortalsIsolateNativeImageIntegrationTest {
         )
 
         val builtBinary = buildDir.resolve("native-math-worker")
-        val cp = (runtimeCp + listOf(classesDir)).joinToString(File.pathSeparator)
+        val cp = (runtimeCp + listOf(contractClassesDir, classesDir)).joinToString(File.pathSeparator)
         runProcess(
             listOf(
                 nativeImageBin!!,
                 "-Ob",
                 "--enable-native-access=ALL-UNNAMED",
+                "--initialize-at-build-time=test.nativeimg.NativeMathWorkerMain",
                 "-H:+UnlockExperimentalVMOptions",
                 "-H:-UseContainerSupport",
                 "-H:NativeLinkerOption=$objFile",
@@ -179,11 +183,7 @@ internal class PortalsIsolateNativeImageIntegrationTest {
         return cachedBinary
     }
 
-    private fun nativeWorkerSource(
-        addId: Int,
-        greetId: Int,
-        reverseId: Int,
-    ): String =
+    private fun nativeWorkerSource(): String =
         """
         package test.nativeimg;
 
@@ -191,29 +191,26 @@ internal class PortalsIsolateNativeImageIntegrationTest {
         import io.mazewall.portal.wire.PortalCodec;
         import io.mazewall.portal.wire.PortalRequestWriter;
         import io.mazewall.portal.worker.PortalNativeWorker;
-        import java.nio.ByteBuffer;
-        import java.nio.ByteOrder;
         import java.util.List;
 
         public final class NativeMathWorkerMain {
-            private static final int ADD_ID = $addId;
-            private static final int GREET_ID = $greetId;
-            private static final int REVERSE_ID = $reverseId;
+            private static final int ADD_ID = PortalNativeWorker.methodId(NativeMathService.class, "add", int.class, int.class);
+            private static final int GREET_ID = PortalNativeWorker.methodId(NativeMathService.class, "greet", String.class);
+            private static final int REVERSE_ID = PortalNativeWorker.methodId(NativeMathService.class, "reverse", byte[].class);
 
             public static void main(String[] args) {
                 PortalNativeWorker.run(args, NativeMathWorkerMain::dispatch);
             }
 
             private static byte[] dispatch(int methodId, byte[] payload, List<Capability.ReadFd> capabilities) {
-                if (methodId == ADD_ID) {
-                    if (payload.length != 8) {
-                        throw new IllegalArgumentException("Expected 8 bytes for add(int, int), got " + payload.length);
-                    }
-                    ByteBuffer in = ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN);
-                    int sum = in.getInt() + in.getInt();
-                    return ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN).putInt(sum).array();
-                }
                 PortalCodec.Reader reader = new PortalCodec.Reader(payload, "native-math");
+                if (methodId == ADD_ID) {
+                    int sum = reader.readInt() + reader.readInt();
+                    reader.requireExhausted();
+                    PortalRequestWriter writer = PortalRequestWriter.forReply();
+                    writer.writeInt(sum);
+                    return writer.toByteArray();
+                }
                 if (methodId == GREET_ID) {
                     String name = reader.string();
                     reader.requireExhausted();
@@ -303,11 +300,24 @@ internal class PortalsIsolateNativeImageIntegrationTest {
             ?.map { "$it/$name" }
             ?.firstOrNull { File(it).canExecute() }
 
-    private fun findPthreadEntrySource(): Path? =
-        listOf(
-            Path.of("../worker/src/nativeImage/c/portal_native_pthread_entry.c"),
-            Path.of("portals/worker/src/nativeImage/c/portal_native_pthread_entry.c"),
-        ).map { it.toAbsolutePath().normalize() }.firstOrNull { Files.isRegularFile(it) }
+    private fun extractBundledPthreadEntry(
+        tempDir: Path,
+        runtimeCp: List<Path>,
+    ): Path {
+        val resourcePath = "META-INF/mazewall/native/portal_native_pthread_entry.c"
+        val out = tempDir.resolve("portal_native_pthread_entry.c")
+        for (entry in runtimeCp) {
+            if (!Files.isRegularFile(entry) || !entry.fileName.toString().endsWith(".jar")) continue
+            JarFile(entry.toFile()).use { jar ->
+                val zipEntry = jar.getJarEntry(resourcePath) ?: return@use
+                jar.getInputStream(zipEntry).use { input ->
+                    Files.copy(input, out, StandardCopyOption.REPLACE_EXISTING)
+                }
+                return out
+            }
+        }
+        error("Bundled $resourcePath not found in portals-worker JAR on classpath: $runtimeCp")
+    }
 
     private fun computeSha256(path: Path): String {
         val digest = MessageDigest.getInstance("SHA-256")
