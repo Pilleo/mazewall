@@ -741,4 +741,113 @@ class ProfilerTraceListenerLifecycleAndRetentionTest {
         val bobB = BobCompiler.compile(evidenceB.snapshotLogs())
         assertTrue("/tmp/dup-read-target" in bobB.fsWritePaths, "Shared cache must still preserve write distinction after prior read")
     }
+
+    @Test
+    @Timeout(value = 10, unit = TimeUnit.SECONDS)
+    fun `concurrent closeWithResult on started drained listener preserves drainComplete and zero droppedEvents`() {
+        val passThroughSent = CountDownLatch(1)
+        val terminalPayload = TraceStreamEndWire.encode(io.mazewall.platform.seccomp.daemon.SeccompStreamEnd.PASS_THROUGH)
+        val ack = byteArrayOf(0xAC.toByte())
+        val stream =
+            object : java.io.InputStream() {
+                private var phase = 0
+                private var pos = 0
+                private var current: ByteArray = ack
+
+                override fun read(): Int {
+                    val buf = ByteArray(1)
+                    val n = read(buf, 0, 1)
+                    return if (n <= 0) -1 else buf[0].toInt() and 0xFF
+                }
+
+                override fun read(
+                    b: ByteArray,
+                    off: Int,
+                    len: Int,
+                ): Int {
+                    while (true) {
+                        if (pos < current.size) {
+                            val count = minOf(len, current.size - pos)
+                            System.arraycopy(current, pos, b, off, count)
+                            pos += count
+                            return count
+                        }
+                        when (phase) {
+                            0 -> {
+                                passThroughSent.await()
+                                phase = 1
+                                current = terminalPayload
+                                pos = 0
+                            }
+                            else -> return -1
+                        }
+                    }
+                }
+            }
+        val mockMemory =
+            object : MockNativeMemory() {
+                override fun write(
+                    fd: FileDescriptor<*, FdState.Open, *>,
+                    buf: ManagedSegment,
+                    count: Long,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                    if (count == 1L && buf.readByte(0L) == io.mazewall.profiler.internal.engine.PASS_THROUGH_COMMAND_BYTE) {
+                        passThroughSent.countDown()
+                    }
+                    return LinuxNative.SyscallResult.Success(count)
+                }
+            }
+        val mock = MockNativeEngine(memory = mockMemory)
+        val listener =
+            ProfilerTraceListener(
+                socketFd = TestFileDescriptors.replace<FileDescriptorRole.UnixSocket>(410),
+                accumulatedLogs = java.util.concurrent.CopyOnWriteArrayList(),
+                stackTracesMap = null,
+                pathCache = java.util.concurrent.ConcurrentHashMap(),
+                threadFor = { null },
+                native = mock,
+                startupHooks =
+                    ListenerStartupHooks(
+                        openArena = { NativeArena.ofShared() },
+                        closeArena = { it.close() },
+                        createInputStream = { _, _, _ -> stream },
+                    ),
+            )
+        val ready = CountDownLatch(1)
+        listener.start { status ->
+            assertIs<SeccompListenerStartup.Ready>(status)
+            ready.countDown()
+        }
+        assertTrue(ready.await(5, TimeUnit.SECONDS), "Listener must reach Ready")
+
+        val startGate = CountDownLatch(1)
+        val done = CountDownLatch(8)
+        val failures = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
+        val callers =
+            List(8) { index ->
+                Thread
+                    .ofPlatform()
+                    .name("concurrent-close-$index")
+                    .start {
+                        try {
+                            startGate.await()
+                            listener.closeWithResult()
+                        } catch (failure: Throwable) {
+                            failures.add(failure)
+                        } finally {
+                            done.countDown()
+                        }
+                    }
+            }
+        startGate.countDown()
+        assertTrue(done.await(5, TimeUnit.SECONDS), "All concurrent closeWithResult callers must finish")
+        callers.forEach { it.join(1_000L) }
+        assertTrue(failures.isEmpty(), "Unexpected failures during concurrent closeWithResult: $failures")
+
+        // Post-finishClose re-entry must also preserve drainComplete and zero droppedEvents.
+        listener.closeWithResult()
+        listener.joinThreadsForDrain()
+        assertTrue(listener.drainComplete, "Expected drainComplete=true after concurrent drain")
+        assertEquals(0, listener.droppedEvents, "Expected zero droppedEvents after concurrent drain")
+    }
 }

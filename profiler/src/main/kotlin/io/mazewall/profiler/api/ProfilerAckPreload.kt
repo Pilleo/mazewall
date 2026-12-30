@@ -195,6 +195,13 @@ internal object ProfilerAckPreload {
             io.mazewall.profiler.internal.TraceCommandWriteResult.NativeFailure::class.java.name,
             io.mazewall.profiler.internal.TraceCommandWriteResult.ShortWrite::class.java.name,
             io.mazewall.profiler.internal.TraceCommandWriteResult.Threw::class.java.name,
+            "io.mazewall.profiler.internal.ProfilerTraceListenerStateKt",
+            io.mazewall.profiler.internal.ListenerStartupCoordinator::class.java.name,
+            io.mazewall.profiler.internal.ThreadDrainOutcome::class.java.name,
+            io.mazewall.profiler.internal.DrainAcquisition::class.java.name,
+            io.mazewall.profiler.internal.DrainAcquisition.Unstarted::class.java.name,
+            io.mazewall.profiler.internal.DrainAcquisition.Await::class.java.name,
+            io.mazewall.profiler.internal.DrainAcquisition.Owned::class.java.name,
         )
 
     // SUPPRESSION-RATIONALE: [observer-boundary] /proc/self/exe may be unavailable in restricted sandboxes or non-Linux unit tests.

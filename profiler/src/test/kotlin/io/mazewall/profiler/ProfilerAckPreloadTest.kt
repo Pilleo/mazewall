@@ -12,6 +12,7 @@ class ProfilerAckPreloadTest {
             io.mazewall.profiler.internal.TraceListenerState::class,
             io.mazewall.profiler.internal.TraceListenerEvent::class,
             io.mazewall.profiler.internal.TraceEventDecodeResult::class,
+            io.mazewall.profiler.internal.DrainAcquisition::class,
             TraceEvent::class,
             PathResolution::class,
             PathResolutionFailure.Reason::class,
@@ -43,5 +44,8 @@ class ProfilerAckPreloadTest {
         assertTrue(io.mazewall.profiler.compiler.LinuxOpenFlags::class.java.name in ProfilerAckPreload.requiredBinaryNames)
         assertTrue(io.mazewall.profiler.compiler.OpenAccessMode::class.java.name in ProfilerAckPreload.requiredBinaryNames)
         assertTrue(io.mazewall.profiler.internal.ProfilerSyscallCatalog::class.java.name in ProfilerAckPreload.requiredBinaryNames)
+        assertTrue("io.mazewall.profiler.internal.ProfilerTraceListenerStateKt" in ProfilerAckPreload.requiredBinaryNames)
+        assertTrue(io.mazewall.profiler.internal.ListenerStartupCoordinator::class.java.name in ProfilerAckPreload.requiredBinaryNames)
+        assertTrue(io.mazewall.profiler.internal.ThreadDrainOutcome::class.java.name in ProfilerAckPreload.requiredBinaryNames)
     }
 }
