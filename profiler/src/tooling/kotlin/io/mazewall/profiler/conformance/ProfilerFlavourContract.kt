@@ -32,6 +32,7 @@ public enum class LegacyIoContract {
 public enum class VirtualThreadContract {
     NO_CARRIER_LEAK,
     TAGGED_UNSUPPORTED_ZERO_CARRIER_LEAK,
+    CARRIER_FRAMES_VISIBLE_UNFILTERED,
 }
 
 /** Contract for class retransformation behavior across profiler flavours. */
@@ -123,6 +124,18 @@ public sealed interface ProfilerFlavourContract {
         override val expectedProvenanceSource: String = "jvmti-ebpf-seed"
     }
 
+    public data object GoJvmEnricher : ProfilerFlavourContract {
+        override val flavourId: String = "go_jvm_enricher"
+        override val policyEligibility: PolicyEligibility = PolicyEligibility.OBSERVATIONAL_INCOMPLETE
+        override val stackFidelity: StackFidelity = StackFidelity.EXACT_JVMTI_DESCRIPTOR_AND_BCI
+        override val rawFfmContract: RawFfmContract = RawFfmContract.KERNEL_CAPTURED
+        override val legacyIoContract: LegacyIoContract = LegacyIoContract.ALL_KERNEL
+        override val virtualThreadContract: VirtualThreadContract = VirtualThreadContract.CARRIER_FRAMES_VISIBLE_UNFILTERED
+        override val retransformContract: RetransformContract = RetransformContract.NO_AGENT_CACHE
+        override val overloadNoDebug: OverloadNoDebugContract = OverloadNoDebugContract.DISAMBIGUATED
+        override val expectedProvenanceSource: String? = null
+    }
+
     public companion object {
         public val ALL: List<ProfilerFlavourContract> =
             listOf(
@@ -131,6 +144,7 @@ public sealed interface ProfilerFlavourContract {
                 ArchBStackSlot,
                 JvmtiOnly,
                 JvmtiEbpf,
+                GoJvmEnricher,
             )
     }
 }

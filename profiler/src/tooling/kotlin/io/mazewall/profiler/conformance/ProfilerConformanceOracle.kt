@@ -485,6 +485,14 @@ public fun verifyVirtualThread(
                     "got $resolvedCounts"
             }
         }
+        VirtualThreadContract.CARRIER_FRAMES_VISIBLE_UNFILTERED -> {
+            requireInvariant(vthreadFile in document.behavior.opens) {
+                "Flavour ${contract.flavourId} expected virtual-thread path '$vthreadFile' in opens=${document.behavior.opens}"
+            }
+            requireInvariant(matchingEntries.isNotEmpty()) {
+                "Flavour ${contract.flavourId} expected non-empty stack entries for virtual-thread path '$vthreadFile'"
+            }
+        }
     }
 }
 

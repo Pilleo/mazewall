@@ -43,7 +43,7 @@ class ProfilerConformanceOracleTest {
     lateinit var tempDir: Path
 
     @Test
-    fun `declares all five ADR-006 flavour contracts with distinct ids`() {
+    fun `declares all six ADR-006 flavour contracts with distinct ids`() {
         val ids = ProfilerFlavourContract.ALL.map { it.flavourId }
         assertEquals(
             listOf(
@@ -52,10 +52,11 @@ class ProfilerConformanceOracleTest {
                 "arch_b_stack_slot",
                 "jvmti_only",
                 "jvmti_ebpf",
+                "go_jvm_enricher",
             ),
             ids,
         )
-        assertEquals(5, ids.toSet().size)
+        assertEquals(6, ids.toSet().size)
     }
 
     @Test
