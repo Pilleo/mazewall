@@ -630,6 +630,7 @@ public final class io/mazewall/testing/api/TestProfiler {
 	public static final fun enterTask (J)Ljava/lang/AutoCloseable;
 	public static synthetic fun enterTask$default (JILjava/lang/Object;)Ljava/lang/AutoCloseable;
 	public static final fun isUserNotifSupported ()Z
+	public static final fun resetToIdle ()V
 	public static final fun runInTask (JLio/mazewall/platform/function/ThrowingRunnable;)V
 	public static final fun runInTask (Lio/mazewall/platform/function/ThrowingRunnable;)V
 	public static final fun shutdown ()V

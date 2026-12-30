@@ -33,12 +33,12 @@ import java.time.Duration
 @NeedsFreshJvm
 class TestProfilerPreExecLandlockKernelTest : BaseIntegrationTest() {
     @Test
-    fun `pre-exec Landlock ABI v1 seam boots --test-supervisor and runs live assertIoBoundary`() {
+    fun `pre-exec Landlock ABI v1 seam boots TestSupervisorDaemonMain --fd3 and runs live assertIoBoundary`() {
         IsolatedProcessTester.runIsolatedMethod(javaClass.name, "abiV1Body")
     }
 
     @Test
-    fun `pre-exec Landlock ABI v4 seam boots --test-supervisor and runs live assertIoBoundary`() {
+    fun `pre-exec Landlock ABI v4 seam boots TestSupervisorDaemonMain --fd3 and runs live assertIoBoundary`() {
         IsolatedProcessTester.runIsolatedMethod(javaClass.name, "abiV4Body")
     }
 
@@ -134,7 +134,7 @@ class TestProfilerPreExecLandlockKernelTest : BaseIntegrationTest() {
                                 .children()
                                 .map { it.pid() }
                                 .toList()
-                        AssertionError("Could not locate live --test-supervisor daemon child of pid=$myPid (children=$children)")
+                        AssertionError("Could not locate live TestSupervisorDaemonMain --fd3 daemon child of pid=$myPid (children=$children)")
                     }
 
             val noNewPrivs = parseStatusInt(daemonStatus, "NoNewPrivs")

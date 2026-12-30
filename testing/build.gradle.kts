@@ -79,6 +79,7 @@ dependencies {
     api(project(":enforcer"))
     api(project(":profiler"))
     compileOnly(libs.jetbrains.annotations)
+    compileOnly(libs.junit.platform.launcher)
     compileOnly(libs.kotlinxCoroutines)
 
     testImplementation(project(":test-support:shared"))
@@ -88,6 +89,7 @@ dependencies {
     testImplementation(kotlin("test"))
     testImplementation(libs.junit.jupiter.api)
     testImplementation(libs.junit.jupiter.params)
+    testImplementation(libs.junit.platform.launcher)
     testImplementation(libs.kotlinxCoroutines)
     testRuntimeOnly(libs.junit.jupiter.engine)
     testRuntimeOnly(libs.slf4j.nop)

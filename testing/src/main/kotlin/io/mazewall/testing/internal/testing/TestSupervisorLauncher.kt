@@ -168,7 +168,7 @@ internal object TestSupervisorLauncher {
             threadName = "mazewall-test-daemon-out",
         )
 
-    private fun registerShutdownHook(shutdownHook: Thread) {
+    fun registerShutdownHook(shutdownHook: Thread) {
         try {
             Runtime.getRuntime().addShutdownHook(shutdownHook)
         } catch (_: IllegalStateException) {

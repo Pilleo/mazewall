@@ -13,12 +13,34 @@ internal class SingleFlightSessionStarter<T : Any>(
 ) {
     private var startupFuture: CompletableFuture<T>? = null
 
+    internal sealed interface ShutdownAttempt<out T : Any> {
+        data object NotStarted : ShutdownAttempt<Nothing>
+
+        class Started<T : Any>(
+            val session: T?,
+        ) : ShutdownAttempt<T>
+    }
+
     fun beginShutdown(): T? =
+        when (val attempt = beginShutdownIfStarted()) {
+            ShutdownAttempt.NotStarted -> {
+                lifecycleGate.markShutdown(hadSession = false)
+                null
+            }
+            is ShutdownAttempt.Started -> attempt.session
+        }
+
+    fun beginShutdownIfStarted(): ShutdownAttempt<T> =
         synchronized(lifecycleLock) {
             val existing = sessionRef.getAndSet(null)
-            lifecycleGate.markShutdown(hadSession = existing != null || startupFuture != null)
-            startupFuture = null
-            existing
+            val hadSession = existing != null || startupFuture != null
+            if (!hadSession) {
+                ShutdownAttempt.NotStarted
+            } else {
+                lifecycleGate.markShutdown(hadSession = true)
+                startupFuture = null
+                ShutdownAttempt.Started(existing)
+            }
         }
 
     fun ensureStarted(factory: () -> T): T {

@@ -6,6 +6,7 @@ module io.mazewall.testing {
     requires static jdk.jfr;
     requires static kotlinx.coroutines.core;
     requires static org.jetbrains.annotations;
+    requires static org.junit.platform.launcher;
     requires java.logging;
     requires java.management;
 

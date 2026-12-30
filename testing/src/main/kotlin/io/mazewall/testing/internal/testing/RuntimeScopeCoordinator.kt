@@ -95,6 +95,37 @@ internal class RuntimeScopeCoordinator {
         applyMode(composed.ruleMask, composed.forwardFutex, resetFutexCounts)
     }
 
+    fun resetToIdle(
+        applyMode: (Int, Boolean, Boolean) -> Unit,
+        drainSync: () -> Unit,
+        setActiveHandler: (InspectedNotifHandler?) -> Unit,
+        clearFdTable: () -> Unit,
+    ) {
+        val current = Thread.currentThread()
+        synchronized(monitor) {
+            check(stack.isEmpty() && ownerThread == null) {
+                "Cannot call TestProfiler.resetToIdle() while a TestProfiler scope is active " +
+                    "(activeDepth=${stack.size}, ownerThread=${ownerThread?.name ?: "none"})."
+            }
+            ownerThread = current
+        }
+        val wasInterrupted = Thread.interrupted()
+        try {
+            try {
+                applyMode(0, false, true)
+                drainSync()
+            } finally {
+                setActiveHandler(null)
+                clearFdTable()
+            }
+        } finally {
+            if (wasInterrupted) {
+                Thread.currentThread().interrupt()
+            }
+            releaseOwnership(current)
+        }
+    }
+
     // SUPPRESSION-RATIONALE: [cleanup-safety] Teardown must never mask block()'s exception or skip handler restoration.
     @Suppress("TooGenericExceptionCaught")
     private fun restoreParentScope(

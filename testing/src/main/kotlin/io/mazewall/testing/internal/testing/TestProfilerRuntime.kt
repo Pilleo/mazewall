@@ -173,6 +173,11 @@ internal object TestProfilerRuntime {
     private val scopeCoordinator = RuntimeScopeCoordinator()
     private val sessionRef = AtomicReference<RuntimeSession?>(null)
     private val sessionStarter = SingleFlightSessionStarter(lifecycleLock, lifecycleGate, sessionRef) { it.enterPassThroughAndStop() }
+    private val shutdownHookHandle =
+        SessionShutdownHookHandle(
+            register = TestSupervisorLauncher::registerShutdownHook,
+            unregister = TestSupervisorLauncher::detachShutdownHook,
+        )
 
     @Volatile
     private var cachedListenerFailure: String? = null
@@ -314,8 +319,56 @@ internal object TestProfilerRuntime {
         }
     }
 
+    internal fun hasLiveSession(): Boolean = sessionRef.get() != null
+
+    internal fun shutdownIfStarted(): Boolean =
+        when (val attempt = sessionStarter.beginShutdownIfStarted()) {
+            SingleFlightSessionStarter.ShutdownAttempt.NotStarted -> false
+            is SingleFlightSessionStarter.ShutdownAttempt.Started -> {
+                finishShutdown(attempt.session)
+                true
+            }
+        }
+
+    fun resetToIdle() {
+        val session =
+            synchronized(lifecycleLock) {
+                lifecycleGate.ensureUsable()
+                sessionRef.get()
+            } ?: return
+        resetToIdle(
+            coordinator = scopeCoordinator,
+            applyMode = { mask, futex, reset -> session.setModeAndSync(mask, futex, reset) },
+            drainSync = {
+                val _ = session.queryFutexCounts(emptyList())
+            },
+            setActiveHandler = { session.activeHandler.set(it) },
+            clearFdTable = { session.fdTable.clear() },
+        )
+    }
+
+    internal fun resetToIdle(
+        coordinator: RuntimeScopeCoordinator,
+        applyMode: (Int, Boolean, Boolean) -> Unit,
+        drainSync: () -> Unit,
+        setActiveHandler: (InspectedNotifHandler?) -> Unit,
+        clearFdTable: () -> Unit,
+    ) {
+        coordinator.resetToIdle(
+            applyMode = applyMode,
+            drainSync = drainSync,
+            setActiveHandler = setActiveHandler,
+            clearFdTable = clearFdTable,
+        )
+    }
+
     fun shutdown() {
         val session = sessionStarter.beginShutdown()
+        finishShutdown(session)
+    }
+
+    private fun finishShutdown(session: RuntimeSession?) {
+        shutdownHookHandle.uninstall()
         session?.enterPassThroughAndStop()
         LiveStackCorrelator.stopSamplerForShutdown()
     }
@@ -349,10 +402,15 @@ internal object TestProfilerRuntime {
                     supervisor.retire()
                 }
             }
+        val runtimeHook =
+            Thread {
+                shutdown()
+            }.apply { name = "mazewall-test-prof-runtime-shutdown" }
+        shutdownHookHandle.install(runtimeHook)
         TestSupervisorLauncher.detachShutdownHook(supervisor.shutdownHook)
         return ResourceRetirement.runWithRollback(
             action = {
-                val session = RuntimeSession(supervisor, inspector, clientFd)
+                val session = RuntimeSession(supervisor, inspector, clientFd, runtimeHook, shutdownHookHandle)
                 for (tid in LiveStackCorrelator.discoverJvmHousekeepingTids()) {
                     session.enqueueCommand(SupervisorCommand.RegisterBypassTid(tid, enabled = true))
                 }
@@ -360,6 +418,7 @@ internal object TestProfilerRuntime {
                 session
             },
             rollback = {
+                shutdownHookHandle.uninstall(runtimeHook)
                 val stopped = inspector.stopAndJoin()
                 if (stopped && clientFd.isLiveForIo()) clientFd.close(native.fileSystem)
                 // Keep daemon alive via ParentPidfd after TSYNC install so listenerFd never closes (avoids ENOSYS).
@@ -682,7 +741,7 @@ private fun transferListenerAndAwaitAck(
     var committed = false
     try {
         check(SupervisorSocketUtils.sendDescriptor(clientFd, listenerFd, native.networking)) {
-            "Failed to send listenerFd via SCM_RIGHTS to --test-supervisor"
+            "Failed to send listenerFd via SCM_RIGHTS to TestSupervisorDaemonMain --fd3"
         }
         if (listenerFd.isLiveForIo()) listenerFd.close(native.fileSystem)
         awaitReadyAck(native, clientFd)
@@ -720,45 +779,4 @@ private class TsyncHandshakeState {
     val command: AtomicInteger = AtomicInteger(TSYNC_CMD_WAIT)
     val tsyncOutcome: AtomicLong = AtomicLong(Long.MIN_VALUE)
     val failure: AtomicReference<Throwable?> = AtomicReference(null)
-}
-
-private class RuntimeSession(
-    private val supervisor: LaunchedTestSupervisor,
-    private val inspector: TestInspectorBridge,
-    private val clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
-) {
-    val activeHandler: AtomicReference<InspectedNotifHandler?> get() = inspector.activeHandler
-    val fdTable: FdDescriptorTable get() = inspector.fdTable
-
-    fun enqueueCommand(cmd: SupervisorCommand) {
-        inspector.enqueueCommand(cmd)
-    }
-
-    fun setModeAndSync(
-        ruleMask: Int,
-        forwardFutex: Boolean,
-        resetFutexCounts: Boolean,
-    ) {
-        inspector.enqueueCommand(SupervisorCommand.SetMode(ruleMask, forwardFutex, resetFutexCounts))
-        val _ = queryFutexCounts(emptyList())
-    }
-
-    fun queryFutexCounts(tids: List<Int>): Map<Int, Long> {
-        val reqId = sessionRequestIds.getAndIncrement()
-        val future = inspector.submitFutexQuery(reqId, tids)
-        return future.get(SESSION_COMMAND_SYNC_TIMEOUT_SEC, TimeUnit.SECONDS)
-    }
-
-    fun enterPassThroughAndStop() {
-        inspector.enqueueCommand(SupervisorCommand.EnterPassThrough)
-        val stopped = inspector.stopAndJoin()
-        if (stopped && clientFd.isLiveForIo()) clientFd.close(LinuxNative.snapshot().fileSystem)
-        // Keep daemon alive via ParentPidfd until JVM exits so TSYNC filter never sees ENOSYS.
-        val _ = supervisor
-    }
-
-    private companion object {
-        private const val SESSION_COMMAND_SYNC_TIMEOUT_SEC = 10L
-        private val sessionRequestIds = AtomicLong(1L)
-    }
 }

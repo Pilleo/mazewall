@@ -445,11 +445,24 @@ public object TestProfiler {
         )
 
     /**
-     * Transitions the shared `--test-supervisor` daemon to pass-through mode and stops helper threads.
+     * Resets the active supervisor session back to idle pass-through mode so subsequent test classes
+     * in the same JVM fork can reuse the already-installed `TSYNC` filter and daemon.
+     *
+     * No-op when no supervisor session has been started yet. Throws [IllegalStateException] if called
+     * while a `TestProfiler` scope is active or after terminal [shutdown].
+     */
+    @JvmStatic
+    public fun resetToIdle() {
+        TestProfilerRuntime.resetToIdle()
+    }
+
+    /**
+     * Transitions the shared `TestSupervisorDaemonMain --fd3` daemon to pass-through mode and stops helper threads.
      * The daemon stays alive via `ParentPidfd` until JVM exit so any installed `TSYNC` filter remains valid.
      *
-     * Call at most once per JVM (for example, in `@AfterAll`). Once a session has been installed and shut down,
-     * subsequent `TestProfiler` assertion calls in the same JVM fail fast with [IllegalStateException].
+     * Invoked automatically at JUnit test-plan finish (via `TestProfilerTestPlanCleanupListener`) with a JVM
+     * shutdown-hook fallback. May also be called explicitly at most once per JVM; once a session has been
+     * installed and shut down, subsequent `TestProfiler` calls in the same JVM fail fast with [IllegalStateException].
      */
     @JvmStatic
     public fun shutdown() {

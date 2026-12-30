@@ -125,19 +125,15 @@ class JdbcTestProfilerExampleTest {
             // 3A: Mid-transaction -ECONNRESET fault injection nested inside assertIoBoundary with retry durability proof.
             verifyMidTxEconnresetRetry(dbPort, txRequired, jdbc)
         } finally {
-            try {
-                shutdownExecutor(asyncPool)
-                shutdownExecutor(sequentialPool)
-                shutdownExecutor(racePool)
-                closeIgnoringException { singleConnPool.close() }
-                closeIgnoringException { hikari.close() }
-                closeIgnoringException { httpClient.close() }
-                closeIgnoringException { httpServer.stop(0) }
-                closeIgnoringException { h2Server.stop() }
-                closeIgnoringException { Files.deleteIfExists(orphanFile) }
-            } finally {
-                TestProfiler.shutdown()
-            }
+            shutdownExecutor(asyncPool)
+            shutdownExecutor(sequentialPool)
+            shutdownExecutor(racePool)
+            closeIgnoringException { singleConnPool.close() }
+            closeIgnoringException { hikari.close() }
+            closeIgnoringException { httpClient.close() }
+            closeIgnoringException { httpServer.stop(0) }
+            closeIgnoringException { h2Server.stop() }
+            closeIgnoringException { Files.deleteIfExists(orphanFile) }
         }
     }
 
