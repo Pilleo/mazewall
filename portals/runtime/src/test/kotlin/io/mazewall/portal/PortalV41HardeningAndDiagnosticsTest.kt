@@ -181,7 +181,7 @@ internal class PortalV41HardeningAndDiagnosticsTest {
         val pdfboxJar = writePlainJar(libDir.resolve("pdfbox-3.0.4.jar"), "org/apache/pdfbox/PdfBox.txt", "pdf")
         val helperJar = writePlainJar(libDir.resolve("helper-1.2.jar"), "com/example/Helper.txt", "helper")
         val secretHostJar = writePlainJar(libDir.resolve("secret-host-9.9.jar"), "com/example/Secret.txt", "secret")
-        val runtimeModules = PortalClasspath.discoverRuntimeModules()
+        val runtimeModules = discoverOrSynthesizeRuntimeModules(tempDir.resolve("synthetic-modules"))
 
         URLClassLoader(
             arrayOf(
@@ -213,7 +213,7 @@ internal class PortalV41HardeningAndDiagnosticsTest {
     ) {
         val markerProp = "mazewall.test.v41.clinit.marker"
         System.clearProperty(markerProp)
-        val runtimeModules = PortalClasspath.discoverRuntimeModules()
+        val runtimeModules = discoverOrSynthesizeRuntimeModules(tempDir.resolve("synthetic-modules"))
 
         // 1. Multi-module Maven: api/target/classes (contract) + impl/target/classes (impl + worker-deps.txt) + impl/target/test-classes
         val apiClasses = Files.createDirectories(tempDir.resolve("api/target/classes"))
@@ -369,7 +369,12 @@ internal class PortalV41HardeningAndDiagnosticsTest {
             )
         assertTrue(Files.isRegularFile(devSnapshot, NOFOLLOW_LINKS))
 
-        val runtimeModules = PortalClasspath.discoverRuntimeModules(PortalContainmentPolicy.CrossPlatformDevOnly, symlinkCache)
+        val runtimeModules =
+            discoverOrSynthesizeRuntimeModules(
+                dir = tempDir.resolve("synthetic-modules"),
+                containmentPolicy = PortalContainmentPolicy.CrossPlatformDevOnly,
+                cacheDirectory = symlinkCache,
+            )
         val devResolved =
             PortalClasspath.resolve(
                 contract = SamplePortalContract::class.java,
@@ -393,7 +398,7 @@ internal class PortalV41HardeningAndDiagnosticsTest {
     fun `validation ordering reports CrossPlatformDevOnly cgroup rejection before missing cgroupRoot and strict throws PortalCgroupUnavailableException`(
         @TempDir tempDir: Path,
     ) {
-        val runtimeModules = PortalClasspath.discoverRuntimeModules()
+        val runtimeModules = discoverOrSynthesizeRuntimeModules(tempDir.resolve("synthetic-modules"))
         val handlerJar = writePlainJar(tempDir.resolve("raw-handler.jar"), "x/Y.txt", "ok")
         val cgroupProfile =
             PortalWorkerProfile(
