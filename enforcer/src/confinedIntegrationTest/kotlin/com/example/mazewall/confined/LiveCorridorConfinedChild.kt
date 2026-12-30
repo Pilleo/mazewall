@@ -21,6 +21,8 @@ import java.io.IOException
 import java.io.RandomAccessFile
 import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.Linker
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -233,7 +235,15 @@ object LiveCorridorWriteParityChild {
             path: Path,
             content: String,
         ): String {
-            Files.writeString(path, content)
+            FileChannel
+                .open(
+                    path,
+                    StandardOpenOption.CREATE,
+                    StandardOpenOption.WRITE,
+                    StandardOpenOption.TRUNCATE_EXISTING,
+                ).use { ch ->
+                    ch.write(ByteBuffer.wrap(content.toByteArray(StandardCharsets.UTF_8)))
+                }
             return "WRITE_OK"
         }
 
@@ -258,7 +268,7 @@ object LiveCorridorWriteParityChild {
         }
 
         private fun readOnlyOpenForWrite(path: Path): String {
-            Files.newByteChannel(path, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { }
+            FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { }
             return "UNEXPECTED_ALLOW"
         }
 

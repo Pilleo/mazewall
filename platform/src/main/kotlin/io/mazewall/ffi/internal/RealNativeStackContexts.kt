@@ -664,8 +664,8 @@ public class RealNativeStackContexts private constructor(
             val matchArguments = resolveOptionalMatchHandle(lookup) { symbol, fnDescriptor -> linker.downcallHandle(symbol, fnDescriptor) }
             val transport = MethodHandleLiveNativeTransport(info, lifecycle, copy, matchArguments)
             val binding = Binding(arena, lookup, transport)
-            val mask = routeBindingMask(identity.routeSubset())
-            readInfo(binding, process, mask)
+            val routeMask = routeBindingMask(identity.routeSubset())
+            val mask = readCheckedInfoMask(binding, process, routeMask)
             return RealNativeStackContexts(binding, runtime, process, JniBridge, mask)
         }
 
@@ -759,10 +759,26 @@ public class RealNativeStackContexts private constructor(
             process: ProcessIdentity,
             mask: Int,
         ) {
+            check(readInfoInternal(binding, process) { reported -> reported == mask } == mask)
+        }
+
+        private fun readCheckedInfoMask(
+            binding: Binding,
+            process: ProcessIdentity,
+            routeMask: Int,
+        ): Int =
+            readInfoInternal(binding, process) { reported ->
+                reported == routeMask || (routeMask == (OPEN0_BINDING or OPENAT0_BINDING) && reported == ALL_BINDINGS)
+            }
+
+        private fun readInfoInternal(
+            binding: Binding,
+            process: ProcessIdentity,
+            acceptMask: (Int) -> Boolean,
+        ): Int =
             try {
                 NativeArena.ofConfined().use { nativeArena ->
-                    val arena = nativeArena.unwrap
-                    val output = arena.allocate(LiveStackLayouts.info)
+                    val output = nativeArena.unwrap.allocate(LiveStackLayouts.info)
                     val raw = binding.transport.info(output, LiveStackLayouts.infoBytes)
                     val reason = header(output, LiveStackLayouts.infoBytes, raw)
                     LiveStackProtocolCodec.nativeCheck(LiveStackProtocolCodec.legalInfoPair(raw, reason))
@@ -770,27 +786,13 @@ public class RealNativeStackContexts private constructor(
                         LiveStackProtocolCodec.zeroPayload(output)
                         throw NativeRefusal(LiveStackProtocolCodec.failure(raw, reason))
                     }
-                    LiveStackProtocolCodec.validateInfoPayload(output, process, mask)
+                    val reported = output.get(JAVA_INT, LiveStackLayouts.infoBindings)
+                    LiveStackProtocolCodec.nativeCheck(acceptMask(reported))
+                    LiveStackProtocolCodec.validateInfoPayload(output, process, reported)
+                    reported
                 }
             } finally {
                 Reference.reachabilityFence(binding)
             }
-        }
     }
-}
-
-@MazewallInternal
-public interface LiveStackBridge {
-    public fun enroll(
-        installation: Long,
-        owners: Array<Class<*>>,
-        methods: Array<Executable>,
-    ): LongArray
-
-    public fun checkSeal(
-        installation: Long,
-        generation: Long,
-    )
-
-    public fun prepareWorker()
 }
