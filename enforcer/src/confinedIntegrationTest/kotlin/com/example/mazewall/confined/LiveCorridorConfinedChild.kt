@@ -15,6 +15,7 @@ import io.mazewall.enforcer.api.execution.DrainReport
 import io.mazewall.enforcer.api.execution.LiveCorridorBootstrap
 import io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionStatus
 import io.mazewall.enforcer.api.execution.PreparedOperationResources
+import java.io.ByteArrayOutputStream
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
@@ -188,13 +189,25 @@ object LiveCorridorConfinedChild {
 
 /** Target child process verifying full file-open parity (FIS, FOS, RAF, NIO write) across readRoot and writeRoot. */
 object LiveCorridorWriteParityChild {
+    private const val NON_BMP_FILE_NAME = "nonbmp-\uD83D\uDD12.txt"
+    private const val NON_BMP_NIO_FILE_NAME = "nonbmp-nio-\uD83D\uDD12.txt"
+    private const val CONCURRENT_WORKERS = 4
+    private const val CONCURRENT_ROUNDS = 4
+
     enum class Mode {
         FIS_READ_OK,
         RAF_READ_OK,
         NIO_WRITE_OK,
         FOS_WRITE_OK,
         RAF_WRITE_OK,
+        FOS_APPEND_OK,
+        RAF_RWS_OK,
+        RAF_RWD_OK,
+        NON_BMP_READ_WRITE_OK,
+        CONCURRENT_WRITE_STRESS,
+        READ_CORRIDOR_SEED_OK,
         READ_CORRIDOR_WRITE_DENIED,
+        NON_BMP_FIS_UPCALL_DENIED,
         UNENROLLED_WRITE_DENIED,
         OUTSIDE_WRITE_DENIED,
         SYMLINK_WRITE_DENIED,
@@ -205,6 +218,9 @@ object LiveCorridorWriteParityChild {
         private val readRoot: Path,
         private val writeRoot: Path,
         private val outsideFile: Path,
+        private val workerId: Int = 0,
+        private val round: Int = 0,
+        private val barrier: CountDownLatch? = null,
     ) : Callable<String> {
         override fun call(): String =
             when (mode) {
@@ -213,9 +229,41 @@ object LiveCorridorWriteParityChild {
                 Mode.NIO_WRITE_OK -> writeWithNio(writeRoot.resolve("nio.txt"), "nio-ok")
                 Mode.FOS_WRITE_OK -> writeWithFos(writeRoot.resolve("fos.txt"), "fos-ok")
                 Mode.RAF_WRITE_OK -> writeWithRaf(writeRoot.resolve("raf.txt"), "raf-ok")
+                Mode.FOS_APPEND_OK -> {
+                    val target = writeRoot.resolve("fos-append.txt")
+                    appendWithFos(target, "first:")
+                    appendWithFos(target, "second")
+                }
+                Mode.RAF_RWS_OK -> writeWithRafSync(writeRoot.resolve("raf-rws.txt"), "rws-ok")
+                Mode.RAF_RWD_OK -> writeWithRafDsync(writeRoot.resolve("raf-rwd.txt"), "rwd-ok")
+                Mode.NON_BMP_READ_WRITE_OK -> {
+                    val src = readRoot.resolve(NON_BMP_FILE_NAME)
+                    check(readOnlyOpenForWrite(src, write = false) == "nonbmp-ok") { "NIO non-BMP read mismatch" }
+                    writeWithNio(writeRoot.resolve(NON_BMP_NIO_FILE_NAME), "nonbmp-nio-ok")
+                }
+                Mode.CONCURRENT_WRITE_STRESS -> {
+                    barrier?.let {
+                        it.countDown()
+                        check(it.await(10, TimeUnit.SECONDS)) { "concurrent write barrier timed out" }
+                    }
+                    val tag = "w$workerId-r$round"
+                    appendWithFos(writeRoot.resolve("concurrent-append.txt"), "$tag\n")
+                    writeWithRafSync(writeRoot.resolve("concurrent-rws-$tag.txt"), "rws-$tag")
+                    writeWithRafDsync(writeRoot.resolve("concurrent-rwd-$tag.txt"), "rwd-$tag")
+                    writeWithNio(writeRoot.resolve("concurrent-nio-$tag.txt"), "nio-$tag")
+                }
+                Mode.READ_CORRIDOR_SEED_OK -> readOnlyOpenForWrite(readRoot.resolve("allowed.txt"), write = false)
                 Mode.READ_CORRIDOR_WRITE_DENIED ->
                     try {
-                        readOnlyOpenForWrite(writeRoot.resolve("bad-read-write.txt"))
+                        readOnlyOpenForWrite(writeRoot.resolve("bad-read-write.txt"), write = true)
+                    } catch (_: IOException) {
+                        "DENIED_IO"
+                    } catch (_: SecurityException) {
+                        "DENIED_IO"
+                    }
+                Mode.NON_BMP_FIS_UPCALL_DENIED ->
+                    try {
+                        readWithFis(readRoot.resolve(NON_BMP_FILE_NAME))
                     } catch (_: IOException) {
                         "DENIED_IO"
                     } catch (_: SecurityException) {
@@ -285,6 +333,16 @@ object LiveCorridorWriteParityChild {
             return "WRITE_OK"
         }
 
+        private fun appendWithFos(
+            path: Path,
+            content: String,
+        ): String {
+            FileOutputStream(path.toFile(), true).use { output ->
+                output.write(content.toByteArray(StandardCharsets.UTF_8))
+            }
+            return "WRITE_OK"
+        }
+
         private fun writeWithRaf(
             path: Path,
             content: String,
@@ -295,7 +353,44 @@ object LiveCorridorWriteParityChild {
             return "WRITE_OK"
         }
 
-        private fun readOnlyOpenForWrite(path: Path): String {
+        private fun writeWithRafSync(
+            path: Path,
+            content: String,
+        ): String {
+            RandomAccessFile(path.toFile(), "rws").use { raf ->
+                raf.write(content.toByteArray(StandardCharsets.UTF_8))
+            }
+            return "WRITE_OK"
+        }
+
+        private fun writeWithRafDsync(
+            path: Path,
+            content: String,
+        ): String {
+            RandomAccessFile(path.toFile(), "rwd").use { raf ->
+                raf.write(content.toByteArray(StandardCharsets.UTF_8))
+            }
+            return "WRITE_OK"
+        }
+
+        private fun readOnlyOpenForWrite(
+            path: Path,
+            write: Boolean,
+        ): String {
+            if (!write) {
+                FileChannel.open(path, StandardOpenOption.READ).use { ch ->
+                    val out = ByteArrayOutputStream()
+                    val buf = ByteBuffer.allocate(256)
+                    while (ch.read(buf) >= 0) {
+                        buf.flip()
+                        val chunk = ByteArray(buf.remaining())
+                        buf.get(chunk)
+                        out.write(chunk)
+                        buf.clear()
+                    }
+                    return out.toString(StandardCharsets.UTF_8)
+                }
+            }
             FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { }
             return "UNEXPECTED_ALLOW"
         }
@@ -308,6 +403,27 @@ object LiveCorridorWriteParityChild {
 
     @JvmStatic
     fun main(args: Array<String>) {
+        if (args.size == 3 && args[0] == "--seed-only") {
+            val readRoot = Path.of(args[1]).toRealPath()
+            val writeRoot = Path.of(args[2]).toRealPath()
+            val unusedOutside = writeRoot.resolve("unused-outside.txt")
+            for (mode in listOf(
+                Mode.FIS_READ_OK,
+                Mode.RAF_READ_OK,
+                Mode.READ_CORRIDOR_SEED_OK,
+                Mode.NIO_WRITE_OK,
+                Mode.FOS_WRITE_OK,
+                Mode.RAF_WRITE_OK,
+                Mode.FOS_APPEND_OK,
+                Mode.RAF_RWS_OK,
+                Mode.RAF_RWD_OK,
+            )) {
+                (ParityOperation(mode, readRoot, writeRoot, unusedOutside) as Callable<*>).call()
+            }
+            println("MODE_B_PARITY_SEED_ONLY_OK")
+            return
+        }
+
         check(args.size == 4) { "expected <agentPath> <readRoot> <writeRoot> <outsideFile>" }
         val agent = Path.of(args[0]).toRealPath()
         val readRoot = Path.of(args[1]).toRealPath()
@@ -347,7 +463,7 @@ object LiveCorridorWriteParityChild {
             val doc = OperationPolicyDocument(binding, CanonicalPolicyArtifact.worker(policy), emptySet(), emptyMap())
             val reviewed = ReviewedOperationArtifact.load(doc.toJson(), TrustedPolicyReview("confined-e2e", doc.sha256(), emptySet()), binding)
             val reviewedPlan = LiveCorridorBootstrap.loadPinnedReviewedPlan(owner)
-            val domain = owner.prepareDomain(runtime, policy, reviewed, DomainLimits(2, 8), resources, reviewedPlan)
+            val domain = owner.prepareDomain(runtime, policy, reviewed, DomainLimits(CONCURRENT_WORKERS, 16), resources, reviewedPlan)
 
             fun runMode(mode: Mode): String {
                 val future = runtime.submit(domain, ParityOperation(mode, readRoot, writeRoot, outsideFile))
@@ -361,10 +477,40 @@ object LiveCorridorWriteParityChild {
             check(runMode(Mode.NIO_WRITE_OK) == "WRITE_OK") { "NIO write failed" }
             check(runMode(Mode.FOS_WRITE_OK) == "WRITE_OK") { "FOS write failed" }
             check(runMode(Mode.RAF_WRITE_OK) == "WRITE_OK") { "RAF write failed" }
+            check(runMode(Mode.FOS_APPEND_OK) == "WRITE_OK") { "FOS append failed" }
+            check(runMode(Mode.RAF_RWS_OK) == "WRITE_OK") { "RAF rws write failed" }
+            check(runMode(Mode.RAF_RWD_OK) == "WRITE_OK") { "RAF rwd write failed" }
+            check(runMode(Mode.NON_BMP_READ_WRITE_OK) == "WRITE_OK") { "Non-BMP read/write failed" }
             println("MODE_B_PARITY_POSITIVE_OK")
+
+            for (round in 0 until CONCURRENT_ROUNDS) {
+                val barrier = CountDownLatch(CONCURRENT_WORKERS)
+                val futures =
+                    (0 until CONCURRENT_WORKERS).map { workerId ->
+                        runtime.submit(
+                            domain,
+                            ParityOperation(
+                                Mode.CONCURRENT_WRITE_STRESS,
+                                readRoot,
+                                writeRoot,
+                                outsideFile,
+                                workerId = workerId,
+                                round = round,
+                                barrier = barrier,
+                            ),
+                        )
+                    }
+                futures.forEachIndexed { workerId, future ->
+                    val outcome = future.result().toCompletableFuture().get(10, TimeUnit.SECONDS) as String
+                    future.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS)
+                    check(outcome == "WRITE_OK") { "Concurrent write failed for w$workerId-r$round: $outcome" }
+                }
+            }
+            println("MODE_B_PARITY_CONCURRENT_OK")
 
             for (denied in listOf(
                 Mode.READ_CORRIDOR_WRITE_DENIED,
+                Mode.NON_BMP_FIS_UPCALL_DENIED,
                 Mode.UNENROLLED_WRITE_DENIED,
                 Mode.OUTSIDE_WRITE_DENIED,
                 Mode.SYMLINK_WRITE_DENIED,
@@ -388,6 +534,42 @@ object LiveCorridorWriteParityChild {
                 }
             }
         }
+        verifyWrittenFiles(writeRoot, outsideFile)
+        println("MODE_B_PARITY_FILES_VERIFIED_OK")
         println("MODE_B_PARITY_OK")
+    }
+
+    private fun verifyWrittenFiles(
+        writeRoot: Path,
+        outsideFile: Path,
+    ) {
+        check(Files.readString(writeRoot.resolve("nio.txt")) == "nio-ok") { "nio.txt mismatch" }
+        check(Files.readString(writeRoot.resolve("fos.txt")) == "fos-ok") { "fos.txt mismatch" }
+        check(Files.readString(writeRoot.resolve("raf.txt")) == "raf-ok") { "raf.txt mismatch" }
+        check(Files.readString(writeRoot.resolve("fos-append.txt")) == "first:second") { "fos-append.txt mismatch" }
+        check(Files.readString(writeRoot.resolve("raf-rws.txt")) == "rws-ok") { "raf-rws.txt mismatch" }
+        check(Files.readString(writeRoot.resolve("raf-rwd.txt")) == "rwd-ok") { "raf-rwd.txt mismatch" }
+        check(Files.readString(writeRoot.resolve(NON_BMP_NIO_FILE_NAME)) == "nonbmp-nio-ok") { "nonbmp nio mismatch" }
+        val expectedLines =
+            (0 until CONCURRENT_WORKERS)
+                .flatMap { w -> (0 until CONCURRENT_ROUNDS).map { r -> "w$w-r$r" } }
+                .sorted()
+        val actualLines =
+            Files
+                .readAllLines(writeRoot.resolve("concurrent-append.txt"))
+                .filter { it.isNotEmpty() }
+                .sorted()
+        check(actualLines == expectedLines) { "concurrent-append.txt mismatch: expected=$expectedLines actual=$actualLines" }
+        for (w in 0 until CONCURRENT_WORKERS) {
+            for (r in 0 until CONCURRENT_ROUNDS) {
+                val tag = "w$w-r$r"
+                check(Files.readString(writeRoot.resolve("concurrent-rws-$tag.txt")) == "rws-$tag") { "concurrent-rws-$tag.txt mismatch" }
+                check(Files.readString(writeRoot.resolve("concurrent-rwd-$tag.txt")) == "rwd-$tag") { "concurrent-rwd-$tag.txt mismatch" }
+                check(Files.readString(writeRoot.resolve("concurrent-nio-$tag.txt")) == "nio-$tag") { "concurrent-nio-$tag.txt mismatch" }
+            }
+        }
+        check(Files.readString(outsideFile) == "forbidden") { "outside.txt was modified" }
+        check(!Files.exists(writeRoot.resolve("bad-read-write.txt"))) { "bad-read-write.txt should not exist" }
+        check(!Files.exists(writeRoot.resolve("unenrolled.txt"))) { "unenrolled.txt should not exist" }
     }
 }

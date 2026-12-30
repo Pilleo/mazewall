@@ -324,6 +324,7 @@ class LiveCorridorConfinedIntegrationTest {
             val readRoot = Files.createDirectories(work.resolve("read-root")).toRealPath()
             val writeRoot = Files.createDirectories(work.resolve("write-root")).toRealPath()
             Files.writeString(readRoot.resolve("allowed.txt"), "mode-b-ok")
+            Files.writeString(readRoot.resolve("nonbmp-\uD83D\uDD12.txt"), "nonbmp-ok")
             val outsideFile = Files.writeString(work.resolve("outside.txt"), "forbidden").toRealPath()
             Files.createSymbolicLink(writeRoot.resolve("escape.txt"), outsideFile)
 
@@ -398,11 +399,35 @@ class LiveCorridorConfinedIntegrationTest {
             val result = runChild(targetCmd, work)
             assertEquals(0, result.exitCode, "Live Corridor write parity child failed: ${result.output}")
             assertTrue(result.output.contains("MODE_B_PARITY_POSITIVE_OK"), result.output)
+            assertTrue(result.output.contains("MODE_B_PARITY_CONCURRENT_OK"), result.output)
             assertTrue(result.output.contains("MODE_B_PARITY_NEGATIVE_OK"), result.output)
+            assertTrue(result.output.contains("MODE_B_PARITY_FILES_VERIFIED_OK"), result.output)
             assertTrue(result.output.contains("MODE_B_PARITY_OK"), result.output)
             assertEquals("nio-ok", Files.readString(writeRoot.resolve("nio.txt")))
             assertEquals("fos-ok", Files.readString(writeRoot.resolve("fos.txt")))
             assertEquals("raf-ok", Files.readString(writeRoot.resolve("raf.txt")))
+            assertEquals("first:second", Files.readString(writeRoot.resolve("fos-append.txt")))
+            assertEquals("rws-ok", Files.readString(writeRoot.resolve("raf-rws.txt")))
+            assertEquals("rwd-ok", Files.readString(writeRoot.resolve("raf-rwd.txt")))
+            assertEquals("nonbmp-nio-ok", Files.readString(writeRoot.resolve("nonbmp-nio-\uD83D\uDD12.txt")))
+            val expectedLines =
+                (0 until 4)
+                    .flatMap { w -> (0 until 4).map { r -> "w$w-r$r" } }
+                    .sorted()
+            val actualLines =
+                Files
+                    .readAllLines(writeRoot.resolve("concurrent-append.txt"))
+                    .filter { it.isNotEmpty() }
+                    .sorted()
+            assertEquals(expectedLines, actualLines)
+            for (w in 0 until 4) {
+                for (r in 0 until 4) {
+                    val tag = "w$w-r$r"
+                    assertEquals("rws-$tag", Files.readString(writeRoot.resolve("concurrent-rws-$tag.txt")))
+                    assertEquals("rwd-$tag", Files.readString(writeRoot.resolve("concurrent-rwd-$tag.txt")))
+                    assertEquals("nio-$tag", Files.readString(writeRoot.resolve("concurrent-nio-$tag.txt")))
+                }
+            }
             assertEquals("forbidden", Files.readString(outsideFile))
             assertFalse(Files.exists(writeRoot.resolve("bad-read-write.txt")))
             assertFalse(Files.exists(writeRoot.resolve("unenrolled.txt")))
@@ -463,47 +488,36 @@ class LiveCorridorConfinedIntegrationTest {
                 ),
                 LiveCorridorAccess.READ,
             )
-        val rafRead =
-            LiveCorridorEntry(
-                LiveCorridorRoute.RAF_OPEN0,
-                listOf(
-                    LiveCorridorRoute.RAF_OPEN0.boundaryFrame(),
-                    LiveCorridorFrame("java.io.RandomAccessFile", "open", "(Ljava/lang/String;I)V"),
-                    LiveCorridorFrame("java.io.RandomAccessFile", "<init>", "(Ljava/io/File;Ljava/lang/String;Z)V"),
-                    LiveCorridorFrame("java.io.RandomAccessFile", "<init>", "(Ljava/io/File;Ljava/lang/String;)V"),
-                    LiveCorridorFrame(opOwner, "readWithRaf", "(Ljava/nio/file/Path;)Ljava/lang/String;"),
-                    callString,
-                    entry,
-                ),
-                LiveCorridorAccess.READ,
-            )
+        val rafRead = rafCorridorEntry(opOwner, "readWithRaf", "(Ljava/nio/file/Path;)Ljava/lang/String;", LiveCorridorAccess.READ, callString, entry)
         val rafWrite =
-            LiveCorridorEntry(
-                LiveCorridorRoute.RAF_OPEN0,
-                listOf(
-                    LiveCorridorRoute.RAF_OPEN0.boundaryFrame(),
-                    LiveCorridorFrame("java.io.RandomAccessFile", "open", "(Ljava/lang/String;I)V"),
-                    LiveCorridorFrame("java.io.RandomAccessFile", "<init>", "(Ljava/io/File;Ljava/lang/String;Z)V"),
-                    LiveCorridorFrame("java.io.RandomAccessFile", "<init>", "(Ljava/io/File;Ljava/lang/String;)V"),
-                    LiveCorridorFrame(opOwner, "writeWithRaf", "(Ljava/nio/file/Path;Ljava/lang/String;)Ljava/lang/String;"),
-                    callString,
-                    entry,
-                ),
+            rafCorridorEntry(
+                opOwner,
+                "writeWithRaf",
+                "(Ljava/nio/file/Path;Ljava/lang/String;)Ljava/lang/String;",
                 LiveCorridorAccess.WRITE,
+                callString,
+                entry,
             )
-        val fosWrite =
-            LiveCorridorEntry(
-                LiveCorridorRoute.FOS_OPEN0,
-                listOf(
-                    LiveCorridorRoute.FOS_OPEN0.boundaryFrame(),
-                    LiveCorridorFrame("java.io.FileOutputStream", "open", "(Ljava/lang/String;Z)V"),
-                    LiveCorridorFrame("java.io.FileOutputStream", "<init>", "(Ljava/io/File;Z)V"),
-                    LiveCorridorFrame(opOwner, "writeWithFos", "(Ljava/nio/file/Path;Ljava/lang/String;)Ljava/lang/String;"),
-                    callString,
-                    entry,
-                ),
+        val rafRws =
+            rafCorridorEntry(
+                opOwner,
+                "writeWithRafSync",
+                "(Ljava/nio/file/Path;Ljava/lang/String;)Ljava/lang/String;",
                 LiveCorridorAccess.WRITE,
+                callString,
+                entry,
             )
+        val rafRwd =
+            rafCorridorEntry(
+                opOwner,
+                "writeWithRafDsync",
+                "(Ljava/nio/file/Path;Ljava/lang/String;)Ljava/lang/String;",
+                LiveCorridorAccess.WRITE,
+                callString,
+                entry,
+            )
+        val fosWrite = fosCorridorEntry(opOwner, "writeWithFos", callString, entry)
+        val fosAppend = fosCorridorEntry(opOwner, "appendWithFos", callString, entry)
         val nioWrite =
             LiveCorridorEntry(
                 LiveCorridorRoute.OPEN0,
@@ -520,7 +534,7 @@ class LiveCorridorConfinedIntegrationTest {
                 LiveCorridorRoute.OPEN0,
                 open0Tail +
                     listOf(
-                        LiveCorridorFrame(opOwner, "readOnlyOpenForWrite", "(Ljava/nio/file/Path;)Ljava/lang/String;"),
+                        LiveCorridorFrame(opOwner, "readOnlyOpenForWrite", "(Ljava/nio/file/Path;Z)Ljava/lang/String;"),
                         callString,
                         entry,
                     ),
@@ -531,9 +545,50 @@ class LiveCorridorConfinedIntegrationTest {
             provenance = LiveCorridorProvenance("confined-write-parity", "operator-reviewed; raw observational telemetry is never authorizing"),
             entry = entry,
             pinnedArtifacts = listOf(PinnedPlanArtifact("app_fixture", appSha, appJar.toRealPath().toString())),
-            corridors = listOf(fisRead, rafRead, rafWrite, fosWrite, nioWrite, readCorridorAttemptingWrite),
+            corridors = listOf(fisRead, rafRead, rafWrite, rafRws, rafRwd, fosWrite, fosAppend, nioWrite, readCorridorAttemptingWrite),
         )
     }
+
+    private fun rafCorridorEntry(
+        opOwner: String,
+        methodName: String,
+        descriptor: String,
+        access: LiveCorridorAccess,
+        callString: LiveCorridorFrame,
+        entry: LiveCorridorFrame,
+    ): LiveCorridorEntry =
+        LiveCorridorEntry(
+            LiveCorridorRoute.RAF_OPEN0,
+            listOf(
+                LiveCorridorRoute.RAF_OPEN0.boundaryFrame(),
+                LiveCorridorFrame("java.io.RandomAccessFile", "open", "(Ljava/lang/String;I)V"),
+                LiveCorridorFrame("java.io.RandomAccessFile", "<init>", "(Ljava/io/File;Ljava/lang/String;Z)V"),
+                LiveCorridorFrame("java.io.RandomAccessFile", "<init>", "(Ljava/io/File;Ljava/lang/String;)V"),
+                LiveCorridorFrame(opOwner, methodName, descriptor),
+                callString,
+                entry,
+            ),
+            access,
+        )
+
+    private fun fosCorridorEntry(
+        opOwner: String,
+        methodName: String,
+        callString: LiveCorridorFrame,
+        entry: LiveCorridorFrame,
+    ): LiveCorridorEntry =
+        LiveCorridorEntry(
+            LiveCorridorRoute.FOS_OPEN0,
+            listOf(
+                LiveCorridorRoute.FOS_OPEN0.boundaryFrame(),
+                LiveCorridorFrame("java.io.FileOutputStream", "open", "(Ljava/lang/String;Z)V"),
+                LiveCorridorFrame("java.io.FileOutputStream", "<init>", "(Ljava/io/File;Z)V"),
+                LiveCorridorFrame(opOwner, methodName, "(Ljava/nio/file/Path;Ljava/lang/String;)Ljava/lang/String;"),
+                callString,
+                entry,
+            ),
+            LiveCorridorAccess.WRITE,
+        )
 
     private fun buildCorridorPlan(workloadJar: Path): LiveCorridorPlan {
         val entry =
