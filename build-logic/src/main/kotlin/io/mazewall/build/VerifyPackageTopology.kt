@@ -28,6 +28,7 @@ object PackageTopologyPolicy {
             ":platform" to listOf("platform/src/main/kotlin", "platform/src/main/java"),
             ":enforcer" to listOf("enforcer/src/main/kotlin", "enforcer/src/main/java"),
             ":profiler" to listOf("profiler/src/main/kotlin", "profiler/src/main/java"),
+            ":testing" to listOf("testing/src/main/kotlin", "testing/src/main/java"),
             ":portals:runtime" to listOf("portals/runtime/src/main/kotlin", "portals/runtime/src/main/java"),
             ":portals:codegen" to listOf("portals/codegen/src/main/kotlin", "portals/codegen/src/main/java"),
             ":portals:worker" to listOf("portals/worker/src/main/kotlin", "portals/worker/src/main/java"),

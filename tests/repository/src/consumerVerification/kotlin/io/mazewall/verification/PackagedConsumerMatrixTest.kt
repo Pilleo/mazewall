@@ -42,6 +42,7 @@ class PackagedConsumerMatrixTest {
                 if (includeProfilerApi) {
                     add("schema")
                     add("profiler")
+                    add("testing")
                 }
                 if (includePortalApi) {
                     add("portals-runtime")

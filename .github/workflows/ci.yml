@@ -111,7 +111,7 @@ jobs:
             - name: Run Host Unit and Reproducibility Gates
               run: >-
                   ./gradlew :unitCheck :verifyGradleReproducibility
-                  :portals:runtime:jar :portals:codegen:jar :portals:worker:jar :profiler:jar
+                  :portals:runtime:jar :portals:codegen:jar :portals:worker:jar :profiler:jar :testing:jar
                   --build-cache --configuration-cache --no-daemon --console=plain
             - name: Upload JUnit Results on Failure
               if: failure()
@@ -218,6 +218,7 @@ jobs:
                       :sbob:schema:publishMavenJavaPublicationToStagingRepository \
                       :enforcer:publishMavenJavaPublicationToStagingRepository \
                       :profiler:publishMavenJavaPublicationToStagingRepository \
+                      :testing:publishMavenJavaPublicationToStagingRepository \
                       :portals:runtime:publishMavenJavaPublicationToStagingRepository \
                       :portals:worker:publishMavenJavaPublicationToStagingRepository \
                       :portals:processor:publishMavenJavaPublicationToStagingRepository \
@@ -609,7 +610,7 @@ jobs:
                   fi
                   for task in "${tasks[@]}"; do
                       case "$task" in
-                          :kernelCheck|:profiler:kernelCheck|:portals:runtime:kernelCheck|:portals:worker:kernelCheck|:sbob:agent:kernelCheck|:sbob:spring-boot:kernelCheck|:sbob:adapters:kernelCheck) ;;
+                          :kernelCheck|:profiler:kernelCheck|:testing:kernelCheck|:portals:runtime:kernelCheck|:portals:worker:kernelCheck|:sbob:agent:kernelCheck|:sbob:spring-boot:kernelCheck|:sbob:adapters:kernelCheck) ;;
                           *)
                               echo "ERROR: Unexpected baseline kernel task: $task" >&2
                               exit 1

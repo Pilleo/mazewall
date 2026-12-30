@@ -1,10 +1,11 @@
+@file:OptIn(io.mazewall.platform.lifecycle.MazewallInternal::class)
+
 package io.mazewall.profiler.jvmtiebpf.api
 
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.BillOfBehavior
-import io.mazewall.profiler.api.ConnectResolution
 import io.mazewall.profiler.api.EbpfLoad
 import io.mazewall.profiler.api.ExecArgvResolution
 import io.mazewall.profiler.api.ObservationSource
@@ -24,7 +25,8 @@ import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.api.legacyPathResolution
 import io.mazewall.profiler.api.pathOperands
 import io.mazewall.profiler.compiler.BobCompiler
-import io.mazewall.profiler.internal.SockaddrDecoder
+import io.mazewall.profiler.internal.decoder.ConnectResolution
+import io.mazewall.profiler.internal.decoder.SockaddrDecoder
 import io.mazewall.profiler.jvmtiebpf.agent.AgentProfiler
 import io.mazewall.profiler.jvmtiebpf.agent.AgentRunOutcome
 import io.mazewall.profiler.jvmtiebpf.agent.ClassFileLineResolver

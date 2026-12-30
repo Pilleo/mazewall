@@ -3,13 +3,13 @@
 package demo
 
 import io.mazewall.enforcer.api.MazewallExperimental
-import io.mazewall.profiler.api.BarrierReleaseOrder
-import io.mazewall.profiler.api.ContentionBudgetSpec
-import io.mazewall.profiler.api.IoBoundarySpec
-import io.mazewall.profiler.api.NonBlockingSpec
-import io.mazewall.profiler.api.OnUnsupportedPlatform
-import io.mazewall.profiler.api.SyscallBarrier
-import io.mazewall.profiler.api.SyscallMatchers
+import io.mazewall.testing.api.BarrierReleaseOrder
+import io.mazewall.testing.api.ContentionBudgetSpec
+import io.mazewall.testing.api.IoBoundarySpec
+import io.mazewall.testing.api.NonBlockingSpec
+import io.mazewall.testing.api.OnUnsupportedPlatform
+import io.mazewall.testing.api.SyscallBarrier
+import io.mazewall.testing.api.SyscallMatchers
 import org.junit.jupiter.api.Test
 import java.time.Duration
 import kotlin.test.assertEquals

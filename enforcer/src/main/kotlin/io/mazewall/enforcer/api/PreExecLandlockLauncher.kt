@@ -92,7 +92,21 @@ public class PreExecLandlockLaunchResult internal constructor(
     public val process: Process,
     public val landlockAbi: Int,
     public val signalScopedByLandlock: Boolean,
-)
+) {
+    /**
+     * Detaches parent-side process monitoring (`pidfd` reaper) and closes stdio streams
+     * without signaling the child process.
+     */
+    @MazewallInternal
+    public fun detachMonitoringAndCloseStreams() {
+        val sandboxed = process as? io.mazewall.enforcer.subprocess.RealSandboxedProcess
+        if (sandboxed != null) {
+            sandboxed.detachMonitoringAndCloseStreams()
+        } else {
+            (process as? AutoCloseable)?.close()
+        }
+    }
+}
 
 /**
  * Internal pre-exec Landlock spawner shared by `:portals:runtime` without exposing

@@ -8,6 +8,7 @@ import io.mazewall.profiler.api.PathResolutionFailure
 import io.mazewall.profiler.api.ProfileObservation
 import io.mazewall.profiler.api.SyscallEvent
 import io.mazewall.profiler.api.SyscallEventState
+import io.mazewall.profiler.internal.decoder.ConnectResolution
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Test

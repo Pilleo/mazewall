@@ -4,16 +4,16 @@
 package demo
 
 import io.mazewall.enforcer.api.MazewallExperimental
-import io.mazewall.profiler.api.ContentionBudgetSpec
-import io.mazewall.profiler.api.FaultInjectionResult
-import io.mazewall.profiler.api.IoBoundarySpec
-import io.mazewall.profiler.api.KernelFaultErrno
-import io.mazewall.profiler.api.MazewallAssertionError
-import io.mazewall.profiler.api.NonBlockingSpec
-import io.mazewall.profiler.api.SyscallFault
-import io.mazewall.profiler.api.SyscallMatchers
-import io.mazewall.profiler.api.TestProfiler
-import io.mazewall.profiler.api.ViolationRule
+import io.mazewall.testing.api.ContentionBudgetSpec
+import io.mazewall.testing.api.FaultInjectionResult
+import io.mazewall.testing.api.IoBoundarySpec
+import io.mazewall.testing.api.KernelFaultErrno
+import io.mazewall.testing.api.MazewallAssertionError
+import io.mazewall.testing.api.NonBlockingSpec
+import io.mazewall.testing.api.SyscallFault
+import io.mazewall.testing.api.SyscallMatchers
+import io.mazewall.testing.api.TestProfiler
+import io.mazewall.testing.api.ViolationRule
 import jdk.jfr.Recording
 import jdk.jfr.consumer.RecordingFile
 import java.io.IOException

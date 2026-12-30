@@ -14,7 +14,9 @@ module io.mazewall.enforcer {
     exports io.mazewall.enforcer.subprocess to io.mazewall.profiler;
     exports io.mazewall.ffi.enforcer.networking to io.mazewall.profiler;
     exports io.mazewall.landlock to io.mazewall.profiler;
-    exports io.mazewall.seccomp to io.mazewall.profiler;
+    exports io.mazewall.seccomp to
+        io.mazewall.profiler,
+        io.mazewall.testing;
 
     uses io.mazewall.enforcer.api.ViolationMatcher;
 }

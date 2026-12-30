@@ -5,6 +5,7 @@ import io.mazewall.profiler.compiler.ClassifiedEndpoint
 import io.mazewall.profiler.compiler.EndpointClassifier
 import io.mazewall.profiler.compiler.ObservedBindKind
 import io.mazewall.profiler.compiler.ObservedTransportProtocol
+import io.mazewall.profiler.internal.decoder.ConnectResolution
 
 /** Which collector produced an observation. Strategies are not interchangeable. */
 internal enum class ObservationSource {

@@ -1,0 +1,104 @@
+import io.mazewall.build.FocusedTestTasks
+import io.mazewall.build.configureJpmsModule
+import io.mazewall.build.registerKernelSourceSet
+
+plugins {
+    id("mazewall.quality-conventions")
+    id("mazewall.publishing-conventions")
+}
+
+kotlin {
+    jvmToolchain(25)
+    explicitApi()
+    @OptIn(org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation::class)
+    abiValidation {
+        filters {
+            exclude {
+                annotatedWith.add("io.mazewall.platform.lifecycle.MazewallInternal")
+            }
+        }
+    }
+}
+
+configureJpmsModule("io.mazewall.testing")
+
+registerKernelSourceSet("integrationTest", extraSourceSets = listOf("test"))
+registerKernelSourceSet("freshJvmTest", extraSourceSets = listOf("test", "integrationTest"))
+
+fun Test.configureTestingSuite(suiteName: String) {
+    val suite = sourceSets[suiteName]
+    group = "verification"
+    testClassesDirs = suite.output.classesDirs
+    classpath = suite.runtimeClasspath
+}
+
+fun Test.configureTestingBaselineLane() {
+    configureTestingSuite("integrationTest")
+    description = "Kernel tests that do not install on the JUnit worker JVM"
+    forkEvery = 0
+    maxParallelForks = 1
+}
+
+fun Test.configureTestingFreshJvmLane() {
+    configureTestingSuite("freshJvmTest")
+    description = "Kernel tests that install seccomp/USER_NOTIF on the worker JVM"
+    forkEvery = 1
+    providers.systemProperty("mazewall.vtStressIterations").orNull?.let {
+        systemProperty("mazewall.vtStressIterations", it)
+    }
+}
+
+val integrationTest =
+    tasks.register<Test>("integrationTest") {
+        configureTestingBaselineLane()
+    }
+
+val freshJvmTest =
+    tasks.register<Test>("freshJvmTest") {
+        configureTestingFreshJvmLane()
+        mustRunAfter(integrationTest)
+    }
+
+if (FocusedTestTasks.requested(gradle.startParameter)) {
+    val integrationTestFocused =
+        tasks.register<Test>("integrationTestFocused") {
+            configureTestingBaselineLane()
+        }
+    tasks.register<Test>("freshJvmTestFocused") {
+        configureTestingFreshJvmLane()
+        mustRunAfter(integrationTestFocused)
+    }
+}
+
+tasks.check {
+    dependsOn(integrationTest, freshJvmTest)
+}
+
+dependencies {
+    api(project(":platform"))
+    api(project(":enforcer"))
+    api(project(":profiler"))
+    compileOnly(libs.jetbrains.annotations)
+    compileOnly(libs.junit.platform.launcher)
+    compileOnly(libs.kotlinxCoroutines)
+
+    testImplementation(project(":test-support:shared"))
+    testImplementation(project(":test-support:native-fixtures"))
+    testImplementation(project(":test-support:enforcer-fixtures"))
+    testImplementation(project(":test-support:containers"))
+    testImplementation(kotlin("test"))
+    testImplementation(libs.junit.jupiter.api)
+    testImplementation(libs.junit.jupiter.params)
+    testImplementation(libs.junit.platform.launcher)
+    testImplementation(libs.kotlinxCoroutines)
+    testRuntimeOnly(libs.junit.jupiter.engine)
+    testRuntimeOnly(libs.slf4j.nop)
+}
+
+publishing {
+    publications {
+        create<MavenPublication>("mavenJava") {
+            from(components["java"])
+        }
+    }
+}

@@ -1,9 +1,9 @@
 package io.mazewall.profiler.internal
 
-import io.mazewall.profiler.api.ConnectResolution
 import io.mazewall.profiler.api.ExecArgvResolution
 import io.mazewall.profiler.api.SyscallEvent
 import io.mazewall.profiler.api.SyscallEventState
+import io.mazewall.profiler.internal.decoder.ConnectResolution
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 

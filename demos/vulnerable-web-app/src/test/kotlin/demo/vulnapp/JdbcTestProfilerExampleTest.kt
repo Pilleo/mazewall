@@ -7,16 +7,16 @@ import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import com.zaxxer.hikari.SQLExceptionOverride
 import io.mazewall.enforcer.api.IsolatedProcessTester
-import io.mazewall.profiler.api.BarrierReleaseOrder
-import io.mazewall.profiler.api.BarrierTimeoutException
-import io.mazewall.profiler.api.IoBoundarySpec
-import io.mazewall.profiler.api.KernelFaultErrno
-import io.mazewall.profiler.api.MazewallAssertionError
-import io.mazewall.profiler.api.SyscallBarrier
-import io.mazewall.profiler.api.SyscallFault
-import io.mazewall.profiler.api.SyscallMatchers
-import io.mazewall.profiler.api.TestProfiler
-import io.mazewall.profiler.api.ViolationRule
+import io.mazewall.testing.api.BarrierReleaseOrder
+import io.mazewall.testing.api.BarrierTimeoutException
+import io.mazewall.testing.api.IoBoundarySpec
+import io.mazewall.testing.api.KernelFaultErrno
+import io.mazewall.testing.api.MazewallAssertionError
+import io.mazewall.testing.api.SyscallBarrier
+import io.mazewall.testing.api.SyscallFault
+import io.mazewall.testing.api.SyscallMatchers
+import io.mazewall.testing.api.TestProfiler
+import io.mazewall.testing.api.ViolationRule
 import org.h2.tools.Server
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
@@ -125,19 +125,18 @@ class JdbcTestProfilerExampleTest {
             // 3A: Mid-transaction -ECONNRESET fault injection nested inside assertIoBoundary with retry durability proof.
             verifyMidTxEconnresetRetry(dbPort, txRequired, jdbc)
         } finally {
-            try {
-                shutdownExecutor(asyncPool)
-                shutdownExecutor(sequentialPool)
-                shutdownExecutor(racePool)
-                closeIgnoringException { singleConnPool.close() }
-                closeIgnoringException { hikari.close() }
-                closeIgnoringException { httpClient.close() }
-                closeIgnoringException { httpServer.stop(0) }
-                closeIgnoringException { h2Server.stop() }
-                closeIgnoringException { Files.deleteIfExists(orphanFile) }
-            } finally {
-                TestProfiler.shutdown()
-            }
+            shutdownExecutor(asyncPool)
+            shutdownExecutor(sequentialPool)
+            shutdownExecutor(racePool)
+            closeIgnoringException { singleConnPool.close() }
+            closeIgnoringException { hikari.close() }
+            closeIgnoringException { httpClient.close() }
+            closeIgnoringException { httpServer.stop(0) }
+            closeIgnoringException { h2Server.stop() }
+            closeIgnoringException { Files.deleteIfExists(orphanFile) }
+            // IsolatedTestRunner exits via System.exit(0) without a JUnit LauncherSession/TestPlan,
+            // so omitting manual TestProfiler.shutdown() here exercises the JVM shutdown-hook fallback.
+            // Automatic TestProfilerTestPlanCleanupListener teardown is covered by TestProfilerMultiClassReuseKernelTest.
         }
     }
 

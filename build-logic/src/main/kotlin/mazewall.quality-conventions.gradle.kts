@@ -59,6 +59,7 @@ val coreDetektTestModules =
         ":platform",
         ":enforcer",
         ":profiler",
+        ":testing",
         ":profiler-jvmti-ebpf",
         ":portals:runtime",
         ":portals:codegen",

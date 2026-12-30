@@ -1,4 +1,5 @@
 package io.mazewall.profiler.api
+
 import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.enforcer.diagnostics.validateNotVirtual
 import io.mazewall.ffi.enforcer.networking.ListenerStartupReporter
@@ -14,6 +15,7 @@ import io.mazewall.profiler.compiler.BobCompiler
 import io.mazewall.profiler.internal.BoundedSessionEvidence
 import io.mazewall.profiler.internal.DaemonContext
 import io.mazewall.profiler.internal.ProfilerTraceListener
+import io.mazewall.profiler.internal.decoder.ConnectResolution
 import java.nio.channels.ClosedByInterruptException
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ConcurrentHashMap

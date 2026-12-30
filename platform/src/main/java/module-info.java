@@ -11,32 +11,38 @@ module io.mazewall.platform {
     exports io.mazewall.platform.fd to
         io.mazewall.enforcer,
         io.mazewall.profiler,
+        io.mazewall.testing,
         io.mazewall.portal.runtime,
         io.mazewall.portal.worker;
     exports io.mazewall.ffi to
         io.mazewall.enforcer,
         io.mazewall.profiler,
+        io.mazewall.testing,
         io.mazewall.portal.runtime,
         io.mazewall.portal.worker;
     exports io.mazewall.ffi.memory to
         io.mazewall.enforcer,
         io.mazewall.profiler,
+        io.mazewall.testing,
         io.mazewall.portal.runtime,
         io.mazewall.portal.worker;
     exports io.mazewall.platform.engine to
         io.mazewall.enforcer,
         io.mazewall.profiler,
+        io.mazewall.testing,
         io.mazewall.portal.runtime,
         io.mazewall.portal.worker;
     exports io.mazewall.platform.socket to
         io.mazewall.enforcer,
         io.mazewall.profiler,
+        io.mazewall.testing,
         io.mazewall.portal.runtime,
         io.mazewall.portal.worker;
 
     exports io.mazewall.ffi.networking to
         io.mazewall.enforcer,
         io.mazewall.profiler,
+        io.mazewall.testing,
         io.mazewall.portal.runtime,
         io.mazewall.portal.worker;
 
@@ -48,10 +54,12 @@ module io.mazewall.platform {
         io.mazewall.profiler;
     exports io.mazewall.platform.seccomp to
         io.mazewall.enforcer,
-        io.mazewall.profiler;
+        io.mazewall.profiler,
+        io.mazewall.testing;
     exports io.mazewall.platform.seccomp.daemon to
         io.mazewall.enforcer,
-        io.mazewall.profiler;
+        io.mazewall.profiler,
+        io.mazewall.testing;
     exports io.mazewall.platform.cgroup to
         io.mazewall.portal.runtime,
         io.mazewall.portal.worker,
@@ -59,6 +67,7 @@ module io.mazewall.platform {
     exports io.mazewall.platform.subprocess to
         io.mazewall.enforcer,
         io.mazewall.profiler,
+        io.mazewall.testing,
         io.mazewall.portal.runtime,
         io.mazewall.portal.worker;
 }

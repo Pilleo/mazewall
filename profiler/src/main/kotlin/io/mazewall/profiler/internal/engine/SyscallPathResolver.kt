@@ -36,7 +36,7 @@ internal class SyscallPathResolver(
         val rawArgs = event.args.toLongArray()
         val openHowFlags =
             if (event.syscallName.equals("OPENAT2", ignoreCase = true)) {
-                OpenHowFlagDecoder.readOpenHowFlags(memoryReader, event.tid, rawArgs)
+                readOpenHowFlags(memoryReader, event.tid, rawArgs)
             } else {
                 null
             }

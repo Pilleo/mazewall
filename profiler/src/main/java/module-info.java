@@ -5,11 +5,10 @@ module io.mazewall.profiler {
     requires transitive io.mazewall.sbob.schema;
     requires kotlinx.serialization.core;
     requires kotlinx.serialization.json;
-    requires static jdk.jfr;
-    requires static kotlinx.coroutines.core;
     requires static org.jetbrains.annotations;
     requires java.logging;
     requires java.management;
 
     exports io.mazewall.profiler.api;
+    exports io.mazewall.profiler.internal.decoder to io.mazewall.testing;
 }

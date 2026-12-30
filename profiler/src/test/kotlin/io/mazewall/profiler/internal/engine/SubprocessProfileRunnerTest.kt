@@ -441,4 +441,73 @@ class SubprocessProfileRunnerTest {
         buf.putLong(56, 0L)
         return buf.array()
     }
+
+    @Test
+    fun `StreamCaptureState append and snapshot are race-free across concurrent access`() {
+        val maxBytes = 4_096
+        val byteMod = 256
+        val maxChunkBytes = 128
+        val totalToWrite = maxBytes * 3
+        val state = SubprocessProfileRunner.StreamCaptureState()
+        val start = java.util.concurrent.CountDownLatch(1)
+        val writerDone = AtomicBoolean(false)
+        val writerFailure = AtomicReference<Throwable?>(null)
+
+        val writer =
+            Thread
+                .ofPlatform()
+                .daemon(true)
+                .name("stream-capture-writer")
+                .start {
+                    try {
+                        start.await()
+                        var written = 0
+                        var chunkSize = 1
+                        while (written < totalToWrite) {
+                            val n = minOf(chunkSize, totalToWrite - written)
+                            val chunk = ByteArray(n) { i -> ((written + i) % byteMod).toByte() }
+                            state.append(chunk, n, maxBytes)
+                            written += n
+                            chunkSize = (chunkSize % maxChunkBytes) + 1
+                        }
+                    } catch (t: Error) {
+                        writerFailure.set(t)
+                        throw t
+                    } catch (t: Exception) {
+                        writerFailure.set(t)
+                    } finally {
+                        writerDone.set(true)
+                    }
+                }
+
+        start.countDown()
+        var snapshots = 0
+        while (!writerDone.get() || snapshots == 0) {
+            assertSnapshotInvariants(state.snapshot(), maxBytes, byteMod)
+            snapshots++
+        }
+        writer.join(5_000L)
+        assertTrue(!writer.isAlive)
+        org.junit.jupiter.api.Assertions
+            .assertNull(writerFailure.get())
+
+        val finalSnap = state.snapshot()
+        assertSnapshotInvariants(finalSnap, maxBytes, byteMod)
+        assertEquals(maxBytes, finalSnap.bytes.size)
+        assertTrue(finalSnap.truncated)
+    }
+
+    private fun assertSnapshotInvariants(
+        snap: SubprocessProfileRunner.StreamCaptureSnapshot,
+        maxBytes: Int,
+        byteMod: Int,
+    ) {
+        assertTrue(snap.bytes.size <= maxBytes, "Snapshot exceeded maxBytes: ${snap.bytes.size} > $maxBytes")
+        if (snap.truncated) {
+            assertEquals(maxBytes, snap.bytes.size, "Truncated snapshot must be full length")
+        }
+        for (i in snap.bytes.indices) {
+            assertEquals((i % byteMod).toByte(), snap.bytes[i], "Byte mismatch at index $i")
+        }
+    }
 }

@@ -21,6 +21,7 @@ import io.mazewall.profiler.internal.TraceEventQueue
 import io.mazewall.profiler.internal.TraceListenerEvent
 import io.mazewall.profiler.internal.TraceListenerState
 import io.mazewall.profiler.internal.TraceStreamEndWire
+import io.mazewall.profiler.internal.decoder.ConnectResolution
 import io.mazewall.profiler.internal.shouldDeduplicateTraceEvent
 import java.util.logging.Logger
 
@@ -175,7 +176,7 @@ internal object ProfilerAckPreload {
             "io.mazewall.profiler.api.SyscallPaths",
             "io.mazewall.profiler.api.SyscallEventKt",
             "io.mazewall.profiler.api.PathResolutionKt",
-            "io.mazewall.profiler.api.ConnectResolutionKt",
+            "io.mazewall.profiler.internal.decoder.ConnectResolutionKt",
             "io.mazewall.profiler.api.ProfilerSessionKt",
             "io.mazewall.profiler.api.TraceEventKt",
             "io.mazewall.profiler.internal.TraceEventDecoderKt",

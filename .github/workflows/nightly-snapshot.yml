@@ -40,7 +40,7 @@ jobs:
                       printf 'run=true\n' >> "$GITHUB_OUTPUT"
                       exit 0
                   fi
-                  if grep -Eq '^(platform/|enforcer/|profiler/src/|profiler/build\.gradle\.kts|profiler/gradle\.lockfile|sbob/|build-logic/|gradle/|build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradle\.lockfile|settings-gradle\.lockfile|gradlew)' <<< "$changed"; then
+                  if grep -Eq '^(platform/|enforcer/|profiler/src/|profiler/build\.gradle\.kts|profiler/gradle\.lockfile|testing/src/|testing/build\.gradle\.kts|testing/gradle\.lockfile|sbob/|build-logic/|gradle/|build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradle\.lockfile|settings-gradle\.lockfile|gradlew)' <<< "$changed"; then
                       echo "Detected published module changes in the last 25 hours; publishing snapshot"
                       printf 'run=true\n' >> "$GITHUB_OUTPUT"
                   else
@@ -73,6 +73,7 @@ jobs:
                   :sbob:micronaut:publishMavenJavaPublicationToGitHubPackagesRepository
                   :enforcer:publishMavenJavaPublicationToGitHubPackagesRepository
                   :profiler:publishMavenJavaPublicationToGitHubPackagesRepository
+                  :testing:publishMavenJavaPublicationToGitHubPackagesRepository
                   --no-build-cache --no-configuration-cache --no-daemon --console=plain
               env:
                   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -177,4 +177,42 @@ class ProfilerDaemonManagerTest {
             events,
         )
     }
+
+    @Test
+    fun `ProfilerDaemonManager rejects foreign daemon cleanup without disturbing owned daemon`() {
+        val launcher = MockProcessLauncher(MockProcess(8888L, io.mazewall.profiler.internal.engine.DAEMON_READY_SENTINEL + "\n"))
+        val manager = ProfilerDaemonManager(MockNativeEngine(), MockSocketManager(), launcher)
+        val owned = manager.getOrSpawnSharedDaemon()
+        val foreign =
+            DaemonContext(
+                socketPath = "/tmp/foreign-profiler.sock",
+                socketDir = Path.of("/tmp"),
+                daemonProcess = MockProcess(9999L, ""),
+                shutdownHook = Thread("foreign-hook"),
+            )
+        try {
+            org.junit.jupiter.api.Assertions
+                .assertThrows(IllegalArgumentException::class.java) { manager.cleanupDaemon(foreign) }
+            org.junit.jupiter.api.Assertions
+                .assertSame(owned, manager.getOrSpawnSharedDaemon())
+            assertTrue(owned.daemonProcess.isAlive)
+        } finally {
+            manager.stop()
+        }
+    }
+
+    @Test
+    fun `ProfilerDaemonManager clears sharedDaemonContext in finally when ownedResources is null`() {
+        val manager = ProfilerDaemonManager(MockNativeEngine(), MockSocketManager(), MockProcessLauncher(MockProcess(7777L, "")))
+        val orphan =
+            DaemonContext(
+                socketPath = "/tmp/orphan-profiler.sock",
+                socketDir = Path.of("/tmp"),
+                daemonProcess = MockProcess(7777L, ""),
+                shutdownHook = Thread("orphan-hook"),
+            )
+        manager.setSharedContextForTest(orphan)
+        manager.cleanupDaemon(orphan)
+        assertEquals(null, manager.sharedContextForTest())
+    }
 }

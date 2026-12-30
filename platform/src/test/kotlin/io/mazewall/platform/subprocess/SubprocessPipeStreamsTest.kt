@@ -9,6 +9,7 @@ import io.mazewall.ffi.memory.fill
 import io.mazewall.ffi.memory.readByte
 import io.mazewall.ffi.memory.writeInt
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.fd.FdEpoch
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.TestFileDescriptors
@@ -277,6 +278,48 @@ class SubprocessPipeStreamsTest {
             assertEquals(2, signalsSent.size)
             assertEquals(1, killsSent.size)
             assertArrayEquals(intArrayOf(-9001), killsSent.map { it.first }.toIntArray())
+        }
+    }
+
+    @Test
+    fun `SubprocessReaper detach unregisters closes pidfd without signaling and is idempotent`() {
+        val harness = PollerHarness()
+        val signalsSent = mutableListOf<Pair<Int, Int>>()
+        val killsSent = mutableListOf<Pair<Int, Int>>()
+        val pidfdNumber = 71
+        harness.engine.process.onPidfdOpen = { _, _ -> LinuxNative.SyscallResult.Success(pidfdNumber.toLong()) }
+        harness.engine.subprocess.onPidfdSendSignal = { pidfd, sig, _, _ ->
+            signalsSent += pidfd.value to sig
+            LinuxNative.SyscallResult.Success(0L)
+        }
+        harness.engine.process.onKill = { pidOrGroup, sig ->
+            killsSent += pidOrGroup to sig
+            LinuxNative.SyscallResult.Success(0L)
+        }
+
+        harness.createPoller().retireAfter { poller ->
+            val reaper = SubprocessReaper.attach(harness.engine, poller, 9002) { Optional.empty() }
+            assertTrue(reaper.isAlive())
+            assertTrue(FdEpoch.snapshotOwned().any { it.fd == pidfdNumber })
+
+            reaper.detach()
+            reaper.detach()
+
+            assertFalse(reaper.isAlive())
+            assertThrows<IllegalStateException> { reaper.exitValue() }
+            assertThrows<IllegalStateException> { reaper.waitFor() }
+            assertThrows<IllegalStateException> { reaper.waitFor(10, TimeUnit.MILLISECONDS) }
+            assertTrue(reaper.onExitFuture().isCompletedExceptionally)
+
+            val delCount = harness.ctlOps.count { it.first == NativeConstants.EPOLL_CTL_DEL && it.second == pidfdNumber }
+            assertEquals(1, delCount)
+            assertEquals(1, harness.closedFds.count { it == pidfdNumber })
+            assertTrue(FdEpoch.snapshotOwned().none { it.fd == pidfdNumber })
+
+            reaper.destroy()
+            reaper.destroyForcibly()
+            assertTrue(signalsSent.isEmpty(), "detach() and post-detach destroy must not signal child: $signalsSent")
+            assertTrue(killsSent.isEmpty(), "detach() and post-detach destroyForcibly must not kill child: $killsSent")
         }
     }
 }

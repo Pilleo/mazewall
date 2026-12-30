@@ -32,6 +32,7 @@ internal object ConsumerFixture {
                 "platform",
                 "enforcer",
                 "profiler",
+                "testing",
                 "portals/runtime",
                 "portals/worker",
                 "portals/codegen",

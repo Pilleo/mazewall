@@ -1,10 +1,10 @@
 package io.mazewall.profiler.conformance
 
-import io.mazewall.profiler.api.ConnectResolution
 import io.mazewall.profiler.api.IncompleteProfileException
 import io.mazewall.profiler.api.ProfileDocument
 import io.mazewall.profiler.api.StackAttribution
 import io.mazewall.profiler.compiler.ObservedTransportProtocol
+import io.mazewall.profiler.internal.decoder.ConnectResolution
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.InvalidPathException

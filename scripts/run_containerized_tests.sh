@@ -47,6 +47,7 @@ OUTPUT_DIRS=(
     "${PROJECT_ROOT}/enforcer/build"
     "${PROJECT_ROOT}/platform/build"
     "${PROJECT_ROOT}/profiler/build"
+    "${PROJECT_ROOT}/testing/build"
     "${PROJECT_ROOT}/enforcer/native/build"
     "${PROJECT_ROOT}/profiler-jvmti-ebpf/native/build"
     "${PROJECT_ROOT}/profiler-jvmti-ebpf/build"

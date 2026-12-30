@@ -5,24 +5,25 @@ import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.platform.syscall.Syscall
-import io.mazewall.profiler.api.BarrierTimeoutException
-import io.mazewall.profiler.api.ContentionBudgetResult
-import io.mazewall.profiler.api.ContentionBudgetSpec
-import io.mazewall.profiler.api.FaultInjectionArrival
-import io.mazewall.profiler.api.FaultInjectionResult
-import io.mazewall.profiler.api.FaultNotTriggeredException
-import io.mazewall.profiler.api.IoBoundarySpec
-import io.mazewall.profiler.api.KernelFaultErrno
-import io.mazewall.profiler.api.MazewallAssertionError
-import io.mazewall.profiler.api.NonBlockingSpec
-import io.mazewall.profiler.api.OnUnsupportedPlatform
-import io.mazewall.profiler.api.ProfilerAssertionError
 import io.mazewall.profiler.api.ProfilingResult
-import io.mazewall.profiler.api.SbobAssertionError
-import io.mazewall.profiler.api.SyscallBarrier
-import io.mazewall.profiler.api.SyscallFault
-import io.mazewall.profiler.api.SyscallMatchers
-import io.mazewall.profiler.api.TestProfiler
+import io.mazewall.testing.api.BarrierTimeoutException
+import io.mazewall.testing.api.ContentionBudgetResult
+import io.mazewall.testing.api.ContentionBudgetSpec
+import io.mazewall.testing.api.FaultInjectionArrival
+import io.mazewall.testing.api.FaultInjectionResult
+import io.mazewall.testing.api.FaultNotTriggeredException
+import io.mazewall.testing.api.IoBoundaryHandle
+import io.mazewall.testing.api.IoBoundarySpec
+import io.mazewall.testing.api.KernelFaultErrno
+import io.mazewall.testing.api.MazewallAssertionError
+import io.mazewall.testing.api.NonBlockingSpec
+import io.mazewall.testing.api.OnUnsupportedPlatform
+import io.mazewall.testing.api.ProfilerAssertionError
+import io.mazewall.testing.api.SbobAssertionError
+import io.mazewall.testing.api.SyscallBarrier
+import io.mazewall.testing.api.SyscallFault
+import io.mazewall.testing.api.SyscallMatchers
+import io.mazewall.testing.api.TestProfiler
 import java.time.Duration
 import java.util.concurrent.Callable
 import java.util.concurrent.Executor
@@ -51,9 +52,26 @@ internal fun probeIoBoundaryAndNonBlocking(): Boolean {
             .scopeName("consumer-io")
             .maxActiveDbSockets(2)
             .allowFileBackedMmap(false)
+            .allowReadOnlyPathPrefixes("/opt/config", "/var/cache/ro")
+            .allowReadOnlyPathPrefixes(listOf("/opt/config"))
             .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
             .build()
     TestProfiler.assertIoBoundary(ioSpec) {}
+    TestProfiler.beginIoBoundary(ioSpec).use { handle: IoBoundaryHandle ->
+        if (handle.scopeId > 0L && !handle.isSkipped) {
+            handle.end()
+        } else {
+            handle.abort()
+        }
+    }
+    TestProfiler
+        .beginIoBoundary { builder ->
+            builder
+                .scopeName("consumer-io-configured")
+                .allowReadOnlyPathPrefixes("/opt/data")
+                .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
+        }.use(IoBoundaryHandle::abort)
+    TestProfiler.resetToIdle()
     val ioValue: String? = TestProfiler.assertIoBoundaryValue(ioSpec) { "ok" }
 
     val nbSpec =

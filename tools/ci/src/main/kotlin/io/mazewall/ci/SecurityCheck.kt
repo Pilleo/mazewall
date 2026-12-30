@@ -15,7 +15,7 @@ internal object SecurityCheck {
     private val FIXTURE_AUTHOR_RE = Regex(FIXTURE_AUTHOR_REGEX_RAW)
     private val BANNED_PATH_RE = Regex(BANNED_PATH_REGEX_RAW)
     private val ALLOWED_BANNED_EXCEPTION_RE = Regex("""^\.codex/rules/""")
-    private val ZONE0_JVM_DIR_RE = Regex("""^(platform|enforcer|profiler|profiler-jvmti-ebpf|portals/[^/]+|sbob/[^/]+)/src/(main|tooling)/.*\.(kt|java)$""")
+    private val ZONE0_JVM_DIR_RE = Regex("""^(platform|enforcer|profiler|testing|profiler-jvmti-ebpf|portals/[^/]+|sbob/[^/]+)/src/(main|tooling)/.*\.(kt|java)$""")
     private val ZONE0_NATIVE_DIR_RE = Regex("""^(enforcer|profiler|profiler-jvmti-ebpf)/native/(src|include|tools)/.*\.(c|cc|cpp|h|hpp)$""")
     private const val FLAG_TSYNC = "SECCOMP_FILTER_FLAG_TSYNC"
     private const val FLAG_NEW_LISTENER = "SECCOMP_FILTER_FLAG_NEW_LISTENER"
@@ -156,7 +156,12 @@ internal object SecurityCheck {
                     if (TSYNC_NEW_LISTENER_OR_RE.containsMatchIn(line)) {
                         violations.add("$rel:$lineNo: forbidden combination $FLAG_TSYNC / $FLAG_NEW_LISTENER")
                     }
-                    if (rel.startsWith("platform/src/main/kotlin/io/mazewall/ffi/") && WIDENED_FFI_LAYOUT_RE.containsMatchIn(line)) {
+                    if ((
+                            rel.startsWith("platform/src/main/kotlin/io/mazewall/ffi/") ||
+                                rel.startsWith("testing/src/main/kotlin/io/mazewall/testing/ffi/")
+                        ) &&
+                        WIDENED_FFI_LAYOUT_RE.containsMatchIn(line)
+                    ) {
                         violations.add("$rel:$lineNo: widened sock_filter field layout (JAVA_LONG/NATIVE_LONG for k/code/jt/jf)")
                     }
                     if (RUNTIME_EXEC_RE.containsMatchIn(line)) {

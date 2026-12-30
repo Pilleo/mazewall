@@ -5,8 +5,8 @@ package demo
 import io.mazewall.enforcer.api.IsolatedProcessTester
 import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.enforcer.api.Platform
-import io.mazewall.profiler.api.TestProfiler
-import io.mazewall.profiler.api.ViolationRule
+import io.mazewall.testing.api.TestProfiler
+import io.mazewall.testing.api.ViolationRule
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
