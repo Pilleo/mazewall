@@ -1,8 +1,11 @@
+@file:OptIn(io.mazewall.platform.lifecycle.MazewallInternal::class)
+
 package io.mazewall.portal.worker
 
 import io.mazewall.portal.Capability
 import io.mazewall.portal.spi.PortalGeneratedNames
 import io.mazewall.portal.wire.PortalMethod
+import io.mazewall.portal.wire.PortalWorkerCallbackSink
 
 /**
  * Compatibility registry for callers using the original global startup API.
@@ -41,9 +44,22 @@ internal object PortalDispatcherRegistry {
         method: PortalMethod.Generated,
         payload: ByteArray,
         granted: List<Capability.ReadFd>,
+    ): ByteArray? = dispatchOrNull(method, payload, granted, callbackSink = null)
+
+    /** Publishes on first dispatch for compatibility, passing an optional [callbackSink]. */
+    public fun dispatchOrNull(
+        method: PortalMethod.Generated,
+        payload: ByteArray,
+        granted: List<Capability.ReadFd>,
+        callbackSink: PortalWorkerCallbackSink?,
     ): ByteArray? {
         val table = publishedTable ?: synchronized(this) { publishedTable ?: publish() }
-        return table.dispatchOrNull(method, payload, granted)
+        return table.dispatchOrNull(method, payload, granted, callbackSink)
+    }
+
+    public fun supportsCallbacks(method: PortalMethod.Generated): Boolean {
+        val table = publishedTable ?: synchronized(this) { publishedTable ?: publish() }
+        return table.supportsCallbacks(method)
     }
 
     /**
@@ -162,12 +178,52 @@ private fun PortalDispatcherTable.Builder.registerEntry(
 
     val methodIds = dispatcherObject.javaClass.getMethod("getMETHOD_IDS").invoke(dispatcherObject) as IntArray
     require(methodIds.isNotEmpty()) { "dispatcher $dispatcherName declares no methods" }
-    val handle = dispatcherObject.javaClass.methods.single { it.name == "handle" && it.parameterCount == 4 }
-    val registered: PortalDispatcherHandler = { generatedMethod, payload, granted ->
-        handle.invoke(dispatcherObject, impl, generatedMethod, payload, granted) as ByteArray
+    val callbackMethodIds = readCallbackMethodIds(dispatcherObject)
+    val handle5 = findGeneratedHandle5(dispatcherObject.javaClass)
+    val handle4 = findGeneratedHandle4(dispatcherObject.javaClass)
+    require(callbackMethodIds.isEmpty() || handle5 != null) {
+        "dispatcher $dispatcherName declares CALLBACK_METHOD_IDS without 5-arg handle(..., PortalWorkerCallbackSink)"
     }
-    val _ = register(methodIds, registered)
+    if (handle5 != null) {
+        val registered: PortalCallbackDispatcherHandler = { generatedMethod, payload, granted, callbackSink ->
+            handle5.invoke(dispatcherObject, impl, generatedMethod, payload, granted, callbackSink) as ByteArray
+        }
+        val _ = registerWithCallbacks(methodIds, callbackMethodIds, registered)
+    } else {
+        val handle =
+            requireNotNull(handle4) {
+                "dispatcher $dispatcherName is missing generated handle(...) method"
+            }
+        val registered: PortalDispatcherHandler = { generatedMethod, payload, granted ->
+            handle.invoke(dispatcherObject, impl, generatedMethod, payload, granted) as ByteArray
+        }
+        val _ = register(methodIds, registered)
+    }
 }
+
+private fun readCallbackMethodIds(dispatcherObject: Any): IntArray {
+    val getter =
+        dispatcherObject.javaClass.methods.singleOrNull {
+            it.name == "getCALLBACK_METHOD_IDS" && it.parameterCount == 0 && it.returnType == IntArray::class.java
+        } ?: return IntArray(0)
+    return getter.invoke(dispatcherObject) as IntArray
+}
+
+private const val GENERATED_HANDLE_4_ARITY: Int = 4
+private const val GENERATED_HANDLE_5_ARITY: Int = 5
+private const val GENERATED_CALLBACK_SINK_PARAM_INDEX: Int = 4
+
+internal fun findGeneratedHandle5(dispatcherClass: Class<*>): java.lang.reflect.Method? =
+    dispatcherClass.methods.singleOrNull {
+        it.name == "handle" &&
+            it.parameterCount == GENERATED_HANDLE_5_ARITY &&
+            it.parameterTypes[GENERATED_CALLBACK_SINK_PARAM_INDEX] == PortalWorkerCallbackSink::class.java
+    }
+
+internal fun findGeneratedHandle4(dispatcherClass: Class<*>): java.lang.reflect.Method? =
+    dispatcherClass.methods.singleOrNull {
+        it.name == "handle" && it.parameterCount == GENERATED_HANDLE_4_ARITY
+    }
 
 private fun resolveDispatcherClass(
     serviceClass: Class<*>,

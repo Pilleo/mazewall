@@ -89,8 +89,27 @@ private fun verifiedGeneratedManifests(
         require(generatedSchemaId != null && generatedSchemaId == manifest.schemaId) {
             "portal service ${manifest.serviceId.value} dispatcher is missing @PortalGeneratedContract or its schema does not match its manifest"
         }
+        verifyDispatcherHandleShape(manifest, dispatcherClass)
     }
     return manifests
+}
+
+private fun verifyDispatcherHandleShape(
+    manifest: PortalServiceManifest,
+    dispatcherClass: Class<*>,
+) {
+    val hasCallbackIds =
+        dispatcherClass.methods.any {
+            it.name == "getCALLBACK_METHOD_IDS" && it.parameterCount == 0 && it.returnType == IntArray::class.java
+        }
+    val hasHandle5 = findGeneratedHandle5(dispatcherClass) != null
+    val hasHandle4 = findGeneratedHandle4(dispatcherClass) != null
+    require(!hasCallbackIds || hasHandle5) {
+        "portal service ${manifest.serviceId.value} dispatcher declares CALLBACK_METHOD_IDS without 5-arg handle(..., PortalWorkerCallbackSink)"
+    }
+    require(hasHandle5 || hasHandle4) {
+        "portal service ${manifest.serviceId.value} dispatcher is missing generated handle(...) method"
+    }
 }
 
 private fun readGeneratedContractSchemaId(dispatcherClass: Class<*>): String? {

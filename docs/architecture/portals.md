@@ -35,17 +35,22 @@ preserving typed Java/Kotlin call ergonomics across an `AF_UNIX` IPC boundary.
   `TSYNC` Seccomp containment (`PortalWorkerSeccompComposer`), `PortalBrokerWatchdog` (20 ms disconnect
   poll halting via `stopPollerForHalt()` + `Runtime.getRuntime().halt(1)`), `RawPortalWorkerBootstrap`,
   `RuntimePortalWorkerBootstrap` (binding guest `URLClassLoader` as TCCL around construction/dispatch),
-  `PortalWorkerLogBridge`, and `PortalDispatcherTable`. Guest code never loads inside the broker JVM.
+  `PortalWorkerLogBridge`, and `PortalDispatcherTable` (`CALLBACK_METHOD_IDS`, 5-arg `handle` with
+  `PortalWorkerCallbackSink`, and `WorkerHandleTable` / `HANDLE_RELEASE` dispatch). Guest code never
+  loads inside the broker JVM.
 - **`:portals:codegen`** — Gradle + KotlinPoet plugin validating service contracts via `BoundaryTypes`,
-  computing structural schema fingerprints, and generating host stubs, worker dispatchers, manifests,
-  and digest-addressed `portalWorkerBundle` ZIPs. Does not support `PortalTypeAdapter` (use
-  `Portals.isolate` for custom adapters).
+  computing structural schema fingerprints, and generating host stubs (`PortalHandleStubGenerator`,
+  `PortalCallbackCodegenEmitter`), worker dispatchers, manifests, and digest-addressed
+  `portalWorkerBundle` ZIPs with wire/fingerprint parity for `@PortalHandle` and `@PortalCallback`
+  (`PortalOperationGenerator` excludes handle/callback methods; Path A `PortalNativeModelAdapter`
+  rejects both fail-closed). Does not support `PortalTypeAdapter` (use `Portals.isolate` instead).
 - **`:portals:processor` (`io.mazewall:portals-processor`)** — Pure-Java zero-dep build-agnostic JSR-269
   annotation processor for Maven, Gradle, Bazel, and `javac`: `@PortalContract` / `PortalContractProcessor`
-  validates contracts (including `default` methods and all 8 nullable annotations), while
-  `@PortalNativeEntrypoint` / `PortalNativeEntrypointProcessor` emits zero-reflection Path A
-  `PortalNativeDispatcher` + `main(String[])` entrypoints via shared `JavaModelContractAnalyzer` and
-  `PortalNativeDispatcherEmitter` (`io.mazewall.portal.processor.internal` exported to `:portals:codegen`).
+  validates contracts (including `default` methods, all 8 nullable annotations, `@PortalHandle` via
+  `PortalHandleContractValidator`, and `@PortalCallback` via `PortalCallbackValidator` with cross-feature
+  rejection parity), while `@PortalNativeEntrypoint` / `PortalNativeEntrypointProcessor` emits
+  zero-reflection Path A `PortalNativeDispatcher` + `main(String[])` entrypoints via shared
+  `JavaModelContractAnalyzer` and `PortalNativeDispatcherEmitter` (rejecting handles/callbacks fail-closed).
 - **`:portals:testing` (`io.mazewall:portals-testing`)** — Test-only in-memory loopback harness
   (`PortalLoopbackHarness`, `PortalLoopbackOptions`, `PortalLoopbackFault`) running real
   runtime-synthesized stubs, `PortalCodec`, `PortalReplyBudget`, `PortalDeclaredExceptionMapper`,
@@ -174,8 +179,8 @@ preserving typed Java/Kotlin call ergonomics across an `AF_UNIX` IPC boundary.
   interface (`1..64` business methods; `close()` maps to internal `HANDLE_RELEASE`). Allowed ONLY as
   direct non-null root return (`Kind.HandleT`); rejected in params/DTOs/nullables/sub-handles, on
   methods with `@PortalCallback`, and with `nativeImage` or `OneShot`. Zero-diff stateless fingerprint;
-  `RuntimeHandleClassGenerator` synthesizes `java.lang.classfile` handle stubs (`PortalHandleProxy`)
-  and worker dispatchers.
+  `RuntimeHandleClassGenerator` and `:portals:codegen`'s `PortalHandleStubGenerator` emit matching
+  handle stubs (`PortalHandleProxy`, routed via `ScopedWireBroker`) and worker dispatchers.
 - **Pinning & H-1..H-5:** Workers return positive 4-byte `slotId > 0`; broker binds `(workerEpoch, slotId)`
   in `BrokerHandleRegistry` (`PortalHandles.isLive`/`workerEpoch`/`onDeath`), killing workers with
   `PROTOCOL_VIOLATION` on zero/duplicate/overflow (`maxHandlesPerWorker`, default `1,024`).
@@ -273,7 +278,7 @@ Treat every reply byte, frame length, enum ordinal, and remote error from a work
   classes same-module; isolated child `ClassLoader` cross-module; zero `--add-opens`/`Unsafe`).
   Supports `suspend fun` (`PortalSuspendBridge`, zero `kotlinx-coroutines`), allow-listed declared
   exceptions (`declaredIndex`), `STATEFUL_SINGLETON` + `resetStatefulGroup()`, `openReadOnly(Path)`,
-  `PortalRuntimeOptions`, and `PortalTypeAdapter` (`--runtime-type-adapter`, `fromWire` metered in `PortalReplyBudget`).
+  `PortalRuntimeOptions`, and `PortalTypeAdapter` (`--runtime-type-adapter`, `fromWire` metered in reply budget).
 - **Zero-plumbing `PortalClasspath` & `PortalCachePaths`:** Unifies default cache resolution across
   `PortalRuntimeConfig`, `PortalClasspath`, and `PortalNativeLibraryBundle`. Pre-Landlock, packs
   exploded Gradle/Maven/IntelliJ outputs, locates `implementationClassName` via filesystem/ZIP probes

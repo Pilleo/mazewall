@@ -10,6 +10,7 @@ import io.mazewall.portal.spi.schema.BoundaryTypeName;
 import io.mazewall.portal.spi.schema.BoundaryTypes;
 import io.mazewall.portal.spi.schema.BoundaryTypes.Kind;
 import io.mazewall.portal.spi.schema.BoundaryTypes.PathContext;
+import io.mazewall.portal.spi.schema.PortalWireHandleDescriptor;
 import io.mazewall.portal.spi.schema.PortalWireMethodDescriptor;
 import io.mazewall.portal.spi.schema.PortalWireParameterDescriptor;
 import io.mazewall.portal.spi.schema.PortalWireReplyDescriptor;
@@ -33,6 +34,7 @@ import javax.lang.model.element.Modifier;
 import javax.lang.model.element.NestingKind;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
 import javax.lang.model.type.TypeKind;
@@ -57,11 +59,28 @@ public final class JavaModelContractAnalyzer {
     private static final String PORTAL_CALLBACK = "io.mazewall.portal.PortalCallback";
     private static final String KOTLIN_CONTINUATION = "kotlin.coroutines.Continuation";
     private static final String KOTLIN_UNIT = "kotlin.Unit";
+    private static final int MAX_CALLBACK_SLOTS_PER_METHOD = 8;
 
     private final Elements elements;
     private final Types types;
     private final TypeMirror exceptionType;
     private final TypeMirror errorType;
+
+    /** Extension hooks plugging {@code @PortalCallback} and {@code @PortalHandle} validation into contract analysis. */
+    public interface ContractExtensions {
+        JavaModelBoundaryClassifier.CallbackClassifier callbackClassifier();
+
+        JavaModelBoundaryClassifier.HandleClassifier handleClassifier();
+
+        List<PortalWireHandleDescriptor> compileHandles(
+                TypeElement rootService,
+                String rootServiceBinaryName,
+                List<TypeElement> returnedHandles,
+                Map<Integer, String> seenIds,
+                JavaModelContractAnalyzer analyzer,
+                JavaModelBoundaryClassifier classifier,
+                ErrorSink errorSink);
+    }
 
     public record AnalyzedContract(
             BoundaryTypeName contractTypeName,
@@ -79,13 +98,30 @@ public final class JavaModelContractAnalyzer {
 
     public AnalyzedContract analyze(
             TypeElement contract, boolean rejectHandlesAndCallbacks, ErrorSink errorSink) {
+        return analyze(contract, rejectHandlesAndCallbacks, null, errorSink);
+    }
+
+    public AnalyzedContract analyze(
+            TypeElement contract,
+            boolean rejectHandlesAndCallbacks,
+            ContractExtensions extensions,
+            ErrorSink errorSink) {
         TrackingErrorSink sink = new TrackingErrorSink(errorSink);
-        JavaModelBoundaryClassifier classifier = new JavaModelBoundaryClassifier(elements, types, sink);
+        JavaModelBoundaryClassifier classifier =
+                rejectHandlesAndCallbacks || extensions == null
+                        ? new JavaModelBoundaryClassifier(elements, types, sink)
+                        : new JavaModelBoundaryClassifier(
+                                elements,
+                                types,
+                                sink,
+                                extensions.callbackClassifier(),
+                                extensions.handleClassifier());
         if (!validateContractHeader(contract, rejectHandlesAndCallbacks, sink)) {
             return null;
         }
         String serviceBinaryName = elements.getBinaryName(contract).toString();
-        List<ExecutableElement> effectiveMethods = resolveEffectiveMethods(contract, serviceBinaryName, classifier, sink);
+        List<ExecutableElement> effectiveMethods =
+                resolveEffectiveMethods(contract, serviceBinaryName, false, classifier, sink);
         if (sink.hasErrors()) {
             return null;
         }
@@ -98,6 +134,7 @@ public final class JavaModelContractAnalyzer {
         Map<Integer, String> seenIds = new HashMap<>();
         List<NativeMethodSpec> nativeMethods = new ArrayList<>(effectiveMethods.size());
         List<PortalWireMethodDescriptor> wireMethods = new ArrayList<>(effectiveMethods.size());
+        List<TypeElement> returnedHandles = new ArrayList<>();
         DeclaredType contractType = (DeclaredType) contract.asType();
 
         for (int i = 0; i < effectiveMethods.size(); i++) {
@@ -107,25 +144,72 @@ public final class JavaModelContractAnalyzer {
                             contract,
                             contractType,
                             serviceBinaryName,
+                            serviceBinaryName,
                             method,
                             constantNames.get(i),
                             seenIds,
                             rejectHandlesAndCallbacks,
+                            !rejectHandlesAndCallbacks && extensions != null,
+                            !rejectHandlesAndCallbacks && extensions != null,
+                            false,
                             classifier,
                             sink);
             if (compiled != null) {
                 nativeMethods.add(compiled.nativeSpec());
                 wireMethods.add(compiled.wireDescriptor());
+                if (compiled.returnedHandle() != null) {
+                    returnedHandles.add(compiled.returnedHandle());
+                }
             }
+        }
+        List<PortalWireHandleDescriptor> wireHandles = List.of();
+        if (!rejectHandlesAndCallbacks && extensions != null && !returnedHandles.isEmpty()) {
+            wireHandles =
+                    extensions.compileHandles(
+                            contract,
+                            serviceBinaryName,
+                            returnedHandles,
+                            seenIds,
+                            this,
+                            classifier,
+                            sink);
         }
         if (sink.hasErrors()) {
             return null;
         }
-        String fingerprint = PortalWireSchema.fingerprint(serviceBinaryName, wireMethods);
+        String fingerprint =
+                PortalWireSchema.fingerprint(serviceBinaryName, wireMethods, List.of(), wireHandles);
         return new AnalyzedContract(
                 JavaModelBoundaryClassifier.boundaryTypeName(elements, contract),
                 fingerprint,
                 List.copyOf(nativeMethods));
+    }
+
+    public PortalWireMethodDescriptor compileHandleMethod(
+            String rootServiceBinaryName,
+            TypeElement handleInterface,
+            ExecutableElement method,
+            Map<Integer, String> seenIds,
+            JavaModelBoundaryClassifier classifier,
+            ErrorSink errorSink) {
+        TrackingErrorSink sink = new TrackingErrorSink(errorSink);
+        String handleBinaryName = elements.getBinaryName(handleInterface).toString();
+        CompiledMethod compiled =
+                compileMethod(
+                        handleInterface,
+                        (DeclaredType) handleInterface.asType(),
+                        rootServiceBinaryName,
+                        handleBinaryName,
+                        method,
+                        method.getSimpleName().toString(),
+                        seenIds,
+                        false,
+                        false,
+                        false,
+                        true,
+                        classifier,
+                        sink);
+        return compiled != null && !sink.hasErrors() ? compiled.wireDescriptor() : null;
     }
 
     private boolean validateContractHeader(
@@ -162,33 +246,52 @@ public final class JavaModelContractAnalyzer {
                     "portal contract " + contract.getQualifiedName() + " must not declare type parameters");
             return false;
         }
+        if (JavaModelBoundaryClassifier.hasAnnotationNamed(contract, PORTAL_HANDLE)) {
+            String prefix =
+                    rejectHandlesAndCallbacks
+                            ? "@PortalNativeEntrypoint does not support @PortalHandle contracts: "
+                            : "portal root contract cannot be annotated with @PortalHandle: ";
+            sink.error(contract, prefix + elements.getBinaryName(contract));
+            return false;
+        }
+        if (JavaModelBoundaryClassifier.hasAnnotationNamed(contract, PORTAL_CALLBACK)) {
+            String prefix =
+                    rejectHandlesAndCallbacks
+                            ? "@PortalNativeEntrypoint does not support @PortalCallback contracts: "
+                            : "portal root contract cannot be annotated with @PortalCallback: ";
+            sink.error(contract, prefix + elements.getBinaryName(contract));
+            return false;
+        }
         if (rejectHandlesAndCallbacks) {
-            if (JavaModelBoundaryClassifier.hasAnnotationNamed(contract, PORTAL_HANDLE)) {
-                sink.error(
+            Set<String> visited = new HashSet<>();
+            visited.add(elements.getBinaryName(contract).toString());
+            for (TypeMirror superMirror : contract.getInterfaces()) {
+                if (!checkNoHandleOrCallback(
+                        superMirror,
+                        elements.getBinaryName(contract).toString(),
+                        "<superinterface>",
+                        "extends",
                         contract,
-                        "@PortalNativeEntrypoint does not support @PortalHandle contracts: "
-                                + elements.getBinaryName(contract));
-                return false;
-            }
-            if (JavaModelBoundaryClassifier.hasAnnotationNamed(contract, PORTAL_CALLBACK)) {
-                sink.error(
-                        contract,
-                        "@PortalNativeEntrypoint does not support @PortalCallback contracts: "
-                                + elements.getBinaryName(contract));
-                return false;
+                        visited,
+                        sink)) {
+                    return false;
+                }
             }
         }
         return true;
     }
 
-    private List<ExecutableElement> resolveEffectiveMethods(
+    public List<ExecutableElement> resolveEffectiveMethods(
             TypeElement contract,
             String serviceBinaryName,
+            boolean excludeZeroArgClose,
             JavaModelBoundaryClassifier classifier,
-            TrackingErrorSink sink) {
+            ErrorSink errorSink) {
+        TrackingErrorSink sink =
+                errorSink instanceof TrackingErrorSink existing ? existing : new TrackingErrorSink(errorSink);
         List<ExecutableElement> collected = new ArrayList<>();
         Set<String> visitedInterfaces = new HashSet<>();
-        collectInterfaceMethods(contract, visitedInterfaces, collected);
+        collectInterfaceMethods(contract, visitedInterfaces, excludeZeroArgClose, collected);
 
         // Eliminate any method overridden by a more specific method in the contract hierarchy
         // (matching javac's synthetic bridge elimination in RuntimeSchemaCompiler).
@@ -229,7 +332,10 @@ public final class JavaModelContractAnalyzer {
     }
 
     private void collectInterfaceMethods(
-            TypeElement iface, Set<String> visited, List<ExecutableElement> out) {
+            TypeElement iface,
+            Set<String> visited,
+            boolean excludeZeroArgClose,
+            List<ExecutableElement> out) {
         String key = elements.getBinaryName(iface).toString();
         if (!visited.add(key)) {
             return;
@@ -248,11 +354,16 @@ public final class JavaModelContractAnalyzer {
                     && owner.getQualifiedName().contentEquals("java.lang.Object")) {
                 continue;
             }
+            if (excludeZeroArgClose
+                    && method.getSimpleName().contentEquals("close")
+                    && method.getParameters().isEmpty()) {
+                continue;
+            }
             out.add(method);
         }
         for (TypeMirror superMirror : iface.getInterfaces()) {
             if (superMirror instanceof DeclaredType dt && dt.asElement() instanceof TypeElement superIface) {
-                collectInterfaceMethods(superIface, visited, out);
+                collectInterfaceMethods(superIface, visited, excludeZeroArgClose, out);
             }
         }
     }
@@ -358,23 +469,29 @@ public final class JavaModelContractAnalyzer {
     }
 
     private record CompiledMethod(
-            NativeMethodSpec nativeSpec, PortalWireMethodDescriptor wireDescriptor) {}
+            NativeMethodSpec nativeSpec,
+            PortalWireMethodDescriptor wireDescriptor,
+            TypeElement returnedHandle) {}
 
     private CompiledMethod compileMethod(
-            TypeElement contract,
-            DeclaredType contractType,
-            String serviceBinaryName,
+            TypeElement owner,
+            DeclaredType ownerType,
+            String rootServiceBinaryName,
+            String ownerBinaryName,
             ExecutableElement method,
             String constantName,
             Map<Integer, String> seenIds,
             boolean rejectHandlesAndCallbacks,
+            boolean allowHandleReturn,
+            boolean allowCallbacks,
+            boolean isHandleMethod,
             JavaModelBoundaryClassifier classifier,
             TrackingErrorSink sink) {
         String methodName = method.getSimpleName().toString();
         if (!method.getTypeParameters().isEmpty()) {
             sink.error(
                     method,
-                    "portal boundary " + serviceBinaryName + "." + methodName + ": generic methods are forbidden");
+                    "portal boundary " + ownerBinaryName + "." + methodName + ": generic methods are forbidden");
             return null;
         }
         List<? extends VariableElement> declaredParams = method.getParameters();
@@ -382,24 +499,28 @@ public final class JavaModelContractAnalyzer {
         for (VariableElement param : declaredParams) {
             erasedParamBinaryNames.add(classifier.jvmBinaryName(types.erasure(param.asType())));
         }
-        int id = PortalWireSchema.methodId(serviceBinaryName, methodName, erasedParamBinaryNames);
-        String sig = erasedSignature(method, classifier);
-        String previousSig = seenIds.putIfAbsent(id, sig);
+        int id =
+                isHandleMethod
+                        ? PortalWireSchema.handleMethodId(
+                                rootServiceBinaryName, ownerBinaryName, methodName, erasedParamBinaryNames)
+                        : PortalWireSchema.methodId(ownerBinaryName, methodName, erasedParamBinaryNames);
+        String label = ownerBinaryName + "." + erasedSignature(method, classifier);
+        String previousSig = seenIds.putIfAbsent(id, label);
         if (previousSig != null) {
             sink.error(
                     method,
                     "portal method id collision on "
-                            + serviceBinaryName
+                            + rootServiceBinaryName
                             + ": "
                             + previousSig
                             + " and "
-                            + sig
+                            + label
                             + " both map to "
                             + id);
             return null;
         }
 
-        ExecutableType resolvedMember = (ExecutableType) types.asMemberOf(contractType, method);
+        ExecutableType resolvedMember = (ExecutableType) types.asMemberOf(ownerType, method);
         List<? extends TypeMirror> resolvedParamTypes = resolvedMember.getParameterTypes();
         TypeMirror resolvedReturnType = resolvedMember.getReturnType();
 
@@ -411,7 +532,7 @@ public final class JavaModelContractAnalyzer {
         TypeMirror effectiveReturnType =
                 isSuspend
                         ? unwrapContinuationReturn(
-                                serviceBinaryName,
+                                ownerBinaryName,
                                 methodName,
                                 resolvedParamTypes.get(resolvedParamTypes.size() - 1),
                                 method,
@@ -422,23 +543,25 @@ public final class JavaModelContractAnalyzer {
         }
 
         if (rejectHandlesAndCallbacks) {
-            if (!checkNoHandleOrCallback(effectiveReturnType, serviceBinaryName, methodName, "return", method, sink)) {
+            if (!checkNoHandleOrCallback(
+                    effectiveReturnType, ownerBinaryName, methodName, "return", method, new HashSet<>(), sink)) {
                 return null;
             }
             for (int i = 0; i < businessParamCount; i++) {
                 if (!checkNoHandleOrCallback(
                         resolvedParamTypes.get(i),
-                        serviceBinaryName,
+                        ownerBinaryName,
                         methodName,
                         "parameter " + declaredParams.get(i).getSimpleName(),
                         declaredParams.get(i),
+                        new HashSet<>(),
                         sink)) {
                     return null;
                 }
             }
         }
 
-        PathContext returnCtx = PathContext.Companion.returnType(serviceBinaryName, methodName);
+        PathContext returnCtx = PathContext.Companion.returnType(ownerBinaryName, methodName);
         if (classifier.hasNullableTypeArgument(effectiveReturnType)
                 || classifier.hasNullableTypeArgument(method.getReturnType())) {
             sink.error(
@@ -465,14 +588,35 @@ public final class JavaModelContractAnalyzer {
         if (replyKind instanceof Kind.Blob && replyNullable) {
             sink.error(
                     method,
-                    "portal PortalBlob return type must be non-null: " + serviceBinaryName + "." + methodName);
+                    "portal PortalBlob return type must be non-null: " + ownerBinaryName + "." + methodName);
             return null;
+        }
+        TypeElement returnedHandle = null;
+        if (replyKind instanceof Kind.HandleT) {
+            if (!allowHandleReturn) {
+                sink.error(
+                        method,
+                        "portal boundary "
+                                + returnCtx.getPath()
+                                + ": sub-handles (@PortalHandle returned from a @PortalHandle method) are deferred to v5.1");
+                return null;
+            }
+            if (replyNullable) {
+                sink.error(
+                        method,
+                        "portal @PortalHandle return type must be non-null: " + ownerBinaryName + "." + methodName);
+                return null;
+            }
+            if (effectiveReturnType instanceof DeclaredType dt && dt.asElement() instanceof TypeElement te) {
+                returnedHandle = te;
+            }
         }
 
         List<NativeParamSpec> nativeParams = new ArrayList<>(businessParamCount);
         List<PortalWireParameterDescriptor> wireParams = new ArrayList<>(businessParamCount);
         int capabilityCount = 0;
         int inboundBlobCount = 0;
+        int callbackSlotCount = 0;
         boolean hasScopedRoot = false;
         boolean paramsFailed = false;
 
@@ -480,7 +624,7 @@ public final class JavaModelContractAnalyzer {
             VariableElement param = declaredParams.get(i);
             TypeMirror paramType = resolvedParamTypes.get(i);
             String paramName = param.getSimpleName().toString();
-            PathContext paramCtx = PathContext.Companion.parameter(serviceBinaryName, methodName, paramName);
+            PathContext paramCtx = PathContext.Companion.parameter(ownerBinaryName, methodName, paramName);
             if (classifier.hasNullableTypeArgument(paramType) || classifier.hasNullableTypeArgument(param.asType())) {
                 sink.error(
                         param,
@@ -510,7 +654,7 @@ public final class JavaModelContractAnalyzer {
                 sink.error(
                         param,
                         "portal ReadFd parameter must be non-null: "
-                                + serviceBinaryName
+                                + ownerBinaryName
                                 + "."
                                 + methodName
                                 + "."
@@ -522,7 +666,7 @@ public final class JavaModelContractAnalyzer {
                 sink.error(
                         param,
                         "portal PortalBlob parameter must be non-null: "
-                                + serviceBinaryName
+                                + ownerBinaryName
                                 + "."
                                 + methodName
                                 + "."
@@ -530,7 +674,30 @@ public final class JavaModelContractAnalyzer {
                 paramsFailed = true;
                 continue;
             }
-            String grantRoot = validateGrantRoot(param, paramKind, nullable, erasedParamBinaryNames.get(i), serviceBinaryName, methodName, sink);
+            if (paramKind instanceof Kind.CallbackT) {
+                if (nullable) {
+                    sink.error(
+                            param,
+                            "portal @PortalCallback parameter must be non-null: "
+                                    + ownerBinaryName
+                                    + "."
+                                    + methodName
+                                    + "."
+                                    + paramName);
+                    paramsFailed = true;
+                    continue;
+                }
+                callbackSlotCount++;
+            }
+            String grantRoot =
+                    validateGrantRoot(
+                            param,
+                            paramKind,
+                            nullable,
+                            erasedParamBinaryNames.get(i),
+                            ownerBinaryName,
+                            methodName,
+                            sink);
             if (grantRoot != null) {
                 hasScopedRoot = true;
             }
@@ -546,6 +713,30 @@ public final class JavaModelContractAnalyzer {
         if (paramsFailed || replyKind == null) {
             return null;
         }
+        if (callbackSlotCount > 0) {
+            if (!allowCallbacks || replyKind instanceof Kind.HandleT) {
+                sink.error(
+                        method,
+                        "combining @PortalHandle and @PortalCallback on the same method is deferred to v5.1: "
+                                + ownerBinaryName
+                                + "."
+                                + methodName);
+                return null;
+            }
+            if (callbackSlotCount > MAX_CALLBACK_SLOTS_PER_METHOD) {
+                sink.error(
+                        method,
+                        "portal method "
+                                + ownerBinaryName
+                                + "."
+                                + methodName
+                                + " declares "
+                                + callbackSlotCount
+                                + " @PortalCallback parameters, exceeding limit "
+                                + MAX_CALLBACK_SLOTS_PER_METHOD);
+                return null;
+            }
+        }
         if (hasScopedRoot) {
             for (int i = 0; i < nativeParams.size(); i++) {
                 if (nativeParams.get(i).kind() instanceof Kind.ReadFd
@@ -553,7 +744,7 @@ public final class JavaModelContractAnalyzer {
                     sink.error(
                             method,
                             "scoped Portal methods require directly declared ReadFd slots: "
-                                    + serviceBinaryName
+                                    + ownerBinaryName
                                     + "."
                                     + methodName);
                     return null;
@@ -566,7 +757,7 @@ public final class JavaModelContractAnalyzer {
             sink.error(
                     method,
                     "portal method "
-                            + serviceBinaryName
+                            + ownerBinaryName
                             + "."
                             + methodName
                             + " declares "
@@ -582,7 +773,7 @@ public final class JavaModelContractAnalyzer {
             return null;
         }
 
-        List<TypeElement> sortedThrown = collectSortedThrownTypes(method, serviceBinaryName, methodName, sink);
+        List<TypeElement> sortedThrown = collectSortedThrownTypes(method, ownerBinaryName, methodName, sink);
         if (sortedThrown == null) {
             return null;
         }
@@ -609,7 +800,7 @@ public final class JavaModelContractAnalyzer {
                         wireParams,
                         new PortalWireReplyDescriptor(replyKind, replyNullable),
                         exceptionBinaryNames);
-        return new CompiledMethod(nativeSpec, wireDescriptor);
+        return new CompiledMethod(nativeSpec, wireDescriptor, returnedHandle);
     }
 
     private boolean checkNoHandleOrCallback(
@@ -618,10 +809,27 @@ public final class JavaModelContractAnalyzer {
             String methodName,
             String position,
             Element anchor,
+            Set<String> visited,
             TrackingErrorSink sink) {
+        if (mirror == null) {
+            return true;
+        }
+        if (mirror instanceof ArrayType at) {
+            return checkNoHandleOrCallback(
+                    at.getComponentType(), serviceBinaryName, methodName, position, anchor, visited, sink);
+        }
+        if (mirror instanceof WildcardType wt) {
+            if (!checkNoHandleOrCallback(
+                    wt.getExtendsBound(), serviceBinaryName, methodName, position, anchor, visited, sink)) {
+                return false;
+            }
+            return checkNoHandleOrCallback(
+                    wt.getSuperBound(), serviceBinaryName, methodName, position, anchor, visited, sink);
+        }
         if (!(mirror instanceof DeclaredType dt) || !(dt.asElement() instanceof TypeElement te)) {
             return true;
         }
+        String binaryName = elements.getBinaryName(te).toString();
         if (JavaModelBoundaryClassifier.hasAnnotationNamed(te, PORTAL_HANDLE)) {
             sink.error(
                     anchor,
@@ -632,7 +840,7 @@ public final class JavaModelContractAnalyzer {
                             + " ("
                             + position
                             + ": "
-                            + elements.getBinaryName(te)
+                            + binaryName
                             + ")");
             return false;
         }
@@ -646,9 +854,22 @@ public final class JavaModelContractAnalyzer {
                             + " ("
                             + position
                             + ": "
-                            + elements.getBinaryName(te)
+                            + binaryName
                             + ")");
             return false;
+        }
+        for (TypeMirror arg : dt.getTypeArguments()) {
+            if (!checkNoHandleOrCallback(arg, serviceBinaryName, methodName, position, anchor, visited, sink)) {
+                return false;
+            }
+        }
+        if (visited.add(binaryName)) {
+            for (TypeMirror superMirror : te.getInterfaces()) {
+                if (!checkNoHandleOrCallback(
+                        superMirror, serviceBinaryName, methodName, position, anchor, visited, sink)) {
+                    return false;
+                }
+            }
         }
         return true;
     }

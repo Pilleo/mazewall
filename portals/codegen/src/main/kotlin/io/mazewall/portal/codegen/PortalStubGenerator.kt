@@ -15,6 +15,7 @@ import com.squareup.kotlinpoet.MAP
 import com.squareup.kotlinpoet.MUTABLE_LIST
 import com.squareup.kotlinpoet.MUTABLE_MAP
 import com.squareup.kotlinpoet.MUTABLE_SET
+import com.squareup.kotlinpoet.MemberName
 import com.squareup.kotlinpoet.NameAllocator
 import com.squareup.kotlinpoet.ParameterSpec
 import com.squareup.kotlinpoet.ParameterizedTypeName.Companion.parameterizedBy
@@ -44,16 +45,21 @@ internal data class PortalGeneratedSources(
     val workerDispatcher: FileSpec,
 )
 
+internal data class PortalConstantNames(
+    val rootMethods: Map<Method, String>,
+    val handleTypes: Map<Class<*>, String>,
+    val handleMethods: Map<Pair<Class<*>, Method>, String>,
+)
+
 @OptIn(DelicateKotlinPoetApi::class)
 internal object PortalStubGenerator {
     private val portalWireBroker = ClassName("io.mazewall.portal.wire", "PortalWireBroker")
     private val replyBudgetProfile = ClassName("io.mazewall.portal.wire", "ReplyBudgetProfile")
     private val portalMethod = ClassName("io.mazewall.portal.wire", "PortalMethod")
     private val generatedPortalMethod = portalMethod.nestedClass("Generated")
-    private val portalCodec = ClassName("io.mazewall.portal.wire", "PortalCodec")
     private val capability = ClassName("io.mazewall.portal", "Capability")
     private val readFd = capability.nestedClass("ReadFd")
-    private val codecReader = portalCodec.nestedClass("Reader")
+    private val callbackSink = ClassName("io.mazewall.portal.wire", "PortalWorkerCallbackSink")
 
     fun generate(service: Class<*>): List<FileSpec> {
         val sources = generate(ResolvedPortalContract.compile(service))
@@ -80,7 +86,7 @@ internal object PortalStubGenerator {
         method: Method,
     ): Int =
         io.mazewall.portal.spi.schema.PortalWireSchema
-        .methodId(service, method)
+            .methodId(service, method)
 
     private fun hostStub(
         schema: PortalServiceSchema,
@@ -90,9 +96,9 @@ internal object PortalStubGenerator {
         val stubName = PortalGeneratedNames.stubBinaryName(service).substringAfterLast('.')
         val companionClass = ClassName(service.packageName, stubName).nestedClass("Companion")
         val memberNames = NameAllocator()
-        val brokerTag = Any()
-        val brokerName = memberNames.newName("broker", brokerTag)
-        val constants = constantNames(schema.methods)
+        val brokerName = memberNames.newName("broker", Any())
+        val constants = allocateConstantNames(schema)
+        val handleStubNames = PortalHandleStubGenerator.allocateHandleStubNames(schema, memberNames)
         val type =
             TypeSpec
                 .classBuilder(stubName)
@@ -110,16 +116,84 @@ internal object PortalStubGenerator {
         val companion = TypeSpec.companionObjectBuilder()
         PortalOperationGenerator.addGrantRoots(schema, companion)
         val _ = type.addSchemaIdentity(schemaId, hasBlob = schema.hasBlobParameters)
+        emitHostRootMembers(schema, schemaId, type, companion, brokerName, constants, handleStubNames, companionClass, memberNames)
+        emitHostHandleMembers(schema, type, companion, constants, handleStubNames, companionClass)
+        type.addType(companion.build())
+        return FileSpec.builder(service.packageName, stubName).addType(type.build()).build()
+    }
+
+    private fun emitHostRootMembers(
+        schema: PortalServiceSchema,
+        schemaId: String,
+        type: TypeSpec.Builder,
+        companion: TypeSpec.Builder,
+        brokerName: String,
+        constants: PortalConstantNames,
+        handleStubNames: Map<Class<*>, String>,
+        companionClass: ClassName,
+        memberNames: NameAllocator,
+    ) {
         schema.methods.forEach { method ->
-            companion.addProperty(methodIdProperty(constants.getValue(method.method), method.id))
-            type.addFunction(hostMethod(schema.service, method, brokerName, constants.getValue(method.method), companionClass))
-            if (method.request.parameters.none { it.kind is Kind.InputSnapshot || it.kind is Kind.Blob } && method.reply.kind !is Kind.Blob) {
-                val operationName = constants.getValue(method.method).removeSuffix("_METHOD_ID") + "_OPERATION"
+            val constantName = constants.rootMethods.getValue(method.method)
+            companion.addProperty(methodIdProperty(constantName, method.id))
+            if (method.reply.kind is Kind.HandleT) {
+                val handleClass = method.reply.type as Class<*>
+                type.addFunction(
+                    PortalHandleStubGenerator.emitHandleOpenHostMethod(
+                        service = schema.service,
+                        method = method,
+                        brokerName = brokerName,
+                        constantName = constantName,
+                        handleTypeConstant = constants.handleTypes.getValue(handleClass),
+                        handleStubName = handleStubNames.getValue(handleClass),
+                        companionClass = companionClass,
+                    ),
+                )
+            } else if (method.hasCallbacks) {
+                val helperName = memberNames.newName("callbackSpec_${constantName.lowercase(Locale.ROOT)}", method)
+                val (overrideFn, helperFn) =
+                    PortalCallbackCodegenEmitter.emitHostCallbackMethod(
+                        service = schema.service,
+                        method = method,
+                        brokerName = brokerName,
+                        constantName = constantName,
+                        specHelperName = helperName,
+                        companionClass = companionClass,
+                    )
+                type.addFunction(overrideFn)
+                type.addFunction(helperFn)
+            } else {
+                type.addFunction(hostMethod(schema.service, method, brokerName, constantName, companionClass))
+            }
+            if (PortalOperationGenerator.supportsOperation(method)) {
+                val operationName = constantName.removeSuffix("_METHOD_ID") + "_OPERATION"
                 companion.addProperty(PortalOperationGenerator.property(schema.service, method, operationName, schemaId, type))
             }
         }
-        type.addType(companion.build())
-        return FileSpec.builder(service.packageName, stubName).addType(type.build()).build()
+    }
+
+    private fun emitHostHandleMembers(
+        schema: PortalServiceSchema,
+        type: TypeSpec.Builder,
+        companion: TypeSpec.Builder,
+        constants: PortalConstantNames,
+        handleStubNames: Map<Class<*>, String>,
+        companionClass: ClassName,
+    ) {
+        schema.handles.forEach { handle ->
+            companion.addProperty(methodIdProperty(constants.handleTypes.getValue(handle.handleClass), handle.handleTypeId))
+            handle.methods.forEach { handleMethod ->
+                companion.addProperty(methodIdProperty(constants.handleMethods.getValue(handle.handleClass to handleMethod.method), handleMethod.id))
+            }
+            type.addType(
+                PortalHandleStubGenerator.emitHandleStubClass(
+                    handle = handle,
+                    stubClassName = handleStubNames.getValue(handle.handleClass),
+                    handleMethodConstants = constants.handleMethods,
+                    companionClass = companionClass,
+                ),
+            )
+        }
     }
 
     private fun hostMethod(
@@ -131,8 +205,7 @@ internal object PortalStubGenerator {
     ): FunSpec {
         val kotlinTypes = resolveMethodKotlinTypes(service, method.method)
         val names = NameAllocator()
-        val parameterNames =
-            method.request.parameters.associateWith { parameter -> names.newName(parameter.sourceName, parameter) }
+        val parameterNames = method.request.parameters.associateWith { parameter -> names.newName(parameter.sourceName, parameter) }
         val resultName = names.newName("result", HostLocal.Result)
         val readerName = names.newName("reader", HostLocal.Reader)
         val decodedName = names.newName("decoded", HostLocal.Decoded)
@@ -183,90 +256,9 @@ internal object PortalStubGenerator {
             readerName = readerName,
             decodedName = decodedName,
             returnContext = returnContext,
+            materializeDeferred = false,
         )
         return spec.build()
-    }
-
-    private fun addHostInvocationBody(
-        spec: FunSpec.Builder,
-        invocationHeader: CodeBlock,
-        method: PortalMethodSchema,
-        kotlinTypes: MethodKotlinTypes,
-        names: NameAllocator,
-        resultName: String,
-        readerName: String,
-        decodedName: String,
-        returnContext: String,
-    ) {
-        when (val kind = method.reply.kind) {
-            Kind.UnitT -> {
-                val block =
-                    CodeBlock
-                        .builder()
-                        .add(invocationHeader)
-                        .indent()
-                        .addStatement("%T(%N, %S).requireExhausted()", codecReader, resultName, returnContext)
-                        .unindent()
-                        .add("}\n")
-                        .build()
-                spec.addCode(block)
-            }
-            Kind.Blob -> error("outbound PortalBlob uses invokeOutboundBlob")
-            is Kind.HandleT -> error("@PortalHandle codegen is not enabled yet")
-            is Kind.Value ->
-                if (PortalCodecEmitter.containsRecord(kind)) {
-                    val returnTypeName = typeName(method.reply.type, kotlinTypes.returnType, kotlinTypes.bindings)
-                        .copy(nullable = method.reply.nullable)
-                    val buildLambdaType = LambdaTypeName.get(returnType = returnTypeName)
-                    val block =
-                        CodeBlock
-                            .builder()
-                            .add("return %L", invocationHeader)
-                            .indent()
-                            .addStatement("val %N = %T(%N, %S)", readerName, codecReader, resultName, returnContext)
-                            .addStatement(
-                                "val %N: %T = %L",
-                                decodedName,
-                                buildLambdaType,
-                                PortalCodecEmitter.decodeDeferred(
-                                    kind,
-                                    CodeBlock.of("%N", readerName),
-                                    method.reply.nullable,
-                                    kotlinTypes.returnType,
-                                    kotlinTypes.bindings,
-                                    names,
-                                ),
-                            ).addStatement("%N.requireExhausted()", readerName)
-                            .addStatement("%N", decodedName)
-                            .unindent()
-                            .add("}\n")
-                            .build()
-                    spec.addCode(block)
-                } else {
-                    val block =
-                        CodeBlock
-                            .builder()
-                            .add("return %L", invocationHeader)
-                            .indent()
-                            .addStatement("val %N = %T(%N, %S)", readerName, codecReader, resultName, returnContext)
-                            .addStatement(
-                                "val %N = %L",
-                                decodedName,
-                                PortalCodecEmitter.decode(
-                                    kind,
-                                    CodeBlock.of("%N", readerName),
-                                    method.reply.nullable,
-                                    kotlinTypes.returnType,
-                                    kotlinTypes.bindings,
-                                ),
-                            ).addStatement("%N.requireExhausted()", readerName)
-                            .addStatement("%N", decodedName)
-                            .unindent()
-                            .add("}\n")
-                            .build()
-                    spec.addCode(block)
-                }
-        }
     }
 
     private fun dispatcher(
@@ -275,12 +267,14 @@ internal object PortalStubGenerator {
     ): FileSpec {
         val service = schema.service
         val name = PortalGeneratedNames.dispatcherBinaryName(service).substringAfterLast('.')
-        val constants = constantNames(schema.methods)
+        val constants = allocateConstantNames(schema)
+        val callbackProxyNames = PortalCallbackCodegenEmitter.allocateCallbackProxyNames(schema)
         val outerNames = NameAllocator()
         val implName = outerNames.newName("impl", DispatcherOuter.Impl)
         val methodName = outerNames.newName("method", DispatcherOuter.Method)
         val payloadName = outerNames.newName("payload", DispatcherOuter.Payload)
         val grantedName = outerNames.newName("granted", DispatcherOuter.Granted)
+        val callbackSinkName = if (schema.hasCallbacks) outerNames.newName("callbackSink", DispatcherOuter.CallbackSink) else null
         val handle =
             FunSpec
                 .builder("handle")
@@ -289,179 +283,132 @@ internal object PortalStubGenerator {
                 .addParameter(methodName, generatedPortalMethod)
                 .addParameter(payloadName, ByteArray::class)
                 .addParameter(grantedName, LIST.parameterizedBy(readFd))
-                .returns(ByteArray::class)
+                .apply {
+                    if (callbackSinkName != null) {
+                        addParameter(callbackSinkName, callbackSink.copy(nullable = true))
+                    }
+                }.returns(ByteArray::class)
                 .beginControlFlow("when (%N.wire)", methodName)
 
         schema.methods.forEach { method ->
             addDispatcherMethodBranch(
-                handle = handle,
-                service = service,
-                method = method,
-                constantName = constants.getValue(method.method),
-                outerNames = outerNames,
-                implName = implName,
-                payloadName = payloadName,
-                grantedName = grantedName,
+                DispatcherBranchContext(
+                    handle = handle,
+                    service = service,
+                    method = method,
+                    constantName = constants.rootMethods.getValue(method.method),
+                    handleTypeConstant = (method.reply.kind as? Kind.HandleT)?.let { constants.handleTypes.getValue(method.reply.type as Class<*>) },
+                    outerNames = outerNames,
+                    implName = implName,
+                    payloadName = payloadName,
+                    grantedName = grantedName,
+                    callbackSinkName = callbackSinkName,
+                    callbackProxyNames = callbackProxyNames,
+                ),
             )
+        }
+        schema.handles.forEach { handleSchema ->
+            val handleTypeConstant = constants.handleTypes.getValue(handleSchema.handleClass)
+            handleSchema.methods.forEach { handleMethod ->
+                PortalHandleStubGenerator.emitHandleDispatcherBranch(
+                    HandleDispatcherBranchContext(
+                        handleBuilder = handle,
+                        handle = handleSchema,
+                        method = handleMethod,
+                        handleTypeConstant = handleTypeConstant,
+                        methodConstant = constants.handleMethods.getValue(handleSchema.handleClass to handleMethod.method),
+                        outerNames = outerNames,
+                        payloadName = payloadName,
+                        grantedName = grantedName,
+                    ),
+                )
+            }
         }
         handle.addStatement("else -> error(%P)", "unknown generated portal method \${$methodName.wire}")
         handle.endControlFlow()
 
-        val methodIds = schema.methods.map { CodeBlock.of("%N", constants.getValue(it.method)) }.joinToCode()
-        val idsProperty =
-            PropertySpec
-                .builder("METHOD_IDS", IntArray::class, KModifier.PUBLIC)
-                .initializer("intArrayOf(%L)", methodIds)
-                .build()
         val type =
+            buildDispatcherType(
+                schema = schema,
+                schemaId = schemaId,
+                name = name,
+                constants = constants,
+                handleFun = handle.build(),
+                implName = implName,
+                methodName = methodName,
+                payloadName = payloadName,
+                grantedName = grantedName,
+                callbackProxyNames = callbackProxyNames,
+            )
+        return FileSpec.builder(service.packageName, name).addType(type).build()
+    }
+
+    private fun buildDispatcherType(
+        schema: PortalServiceSchema,
+        schemaId: String,
+        name: String,
+        constants: PortalConstantNames,
+        handleFun: FunSpec,
+        implName: String,
+        methodName: String,
+        payloadName: String,
+        grantedName: String,
+        callbackProxyNames: Map<Class<*>, String>,
+    ): TypeSpec {
+        val allMethodConstants =
+            schema.methods.map { CodeBlock.of("%N", constants.rootMethods.getValue(it.method)) } +
+                schema.handles.flatMap { h -> h.methods.map { CodeBlock.of("%N", constants.handleMethods.getValue(h.handleClass to it.method)) } }
+        val builder =
             TypeSpec
                 .objectBuilder(name)
                 .addModifiers(KModifier.PUBLIC)
                 .addSchemaIdentity(schemaId, hasBlob = schema.hasBlobParameters)
-                .apply {
-                    schema.methods.forEach { addProperty(methodIdProperty(constants.getValue(it.method), it.id, visibility = KModifier.PUBLIC)) }
-                }.addProperty(idsProperty)
-                .addFunction(handle.build())
-                .build()
-        return FileSpec.builder(service.packageName, name).addType(type).build()
-    }
-
-    private fun addDispatcherMethodBranch(
-        handle: FunSpec.Builder,
-        service: Class<*>,
-        method: PortalMethodSchema,
-        constantName: String,
-        outerNames: NameAllocator,
-        implName: String,
-        payloadName: String,
-        grantedName: String,
-    ) {
-        val kotlinTypes = resolveMethodKotlinTypes(service, method.method)
-        val names = outerNames.copy()
-        val argumentNames = method.request.parameters.associateWith { names.newName(it.sourceName, it) }
-        val readerName = names.newName("reader", DispatcherLocal.Reader)
-        val returnName = names.newName("ret", DispatcherLocal.Return)
-        val methodContext = "${service.name}.${method.method.name}"
-        var descriptorIndex = 0
-        handle.beginControlFlow("%N ->", constantName)
-        emitDispatcherReaderInit(handle, method, readerName, payloadName, grantedName, methodContext)
-        val reader = CodeBlock.of("%N", readerName)
-        val arguments = method.request.parameters
-            .mapIndexed { index, parameter ->
-            val argumentName = argumentNames.getValue(parameter)
-            when (val kind = parameter.kind) {
-                Kind.ReadFd -> {
-                    handle.addComment("Capability slot %L: %N", descriptorIndex, argumentName)
-                    handle.addStatement("val %N = %N[%L]", argumentName, grantedName, descriptorIndex++)
-                    CodeBlock.of("%N", argumentName)
-                }
-                is Kind.CallbackT -> error("@PortalCallback codegen is not enabled yet")
-                Kind.Blob, is Kind.InputSnapshot, is Kind.Value ->
-                    if (PortalCodecEmitter.containsRecord(kind)) {
-                        val decode = PortalCodecEmitter.decodeDeferred(
-                            kind,
-                            reader,
-                            parameter.nullable,
-                            kotlinTypes.parameters.getOrNull(index),
-                            kotlinTypes.bindings,
-                            names,
-                        )
-                        handle.addStatement("val %N = %N.inContext(%S) { %L }", argumentName, readerName, parameter.sourceName, decode)
-                        CodeBlock.of("%N()", argumentName)
-                    } else {
-                        val decode = PortalCodecEmitter.decode(kind, reader, parameter.nullable, kotlinTypes.parameters.getOrNull(index), kotlinTypes.bindings)
-                        handle.addStatement("val %N = %N.inContext(%S) { %L }", argumentName, readerName, parameter.sourceName, decode)
-                        CodeBlock.of("%N", argumentName)
-                    }
+        schema.methods.forEach {
+            builder.addProperty(methodIdProperty(constants.rootMethods.getValue(it.method), it.id, visibility = KModifier.PUBLIC))
+        }
+        schema.handles.forEach { h ->
+            builder.addProperty(methodIdProperty(constants.handleTypes.getValue(h.handleClass), h.handleTypeId, visibility = KModifier.PUBLIC))
+            h.methods.forEach { hm ->
+                builder.addProperty(methodIdProperty(constants.handleMethods.getValue(h.handleClass to hm.method), hm.id, visibility = KModifier.PUBLIC))
             }
-        }.joinToCode()
-        val outboundSlotName =
-            if (method.reply.kind is Kind.Blob) {
-                names.newName("outboundSlot", DispatcherLocal.OutboundSlot).also { slotName ->
-                    handle.addStatement(
-                        "val %N = %N.%M()",
-                        slotName,
-                        readerName,
-                        com.squareup.kotlinpoet.MemberName("io.mazewall.portal.wire", "consumeOutboundBlobSlot"),
-                    )
-                }
-            } else {
-                null
-            }
-        handle.addStatement("%N.requireExhausted()", readerName)
-        emitDispatcherReply(
-            handle = handle,
-            method = method,
-            returnTypeName = typeName(method.reply.type, kotlinTypes.returnType, kotlinTypes.bindings).copy(nullable = method.reply.nullable),
-            implName = implName,
-            arguments = arguments,
-            returnName = returnName,
-            outboundSlotName = outboundSlotName,
-            names = names,
+        }
+        builder.addProperty(
+            PropertySpec
+                .builder("METHOD_IDS", IntArray::class, KModifier.PUBLIC)
+                .initializer("intArrayOf(%L)", allMethodConstants.joinToCode())
+                .build(),
         )
-        if (method.hasAuxiliaryDescriptors) {
-            handle.nextControlFlow("finally")
-            handle.addStatement(
-                "%N.%M()",
-                readerName,
-                com.squareup.kotlinpoet.MemberName("io.mazewall.portal.wire", "closeAuxiliaryBlobs"),
+        if (schema.hasCallbacks) {
+            val callbackConstants =
+                schema.methods
+                    .filter { it.hasCallbacks }
+                    .map { CodeBlock.of("%N", constants.rootMethods.getValue(it.method)) }
+                    .joinToCode()
+            builder.addProperty(
+                PropertySpec
+                    .builder("CALLBACK_METHOD_IDS", IntArray::class, KModifier.PUBLIC)
+                    .initializer("intArrayOf(%L)", callbackConstants)
+                    .build(),
             )
-            handle.endControlFlow()
         }
-        handle.endControlFlow()
-    }
-
-    private fun emitDispatcherReaderInit(
-        handle: FunSpec.Builder,
-        method: PortalMethodSchema,
-        readerName: String,
-        payloadName: String,
-        grantedName: String,
-        methodContext: String,
-    ) {
-        if (method.hasAuxiliaryDescriptors) {
-            handle.addStatement(
-                "%T.requireMinCapabilityCount(%N.size, %L, %S)",
-                portalCodec,
-                grantedName,
-                method.request.capabilityCount,
-                methodContext,
+        builder.addFunction(handleFun)
+        if (schema.hasCallbacks) {
+            builder.addFunction(
+                FunSpec
+                    .builder("handle")
+                    .addModifiers(KModifier.PUBLIC)
+                    .addParameter(implName, schema.service.asClassName())
+                    .addParameter(methodName, generatedPortalMethod)
+                    .addParameter(payloadName, ByteArray::class)
+                    .addParameter(grantedName, LIST.parameterizedBy(readFd))
+                    .returns(ByteArray::class)
+                    .addStatement("return handle(%N, %N, %N, %N, null)", implName, methodName, payloadName, grantedName)
+                    .build(),
             )
-            handle.addStatement(
-                "val %N = %T(%N, %S).%M(%N, %L)",
-                readerName,
-                codecReader,
-                payloadName,
-                methodContext,
-                com.squareup.kotlinpoet.MemberName("io.mazewall.portal.wire", "withAuxiliaryDescriptors"),
-                grantedName,
-                method.request.capabilityCount,
-            )
-            handle.beginControlFlow("try")
-        } else {
-            handle.addStatement(
-                "%T.requireCapabilityCount(%N.size, %L, %S)",
-                portalCodec,
-                grantedName,
-                method.request.capabilityCount,
-                methodContext,
-            )
-            handle.addStatement("val %N = %T(%N, %S)", readerName, codecReader, payloadName, methodContext)
+            PortalCallbackCodegenEmitter.emitWorkerCallbackProxies(schema, callbackProxyNames).forEach(builder::addType)
         }
+        return builder.build()
     }
-
-    private fun constantNames(methods: List<PortalMethodSchema>): Map<Method, String> {
-        val allocator = NameAllocator()
-        return methods.associate { schema ->
-            schema.method to allocator.newName(schema.method.name.uppercase(Locale.ROOT) + "_METHOD_ID", schema.method)
-        }
-    }
-
-    private fun methodIdProperty(
-        name: String,
-        id: Int,
-        visibility: KModifier = KModifier.PRIVATE,
-    ): PropertySpec = PropertySpec.builder(name, Int::class, visibility, KModifier.CONST).initializer("%L", id).build()
 
     internal fun typeName(
         type: Type,
@@ -593,13 +540,127 @@ internal object PortalStubGenerator {
     }
 }
 
-private enum class HostLocal { Result, Reader, Decoded, Writer }
+internal enum class HostLocal { Result, Reader, Decoded, Writer }
 
-private enum class DispatcherOuter { Impl, Method, Payload, Granted }
+private enum class DispatcherOuter { Impl, Method, Payload, Granted, CallbackSink }
 
-private enum class DispatcherLocal { Reader, Return, Writer, OutboundSlot }
+internal enum class DispatcherLocal { Reader, Return, Writer, OutboundSlot, ActiveCallbackSink }
 
-private fun appendEncodeLambda(
+private val stubCodecReaderClass = ClassName("io.mazewall.portal.wire", "PortalCodec").nestedClass("Reader")
+
+private fun allocateConstantNames(schema: PortalServiceSchema): PortalConstantNames {
+    val allocator = NameAllocator()
+    val rootMethods =
+        schema.methods.associate { methodSchema ->
+            methodSchema.method to allocator.newName(methodSchema.method.name.uppercase(Locale.ROOT) + "_METHOD_ID", methodSchema.method)
+        }
+    val handleTypes = linkedMapOf<Class<*>, String>()
+    val handleMethods = linkedMapOf<Pair<Class<*>, Method>, String>()
+    schema.handles.forEach { handle ->
+        val rawName = handle.handleClass.simpleName.ifBlank { "HANDLE" }
+        val prefix = rawName.uppercase(Locale.ROOT)
+        handleTypes[handle.handleClass] = allocator.newName("${prefix}_HANDLE_TYPE_ID", handle)
+        handle.methods.forEach { handleMethod ->
+            val key = handle.handleClass to handleMethod.method
+            handleMethods[key] = allocator.newName("${prefix}_${handleMethod.method.name.uppercase(Locale.ROOT)}_METHOD_ID", key)
+        }
+    }
+    return PortalConstantNames(rootMethods, handleTypes, handleMethods)
+}
+
+private fun methodIdProperty(
+    name: String,
+    id: Int,
+    visibility: KModifier = KModifier.PRIVATE,
+): PropertySpec = PropertySpec.builder(name, Int::class, visibility, KModifier.CONST).initializer("%L", id).build()
+
+internal fun addHostInvocationBody(
+    spec: FunSpec.Builder,
+    invocationHeader: CodeBlock,
+    method: PortalMethodSchema,
+    kotlinTypes: PortalStubGenerator.MethodKotlinTypes,
+    names: NameAllocator,
+    resultName: String,
+    readerName: String,
+    decodedName: String,
+    returnContext: String,
+    materializeDeferred: Boolean,
+) {
+    when (val kind = method.reply.kind) {
+        Kind.UnitT -> {
+            val block =
+                CodeBlock
+                    .builder()
+                    .add(invocationHeader)
+                    .indent()
+                    .addStatement("%T(%N, %S).requireExhausted()", stubCodecReaderClass, resultName, returnContext)
+                    .unindent()
+                    .add("}\n")
+                    .build()
+            spec.addCode(block)
+        }
+        Kind.Blob -> error("outbound PortalBlob uses invokeOutboundBlob")
+        is Kind.HandleT -> error("@PortalHandle open uses invokeHandleOpen")
+        is Kind.Value ->
+            if (PortalCodecEmitter.containsRecord(kind)) {
+                val returnTypeName =
+                    PortalStubGenerator
+                        .typeName(method.reply.type, kotlinTypes.returnType, kotlinTypes.bindings)
+                        .copy(nullable = method.reply.nullable)
+                val buildLambdaType = LambdaTypeName.get(returnType = returnTypeName)
+                val finalReturnStmt = if (materializeDeferred) "%N()" else "%N"
+                val block =
+                    CodeBlock
+                        .builder()
+                        .add("return %L", invocationHeader)
+                        .indent()
+                        .addStatement("val %N = %T(%N, %S)", readerName, stubCodecReaderClass, resultName, returnContext)
+                        .addStatement(
+                            "val %N: %T = %L",
+                            decodedName,
+                            buildLambdaType,
+                            PortalCodecEmitter.decodeDeferred(
+                                kind,
+                                CodeBlock.of("%N", readerName),
+                                method.reply.nullable,
+                                kotlinTypes.returnType,
+                                kotlinTypes.bindings,
+                                names,
+                            ),
+                        ).addStatement("%N.requireExhausted()", readerName)
+                        .addStatement(finalReturnStmt, decodedName)
+                        .unindent()
+                        .add("}\n")
+                        .build()
+                spec.addCode(block)
+            } else {
+                val block =
+                    CodeBlock
+                        .builder()
+                        .add("return %L", invocationHeader)
+                        .indent()
+                        .addStatement("val %N = %T(%N, %S)", readerName, stubCodecReaderClass, resultName, returnContext)
+                        .addStatement(
+                            "val %N = %L",
+                            decodedName,
+                            PortalCodecEmitter.decode(
+                                kind,
+                                CodeBlock.of("%N", readerName),
+                                method.reply.nullable,
+                                kotlinTypes.returnType,
+                                kotlinTypes.bindings,
+                            ),
+                        ).addStatement("%N.requireExhausted()", readerName)
+                        .addStatement("%N", decodedName)
+                        .unindent()
+                        .add("}\n")
+                        .build()
+                spec.addCode(block)
+            }
+    }
+}
+
+internal fun appendEncodeLambda(
     invocation: CodeBlock.Builder,
     method: PortalMethodSchema,
     encodedParameters: List<PortalParameterSchema>,
@@ -610,12 +671,7 @@ private fun appendEncodeLambda(
     val writerName = names.newName("writer", HostLocal.Writer)
     invocation.add(", encode = { %N ->\n", writerName).indent()
     if (method.request.blobCount > 0 && encodedParameters.any { it.kind is Kind.InputSnapshot }) {
-        invocation.addStatement(
-            "%N.%M(%L)",
-            writerName,
-            com.squareup.kotlinpoet.MemberName("io.mazewall.portal.wire", "reserveBlobSlots"),
-            method.request.blobCount,
-        )
+        invocation.addStatement("%N.%M(%L)", writerName, MemberName("io.mazewall.portal.wire", "reserveBlobSlots"), method.request.blobCount)
     }
     encodedParameters.forEach { parameter ->
         invocation.add(
@@ -630,65 +686,6 @@ private fun appendEncodeLambda(
         )
     }
     invocation.unindent().add("}")
-}
-
-private fun emitDispatcherReply(
-    handle: FunSpec.Builder,
-    method: PortalMethodSchema,
-    returnTypeName: TypeName,
-    implName: String,
-    arguments: CodeBlock,
-    returnName: String,
-    outboundSlotName: String?,
-    names: NameAllocator,
-) {
-    val requestWriter = ClassName("io.mazewall.portal.wire", "PortalRequestWriter")
-    when (val replyKind = method.reply.kind) {
-        Kind.UnitT -> {
-            handle.addStatement("%N.%N(%L)", implName, method.method.name, arguments)
-            handle.addStatement("return ByteArray(0)")
-        }
-        Kind.Blob -> {
-            handle.addStatement(
-                "val %N: %T = %N.%N(%L)",
-                returnName,
-                returnTypeName,
-                implName,
-                method.method.name,
-                arguments,
-            )
-            handle.addStatement(
-                "return %M(%N, %N)",
-                com.squareup.kotlinpoet.MemberName("io.mazewall.portal.wire", "encodeOutboundBlob"),
-                checkNotNull(outboundSlotName),
-                returnName,
-            )
-        }
-        is Kind.HandleT -> error("@PortalHandle codegen is not enabled yet")
-        is Kind.Value -> {
-            val replyWriterName = names.newName("writer", DispatcherLocal.Writer)
-            handle.addStatement(
-                "val %N: %T = %N.%N(%L)",
-                returnName,
-                returnTypeName,
-                implName,
-                method.method.name,
-                arguments,
-            )
-            handle.addStatement("val %N = %T.forReply()", replyWriterName, requestWriter)
-            handle.addCode(
-                PortalCodecEmitter.writeEncoded(
-                    kind = replyKind,
-                    writer = CodeBlock.of("%N", replyWriterName),
-                    expression = CodeBlock.of("%N", returnName),
-                    nullable = method.reply.nullable,
-                    names = names,
-                    isLocalVariable = true,
-                ),
-            )
-            handle.addStatement("return %N.toByteArray()", replyWriterName)
-        }
-    }
 }
 
 private fun TypeSpec.Builder.addSchemaIdentity(

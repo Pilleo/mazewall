@@ -164,6 +164,36 @@ class PortalGeneratedDescriptorTest {
     }
 
     @Test
+    fun `worker rejects a callback dispatcher missing 5-arg handle before creating services`() {
+        val root = directory.resolve("META-INF/mazewall/portal")
+        root.resolve("services").createDirectories()
+        root.resolve("services.index").writeText("broken-cb\n")
+        val manifest =
+            io.mazewall.portal.spi.PortalServiceManifestCodec.encode(
+                io.mazewall.portal.PortalServiceManifest(
+                    serviceId = io.mazewall.portal.PortalServiceId("broken-cb"),
+                    contractName = PublishedTableEchoService::class.java.name,
+                    implementationName = "missing.Implementation",
+                    dispatcherName = BrokenCallbackShapePortalDispatcher::class.java.name,
+                    schemaId = "sha256:broken-callback",
+                    isolationGroup = "published",
+                    instanceMode = io.mazewall.portal.PortalInstanceMode.STATELESS,
+                    policyProfile = "restricted",
+                    workerArtifact = "published.portal-worker.jar",
+                ),
+            )
+        root.resolve("services/broken-cb").writeText(manifest)
+        root.resolve(PublishedTableEchoService::class.java.name).writeText(BrokenCallbackShapePortalDispatcher::class.java.name)
+
+        URLClassLoader(arrayOf(directory.toUri().toURL()), javaClass.classLoader).use { loader ->
+            val failure = assertFailsWith<IllegalArgumentException> {
+                bootstrapWorkerDispatchers(PortalDispatcherTable.Builder(), null, loader)
+            }
+            assertTrue(failure.message.orEmpty().contains("5-arg handle"), failure.message)
+        }
+    }
+
+    @Test
     fun `worker rejects incompatible manifests in one isolation group before descriptor loading`() {
         val root = directory.resolve("META-INF/mazewall/portal")
         root.resolve("services").createDirectories()

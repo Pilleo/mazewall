@@ -139,9 +139,11 @@ parameters and direct non-null outbound returns are wired end-to-end). Enable
 `PortalScratchPolicy.EphemeralDir(parentDirectory)` (use a sized `tmpfs` mount for aggregate byte
 quotas), and tune stateless pools with `PortalRecyclePolicy` (`Reuse`, `OneShot`, `MaxCalls`,
 `MaxUptime`, `TenantLease` via `PortalTenantContext`), `standbyWorkers`, and elastic
-`minWorkers..workers` (including scale-to-zero). Note that `@PortalHandle`, `PortalCallbacks`, and
-internal `pipe2` stream helpers are `@MazewallInternal` (not public contract features; deferred to a
-future v5 milestone), and the unused `PortalDevReattach` stub has been removed.
+`minWorkers..workers` (including scale-to-zero). Stateful worker sessions use `@PortalHandle`
+(`AutoCloseable` epoch-pinned remote handles + `PortalIdempotentTransaction`), and opt-in host
+callbacks use `@PortalCallback` (`PortalCallbackLimits`, `PortalCallbackContext`); both work across
+`Portals.isolate`, `:portals:codegen`, `:portals:processor`, and `:portals:testing`. Internal `pipe2`
+stream helpers remain `@MazewallInternal`.
 
 ### 3. Production hardening & startup acceleration
 
@@ -190,9 +192,17 @@ For bulk payloads and host file capabilities:
   `64 KiB` to a sealed `memfd` on Linux). Separately, `PortalInputSnapshot.capture(...)` is the
   host-side spill helper whose lifecycle is owned via `close()`.
 
+- **`@PortalHandle` (direct non-null root return):** Epoch-pinned remote `AutoCloseable` session
+  interface (`1..64` business methods besides `close()`). Rejected as parameters, nullable returns,
+  DTO fields, collections, sub-handles, on methods with `@PortalCallback`, and with Path A
+  `PortalNativeImageSpec` or `PortalRecyclePolicy.OneShot`.
+- **`@PortalCallback` (direct non-null outer parameter):** Opt-in typed host callback interface
+  (`1..64` abstract non-generic, non-`suspend` methods; `1..8` callback parameters per method).
+  Rejected in returns, DTOs, collections, `Optional`, `sealed`, nullable parameters, nested callbacks,
+  `AutoCloseable`, `@PortalHandle` methods, and Path A `PortalNativeImageSpec`.
+
 Paths, object identity, Java serialization, reactive streams, and unannotated `InputStream` /
-`OutputStream` contracts are unsupported. `@PortalHandle` and `PortalCallbacks` remain
-`@MazewallInternal` building blocks deferred to v5.
+`OutputStream` contracts are unsupported.
 
 ## Build and launch inputs
 
@@ -1301,6 +1311,188 @@ Before launch, the broker stages verified `.so` files in an owner-only immutable
 - **W^X & `MS_NOEXEC` scratch invariant:** Combining `PortalNativeLibrarySpec` with `PortalScratchPolicy.EphemeralDir` fails closed (`PortalIsolationException`) unless the scratch parent filesystem is mounted `noexec` (`ST_NOEXEC`), because `LANDLOCK_ACCESS_FS_EXECUTE` does not block `dlopen`/`mmap(PROT_EXEC)` under HotSpot W^X. Use `PortalScratchPolicy.Disabled` (Java: `PortalScratchPolicy.Disabled.INSTANCE`), mount a `noexec` `tmpfs` scratch parent, or use Path A `PortalNativeImageSpec`. For read-only/in-memory SQLite without WAL/SHM scratch files, open databases with `?vfs=unix-none` (or point scratch at a `noexec` `tmpfs`).
 - **Safe opt-in JDK platform modules (`additionalJdkModules`):** Request additional safe non-network/non-privileged JDK modules via `PortalIsolateConfig.builder().additionalJdkModules(Set.of("java.sql", "java.xml"))` (closed allowlist: `java.sql`, `java.xml`, `java.logging`, `java.naming`, `java.desktop`, `java.datatransfer`, `java.prefs`, `java.transaction.xa`). The broker emits them via broker-owned `--add-modules`; unsafe modules (`jdk.attach`, `jdk.compiler`, `java.instrument`, `jdk.unsupported`, `java.net.http`, etc.) and caller raw `--add-modules`, `--enable-native-access`, `-Djava.library.path=`, or `LD_LIBRARY_PATH` remain unconditionally rejected.
 - **Safe `-D` flags in `STRICT` mode:** Pass reviewed JVM properties from Java or Kotlin via `PortalLaunchProfile.strict(markers, activeProcessorCount, jvmArgs)` or `PortalLaunchProfile.strict().withJvmArgs(List.of("-Dapp.prop=val"))`. Untrusted guest JARs remain in the unnamed `--guest-classpath` `URLClassLoader` with zero native access.
+
+## Stateful remote handles (`@PortalHandle`) and `PortalIdempotentTransaction`
+
+Use `@PortalHandle` when a worker owns stateful resources across multiple calls (parsed documents,
+streaming decoders, index cursors) without holding a `STATEFUL_SINGLETON` worker permanently.
+Annotate a `public` top-level or `public static` nested, non-generic, non-`sealed` interface
+extending `AutoCloseable` with `1..64` business methods besides `close()`, and return it directly
+(non-null) from a root service method.
+
+- **Epoch-pinned lifecycle:** Each handle binds `(workerEpoch, slotId)` to its owning worker slot
+  (`maxHandlesPerWorker` defaults to `1,024`). Pinned workers never recycle, scale in, or evict
+  across tenants while handles are open; worker crashes fail subsequent calls with
+  `PortalStateLostException` (`NOT_STARTED`).
+- **Deterministic close + leak reclamation:** Always wrap handles in Kotlin `.use { ... }` or Java
+  `try-with-resources`. Calling `close()` dispatches `HANDLE_RELEASE` cleanly (or enqueues on a
+  coalesced deferred drainer when invoked from a callback thread); leaked handles are logged and
+  reclaimed via a JVM `Cleaner`.
+- **Inspection & retry:** Use `PortalHandles.isLive(handle)`, `PortalHandles.workerEpoch(handle)`,
+  and `PortalHandles.onDeath(portal, listener)` to inspect handle state. Wrap idempotent handle
+  workflows in `PortalIdempotentTransaction` (single non-resetting monotonic `totalDeadline`,
+  per-attempt guaranteed `close()`, `retryOnUnknownCompletion = false` by default).
+
+**Kotlin:**
+
+```kotlin
+import io.mazewall.portal.PortalHandle
+import io.mazewall.portal.PortalHandles
+import io.mazewall.portal.PortalIdempotentTransaction
+import io.mazewall.portal.PortalIsolateConfig
+import io.mazewall.portal.PortalRuntimeLimits
+import io.mazewall.portal.Portals
+import java.time.Duration
+
+@PortalHandle
+public interface DocumentSession : AutoCloseable {
+    public fun pageCount(): Int
+    public fun extractPage(page: Int): String
+}
+
+public interface DocumentService {
+    public fun open(documentBytes: ByteArray): DocumentSession
+}
+
+val config = PortalIsolateConfig(
+    limits = PortalRuntimeLimits.builder()
+        .workers(2)
+        .maxHandlesPerWorker(128)
+        .build(),
+)
+Portals.isolate(DocumentService::class.java, "example.DocumentServiceImpl", config).use { portal ->
+    val tx = PortalIdempotentTransaction(
+        maxRetries = 2,
+        totalDeadline = Duration.ofSeconds(10),
+    )
+    val firstPage = tx.execute(
+        init = { portal.service.open(pdfBytes) },
+        action = { session ->
+            check(PortalHandles.isLive(session))
+            session.extractPage(0)
+        },
+    )
+}
+```
+
+**Java:**
+
+```java
+import io.mazewall.portal.PortalIdempotentTransaction;
+import io.mazewall.portal.PortalIsolateConfig;
+import io.mazewall.portal.PortalRecyclePolicy;
+import io.mazewall.portal.PortalRuntimeLimits;
+import io.mazewall.portal.Portals;
+import java.time.Duration;
+
+var config = PortalIsolateConfig.builder()
+        .limits(PortalRuntimeLimits.builder()
+                .workers(2)
+                .recyclePolicy(PortalRecyclePolicy.Reuse.INSTANCE)
+                .maxHandlesPerWorker(128)
+                .build())
+        .build();
+try (var portal = Portals.isolate(DocumentService.class, "example.DocumentServiceImpl", config)) {
+    var tx = PortalIdempotentTransaction.builder()
+            .maxRetries(2)
+            .totalDeadline(Duration.ofSeconds(10))
+            .build();
+    String firstPage = tx.execute(
+            () -> portal.getService().open(pdfBytes),
+            session -> session.extractPage(0));
+}
+```
+
+## Opt-in typed host callbacks (`@PortalCallback`)
+
+Use `@PortalCallback` when an isolated worker needs a narrow, typed callback to the host during a
+single RPC (progress reporting, custom lookups, policy checks) without granting network or
+filesystem capabilities to the worker. Annotate a `public` top-level or `public static` nested,
+non-generic, non-`sealed`, non-`AutoCloseable` interface (`1..64` abstract non-generic, non-`suspend`
+methods with value-only params/returns) and accept it directly as a non-null parameter (`1..8` per
+method). Non-callback methods pay zero overhead and reject unsolicited `CallbackYield` frames with
+`PROTOCOL_VIOLATION`.
+
+- **Fail-closed reentrancy & confused-deputy guards:** `PortalCallbackLimits.defaults()` sets
+  `maxCallbackDepth = 1`, denying **all** nested portal calls from inside a worker callback
+  (`NOT_STARTED`). Raising `maxCallbackDepth` (`2..8`) enables strictly acyclic, dual-consent
+  cross-portal calls clamped to the outer monotonic deadline. Privileged host services can check
+  `PortalCallbackContext.isInsideWorkerCallback()` and `PortalCallbackContext.currentCallbackDepth()`
+  to reject ambient operations on behalf of an untrusted worker.
+- **Zero-secret error handling:** Declared callback exceptions marshal only their ordinal and a
+  sanitized message (`<= 256` chars, no control characters or stack trace). Undeclared host
+  exceptions or callback response overflow send a 0-byte `HOST_ABORT` frame so honest workers
+  survive without leaking host internals.
+
+**Kotlin:**
+
+```kotlin
+import io.mazewall.portal.PortalCallback
+import io.mazewall.portal.PortalCallbackContext
+import io.mazewall.portal.PortalCallbackLimits
+import io.mazewall.portal.PortalIsolateConfig
+import io.mazewall.portal.PortalRuntimeLimits
+import io.mazewall.portal.Portals
+
+@PortalCallback
+public fun interface ProgressListener {
+    public fun onProgress(percent: Int, label: String): Boolean
+}
+
+public interface AnalysisService {
+    public fun analyze(input: ByteArray, listener: ProgressListener): String
+}
+
+val config = PortalIsolateConfig(
+    limits = PortalRuntimeLimits.builder()
+        .callbackLimits(
+            PortalCallbackLimits.builder()
+                .maxCallbacksPerCall(128)
+                .maxCallbackDepth(1)
+                .build(),
+        ).build(),
+)
+Portals.isolate(AnalysisService::class.java, "example.AnalysisServiceImpl", config).use { portal ->
+    val summary = portal.service.analyze(payload) { percent, label ->
+        check(PortalCallbackContext.isInsideWorkerCallback())
+        percent < 100 && label.isNotEmpty()
+    }
+}
+```
+
+**Java:**
+
+```java
+import io.mazewall.portal.PortalCallbackContext;
+import io.mazewall.portal.PortalCallbackLimits;
+import io.mazewall.portal.PortalIsolateConfig;
+import io.mazewall.portal.PortalRuntimeLimits;
+import io.mazewall.portal.Portals;
+
+var config = PortalIsolateConfig.builder()
+        .limits(PortalRuntimeLimits.builder()
+                .callbackLimits(PortalCallbackLimits.builder()
+                        .maxCallbacksPerCall(128)
+                        .maxCallbackDepth(1)
+                        .build())
+                .build())
+        .build();
+try (var portal = Portals.isolate(AnalysisService.class, "example.AnalysisServiceImpl", config)) {
+    String summary = portal.getService().analyze(payload, (percent, label) -> {
+        if (!PortalCallbackContext.isInsideWorkerCallback()) {
+            throw new IllegalStateException("expected callback scope");
+        }
+        return percent < 100 && !label.isEmpty();
+    });
+}
+```
+
+Both `@PortalHandle` and `@PortalCallback` are validated at compile time by `:portals:processor`
+(`@PortalContract`) and supported with wire/fingerprint parity in `:portals:codegen` and
+`:portals:testing` (`PortalLoopbackHarness`). Combining `@PortalHandle` and `@PortalCallback` on
+the same method, sub-handles, and Path A (`@PortalNativeEntrypoint` / `portalCodegen.nativeWorkers`)
+handles/callbacks fail closed and are deferred to v5.1. Note that `PortalBlob` remains
+`@MazewallExperimental` (Kotlin callers add `@OptIn(MazewallExperimental::class)`).
 
 ## Inspection
 
