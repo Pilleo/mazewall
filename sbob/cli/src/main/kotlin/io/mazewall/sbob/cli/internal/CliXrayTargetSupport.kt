@@ -8,7 +8,12 @@ import io.mazewall.sbob.core.internal.MavenGavResolutionOptions
 import io.mazewall.sbob.core.internal.MavenGavResolver
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.SbobFailureException
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.nio.file.InvalidPathException
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.util.Locale
@@ -16,6 +21,10 @@ import java.util.Locale
 // @ref: docs/architecture/proposal-sbob-dependency-xray.md
 
 internal object CliXrayTargetSupport {
+    internal const val MAX_CLASSPATH_FILE_BYTES: Long = 1L * 1024L * 1024L
+    internal const val MAX_CLASSPATH_ENTRIES: Int = 4096
+    private const val SUBJECT_COMMENT_PREFIX = "# subject="
+
     fun resolveSingleRawInput(
         parsed: ParsedCliArgs,
         flags: List<String>,
@@ -151,5 +160,95 @@ internal object CliXrayTargetSupport {
             subjectName = resolved.root.displayCoordinates,
             options = options,
         )
+    }
+
+    fun scanClasspathFile(
+        listPath: Path,
+        options: DependencyXrayOptions,
+    ): XrayReport {
+        val validated = CliFileIoSupport.validateReadableNoSymlink(listPath, "X-Ray classpath file")
+        val bytes =
+            CliFileIoSupport.readRegularBytesBounded(
+                validated,
+                "X-Ray classpath file",
+                MAX_CLASSPATH_FILE_BYTES,
+                ExitCode.ERR_INVALID_CONFIGURATION,
+            )
+        val text = decodeStrictUtf8(bytes, listPath)
+        val (parsedSubject, entries) = parseClasspathEntries(text, listPath)
+        val subjectName = parsedSubject ?: validated.fileName?.toString() ?: listPath.toString()
+        return DependencyXrayScanner.scanFiles(entries, subjectName, options)
+    }
+
+    private fun decodeStrictUtf8(
+        bytes: ByteArray,
+        listPath: Path,
+    ): String =
+        try {
+            StandardCharsets.UTF_8
+                .newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes))
+                .toString()
+        } catch (ex: CharacterCodingException) {
+            CliFileIoSupport.failConfig("Failed to decode X-Ray classpath file '$listPath' as UTF-8: ${ex.message.orEmpty()}", ex)
+        }
+
+    private fun parseClasspathEntries(
+        text: String,
+        listPath: Path,
+    ): Pair<String?, List<Path>> {
+        var subjectName: String? = null
+        val entries = mutableListOf<Path>()
+        for ((index, rawLine) in text.lineSequence().withIndex()) {
+            val lineNo = index + 1
+            if (rawLine.any(Char::isISOControl)) {
+                CliFileIoSupport.failConfig("X-Ray classpath file '$listPath' line $lineNo contains control characters")
+            }
+            val trimmed = rawLine.trim()
+            if (trimmed.isEmpty()) continue
+            if (trimmed.startsWith("#")) {
+                subjectName = parseSubjectComment(trimmed, subjectName)
+                continue
+            }
+            entries.add(validateClasspathEntryPath(trimmed, listPath, lineNo, entries.size))
+        }
+        if (entries.isEmpty()) {
+            CliFileIoSupport.failConfig("X-Ray classpath file '$listPath' contains no classpath entries")
+        }
+        return subjectName to entries
+    }
+
+    private fun parseSubjectComment(
+        trimmed: String,
+        currentSubject: String?,
+    ): String? {
+        if (currentSubject != null || !trimmed.startsWith(SUBJECT_COMMENT_PREFIX)) return currentSubject
+        return CliXrayOptionsSupport
+            .sanitizeInline(trimmed.removePrefix(SUBJECT_COMMENT_PREFIX).trim())
+            .trim()
+            .takeIf { it.isNotEmpty() }
+    }
+
+    private fun validateClasspathEntryPath(
+        trimmed: String,
+        listPath: Path,
+        lineNo: Int,
+        currentCount: Int,
+    ): Path {
+        if (currentCount >= MAX_CLASSPATH_ENTRIES) {
+            CliFileIoSupport.failConfig("X-Ray classpath file '$listPath' exceeds max entry limit ($MAX_CLASSPATH_ENTRIES)")
+        }
+        val entryPath =
+            try {
+                Path.of(trimmed)
+            } catch (ex: InvalidPathException) {
+                CliFileIoSupport.failConfig("X-Ray classpath file '$listPath' line $lineNo has invalid path '$trimmed'", ex)
+            }
+        if (!Files.exists(entryPath, LinkOption.NOFOLLOW_LINKS)) {
+            CliFileIoSupport.failConfig("X-Ray classpath file '$listPath' line $lineNo references missing path '$trimmed'")
+        }
+        return entryPath
     }
 }

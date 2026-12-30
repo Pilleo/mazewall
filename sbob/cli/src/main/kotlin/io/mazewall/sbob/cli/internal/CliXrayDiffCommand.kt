@@ -19,7 +19,7 @@ import java.util.Locale
 // @ref: docs/architecture/proposal-sbob-xray-diff.md
 
 internal object CliXrayDiffCommand {
-    private val candidateFlags = listOf("candidate", "image", "rootfs-dir", "jar", "dir", "gav")
+    private val candidateFlags = listOf("candidate", "image", "rootfs-dir", "jar", "dir", "gav", "classpath-file")
     private val multiOutputSpecs =
         listOf(
             "json-out" to XrayDiffFormat.JSON,
@@ -143,6 +143,7 @@ internal object CliXrayDiffCommand {
         when (mode) {
             "gav" -> null
             "candidate" -> CliFileIoSupport.validateReadableNoSymlink(Path.of(candidateRaw), "X-Ray candidate")
+            "classpath-file" -> CliFileIoSupport.validateReadableNoSymlink(Path.of(candidateRaw), "X-Ray classpath file")
             else -> Path.of(candidateRaw)
         }
 
@@ -363,6 +364,7 @@ internal object CliXrayDiffCommand {
     private fun loadCandidate(ctx: DiffContext): XrayReport =
         when (ctx.mode) {
             "gav" -> CliXrayTargetSupport.scanGav(ctx.candidateRaw, ctx.parsed, ctx.options)
+            "classpath-file" -> CliXrayTargetSupport.scanClasspathFile(checkNotNull(ctx.candidatePath), ctx.options)
             "candidate" -> CliXrayOptionsSupport.readXrayJsonNoSymlink(checkNotNull(ctx.candidatePath), "X-Ray candidate")
             else -> CliXrayOptionsSupport.scanTarget(ctx.mode, checkNotNull(ctx.candidatePath), ctx.options)
         }

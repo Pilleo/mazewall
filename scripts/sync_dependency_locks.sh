@@ -48,6 +48,7 @@ MANAGED_LOCKFILES=(
     "sbob/graalvm-feature/gradle.lockfile"
     "sbob/cli/gradle.lockfile"
     "sbob/gradle-plugin/gradle.lockfile"
+    "sbob/maven-plugin/gradle.lockfile"
     "sbob/runtime/gradle.lockfile"
     "sbob/agent/gradle.lockfile"
     "sbob/spring-boot/gradle.lockfile"
@@ -82,6 +83,7 @@ RESOLVE_TASKS=(
     :sbob:graalvm-feature:resolveVerificationArtifacts
     :sbob:cli:resolveVerificationArtifacts
     :sbob:gradle-plugin:resolveVerificationArtifacts
+    :sbob:maven-plugin:resolveVerificationArtifacts
     :sbob:runtime:resolveVerificationArtifacts
     :sbob:agent:resolveVerificationArtifacts
     :sbob:spring-boot:resolveVerificationArtifacts

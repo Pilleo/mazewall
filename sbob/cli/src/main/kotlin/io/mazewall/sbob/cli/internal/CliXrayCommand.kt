@@ -11,11 +11,12 @@ import java.util.Locale
 // @ref: docs/architecture/proposal-sbob-dependency-xray.md
 
 internal object CliXrayCommand {
-    private val inputFlags = listOf("image", "rootfs-dir", "jar", "dir", "gav")
+    private val inputFlags = listOf("image", "rootfs-dir", "jar", "dir", "gav", "classpath-file")
     private val multiOutputSpecs =
         listOf(
             "json-out" to XrayOutputFormat.JSON,
             "markdown-out" to XrayOutputFormat.MARKDOWN,
+            "sarif-out" to XrayOutputFormat.SARIF,
             "html-out" to XrayOutputFormat.HTML,
             "text-out" to XrayOutputFormat.TEXT,
         )
@@ -47,10 +48,10 @@ internal object CliXrayCommand {
             }
         CliXrayOptionsSupport.rejectInputOutputCollisions(targets, collisionInputs)
         val report =
-            if (mode == "gav") {
-                CliXrayTargetSupport.scanGav(targetRaw, parsed, options)
-            } else {
-                CliXrayOptionsSupport.scanTarget(mode, Path.of(targetRaw), options)
+            when (mode) {
+                "gav" -> CliXrayTargetSupport.scanGav(targetRaw, parsed, options)
+                "classpath-file" -> CliXrayTargetSupport.scanClasspathFile(Path.of(targetRaw), options)
+                else -> CliXrayOptionsSupport.scanTarget(mode, Path.of(targetRaw), options)
             }
         val renderedByFormat = mutableMapOf<XrayOutputFormat, String>()
         for ((_, fmt, dest) in multiOutputs) {
@@ -111,11 +112,12 @@ internal object CliXrayCommand {
             "text" -> XrayOutputFormat.TEXT
             "markdown", "md" -> XrayOutputFormat.MARKDOWN
             "json" -> XrayOutputFormat.JSON
+            "sarif" -> XrayOutputFormat.SARIF
             "html" -> XrayOutputFormat.HTML
             else ->
                 throw SbobFailureException(
                     ExitCode.ERR_INVALID_CONFIGURATION,
-                    "Unsupported --format '$raw'; expected text | markdown | json | html",
+                    "Unsupported --format '$raw'; expected text | markdown | json | sarif | html",
                 )
         }
     }

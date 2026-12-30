@@ -574,8 +574,18 @@ class WorkflowValidatorTest {
     }
 
     @Test
-    fun `sbob-xray composite action passes inputs via env, pins upload-sarif, and forwards expected outputs`() {
+    fun `sbob-xray composite action enforces PR-first inputs, outputs, SHA pins, cache guards, and safe run blocks`() {
         val actionPath = repoRoot.resolve(".github/actions/sbob-xray/action.yml")
+        val rawAction = Files.readString(actionPath, Charsets.UTF_8)
+        assertFalse(rawAction.contains("\${{ secrets."), "action.yml must never reference secrets.*")
+        assertTrue(
+            rawAction.contains("# zizmor: ignore[cache-poisoning] -- SHA-256 verified post-restore before extraction"),
+            "Expected zizmor cache-poisoning ignore comment above cache steps",
+        )
+        val (validatedCount, yamlViolations) = WorkflowValidator.validateWorkflowFiles(repoRoot, listOf(actionPath))
+        assertEquals(1, validatedCount)
+        assertEquals(emptyList<String>(), yamlViolations)
+
         val doc = WorkflowValidator.loadSingleYamlMapping(actionPath, ".github/actions/sbob-xray/action.yml").getOrThrow()
         val inputs = doc["inputs"] as Map<*, *>
         val expectedInputs =
@@ -583,9 +593,19 @@ class WorkflowValidatorTest {
                 "mode",
                 "cli-jar",
                 "cli-jar-sha256",
+                "sbob-version",
+                "sbob-sha256",
+                "release-repo",
+                "cache-cli",
                 "target-jar",
                 "target-dir",
+                "image",
+                "gav",
+                "compare-targets",
                 "baseline",
+                "base-target-jar",
+                "base-target-dir",
+                "base-image",
                 "policy",
                 "extra-sinks",
                 "entry-class",
@@ -595,14 +615,22 @@ class WorkflowValidatorTest {
                 "sarif-out",
                 "upload-sarif",
                 "sarif-category",
+                "html-out",
                 "write-summary",
                 "summary-out",
+                "comment-on-pr",
+                "github-token",
+                "upload-baseline-artifact",
             )
         assertEquals(expectedInputs, inputs.keys)
-        assertEquals(true, (inputs["cli-jar"] as Map<*, *>)["required"])
+        assertEquals(false, (inputs["cli-jar"] as Map<*, *>)["required"])
+        assertEquals("0.1.0-alpha.1", (inputs["sbob-version"] as Map<*, *>)["default"])
+        assertEquals("Pilleo/mazewall", (inputs["release-repo"] as Map<*, *>)["default"])
+        assertEquals("true", (inputs["cache-cli"] as Map<*, *>)["default"])
+        assertEquals("\${{ github.token }}", (inputs["github-token"] as Map<*, *>)["default"])
 
         val outputs = doc["outputs"] as Map<*, *>
-        assertEquals(setOf("exit-code", "sarif-file", "summary-file"), outputs.keys)
+        assertEquals(setOf("exit-code", "sarif-file", "html-file", "summary-file"), outputs.keys)
         for (key in outputs.keys) {
             assertEquals("\${{ steps.run-xray.outputs.$key }}", (outputs[key] as Map<*, *>)["value"])
         }
@@ -610,17 +638,95 @@ class WorkflowValidatorTest {
         val runs = doc["runs"] as Map<*, *>
         assertEquals("composite", runs["using"])
         val steps = (runs["steps"] as List<*>).map { it as Map<*, *> }
+
+        for (step in steps) {
+            val stepName = step["name"] as String
+            val uses = step["uses"] as? String
+            if (uses != null) {
+                assertTrue(WorkflowValidator.isPinnedUses(uses), "Unpinned uses in step '$stepName': $uses")
+            }
+            val script = step["run"] as? String
+            if (script != null) {
+                assertEquals("bash", step["shell"], "Expected shell: bash in step '$stepName'")
+                assertTrue(script.contains("set -euo pipefail"), "Expected set -euo pipefail in step '$stepName'")
+                assertFalse(script.contains("\${{ inputs."), "Forbidden inputs.* interpolation in step '$stepName'")
+                assertFalse(script.contains("\${{ secrets."), "Forbidden secrets.* interpolation in step '$stepName'")
+                assertFalse(script.contains("\${{"), "Forbidden expression interpolation in run block of step '$stepName'")
+            }
+        }
+
+        val prepareStep = steps.single { it["id"] == "prepare-cli" }
+        val prepareEnv = prepareStep["env"] as Map<*, *>
+        for (k in listOf("sbob-version", "sbob-sha256", "release-repo", "cache-cli")) {
+            assertTrue(prepareEnv.values.contains("\${{ inputs.$k }}"), "Missing prepare-cli env mapping for inputs.$k")
+        }
+        val prepareScript = prepareStep["run"] as String
+        assertTrue(prepareScript.contains("Refusing unverified auto-download"))
+
+        val restoreCache = steps.single { it["id"] == "restore-cli-cache" }
+        val saveCache = steps.single { it["name"] == "Save SBoB CLI Archive Cache" }
+        assertEquals(
+            "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+            restoreCache["uses"],
+        )
+        assertEquals(
+            "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+            saveCache["uses"],
+        )
+        assertEquals(
+            (restoreCache["with"] as Map<*, *>)["path"],
+            (saveCache["with"] as Map<*, *>)["path"],
+        )
+        assertEquals(
+            (restoreCache["with"] as Map<*, *>)["key"],
+            (saveCache["with"] as Map<*, *>)["key"],
+        )
+        val saveIf = saveCache["if"] as String
+        assertTrue(saveIf.contains("success()"))
+        assertTrue(saveIf.contains("steps.restore-cli-cache.outputs.cache-hit != 'true'"))
+        assertTrue(saveIf.contains("github.event_name == 'push'"))
+        assertTrue(saveIf.contains("github.ref_type == 'branch'"))
+        assertTrue(saveIf.contains("github.ref_name == github.event.repository.default_branch"))
+
         val runStep = steps.single { it["id"] == "run-xray" }
         val runScript = runStep["run"] as String
         val env = runStep["env"] as Map<*, *>
-        assertFalse(runScript.contains("\${{ inputs."))
-        assertFalse(runScript.contains("\${{ secrets."))
-        assertTrue(runScript.contains("set -euo pipefail"))
-        assertTrue(runScript.contains("sha256sum -c -"))
-        assertEquals(expectedInputs.size, env.size)
         for (inputKey in expectedInputs) {
             assertTrue(env.values.contains("\${{ inputs.$inputKey }}"), "Missing env mapping for inputs.$inputKey")
         }
+        assertTrue(env.values.contains("\${{ github.event.pull_request.base.sha }}"))
+        assertTrue(env.values.contains("\${{ github.event.pull_request.base.ref }}"))
+        assertTrue(env.values.contains("\${{ github.repository }}"))
+        assertTrue(env.values.contains("\${{ github.event_name }}"))
+        assertTrue(env.values.contains("\${{ github.ref_name }}"))
+        assertTrue(env.values.contains("\${{ github.event.repository.default_branch }}"))
+
+        assertTrue(runScript.contains("sha256sum -c -"))
+        assertTrue(runScript.contains("shasum -a 256 -c -"))
+        assertTrue(runScript.contains("--enable-native-access=ALL-UNNAMED"))
+        assertTrue(runScript.contains("! -L \"\$GITHUB_OUTPUT\""))
+        assertTrue(runScript.contains("! -L \"\$GITHUB_STEP_SUMMARY\""))
+        assertTrue(runScript.contains("max_bytes=921600"))
+        assertTrue(runScript.contains("append_bounded_summary"))
+        assertTrue(runScript.contains("policy input is only supported when mode is 'diff' or 'auto-diff'"))
+        assertTrue(runScript.contains("upload-sarif is not supported when mode is 'compare'"))
+        assertTrue(runScript.contains("Auto-Diff Bootstrap"))
+        assertTrue(runScript.contains("sbob-xray-baseline-"))
+        assertTrue(runScript.contains("xray-compare"))
+        assertTrue(runScript.contains("--image"))
+        assertTrue(runScript.contains("--gav"))
+        assertTrue(runScript.contains("--html-out"))
+
+        val uploadBaselineStep = steps.single { it["name"] == "Upload Baseline Artifact" }
+        assertEquals(
+            "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+            uploadBaselineStep["uses"],
+        )
+        val uploadBaselineIf = uploadBaselineStep["if"] as String
+        assertTrue(uploadBaselineIf.contains("!cancelled()"))
+        assertTrue(uploadBaselineIf.contains("inputs.mode == 'auto-diff'"))
+        assertTrue(uploadBaselineIf.contains("inputs.upload-baseline-artifact == 'true'"))
+        assertTrue(uploadBaselineIf.contains("steps.run-xray.outputs.has-baseline-artifact == 'true'"))
 
         val uploadStep = steps.single { it["name"] == "Upload SARIF to GitHub Code Scanning" }
         assertEquals(
@@ -630,18 +736,30 @@ class WorkflowValidatorTest {
         val uploadIf = uploadStep["if"] as String
         assertTrue(uploadIf.contains("!cancelled()"))
         assertTrue(uploadIf.contains("inputs.upload-sarif == 'true'"))
-        assertTrue(uploadIf.contains("inputs.mode == 'diff'"))
+        assertTrue(uploadIf.contains("inputs.mode != 'compare'"))
         assertTrue(uploadIf.contains("steps.run-xray.outputs.has-sarif == 'true'"))
+
+        val commentStep = steps.single { it["name"] == "Post Sticky PR Comment" }
+        val commentIf = commentStep["if"] as String
+        assertTrue(commentIf.contains("!cancelled()"))
+        assertTrue(commentIf.contains("inputs.comment-on-pr == 'true'"))
+        assertTrue(commentIf.contains("github.event_name == 'pull_request'"))
+        assertTrue(commentIf.contains("steps.run-xray.outputs.summary-file != ''"))
+        val commentEnv = commentStep["env"] as Map<*, *>
+        assertEquals(setOf("GH_TOKEN", "GH_REPO", "PR_NUMBER", "SUMMARY_FILE", "SARIF_CATEGORY"), commentEnv.keys)
+        val commentScript = commentStep["run"] as String
+        assertTrue(commentScript.contains("<!-- sbob-xray-report -->"))
+        assertTrue(commentScript.contains("<!-- sbob-xray-category:"))
+        assertTrue(commentScript.contains("max_body_bytes=60000"))
+        assertTrue(commentScript.contains("jq -Rs '{body: .}'"))
+        assertTrue(commentScript.contains("HTTP 403"))
+        assertTrue(commentScript.contains("HTTP 404"))
+        assertTrue(commentScript.contains("::warning::"))
 
         val policyDesc = (inputs["policy"] as Map<*, *>)["description"] as String
         val uploadSarifDesc = (inputs["upload-sarif"] as Map<*, *>)["description"] as String
-        assertTrue(policyDesc.contains("diff mode only"), policyDesc)
-        assertTrue(uploadSarifDesc.contains("diff mode only"), uploadSarifDesc)
-        assertTrue(runScript.contains("! -L \"\$GITHUB_OUTPUT\""))
-        assertTrue(runScript.contains("policy input is only supported when mode is 'diff'"))
-        assertTrue(runScript.contains("upload-sarif is only supported when mode is 'diff'"))
-        assertTrue(runScript.contains("max_bytes=921600"))
-        assertTrue(runScript.contains("append_bounded_summary"))
+        assertTrue(policyDesc.contains("diff and auto-diff modes only"), policyDesc)
+        assertTrue(uploadSarifDesc.contains("rejected in compare"), uploadSarifDesc)
     }
 
     private fun findRepoRoot(): Path {

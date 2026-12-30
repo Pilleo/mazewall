@@ -22,7 +22,7 @@ Run the three core workflows:
 ```bash
 # 1. Scan a JAR, class dir, or OCI/Docker archive (incl. .tar.zst / zstd:chunked layers)
 #    Spring Boot fat JARs and Quarkus fast-jar layouts auto-decompose and auto-trace reachability.
-sbob xray build/libs/app.jar --html-out xray.html
+sbob xray build/libs/app.jar --html-out xray.html --sarif-out xray.sarif
 
 # 2. Compare Maven Central candidates side by side (transitive compile + runtime closure)
 sbob xray-compare \
@@ -44,7 +44,7 @@ sbob xray-compare --help
 sbob xray-diff --help
 ```
 
-Positional target shorthand infers `.jar`/`.war` archives, container archives (`.tar`, `.tar.gz`, `.tgz`, `.tar.zst`, `.tar.zstd`), OCI layout directories (`oci-layout` + `index.json`), plain class directories, and JSON reports (for `xray-diff` and `xray-compare`). Use explicit flags (`--jar`, `--dir`, `--image`, `--rootfs-dir`, `--gav`, `--baseline`, `--candidate`, `--report`) to disambiguate non-standard filenames or mark a directory as a container rootfs.
+Positional target shorthand infers `.jar`/`.war` archives, container archives (`.tar`, `.tar.gz`, `.tgz`, `.tar.zst`, `.tar.zstd`), OCI layout directories (`oci-layout` + `index.json`), plain class directories, and JSON reports (for `xray-diff` and `xray-compare`). Use explicit flags (`--jar`, `--dir`, `--classpath-file`, `--image`, `--rootfs-dir`, `--gav`, `--baseline`, `--candidate`, `--report`) to disambiguate non-standard filenames, scan a UTF-8 classpath list file (`# subject=<name>` supported), or mark a directory as a container rootfs. `sbob xray` also supports `--format sarif` and `--sarif-out <file>` for scan-mode SARIF output (including the `SBOB_XRAY_STATIC_LIMITATIONS` notification).
 
 ## Reading the Capability Nutrition Label & Guarantee Banner
 
@@ -110,33 +110,35 @@ sbob xray-compare \
 - **Default mirror & `--maven-repo` privacy:** Maven Central (`https://repo.maven.apache.org/maven2/`) is used **only** when `--maven-repo` is omitted. Passing `--maven-repo <url-or-dir>` replaces defaults completely so private coordinates never leak to public Maven Central. Plaintext non-loopback `http://` URLs and HTTPS-to-HTTP redirects are rejected.
 - **Input hygiene:** `-SNAPSHOT` versions, path-traversal segments, and mixing positional targets with conflicting target flags fail closed with exit **`18`**. `xray-compare` requires at least 2 inputs across `--gav`, `--jar`, `--report`, or positional arguments.
 
-## Blocking Capability Escalations in CI (GitHub Actions, Gradle)
+## Blocking Capability Escalations in CI (GitHub Actions, Gradle, Maven)
 
 ### GitHub Actions (`.github/actions/sbob-xray`)
 
-Milestone 1 ships the v1 composite action [`.github/actions/sbob-xray/action.yml`](../../.github/actions/sbob-xray/action.yml), running a prebuilt `sbob-cli` JAR in `scan` or `diff` mode with optional `cli-jar-sha256` verification, `$GITHUB_STEP_SUMMARY` output, and SHA-pinned SARIF upload:
+The composite action [`.github/actions/sbob-xray/action.yml`](../../.github/actions/sbob-xray/action.yml) supports `scan` (`xray`), `diff`, `auto-diff` (4-tier baseline cascade), and `compare` modes. It auto-downloads the platform `sbob-cli` archive (or uses a local `cli-jar` override) with mandatory SHA-256 verification (`sbob-sha256` / `cli-jar-sha256`), emits scan and diff SARIF (`upload-sarif: "true"` for all modes except `compare`), writes a bounded `$GITHUB_STEP_SUMMARY`, and optionally posts a sticky PR comment (`comment-on-pr: "true"`, capped at 60 KB):
 
 ```yaml
 - uses: ./.github/actions/sbob-xray
   with:
-    mode: diff
-    cli-jar: dist/sbob-cli-all.jar
-    cli-jar-sha256: "<64-char-lowercase-sha256>"
+    mode: auto-diff
+    sbob-version: "0.1.0-alpha.1"
+    sbob-sha256: "<64-char-lowercase-sha256>"
     target-jar: build/libs/app.jar
-    baseline: sbob-xray-baseline.json
     policy: xray-policy.yaml
     entry-class: com.example.App
     app-packages: com.example
     fail-on-escalation: "true"
     upload-sarif: "true"
     sarif-out: build/reports/sbob/xray/diff.sarif
+    html-out: build/reports/sbob/xray/diff.html
+    comment-on-pr: "true"
+    upload-baseline-artifact: "true"
 ```
 
-> **Planned follow-up (Milestone 2):** Automatic CLI download, automatic base-branch diffing, sticky PR comments, and the JDK 17+ `sbob-maven-plugin` are planned follow-up work for Milestone 2 and are not yet part of Milestone 1.
+When `mode: auto-diff` runs without an explicit `base-target-jar`/`base-target-dir`/`base-image`, it falls back from the PR base commit's baseline file to the latest default-branch baseline artifact, and finally bootstraps cleanly on first run with an `Auto-Diff Bootstrap` summary notice.
 
 ### Gradle Plugin (`io.mazewall.sbob`)
 
-Apply `io.mazewall.sbob` and configure the Configuration-Cache-safe `sbob.xray` block to register `xraySbob` and `xrayDiffSbob`:
+Apply `io.mazewall.sbob` and configure the Configuration-Cache-safe `sbob.xray` block to register `xraySbob`, `xrayDiffSbob`, `xrayCompareSbob`, and (on the root project) multi-project `xrayAggregate`:
 
 ```kotlin
 plugins {
@@ -151,7 +153,7 @@ sbob {
         appPackages.add("com.example")
         policyFile.set(layout.projectDirectory.file("xray-policy.yaml"))
         extraSinksFiles.from(layout.projectDirectory.file("custom-sinks.tsv"))
-        htmlReportFile.set(layout.buildDirectory.file("reports/sbob/xray/xray.html"))
+        sarifReportFile.set(layout.buildDirectory.file("reports/sbob/xray/xray.sarif"))
         baselineFile.set(layout.projectDirectory.file("sbob-xray-baseline.json"))
         diffSarifFile.set(layout.buildDirectory.file("reports/sbob/xray/diff.sarif"))
         githubSummaryFile.set(layout.buildDirectory.file("reports/sbob/xray/summary.md"))
@@ -161,7 +163,26 @@ sbob {
 }
 ```
 
-Run `./gradlew xraySbob` for reports, `./gradlew xrayDiffSbob` to gate PRs against `sbob-xray-baseline.json`, or `./gradlew xrayDiffSbob --update-baseline` (when `failOnEscalation` is `false`, or `-Psbob.xray.updateBaseline=true`) to bootstrap or refresh the raw baseline. Call `clearDefaultReports()` inside `xray { ... }` to disable default JSON/Markdown outputs.
+- **Default HTML & SARIF:** `xraySbob` emits `build/reports/sbob/xray/xray-report.{json,md,html}` by default (plus optional `sarifReportFile`), and `xrayDiffSbob` emits `xray-diff.{json,md,html}` (override via `diffHtmlFile`). Call `clearDefaultReports()` inside `xray { ... }` to unset all default JSON/Markdown/HTML outputs.
+- **Baseline refresh:** Run `./gradlew xrayDiffSbob --update-baseline` (when `failOnEscalation` is `false`, or `-Psbob.xray.updateBaseline=true`) to bootstrap or refresh the raw baseline.
+- **`--gav` scanning & comparison:** Pass `--gav g:a:v[:c]` (or set `gavCoordinate`, `mavenRepositories`, `m2CacheDir`, `resolveTransitiveGav`) on `xraySbob`, or compare JARs, JSON reports, and `--gav` coordinates side by side via `xrayCompareSbob` (add dependencies to `sbobXrayCompare`).
+- **Multi-project aggregation:** Run `./gradlew xrayAggregate` on the root project to merge subproject `xraySbob` JSON reports into `build/reports/sbob/xray/xray-aggregate.{json,md,html}`.
+
+### Maven Plugin (`io.mazewall.sbob:sbob-maven-plugin`)
+
+The thin JDK 17+ Maven plugin exposes `xray`, `xray-diff`, and `xray-compare` (default phase `verify`, `threadSafe=true`), delegating execution to `sbob-cli` via a 3-tier fail-closed resolver (`cliExecutable`/`cliJar` override -> JDK 25+ Maven artifact resolution of `io.mazewall:sbob-cli:jar:all:<version>` -> SHA-256-verified Tier 3 `jlink` archive download when `cliArchiveSha256` is configured):
+
+```bash
+# Scan the project runtime classpath (writes target/sbob/xray/xray-report.{json,md,html} + optional SARIF)
+mvn io.mazewall.sbob:sbob-maven-plugin:<version>:xray \
+  -Dsbob.sarifReportFile=target/sbob/xray/xray-report.sarif
+
+# Bootstrap or refresh baseline, then gate PR builds on capability escalation (exit 14)
+mvn io.mazewall.sbob:sbob-maven-plugin:<version>:xray-diff -Dsbob.updateBaseline=true
+mvn io.mazewall.sbob:sbob-maven-plugin:<version>:xray-diff -Dsbob.failOnEscalation=true
+```
+
+To run without a JDK 25+ installation or Maven Central access, pass `-Dsbob.cliExecutable=<path>/bin/sbob`, `-Dsbob.cliJar=<path>/sbob-cli-all.jar -Dsbob.javaHome=<jdk25-home>` (optionally with `-Dsbob.cliJarSha256=<sha256>`), or `-Dsbob.cliArchiveSha256=<sha256>` for verified Tier 3 caching under the local Maven repository. Use `xray-compare` with `-Dsbob.compareTargets=...` / `-Dsbob.compareGavs=...` to emit `target/sbob/xray/xray-compare.{json,md,html}`.
 
 ## Advisory Policies, Custom Sinks & Exit Codes
 

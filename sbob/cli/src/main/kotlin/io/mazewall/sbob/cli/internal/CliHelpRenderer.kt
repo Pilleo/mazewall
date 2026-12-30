@@ -126,8 +126,8 @@ Exit codes:
                 CommandHelp(
                     usage =
                         "sbob xray [<target> | --image <tar|tar.gz|oci-dir> | --rootfs-dir <dir> | --jar <path> | --dir <dir> | " +
-                            "--gav <g:a:v[:c]>] [options]",
-                    summary = "Scan a JAR/WAR, directory, container image, rootfs, or Maven GAV for OS capabilities.",
+                            "--classpath-file <file> | --gav <g:a:v[:c]>] [options]",
+                    summary = "Scan a JAR/WAR, directory, classpath file, container image, rootfs, or Maven GAV for OS capabilities.",
                     flags =
                         listOf(
                             "<target>                 Positional .jar/.war, image archive, OCI dir, or JAR directory (use -- before leading '-')",
@@ -135,13 +135,14 @@ Exit codes:
                             "--rootfs-dir <dir>       Unpacked container root filesystem directory",
                             "--jar <path>             JAR/WAR/fat-JAR path",
                             "--dir <dir>              Directory of JARs/WARs/class trees",
+                            "--classpath-file <file>  UTF-8 file listing one JAR/dir path per line (# subject=<name> supported)",
                             "--gav <g:a:v[:c]>        Resolve Maven coordinate (compile+runtime closure; opt-in network)",
                             "--maven-repo <url|dir>   Repeatable Maven repository (replaces Maven Central when specified)",
                             "--m2-cache <dir>         Override local Maven cache directory (default: ~/.m2/repository)",
                             "--no-transitive          Resolve only the root --gav JAR",
-                            "--format <fmt>           text | markdown | json | html (default: text)",
+                            "--format <fmt>           text | markdown | json | sarif | html (default: text)",
                             "--output <file>          Write primary report format to file",
-                            "--json-out/--markdown-out/--html-out/--text-out <file>  Write additional report formats",
+                            "--json-out/--markdown-out/--sarif-out/--html-out/--text-out <file>  Write additional report formats",
                             "--entry-class <cls>      Application entry class for reachability analysis",
                             "--app-package <pkg>      Repeatable application package prefix",
                             "--extra-sinks <tsv>      Repeatable union-only extra sink catalog TSV",
@@ -153,7 +154,8 @@ Exit codes:
                         ),
                     examples =
                         listOf(
-                            "sbob xray build/libs/app.jar --html-out xray.html",
+                            "sbob xray build/libs/app.jar --sarif-out xray.sarif --html-out xray.html",
+                            "sbob xray --classpath-file runtime.cp --format sarif --sarif-out xray.sarif",
                             "sbob xray app-image.tar.gz --platform linux/amd64 --format markdown --markdown-out xray.md",
                             "sbob xray --gav com.fasterxml.jackson.core:jackson-databind:2.18.2 --json-out jackson.json",
                         ),
@@ -162,12 +164,13 @@ Exit codes:
                 CommandHelp(
                     usage =
                         "sbob xray-diff ([<baseline> <candidate>] | --baseline <json> (<candidate> | --candidate <json> | " +
-                            "--image <path> | --rootfs-dir <dir> | --jar <path> | --dir <dir> | --gav <g:a:v[:c]>)) [options]",
+                            "--image <path> | --rootfs-dir <dir> | --jar <path> | --dir <dir> | --classpath-file <file> | --gav <g:a:v[:c]>)) [options]",
                     summary = "Diff baseline and candidate X-Ray reports or live targets for capability escalations.",
                     flags =
                         listOf(
                             "--baseline <json>        Baseline X-Ray JSON report (optional when 2 positionals given)",
                             "--candidate <json>       Candidate X-Ray JSON report",
+                            "--classpath-file <file>  Candidate UTF-8 file listing one JAR/dir path per line (# subject=<name> supported)",
                             "--gav <g:a:v[:c]>        Resolve candidate Maven coordinate (--maven-repo, --m2-cache, --no-transitive)",
                             "--format <fmt>           text | markdown | json | sarif | html (default: text)",
                             "--output <file>          Write primary diff format to file",
@@ -335,15 +338,15 @@ Exit codes:
             appendLine("  reconcile          (--jar <path> | --extracted-root <dir> | --classpath-dir <dir> | --classes-dir <dir> [--dependency-jar <jar>] --entry-class <cls> | --sink-sites <file>)")
             appendLine("                     (--trace <json|yaml> | --profile-doc <json>) [--container <name>] [--format text|json] [--output <file>]")
             appendLine("                     [--sink-sites-out <file>] [--admission-draft-out <file>] [--fail-on-escape] [--min-coverage <pct>] [--min-steady-state-coverage <pct>]")
-            appendLine("  xray               [<target> | --image <tar|tar.gz|oci-dir> | --rootfs-dir <dir> | --jar <path> | --dir <dir> | --gav <g:a:v[:c]>]")
+            appendLine("  xray               [<target> | --image <tar|tar.gz|oci-dir> | --rootfs-dir <dir> | --jar <path> | --dir <dir> | --classpath-file <file> | --gav <g:a:v[:c]>]")
             appendLine("                     [--maven-repo <url|dir>]... [--m2-cache <dir>] [--no-transitive]")
-            appendLine("                     [--platform <os/arch>] [--image-tag <repo:tag>] [--format text|markdown|json|html] [--output <file>]")
-            appendLine("                     [--json-out <file>] [--markdown-out <file>] [--html-out <file>] [--text-out <file>]")
+            appendLine("                     [--platform <os/arch>] [--image-tag <repo:tag>] [--format text|markdown|json|sarif|html] [--output <file>]")
+            appendLine("                     [--json-out <file>] [--markdown-out <file>] [--sarif-out <file>] [--html-out <file>] [--text-out <file>]")
             appendLine("                     [--entry-class <cls>] [--app-package <pkg>] [--extra-sinks <tsv>]")
             appendLine("                     [--max-witnesses <n>] [--allow-partial] [--target-jdk-home <dir>]")
             appendLine(
                 "  xray-diff          ([<baseline> <candidate>] | --baseline <json> " +
-                    "(<candidate> | --candidate <json> | --image <path> | --rootfs-dir <dir> | --jar <path> | --dir <dir> | --gav <g:a:v[:c]>))",
+                    "(<candidate> | --candidate <json> | --image <path> | --rootfs-dir <dir> | --jar <path> | --dir <dir> | --classpath-file <file> | --gav <g:a:v[:c]>))",
             )
             appendLine("                     [--maven-repo <url|dir>]... [--m2-cache <dir>] [--no-transitive]")
             appendLine("                     [--format text|markdown|json|sarif|html] [--output <file>] [--write-candidate <file>]")

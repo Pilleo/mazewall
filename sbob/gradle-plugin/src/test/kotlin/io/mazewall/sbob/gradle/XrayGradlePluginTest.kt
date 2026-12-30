@@ -41,14 +41,32 @@ class XrayGradlePluginTest {
         assertFalse(ext.xray.updateBaseline.get())
         assertTrue(ext.xray.jsonReportFile.isPresent)
         assertTrue(ext.xray.markdownReportFile.isPresent)
-        assertFalse(ext.xray.htmlReportFile.isPresent)
+        assertTrue(ext.xray.htmlReportFile.isPresent)
+        assertFalse(ext.xray.sarifReportFile.isPresent)
         assertFalse(ext.xray.textReportFile.isPresent)
+        assertFalse(ext.xray.gavCoordinate.isPresent)
+        assertEquals(emptyList<String>(), ext.xray.mavenRepositories.get())
+        assertTrue(ext.xray.resolveTransitiveGav.get())
         assertTrue(ext.xray.baselineFile.isPresent)
         assertTrue(ext.xray.diffJsonFile.isPresent)
         assertTrue(ext.xray.diffMarkdownFile.isPresent)
+        assertTrue(ext.xray.diffHtmlFile.isPresent)
         assertFalse(ext.xray.diffSarifFile.isPresent)
         assertFalse(ext.xray.diffTextFile.isPresent)
         assertFalse(ext.xray.githubSummaryFile.isPresent)
+        assertTrue(ext.xray.compareJsonFile.isPresent)
+        assertTrue(ext.xray.compareMarkdownFile.isPresent)
+        assertTrue(ext.xray.compareHtmlFile.isPresent)
+        assertFalse(ext.xray.compareTextFile.isPresent)
+        assertTrue(ext.xray.aggregateJsonFile.isPresent)
+        assertTrue(ext.xray.aggregateMarkdownFile.isPresent)
+        assertTrue(ext.xray.aggregateHtmlFile.isPresent)
+        assertFalse(ext.xray.aggregateTextFile.isPresent)
+        assertEquals("verification", project.tasks.getByName("xrayCompareSbob").group)
+        assertEquals("verification", project.tasks.getByName("xrayAggregate").group)
+        assertTrue(project.configurations.names.contains("sbobXrayCompare"))
+        assertTrue(project.configurations.names.contains("sbobXrayReportElements"))
+        assertTrue(project.configurations.names.contains("sbobXrayAggregate"))
 
         assertTrue(diffTask.effectiveBaselineFile.isPresent)
         diffTask.setUpdateBaselineOption(true)
@@ -59,8 +77,16 @@ class XrayGradlePluginTest {
         ext.xray.clearDefaultReports()
         assertFalse(ext.xray.jsonReportFile.isPresent)
         assertFalse(ext.xray.markdownReportFile.isPresent)
+        assertFalse(ext.xray.htmlReportFile.isPresent)
         assertFalse(ext.xray.diffJsonFile.isPresent)
         assertFalse(ext.xray.diffMarkdownFile.isPresent)
+        assertFalse(ext.xray.diffHtmlFile.isPresent)
+        assertFalse(ext.xray.compareJsonFile.isPresent)
+        assertFalse(ext.xray.compareMarkdownFile.isPresent)
+        assertFalse(ext.xray.compareHtmlFile.isPresent)
+        assertFalse(ext.xray.aggregateJsonFile.isPresent)
+        assertFalse(ext.xray.aggregateMarkdownFile.isPresent)
+        assertFalse(ext.xray.aggregateHtmlFile.isPresent)
     }
 
     @Test
@@ -101,6 +127,14 @@ class XrayGradlePluginTest {
         }
         assertTrue(explicitScan.classpath.files.isEmpty())
         assertTrue(explicitDiff.classpath.files.isEmpty())
+
+        val gavProject = ProjectBuilder.builder().withProjectDir(tmp.resolve("gav-explicit").toFile()).build()
+        gavProject.pluginManager.apply("java")
+        gavProject.pluginManager.apply("io.mazewall.sbob")
+        gavProject.dependencies.add("implementation", gavProject.files(rtJar))
+        val gavScan = gavProject.tasks.getByName("xraySbob") as XraySbobTask
+        gavScan.setGavCoordinateOption("com.acme:rt:1.0.0")
+        assertTrue(gavScan.classpath.files.isEmpty())
 
         val candProject = ProjectBuilder.builder().withProjectDir(tmp.resolve("cand-explicit").toFile()).build()
         candProject.pluginManager.apply("java")
@@ -146,7 +180,7 @@ class XrayGradlePluginTest {
 
         ext.xray { xray ->
             xray.classpath.from(cleanJar.toFile())
-            xray.htmlReportFile.set(tmp.resolve("out/report.html").toFile())
+            xray.sarifReportFile.set(tmp.resolve("out/report.sarif").toFile())
             xray.textReportFile.set(tmp.resolve("out/report.txt").toFile())
             xray.diffSarifFile.set(tmp.resolve("out/diff.sarif").toFile())
             xray.diffTextFile.set(tmp.resolve("out/diff.txt").toFile())
@@ -169,11 +203,29 @@ class XrayGradlePluginTest {
                     .toPath(),
             ),
         )
-        assertTrue(Files.isRegularFile(tmp.resolve("out/report.html")))
+        assertTrue(
+            Files
+                .readString(
+                ext.xray.htmlReportFile
+                    .get()
+                    .asFile
+                    .toPath(),
+            ).contains("Content-Security-Policy"),
+        )
+        assertTrue(Files.readString(tmp.resolve("out/report.sarif")).contains("mazewall-sbob-xray"))
         assertTrue(Files.isRegularFile(tmp.resolve("out/report.txt")))
 
         diffTask.setUpdateBaselineOption(true)
         diffTask.diffXray()
+        assertTrue(
+            Files
+                .readString(
+                ext.xray.diffHtmlFile
+                    .get()
+                    .asFile
+                    .toPath(),
+            ).contains("Content-Security-Policy"),
+        )
         val baselinePath =
             ext.xray.baselineFile
                 .get()

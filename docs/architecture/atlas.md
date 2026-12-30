@@ -12,7 +12,7 @@ Auto-generated L1 boundary atlas (structural topology only). Regenerate with `./
 
 | Metric | Count | Details |
 |---|---|---|
-| Published modules | 19 | Listed in the module table below |
+| Published modules | 20 | Listed in the module table below |
 | Production `main()` entrypoints | 13 | Listed in the entrypoint table below |
 | Seccomp BPF composers | 2 | `BpfFilter.kt`, `BpfRuleCompiler.kt` |
 | Landlock appliers | 8 | `ProcessLockdown.kt`, `ConfinedHelperConfinement.kt`, `SocketHelperMain.kt`, `SupervisorDaemon.kt`, `Landlock.kt`, `DaemonSecurityAttestation.kt`, `DaemonRunner.kt`, `ProfilerPreparationMain.kt` |
@@ -36,6 +36,7 @@ Auto-generated L1 boundary atlas (structural topology only). Regenerate with `./
 | `:sbob:graalvm-feature` | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:schema` |
 | `:sbob:cli` | automatic | `:sbob:adapters`, `:sbob:annotations`, `:sbob:core`, `:sbob:graalvm-feature`, `:sbob:schema` |
 | `:sbob:gradle-plugin` | automatic | `:sbob:adapters`, `:sbob:annotations`, `:sbob:core`, `:sbob:graalvm-feature`, `:sbob:schema` |
+| `:sbob:maven-plugin` | automatic | — |
 | `:sbob:runtime` | 1 public | `:enforcer`, `:sbob:core`, `:sbob:schema` |
 | `:sbob:agent` | 1 public | `:sbob:runtime` |
 | `:sbob:spring-boot` | automatic | `:sbob:adapters`, `:sbob:agent`, `:sbob:runtime` |
@@ -60,6 +61,7 @@ flowchart LR
     sbob_graalvm_feature[":sbob:graalvm-feature"]
     sbob_cli[":sbob:cli"]
     sbob_gradle_plugin[":sbob:gradle-plugin"]
+    sbob_maven_plugin[":sbob:maven-plugin"]
     sbob_runtime[":sbob:runtime"]
     sbob_agent[":sbob:agent"]
     sbob_spring_boot[":sbob:spring-boot"]

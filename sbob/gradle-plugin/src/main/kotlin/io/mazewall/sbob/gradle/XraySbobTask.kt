@@ -1,6 +1,7 @@
 package io.mazewall.sbob.gradle
 
 import io.mazewall.sbob.core.DependencyXrayOptions
+import io.mazewall.sbob.gradle.internal.XrayCompareSupport
 import io.mazewall.sbob.gradle.internal.XrayTaskSupport
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.ConfigurableFileCollection
@@ -20,6 +21,7 @@ import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
+import org.gradle.api.tasks.options.Option
 import java.io.File
 
 // @ref: docs/architecture/proposal-sbob-dependency-xray.md
@@ -33,6 +35,7 @@ public abstract class XraySbobTask : DefaultTask() {
                 "targetJdkReleaseFingerprint",
                 targetJdkHome.map { dir -> XrayTaskSupport.fingerprintTargetJdkHome(dir.asFile.toPath()) },
             ).optional(true)
+        outputs.doNotCacheIf("Ad-hoc --gav resolution") { gavCoordinate.isPresent }
     }
 
     @get:Classpath
@@ -65,6 +68,23 @@ public abstract class XraySbobTask : DefaultTask() {
     @get:InputDirectory
     @get:PathSensitive(PathSensitivity.RELATIVE)
     public abstract val ociLayoutDir: DirectoryProperty
+
+    @get:Optional
+    @get:Input
+    public abstract val gavCoordinate: Property<String>
+
+    @get:Input
+    public abstract val mavenRepositories: ListProperty<String>
+
+    /** Optional Maven local repository cache directory for `--gav` resolution. */
+    @get:Internal
+    public abstract val m2CacheDir: DirectoryProperty
+
+    @get:Input
+    public abstract val resolveTransitiveGav: Property<Boolean>
+
+    @get:Input
+    public abstract val offlineMode: Property<Boolean>
 
     @get:Optional
     @get:Input
@@ -111,7 +131,20 @@ public abstract class XraySbobTask : DefaultTask() {
 
     @get:Optional
     @get:OutputFile
+    public abstract val sarifReportFile: RegularFileProperty
+
+    @get:Optional
+    @get:OutputFile
     public abstract val textReportFile: RegularFileProperty
+
+    /** Sets an ad-hoc Maven coordinate (`group:artifact:version[:classifier]`) to resolve and scan. */
+    @Option(
+        option = "gav",
+        description = "Maven coordinate (group:artifact:version[:classifier]) to resolve and scan.",
+    )
+    public fun setGavCoordinateOption(value: String) {
+        gavCoordinate.set(value)
+    }
 
     @TaskAction
     public fun xray() {
@@ -132,12 +165,14 @@ public abstract class XraySbobTask : DefaultTask() {
         val rootfsDirPath = rootfsDir.orNull?.asFile?.toPath()
         val imageArchivePath = imageArchive.orNull?.asFile?.toPath()
         val ociLayoutDirPath = ociLayoutDir.orNull?.asFile?.toPath()
+        val gav = gavCoordinate.orNull
         val hasExplicitInput =
             inputJarPath != null ||
                 scanDirPath != null ||
                 rootfsDirPath != null ||
                 imageArchivePath != null ||
-                ociLayoutDirPath != null
+                ociLayoutDirPath != null ||
+                gav != null
         val inputs =
             XrayTaskSupport.ScanInputs(
                 classpathFiles = if (hasExplicitInput) emptyList() else classpath.files.map(File::toPath).sorted(),
@@ -147,12 +182,21 @@ public abstract class XraySbobTask : DefaultTask() {
                 rootfsDir = rootfsDirPath,
                 imageArchive = imageArchivePath,
                 ociLayoutDir = ociLayoutDirPath,
+                gavCoordinate = gav,
+                gavConfig =
+                    XrayCompareSupport.GavConfig(
+                        repositories = mavenRepositories.getOrElse(emptyList()),
+                        m2CacheDir = m2CacheDir.orNull?.asFile?.toPath(),
+                        transitive = resolveTransitiveGav.getOrElse(true),
+                        offline = offlineMode.getOrElse(false),
+                    ),
             )
         val outputs =
             XrayTaskSupport.ScanOutputs(
                 jsonReportFile = jsonReportFile.orNull?.asFile?.toPath(),
                 markdownReportFile = markdownReportFile.orNull?.asFile?.toPath(),
                 htmlReportFile = htmlReportFile.orNull?.asFile?.toPath(),
+                sarifReportFile = sarifReportFile.orNull?.asFile?.toPath(),
                 textReportFile = textReportFile.orNull?.asFile?.toPath(),
             )
         val report = XrayTaskSupport.executeScan(inputs, options, outputs, allowPartial.getOrElse(false))

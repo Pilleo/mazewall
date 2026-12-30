@@ -200,6 +200,7 @@ class ArchitectureAtlasTest {
                 ":sbob:graalvm-feature",
                 ":sbob:cli",
                 ":sbob:gradle-plugin",
+                ":sbob:maven-plugin",
                 ":sbob:runtime",
                 ":sbob:agent",
                 ":sbob:spring-boot",
@@ -209,7 +210,7 @@ class ArchitectureAtlasTest {
             discovered.map { it.modulePath },
         )
         val withoutApi = discovered.filter { it.apiSnapshotPath == null }.map { it.modulePath }
-        assertEquals(listOf(":portals:processor", ":sbob:annotations", ":sbob:micronaut"), withoutApi)
+        assertEquals(listOf(":portals:processor", ":sbob:annotations", ":sbob:maven-plugin", ":sbob:micronaut"), withoutApi)
     }
 
     private fun writeFixtureRepository() {

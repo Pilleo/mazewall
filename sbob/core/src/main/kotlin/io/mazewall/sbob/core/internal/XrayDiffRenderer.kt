@@ -8,26 +8,16 @@ import io.mazewall.sbob.core.XrayGuaranteeGapSeverity
 import io.mazewall.sbob.core.XrayImagePostureDiff
 import io.mazewall.sbob.core.XrayPolicyAuditSummary
 import io.mazewall.sbob.core.XrayProvenanceDiff
-import io.mazewall.sbob.core.XrayReachability
 import io.mazewall.sbob.core.XrayRiskFlag
-import io.mazewall.sbob.core.XrayWitness
-import io.mazewall.sbob.schema.JvmEffect
-import io.mazewall.sbob.schema.Sha256
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import kotlinx.serialization.json.putJsonObject
-import java.nio.charset.StandardCharsets
 
 // @ref: docs/architecture/proposal-sbob-xray-diff.md
 
-private const val GUARANTEE_DISCLAIMER =
-    "NO ESCALATION does not mean guaranteed safe; offline static bytecode analysis cannot prove absence of dynamic, reflective, native, or non-JVM behavior."
-private const val CONFINEMENT_NOTE =
-    "Enforce hard OS boundaries at the Linux kernel with MazeWall (ProcessLockdown / MazewallProcess / Portals)."
 private const val RULE_COMPLETENESS = "SBOB_XRAY_COMPLETENESS_REGRESSION"
 private const val RULE_GLOBAL_GAP = "SBOB_XRAY_GLOBAL_GAP"
 private const val RULE_POSTURE = "SBOB_XRAY_IMAGE_POSTURE_REGRESSION"
@@ -40,15 +30,6 @@ private const val RULE_ROLE = "SBOB_XRAY_NEW_PRIVILEGED_ROLE"
 private const val RULE_GAP_CODE = "SBOB_XRAY_NEW_GAP_CODE"
 private const val RULE_HIGH_IMPACT_REF = "SBOB_XRAY_NEW_HIGH_IMPACT_REF"
 private const val RULE_ADDED_HIGH_IMPACT = "SBOB_XRAY_ADDED_HIGH_IMPACT_ARTIFACT"
-private const val HEX_DIGITS = "0123456789ABCDEF"
-private const val BYTE_MASK = 0xFF
-private const val NIBBLE_SHIFT = 4
-private const val NIBBLE_MASK = 0x0F
-
-private val nativeWitnessCategories =
-    setOf(XrayRiskFlag.NATIVE_OR_FFI_CODE.name, JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD.name, JvmEffect.JVM_EFFECT_FFI_DOWNCALL.name)
-private val envWitnessCategories = setOf(XrayRiskFlag.ENV_AND_NET_EXFIL_PAIR.name)
-private val highImpactWitnessCategories = XrayRiskFlag.entries.mapTo(HashSet()) { it.name }
 
 private val ruleDescriptions: Map<String, String> =
     mapOf(
@@ -66,21 +47,6 @@ private val ruleDescriptions: Map<String, String> =
         RULE_ADDED_HIGH_IMPACT to "Newly added artifact carries high-impact OS, native, env, or privileged capabilities.",
         XrayReadinessRendererSupport.RULE_READINESS_REGRESSION to XrayReadinessRendererSupport.RULE_READINESS_DESCRIPTION,
     )
-
-private data class SarifFinding(
-    val ruleId: String,
-    val level: String,
-    val subject: String,
-    val message: String,
-    val startLine: Int? = null,
-    val fingerprintSeed: String = "$ruleId\n$subject\n$message",
-)
-
-private data class ResolvedLocation(
-    val uri: String,
-    val startLine: Int?,
-    val witnessKey: String?,
-)
 
 /** Deterministic renderers for [XrayDiffReport] (`text`, `markdown`, `json`, SARIF 2.1.0, and offline HTML). */
 internal object XrayDiffRenderer {
@@ -194,79 +160,30 @@ internal object XrayDiffRenderer {
 
     fun renderSarif(diff: XrayDiffReport): String {
         val findings = buildSarifFindings(diff)
-        val ruleIds = findings.map { it.ruleId }.distinct()
         val inc = diff.candidateGuaranteeGaps.count { it.severity == XrayGuaranteeGapSeverity.INCOMPLETE }
         val warn = diff.candidateGuaranteeGaps.count { it.severity == XrayGuaranteeGapSeverity.WARNING }
         val lim = diff.candidateGuaranteeGaps.count { it.severity == XrayGuaranteeGapSeverity.LIMITATION }
-        return buildJsonObject {
-            put("\$schema", "https://json.schemastore.org/sarif-2.1.0.json")
-            put("version", "2.1.0")
-            putJsonArray("runs") {
-                addJsonObject {
-                    putJsonObject("tool") {
-                        putJsonObject("driver") {
-                            put("name", "mazewall-sbob-xray-diff")
-                            put("informationUri", "https://github.com/Pilleo/mazewall")
-                            putJsonArray("rules") {
-                                ruleIds.forEach { id ->
-                                    addJsonObject {
-                                        put("id", id)
-                                        putJsonObject("shortDescription") { put("text", ruleDescriptions[id].orEmpty()) }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    put("properties", guaranteeLimitationsJson(diff))
-                    putJsonArray("invocations") {
-                        addJsonObject {
-                            put("executionSuccessful", true)
-                            putJsonArray("toolExecutionNotifications") {
-                                addJsonObject {
-                                    put("level", "note")
-                                    putJsonObject("descriptor") { put("id", "SBOB_XRAY_STATIC_LIMITATIONS") }
-                                    putJsonObject("message") {
-                                        put("text", "Candidate active gaps: INCOMPLETE=$inc, WARNING=$warn, LIMITATION=$lim. $GUARANTEE_DISCLAIMER $CONFINEMENT_NOTE")
-                                    }
-                                }
-                                diff.policyAudit?.takeIf(::hasPolicyAuditActivity)?.let { audit ->
-                                    addJsonObject {
-                                        put("level", "note")
-                                        putJsonObject("descriptor") { put("id", "SBOB_XRAY_POLICY_SUPPRESSIONS") }
-                                        putJsonObject("message") { put("text", formatPolicyAuditNotification(audit)) }
-                                    }
-                                }
-                                diff.provenanceDiff?.takeIf { it.hasDrift }?.let { p ->
-                                    addJsonObject {
-                                        put("level", "note")
-                                        putJsonObject("descriptor") { put("id", "SBOB_XRAY_PROVENANCE_DRIFT") }
-                                        putJsonObject("message") { put("text", formatProvenanceDriftNotification(p)) }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    putJsonArray("results") {
-                        findings.forEach { f ->
-                            addJsonObject {
-                                put("ruleId", f.ruleId)
-                                put("level", f.level)
-                                putJsonObject("message") { put("text", term(f.message)) }
-                                putJsonObject("partialFingerprints") { put("sbobXrayFindingV1", Sha256.hexUtf8(f.fingerprintSeed)) }
-                                putJsonArray("locations") {
-                                    addJsonObject {
-                                        putJsonObject("physicalLocation") {
-                                            putJsonObject("artifactLocation") { put("uri", toSarifUri(f.subject)) }
-                                            f.startLine?.let { line -> putJsonObject("region") { put("startLine", line) } }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+        val notifications =
+            buildList {
+                add(
+                    XraySarifSupport.NOTIFICATION_STATIC_LIMITATIONS to
+                        "Candidate active gaps: INCOMPLETE=$inc, WARNING=$warn, LIMITATION=$lim. " +
+                        "${XraySarifSupport.GUARANTEE_DISCLAIMER} ${XraySarifSupport.CONFINEMENT_NOTE}",
+                )
+                diff.policyAudit?.takeIf(::hasPolicyAuditActivity)?.let { audit ->
+                    add("SBOB_XRAY_POLICY_SUPPRESSIONS" to formatPolicyAuditNotification(audit))
+                }
+                diff.provenanceDiff?.takeIf { it.hasDrift }?.let { p ->
+                    add("SBOB_XRAY_PROVENANCE_DRIFT" to formatProvenanceDriftNotification(p))
                 }
             }
-        }.toString()
+        return XraySarifSupport.renderDocument(
+            driverName = "mazewall-sbob-xray-diff",
+            ruleDescriptions = ruleDescriptions,
+            findings = findings,
+            properties = guaranteeLimitationsJson(diff),
+            notifications = notifications,
+        )
     }
 
     private fun appendTextGuaranteeNote(
@@ -409,8 +326,8 @@ internal object XrayDiffRenderer {
             put("incompleteCount", diff.candidateGuaranteeGaps.count { it.severity == XrayGuaranteeGapSeverity.INCOMPLETE })
             put("warningCount", diff.candidateGuaranteeGaps.count { it.severity == XrayGuaranteeGapSeverity.WARNING })
             put("limitationCount", diff.candidateGuaranteeGaps.count { it.severity == XrayGuaranteeGapSeverity.LIMITATION })
-            put("disclaimer", GUARANTEE_DISCLAIMER)
-            put("confinementNote", CONFINEMENT_NOTE)
+            put("disclaimer", XraySarifSupport.GUARANTEE_DISCLAIMER)
+            put("confinementNote", XraySarifSupport.CONFINEMENT_NOTE)
         }
 
     private fun postureJson(p: XrayImagePostureDiff): JsonObject =
@@ -466,16 +383,6 @@ internal object XrayDiffRenderer {
         raw: String,
         inTable: Boolean = false,
     ): String = MarkdownSanitizer.mdCode(raw, inTable)
-
-    private fun toSarifUri(subject: String): String {
-        val raw =
-            when (subject) {
-                "<scan>" -> "sbob-xray/scan"
-                "<image>" -> "sbob-xray/image"
-                else -> subject.trimStart('/').ifEmpty { "sbob-xray/unknown" }
-            }
-        return percentEncodeSarifUri(raw, BYTE_MASK, HEX_DIGITS, NIBBLE_SHIFT, NIBBLE_MASK)
-    }
 }
 
 private fun shortSha(sha: String?): String = sha?.take(XrayReportRenderer.SHORT_CATALOG_SHA_LEN) ?: "<unknown>"
@@ -591,7 +498,7 @@ private fun buildSarifFindings(diff: XrayDiffReport): List<SarifFinding> =
         XrayReadinessRendererSupport.collectSarifReadinessMessages(diff).forEach { f ->
             add(SarifFinding(XrayReadinessRendererSupport.RULE_READINESS_REGRESSION, f.level, f.subject, MarkdownSanitizer.sanitizeTerminal(f.message)))
         }
-        val appPrefixes = normalizeAppPrefixesForMatch(diff.appPackagePrefixes)
+        val appPrefixes = XraySarifSupport.normalizeAppPrefixesForMatch(diff.appPackagePrefixes)
         diff.artifactDiffs.filter { it.isEscalated }.forEach { addArtifactSarifFindings(it, appPrefixes, this) }
     }
 
@@ -620,10 +527,10 @@ private fun addArtifactSarifFindings(
     addSarifIf(art.addedEffects.isNotEmpty(), out, RULE_EFFECT, "warning", art, art.addedEffects.mapTo(HashSet()) { it.name }, appPrefixes) {
         "$safeId added OS effects: ${art.addedEffects.joinToString(", ") { it.name }}"
     }
-    addSarifIf(nativeParts.isNotEmpty(), out, RULE_NATIVE, "warning", art, nativeWitnessCategories, appPrefixes) {
+    addSarifIf(nativeParts.isNotEmpty(), out, RULE_NATIVE, "warning", art, XraySarifSupport.nativeWitnessCategories, appPrefixes) {
         "$safeId escalated native/FFI surface: ${nativeParts.joinToString(", ", transform = MarkdownSanitizer::sanitizeTerminal)}"
     }
-    addSarifIf(envList.isNotEmpty(), out, RULE_ENV, "warning", art, envWitnessCategories, appPrefixes) {
+    addSarifIf(envList.isNotEmpty(), out, RULE_ENV, "warning", art, XraySarifSupport.envWitnessCategories, appPrefixes) {
         "$safeId escalated environment variable reads: ${envList.joinToString(", ", transform = MarkdownSanitizer::sanitizeTerminal)}"
     }
     addSarifIf(privRoles.isNotEmpty(), out, RULE_ROLE, "error", art, emptySet(), appPrefixes) {
@@ -671,79 +578,9 @@ private fun addSarifIf(
     message: () -> String,
 ) {
     if (!condition) return
-    val loc = resolveArtifactLocation(art, preferredCategories, appPrefixes)
+    val loc = XraySarifSupport.resolveWitnessLocation(art.newWitnesses, art.location, preferredCategories, appPrefixes)
     val msg = MarkdownSanitizer.sanitizeTerminal(message())
     out.add(SarifFinding(ruleId, level, loc.uri, msg, startLine = loc.startLine, fingerprintSeed = "$ruleId\n${art.id}\n${loc.witnessKey ?: msg}"))
-}
-
-private fun resolveArtifactLocation(
-    art: XrayArtifactDiff,
-    preferredCategories: Set<String>?,
-    appPrefixes: List<String>,
-): ResolvedLocation {
-    val candidates =
-        if (preferredCategories == null) {
-            art.newWitnesses.filter { it.category in highImpactWitnessCategories } +
-                art.newWitnesses.filterNot { it.category in highImpactWitnessCategories }
-        } else {
-            art.newWitnesses.filter { it.category in preferredCategories }
-        }
-    val appLoc = if (appPrefixes.isEmpty()) null else candidates.firstNotNullOfOrNull { resolveDeepestAppFrame(it, appPrefixes) }
-    val fb = candidates.firstOrNull { it.sourceFile != null && (it.lineNumber ?: 0) >= 1 && XrayReportRenderer.isSafeSourceFileName(it.sourceFile) }
-    return appLoc
-        ?: fb?.let { ResolvedLocation(deriveSourceUri(it.caller, requireNotNull(it.sourceFile)), it.lineNumber, witnessFingerprintKey(it)) }
-        ?: ResolvedLocation(art.location, startLine = null, witnessKey = null)
-}
-
-private fun witnessFingerprintKey(witness: XrayWitness): String = "${witness.category}\u0000${witness.caller}\u0000${witness.detail}"
-
-private fun resolveDeepestAppFrame(
-    witness: XrayWitness,
-    appPrefixes: List<String>,
-): ResolvedLocation? {
-    val chain = witness.callChain
-    val locs = witness.callChainLocations
-    val eligible = witness.reachability == XrayReachability.APP_REACHABLE && chain.isNotEmpty() && chain.size == locs.size
-    if (!eligible) return null
-    return (chain.lastIndex downTo 0).firstNotNullOfOrNull { idx ->
-        val frame = chain[idx]
-        val owner = frame.substringBefore('#')
-        val rawLoc = locs[idx]
-        val parsed = if (rawLoc != null && appPrefixes.any(owner::startsWith)) parseValidatedSourceLocation(rawLoc) else null
-        val line = parsed?.second
-        if (parsed != null && line != null) {
-            ResolvedLocation(uri = deriveSourceUri(frame, parsed.first), startLine = line, witnessKey = witnessFingerprintKey(witness))
-        } else {
-            null
-        }
-    }
-}
-
-private fun normalizeAppPrefixesForMatch(rawPrefixes: List<String>): List<String> =
-    rawPrefixes.mapNotNull { raw ->
-        val trimmed = raw.trim()
-        if (trimmed.isEmpty() || trimmed.any(MarkdownSanitizer::isControlOrBidiChar)) {
-            null
-        } else {
-            val slashed = trimmed.replace('.', '/').trimEnd('/')
-            if (slashed.isEmpty() || slashed.startsWith('/')) null else "$slashed/"
-        }
-    }
-
-private fun deriveSourceUri(
-    caller: String,
-    safeSource: String,
-): String {
-    val owner = caller.substringBefore('#')
-    if ('/' !in owner) return safeSource
-    val pkgPath = owner.substringBeforeLast('/')
-    val safePkg =
-        pkgPath.isNotEmpty() &&
-            '\\' !in pkgPath &&
-            pkgPath.split('/').all { seg ->
-                seg.isNotEmpty() && seg != "." && seg != ".." && seg.none(MarkdownSanitizer::isControlOrBidiChar)
-            }
-    return if (safePkg) "$pkgPath/$safeSource" else safeSource
 }
 
 private fun versionTransition(
@@ -758,36 +595,5 @@ private fun versionTransition(
         art.candidateVersion != null -> " (${fmt(art.candidateVersion)})"
         art.baselineVersion != null -> " (${fmt(art.baselineVersion)})"
         else -> ""
-    }
-}
-
-internal fun percentEncodeSarifUri(
-    raw: String,
-    byteMask: Int = 0xFF,
-    hexDigits: String = "0123456789ABCDEF",
-    nibbleShift: Int = 4,
-    nibbleMask: Int = 0x0F,
-): String {
-    val bytes = raw.toByteArray(StandardCharsets.UTF_8)
-    return buildString(bytes.size) {
-        for (b in bytes) {
-            val c = b.toInt() and byteMask
-            val safe =
-                c in 'A'.code..'Z'.code ||
-                    c in 'a'.code..'z'.code ||
-                    c in '0'.code..'9'.code ||
-                    c == '-'.code ||
-                    c == '.'.code ||
-                    c == '_'.code ||
-                    c == '~'.code ||
-                    c == '/'.code
-            if (safe) {
-                append(c.toChar())
-            } else {
-                append('%')
-                append(hexDigits[c ushr nibbleShift])
-                append(hexDigits[c and nibbleMask])
-            }
-        }
     }
 }

@@ -13,6 +13,7 @@ public enum class XrayOutputFormat {
     TEXT,
     MARKDOWN,
     JSON,
+    SARIF,
     HTML,
 }
 
@@ -281,6 +282,7 @@ public data class XrayReport(
             XrayOutputFormat.TEXT -> toText()
             XrayOutputFormat.MARKDOWN -> toMarkdown()
             XrayOutputFormat.JSON -> toJson()
+            XrayOutputFormat.SARIF -> toSarif()
             XrayOutputFormat.HTML -> toHtml()
         }
 
@@ -292,6 +294,9 @@ public data class XrayReport(
 
     /** Renders a deterministic reflection-free JSON payload. */
     public fun toJson(): String = XrayReportRenderer.renderJson(this)
+
+    /** Renders a deterministic SARIF 2.1.0 report with provenance, limits, and witness-anchored findings. */
+    public fun toSarif(): String = XrayReportRenderer.renderSarif(this)
 
     /** Renders a self-contained offline HTML X-Ray Card with strict CSP and safe text DOM rendering. */
     public fun toHtml(): String = XrayReportRenderer.renderHtml(this)

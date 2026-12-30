@@ -37,6 +37,7 @@ internal object XrayTaskSupport {
         IMAGE_ARCHIVE,
         OCI_LAYOUT_DIR,
         CANDIDATE_FILE,
+        GAV,
     }
 
     data class ScanInputs(
@@ -48,6 +49,8 @@ internal object XrayTaskSupport {
         val imageArchive: Path? = null,
         val ociLayoutDir: Path? = null,
         val candidateFile: Path? = null,
+        val gavCoordinate: String? = null,
+        val gavConfig: XrayCompareSupport.GavConfig = XrayCompareSupport.GavConfig(),
     )
 
     data class ResolvedInput(
@@ -69,6 +72,7 @@ internal object XrayTaskSupport {
         val jsonReportFile: Path? = null,
         val markdownReportFile: Path? = null,
         val htmlReportFile: Path? = null,
+        val sarifReportFile: Path? = null,
         val textReportFile: Path? = null,
     )
 
@@ -76,6 +80,7 @@ internal object XrayTaskSupport {
         val writeCandidateFile: Path? = null,
         val diffJsonFile: Path? = null,
         val diffMarkdownFile: Path? = null,
+        val diffHtmlFile: Path? = null,
         val diffSarifFile: Path? = null,
         val diffTextFile: Path? = null,
         val githubSummaryFile: Path? = null,
@@ -155,7 +160,7 @@ internal object XrayTaskSupport {
         }
         if (inputs.classpathFiles.isEmpty()) {
             failConfig(
-                "No X-Ray input configured: specify classpath entries or one of inputJar, scanDir, rootfsDir, imageArchive, ociLayoutDir",
+                "No X-Ray input configured: specify classpath entries or one of inputJar, scanDir, rootfsDir, imageArchive, ociLayoutDir, gavCoordinate",
             )
         }
         return ResolvedInput(XrayInputMode.CLASSPATH, null)
@@ -181,6 +186,7 @@ internal object XrayTaskSupport {
                 "jsonReportFile" to outputs.jsonReportFile,
                 "markdownReportFile" to outputs.markdownReportFile,
                 "htmlReportFile" to outputs.htmlReportFile,
+                "sarifReportFile" to outputs.sarifReportFile,
                 "textReportFile" to outputs.textReportFile,
             ),
             seen,
@@ -230,6 +236,11 @@ internal object XrayTaskSupport {
             executeCompare(normalizedRequest, resolved, baselineNorm, policy)
         }
     }
+
+    fun aggregateReports(
+        reportFiles: List<Path>,
+        subjectName: String,
+    ): XrayReport = XrayAggregateSupport.aggregateReports(reportFiles, subjectName)
 
     fun renderGitHubSummary(
         diff: XrayDiffReport,
@@ -305,7 +316,7 @@ internal object XrayTaskSupport {
     private fun collectExplicitInputs(
         inputs: ScanInputs,
         allowCandidate: Boolean,
-    ): List<Pair<XrayInputMode, Path>> =
+    ): List<Pair<XrayInputMode, Path?>> =
         buildList {
             inputs.inputJar?.let { add(XrayInputMode.INPUT_JAR to it) }
             inputs.scanDir?.let { add(XrayInputMode.SCAN_DIR to it) }
@@ -314,6 +325,8 @@ internal object XrayTaskSupport {
             inputs.ociLayoutDir?.let { add(XrayInputMode.OCI_LAYOUT_DIR to it) }
             if (allowCandidate) {
                 inputs.candidateFile?.let { add(XrayInputMode.CANDIDATE_FILE to it) }
+            } else {
+                inputs.gavCoordinate?.let { add(XrayInputMode.GAV to null) }
             }
         }
 
@@ -330,6 +343,7 @@ internal object XrayTaskSupport {
             XrayInputMode.IMAGE_ARCHIVE, XrayInputMode.OCI_LAYOUT_DIR ->
                 DependencyXrayScanner.scanImage(checkNotNull(resolved.path), options)
             XrayInputMode.CANDIDATE_FILE -> readXrayJsonNoSymlink(checkNotNull(resolved.path), "X-Ray candidate file")
+            XrayInputMode.GAV -> XrayCompareSupport.resolveGav(checkNotNull(inputs.gavCoordinate), inputs.gavConfig, options)
         }
 
     fun readXrayJsonNoSymlink(
@@ -410,6 +424,7 @@ internal object XrayTaskSupport {
         outputs.jsonReportFile?.let { GradleTaskIoSupport.writeTextAtomicallyNoSymlink(it, report.toJson()) }
         outputs.markdownReportFile?.let { GradleTaskIoSupport.writeTextAtomicallyNoSymlink(it, report.toMarkdown()) }
         outputs.htmlReportFile?.let { GradleTaskIoSupport.writeTextAtomicallyNoSymlink(it, report.toHtml()) }
+        outputs.sarifReportFile?.let { GradleTaskIoSupport.writeTextAtomicallyNoSymlink(it, report.toSarif()) }
         outputs.textReportFile?.let { GradleTaskIoSupport.writeTextAtomicallyNoSymlink(it, report.toText()) }
     }
 
@@ -422,6 +437,7 @@ internal object XrayTaskSupport {
         outputs.writeCandidateFile?.let { GradleTaskIoSupport.writeTextAtomicallyNoSymlink(it, candidate.toJson()) }
         outputs.diffJsonFile?.let { GradleTaskIoSupport.writeTextAtomicallyNoSymlink(it, diff.toJson()) }
         outputs.diffMarkdownFile?.let { GradleTaskIoSupport.writeTextAtomicallyNoSymlink(it, diff.toMarkdown()) }
+        outputs.diffHtmlFile?.let { GradleTaskIoSupport.writeTextAtomicallyNoSymlink(it, diff.toHtml()) }
         outputs.diffSarifFile?.let { GradleTaskIoSupport.writeTextAtomicallyNoSymlink(it, diff.toSarif()) }
         outputs.diffTextFile?.let { GradleTaskIoSupport.writeTextAtomicallyNoSymlink(it, diff.toText()) }
         outputs.githubSummaryFile?.let {
@@ -440,6 +456,7 @@ internal object XrayTaskSupport {
                 "writeCandidateFile" to request.outputs.writeCandidateFile,
                 "diffJsonFile" to request.outputs.diffJsonFile,
                 "diffMarkdownFile" to request.outputs.diffMarkdownFile,
+                "diffHtmlFile" to request.outputs.diffHtmlFile,
                 "diffSarifFile" to request.outputs.diffSarifFile,
                 "diffTextFile" to request.outputs.diffTextFile,
                 "githubSummaryFile" to request.outputs.githubSummaryFile,
@@ -453,7 +470,7 @@ internal object XrayTaskSupport {
         }
     }
 
-    private fun validateNoInputOutputCollision(
+    internal fun validateNoInputOutputCollision(
         seen: Map<Path, String>,
         inputLabel: String,
         inputPath: Path?,
@@ -466,13 +483,13 @@ internal object XrayTaskSupport {
         }
     }
 
-    private fun validateAndNormalizeExtraSinks(paths: List<Path>): List<Path> =
+    internal fun validateAndNormalizeExtraSinks(paths: List<Path>): List<Path> =
         paths
             .map { path -> validateReadableNoSymlink(path, "X-Ray extra sinks file") }
             .distinct()
             .sorted()
 
-    private fun validateDistinctOutputPaths(
+    internal fun validateDistinctOutputPaths(
         namedPaths: List<Pair<String, Path?>>,
         seen: MutableMap<Path, String> = mutableMapOf(),
     ) {
@@ -486,7 +503,7 @@ internal object XrayTaskSupport {
         }
     }
 
-    private fun enforceNotPartial(
+    internal fun enforceNotPartial(
         subjectName: String,
         completeness: XrayCompleteness,
         unanalyzedCount: Int,
@@ -502,7 +519,7 @@ internal object XrayTaskSupport {
         }
     }
 
-    private fun validateReadableNoSymlink(
+    internal fun validateReadableNoSymlink(
         path: Path,
         label: String,
     ): Path {

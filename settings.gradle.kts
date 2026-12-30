@@ -77,7 +77,7 @@ dependencyResolutionManagement {
             maven {
                 url = uri("https://maven.pkg.github.com/Pilleo/mazewall")
                 content {
-                    includeGroup("io.mazewall")
+                    includeGroupByRegex("io\\.mazewall(\\..*)?")
                 }
                 credentials {
                     username = actor
@@ -122,6 +122,7 @@ include(":sbob:core")
 include(":sbob:graalvm-feature")
 include(":sbob:cli")
 include(":sbob:gradle-plugin")
+include(":sbob:maven-plugin")
 include(":sbob:runtime")
 include(":sbob:agent")
 include(":sbob:spring-boot")

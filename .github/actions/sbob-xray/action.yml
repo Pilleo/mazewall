@@ -1,32 +1,73 @@
 name: Run SBoB Dependency X-Ray
-description: Runs the standalone SBoB CLI in xray (scan) or xray-diff (diff) mode with optional SHA-256 verification, GitHub step summary, and SARIF upload.
+description: Runs the standalone SBoB CLI in scan (xray), diff (xray-diff), auto-diff, or compare (xray-compare) mode with SHA-256 verification, optional auto-download/cache, step summary, SARIF upload, interactive HTML report, and sticky PR comments.
 
 inputs:
     mode:
-        description: Execution mode (scan or diff)
+        description: Execution mode (scan, xray, diff, auto-diff, or compare)
         required: false
         default: "diff"
     cli-jar:
-        description: Path to the prebuilt sbob-cli executable JAR
-        required: true
+        description: Optional path to a prebuilt sbob-cli executable JAR (overrides auto-download)
+        required: false
+        default: ""
     cli-jar-sha256:
         description: Optional expected lowercase SHA-256 digest (64 hex chars) of cli-jar
         required: false
         default: ""
+    sbob-version:
+        description: SBoB CLI release version to auto-download when cli-jar is empty
+        required: false
+        default: "0.1.0-alpha.1"
+    sbob-sha256:
+        description: Expected lowercase SHA-256 digest (64 hex chars) for the auto-downloaded archive (required unless pinned in the embedded digest table)
+        required: false
+        default: ""
+    release-repo:
+        description: GitHub repository (owner/repo) hosting SBoB CLI release assets
+        required: false
+        default: "Pilleo/mazewall"
+    cache-cli:
+        description: Whether to cache the downloaded SBoB CLI archive (true or false)
+        required: false
+        default: "true"
     target-jar:
-        description: Path to the target JAR to analyze (mutually exclusive with target-dir)
+        description: Path to the target JAR to analyze (mutually exclusive with target-dir, image, and gav)
         required: false
         default: ""
     target-dir:
-        description: Path to the target directory to analyze (mutually exclusive with target-jar)
+        description: Path to the target directory to analyze (mutually exclusive with target-jar, image, and gav)
+        required: false
+        default: ""
+    image:
+        description: Path to an OCI image archive or OCI layout directory to analyze (mutually exclusive with target-jar, target-dir, and gav)
+        required: false
+        default: ""
+    gav:
+        description: Maven GAV coordinate to resolve and analyze (mutually exclusive with target-jar, target-dir, and image)
+        required: false
+        default: ""
+    compare-targets:
+        description: Newline- or comma-separated targets for compare mode (gav:<coord>, *.json report, or JAR path)
         required: false
         default: ""
     baseline:
-        description: Path to the baseline X-Ray JSON file (required when mode is diff)
+        description: Path to the baseline X-Ray JSON file (required when mode is diff; optional relative path in auto-diff, default sbob-xray-baseline.json)
+        required: false
+        default: ""
+    base-target-jar:
+        description: Optional explicit base JAR target for auto-diff mode
+        required: false
+        default: ""
+    base-target-dir:
+        description: Optional explicit base directory target for auto-diff mode
+        required: false
+        default: ""
+    base-image:
+        description: Optional explicit base OCI image path for auto-diff mode
         required: false
         default: ""
     policy:
-        description: Optional path to an advisory xray-policy.yaml file (diff mode only)
+        description: Optional path to an advisory xray-policy.yaml file (diff and auto-diff modes only)
         required: false
         default: ""
     extra-sinks:
@@ -42,7 +83,7 @@ inputs:
         required: false
         default: ""
     fail-on-escalation:
-        description: Whether to fail with exit code 14 when capability escalation is detected (diff mode only; true or false)
+        description: Whether to fail with exit code 14 when capability escalation is detected (diff and auto-diff modes only; true or false)
         required: false
         default: "false"
     allow-partial:
@@ -50,17 +91,21 @@ inputs:
         required: false
         default: "false"
     sarif-out:
-        description: Output path for the SARIF report in diff mode
+        description: Output path for the SARIF report (scan, xray, diff, and auto-diff modes)
         required: false
         default: "sbob-xray.sarif"
     upload-sarif:
-        description: Whether to upload the generated SARIF report to GitHub Code Scanning (diff mode only; true or false)
+        description: Whether to upload the generated SARIF report to GitHub Code Scanning (scan, xray, diff, and auto-diff modes; rejected in compare; true or false)
         required: false
         default: "false"
     sarif-category:
-        description: Category passed to github/codeql-action/upload-sarif
+        description: Category passed to github/codeql-action/upload-sarif and used to scope baseline artifacts and sticky PR comments
         required: false
         default: "sbob-xray"
+    html-out:
+        description: Optional output path for the interactive HTML report (all modes)
+        required: false
+        default: ""
     write-summary:
         description: Whether to write a Markdown summary file and append it to GITHUB_STEP_SUMMARY (true or false)
         required: false
@@ -69,14 +114,29 @@ inputs:
         description: Output path for the Markdown summary file
         required: false
         default: "sbob-xray-summary.md"
+    comment-on-pr:
+        description: Whether to create or update a sticky pull request comment with the summary (true or false)
+        required: false
+        default: "false"
+    github-token:
+        description: GitHub token used for baseline artifact lookup and sticky PR comments
+        required: false
+        default: "${{ github.token }}"
+    upload-baseline-artifact:
+        description: Whether to upload the candidate baseline JSON artifact on default-branch push in auto-diff mode (true or false)
+        required: false
+        default: "false"
 
 outputs:
     exit-code:
         description: Exit code returned by the SBoB X-Ray CLI invocation (or validation failure code)
         value: ${{ steps.run-xray.outputs.exit-code }}
     sarif-file:
-        description: Path to the generated SARIF file when emitted in diff mode, otherwise empty
+        description: Path to the generated SARIF file when emitted, otherwise empty
         value: ${{ steps.run-xray.outputs.sarif-file }}
+    html-file:
+        description: Path to the generated interactive HTML report when emitted, otherwise empty
+        value: ${{ steps.run-xray.outputs.html-file }}
     summary-file:
         description: Path to the generated Markdown summary file when emitted, otherwise empty
         value: ${{ steps.run-xray.outputs.summary-file }}
@@ -84,6 +144,146 @@ outputs:
 runs:
     using: composite
     steps:
+        - name: Prepare SBoB CLI Download Metadata
+          id: prepare-cli
+          if: inputs.cli-jar == ''
+          shell: bash
+          env:
+              SBOB_VERSION: ${{ inputs.sbob-version }}
+              SBOB_SHA256: ${{ inputs.sbob-sha256 }}
+              RELEASE_REPO: ${{ inputs.release-repo }}
+              CACHE_CLI: ${{ inputs.cache-cli }}
+              TARGET_OS: ${{ runner.os }}
+              TARGET_ARCH: ${{ runner.arch }}
+          run: |
+              set -euo pipefail
+
+              reject_newlines() {
+                  local name="$1"
+                  local val="$2"
+                  if [[ "$val" == *$'\n'* || "$val" == *$'\r'* ]]; then
+                      echo "ERROR: Input ${name} must not contain newline characters" >&2
+                      exit 2
+                  fi
+              }
+
+              is_sha256_hex() {
+                  local val="$1"
+                  (export LC_ALL=C; [[ ${#val} -eq 64 && "$val" =~ ^[0-9a-f]{64}$ ]])
+              }
+
+              lookup_embedded_sha256() {
+                  local repo="$1"
+                  local version="$2"
+                  local archive="$3"
+                  # Pin verified release archive digests here after publishing each release tag:
+                  # "Pilleo/mazewall|0.1.0-alpha.1|sbob-cli-0.1.0-alpha.1-linux-x64.tar.gz") printf '%s' "<64-hex>" ;;
+                  case "${repo}|${version}|${archive}" in
+                      *) return 1 ;;
+                  esac
+              }
+
+              reject_newlines "sbob-version" "$SBOB_VERSION"
+              reject_newlines "sbob-sha256" "$SBOB_SHA256"
+              reject_newlines "release-repo" "$RELEASE_REPO"
+              reject_newlines "cache-cli" "$CACHE_CLI"
+
+              case "$CACHE_CLI" in
+                  true|false) ;;
+                  *)
+                      echo "ERROR: Invalid boolean for cache-cli: expected 'true' or 'false'" >&2
+                      exit 2
+                      ;;
+              esac
+
+              if ! (export LC_ALL=C; [[ "$SBOB_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]]); then
+                  echo "ERROR: Invalid sbob-version: '$SBOB_VERSION'" >&2
+                  exit 2
+              fi
+
+              if ! (export LC_ALL=C; [[ "$RELEASE_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]); then
+                  echo "ERROR: Invalid release-repo: expected 'owner/repo'" >&2
+                  exit 2
+              fi
+
+              if [[ -n "$SBOB_SHA256" ]] && ! is_sha256_hex "$SBOB_SHA256"; then
+                  echo "ERROR: Invalid sbob-sha256 digest: expected 64 lowercase hex characters" >&2
+                  exit 2
+              fi
+
+              platform=""
+              archive_name=""
+              asset_kind=""
+              case "${TARGET_OS}|${TARGET_ARCH}" in
+                  Linux\|X64)
+                      platform="linux-x64"
+                      archive_name="sbob-cli-${SBOB_VERSION}-linux-x64.tar.gz"
+                      asset_kind="jlink-tar"
+                      ;;
+                  macOS\|ARM64)
+                      platform="darwin-aarch64"
+                      archive_name="sbob-cli-${SBOB_VERSION}-darwin-aarch64.tar.gz"
+                      asset_kind="jlink-tar"
+                      ;;
+                  Windows\|X64)
+                      platform="windows-x64"
+                      archive_name="sbob-cli-${SBOB_VERSION}-windows-x64.zip"
+                      asset_kind="jlink-zip"
+                      ;;
+                  *)
+                      java_major=0
+                      if command -v java >/dev/null 2>&1; then
+                          java_ver_out="$(java -version 2>&1 || true)"
+                          if [[ "$java_ver_out" =~ version[[:space:]]+\"([0-9]+) ]]; then
+                              java_major="${BASH_REMATCH[1]}"
+                          fi
+                      fi
+                      if (( java_major >= 25 )); then
+                          platform="all"
+                          archive_name="sbob-cli-${SBOB_VERSION}-all.jar"
+                          asset_kind="jar"
+                      else
+                          echo "ERROR: No bundled jlink archive for ${TARGET_OS}/${TARGET_ARCH} and host Java major version (${java_major}) is below 25" >&2
+                          exit 1
+                      fi
+                      ;;
+              esac
+
+              expected_sha256=""
+              if [[ -n "$SBOB_SHA256" ]]; then
+                  expected_sha256="$SBOB_SHA256"
+              else
+                  expected_sha256="$(lookup_embedded_sha256 "$RELEASE_REPO" "$SBOB_VERSION" "$archive_name" || true)"
+              fi
+
+              if [[ -z "$expected_sha256" ]] || ! is_sha256_hex "$expected_sha256"; then
+                  echo "ERROR: Refusing unverified auto-download of ${archive_name} from ${RELEASE_REPO}@v${SBOB_VERSION}: provide sbob-sha256 (64 lowercase hex), pin the digest in the embedded table, or supply cli-jar" >&2
+                  exit 2
+              fi
+
+              download_url="https://github.com/${RELEASE_REPO}/releases/download/v${SBOB_VERSION}/${archive_name}"
+              safe_repo="${RELEASE_REPO//\//-}"
+              cache_key="sbob-cli-v1-${safe_repo}-${SBOB_VERSION}-${platform}-${expected_sha256:0:16}"
+
+              if [[ -n "${GITHUB_OUTPUT:-}" && ! -L "$GITHUB_OUTPUT" ]]; then
+                  {
+                      printf 'archive-name=%s\n' "$archive_name"
+                      printf 'download-url=%s\n' "$download_url"
+                      printf 'expected-sha256=%s\n' "$expected_sha256"
+                      printf 'cache-key=%s\n' "$cache_key"
+                      printf 'asset-kind=%s\n' "$asset_kind"
+                  } >> "$GITHUB_OUTPUT"
+              fi
+
+        - name: Restore Cached SBoB CLI Archive
+          id: restore-cli-cache
+          if: inputs.cli-jar == '' && inputs.cache-cli == 'true'
+          # zizmor: ignore[cache-poisoning] -- SHA-256 verified post-restore before extraction
+          uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+              path: ${{ runner.temp }}/sbob-cli-archive
+              key: ${{ steps.prepare-cli.outputs.cache-key }}
+
         - name: Run SBoB X-Ray CLI
           id: run-xray
           shell: bash
@@ -91,9 +291,19 @@ runs:
               MODE: ${{ inputs.mode }}
               CLI_JAR: ${{ inputs.cli-jar }}
               CLI_JAR_SHA256: ${{ inputs.cli-jar-sha256 }}
+              SBOB_VERSION: ${{ inputs.sbob-version }}
+              SBOB_SHA256: ${{ inputs.sbob-sha256 }}
+              RELEASE_REPO: ${{ inputs.release-repo }}
+              CACHE_CLI: ${{ inputs.cache-cli }}
               TARGET_JAR: ${{ inputs.target-jar }}
               TARGET_DIR: ${{ inputs.target-dir }}
+              IMAGE: ${{ inputs.image }}
+              GAV: ${{ inputs.gav }}
+              COMPARE_TARGETS: ${{ inputs.compare-targets }}
               BASELINE: ${{ inputs.baseline }}
+              BASE_TARGET_JAR: ${{ inputs.base-target-jar }}
+              BASE_TARGET_DIR: ${{ inputs.base-target-dir }}
+              BASE_IMAGE: ${{ inputs.base-image }}
               POLICY: ${{ inputs.policy }}
               EXTRA_SINKS: ${{ inputs.extra-sinks }}
               ENTRY_CLASS: ${{ inputs.entry-class }}
@@ -103,22 +313,55 @@ runs:
               SARIF_OUT: ${{ inputs.sarif-out }}
               UPLOAD_SARIF: ${{ inputs.upload-sarif }}
               SARIF_CATEGORY: ${{ inputs.sarif-category }}
+              HTML_OUT: ${{ inputs.html-out }}
               WRITE_SUMMARY: ${{ inputs.write-summary }}
               SUMMARY_OUT: ${{ inputs.summary-out }}
+              COMMENT_ON_PR: ${{ inputs.comment-on-pr }}
+              GH_TOKEN: ${{ inputs.github-token }}
+              UPLOAD_BASELINE_ARTIFACT: ${{ inputs.upload-baseline-artifact }}
+              ARCHIVE_NAME: ${{ steps.prepare-cli.outputs.archive-name }}
+              DOWNLOAD_URL: ${{ steps.prepare-cli.outputs.download-url }}
+              EXPECTED_SHA256: ${{ steps.prepare-cli.outputs.expected-sha256 }}
+              ASSET_KIND: ${{ steps.prepare-cli.outputs.asset-kind }}
+              PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+              PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+              GH_REPO: ${{ github.repository }}
+              EVENT_NAME: ${{ github.event_name }}
+              REF_TYPE: ${{ github.ref_type }}
+              REF_NAME: ${{ github.ref_name }}
+              DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           run: |
               set -euo pipefail
+
+              tmp_extract_dir=""
+              tmp_work_dir=""
+              archive_tmp=""
+              cleanup() {
+                  local rc=$?
+                  if [[ -n "$archive_tmp" ]]; then rm -f -- "$archive_tmp" || true; fi
+                  if [[ -n "$tmp_extract_dir" ]]; then rm -rf -- "$tmp_extract_dir" || true; fi
+                  if [[ -n "$tmp_work_dir" ]]; then rm -rf -- "$tmp_work_dir" || true; fi
+                  return "$rc"
+              }
+              trap cleanup EXIT
 
               write_outputs() {
                   local code="$1"
                   local sarif="$2"
                   local has_sarif="$3"
-                  local summary="$4"
+                  local html="$4"
+                  local summary="$5"
+                  local has_baseline_artifact="$6"
+                  local baseline_artifact_name="$7"
                   if [[ -n "${GITHUB_OUTPUT:-}" && ! -L "$GITHUB_OUTPUT" ]]; then
                       {
                           printf 'exit-code=%s\n' "$code"
                           printf 'sarif-file=%s\n' "$sarif"
                           printf 'has-sarif=%s\n' "$has_sarif"
+                          printf 'html-file=%s\n' "$html"
                           printf 'summary-file=%s\n' "$summary"
+                          printf 'has-baseline-artifact=%s\n' "$has_baseline_artifact"
+                          printf 'baseline-artifact-name=%s\n' "$baseline_artifact_name"
                       } >> "$GITHUB_OUTPUT"
                   fi
               }
@@ -127,13 +370,6 @@ runs:
                   local file="$1"
                   local dest="$2"
                   local max_bytes=921600
-                  if [[ "$MODE" == "diff" ]]; then
-                      {
-                          cat -- "$file"
-                          printf '\n'
-                      } >> "$dest"
-                      return 0
-                  fi
                   local size
                   size="$(wc -c < "$file" | tr -d '[:space:]')"
                   if (( size + 1 <= max_bytes )); then
@@ -163,7 +399,7 @@ runs:
                   local msg="$1"
                   local code="${2:-1}"
                   echo "ERROR: $msg" >&2
-                  write_outputs "$code" "" "false" ""
+                  write_outputs "$code" "" "false" "" "" "false" ""
                   exit "$code"
               }
 
@@ -184,10 +420,60 @@ runs:
                   fi
               }
 
-              append_list_flag() {
-                  local flag="$1"
-                  local raw="$2"
-                  local require_file="$3"
+              is_sha256_hex() {
+                  local val="$1"
+                  (export LC_ALL=C; [[ ${#val} -eq 64 && "$val" =~ ^[0-9a-f]{64}$ ]])
+              }
+
+              verify_sha256() {
+                  local expected="$1"
+                  local file_path="$2"
+                  local label="$3"
+                  local check_path="$file_path"
+                  [[ "$check_path" == /* || "$check_path" == ./* ]] || check_path="./${check_path}"
+                  if command -v sha256sum >/dev/null 2>&1; then
+                      printf '%s  %s\n' "$expected" "$check_path" | sha256sum -c - || fail "SHA-256 verification failed for ${label}" 1
+                  elif command -v shasum >/dev/null 2>&1; then
+                      printf '%s  %s\n' "$expected" "$check_path" | shasum -a 256 -c - || fail "SHA-256 verification failed for ${label}" 1
+                  else
+                      fail "Neither sha256sum nor shasum utility available on runner" 1
+                  fi
+              }
+
+              sanitize_category() {
+                  local raw="$1"
+                  local cleaned
+                  cleaned="$(LC_ALL=C printf '%s' "$raw" | LC_ALL=C tr -c 'A-Za-z0-9._-' '-' | sed -E 's/-+/-/g; s/^-+//; s/-+$//')"
+                  cleaned="${cleaned:0:64}"
+                  cleaned="${cleaned%-}"
+                  if [[ -z "$cleaned" || "$cleaned" == "." || "$cleaned" == ".." ]]; then
+                      cleaned="sbob-xray"
+                  fi
+                  printf '%s' "$cleaned"
+              }
+
+              is_safe_relative_path() {
+                  local val="$1"
+                  [[ -n "$val" ]] || return 1
+                  [[ "$val" != /* && "$val" != \\* && "$val" != *\\* && "$val" != "~"* ]] || return 1
+                  if (export LC_ALL=C; [[ "$val" =~ (^|/)\.\.(/|$) ]]); then
+                      return 1
+                  fi
+                  return 0
+              }
+
+              is_json_file() {
+                  case "$1" in
+                      *.[jJ][sS][oO][nN]) return 0 ;;
+                      *) return 1 ;;
+                  esac
+              }
+
+              append_list_to_array() {
+                  local target_name="$1"
+                  local flag="$2"
+                  local raw="$3"
+                  local require_file="$4"
                   local line item
                   local -a parts=()
                   [[ -z "$raw" ]] && return 0
@@ -200,114 +486,522 @@ runs:
                           item="${item#"${item%%[![:space:]]*}"}"
                           item="${item%"${item##*[![:space:]]}"}"
                           [[ -z "$item" ]] && continue
-                          if [[ "$require_file" == "true" && ! -f "$item" ]]; then
-                              fail "${flag} file does not exist or is not a regular file: $item" 1
+                          if [[ "$require_file" == "true" && ( ! -f "$item" || -L "$item" ) ]]; then
+                              fail "${flag} file does not exist, is a symlink, or is not a regular file: $item" 1
                           fi
-                          args+=("$flag" "$item")
+                          if [[ "$target_name" == "base_args" ]]; then
+                              base_args+=("$flag" "$item")
+                          else
+                              args+=("$flag" "$item")
+                          fi
                       done
                   done <<< "$raw"
               }
 
+              append_compare_targets() {
+                  local raw="$1"
+                  local line item coord
+                  local -a parts=()
+                  while IFS= read -r line || [[ -n "$line" ]]; do
+                      line="${line%$'\r'}"
+                      [[ -z "$line" ]] && continue
+                      parts=()
+                      IFS=',' read -r -a parts <<< "$line"
+                      for item in ${parts[@]+"${parts[@]}"}; do
+                          item="${item#"${item%%[![:space:]]*}"}"
+                          item="${item%"${item##*[![:space:]]}"}"
+                          [[ -z "$item" ]] && continue
+                          if [[ "$item" == gav:* ]]; then
+                              coord="${item#gav:}"
+                              [[ -n "$coord" ]] || fail "Empty coordinate in compare-targets entry: $item" 2
+                              args+=(--gav "$coord")
+                          elif is_json_file "$item"; then
+                              if [[ ! -f "$item" || -L "$item" ]]; then
+                                  fail "compare-targets report file does not exist, is a symlink, or is not a regular file: $item" 1
+                              fi
+                              args+=(--report "$item")
+                          else
+                              if [[ ! -f "$item" || -L "$item" ]]; then
+                                  fail "compare-targets JAR file does not exist, is a symlink, or is not a regular file: $item" 1
+                              fi
+                              args+=(--jar "$item")
+                          fi
+                          compare_count=$(( compare_count + 1 ))
+                      done
+                  done <<< "$raw"
+              }
+
+              append_common_options() {
+                  local target_name="$1"
+                  append_list_to_array "$target_name" "--extra-sinks" "$EXTRA_SINKS" "true"
+                  if [[ -n "$ENTRY_CLASS" ]]; then
+                      if [[ "$target_name" == "base_args" ]]; then
+                          base_args+=(--entry-class "$ENTRY_CLASS")
+                      else
+                          args+=(--entry-class "$ENTRY_CLASS")
+                      fi
+                  fi
+                  append_list_to_array "$target_name" "--app-package" "$APP_PACKAGES" "false"
+                  if [[ "$ALLOW_PARTIAL" == "true" ]]; then
+                      if [[ "$target_name" == "base_args" ]]; then
+                          base_args+=(--allow-partial)
+                      else
+                          args+=(--allow-partial)
+                      fi
+                  fi
+              }
+
+              append_target_flags() {
+                  local target_name="$1"
+                  local jar_val="$2"
+                  local dir_val="$3"
+                  local img_val="$4"
+                  local gav_val="$5"
+                  local label_prefix="$6"
+                  local flag=""
+                  local val=""
+                  if [[ -n "$jar_val" ]]; then
+                      if [[ ! -f "$jar_val" || -L "$jar_val" ]]; then
+                          fail "${label_prefix}target-jar does not exist, is a symlink, or is not a regular file: $jar_val" 1
+                      fi
+                      flag="--jar"
+                      val="$jar_val"
+                  elif [[ -n "$dir_val" ]]; then
+                      if [[ ! -d "$dir_val" || -L "$dir_val" ]]; then
+                          fail "${label_prefix}target-dir does not exist, is a symlink, or is not a directory: $dir_val" 1
+                      fi
+                      flag="--dir"
+                      val="$dir_val"
+                  elif [[ -n "$img_val" ]]; then
+                      if [[ -L "$img_val" || ( ! -f "$img_val" && ! -d "$img_val" ) ]]; then
+                          fail "${label_prefix}image does not exist, is a symlink, or is not a file/directory: $img_val" 1
+                      fi
+                      flag="--image"
+                      val="$img_val"
+                  elif [[ -n "$gav_val" ]]; then
+                      flag="--gav"
+                      val="$gav_val"
+                  fi
+                  if [[ -n "$flag" ]]; then
+                      if [[ "$target_name" == "base_args" ]]; then
+                          base_args+=("$flag" "$val")
+                      else
+                          args+=("$flag" "$val")
+                      fi
+                  fi
+              }
+
+              extract_artifact_baseline() {
+                  local zip_path="$1"
+                  local dest_path="$2"
+                  local max_json_bytes=33554432
+                  if command -v python3 >/dev/null 2>&1; then
+                      python3 - "$zip_path" "$dest_path" "$max_json_bytes" <<'PYEOF'
+              import os
+              import stat
+              import sys
+              import zipfile
+
+              zip_path, dest_path, max_bytes = sys.argv[1], sys.argv[2], int(sys.argv[3])
+              with zipfile.ZipFile(zip_path, "r") as zf:
+                  members = zf.infolist()
+                  target = None
+                  for info in members:
+                      mode = (info.external_attr >> 16) & 0o170000
+                      if stat.S_ISLNK(mode):
+                          raise SystemExit("Refusing symlink inside baseline artifact zip")
+                      name = info.filename
+                      if name.startswith("/") or "\\" in name or ".." in name.split("/"):
+                          raise SystemExit("Refusing unsafe path inside baseline artifact zip")
+                      if name == "sbob-xray-baseline.json":
+                          if target is not None:
+                              raise SystemExit("Duplicate baseline file inside artifact zip")
+                          target = info
+                  if target is None or target.is_dir():
+                      raise SystemExit("Baseline file sbob-xray-baseline.json missing from artifact zip")
+                  if target.file_size > max_bytes:
+                      raise SystemExit("Baseline file exceeds 32 MiB size limit")
+                  with zf.open(target, "r") as src:
+                      data = src.read(max_bytes + 1)
+                  if not data or len(data) > max_bytes:
+                      raise SystemExit("Baseline file is empty or exceeds 32 MiB size limit")
+                  flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                  if hasattr(os, "O_NOFOLLOW"):
+                      flags |= os.O_NOFOLLOW
+                  fd = os.open(dest_path, flags, 0o600)
+                  with os.fdopen(fd, "wb") as out:
+                      out.write(data)
+              PYEOF
+                      return $?
+                  fi
+                  command -v unzip >/dev/null 2>&1 || return 1
+                  local entry_list
+                  entry_list="$(unzip -Z1 "$zip_path" 2>/dev/null)" || return 1
+                  [[ "$entry_list" == "sbob-xray-baseline.json" ]] || return 1
+                  local entry_size
+                  entry_size="$(unzip -Z -l "$zip_path" sbob-xray-baseline.json 2>/dev/null | awk '$NF == "sbob-xray-baseline.json" {print $4; exit}' || true)"
+                  [[ "$entry_size" =~ ^[0-9]+$ && "$entry_size" -gt 0 && "$entry_size" -le "$max_json_bytes" ]] || return 1
+                  unzip -p "$zip_path" sbob-xray-baseline.json > "$dest_path"
+                  local actual_size
+                  actual_size="$(wc -c < "$dest_path" | tr -d '[:space:]')"
+                  (( actual_size > 0 && actual_size <= max_json_bytes ))
+              }
+
+              try_fetch_artifact_baseline() {
+                  local artifact_name="$1"
+                  local dest_path="$2"
+                  [[ -n "$GH_TOKEN" && -n "$DEFAULT_BRANCH" ]] || return 1
+                  if ! (export LC_ALL=C; [[ "$GH_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]); then
+                      return 1
+                  fi
+                  command -v gh >/dev/null 2>&1 || return 1
+                  command -v python3 >/dev/null 2>&1 || command -v jq >/dev/null 2>&1 || return 1
+                  local list_json="${tmp_work_dir}/artifacts.json"
+                  local list_err="${tmp_work_dir}/artifacts.err"
+                  if ! gh api --method GET "repos/${GH_REPO}/actions/artifacts" \
+                      -f "name=${artifact_name}" \
+                      -f "per_page=100" >"$list_json" 2>"$list_err"; then
+                      echo "::warning::Skipping baseline artifact lookup for '${artifact_name}' (gh api error)."
+                      return 1
+                  fi
+                  local artifact_id=""
+                  if command -v python3 >/dev/null 2>&1; then
+                      artifact_id="$(python3 - "$list_json" "$artifact_name" "$DEFAULT_BRANCH" <<'PYEOF'
+              import json
+              import sys
+
+              with open(sys.argv[1], "r", encoding="utf-8") as fh:
+                  payload = json.load(fh)
+              name = sys.argv[2]
+              branch = sys.argv[3]
+              candidates = [
+                  art for art in payload.get("artifacts", [])
+                  if not art.get("expired", True)
+                  and art.get("name") == name
+                  and (art.get("workflow_run") or {}).get("head_branch") == branch
+              ]
+              candidates.sort(key=lambda a: a.get("created_at", ""), reverse=True)
+              if candidates:
+                  print(candidates[0]["id"])
+              PYEOF
+                      )" || return 1
+                  else
+                      artifact_id="$(jq -r --arg name "$artifact_name" --arg branch "$DEFAULT_BRANCH" \
+                          '[.artifacts[]? | select((.expired == false) and (.name == $name) and (.workflow_run.head_branch == $branch))] | sort_by(.created_at) | reverse | .[0].id // empty' \
+                          "$list_json")" || return 1
+                  fi
+                  if [[ -z "$artifact_id" ]]; then
+                      return 1
+                  fi
+                  if ! (export LC_ALL=C; [[ "$artifact_id" =~ ^[0-9]+$ ]]); then
+                      echo "::warning::Ignoring unexpected non-numeric baseline artifact id."
+                      return 1
+                  fi
+                  local artifact_zip="${tmp_work_dir}/baseline-artifact.zip"
+                  local dl_err="${tmp_work_dir}/artifact-dl.err"
+                  if ! gh api --method GET "repos/${GH_REPO}/actions/artifacts/${artifact_id}/zip" >"$artifact_zip" 2>"$dl_err"; then
+                      echo "::warning::Skipping baseline artifact download for '${artifact_name}' (#${artifact_id})."
+                      return 1
+                  fi
+                  extract_artifact_baseline "$artifact_zip" "$dest_path"
+              }
+
+              prepend_bootstrap_notice() {
+                  local file_path="$1"
+                  [[ -f "$file_path" && ! -L "$file_path" ]] || return 0
+                  local tmp_summary="${tmp_work_dir}/summary-bootstrap.md"
+                  {
+                      printf '> **Auto-Diff Bootstrap:** No prior baseline was found (checked explicit base target, PR base git ref, and default-branch baseline artifact). Ran initial `xray` scan instead.\n\n'
+                      cat -- "$file_path"
+                  } > "$tmp_summary"
+                  mv -f -- "$tmp_summary" "$file_path"
+              }
+
               case "$MODE" in
-                  scan|diff) ;;
-                  *) fail "Invalid mode: expected 'scan' or 'diff'" 2 ;;
+                  scan|xray|diff|auto-diff|compare) ;;
+                  *) fail "Invalid mode: expected 'scan', 'xray', 'diff', 'auto-diff', or 'compare'" 2 ;;
               esac
+              validate_boolean "cache-cli" "$CACHE_CLI"
               validate_boolean "fail-on-escalation" "$FAIL_ON_ESCALATION"
               validate_boolean "allow-partial" "$ALLOW_PARTIAL"
               validate_boolean "upload-sarif" "$UPLOAD_SARIF"
               validate_boolean "write-summary" "$WRITE_SUMMARY"
+              validate_boolean "comment-on-pr" "$COMMENT_ON_PR"
+              validate_boolean "upload-baseline-artifact" "$UPLOAD_BASELINE_ARTIFACT"
 
               reject_newlines "cli-jar" "$CLI_JAR"
+              reject_newlines "cli-jar-sha256" "$CLI_JAR_SHA256"
+              reject_newlines "sbob-version" "$SBOB_VERSION"
+              reject_newlines "sbob-sha256" "$SBOB_SHA256"
+              reject_newlines "release-repo" "$RELEASE_REPO"
               reject_newlines "target-jar" "$TARGET_JAR"
               reject_newlines "target-dir" "$TARGET_DIR"
+              reject_newlines "image" "$IMAGE"
+              reject_newlines "gav" "$GAV"
               reject_newlines "baseline" "$BASELINE"
+              reject_newlines "base-target-jar" "$BASE_TARGET_JAR"
+              reject_newlines "base-target-dir" "$BASE_TARGET_DIR"
+              reject_newlines "base-image" "$BASE_IMAGE"
               reject_newlines "policy" "$POLICY"
               reject_newlines "entry-class" "$ENTRY_CLASS"
               reject_newlines "sarif-out" "$SARIF_OUT"
               reject_newlines "sarif-category" "$SARIF_CATEGORY"
+              reject_newlines "html-out" "$HTML_OUT"
               reject_newlines "summary-out" "$SUMMARY_OUT"
+              reject_newlines "archive-name" "$ARCHIVE_NAME"
+              reject_newlines "download-url" "$DOWNLOAD_URL"
+              reject_newlines "expected-sha256" "$EXPECTED_SHA256"
+              reject_newlines "asset-kind" "$ASSET_KIND"
+              reject_newlines "pr-base-sha" "$PR_BASE_SHA"
+              reject_newlines "pr-base-ref" "$PR_BASE_REF"
+              reject_newlines "gh-repo" "$GH_REPO"
+              reject_newlines "ref-type" "$REF_TYPE"
+              reject_newlines "ref-name" "$REF_NAME"
+              reject_newlines "default-branch" "$DEFAULT_BRANCH"
 
-              command -v java >/dev/null || fail "java runtime missing on runner" 1
-
-              if [[ -z "$CLI_JAR" ]]; then
-                  fail "cli-jar input is required" 2
-              fi
-              if [[ ! -f "$CLI_JAR" ]]; then
-                  fail "cli-jar does not exist or is not a regular file: $CLI_JAR" 1
-              fi
-
-              if [[ -n "$CLI_JAR_SHA256" ]]; then
-                  if ! (export LC_ALL=C; [[ ${#CLI_JAR_SHA256} -eq 64 && "$CLI_JAR_SHA256" =~ ^[0-9a-f]{64}$ ]]); then
-                      fail "Invalid cli-jar-sha256 digest: expected 64 lowercase hex characters" 2
+              if [[ "$MODE" == "scan" || "$MODE" == "xray" || "$MODE" == "compare" ]]; then
+                  if [[ -n "$BASELINE" ]]; then
+                      fail "baseline input is only supported when mode is 'diff' or 'auto-diff'" 2
                   fi
-                  command -v sha256sum >/dev/null || fail "sha256sum utility missing on runner" 1
-                  printf '%s  %s\n' "$CLI_JAR_SHA256" "$CLI_JAR" | sha256sum -c - || fail "SHA-256 verification failed for cli-jar" 1
+                  if [[ "$FAIL_ON_ESCALATION" == "true" ]]; then
+                      fail "fail-on-escalation is only supported when mode is 'diff' or 'auto-diff'" 2
+                  fi
+                  if [[ -n "$POLICY" ]]; then
+                      fail "policy input is only supported when mode is 'diff' or 'auto-diff'" 2
+                  fi
               fi
 
-              if [[ -n "$TARGET_JAR" && -n "$TARGET_DIR" ]]; then
-                  fail "Specify exactly one of target-jar or target-dir, not both" 2
-              fi
-              if [[ -z "$TARGET_JAR" && -z "$TARGET_DIR" ]]; then
-                  fail "Specify exactly one of target-jar or target-dir" 2
+              if [[ "$MODE" != "auto-diff" ]]; then
+                  if [[ -n "$BASE_TARGET_JAR" || -n "$BASE_TARGET_DIR" || -n "$BASE_IMAGE" ]]; then
+                      fail "base-target-jar, base-target-dir, and base-image are only supported when mode is 'auto-diff'" 2
+                  fi
               fi
 
-              declare -a args=()
+              if [[ "$MODE" == "compare" ]]; then
+                  if [[ "$UPLOAD_SARIF" == "true" ]]; then
+                      fail "upload-sarif is not supported when mode is 'compare'" 2
+                  fi
+                  if [[ -n "$TARGET_JAR" || -n "$TARGET_DIR" || -n "$IMAGE" || -n "$GAV" ]]; then
+                      fail "target-jar, target-dir, image, and gav are not supported when mode is 'compare'" 2
+                  fi
+                  if [[ -z "$COMPARE_TARGETS" ]]; then
+                      fail "compare-targets input is required when mode is 'compare'" 2
+                  fi
+              else
+                  if [[ -n "$COMPARE_TARGETS" ]]; then
+                      fail "compare-targets input is only supported when mode is 'compare'" 2
+                  fi
+                  target_count=0
+                  [[ -n "$TARGET_JAR" ]] && target_count=$(( target_count + 1 ))
+                  [[ -n "$TARGET_DIR" ]] && target_count=$(( target_count + 1 ))
+                  [[ -n "$IMAGE" ]] && target_count=$(( target_count + 1 ))
+                  [[ -n "$GAV" ]] && target_count=$(( target_count + 1 ))
+                  if (( target_count != 1 )); then
+                      fail "Specify exactly one of target-jar, target-dir, image, or gav" 2
+                  fi
+              fi
+
+              if [[ "$MODE" == "auto-diff" ]]; then
+                  base_target_count=0
+                  [[ -n "$BASE_TARGET_JAR" ]] && base_target_count=$(( base_target_count + 1 ))
+                  [[ -n "$BASE_TARGET_DIR" ]] && base_target_count=$(( base_target_count + 1 ))
+                  [[ -n "$BASE_IMAGE" ]] && base_target_count=$(( base_target_count + 1 ))
+                  if (( base_target_count > 1 )); then
+                      fail "Specify at most one of base-target-jar, base-target-dir, or base-image" 2
+                  fi
+              fi
+
+              if [[ -n "$POLICY" && ( ! -f "$POLICY" || -L "$POLICY" ) ]]; then
+                  fail "policy file does not exist, is a symlink, or is not a regular file: $POLICY" 1
+              fi
+
               if [[ "$MODE" == "diff" ]]; then
                   if [[ -z "$BASELINE" ]]; then
                       fail "baseline input is required when mode is 'diff'" 2
                   fi
-                  if [[ ! -f "$BASELINE" ]]; then
-                      fail "baseline file does not exist or is not a regular file: $BASELINE" 1
+                  if [[ ! -f "$BASELINE" || -L "$BASELINE" ]]; then
+                      fail "baseline file does not exist, is a symlink, or is not a regular file: $BASELINE" 1
                   fi
+              fi
+
+              declare -a cli_cmd=()
+              if [[ -n "$CLI_JAR" ]]; then
+                  command -v java >/dev/null 2>&1 || fail "java runtime missing on runner" 1
+                  if [[ ! -f "$CLI_JAR" || -L "$CLI_JAR" ]]; then
+                      fail "cli-jar does not exist, is a symlink, or is not a regular file: $CLI_JAR" 1
+                  fi
+                  if [[ -n "$CLI_JAR_SHA256" ]]; then
+                      if ! is_sha256_hex "$CLI_JAR_SHA256"; then
+                          fail "Invalid cli-jar-sha256 digest: expected 64 lowercase hex characters" 2
+                      fi
+                      verify_sha256 "$CLI_JAR_SHA256" "$CLI_JAR" "cli-jar"
+                  fi
+                  cli_cmd=(java --enable-native-access=ALL-UNNAMED -Dfile.encoding=UTF-8 -Dsun.jnu.encoding=UTF-8 -jar "$CLI_JAR")
+              else
+                  if [[ -z "$ARCHIVE_NAME" || -z "$DOWNLOAD_URL" || -z "$EXPECTED_SHA256" || -z "$ASSET_KIND" ]]; then
+                      fail "Missing prepared download metadata for SBoB CLI" 2
+                  fi
+                  if [[ "$ARCHIVE_NAME" == */* || "$ARCHIVE_NAME" == *\\* || "$ARCHIVE_NAME" == *".."* ]]; then
+                      fail "Invalid archive-name: must be a plain filename" 2
+                  fi
+                  if ! is_sha256_hex "$EXPECTED_SHA256"; then
+                      fail "Invalid expected-sha256 digest: expected 64 lowercase hex characters" 2
+                  fi
+                  archive_dir="${RUNNER_TEMP}/sbob-cli-archive"
+                  archive_path="${archive_dir}/${ARCHIVE_NAME}"
+                  mkdir -p -- "$archive_dir"
+                  if [[ -L "$archive_path" ]]; then
+                      fail "Refusing symlinked cached SBoB CLI archive: $archive_path" 1
+                  fi
+                  if [[ ! -f "$archive_path" ]]; then
+                      command -v curl >/dev/null 2>&1 || fail "curl utility missing on runner" 1
+                      archive_tmp="$(mktemp "${archive_dir}/sbob-download.XXXXXX")"
+                      curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$archive_tmp" "$DOWNLOAD_URL" || fail "Failed to download SBoB CLI from ${DOWNLOAD_URL}" 1
+                      verify_sha256 "$EXPECTED_SHA256" "$archive_tmp" "$ARCHIVE_NAME"
+                      mv -f -- "$archive_tmp" "$archive_path"
+                      archive_tmp=""
+                  fi
+                  # Always verify SHA-256 post-restore / post-download and strictly before extraction.
+                  verify_sha256 "$EXPECTED_SHA256" "$archive_path" "$ARCHIVE_NAME"
+
+                  tmp_extract_dir="$(mktemp -d "${RUNNER_TEMP}/sbob-cli-run.XXXXXX")"
+                  case "$ASSET_KIND" in
+                      jlink-tar)
+                          command -v tar >/dev/null 2>&1 || fail "tar utility missing on runner" 1
+                          tar -xzf "$archive_path" -C "$tmp_extract_dir" || fail "Failed to extract ${ARCHIVE_NAME}" 1
+                          base_dir="${ARCHIVE_NAME%.tar.gz}"
+                          launcher="${tmp_extract_dir}/${base_dir}/bin/sbob"
+                          if [[ ! -x "$launcher" || -L "$launcher" ]]; then
+                              fail "Extracted SBoB launcher missing or invalid: $launcher" 1
+                          fi
+                          cli_cmd=("$launcher")
+                          ;;
+                      jlink-zip)
+                          command -v unzip >/dev/null 2>&1 || fail "unzip utility missing on runner" 1
+                          unzip -q "$archive_path" -d "$tmp_extract_dir" || fail "Failed to extract ${ARCHIVE_NAME}" 1
+                          base_dir="${ARCHIVE_NAME%.zip}"
+                          win_java="${tmp_extract_dir}/${base_dir}/bin/java.exe"
+                          win_jar="${tmp_extract_dir}/${base_dir}/lib/sbob-cli-all.jar"
+                          if [[ -f "$win_java" && ! -L "$win_java" && -f "$win_jar" && ! -L "$win_jar" ]]; then
+                              cli_cmd=("$win_java" --enable-native-access=ALL-UNNAMED -Dfile.encoding=UTF-8 -Dsun.jnu.encoding=UTF-8 -jar "$win_jar")
+                          elif [[ -x "${tmp_extract_dir}/${base_dir}/bin/sbob" && ! -L "${tmp_extract_dir}/${base_dir}/bin/sbob" ]]; then
+                              cli_cmd=("${tmp_extract_dir}/${base_dir}/bin/sbob")
+                          else
+                              fail "Extracted SBoB Windows launcher missing or invalid under ${tmp_extract_dir}/${base_dir}" 1
+                          fi
+                          ;;
+                      jar)
+                          command -v java >/dev/null 2>&1 || fail "java runtime missing on runner" 1
+                          cli_cmd=(java --enable-native-access=ALL-UNNAMED -Dfile.encoding=UTF-8 -Dsun.jnu.encoding=UTF-8 -jar "$archive_path")
+                          ;;
+                      *)
+                          fail "Invalid asset-kind: expected 'jlink-tar', 'jlink-zip', or 'jar'" 2
+                          ;;
+                  esac
+              fi
+
+              tmp_work_dir="$(mktemp -d "${RUNNER_TEMP}/sbob-work.XXXXXX")"
+              safe_cat="$(sanitize_category "$SARIF_CATEGORY")"
+              baseline_artifact_name="sbob-xray-baseline-${safe_cat}"
+              should_upload_baseline="false"
+              baseline_stage_dir="${RUNNER_TEMP}/sbob-auto-baseline"
+              baseline_stage_file="${baseline_stage_dir}/sbob-xray-baseline.json"
+              if [[ "$MODE" == "auto-diff" && "$UPLOAD_BASELINE_ARTIFACT" == "true" && "$EVENT_NAME" == "push" && "$REF_TYPE" == "branch" && -n "$DEFAULT_BRANCH" && "$REF_NAME" == "$DEFAULT_BRANCH" ]]; then
+                  should_upload_baseline="true"
+                  if [[ -L "$baseline_stage_dir" ]]; then
+                      fail "Refusing symlinked baseline staging directory: $baseline_stage_dir" 1
+                  fi
+                  rm -rf -- "$baseline_stage_dir"
+                  mkdir -p -- "$baseline_stage_dir"
+              fi
+
+              declare -a args=()
+              effective_mode="$MODE"
+              is_bootstrap="false"
+
+              if [[ "$MODE" == "auto-diff" ]]; then
+                  auto_baseline="${tmp_work_dir}/sbob-auto-baseline.json"
+                  baseline_rel="${BASELINE:-sbob-xray-baseline.json}"
+                  resolved_baseline=""
+                  baseline_source=""
+
+                  if [[ -n "$BASE_TARGET_JAR" || -n "$BASE_TARGET_DIR" || -n "$BASE_IMAGE" ]]; then
+                      declare -a base_args=(xray)
+                      append_target_flags "base_args" "$BASE_TARGET_JAR" "$BASE_TARGET_DIR" "$BASE_IMAGE" "" "base-"
+                      append_common_options "base_args"
+                      base_args+=(--json-out "$auto_baseline")
+                      set +e
+                      "${cli_cmd[@]}" "${base_args[@]}"
+                      base_exit=$?
+                      set -e
+                      if (( base_exit != 0 )); then
+                          fail "Auto-diff explicit base target scan failed with exit code ${base_exit}" "$base_exit"
+                      fi
+                      if [[ ! -s "$auto_baseline" || -L "$auto_baseline" ]]; then
+                          fail "Auto-diff explicit base target scan did not produce a valid baseline JSON" 1
+                      fi
+                      resolved_baseline="$auto_baseline"
+                      baseline_source="explicit base target"
+                  elif [[ -n "$PR_BASE_SHA" ]] && (export LC_ALL=C; [[ "$PR_BASE_SHA" =~ ^[0-9a-f]{40,64}$ ]]) && is_safe_relative_path "$baseline_rel" && command -v git >/dev/null 2>&1; then
+                      if git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null && [[ "$(git cat-file -t "${PR_BASE_SHA}:${baseline_rel}" 2>/dev/null || true)" == "blob" ]]; then
+                          if git show "${PR_BASE_SHA}:${baseline_rel}" > "$auto_baseline" 2>/dev/null && [[ -s "$auto_baseline" ]]; then
+                              resolved_baseline="$auto_baseline"
+                              baseline_source="git ${PR_BASE_SHA:0:12}:${baseline_rel}"
+                          else
+                              rm -f -- "$auto_baseline"
+                          fi
+                      fi
+                  fi
+
+                  if [[ -z "$resolved_baseline" ]]; then
+                      if try_fetch_artifact_baseline "$baseline_artifact_name" "$auto_baseline" && [[ -s "$auto_baseline" ]]; then
+                          resolved_baseline="$auto_baseline"
+                          baseline_source="artifact ${baseline_artifact_name}"
+                      else
+                          rm -f -- "$auto_baseline"
+                      fi
+                  fi
+
+                  if [[ -n "$resolved_baseline" ]]; then
+                      echo "Auto-diff resolved baseline from ${baseline_source}"
+                      effective_mode="diff"
+                      args=(xray-diff --baseline "$resolved_baseline")
+                  else
+                      echo "Auto-diff found no baseline; running bootstrap xray scan"
+                      effective_mode="scan"
+                      is_bootstrap="true"
+                      args=(xray)
+                  fi
+              elif [[ "$MODE" == "diff" ]]; then
+                  effective_mode="diff"
                   args=(xray-diff --baseline "$BASELINE")
-              else
-                  if [[ -n "$BASELINE" ]]; then
-                      fail "baseline input is only supported when mode is 'diff'" 2
-                  fi
-                  if [[ "$FAIL_ON_ESCALATION" == "true" ]]; then
-                      fail "fail-on-escalation is only supported when mode is 'diff'" 2
-                  fi
-                  if [[ -n "$POLICY" ]]; then
-                      fail "policy input is only supported when mode is 'diff'" 2
-                  fi
-                  if [[ "$UPLOAD_SARIF" == "true" ]]; then
-                      fail "upload-sarif is only supported when mode is 'diff'" 2
-                  fi
+              elif [[ "$MODE" == "scan" || "$MODE" == "xray" ]]; then
+                  effective_mode="scan"
                   args=(xray)
-              fi
-
-              if [[ -n "$TARGET_JAR" ]]; then
-                  if [[ ! -f "$TARGET_JAR" ]]; then
-                      fail "target-jar does not exist or is not a regular file: $TARGET_JAR" 1
-                  fi
-                  args+=(--jar "$TARGET_JAR")
               else
-                  if [[ ! -d "$TARGET_DIR" ]]; then
-                      fail "target-dir does not exist or is not a directory: $TARGET_DIR" 1
+                  effective_mode="compare"
+                  args=(xray-compare)
+              fi
+
+              if [[ "$effective_mode" == "compare" ]]; then
+                  compare_count=0
+                  append_compare_targets "$COMPARE_TARGETS"
+                  if (( compare_count < 2 )); then
+                      fail "compare-targets requires at least 2 entries when mode is 'compare'" 2
                   fi
-                  args+=(--dir "$TARGET_DIR")
-              fi
-
-              if [[ -n "$POLICY" ]]; then
-                  if [[ ! -f "$POLICY" ]]; then
-                      fail "policy file does not exist or is not a regular file: $POLICY" 1
+                  append_common_options "args"
+                  if [[ "$WRITE_SUMMARY" == "true" && -n "$SUMMARY_OUT" ]]; then
+                      args+=(--markdown-out "$SUMMARY_OUT")
                   fi
-                  args+=(--policy "$POLICY")
-              fi
-
-              append_list_flag "--extra-sinks" "$EXTRA_SINKS" "true"
-
-              if [[ -n "$ENTRY_CLASS" ]]; then
-                  args+=(--entry-class "$ENTRY_CLASS")
-              fi
-
-              append_list_flag "--app-package" "$APP_PACKAGES" "false"
-
-              if [[ "$ALLOW_PARTIAL" == "true" ]]; then
-                  args+=(--allow-partial)
-              fi
-
-              if [[ "$MODE" == "diff" ]]; then
+                  if [[ -n "$HTML_OUT" ]]; then
+                      args+=(--html-out "$HTML_OUT")
+                  fi
+              elif [[ "$effective_mode" == "diff" ]]; then
+                  append_target_flags "args" "$TARGET_JAR" "$TARGET_DIR" "$IMAGE" "$GAV" ""
+                  if [[ -n "$POLICY" ]]; then
+                      args+=(--policy "$POLICY")
+                  fi
+                  append_common_options "args"
                   if [[ "$FAIL_ON_ESCALATION" == "true" ]]; then
                       args+=(--fail-on-escalation)
                   fi
@@ -317,33 +1011,61 @@ runs:
                   if [[ "$WRITE_SUMMARY" == "true" && -n "$SUMMARY_OUT" ]]; then
                       args+=(--github-summary "$SUMMARY_OUT")
                   fi
+                  if [[ -n "$HTML_OUT" ]]; then
+                      args+=(--html-out "$HTML_OUT")
+                  fi
+                  if [[ "$should_upload_baseline" == "true" ]]; then
+                      args+=(--write-candidate "$baseline_stage_file")
+                  fi
               else
+                  append_target_flags "args" "$TARGET_JAR" "$TARGET_DIR" "$IMAGE" "$GAV" ""
+                  append_common_options "args"
+                  if [[ -n "$SARIF_OUT" ]]; then
+                      args+=(--sarif-out "$SARIF_OUT")
+                  fi
                   if [[ "$WRITE_SUMMARY" == "true" && -n "$SUMMARY_OUT" ]]; then
                       args+=(--markdown-out "$SUMMARY_OUT")
+                  fi
+                  if [[ -n "$HTML_OUT" ]]; then
+                      args+=(--html-out "$HTML_OUT")
+                  fi
+                  if [[ "$is_bootstrap" == "true" && "$should_upload_baseline" == "true" ]]; then
+                      args+=(--json-out "$baseline_stage_file")
                   fi
               fi
 
               set +e
-              java -Dfile.encoding=UTF-8 -Dsun.jnu.encoding=UTF-8 -jar "$CLI_JAR" "${args[@]}"
+              "${cli_cmd[@]}" "${args[@]}"
               exit_code=$?
               set -e
 
               has_sarif="false"
               sarif_file=""
+              html_file=""
               summary_file=""
+              has_baseline_artifact="false"
               case "$exit_code" in
                   0|14|21)
-                      if [[ "$MODE" == "diff" && -n "$SARIF_OUT" && -f "$SARIF_OUT" && ! -L "$SARIF_OUT" && -s "$SARIF_OUT" ]]; then
+                      if [[ "$effective_mode" != "compare" && -n "$SARIF_OUT" && -f "$SARIF_OUT" && ! -L "$SARIF_OUT" && -s "$SARIF_OUT" ]]; then
                           has_sarif="true"
                           sarif_file="$SARIF_OUT"
                       fi
+                      if [[ -n "$HTML_OUT" && -f "$HTML_OUT" && ! -L "$HTML_OUT" && -s "$HTML_OUT" ]]; then
+                          html_file="$HTML_OUT"
+                      fi
                       if [[ "$WRITE_SUMMARY" == "true" && -n "$SUMMARY_OUT" && -f "$SUMMARY_OUT" && ! -L "$SUMMARY_OUT" ]]; then
+                          if [[ "$is_bootstrap" == "true" ]]; then
+                              prepend_bootstrap_notice "$SUMMARY_OUT"
+                          fi
                           summary_file="$SUMMARY_OUT"
+                      fi
+                      if [[ "$exit_code" -eq 0 && "$should_upload_baseline" == "true" && -f "$baseline_stage_file" && ! -L "$baseline_stage_file" && -s "$baseline_stage_file" ]]; then
+                          has_baseline_artifact="true"
                       fi
                       ;;
               esac
 
-              write_outputs "$exit_code" "$sarif_file" "$has_sarif" "$summary_file"
+              write_outputs "$exit_code" "$sarif_file" "$has_sarif" "$html_file" "$summary_file" "$has_baseline_artifact" "$baseline_artifact_name"
 
               if [[ "$WRITE_SUMMARY" == "true" && -n "$summary_file" && -n "${GITHUB_STEP_SUMMARY:-}" && ! -L "$GITHUB_STEP_SUMMARY" ]]; then
                   append_bounded_summary "$summary_file" "$GITHUB_STEP_SUMMARY"
@@ -351,9 +1073,225 @@ runs:
 
               exit "$exit_code"
 
+        - name: Save SBoB CLI Archive Cache
+          if: success() && inputs.cli-jar == '' && inputs.cache-cli == 'true' && steps.restore-cli-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
+          # zizmor: ignore[cache-poisoning] -- SHA-256 verified post-restore before extraction
+          uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+              path: ${{ runner.temp }}/sbob-cli-archive
+              key: ${{ steps.prepare-cli.outputs.cache-key }}
+
+        - name: Upload Baseline Artifact
+          if: "!cancelled() && inputs.mode == 'auto-diff' && inputs.upload-baseline-artifact == 'true' && steps.run-xray.outputs.has-baseline-artifact == 'true'"
+          uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          with:
+              name: ${{ steps.run-xray.outputs.baseline-artifact-name }}
+              path: ${{ runner.temp }}/sbob-auto-baseline/sbob-xray-baseline.json
+              if-no-files-found: error
+
         - name: Upload SARIF to GitHub Code Scanning
-          if: "!cancelled() && inputs.upload-sarif == 'true' && inputs.mode == 'diff' && steps.run-xray.outputs.has-sarif == 'true'"
+          if: "!cancelled() && inputs.upload-sarif == 'true' && inputs.mode != 'compare' && steps.run-xray.outputs.has-sarif == 'true'"
           uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
           with:
               sarif_file: ${{ steps.run-xray.outputs.sarif-file }}
               category: ${{ inputs.sarif-category }}
+
+        - name: Post Sticky PR Comment
+          if: "!cancelled() && inputs.comment-on-pr == 'true' && github.event_name == 'pull_request' && steps.run-xray.outputs.summary-file != ''"
+          shell: bash
+          env:
+              GH_TOKEN: ${{ inputs.github-token }}
+              GH_REPO: ${{ github.repository }}
+              PR_NUMBER: ${{ github.event.pull_request.number }}
+              SUMMARY_FILE: ${{ steps.run-xray.outputs.summary-file }}
+              SARIF_CATEGORY: ${{ inputs.sarif-category }}
+          run: |
+              set -euo pipefail
+
+              payload_file=""
+              body_tmp=""
+              comments_file=""
+              err_file=""
+              cleanup() {
+                  local rc=$?
+                  if [[ -n "$payload_file" ]]; then rm -f -- "$payload_file" || true; fi
+                  if [[ -n "$body_tmp" ]]; then rm -f -- "$body_tmp" || true; fi
+                  if [[ -n "$comments_file" ]]; then rm -f -- "$comments_file" || true; fi
+                  if [[ -n "$err_file" ]]; then rm -f -- "$err_file" || true; fi
+                  return "$rc"
+              }
+              trap cleanup EXIT
+
+              reject_newlines() {
+                  local name="$1"
+                  local val="$2"
+                  if [[ "$val" == *$'\n'* || "$val" == *$'\r'* ]]; then
+                      echo "ERROR: ${name} must not contain newline characters" >&2
+                      exit 2
+                  fi
+              }
+
+              reject_newlines "pr-number" "$PR_NUMBER"
+              reject_newlines "gh-repo" "$GH_REPO"
+              reject_newlines "summary-file" "$SUMMARY_FILE"
+              reject_newlines "sarif-category" "$SARIF_CATEGORY"
+
+              if ! (export LC_ALL=C; [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]); then
+                  echo "ERROR: Invalid pull request number: '$PR_NUMBER'" >&2
+                  exit 2
+              fi
+              if ! (export LC_ALL=C; [[ "$GH_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]); then
+                  echo "ERROR: Invalid repository name: '$GH_REPO'" >&2
+                  exit 2
+              fi
+              if [[ -z "$GH_TOKEN" ]]; then
+                  echo "::warning::Skipping sticky PR comment for PR #${PR_NUMBER}: github-token is empty."
+                  exit 0
+              fi
+              if [[ ! -f "$SUMMARY_FILE" || -L "$SUMMARY_FILE" ]]; then
+                  echo "ERROR: summary-file does not exist, is a symlink, or is not a regular file: $SUMMARY_FILE" >&2
+                  exit 1
+              fi
+              if ! command -v gh >/dev/null 2>&1; then
+                  echo "::warning::Skipping sticky PR comment for PR #${PR_NUMBER}: gh CLI not available."
+                  exit 0
+              fi
+
+              safe_cat="$(LC_ALL=C printf '%s' "$SARIF_CATEGORY" | LC_ALL=C tr -c 'A-Za-z0-9._-' '-' | sed -E 's/-+/-/g; s/^-+//; s/-+$//')"
+              safe_cat="${safe_cat:0:64}"
+              safe_cat="${safe_cat%-}"
+              safe_cat="${safe_cat//-->/}"
+              if [[ -z "$safe_cat" || "$safe_cat" == "." || "$safe_cat" == ".." ]]; then
+                  safe_cat="sbob-xray"
+              fi
+
+              marker_root="<!-- sbob-xray-report -->"
+              marker_cat="<!-- sbob-xray-category:${safe_cat} -->"
+              max_body_bytes=60000
+
+              payload_file="$(mktemp "${RUNNER_TEMP}/sbob-pr-comment.XXXXXX.json")"
+              if command -v python3 >/dev/null 2>&1; then
+                  python3 - "$SUMMARY_FILE" "$marker_root" "$marker_cat" "$max_body_bytes" "$payload_file" <<'PYEOF'
+              import json
+              import sys
+
+              summary_path, marker_root, marker_cat, max_bytes_raw, out_path = sys.argv[1:6]
+              max_bytes = int(max_bytes_raw)
+              header = f"{marker_root}\n{marker_cat}\n"
+              notice = "\n\n> _Truncated to stay within GitHub PR comment size limits (see step summary or workflow artifact)._\n"
+
+              with open(summary_path, "rb") as fh:
+                  text = fh.read().decode("utf-8", "replace")
+              encoded = text.encode("utf-8")
+              header_bytes = header.encode("utf-8")
+              if len(header_bytes) + len(encoded) <= max_bytes:
+                  body = header + text
+              else:
+                  notice_bytes = notice.encode("utf-8")
+                  budget = max(0, max_bytes - len(header_bytes) - len(notice_bytes))
+                  clipped = encoded[:budget]
+                  nl = clipped.rfind(b"\n")
+                  if nl > 0:
+                      clipped = clipped[:nl]
+                  body = header + clipped.decode("utf-8", "ignore") + notice
+
+              with open(out_path, "w", encoding="utf-8") as out:
+                  json.dump({"body": body}, out)
+              PYEOF
+              elif command -v jq >/dev/null 2>&1; then
+                  body_tmp="$(mktemp "${RUNNER_TEMP}/sbob-pr-body.XXXXXX.md")"
+                  header="${marker_root}"$'\n'"${marker_cat}"$'\n'
+                  notice=$'\n\n> _Truncated to stay within GitHub PR comment size limits (see step summary or workflow artifact)._\n'
+                  header_bytes="$(LC_ALL=C printf '%s' "$header" | wc -c | tr -d '[:space:]')"
+                  summary_bytes="$(wc -c < "$SUMMARY_FILE" | tr -d '[:space:]')"
+                  if (( header_bytes + summary_bytes <= max_body_bytes )); then
+                      {
+                          printf '%s' "$header"
+                          cat -- "$SUMMARY_FILE"
+                      } > "$body_tmp"
+                  else
+                      notice_bytes="$(LC_ALL=C printf '%s' "$notice" | wc -c | tr -d '[:space:]')"
+                      budget=$(( max_body_bytes - header_bytes - notice_bytes ))
+                      {
+                          printf '%s' "$header"
+                          if (( budget > 0 )); then
+                              LC_ALL=C head -c "$budget" -- "$SUMMARY_FILE" | awk '{ if (has) printf "%s\n", prev; prev = $0; has = 1 }'
+                          fi
+                          printf '%s' "$notice"
+                      } > "$body_tmp"
+                  fi
+                  jq -Rs '{body: .}' < "$body_tmp" > "$payload_file"
+                  rm -f -- "$body_tmp"
+                  body_tmp=""
+              else
+                  echo "::warning::Skipping sticky PR comment for PR #${PR_NUMBER}: neither python3 nor jq is available."
+                  exit 0
+              fi
+
+              comments_file="$(mktemp "${RUNNER_TEMP}/sbob-pr-comments.XXXXXX.json")"
+              err_file="$(mktemp "${RUNNER_TEMP}/sbob-gh-err.XXXXXX")"
+              is_permission_or_missing() {
+                  local text="$1"
+                  [[ "$text" == *"HTTP 403"* || "$text" == *"HTTP 404"* || "$text" == *"Resource not accessible by integration"* || "$text" == *"Not Found"* ]]
+              }
+
+              if ! gh api --paginate --slurp "repos/${GH_REPO}/issues/${PR_NUMBER}/comments?per_page=100" >"$comments_file" 2>"$err_file"; then
+                  err_text="$(cat -- "$err_file" 2>/dev/null || true)"
+                  if is_permission_or_missing "$err_text"; then
+                      echo "::warning::Unable to list PR #${PR_NUMBER} comments (HTTP 403/404); skipping sticky comment."
+                      exit 0
+                  fi
+                  echo "ERROR: Failed to list PR #${PR_NUMBER} comments: ${err_text}" >&2
+                  exit 1
+              fi
+
+              existing_id=""
+              if command -v python3 >/dev/null 2>&1; then
+                  existing_id="$(python3 - "$comments_file" "$marker_root" "$marker_cat" <<'PYEOF'
+              import json
+              import sys
+
+              with open(sys.argv[1], "r", encoding="utf-8") as fh:
+                  pages = json.load(fh)
+              m1, m2 = sys.argv[2], sys.argv[3]
+              for page in pages if isinstance(pages, list) else []:
+                  for item in page if isinstance(page, list) else []:
+                      body = item.get("body") or ""
+                      if m1 in body and m2 in body:
+                          cid = item.get("id")
+                          if cid is not None:
+                              print(cid)
+                              raise SystemExit(0)
+              PYEOF
+                  )"
+              else
+                  existing_id="$(jq -r --arg m1 "$marker_root" --arg m2 "$marker_cat" \
+                      '[.[]?[]? | select(((.body // "") | contains($m1)) and ((.body // "") | contains($m2))) | .id] | first // empty' \
+                      "$comments_file")"
+              fi
+
+              if [[ -n "$existing_id" ]]; then
+                  if ! (export LC_ALL=C; [[ "$existing_id" =~ ^[0-9]+$ ]]); then
+                      echo "ERROR: Unexpected non-numeric comment ID returned by GitHub API" >&2
+                      exit 1
+                  fi
+                  if ! gh api --method PATCH "repos/${GH_REPO}/issues/comments/${existing_id}" --input "$payload_file" >/dev/null 2>"$err_file"; then
+                      err_text="$(cat -- "$err_file" 2>/dev/null || true)"
+                      if is_permission_or_missing "$err_text"; then
+                          echo "::warning::Unable to update sticky comment ${existing_id} on PR #${PR_NUMBER} (HTTP 403/404); skipping."
+                          exit 0
+                      fi
+                      echo "ERROR: Failed to update sticky comment ${existing_id} on PR #${PR_NUMBER}: ${err_text}" >&2
+                      exit 1
+                  fi
+              else
+                  if ! gh api --method POST "repos/${GH_REPO}/issues/${PR_NUMBER}/comments" --input "$payload_file" >/dev/null 2>"$err_file"; then
+                      err_text="$(cat -- "$err_file" 2>/dev/null || true)"
+                      if is_permission_or_missing "$err_text"; then
+                          echo "::warning::Unable to create sticky comment on PR #${PR_NUMBER} (HTTP 403/404); skipping."
+                          exit 0
+                      fi
+                      echo "ERROR: Failed to create sticky comment on PR #${PR_NUMBER}: ${err_text}" >&2
+                      exit 1
+                  fi
+              fi

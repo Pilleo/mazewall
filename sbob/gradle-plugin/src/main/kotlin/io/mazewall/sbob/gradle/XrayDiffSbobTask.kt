@@ -150,6 +150,10 @@ public abstract class XrayDiffSbobTask : DefaultTask() {
 
     @get:Optional
     @get:OutputFile
+    public abstract val diffHtmlFile: RegularFileProperty
+
+    @get:Optional
+    @get:OutputFile
     public abstract val diffSarifFile: RegularFileProperty
 
     @get:Optional
@@ -217,6 +221,7 @@ public abstract class XrayDiffSbobTask : DefaultTask() {
                 writeCandidateFile = writeCandidateFile.orNull?.asFile?.toPath(),
                 diffJsonFile = diffJsonFile.orNull?.asFile?.toPath(),
                 diffMarkdownFile = diffMarkdownFile.orNull?.asFile?.toPath(),
+                diffHtmlFile = diffHtmlFile.orNull?.asFile?.toPath(),
                 diffSarifFile = diffSarifFile.orNull?.asFile?.toPath(),
                 diffTextFile = diffTextFile.orNull?.asFile?.toPath(),
                 githubSummaryFile = githubSummaryFile.orNull?.asFile?.toPath(),

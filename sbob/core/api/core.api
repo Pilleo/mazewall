@@ -1950,6 +1950,7 @@ public final class io/mazewall/sbob/core/XrayOutputFormat : java/lang/Enum {
 	public static final field HTML Lio/mazewall/sbob/core/XrayOutputFormat;
 	public static final field JSON Lio/mazewall/sbob/core/XrayOutputFormat;
 	public static final field MARKDOWN Lio/mazewall/sbob/core/XrayOutputFormat;
+	public static final field SARIF Lio/mazewall/sbob/core/XrayOutputFormat;
 	public static final field TEXT Lio/mazewall/sbob/core/XrayOutputFormat;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/sbob/core/XrayOutputFormat;
@@ -2084,6 +2085,7 @@ public final class io/mazewall/sbob/core/XrayReport {
 	public final fun toHtml ()Ljava/lang/String;
 	public final fun toJson ()Ljava/lang/String;
 	public final fun toMarkdown ()Ljava/lang/String;
+	public final fun toSarif ()Ljava/lang/String;
 	public fun toString ()Ljava/lang/String;
 	public final fun toText ()Ljava/lang/String;
 }
