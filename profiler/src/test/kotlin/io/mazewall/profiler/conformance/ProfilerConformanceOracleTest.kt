@@ -29,6 +29,7 @@ import io.mazewall.profiler.compiler.ObservedTransportProtocol
 import io.mazewall.profiler.compiler.SbobObservationEvidence
 import org.junit.jupiter.api.Assertions.assertDoesNotThrow
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertDoesNotThrow
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path

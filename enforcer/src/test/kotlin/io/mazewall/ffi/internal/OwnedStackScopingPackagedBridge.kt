@@ -41,7 +41,6 @@ import java.lang.reflect.Executable
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
-import java.util.Optional
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -862,7 +861,6 @@ internal object OwnedStackScopingPackagedBridge {
                 listOf(LiveStackBootstrap.BindingTarget(1, "libnio", 0xe950), LiveStackBootstrap.BindingTarget(2, "libnio", 0xe9e0)),
                 emptyList(),
                 listOf(2),
-                Optional.empty(),
             )
             val result = prepareOwnedStackScoping(
                 runtime,

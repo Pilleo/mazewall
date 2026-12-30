@@ -42,7 +42,6 @@ class OwnedStackScopingBootstrapTest {
             emptyList(),
             emptyList(),
             listOf(2, 257),
-            java.util.Optional.empty(),
         )
     }
 
@@ -127,7 +126,6 @@ class OwnedStackScopingBootstrapTest {
             emptyList(),
             emptyList(),
             listOf(2, 257),
-            java.util.Optional.empty(),
         )
         val support = TrustedHelperSupport.reviewed(
             listOf(
@@ -166,7 +164,6 @@ internal fun captureSynthetic257(
         listOf(LiveStackBootstrap.BindingTarget(1, "libnio", 0xe950), LiveStackBootstrap.BindingTarget(2, "libnio", 0xe9e0)),
         emptyList(),
         listOf(257),
-        java.util.Optional.empty(),
     )
     val inputs = OwnedStackScopingBootstrap.captureInputs(
         LiveDeploymentHandles.of(identity),

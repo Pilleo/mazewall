@@ -46,19 +46,6 @@ final class LiveStackBootstrap {
         }
     }
 
-    record RetransformFixture(
-            String jarArtifactId,
-            String libinstrumentArtifactId,
-            String controllerClass,
-            String targetClass) {
-        RetransformFixture {
-            Objects.requireNonNull(jarArtifactId);
-            Objects.requireNonNull(libinstrumentArtifactId);
-            Objects.requireNonNull(controllerClass);
-            Objects.requireNonNull(targetClass);
-        }
-    }
-
     record LiveDeploymentIdentity(
             Profile profile,
             Variant variant,
@@ -69,8 +56,7 @@ final class LiveStackBootstrap {
             String helperArtifactId,
             List<BindingTarget> bindingTargets,
             List<DependencyTarget> dependencyTargets,
-            List<Integer> routeSubset,
-            Optional<RetransformFixture> retransformFixture) {
+            List<Integer> routeSubset) {
         LiveDeploymentIdentity {
             Objects.requireNonNull(profile);
             Objects.requireNonNull(variant);
@@ -82,15 +68,11 @@ final class LiveStackBootstrap {
             bindingTargets = List.copyOf(bindingTargets);
             dependencyTargets = List.copyOf(dependencyTargets);
             routeSubset = List.copyOf(routeSubset);
-            Objects.requireNonNull(retransformFixture);
             for (int route : routeSubset) {
                 // Kernel syscall ROUTE numbers (x86_64: SYS_open=2, SYS_openat=257; aarch64 SYS_openat=56 remains gated).
                 if (route != 2 && route != 257) {
                     throw new IllegalArgumentException("route outside supported x86_64 routes");
                 }
-            }
-            if (retransformFixture.isPresent()) {
-                throw new IllegalArgumentException("retransform fixture retired; must be empty");
             }
         }
     }
@@ -139,7 +121,7 @@ final class LiveStackBootstrap {
     // Observation only; native selects this callback only after capturing a protected v2 startup binding.
     private static String[] managedDeploymentInputsV2(LiveDeploymentIdentity identity, int startupVariant, String[] witnessNames) {
         if (identity == null || identity.profile() != Profile.CLOSED_V1 || identity.variant().ordinal() != startupVariant
-                || identity.retransformFixture().isPresent() || !managedIdentity(identity)) {
+                || !managedIdentity(identity)) {
             throw new UnsupportedOperationException("live deployment: profile/variant or incomplete fixture");
         }
         return ProductionDeploymentVerifier.observeV2(identity, witnessNames);

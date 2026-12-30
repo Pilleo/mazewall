@@ -22,7 +22,6 @@ import java.lang.reflect.Executable
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import java.nio.file.Path
-import java.util.Optional
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -83,7 +82,6 @@ internal fun captureWithMissingAgent(
         listOf(LiveStackBootstrap.BindingTarget(1, "libnio", 0xe950), LiveStackBootstrap.BindingTarget(2, "libnio", 0xe9e0)),
         emptyList(),
         listOf(2),
-        Optional.empty(),
     )
     prepareOwnedStackScoping(
         runtime,
@@ -555,7 +553,6 @@ internal fun captureSyntheticWithPreparation(
         emptyList(),
         emptyList(),
         listOf(2),
-        Optional.empty(),
     )
     val inputs = CaptureInputs(
         LiveDeploymentHandles.of(identity),
@@ -643,7 +640,6 @@ internal fun assertActualCaptureFreezesInputs(
         listOf(LiveStackBootstrap.BindingTarget(1, "libnio", 0xe950), LiveStackBootstrap.BindingTarget(2, "libnio", 0xe9e0)),
         emptyList(),
         listOf(2),
-        Optional.empty(),
     )
     val owners = mutableListOf(entry.declaringClass, boundary.declaringClass)
     val methods = mutableListOf<Executable>(boundary, entry)
@@ -721,7 +717,6 @@ internal fun captureSyntheticStage2(
         emptyList(),
         emptyList(),
         listOf(2, 257),
-        Optional.empty(),
     )
     val inputs = CaptureInputs(
         LiveDeploymentHandles.of(identity),
