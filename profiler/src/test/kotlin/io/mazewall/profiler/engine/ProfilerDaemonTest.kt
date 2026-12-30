@@ -11,6 +11,7 @@ import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.PollFdSegment
 import io.mazewall.ffi.memory.SegmentPool
 import io.mazewall.ffi.memory.readInt
+import io.mazewall.ffi.memory.readLong
 import io.mazewall.ffi.memory.writeInt
 import io.mazewall.ffi.memory.writeLong
 import io.mazewall.ffi.memory.writeShort

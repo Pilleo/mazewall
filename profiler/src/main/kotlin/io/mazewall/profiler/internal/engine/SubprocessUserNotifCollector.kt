@@ -87,6 +87,7 @@ internal data class SubprocessCollectionResult(
     val warnings: List<String>,
     val stackProfile: Map<TraceEvent, List<Array<StackTraceElement>>> = emptyMap(),
     val stackOriginCounts: StackSlotOriginCounts = StackSlotOriginCounts(),
+    val saturationStats: StackSlotSaturationStats? = null,
 )
 
 // SUPPRESSION-RATIONALE: [single-threaded-owner] Collection state is mutated exclusively on the collector thread with snapshotLock guarding timeout snapshots.
@@ -143,6 +144,7 @@ internal class SubprocessUserNotifCollector(
         val stackOriginCounts: StackSlotOriginCounts = StackSlotOriginCounts(),
         val lastStackSlotTid: Tid? = null,
         val latchedSaturationStats: StackSlotSaturationStats? = null,
+        val firstTornReason: String? = null,
     )
 
     private var gateState: SessionGateState = SessionGateState.Uninitialized
@@ -264,6 +266,7 @@ internal class SubprocessUserNotifCollector(
                 warnings = snapshotWarnings.toList(),
                 stackProfile = immutableStacks,
                 stackOriginCounts = counters.stackOriginCounts,
+                saturationStats = counters.latchedSaturationStats,
             )
         }
 
@@ -283,29 +286,33 @@ internal class SubprocessUserNotifCollector(
     context(arena: NativeArena)
     private fun appendStackSlotDiagnostics() {
         val reader = stackSlotReader ?: return
-        val (originDiagnostic, statsTid, latched) =
+        val snapshot =
             synchronized(snapshotLock) {
-                Triple(
-                    counters.stackOriginCounts.formatDiagnostic(),
-                    counters.lastStackSlotTid,
-                    counters.latchedSaturationStats,
+                StackSlotDiagnosticSnapshot(
+                    originDiagnostic = counters.stackOriginCounts.formatDiagnostic(),
+                    statsTid = counters.lastStackSlotTid,
+                    latched = counters.latchedSaturationStats,
+                    firstTornReason = counters.firstTornReason,
                 )
             }
-        addWarning(originDiagnostic)
+        addWarning(snapshot.originDiagnostic)
+        if (snapshot.firstTornReason != null) {
+            addWarning("JVMTI stack-slot first torn_or_unavailable reason: ${snapshot.firstTornReason}")
+        }
         if (!reader.wasBootstrapLoaded() && reader.bootstrapPendingCount() > 0) {
             addWarning("JVMTI stack-slot bootstrap file was never published; Java stack attribution unavailable")
         }
-        val refreshed = statsTid?.let { reader.readSaturationStats(it) }
+        val refreshed = snapshot.statsTid?.let { reader.readSaturationStats(it) }
         val effectiveStats =
             when {
                 refreshed != null -> {
-                    val merged = mergeSaturationStats(latched, refreshed)
+                    val merged = mergeSaturationStats(snapshot.latched, refreshed)
                     synchronized(snapshotLock) {
                         counters = counters.copy(latchedSaturationStats = merged)
                     }
                     merged
                 }
-                else -> latched
+                else -> snapshot.latched
             }
         if (effectiveStats != null && effectiveStats.hasOverflow()) {
             addWarning(effectiveStats.formatWarning())
@@ -450,10 +457,7 @@ internal class SubprocessUserNotifCollector(
     ) {
         val atLimit = synchronized(snapshotLock) { observations.size >= maxObservations }
         if (atLimit) {
-            synchronized(snapshotLock) {
-                counters = counters.copy(truncatedByLimit = true, droppedEvents = counters.droppedEvents + 1)
-                warnings.add("USER_NOTIF observation limit reached ($maxObservations)")
-            }
+            recordAtLimitDrop()
         } else {
             var readStackResult: StackSlotReadResult? = null
             UserNotifValidation.withValidatedRead(
@@ -463,20 +467,9 @@ internal class SubprocessUserNotifCollector(
                 onInvalid = {},
                 read = {
                     val obs = extractor.extractObservation(notifFd, notif, syscall)
-                    if (obs != null && stackSlotReader != null) {
-                        val tid = Tid(notif.pid)
-                        val slotResult = stackSlotReader.read(tid)
-                        readStackResult = slotResult
-                        val shouldLatch =
-                            synchronized(snapshotLock) {
-                                counters = counters.copy(lastStackSlotTid = tid)
-                                counters.latchedSaturationStats == null ||
-                                    slotResult is StackSlotReadResult.Unknown ||
-                                    slotResult is StackSlotReadResult.TornOrUnavailable
-                            }
-                        if (shouldLatch) {
-                            latchSaturationStats(stackSlotReader, tid)
-                        }
+                    val reader = stackSlotReader
+                    if (obs != null && reader != null) {
+                        readStackResult = readAndLatchStackSlot(reader, Tid(notif.pid))
                     }
                     obs
                 },
@@ -495,6 +488,35 @@ internal class SubprocessUserNotifCollector(
         sendContinue(notifFd, notif.id, respSeg)
     }
 
+    private fun recordAtLimitDrop() {
+        synchronized(snapshotLock) {
+            counters = counters.copy(truncatedByLimit = true, droppedEvents = counters.droppedEvents + 1)
+            warnings.add("USER_NOTIF observation limit reached ($maxObservations)")
+        }
+    }
+
+    context(arena: NativeArena)
+    private fun readAndLatchStackSlot(
+        reader: JvmtiStackSlotReader,
+        tid: Tid,
+    ): StackSlotReadResult {
+        val slotResult = reader.read(tid)
+        val shouldLatch =
+            synchronized(snapshotLock) {
+                if (slotResult !is StackSlotReadResult.Unknown || counters.lastStackSlotTid == null) {
+                    counters = counters.copy(lastStackSlotTid = tid)
+                }
+                counters.latchedSaturationStats == null ||
+                    slotResult is StackSlotReadResult.Unknown ||
+                    slotResult is StackSlotReadResult.TornOrUnavailable ||
+                    (slotResult is StackSlotReadResult.Captured && slotResult.hasOverflowOrTruncation)
+            }
+        if (shouldLatch) {
+            latchSaturationStats(reader, tid)
+        }
+        return slotResult
+    }
+
     private fun recordStackSlotResult(
         observation: ProfileObservation,
         notif: SeccompNotification,
@@ -503,7 +525,19 @@ internal class SubprocessUserNotifCollector(
     ) {
         if (slotResult !is StackSlotReadResult.Captured) {
             synchronized(snapshotLock) {
-                counters = counters.copy(stackOriginCounts = counters.stackOriginCounts.increment(slotResult))
+                val tornReason =
+                    if (counters.firstTornReason == null && slotResult is StackSlotReadResult.TornOrUnavailable) {
+                        val path = observation.paths.firstOrNull()
+                        val target = if (path != null) "${syscall.name} $path" else syscall.name
+                        "${slotResult.reason} ($target)"
+                    } else {
+                        counters.firstTornReason
+                    }
+                counters =
+                    counters.copy(
+                        stackOriginCounts = counters.stackOriginCounts.increment(slotResult),
+                        firstTornReason = tornReason,
+                    )
             }
             return
         }
@@ -633,129 +667,34 @@ internal class SubprocessUserNotifCollector(
     }
 
     internal companion object {
+        private data class StackSlotDiagnosticSnapshot(
+            val originDiagnostic: String,
+            val statsTid: Tid?,
+            val latched: StackSlotSaturationStats?,
+            val firstTornReason: String?,
+        )
+
         private const val POLL_TIMEOUT_MS = 250
         private const val WAKEUP_COUNTER_BYTES = 8L
         private const val UNKNOWN_LINE_NUMBER = -1
-
-        private val OPEN_AT_SYSCALLS: Set<Syscall> = setOf(Syscall.OPENAT, Syscall.OPENAT2)
-        private val OPEN_FAMILY_SYSCALLS: Set<Syscall> = setOf(Syscall.OPEN, Syscall.OPENAT, Syscall.OPENAT2)
-        private val UNLINK_SYSCALLS: Set<Syscall> = setOf(Syscall.UNLINK, Syscall.UNLINKAT)
-        private val RENAME_SYSCALLS: Set<Syscall> = setOf(Syscall.RENAME, Syscall.RENAMEAT, Syscall.RENAMEAT2)
-        private val COMPATIBLE_SYSCALLS_BY_BINDING: Map<SlotBindingKind, Set<Syscall>> =
-            mapOf(
-                SlotBindingKind.FisOpen0 to OPEN_FAMILY_SYSCALLS,
-                SlotBindingKind.FosOpen0 to OPEN_FAMILY_SYSCALLS,
-                SlotBindingKind.RafOpen0 to OPEN_FAMILY_SYSCALLS,
-                SlotBindingKind.Unlink0 to UNLINK_SYSCALLS,
-                SlotBindingKind.Unlinkat0 to UNLINK_SYSCALLS,
-                SlotBindingKind.Mkdir0 to setOf(Syscall.MKDIR, Syscall.MKDIRAT),
-                SlotBindingKind.Rmdir0 to setOf(Syscall.RMDIR, Syscall.UNLINKAT),
-                SlotBindingKind.Rename0 to RENAME_SYSCALLS,
-                SlotBindingKind.Renameat0 to RENAME_SYSCALLS,
-                SlotBindingKind.Chmod0 to setOf(Syscall.CHMOD, Syscall.FCHMODAT, Syscall.FCHMODAT2),
-                SlotBindingKind.Connect0 to setOf(Syscall.CONNECT),
-                SlotBindingKind.UnixDomainConnect0 to setOf(Syscall.CONNECT),
-                SlotBindingKind.Bind0 to setOf(Syscall.BIND),
-                SlotBindingKind.UnixDomainBind0 to setOf(Syscall.BIND),
-                SlotBindingKind.ForkAndExec to setOf(Syscall.EXECVE, Syscall.EXECVEAT),
-            )
 
         internal fun isBindingCompatibleWithSyscall(
             bindingKind: SlotBindingKind,
             syscall: Syscall,
             notif: SeccompNotification,
-        ): Boolean =
-            when (bindingKind) {
-                SlotBindingKind.Open0, SlotBindingKind.Openat0 -> isOpenBindingCompatible(bindingKind, syscall, notif)
-                is SlotBindingKind.Unknown -> false
-                SlotBindingKind.FisOpen0, SlotBindingKind.FosOpen0, SlotBindingKind.RafOpen0,
-                SlotBindingKind.Unlink0, SlotBindingKind.Unlinkat0, SlotBindingKind.Mkdir0,
-                SlotBindingKind.Rmdir0, SlotBindingKind.Rename0, SlotBindingKind.Renameat0,
-                SlotBindingKind.Chmod0, SlotBindingKind.Connect0, SlotBindingKind.UnixDomainConnect0,
-                SlotBindingKind.Bind0, SlotBindingKind.UnixDomainBind0, SlotBindingKind.ForkAndExec,
-                -> COMPATIBLE_SYSCALLS_BY_BINDING[bindingKind]?.contains(syscall) == true
-            }
-
-        private fun openPathArgIndex(
-            bindingKind: SlotBindingKind,
-            syscall: Syscall,
-        ): Int? =
-            when (bindingKind) {
-                SlotBindingKind.Open0 -> when (syscall) {
-                    Syscall.OPEN -> 0
-                    Syscall.OPENAT, Syscall.OPENAT2 -> 1
-                    else -> null
-                }
-                SlotBindingKind.Openat0 -> if (syscall in OPEN_AT_SYSCALLS) 1 else null
-                SlotBindingKind.FisOpen0, SlotBindingKind.FosOpen0, SlotBindingKind.RafOpen0,
-                SlotBindingKind.Unlink0, SlotBindingKind.Unlinkat0, SlotBindingKind.Mkdir0,
-                SlotBindingKind.Rmdir0, SlotBindingKind.Rename0, SlotBindingKind.Renameat0,
-                SlotBindingKind.Chmod0, SlotBindingKind.Connect0, SlotBindingKind.UnixDomainConnect0,
-                SlotBindingKind.Bind0, SlotBindingKind.UnixDomainBind0, SlotBindingKind.ForkAndExec,
-                is SlotBindingKind.Unknown,
-                -> null
-            }
-
-        private fun isOpenBindingCompatible(
-            bindingKind: SlotBindingKind,
-            syscall: Syscall,
-            notif: SeccompNotification,
-        ): Boolean {
-            val pathArgIndex = openPathArgIndex(bindingKind, syscall)
-            val pathValid = pathArgIndex != null && (notif.args.getOrNull(pathArgIndex) ?: 0L) != 0L
-            val dirfd = notif.args.getOrNull(0)?.toInt()
-            val dirfdValid = syscall !in OPEN_AT_SYSCALLS || (dirfd != null && isDirfdCompatible(bindingKind, dirfd))
-            return pathValid && dirfdValid
-        }
-
-        private fun isDirfdCompatible(
-            bindingKind: SlotBindingKind,
-            dirfd: Int,
-        ): Boolean =
-            when (bindingKind) {
-                SlotBindingKind.Open0 -> dirfd == NativeConstants.AT_FDCWD
-                SlotBindingKind.Openat0 -> dirfd >= 0
-                SlotBindingKind.FisOpen0, SlotBindingKind.FosOpen0, SlotBindingKind.RafOpen0,
-                SlotBindingKind.Unlink0, SlotBindingKind.Unlinkat0, SlotBindingKind.Mkdir0,
-                SlotBindingKind.Rmdir0, SlotBindingKind.Rename0, SlotBindingKind.Renameat0,
-                SlotBindingKind.Chmod0, SlotBindingKind.Connect0, SlotBindingKind.UnixDomainConnect0,
-                SlotBindingKind.Bind0, SlotBindingKind.UnixDomainBind0, SlotBindingKind.ForkAndExec,
-                is SlotBindingKind.Unknown,
-                -> false
-            }
+        ): Boolean = StackSlotBindingCompatibility.isBindingCompatibleWithSyscall(bindingKind, syscall, notif)
 
         internal fun isPrimaryOperandCompatible(
             bindingKind: SlotBindingKind,
             primaryOperand: Long,
             syscall: Syscall,
             notif: SeccompNotification,
-        ): Boolean =
-            when (bindingKind) {
-                SlotBindingKind.Open0, SlotBindingKind.Openat0 -> {
-                    val idx = openPathArgIndex(bindingKind, syscall)
-                    idx != null && primaryOperand != 0L && primaryOperand == notif.args.getOrNull(idx)
-                }
-                SlotBindingKind.FisOpen0, SlotBindingKind.FosOpen0, SlotBindingKind.RafOpen0,
-                SlotBindingKind.Unlink0, SlotBindingKind.Unlinkat0, SlotBindingKind.Mkdir0,
-                SlotBindingKind.Rmdir0, SlotBindingKind.Rename0, SlotBindingKind.Renameat0,
-                SlotBindingKind.Chmod0, SlotBindingKind.Connect0, SlotBindingKind.UnixDomainConnect0,
-                SlotBindingKind.Bind0, SlotBindingKind.UnixDomainBind0, SlotBindingKind.ForkAndExec,
-                is SlotBindingKind.Unknown,
-                -> true
-            }
+        ): Boolean = StackSlotBindingCompatibility.isPrimaryOperandCompatible(bindingKind, primaryOperand, syscall, notif)
 
         internal fun mergeSaturationStats(
             current: StackSlotSaturationStats?,
             sample: StackSlotSaturationStats,
-        ): StackSlotSaturationStats =
-            current?.let {
-                StackSlotSaturationStats(
-                    slotOverflows = maxOf(it.slotOverflows, sample.slotOverflows),
-                    dictEntryOverflows = maxOf(it.dictEntryOverflows, sample.dictEntryOverflows),
-                    dictStringOverflows = maxOf(it.dictStringOverflows, sample.dictStringOverflows),
-                    truncatedFrames = maxOf(it.truncatedFrames, sample.truncatedFrames),
-                )
-            } ?: sample
+        ): StackSlotSaturationStats = StackSlotBindingCompatibility.mergeSaturationStats(current, sample)
 
         internal fun evaluateSessionGate(
             state: SessionGateState,

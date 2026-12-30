@@ -7,23 +7,16 @@ import io.mazewall.sbob.core.internal.JdkImplicitPlumbingCatalog
 import io.mazewall.sbob.core.internal.JvmEnricherDocumentParser
 import io.mazewall.sbob.core.internal.KubescapeCrdDocumentParser
 import io.mazewall.sbob.core.internal.KubescapeEnrichmentDocumentParser
-import io.mazewall.sbob.core.internal.MarkdownSanitizer
 import io.mazewall.sbob.core.internal.ProfileDocumentParser
 import io.mazewall.sbob.core.internal.RuntimeTraceFormat
 import io.mazewall.sbob.core.internal.SinkCatalog
+import io.mazewall.sbob.core.internal.SinkSiteReconciliationReportRenderer
 import io.mazewall.sbob.core.internal.SyscallEffectMapper
 import io.mazewall.sbob.core.internal.TraceFormatClassifier
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.RuntimeProfileDocument
 import io.mazewall.sbob.schema.SbobFailureException
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import java.util.Locale
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
@@ -51,6 +44,7 @@ public data class RuntimeStackFrame(
     public val fileName: String? = null,
     public val lineNumber: Int = -1,
     public val bytecodeIndex: Int = -1,
+    public val descriptor: String? = null,
 )
 
 /** Normalized runtime kernel observation ready for static reconciliation. */
@@ -145,6 +139,7 @@ public data class SinkSiteReconciliationReport(
     public val steadyStatePrimaryTotalCount: Int = 0,
     public val steadyStatePrimaryObservedCount: Int = 0,
     public val enforcementAdvice: List<CorridorEnforcementAdvice> = emptyList(),
+    public val traceHealthWarnings: List<String> = emptyList(),
 ) {
     /** Observed primary (Tier 1 + Tier 2) coverage percentage in `[0.0, 100.0]`. */
     public val primaryObservedCoveragePercent: Double
@@ -160,166 +155,10 @@ public data class SinkSiteReconciliationReport(
             }
 
     /** Renders a human-readable reconciliation summary suitable for CLI demos and CI gates. */
-    public fun toText(): String =
-        buildString {
-            appendLine("SBoB Sink-Site Reconciliation Report (policy_eligibility=$policyEligibility, governing=$governing)")
-            appendLine("  jarName: ${MarkdownSanitizer.sanitizeTerminal(jarName)}")
-            appendLine("  canonicalContentSha256: ${MarkdownSanitizer.sanitizeTerminal(canonicalContentSha256)}")
-            appendLine(
-                "  primaryCoverage: observed=$primaryObservedCount/$primaryTotalCount " +
-                    "(inferredOnly=$primaryInferredOnlyCount, unexercised=$primaryUnexercisedCount)",
-            )
-            appendLine("  steadyStateCoverage: observed=$steadyStatePrimaryObservedCount/$steadyStatePrimaryTotalCount")
-            appendLine(
-                "  observations: total=${observations.size} " +
-                    "(scoped=${observations.count { it is ReconciledObservation.ScopedWitness }}, " +
-                    "sharedAsync=${observations.count { it is ReconciledObservation.SharedAsyncWitness }}, " +
-                    "inferredAmbient=${observations.count { it is ReconciledObservation.UnattributedAmbient }}, " +
-                    "jdkPlumbing=${observations.count { it is ReconciledObservation.JdkImplicitPlumbing }}, " +
-                    "outOfModel=${outOfModelEscapes.size})",
-            )
-            appendLine()
-            appendBoundSites(this)
-            appendUnexercisedSites(this)
-            appendEscapes(this)
-            CorridorCompilationAdvisor.appendAdviceText(this, enforcementAdvice)
-        }
+    public fun toText(): String = SinkSiteReconciliationReportRenderer.toText(this)
 
     /** Renders deterministic pretty-printed JSON without reflection. */
-    public fun toJson(): String {
-        val root =
-            buildJsonObject {
-                put("jarName", jarName)
-                put("canonicalContentSha256", canonicalContentSha256)
-                put("policyEligibility", policyEligibility)
-                put("governing", governing)
-                put("primaryTotalCount", primaryTotalCount)
-                put("primaryObservedCount", primaryObservedCount)
-                put("primaryInferredOnlyCount", primaryInferredOnlyCount)
-                put("primaryUnexercisedCount", primaryUnexercisedCount)
-                put("steadyStatePrimaryTotalCount", steadyStatePrimaryTotalCount)
-                put("steadyStatePrimaryObservedCount", steadyStatePrimaryObservedCount)
-                put("siteBindings", buildJsonArray { siteBindings.forEach { add(encodeBinding(it)) } })
-                put("unexercisedPrimarySiteIds", strArray(unexercisedPrimarySites.map { it.id }))
-                put("observations", buildJsonArray { observations.forEach { add(encodeObservation(it)) } })
-                put("outOfModelEscapes", buildJsonArray { outOfModelEscapes.forEach { add(encodeObservation(it)) } })
-                put("enforcementAdvice", CorridorCompilationAdvisor.encodeAdviceJson(enforcementAdvice))
-            }
-        return PRETTY_JSON.encodeToString(JsonObject.serializer(), root)
-    }
-
-    private fun appendBoundSites(sb: StringBuilder) {
-        val bound = siteBindings.mapNotNull { binding -> (binding.valueState as? ObservedValueState.Observed)?.let { binding to it } }
-        sb.appendLine("Bound Primary Sink Sites")
-        if (bound.isEmpty()) {
-            sb.appendLine("  (none)")
-        } else {
-            for ((binding, obs) in bound) {
-                val safeId = MarkdownSanitizer.sanitizeTerminal(binding.siteId)
-                val safeCaller = MarkdownSanitizer.sanitizeTerminal(binding.callerMethod)
-                val safeCallee = MarkdownSanitizer.sanitizeTerminal(binding.sinkCallee)
-                val safeValues = obs.values.map(MarkdownSanitizer::sanitizeTerminal)
-                sb.appendLine("  - [$safeId] ${binding.tier.name} $safeCaller -> $safeCallee")
-                sb.appendLine("    values=$safeValues witnesses=${obs.witnessKinds.sorted()}")
-            }
-        }
-        sb.appendLine()
-    }
-
-    private fun appendUnexercisedSites(sb: StringBuilder) {
-        sb.appendLine("Unexercised Primary Sink Sites")
-        if (unexercisedPrimarySites.isEmpty()) {
-            sb.appendLine("  (none)")
-        } else {
-            for (site in unexercisedPrimarySites) {
-                val safeId = MarkdownSanitizer.sanitizeTerminal(site.id)
-                val safeCaller = MarkdownSanitizer.sanitizeTerminal(site.callerMethod)
-                val safeCallee = MarkdownSanitizer.sanitizeTerminal(site.sinkCallee)
-                sb.appendLine("  - [$safeId] ${site.phase.name} $safeCaller -> $safeCallee")
-            }
-        }
-        sb.appendLine()
-    }
-
-    private fun appendEscapes(sb: StringBuilder) {
-        sb.appendLine("Out-of-Model Escapes / Catalog Gaps")
-        if (outOfModelEscapes.isEmpty()) {
-            sb.appendLine("  (none)")
-            return
-        }
-        for (escape in outOfModelEscapes) {
-            val safeSyscall = MarkdownSanitizer.sanitizeTerminal(escape.syscall)
-            val safeResources = escape.resources.map(MarkdownSanitizer::sanitizeTerminal)
-            val safeReason = MarkdownSanitizer.sanitizeTerminal(escape.reason)
-            sb.appendLine("  - $safeSyscall $safeResources reason=$safeReason")
-            escape.topNonJdkFrame?.let { top ->
-                val safeTop = MarkdownSanitizer.sanitizeTerminal(top)
-                val safeSink = MarkdownSanitizer.sanitizeTerminal(escape.sinkFrame ?: "unknown")
-                sb.appendLine("    caller=$safeTop sink=$safeSink")
-            }
-        }
-    }
-
-    private fun encodeBinding(binding: SinkSiteBinding): JsonObject =
-        buildJsonObject {
-            put("siteId", binding.siteId)
-            put("tier", binding.tier.name)
-            put("callerMethod", binding.callerMethod)
-            put("sinkCallee", binding.sinkCallee)
-            when (val state = binding.valueState) {
-                ObservedValueState.Unobserved -> put("state", "UNOBSERVED")
-                is ObservedValueState.Observed -> {
-                    put("state", "OBSERVED")
-                    put("values", strArray(state.values))
-                    put("witnessKinds", strArray(state.witnessKinds.sorted()))
-                }
-            }
-        }
-
-    private fun encodeObservation(obs: ReconciledObservation): JsonObject =
-        buildJsonObject {
-            put("syscall", obs.syscall)
-            put("effects", buildJsonArray { obs.effects.sortedBy { it.ordinal }.forEach { add(JsonPrimitive(it.name)) } })
-            put("resources", strArray(obs.resources))
-            when (obs) {
-                is ReconciledObservation.ScopedWitness -> {
-                    put("kind", "SCOPED_WITNESS")
-                    put("confidence", obs.confidence.name)
-                    put("rootId", obs.rootId)
-                    put("rootKind", obs.rootKind.name)
-                    put("sinkSiteIds", strArray(obs.sinkSiteIds))
-                    obs.boundarySiteId?.let { put("boundarySiteId", it) }
-                }
-                is ReconciledObservation.SharedAsyncWitness -> {
-                    put("kind", "SHARED_ASYNC_WITNESS")
-                    put("confidence", obs.confidence.name)
-                    put("sinkSiteIds", strArray(obs.sinkSiteIds))
-                    obs.boundarySiteId?.let { put("boundarySiteId", it) }
-                    put("candidateRootIds", strArray(obs.candidateRootIds))
-                }
-                is ReconciledObservation.UnattributedAmbient -> {
-                    put("kind", "UNATTRIBUTED_AMBIENT")
-                    put("confidence", obs.confidence.name)
-                    put("candidateSinkSiteIds", strArray(obs.candidateSinkSiteIds))
-                }
-                is ReconciledObservation.JdkImplicitPlumbing -> {
-                    put("kind", "JDK_IMPLICIT_PLUMBING")
-                    put("ruleId", obs.ruleId)
-                }
-                is ReconciledObservation.OutOfModelEscape -> {
-                    put("kind", "OUT_OF_MODEL_ESCAPE")
-                    put("reason", obs.reason)
-                    obs.topNonJdkFrame?.let { put("topNonJdkFrame", it) }
-                    obs.sinkFrame?.let { put("sinkFrame", it) }
-                }
-            }
-        }
-
-    private fun strArray(values: List<String>): JsonArray = buildJsonArray { values.forEach { add(JsonPrimitive(it)) } }
-
-    private companion object {
-        val PRETTY_JSON: Json = Json { prettyPrint = true }
-    }
+    public fun toJson(): String = SinkSiteReconciliationReportRenderer.toJson(this)
 }
 
 /**
@@ -416,7 +255,10 @@ public object SinkSiteReconciler {
     public fun reconcileProfileDocument(
         manifest: SinkSiteManifest,
         profileDocumentJson: String,
-    ): SinkSiteReconciliationReport = reconcile(manifest, parseProfileDocumentJson(profileDocumentJson))
+    ): SinkSiteReconciliationReport {
+        val parsed = ProfileDocumentParser.parseWithHealth(profileDocumentJson)
+        return reconcile(manifest, parsed.observations, parsed.traceHealthWarnings)
+    }
 
     /** Reconciles any supported runtime trace JSON/NDJSON/YAML payload against [manifest]. */
     @JvmOverloads
@@ -424,7 +266,23 @@ public object SinkSiteReconciler {
         manifest: SinkSiteManifest,
         traceJson: String,
         containerName: String? = null,
-    ): SinkSiteReconciliationReport = reconcile(manifest, parseRuntimeTraceJson(traceJson, containerName))
+    ): SinkSiteReconciliationReport {
+        val classified = TraceFormatClassifier.classifyWithParsed(traceJson)
+        return if (classified.format == RuntimeTraceFormat.PROFILE_DOCUMENT_V1) {
+            if (!containerName.isNullOrBlank()) {
+                throw SbobFailureException(
+                    ExitCode.ERR_INVALID_CONFIGURATION,
+                    "ProfileDocument v1 payload has no container metadata to match --container '$containerName'",
+                )
+            }
+            val parsed =
+                classified.rootObject?.let(ProfileDocumentParser::parseWithHealth)
+                    ?: ProfileDocumentParser.parseWithHealth(traceJson)
+            reconcile(manifest, parsed.observations, parsed.traceHealthWarnings)
+        } else {
+            reconcile(manifest, parseRuntimeTraceJson(traceJson, containerName))
+        }
+    }
 
     /** Synthesizes a non-governing SBoB v0.4.0 `admission` fragment draft from observed witnesses in [report]. */
     public fun synthesizeAdmissionDraft(
@@ -439,9 +297,11 @@ public object SinkSiteReconciler {
     ): String = AdmissionDraftSynthesizer.synthesizeYaml(report, name)
 
     /** Reconciles [observations] against [manifest] without ever widening static effect ceilings. */
+    @JvmOverloads
     public fun reconcile(
         manifest: SinkSiteManifest,
         observations: List<RuntimeObservation>,
+        traceHealthWarnings: List<String> = emptyList(),
     ): SinkSiteReconciliationReport {
         val sitesById = manifest.sinkSites.associateBy { it.id }
         val primarySites = manifest.primaryDenominatorSites
@@ -488,7 +348,7 @@ public object SinkSiteReconciler {
             }
         val unexercised = primarySites.filter { observedValuesBySite[it.id].isNullOrEmpty() && witnessKindsBySite[it.id].isNullOrEmpty() }
         val escapes = reconciled.filterIsInstance<ReconciledObservation.OutOfModelEscape>()
-        val advice = CorridorCompilationAdvisor.advise(manifest, bindings, reconciled, escapes.isNotEmpty())
+        val advice = CorridorCompilationAdvisor.advise(manifest, bindings, reconciled, escapes.isNotEmpty(), traceHealthWarnings)
 
         return SinkSiteReconciliationReport(
             jarName = manifest.jarName,
@@ -504,6 +364,7 @@ public object SinkSiteReconciler {
             steadyStatePrimaryTotalCount = steadyStateSites.size,
             steadyStatePrimaryObservedCount = steadyStateObservedCount,
             enforcementAdvice = advice,
+            traceHealthWarnings = traceHealthWarnings,
         )
     }
 
@@ -546,27 +407,32 @@ public object SinkSiteReconciler {
     ): ReconciledObservation {
         val callerFrame = obs.stackTrace[nonJdkIndex]
         val callerKey = frameKey(callerFrame)
+        val fullCallerSig = fullFrameSignature(callerFrame)
         val sinkFrame = findOutermostSinkFrame(obs.stackTrace, nonJdkIndex)
         val sinkKey = sinkFrame?.let(::frameKey)
 
-        val candidates = sitesByCaller[callerKey].orEmpty()
-        val matched = matchSites(candidates, sinkKey, callerFrame, obs)
+        val candidates =
+            sitesByCaller[callerKey].orEmpty().let { list ->
+                if (fullCallerSig != null) list.filter { it.callerMethod == fullCallerSig } else list
+            }
+        val matched = matchSites(candidates, sinkFrame, sinkKey, callerFrame, obs)
         val boundarySite = findEnclosingBoundary(obs.stackTrace, nonJdkIndex, matched, boundaryByCaller, obs)
 
         if (matched.isEmpty() && boundarySite == null) {
+            val callerDisplay = fullCallerSig ?: callerKey
             val reason =
                 if (candidates.isEmpty()) {
-                    "No static SinkSite recorded for caller '$callerKey'"
+                    "No static SinkSite recorded for caller '$callerDisplay'"
                 } else {
-                    "Static SinkSite(s) for '$callerKey' do not cover effects=${obs.effects} sink='${sinkKey ?: "none"}'"
+                    "Static SinkSite(s) for '$callerDisplay' do not cover effects=${obs.effects} sink='${sinkKey ?: "none"}'"
                 }
             return ReconciledObservation.OutOfModelEscape(
                 reason = reason,
                 syscall = obs.syscall,
                 effects = obs.effects,
                 resources = obs.resources,
-                topNonJdkFrame = callerKey,
-                sinkFrame = sinkKey,
+                topNonJdkFrame = callerDisplay,
+                sinkFrame = sinkFrame?.let(::fullFrameSignature) ?: sinkKey,
                 rawStack = obs.stackTrace,
             )
         }
@@ -655,12 +521,19 @@ public object SinkSiteReconciler {
 
     private fun matchSites(
         candidates: List<SinkSite>,
+        sinkFrame: RuntimeStackFrame?,
         sinkKey: String?,
         callerFrame: RuntimeStackFrame,
         obs: RuntimeObservation,
     ): List<SinkSite> {
         val effectCompatible = candidates.filter { site -> isEffectCompatible(site, obs) }
-        val exactSink = if (sinkKey == null) emptyList() else effectCompatible.filter { methodKey(it.sinkCallee) == sinkKey }
+        val fullSinkSig = sinkFrame?.let(::fullFrameSignature)
+        val exactSink =
+            when {
+                sinkKey == null -> emptyList()
+                fullSinkSig != null -> effectCompatible.filter { it.sinkCallee == fullSinkSig }
+                else -> effectCompatible.filter { methodKey(it.sinkCallee) == sinkKey }
+            }
         return when {
             sinkKey == null -> effectCompatible
             exactSink.isNotEmpty() -> narrowExactSink(exactSink, callerFrame)
@@ -719,9 +592,23 @@ public object SinkSiteReconciler {
             return null
         }
         for (idx in (startIndex + 1) until stack.size) {
-            val boundaries = boundaryByCaller[frameKey(stack[idx])] ?: continue
-            val calleeKey = frameKey(stack[idx - 1])
-            val match = boundaries.firstOrNull { site -> methodKey(site.sinkCallee) == calleeKey && isEffectCompatible(site, obs) }
+            val callerFrame = stack[idx]
+            val boundaries = boundaryByCaller[frameKey(callerFrame)] ?: continue
+            val fullCallerSig = fullFrameSignature(callerFrame)
+            val calleeFrame = stack[idx - 1]
+            val calleeKey = frameKey(calleeFrame)
+            val fullCalleeSig = fullFrameSignature(calleeFrame)
+            val match =
+                boundaries.firstOrNull { site ->
+                    val callerOk = fullCallerSig == null || site.callerMethod == fullCallerSig
+                    val calleeOk =
+                        if (fullCalleeSig != null) {
+                            site.sinkCallee == fullCalleeSig
+                        } else {
+                            methodKey(site.sinkCallee) == calleeKey
+                        }
+                    callerOk && calleeOk && isEffectCompatible(site, obs)
+                }
             if (match != null) return match
         }
         return null
@@ -734,8 +621,14 @@ public object SinkSiteReconciler {
         matchedSiteIds: Set<String>,
     ): AttributionRoot? {
         for (idx in startIndex until stack.size) {
-            val roots = rootsByMethodKey[frameKey(stack[idx])] ?: continue
-            val matched = roots.firstOrNull { root -> root.reachableSinkSiteIds.any { it in matchedSiteIds } }
+            val frame = stack[idx]
+            val roots = rootsByMethodKey[frameKey(frame)] ?: continue
+            val fullSig = fullFrameSignature(frame)
+            val matched =
+                roots.firstOrNull { root ->
+                    (fullSig == null || root.method == fullSig) &&
+                        root.reachableSinkSiteIds.any { it in matchedSiteIds }
+                }
             if (matched != null) return matched
         }
         return null
@@ -773,6 +666,8 @@ public object SinkSiteReconciler {
     }
 
     private fun frameKey(frame: RuntimeStackFrame): String = "${normalizeClass(frame.className)}#${frame.methodName}"
+
+    private fun fullFrameSignature(frame: RuntimeStackFrame): String? = frame.descriptor?.takeIf(String::isNotBlank)?.let { "${frameKey(frame)}$it" }
 
     private fun methodKey(sig: String): String = sig.substringBefore('(')
 

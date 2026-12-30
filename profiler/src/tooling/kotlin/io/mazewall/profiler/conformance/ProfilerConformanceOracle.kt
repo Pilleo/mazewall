@@ -345,7 +345,8 @@ public fun verifyCoverage(
             PolicyEligibility.OBSERVATIONAL_INCOMPLETE -> false
         }
     requireInvariant(document.coverage.complete == expectedComplete) {
-        "Flavour ${contract.flavourId} expected coverage.complete=$expectedComplete, got ${document.coverage.complete}"
+        "Flavour ${contract.flavourId} expected coverage.complete=$expectedComplete, got ${document.coverage.complete} " +
+            "(warnings=${document.coverage.warnings}, dropped=${document.coverage.droppedEvents}, drainComplete=${document.coverage.drainComplete})"
     }
     val expectedStacks =
         when (contract.stackFidelity) {

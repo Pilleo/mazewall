@@ -123,6 +123,7 @@ internal object CorridorCompilationAdvisor {
         val staticLiteral: String?,
         val isUnresolved: Boolean,
         val basePreconditions: Set<EnforcementPrecondition>,
+        val traceHealthWarnings: List<String>,
     )
 
     private data class Decision(
@@ -136,6 +137,7 @@ internal object CorridorCompilationAdvisor {
         bindings: List<SinkSiteBinding>,
         observations: List<ReconciledObservation>,
         hasOutOfModelEscapes: Boolean,
+        traceHealthWarnings: List<String> = emptyList(),
     ): List<CorridorEnforcementAdvice> {
         val bindingsById = bindings.associateBy { it.siteId }
         val rootsById = manifest.attributionRoots.associateBy { it.id }
@@ -150,7 +152,16 @@ internal object CorridorCompilationAdvisor {
             }
 
         return manifest.primaryDenominatorSites.map { site ->
-            val ctx = buildSiteContext(site, bindingsById[site.id], rootsById, scopedBySite, asyncBySite, basePreconditions)
+            val ctx =
+                buildSiteContext(
+                    site,
+                    bindingsById[site.id],
+                    rootsById,
+                    scopedBySite,
+                    asyncBySite,
+                    basePreconditions,
+                    traceHealthWarnings,
+                )
             val decision = classify(ctx)
             CorridorEnforcementAdvice(
                 siteId = site.id,
@@ -256,6 +267,7 @@ internal object CorridorCompilationAdvisor {
         scopedBySite: Map<String, List<ReconciledObservation.ScopedWitness>>,
         asyncBySite: Map<String, List<ReconciledObservation.SharedAsyncWitness>>,
         basePreconditions: Set<EnforcementPrecondition>,
+        traceHealthWarnings: List<String>,
     ): SiteContext {
         val scoped = scopedBySite[site.id].orEmpty()
         val async = asyncBySite[site.id].orEmpty()
@@ -275,6 +287,7 @@ internal object CorridorCompilationAdvisor {
             staticLiteral = staticLiteral,
             isUnresolved = site.argumentHint is StaticHoleArgument.Unresolved,
             basePreconditions = basePreconditions,
+            traceHealthWarnings = traceHealthWarnings,
         )
     }
 
@@ -329,20 +342,28 @@ internal object CorridorCompilationAdvisor {
             )
         }
 
+    private fun isModeBEligible(ctx: SiteContext): Boolean =
+        ctx.site.tier == SinkSiteTier.APPLICATION &&
+            isModeBNioReadOpenSink(ctx.site) &&
+            ctx.scopedWitnesses.all { witness ->
+                witness.rootKind in modeBEligibleRootKinds &&
+                    witness.confidence == MatchConfidence.OBSERVED &&
+                    witness.syscall.lowercase(java.util.Locale.ROOT) in modeBOpenSyscalls &&
+                    witness.effects == setOf(JvmEffect.JVM_EFFECT_FS_READ)
+            }
+
     private fun classifyScopedObserved(ctx: SiteContext): Decision {
-        val modeBEligible =
-            ctx.site.tier == SinkSiteTier.APPLICATION &&
-                isModeBNioReadOpenSink(ctx.site) &&
-                ctx.scopedWitnesses.all { witness ->
-                    witness.rootKind in modeBEligibleRootKinds &&
-                        witness.confidence == MatchConfidence.OBSERVED &&
-                        witness.syscall.lowercase(java.util.Locale.ROOT) in modeBOpenSyscalls &&
-                        witness.effects == setOf(JvmEffect.JVM_EFFECT_FS_READ)
-                }
+        val modeBEligible = isModeBEligible(ctx)
         val appEligible =
             ctx.site.tier == SinkSiteTier.APPLICATION &&
                 ctx.scopedWitnesses.any { it.rootKind in modeBEligibleRootKinds }
         return when {
+            modeBEligible && ctx.traceHealthWarnings.isNotEmpty() ->
+                tier1Decision(
+                    ctx,
+                    "Trace health warning(s) prevent Mode B live candidate recommendation: " +
+                        ctx.traceHealthWarnings.joinToString("; "),
+                )
             modeBEligible ->
                 Decision(
                     target = EnforcementTargetRecommendation.MODE_B_LIVE_CANDIDATE,

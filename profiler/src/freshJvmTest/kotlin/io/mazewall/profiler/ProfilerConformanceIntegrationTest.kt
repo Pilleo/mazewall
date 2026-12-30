@@ -12,6 +12,7 @@ import io.mazewall.profiler.api.ProfileDocument
 import io.mazewall.profiler.api.ProfileOptions
 import io.mazewall.profiler.api.ProfileStrategy
 import io.mazewall.profiler.api.ProfilerTestCleanup
+import io.mazewall.profiler.api.StackAttribution
 import io.mazewall.profiler.api.SubprocessProfileOptions
 import io.mazewall.profiler.compiler.LiveCorridorExportOptions
 import io.mazewall.profiler.compiler.LiveCorridorExportResult
@@ -51,6 +52,7 @@ import java.time.Duration
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -231,7 +233,9 @@ class ProfilerConformanceIntegrationTest {
                 extraClasspath = listOf(retransformAgentJar),
                 extraJvmArgs = listOf("-javaagent:$retransformAgentJar"),
             )
-        verifyCoverage(ProfilerFlavourContract.ArchBStackSlot, retransformDoc)
+        // Fail-closed: retransform invalidates symbol generation (torn_or_unavailable > 0), so coverage must be degraded.
+        assertFalse(retransformDoc.coverage.complete, "expected degraded coverage.complete=false after retransform")
+        assertEquals(StackAttribution.CAPTURED, retransformDoc.coverage.stacks)
         assertTrue(beforeFile.toString() in retransformDoc.behavior.opens, "expected beforeFile in retransform opens")
         verifyRetransform(ProfilerFlavourContract.ArchBStackSlot, afterFile.toString(), retransformDoc)
         recordMatrix("S8", ProfilerFlavourContract.ArchBStackSlot, evidence = "retransform torn_or_unavailable verified")

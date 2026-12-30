@@ -15,10 +15,16 @@ import java.util.Locale
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
+internal data class ParsedProfileDocument(
+    val observations: List<RuntimeObservation>,
+    val traceHealthWarnings: List<String>,
+)
+
 /**
  * Dependency-free parser for `:profiler`'s `ProfileDocument` v1 JSON (`behavior.stackProfile[]`).
  */
 internal object ProfileDocumentParser {
+    private val tornOrUnavailableRegex = Regex("""torn_or_unavailable:(\d+)""")
     private val benignFloorSyscalls: Set<String> =
         setOf(
             "read",
@@ -62,11 +68,16 @@ internal object ProfileDocumentParser {
             "exit_group",
         )
 
-    fun parse(rawJson: String): List<RuntimeObservation> = parse(JvmEnricherDocumentParser.parseJsonObjectOrThrow(rawJson, "ProfileDocument v1"))
+    fun parse(rawJson: String): List<RuntimeObservation> = parseWithHealth(rawJson).observations
 
-    internal fun parse(root: JsonObject): List<RuntimeObservation> {
-        val behavior = root.optObject("behavior", "ProfileDocument v1") ?: return emptyList()
-        val stackEntries = behavior.optArray("stackProfile", "ProfileDocument v1") ?: return emptyList()
+    internal fun parse(root: JsonObject): List<RuntimeObservation> = parseWithHealth(root).observations
+
+    fun parseWithHealth(rawJson: String): ParsedProfileDocument = parseWithHealth(JvmEnricherDocumentParser.parseJsonObjectOrThrow(rawJson, "ProfileDocument v1"))
+
+    internal fun parseWithHealth(root: JsonObject): ParsedProfileDocument {
+        val traceHealthWarnings = extractTraceHealthWarnings(root)
+        val behavior = root.optObject("behavior", "ProfileDocument v1") ?: return ParsedProfileDocument(emptyList(), traceHealthWarnings)
+        val stackEntries = behavior.optArray("stackProfile", "ProfileDocument v1") ?: return ParsedProfileDocument(emptyList(), traceHealthWarnings)
         if (stackEntries.size > JvmEnricherDocumentParser.MAX_TRACE_EVENTS) {
             invalidConfig(
                 "ProfileDocument v1 stackProfile exceeds max limit of ${JvmEnricherDocumentParser.MAX_TRACE_EVENTS} entries",
@@ -74,13 +85,36 @@ internal object ProfileDocumentParser {
         }
         val fsWritePaths = behavior.optStringList("fsWritePaths", "ProfileDocument v1").toSet()
         val connectProtocols = decodeConnectProtocols(behavior.optObject("sbobEvidence", "ProfileDocument v1"))
-        return stackEntries.mapIndexedNotNull { idx, elem ->
-            val obj =
-                elem as? JsonObject
-                    ?: invalidConfig("ProfileDocument v1 stackProfile[$idx] must be a JSON object")
-            decodeStackEntry(obj, fsWritePaths, connectProtocols)
-        }
+        val observations =
+            stackEntries.mapIndexedNotNull { idx, elem ->
+                val obj =
+                    elem as? JsonObject
+                        ?: invalidConfig("ProfileDocument v1 stackProfile[$idx] must be a JSON object")
+                decodeStackEntry(obj, fsWritePaths, connectProtocols)
+            }
+        return ParsedProfileDocument(observations = observations, traceHealthWarnings = traceHealthWarnings)
     }
+
+    private fun extractTraceHealthWarnings(root: JsonObject): List<String> {
+        val coverage = root.optObject("coverage", "ProfileDocument v1") ?: return emptyList()
+        val integrityWarnings =
+            coverage.optObject("integrity", "ProfileDocument v1")?.optStringList("warnings", "ProfileDocument v1").orEmpty()
+        val directWarnings = coverage.optStringList("warnings", "ProfileDocument v1")
+        return (integrityWarnings + directWarnings).filter(::isTraceHealthWarning).distinct()
+    }
+
+    private fun isTraceHealthWarning(warning: String): Boolean =
+        "stack_slot_saturation=" in warning ||
+            "bootstrap file was never published" in warning ||
+            (
+                (
+                    tornOrUnavailableRegex
+                .find(warning)
+                ?.groupValues
+                ?.get(1)
+                ?.toLongOrNull() ?: 0L
+                ) > 0L
+            )
 
     private fun decodeConnectProtocols(sbobEvidence: JsonObject?): Map<String, Set<String>> {
         val raw = sbobEvidence?.optObject("connectProtocols", "ProfileDocument v1") ?: return emptyMap()
@@ -160,6 +194,7 @@ internal object ProfileDocumentParser {
                     fileName = f.optString("fileName", "ProfileDocument v1"),
                     lineNumber = f.optInt("lineNumber", "ProfileDocument v1") ?: -1,
                     bytecodeIndex = bci,
+                    descriptor = f.optString("descriptor", "ProfileDocument v1")?.takeIf(String::isNotBlank),
                 )
             }.orEmpty()
 

@@ -445,7 +445,7 @@ internal object SubprocessProfileRunner {
                 }
             }
 
-    private fun buildResult(
+    internal fun buildResult(
         outcome: SandboxedProcessOutcome,
         options: SubprocessProfileOptions,
         collection: SubprocessCollectionResult,
@@ -454,6 +454,12 @@ internal object SubprocessProfileRunner {
     ): ProfilingResult<SandboxedProcessOutcome> {
         val extraWarnings = buildList {
             addAll(collection.warnings)
+            if (collection.stackOriginCounts.tornOrUnavailable > 0) {
+                add(
+                    "JVMTI stack-slot capture degraded: torn_or_unavailable=${collection.stackOriginCounts.tornOrUnavailable}; " +
+                        "Java stack attribution is incomplete",
+                )
+            }
             if (timedOut) {
                 add("profiled subprocess timed out after ${options.timeout}; evidence is incomplete")
             }
@@ -474,7 +480,19 @@ internal object SubprocessProfileRunner {
                 landlockAbi = if (Platform.isLinux) Platform.featureSnapshot.matrix.landlockAbiVersion else null,
                 ioUringDisabled = options.ioUringMode == SubprocessIoUringMode.DENY,
             )
-        val drainComplete = collection.drainComplete && !timedOut && !drainGraceExpired && !collection.truncatedByLimit
+        val missingBootstrap =
+            options.jvmtiStackSlotAgent != null &&
+                collection.warnings.any { it.contains("bootstrap file was never published") }
+        val stackSlotHealthy =
+            (collection.saturationStats?.hasOverflow() != true) &&
+                (collection.stackOriginCounts.tornOrUnavailable == 0) &&
+                !missingBootstrap
+        val drainComplete =
+            collection.drainComplete &&
+                !timedOut &&
+                !drainGraceExpired &&
+                !collection.truncatedByLimit &&
+                stackSlotHealthy
         val stacks = if (collection.stackProfile.isNotEmpty()) StackAttribution.CAPTURED else StackAttribution.SKIPPED
         val coverage =
             ProfilingCoverage.inferSubprocess(

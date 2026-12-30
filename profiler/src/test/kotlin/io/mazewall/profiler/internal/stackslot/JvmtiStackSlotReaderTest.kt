@@ -134,7 +134,7 @@ class JvmtiStackSlotReaderTest {
         buf.putInt(JvmtiStackSlotReader.SLOT_TID_OFFSET, tid)
         buf.putInt(JvmtiStackSlotReader.SLOT_FLAGS_OFFSET, flags)
         buf.putLong(JvmtiStackSlotReader.SLOT_INVOCATION_ID_OFFSET, invocationId)
-        buf.putLong(JvmtiStackSlotReader.SLOT_SYMBOL_GEN_OFFSET, 1L)
+        buf.putLong(TEST_SLOT_SYMBOL_GEN_OFFSET, 1L)
         buf.putLong(JvmtiStackSlotReader.SLOT_PRIMARY_OPERAND_OFFSET, primaryOperand)
         buf.putInt(JvmtiStackSlotReader.SLOT_BINDING_KIND_OFFSET, bindingKind)
         buf.putInt(JvmtiStackSlotReader.SLOT_DEPTH_OFFSET, frames.size)
@@ -485,7 +485,21 @@ class JvmtiStackSlotReaderTest {
         val reader = testReader(bootstrap, throwingMemory)
         val res = NativeArena.ofConfined().use { with(it) { reader.read(Tid(10)) } }
         assertIs<StackSlotReadResult.TornOrUnavailable>(res)
-        assertTrue(res.reason.startsWith("vm_read_failed:"), "unexpected reason: ${res.reason}")
+        assertTrue(res.reason.startsWith("ptrace_denied:"), "unexpected reason: ${res.reason}")
+
+        val esrchMemory =
+            object : ProfilerMemoryReader {
+                context(arena: NativeArena)
+                override fun readBytes(
+                    tid: Tid,
+                    remoteAddr: Long,
+                    len: Int,
+                ): ByteArray? = throw NativeSyscallException(errno = 3, message = "process_vm_readv")
+            }
+        val esrchReader = testReader(bootstrap, esrchMemory)
+        val esrchRes = NativeArena.ofConfined().use { with(it) { esrchReader.read(Tid(10)) } }
+        assertIs<StackSlotReadResult.TornOrUnavailable>(esrchRes)
+        assertTrue(esrchRes.reason.startsWith("vm_read_failed:"), "unexpected reason: ${esrchRes.reason}")
 
         val illegalStateMemory =
             object : ProfilerMemoryReader {
@@ -878,7 +892,41 @@ class JvmtiStackSlotReaderTest {
         assertIs<StackSlotReadResult.TornOrUnavailable>(regressed)
     }
 
+    @Test
+    fun `readSaturationStats returns null when child tid is absent or starttime mismatches`(
+        @TempDir tempDir: Path,
+    ) {
+        val bootstrap = writeBootstrapFile(tempDir)
+        val memory = FakeMemoryReader()
+        memory.map(TIDS_DIR_ADDR, buildTidDir(highWater = 1, tidsBySlot = mapOf(0 to 99)))
+        memory.map(SLOTS_ADDR, buildSlot(seq = 2L, tid = 99, flags = JvmtiStackSlotReader.MW_SLOT_FLAG_ACTIVE))
+        memory.map(DICT_ADDR, buildDict(entries = emptyList(), slotOverflows = 3))
+
+        var starttime = 100L
+        val reader =
+            testReader(
+                bootstrap,
+                memory,
+                starttimeProvider = { starttime },
+                taskExistsProvider = { pid, tid -> pid == 1234 && tid == 99 },
+            )
+        reader.bindTargetProcess(targetPid = 1234, expectedStarttimeTicks = 100L)
+        assertIs<StackSlotReadResult.Captured>(NativeArena.ofConfined().use { with(it) { reader.read(Tid(99)) } })
+
+        // Absent child tid must return null without issuing a memory read
+        memory.clearLog()
+        assertNull(NativeArena.ofConfined().use { with(it) { reader.readSaturationStats(Tid(5555)) } })
+        assertTrue(memory.readLog.isEmpty())
+
+        // Starttime mismatch must return null without issuing a memory read
+        starttime = 999L
+        memory.clearLog()
+        assertNull(NativeArena.ofConfined().use { with(it) { reader.readSaturationStats(Tid(99)) } })
+        assertTrue(memory.readLog.isEmpty())
+    }
+
     private companion object {
+        private const val TEST_SLOT_SYMBOL_GEN_OFFSET = 24
         private const val SLOTS_ADDR = 0x1000_0000L
         private const val DICT_ADDR = 0x2000_0000L
         private const val TIDS_DIR_ADDR = 0x3000_0000L

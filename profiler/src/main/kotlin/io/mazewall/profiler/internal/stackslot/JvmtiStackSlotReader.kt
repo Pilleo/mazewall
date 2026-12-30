@@ -1,5 +1,6 @@
 package io.mazewall.profiler.internal.stackslot
 
+import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.NativeSyscallException
@@ -120,19 +121,25 @@ internal class JvmtiStackSlotReader internal constructor(
 
     context(arena: NativeArena)
     fun readSaturationStats(tid: Tid): StackSlotSaturationStats? {
-        val header = bootstrap ?: return null
+        val targetPid = targetBinding?.pid
+        val header = bootstrap
+        if (header == null || (targetPid != null && !taskExistsProvider(targetPid, tid.value)) || verifyBoundStarttimeReason() != null) {
+            return null
+        }
         val dictHeader =
             when (val read = safeReadBytes(tid, header.dictAddr, DICT_HEADER_BYTES)) {
                 is VmReadOutcome.Data -> read.bytes.takeIf { it.size == DICT_HEADER_BYTES }
                 VmReadOutcome.Unavailable, is VmReadOutcome.Failed -> null
-            } ?: return null
-        val buf = ByteBuffer.wrap(dictHeader).order(ByteOrder.LITTLE_ENDIAN)
-        return StackSlotSaturationStats(
-            slotOverflows = buf.getInt(DICT_SLOT_OVERFLOW_OFFSET).toLong() and UINT32_MASK,
-            dictEntryOverflows = buf.getInt(DICT_ENTRY_OVERFLOW_OFFSET).toLong() and UINT32_MASK,
-            dictStringOverflows = buf.getInt(DICT_STRING_OVERFLOW_OFFSET).toLong() and UINT32_MASK,
-            truncatedFrames = buf.getInt(DICT_TRUNCATED_FRAME_OFFSET).toLong() and UINT32_MASK,
-        )
+            }
+        return dictHeader?.let { bytes ->
+            val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            StackSlotSaturationStats(
+                slotOverflows = buf.getInt(DICT_SLOT_OVERFLOW_OFFSET).toLong() and UINT32_MASK,
+                dictEntryOverflows = buf.getInt(DICT_ENTRY_OVERFLOW_OFFSET).toLong() and UINT32_MASK,
+                dictStringOverflows = buf.getInt(DICT_STRING_OVERFLOW_OFFSET).toLong() and UINT32_MASK,
+                truncatedFrames = buf.getInt(DICT_TRUNCATED_FRAME_OFFSET).toLong() and UINT32_MASK,
+            )
+        }
     }
 
     private fun verifyBoundStarttimeReason(): String? {
@@ -186,7 +193,12 @@ internal class JvmtiStackSlotReader internal constructor(
             val bytes = memoryReader.readBytes(tid, remoteAddr, len)
             if (bytes == null) VmReadOutcome.Unavailable else VmReadOutcome.Data(bytes)
         } catch (ex: NativeSyscallException) {
-            VmReadOutcome.Failed("vm_read_failed: ${ex.message ?: ex.errno}")
+            val detail = ex.message ?: ex.errno
+            if (ex.errno == NativeConstants.EPERM) {
+                VmReadOutcome.Failed("ptrace_denied: $detail")
+            } else {
+                VmReadOutcome.Failed("vm_read_failed: $detail")
+            }
         } catch (ex: IllegalStateException) {
             VmReadOutcome.Failed("vm_read_failed: ${ex.message ?: "IllegalStateException"}")
         }
@@ -224,12 +236,18 @@ internal class JvmtiStackSlotReader internal constructor(
         header: BootstrapHeader,
     ): SlotLookupOutcome {
         val expectedLen = TID_DIR_HEADER_BYTES + header.maxSlots * Int.SIZE_BYTES
+        val targetPid = targetBinding?.pid
         return when (val read = safeReadBytes(tid, header.tidsDirAddr, expectedLen)) {
             is VmReadOutcome.Failed -> SlotLookupOutcome.Failed(read.reason)
-            VmReadOutcome.Unavailable -> SlotLookupOutcome.Failed("tid directory unavailable")
+            VmReadOutcome.Unavailable ->
+                if (targetPid != null && !taskExistsProvider(targetPid, tid.value)) {
+                    SlotLookupOutcome.NotFound
+                } else {
+                    SlotLookupOutcome.Failed("tid directory unavailable")
+                }
             is VmReadOutcome.Data ->
                 if (read.bytes.size != expectedLen) {
-                    SlotLookupOutcome.Failed("tid directory unavailable")
+                    SlotLookupOutcome.Failed("tid directory short read: ${read.bytes.size}/$expectedLen")
                 } else {
                     lookupTidInDirectory(tid, header, read.bytes)
                 }
@@ -356,12 +374,23 @@ internal class JvmtiStackSlotReader internal constructor(
         val primaryOperand = buf.getLong(SLOT_PRIMARY_OPERAND_OFFSET)
         val rejectFlags =
             MW_SLOT_FLAG_CAPTURE_FAILED or MW_SLOT_FLAG_GENERATION_INVALID or MW_SLOT_FLAG_TRUNCATED or MW_SLOT_FLAG_DICT_OVERFLOW
+        val hasOverflowOrTruncation = (flags and (MW_SLOT_FLAG_TRUNCATED or MW_SLOT_FLAG_DICT_OVERFLOW)) != 0
         return when {
             (flags and MW_SLOT_FLAG_ACTIVE) == 0 -> StackSlotReadResult.Unknown
             (flags and MW_SLOT_FLAG_VIRTUAL_THREAD) != 0 -> StackSlotReadResult.VirtualThreadUnsupported
             (flags and rejectFlags) != 0 -> StackSlotReadResult.TornOrUnavailable("slot flags=0x${flags.toUInt().toString(HEX_RADIX)}")
             depth < 0 || depth > MAX_FRAMES -> StackSlotReadResult.TornOrUnavailable("invalid depth=$depth")
-            else -> decodeFrames(tid, header, buf, depth, buf.getLong(SLOT_INVOCATION_ID_OFFSET), bindingKind, primaryOperand)
+            else ->
+                decodeFrames(
+                    tid,
+                    header,
+                    buf,
+                    depth,
+                    buf.getLong(SLOT_INVOCATION_ID_OFFSET),
+                    bindingKind,
+                    primaryOperand,
+                    hasOverflowOrTruncation,
+                )
         }
     }
 
@@ -374,6 +403,7 @@ internal class JvmtiStackSlotReader internal constructor(
         invocationId: Long,
         bindingKind: SlotBindingKind,
         primaryOperand: Long,
+        hasOverflowOrTruncation: Boolean,
     ): StackSlotReadResult {
         val frames = ArrayList<StackSlotFrame>(depth)
         for (i in 0 until depth) {
@@ -387,7 +417,7 @@ internal class JvmtiStackSlotReader internal constructor(
                 }
             frames.add(StackSlotFrame(StackSlotBootstrapCodec.normalizeOwnerClassName(dictEntry.owner), dictEntry.name, dictEntry.descriptor, bci))
         }
-        return StackSlotReadResult.Captured(frames, invocationId, bindingKind, primaryOperand)
+        return StackSlotReadResult.Captured(frames, invocationId, bindingKind, primaryOperand, hasOverflowOrTruncation)
     }
 
     private fun slotAddress(
@@ -417,7 +447,6 @@ internal class JvmtiStackSlotReader internal constructor(
         internal const val SLOT_TID_OFFSET: Int = 8
         internal const val SLOT_FLAGS_OFFSET: Int = 12
         internal const val SLOT_INVOCATION_ID_OFFSET: Int = 16
-        internal const val SLOT_SYMBOL_GEN_OFFSET: Int = 24
         internal const val SLOT_PRIMARY_OPERAND_OFFSET: Int = 32
         internal const val SLOT_BINDING_KIND_OFFSET: Int = 40
         internal const val SLOT_DEPTH_OFFSET: Int = 44

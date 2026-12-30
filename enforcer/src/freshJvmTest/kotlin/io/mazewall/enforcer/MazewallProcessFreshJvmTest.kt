@@ -88,17 +88,17 @@ class MazewallProcessFreshJvmTest : BaseIntegrationTest() {
                     fail |= 4;
                 }
 
-                // 4. raw clone(CLONE_VM | CLONE_VFORK | SIGCHLD) must fail with ENOSYS.
+                // 4. raw clone(CLONE_VM | CLONE_VFORK | SIGCHLD) must fail with ENOSYS (one-shot listener closed) or EPERM (mediator still active before close).
                 errno = 0;
                 long clone_rc = syscall(SYS_clone, (unsigned long)(CLONE_VM | CLONE_VFORK | SIGCHLD), 0UL, 0UL, 0UL, 0UL);
-                if (clone_rc >= 0 || errno != ENOSYS) {
+                if (clone_rc >= 0 || (errno != ENOSYS && errno != EPERM)) {
                     fprintf(stderr, "clone_vfork_unexpected rc=%ld errno=%d\n", clone_rc, errno);
                     fail |= 8;
                 }
 
-                // 5. execve must fail with ENOSYS when extraExecutables is empty.
+                // 5. execve must fail with ENOSYS (one-shot listener closed) or EPERM (mediator still active before close) when extraExecutables is empty.
                 errno = 0;
-                if (execve("/bin/true", child_argv, environ) == 0 || errno != ENOSYS) {
+                if (execve("/bin/true", child_argv, environ) == 0 || (errno != ENOSYS && errno != EPERM)) {
                     fprintf(stderr, "execve_unexpected errno=%d\n", errno);
                     fail |= 16;
                 }

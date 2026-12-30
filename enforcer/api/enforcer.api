@@ -1735,14 +1735,15 @@ public final class io/mazewall/enforcer/api/execution/PinnedArtifactsManifest {
 	public static final field Companion Lio/mazewall/enforcer/api/execution/PinnedArtifactsManifest$Companion;
 	public static final field MAX_JSON_BYTES I
 	public static final field SCHEMA_V1 Ljava/lang/String;
-	public fun <init> (Ljava/lang/String;Lio/mazewall/enforcer/api/execution/LiveCorridorFrame;Ljava/nio/file/Path;Ljava/util/List;Ljava/util/List;Ljava/nio/file/Path;Ljava/nio/file/Path;)V
-	public synthetic fun <init> (Ljava/lang/String;Lio/mazewall/enforcer/api/execution/LiveCorridorFrame;Ljava/nio/file/Path;Ljava/util/List;Ljava/util/List;Ljava/nio/file/Path;Ljava/nio/file/Path;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Lio/mazewall/enforcer/api/execution/LiveCorridorFrame;Ljava/nio/file/Path;Ljava/util/List;Ljava/util/List;Ljava/nio/file/Path;Ljava/nio/file/Path;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/lang/String;Lio/mazewall/enforcer/api/execution/LiveCorridorFrame;Ljava/nio/file/Path;Ljava/util/List;Ljava/util/List;Ljava/nio/file/Path;Ljava/nio/file/Path;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
 	public static final fun fromJson (Ljava/lang/String;)Lio/mazewall/enforcer/api/execution/PinnedArtifactsManifest;
 	public final fun getClassPath ()Ljava/util/List;
 	public final fun getEntry ()Lio/mazewall/enforcer/api/execution/LiveCorridorFrame;
 	public final fun getLiveDir ()Ljava/nio/file/Path;
 	public final fun getModulePath ()Ljava/util/List;
+	public final fun getNativeAgents ()Ljava/util/List;
 	public final fun getReadRoot ()Ljava/nio/file/Path;
 	public final fun getSchema ()Ljava/lang/String;
 	public final fun getWriteRoot ()Ljava/nio/file/Path;
@@ -1751,6 +1752,7 @@ public final class io/mazewall/enforcer/api/execution/PinnedArtifactsManifest {
 	public final fun toJson ()Ljava/lang/String;
 	public fun toString ()Ljava/lang/String;
 	public final fun verifyFilesOnDisk ()V
+	public final fun verifyPinnedNativeAgent (Ljava/lang/String;Ljava/nio/file/Path;)V
 }
 
 public final class io/mazewall/enforcer/api/execution/PinnedArtifactsManifest$Companion {

@@ -435,6 +435,67 @@ class PinnedArtifactsManifestTest {
         }
     }
 
+    @Test
+    fun `nativeAgents round-trips enforces uniqueness and verifies pinned native agent paths and sha256`() {
+        val appJar = createFile("app-native.jar", "app-bytes")
+        val stackSlotSo = createFile("libmazewall_stack_slot.so", "stack-slot-v1")
+        val liveStackSo = createFile("libmazewall_live_stack.so", "live-stack-v1")
+        val probeSo = createFile("libmazewall_manifest_probe.so", "probe-v1")
+        val imposterSo = createFile("imposter.so", "stack-slot-v1")
+        val entry = LiveCorridorFrame.parse("com.example.App#run()V")
+
+        // Backward compatibility: legacy manifest without native_agents parses and verifyPinnedNativeAgent is a no-op
+        val legacyJson =
+            """{"schema":"mazewall-artifacts/v1","entry":"com.example.App#run()V","class_path":[{"role":"app","path":"$appJar","sha256":"${sha256(appJar)}"}]}"""
+        val legacy = PinnedArtifactsManifest.fromJson(legacyJson)
+        assertTrue(legacy.nativeAgents.isEmpty())
+        assertTrue("\"native_agents\"" !in legacy.toJson())
+        legacy.verifyPinnedNativeAgent("stack_slot_agent", imposterSo)
+
+        val pinned =
+            PinnedArtifactsManifest(
+                entry = entry,
+                classPath = listOf(PinnedManifestEntry("app", appJar, sha256(appJar))),
+                nativeAgents =
+                    listOf(
+                        PinnedManifestEntry("stack_slot_agent", stackSlotSo, sha256(stackSlotSo)),
+                        PinnedManifestEntry("live_stack_agent", liveStackSo, sha256(liveStackSo)),
+                        PinnedManifestEntry("manifest_probe_agent", probeSo, sha256(probeSo)),
+                    ),
+            )
+        val encoded = pinned.toJson()
+        assertTrue("\"native_agents\":" in encoded)
+        val decoded = PinnedArtifactsManifest.fromJson(encoded)
+        assertEquals(pinned, decoded)
+        assertEquals(pinned.hashCode(), decoded.hashCode())
+        assertTrue(decoded.toString().contains("nativeAgents="))
+        decoded.verifyFilesOnDisk()
+        decoded.verifyPinnedNativeAgent("stack_slot_agent", stackSlotSo)
+        decoded.verifyPinnedNativeAgent("live_stack_agent", liveStackSo)
+        decoded.verifyPinnedNativeAgent("manifest_probe_agent", probeSo)
+
+        // Role uniqueness across modulePath + classPath + nativeAgents
+        assertFailsWith<IllegalArgumentException> {
+            PinnedArtifactsManifest(
+                entry = entry,
+                classPath = listOf(PinnedManifestEntry("app", appJar, sha256(appJar))),
+                nativeAgents = listOf(PinnedManifestEntry("app", stackSlotSo, sha256(stackSlotSo))),
+            )
+        }
+
+        // Wrong path rejected even with identical contents
+        assertFailsWith<IllegalArgumentException> {
+            decoded.verifyPinnedNativeAgent("stack_slot_agent", imposterSo)
+        }
+
+        // Tampered .so rejected by both verifyFilesOnDisk and verifyPinnedNativeAgent
+        Files.writeString(stackSlotSo, "stack-slot-tampered")
+        assertFailsWith<IllegalArgumentException> { decoded.verifyFilesOnDisk() }
+        assertFailsWith<IllegalArgumentException> {
+            decoded.verifyPinnedNativeAgent("stack_slot_agent", stackSlotSo)
+        }
+    }
+
     private fun createFile(
         name: String,
         content: String,

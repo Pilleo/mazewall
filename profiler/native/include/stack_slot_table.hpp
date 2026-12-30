@@ -194,7 +194,8 @@ inline bool write_all_fd(int fd, const void* data, std::size_t len) noexcept {
 
 class StackSlotTable final {
 public:
-    StackSlotTable() noexcept {
+    explicit StackSlotTable(mw_stack_tid_dir_v3* external_tids_dir = nullptr) noexcept
+        : tids_dir_ptr_(external_tids_dir != nullptr ? external_tids_dir : &tids_dir_) {
         void* mapped = ::mmap(
             nullptr,
             kSlotsMappingBytes,
@@ -208,10 +209,10 @@ public:
             // Keep anonymous pages demand-paged (zero RSS until claimed).
             slots_ = static_cast<mw_stack_slot_v1*>(mapped);
         }
-        tids_dir_.high_water_slot.store(0u, std::memory_order_relaxed);
-        tids_dir_.reserved = 0u;
+        tids_dir_ptr_->high_water_slot.store(0u, std::memory_order_relaxed);
+        tids_dir_ptr_->reserved = 0u;
         for (uint32_t i = 0; i < kMaxSlots; ++i) {
-            tids_dir_.tids[i].store(0, std::memory_order_relaxed);
+            tids_dir_ptr_->tids[i].store(0, std::memory_order_relaxed);
         }
         dict_.entry_count.store(0u, std::memory_order_relaxed);
         dict_.string_bytes_used.store(0u, std::memory_order_relaxed);
@@ -234,8 +235,8 @@ public:
     [[nodiscard]] bool is_valid() const noexcept { return slots_ != nullptr; }
     [[nodiscard]] mw_stack_slot_v1* slots() noexcept { return slots_; }
     [[nodiscard]] const mw_stack_slot_v1* slots() const noexcept { return slots_; }
-    [[nodiscard]] mw_stack_tid_dir_v3* tids_dir() noexcept { return &tids_dir_; }
-    [[nodiscard]] const mw_stack_tid_dir_v3* tids_dir() const noexcept { return &tids_dir_; }
+    [[nodiscard]] mw_stack_tid_dir_v3* tids_dir() noexcept { return tids_dir_ptr_; }
+    [[nodiscard]] const mw_stack_tid_dir_v3* tids_dir() const noexcept { return tids_dir_ptr_; }
     [[nodiscard]] mw_stack_dict_v1* dict() noexcept { return &dict_; }
     [[nodiscard]] const mw_stack_dict_v1* dict() const noexcept { return &dict_; }
 
@@ -273,6 +274,10 @@ public:
         return symbol_generation_invalidated_.load(std::memory_order_acquire);
     }
 
+    [[nodiscard]] uint64_t odd_seq_bailout_count() const noexcept {
+        return odd_seq_bailouts_.load(std::memory_order_acquire);
+    }
+
     void record_truncated_frame() noexcept {
         dict_.truncated_frame_count.fetch_add(1u, std::memory_order_relaxed);
     }
@@ -288,7 +293,7 @@ public:
         b.slot_stride = static_cast<uint32_t>(sizeof(mw_stack_slot_v1));
         b.dict_bytes = static_cast<uint32_t>(sizeof(mw_stack_dict_v1));
         b.generation = current_symbol_generation();
-        b.tids_dir_addr = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&tids_dir_));
+        b.tids_dir_addr = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(tids_dir_ptr_));
         b.reserved = 0u;
         return b;
     }
@@ -297,12 +302,12 @@ public:
         if (slots_ == nullptr || tid <= 0) {
             return nullptr;
         }
-        if (hint < kMaxSlots && tids_dir_.tids[hint].load(std::memory_order_acquire) == tid) {
+        if (hint < kMaxSlots && tids_dir_ptr_->tids[hint].load(std::memory_order_acquire) == tid) {
             return &slots_[hint];
         }
-        const uint32_t limit = std::min(tids_dir_.high_water_slot.load(std::memory_order_acquire), kMaxSlots);
+        const uint32_t limit = std::min(tids_dir_ptr_->high_water_slot.load(std::memory_order_acquire), kMaxSlots);
         for (uint32_t i = 0; i < limit; ++i) {
-            if (tids_dir_.tids[i].load(std::memory_order_acquire) == tid) {
+            if (tids_dir_ptr_->tids[i].load(std::memory_order_acquire) == tid) {
                 return &slots_[i];
             }
         }
@@ -343,28 +348,28 @@ public:
         // Claim an unused slot in the dense TID directory (0 -> -1 -> tid)
         // so unused pages in slots_[] are never faulted.
         for (uint32_t i = 0; i < kMaxSlots; ++i) {
-            if (tids_dir_.tids[i].load(std::memory_order_relaxed) != 0) {
+            if (tids_dir_ptr_->tids[i].load(std::memory_order_relaxed) != 0) {
                 continue;
             }
             int32_t expected = 0;
-            if (tids_dir_.tids[i].compare_exchange_strong(
+            if (tids_dir_ptr_->tids[i].compare_exchange_strong(
                     expected,
                     -1,
                     std::memory_order_acq_rel,
                     std::memory_order_relaxed)) {
                 slot_meta_[i] = {};
-                clear_slot(slots_[i]);
+                clear_slot(slots_[i], &odd_seq_bailouts_);
                 slots_[i].tid.store(tid, std::memory_order_release);
                 const uint32_t target_hw = i + 1u;
-                uint32_t hw = tids_dir_.high_water_slot.load(std::memory_order_relaxed);
+                uint32_t hw = tids_dir_ptr_->high_water_slot.load(std::memory_order_relaxed);
                 while (hw < target_hw &&
-                       !tids_dir_.high_water_slot.compare_exchange_weak(
+                       !tids_dir_ptr_->high_water_slot.compare_exchange_weak(
                            hw,
                            target_hw,
                            std::memory_order_acq_rel,
                            std::memory_order_relaxed)) {
                 }
-                tids_dir_.tids[i].store(tid, std::memory_order_release);
+                tids_dir_ptr_->tids[i].store(tid, std::memory_order_release);
                 return &slots_[i];
             }
         }
@@ -380,10 +385,18 @@ public:
             const uint32_t idx = index_of(slot);
             if (idx < kMaxSlots) {
                 slot_meta_[idx] = {};
-                clear_slot(*slot);
+                clear_slot(*slot, &odd_seq_bailouts_);
                 slot->tid.store(0, std::memory_order_release);
-                tids_dir_.tids[idx].store(0, std::memory_order_release);
+                tids_dir_ptr_->tids[idx].store(0, std::memory_order_release);
             }
+        }
+    }
+
+    void clear_tids_dir() noexcept {
+        const uint32_t limit = std::min(tids_dir_ptr_->high_water_slot.load(std::memory_order_acquire), kMaxSlots);
+        tids_dir_ptr_->high_water_slot.store(0u, std::memory_order_release);
+        for (uint32_t i = 0; i < limit; ++i) {
+            tids_dir_ptr_->tids[i].store(0, std::memory_order_release);
         }
     }
 
@@ -401,15 +414,19 @@ public:
         uint32_t binding_kind,
         const mw_stack_slot_frame_v1* frames,
         uint32_t depth,
-        uint64_t primary_operand = 0u) noexcept {
+        uint64_t primary_operand = 0u,
+        std::atomic<uint64_t>* odd_seq_bailouts = nullptr) noexcept {
         const uint64_t s = slot.seq.load(std::memory_order_relaxed);
         if ((s & 1u) != 0u) {
+            if (odd_seq_bailouts != nullptr) {
+                odd_seq_bailouts->fetch_add(1u, std::memory_order_relaxed);
+            }
             return;
         }
         const uint32_t clamped_depth = (depth > kMaxFrames) ? kMaxFrames : depth;
         const uint64_t odd = s + 1u;
 
-        slot.seq.store(odd, std::memory_order_relaxed);
+        slot.seq.store(odd, std::memory_order_release);
         std::atomic_thread_fence(std::memory_order_acq_rel);
         std::atomic_signal_fence(std::memory_order_acq_rel);
 
@@ -430,8 +447,31 @@ public:
         slot.seq.store(odd + 1u, std::memory_order_release);
     }
 
-    static void clear_slot(mw_stack_slot_v1& slot) noexcept {
-        publish_slot(slot, 0u, 0u, 0u, MW_BINDING_UNKNOWN, nullptr, 0u, 0u);
+    static void clear_slot(
+        mw_stack_slot_v1& slot,
+        std::atomic<uint64_t>* odd_seq_bailouts = nullptr) noexcept {
+        publish_slot(slot, 0u, 0u, 0u, MW_BINDING_UNKNOWN, nullptr, 0u, 0u, odd_seq_bailouts);
+    }
+
+    void publish_slot_tracked(
+        mw_stack_slot_v1& slot,
+        uint32_t flags,
+        uint64_t invocation_id,
+        uint64_t symbol_generation,
+        uint32_t binding_kind,
+        const mw_stack_slot_frame_v1* frames,
+        uint32_t depth,
+        uint64_t primary_operand = 0u) noexcept {
+        publish_slot(
+            slot,
+            flags,
+            invocation_id,
+            symbol_generation,
+            binding_kind,
+            frames,
+            depth,
+            primary_operand,
+            &odd_seq_bailouts_);
     }
 
     // Append-only dictionary interning under mutex.
@@ -599,7 +639,7 @@ public:
                     snapshot_slot(*slot_, saved_);
                     has_saved_ = true;
                 }
-                clear_slot(*slot_);
+                clear_slot(*slot_, &table_->odd_seq_bailouts_);
             }
 
             const bool exceeded = (meta->nesting_depth >= kMaxNestingDepth);
@@ -637,7 +677,7 @@ public:
 
             if (has_saved_) {
                 if (shutting_down_ != nullptr && shutting_down_->load(std::memory_order_acquire)) {
-                    clear_slot(*slot_);
+                    clear_slot(*slot_, (table_ != nullptr) ? &table_->odd_seq_bailouts_ : nullptr);
                 } else {
                     const uint64_t current_gen =
                         (table_ != nullptr) ? table_->current_symbol_generation() : saved_.symbol_generation;
@@ -652,14 +692,15 @@ public:
                         *slot_,
                         restored_flags,
                         saved_.invocation_id,
-                        current_gen,
+                        saved_.symbol_generation,
                         saved_.binding_kind,
                         saved_.frames,
                         saved_.depth,
-                        saved_.primary_operand);
+                        saved_.primary_operand,
+                        (table_ != nullptr) ? &table_->odd_seq_bailouts_ : nullptr);
                 }
             } else if (meta == nullptr || meta->nesting_depth == 0u) {
-                clear_slot(*slot_);
+                clear_slot(*slot_, (table_ != nullptr) ? &table_->odd_seq_bailouts_ : nullptr);
             }
 
             has_saved_ = false;
@@ -685,12 +726,14 @@ public:
 private:
     mw_stack_slot_v1* slots_{nullptr};
     alignas(64) mw_stack_tid_dir_v3 tids_dir_{};
+    mw_stack_tid_dir_v3* tids_dir_ptr_{&tids_dir_};
     // Process-private sidecar outside slots_[] (invisible to process_vm_readv).
     SlotNestingMeta slot_meta_[kMaxSlots]{};
     mw_stack_dict_v1 dict_{};
     std::atomic<uint64_t> invocation_counter_{0u};
     std::atomic<uint64_t> symbol_generation_{1u};
     std::atomic<bool> symbol_generation_invalidated_{false};
+    std::atomic<uint64_t> odd_seq_bailouts_{0u};
     std::mutex dict_mutex_;
     std::unordered_map<std::string, uint32_t> dict_index_;
 };

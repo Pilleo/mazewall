@@ -67,6 +67,58 @@ class ArtifactsLockCommandTest {
     }
 
     @Test
+    fun `pins repeatable native-agent entries and rejects duplicate roles`() {
+        val appJar = compileFixtureJar("app-native-lock.jar")
+        val stackSlotSo = Files.writeString(tempDir.resolve("libmazewall_stack_slot.so"), "slot-bytes")
+        val liveStackSo = Files.writeString(tempDir.resolve("libmazewall_live_stack.so"), "live-bytes")
+        val outManifest = tempDir.resolve("pinned-native-artifacts.json")
+        val stdout = ByteArrayOutputStream()
+
+        val exit =
+            ArtifactsLockCommand.execute(
+                listOf(
+                    "--entry",
+                    "com.example.lock.LockFixture#readFile(Ljava/nio/file/Path;)[B",
+                    "--class-jar",
+                    "app=$appJar",
+                    "--native-agent",
+                    "stack_slot_agent=$stackSlotSo",
+                    "--native-agent",
+                    "live_stack_agent=$liveStackSo",
+                    "--out",
+                    outManifest.toString(),
+                ),
+                stdout = PrintStream(stdout, true, StandardCharsets.UTF_8),
+            )
+        assertEquals(0, exit)
+        assertTrue(stdout.toString(StandardCharsets.UTF_8).contains("native_agents=2"))
+
+        val loaded = PinnedArtifactsManifest.load(outManifest)
+        loaded.verifyFilesOnDisk()
+        assertEquals(2, loaded.nativeAgents.size)
+        assertEquals(sha256(stackSlotSo), loaded.nativeAgents[0].sha256)
+        assertEquals(sha256(liveStackSo), loaded.nativeAgents[1].sha256)
+        assertTrue(Files.readString(outManifest).contains("\"native_agents\""))
+
+        val dupOut = tempDir.resolve("dup-native-artifacts.json")
+        assertFailsWith<IllegalArgumentException> {
+            ArtifactsLockCommand.execute(
+                listOf(
+                    "--entry",
+                    "com.example.lock.LockFixture#readFile(Ljava/nio/file/Path;)[B",
+                    "--class-jar",
+                    "app=$appJar",
+                    "--native-agent",
+                    "app=$stackSlotSo",
+                    "--out",
+                    dupOut.toString(),
+                ),
+            )
+        }
+        assertFalse(Files.exists(dupOut))
+    }
+
+    @Test
     fun `fails closed when entry is missing or duplicate role or output exists`() {
         val appJar = compileFixtureJar("app-fail.jar")
         val outManifest = tempDir.resolve("fail-artifacts.json")

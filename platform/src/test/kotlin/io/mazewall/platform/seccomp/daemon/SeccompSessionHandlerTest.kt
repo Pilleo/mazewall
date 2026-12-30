@@ -495,6 +495,163 @@ class SeccompSessionHandlerTest {
         handler.closeWithResult()
     }
 
+    @Test
+    fun `concurrent handler keeps listener armed until full and finishes fast notification while slow awaits`() {
+        val receivedIds = ArrayDeque(listOf(1L, 2L))
+        val repliedIds = mutableListOf<Long>()
+        var slowReady = false
+        var socketClosedOnShutdown = false
+        val engine = MockNativeEngine().apply {
+            onIoctl = { _, command, buffer ->
+                when (command) {
+                    IoctlCommand.SECCOMP_IOCTL_NOTIF_RECV.code -> {
+                        val id = receivedIds.removeFirstOrNull()
+                        if (id != null) {
+                            buffer.writeLong(Layouts.SECCOMP_NOTIF_ID_OFFSET, id)
+                            LinuxNative.SyscallResult.Success(0L)
+                        } else {
+                            LinuxNative.SyscallResult.Error(NativeConstants.EAGAIN, -1L)
+                        }
+                    }
+                    IoctlCommand.SECCOMP_IOCTL_NOTIF_SEND.code -> {
+                        repliedIds += buffer.readLong(Layouts.SECCOMP_NOTIF_RESP_ID_OFFSET)
+                        LinuxNative.SyscallResult.Success(0L)
+                    }
+                    else -> error("unexpected ioctl command: $command")
+                }
+            }
+        }
+        val handler = SeccompSessionHandler(
+            socketFd = TestFileDescriptors.replace<FileDescriptorRole.UnixSocket>(10),
+            listenerFd = TestFileDescriptors.replace<FileDescriptorRole.SeccompNotif>(11),
+            notifHandler = object : SeccompNotifHandler {
+                override val maxConcurrentNotifications: Int = 2
+
+                context(arena: NativeArena)
+                override fun beginNotification(
+                    notif: ManagedSegment,
+                    resp: ManagedSegment,
+                    listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
+                    socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+                    deadline: Deadline,
+                ): NotificationWork {
+                    val id = notif.readLong(Layouts.SECCOMP_NOTIF_ID_OFFSET)
+                    return object : NotificationWork {
+                        context(arena: NativeArena)
+                        override fun poll(): NotificationProgress =
+                            if (id == 1L && !slowReady) {
+                                NotificationProgress.Await
+                            } else {
+                                NotificationProgress.Ready(
+                                    reply = {
+                                        UserNotifReply.encodeContinue(resp, id)
+                                        UserNotifReply.send(engine.raw, listenerFd, resp)
+                                    },
+                                    result = NotifResult.HANDLED,
+                                )
+                            }
+                    }
+                }
+            },
+            engine = engine,
+            socketManager = recordingSocketManager { socketClosedOnShutdown = true },
+        )
+
+        handler.retireAfter {
+            NativeArena.ofConfined().use { arena ->
+                val pollFds = arena.allocate(Layouts.POLLFD_SIZE * 2)
+                val listener = PollFdSegment.of(pollFds.asSlice(0L, Layouts.POLLFD_SIZE))
+                val socket = PollFdSegment.of(pollFds.asSlice(Layouts.POLLFD_SIZE, Layouts.POLLFD_SIZE))
+                listener.setFd(11)
+                socket.setFd(10)
+
+                // Notification 1 arrives and awaits; listener stays armed because 1 < 2.
+                listener.setRevents(NativeConstants.POLLIN)
+                socket.setRevents(NativeConstants.POLLHUP)
+                assertEquals(LoopAction.Continue, with(arena) { handler.handleActiveListener(pollFds) })
+                assertEquals(11, listener.getFd())
+                assertTrue(repliedIds.isEmpty())
+                assertFalse(handler.isTerminated)
+
+                // Notification 2 arrives while 1 is pending, completes immediately, and listener stays armed.
+                listener.setRevents(NativeConstants.POLLIN)
+                assertEquals(LoopAction.Continue, with(arena) { handler.handleActiveListener(pollFds) })
+                assertEquals(listOf(2L), repliedIds)
+                assertEquals(11, listener.getFd())
+                assertFalse(handler.isTerminated, "control socket must not be processed while notification 1 is pending")
+
+                // Notification 1 becomes ready; once both complete, control socket HUP terminates the session.
+                slowReady = true
+                listener.setRevents(0)
+                assertEquals(LoopAction.Break, with(arena) { handler.handleActiveListener(pollFds) })
+                assertEquals(listOf(2L, 1L), repliedIds)
+                assertTrue(handler.isTerminated)
+                assertFalse(socketClosedOnShutdown)
+            }
+        }
+    }
+
+    @Test
+    fun `close denies all concurrent pending notifications`() {
+        val receivedIds = ArrayDeque(listOf(10L, 11L))
+        val deniedIds = mutableListOf<Long>()
+        val engine = MockNativeEngine().apply {
+            onIoctl = { _, command, buffer ->
+                when (command) {
+                    IoctlCommand.SECCOMP_IOCTL_NOTIF_RECV.code -> {
+                        buffer.writeLong(Layouts.SECCOMP_NOTIF_ID_OFFSET, receivedIds.removeFirst())
+                        LinuxNative.SyscallResult.Success(0L)
+                    }
+                    IoctlCommand.SECCOMP_IOCTL_NOTIF_SEND.code -> {
+                        deniedIds += buffer.readLong(Layouts.SECCOMP_NOTIF_RESP_ID_OFFSET)
+                        LinuxNative.SyscallResult.Success(0L)
+                    }
+                    else -> error("unexpected ioctl command: $command")
+                }
+            }
+        }
+        val handler = SeccompSessionHandler(
+            socketFd = TestFileDescriptors.replace<FileDescriptorRole.UnixSocket>(10),
+            listenerFd = TestFileDescriptors.replace<FileDescriptorRole.SeccompNotif>(11),
+            notifHandler = object : SeccompNotifHandler {
+                override val maxConcurrentNotifications: Int = 2
+
+                context(arena: NativeArena)
+                override fun beginNotification(
+                    notif: ManagedSegment,
+                    resp: ManagedSegment,
+                    listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
+                    socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+                    deadline: Deadline,
+                ): NotificationWork =
+                    object : NotificationWork {
+                        context(arena: NativeArena)
+                        override fun poll(): NotificationProgress = NotificationProgress.Await
+                    }
+            },
+            engine = engine,
+            socketManager = recordingSocketManager {},
+        )
+
+        NativeArena.ofConfined().use { arena ->
+            val pollFds = arena.allocate(Layouts.POLLFD_SIZE * 2)
+            val listener = PollFdSegment.of(pollFds.asSlice(0L, Layouts.POLLFD_SIZE))
+            listener.setFd(11)
+            PollFdSegment.of(pollFds.asSlice(Layouts.POLLFD_SIZE, Layouts.POLLFD_SIZE)).setFd(10)
+
+            listener.setRevents(NativeConstants.POLLIN)
+            assertEquals(LoopAction.Continue, with(arena) { handler.handleActiveListener(pollFds) })
+            assertEquals(11, listener.getFd())
+
+            listener.setRevents(NativeConstants.POLLIN)
+            assertEquals(LoopAction.Continue, with(arena) { handler.handleActiveListener(pollFds) })
+            assertEquals(-1, listener.getFd(), "listener must be disarmed when maxConcurrentNotifications is reached")
+        }
+
+        assertEquals(SeccompCleanupOutcome.Complete, handler.closeWithResult())
+        assertEquals(listOf(10L, 11L), deniedIds)
+    }
+
     private fun recordingSocketManager(onClose: () -> Unit): SocketManager =
         object : SocketManager {
         override fun createUnixServer(socketPath: String) = error("unused")

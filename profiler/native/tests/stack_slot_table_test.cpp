@@ -285,8 +285,10 @@ void test_odd_seq_reentrancy_refusal() {
     const uint64_t odd_seq = slot->seq.load(std::memory_order_acquire) + 1u;
     slot->seq.store(odd_seq, std::memory_order_release);
 
-    // publish_slot must refuse to overwrite or flip odd seq back to even.
-    StackSlotTable::publish_slot(*slot, 0u, 999u, 2u, MW_BINDING_CONNECT0, nullptr, 0u, 0x2222ULL);
+    // publish_slot must refuse to overwrite or flip odd seq back to even and increment bailout counter.
+    assert(table.odd_seq_bailout_count() == 0u);
+    table.publish_slot_tracked(*slot, 0u, 999u, 2u, MW_BINDING_CONNECT0, nullptr, 0u, 0x2222ULL);
+    assert(table.odd_seq_bailout_count() == 1u);
     assert(slot->seq.load(std::memory_order_acquire) == odd_seq);
     assert(slot->flags == MW_SLOT_FLAG_ACTIVE);
     assert(slot->invocation_id == 55u);
@@ -617,7 +619,7 @@ void test_nested_generation_bump_and_invalidation_latch_and_shutdown() {
 
             assert((slot->flags & MW_SLOT_FLAG_ACTIVE) != 0u);
             assert((slot->flags & MW_SLOT_FLAG_GENERATION_INVALID) != 0u);
-            assert(slot->symbol_generation == table.current_symbol_generation());
+            assert(slot->symbol_generation == gen0);
             assert(slot->invocation_id == 2001u);
             assert(slot->depth == 1u);
             assert(slot->frames[0].method_entry_id == 42u);

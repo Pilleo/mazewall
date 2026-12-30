@@ -25,6 +25,8 @@ public enum class SeccompStreamEnd { PRODUCER_EXIT, PASS_THROUGH }
  */
 @io.mazewall.platform.lifecycle.MazewallInternal
 public interface SeccompNotifHandler {
+    public val maxConcurrentNotifications: Int get() = 1
+
     public fun endStream(reason: SeccompStreamEnd): Unit = Unit
 
     context(arena: NativeArena)

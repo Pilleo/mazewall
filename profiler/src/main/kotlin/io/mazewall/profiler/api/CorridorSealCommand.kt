@@ -116,6 +116,8 @@ public object CorridorSealCommand {
         require(request.probeAgent.isAbsolute && Files.isRegularFile(request.probeAgent, LinkOption.NOFOLLOW_LINKS)) {
             "Probe agent must be an existing absolute regular file: ${request.probeAgent}"
         }
+        manifest.verifyPinnedNativeAgent("live_stack_agent", request.targetAgent)
+        manifest.verifyPinnedNativeAgent("manifest_probe_agent", request.probeAgent)
         validateClosedGrammar(manifest, request)
 
         val planBytes = CorridorCliFiles.readBoundedRegularFile(request.planPath, LiveCorridorPlan.MAX_JSON_BYTES, "Corridor plan")

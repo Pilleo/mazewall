@@ -139,6 +139,114 @@ class SubprocessProfileRunnerTest {
         assertTrue(SubprocessUserNotifCollector.isPrimaryOperandCompatible(SlotBindingKind.Open0, tbiPtr, Syscall.OPENAT2, openat2Cwd))
         assertTrue(SubprocessUserNotifCollector.isPrimaryOperandCompatible(SlotBindingKind.Openat0, tbiPtr, Syscall.OPENAT2, openat2Dirfd))
         assertFalse(SubprocessUserNotifCollector.isPrimaryOperandCompatible(SlotBindingKind.Open0, 0x9999L, Syscall.OPENAT2, openat2Cwd))
+
+        // NIO mutator primary_operand validation (non-at = arg 0; *at/*at2 = arg 1)
+        val ptr = 0x7FFF_5555L
+        val unlink = notif(Syscall.UNLINK, ptr)
+        val unlinkat = notif(Syscall.UNLINKAT, NativeConstants.AT_FDCWD.toLong(), ptr, 0L)
+        val mkdir = notif(Syscall.MKDIR, ptr, 0x1EDL)
+        val mkdirat = notif(Syscall.MKDIRAT, 3L, ptr, 0x1EDL)
+        val rmdir = notif(Syscall.RMDIR, ptr)
+        val rename = notif(Syscall.RENAME, ptr, 0x8888L)
+        val renameat = notif(Syscall.RENAMEAT, 3L, ptr, 4L, 0x8888L)
+        val renameat2 = notif(Syscall.RENAMEAT2, 3L, ptr, 4L, 0x8888L, 0L)
+        val chmod = notif(Syscall.CHMOD, ptr, 0x1A4L)
+        val fchmodat = notif(Syscall.FCHMODAT, 3L, ptr, 0x1A4L)
+        val fchmodat2 = notif(Syscall.FCHMODAT2, 3L, ptr, 0x1A4L, 0L)
+
+        assertTrue(SubprocessUserNotifCollector.isPrimaryOperandCompatible(SlotBindingKind.Unlink0, ptr, Syscall.UNLINK, unlink))
+        assertFalse(SubprocessUserNotifCollector.isPrimaryOperandCompatible(SlotBindingKind.Unlink0, 0L, Syscall.UNLINK, unlink))
+        assertTrue(SubprocessUserNotifCollector.isPrimaryOperandCompatible(SlotBindingKind.Unlinkat0, ptr, Syscall.UNLINKAT, unlinkat))
+        assertFalse(SubprocessUserNotifCollector.isPrimaryOperandCompatible(SlotBindingKind.Unlinkat0, 0x9999L, Syscall.UNLINKAT, unlinkat))
+        assertTrue(SubprocessUserNotifCollector.isPrimaryOperandCompatible(SlotBindingKind.Mkdir0, ptr, Syscall.MKDIR, mkdir))
+        assertTrue(SubprocessUserNotifCollector.isPrimaryOperandCompatible(SlotBindingKind.Mkdir0, ptr, Syscall.MKDIRAT, mkdirat))
+        assertTrue(SubprocessUserNotifCollector.isPrimaryOperandCompatible(SlotBindingKind.Rmdir0, ptr, Syscall.RMDIR, rmdir))
+        assertTrue(SubprocessUserNotifCollector.isPrimaryOperandCompatible(SlotBindingKind.Rmdir0, ptr, Syscall.UNLINKAT, unlinkat))
+        assertTrue(SubprocessUserNotifCollector.isPrimaryOperandCompatible(SlotBindingKind.Rename0, ptr, Syscall.RENAME, rename))
+        assertTrue(SubprocessUserNotifCollector.isPrimaryOperandCompatible(SlotBindingKind.Rename0, ptr, Syscall.RENAMEAT, renameat))
+        assertTrue(SubprocessUserNotifCollector.isPrimaryOperandCompatible(SlotBindingKind.Renameat0, ptr, Syscall.RENAMEAT2, renameat2))
+        assertTrue(SubprocessUserNotifCollector.isPrimaryOperandCompatible(SlotBindingKind.Chmod0, ptr, Syscall.CHMOD, chmod))
+        assertTrue(SubprocessUserNotifCollector.isPrimaryOperandCompatible(SlotBindingKind.Chmod0, ptr, Syscall.FCHMODAT, fchmodat))
+        assertTrue(SubprocessUserNotifCollector.isPrimaryOperandCompatible(SlotBindingKind.Chmod0, ptr, Syscall.FCHMODAT2, fchmodat2))
+        assertFalse(SubprocessUserNotifCollector.isPrimaryOperandCompatible(SlotBindingKind.Chmod0, 0L, Syscall.FCHMODAT2, fchmodat2))
+    }
+
+    @Test
+    fun `buildResult marks coverage incomplete and warns on saturation, torn reads, or missing bootstrap`() {
+        val outcome =
+            io.mazewall.profiler.api.SandboxedProcessOutcome(
+                exitCode = 0,
+                timedOut = false,
+                stdout = ByteArray(0),
+                stderr = ByteArray(0),
+                stdoutTruncated = false,
+                stderrTruncated = false,
+            )
+        val baseOptions =
+            io.mazewall.profiler.api.SubprocessProfileOptions
+                .defaults()
+        val satResult =
+            SubprocessProfileRunner.buildResult(
+                outcome = outcome,
+                options = baseOptions,
+                collection =
+                    SubprocessCollectionResult(
+                        observations = emptyList(),
+                        droppedEvents = 0,
+                        drainComplete = true,
+                        deniedIoUringAttempts = 0,
+                        truncatedByLimit = false,
+                        warnings = emptyList(),
+                        saturationStats = StackSlotSaturationStats(slotOverflows = 1L),
+                    ),
+                timedOut = false,
+                drainGraceExpired = false,
+            )
+        assertFalse(satResult.coverage.integrity.complete)
+
+        val tornResult =
+            SubprocessProfileRunner.buildResult(
+                outcome = outcome,
+                options = baseOptions,
+                collection =
+                    SubprocessCollectionResult(
+                        observations = emptyList(),
+                        droppedEvents = 0,
+                        drainComplete = true,
+                        deniedIoUringAttempts = 0,
+                        truncatedByLimit = false,
+                        warnings = emptyList(),
+                        stackOriginCounts =
+                            io.mazewall.profiler.internal.stackslot
+                                .StackSlotOriginCounts(tornOrUnavailable = 2),
+                    ),
+                timedOut = false,
+                drainGraceExpired = false,
+            )
+        assertFalse(tornResult.coverage.integrity.complete)
+        assertTrue(tornResult.coverage.warnings.any { it.contains("torn_or_unavailable=2") })
+
+        val missingBootResult =
+            SubprocessProfileRunner.buildResult(
+                outcome = outcome,
+                options =
+                    io.mazewall.profiler.api.SubprocessProfileOptions
+                        .builder()
+                        .jvmtiStackSlotAgent(Path.of("/tmp/fake-agent.so"))
+                        .build(),
+                collection =
+                    SubprocessCollectionResult(
+                        observations = emptyList(),
+                        droppedEvents = 0,
+                        drainComplete = true,
+                        deniedIoUringAttempts = 0,
+                        truncatedByLimit = false,
+                        warnings = listOf("JVMTI stack-slot bootstrap file was never published; Java stack attribution unavailable"),
+                    ),
+                timedOut = false,
+                drainGraceExpired = false,
+            )
+        assertFalse(missingBootResult.coverage.integrity.complete)
     }
 
     @Test
@@ -261,6 +369,7 @@ class SubprocessProfileRunnerTest {
         val partial = collector.snapshotPartialResult(drainComplete = false)
 
         assertEquals(child, execCallbackTid)
+        assertEquals(StackSlotSaturationStats(slotOverflows = 4L, truncatedFrames = 2L), result.saturationStats)
         assertTrue(result.warnings.any { it.contains("slot_overflows:4") && it.contains("truncated_frames:2") })
         assertFalse(partial.drainComplete)
         assertEquals(result.observations.size, partial.observations.size)

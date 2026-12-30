@@ -29,6 +29,7 @@ internal data class CorridorPlanCliRequest(
     val artifactsPath: Path? = null,
     val includeCanonicalPath: Boolean = true,
     val writeRoot: Path? = null,
+    val allowDegradedStackSlots: Boolean = false,
 )
 
 internal data class CorridorPlanVerifyCliRequest(
@@ -64,6 +65,7 @@ public object CorridorPlanCommand {
     private const val SHA256_HEX_LENGTH = 64
     private const val REVIEW_SHA256_PREFIX = "review_sha256="
     private const val EXIT_INVALID = 2
+    private val TORN_OR_UNAVAILABLE_REGEX = Regex("""torn_or_unavailable[:=](\d+)""")
 
     public fun execute(
         args: List<String>,
@@ -94,6 +96,18 @@ public object CorridorPlanCommand {
         }
         val profileJson = CorridorCliFiles.decodeStrictUtf8(profileBytes, "Profile document")
         val document = ProfileDocument.fromJson(profileJson)
+        val stackSlotDiagnostics = formatStackSlotDiagnostics(document)
+        val degradedReasons = findDegradedStackSlotReasons(document.coverage.warnings)
+        if (degradedReasons.isNotEmpty() && !request.allowDegradedStackSlots) {
+            stderr.println(
+                "REFUSING LiveCorridorPlan export: degraded stack-slot capture detected " +
+                    "(${degradedReasons.joinToString("; ")}); pass --allow-degraded-stack-slots to override",
+            )
+            if (stackSlotDiagnostics != null) {
+                stderr.println(stackSlotDiagnostics)
+            }
+            return EXIT_INVALID
+        }
         val options =
             LiveCorridorExportOptions(
                 entry = entry,
@@ -101,7 +115,6 @@ public object CorridorPlanCommand {
                 readRoot = readRoot,
                 writeRoot = writeRoot,
             )
-        val stackSlotDiagnostics = formatStackSlotDiagnostics(document)
         return when (val result = LiveCorridorPlanExporter.export(document, options)) {
             is LiveCorridorExportResult.Success -> {
                 precheckPlanOutputs(request.outputPath, writeSha256Sidecar = request.artifactsPath != null)
@@ -248,9 +261,32 @@ public object CorridorPlanCommand {
     }
 
     private fun formatStackSlotDiagnostics(document: ProfileDocument): String? {
-        val originLine = document.coverage.warnings.firstOrNull { it.startsWith("stack_origin_counts=") } ?: return null
-        return "stack_slot_diagnostics: ${originLine.removePrefix("stack_origin_counts=")}"
+        val lines =
+            buildList {
+                document.coverage.warnings
+                    .firstOrNull { it.startsWith("stack_origin_counts=") }
+                    ?.let { add("stack_slot_diagnostics: ${it.removePrefix("stack_origin_counts=")}") }
+                document.coverage.warnings
+                    .firstOrNull { it.startsWith("stack_slot_saturation=") }
+                    ?.let { add("stack_slot_saturation: ${it.removePrefix("stack_slot_saturation=")}") }
+            }
+        return lines.takeIf { it.isNotEmpty() }?.joinToString("\n")
     }
+
+    internal fun findDegradedStackSlotReasons(warnings: List<String>): List<String> =
+        buildList {
+            warnings.firstOrNull { it.startsWith("stack_slot_saturation=") }?.let { add(it) }
+            val tornCount =
+                warnings
+                    .firstNotNullOfOrNull { warning -> TORN_OR_UNAVAILABLE_REGEX.find(warning) }
+                    ?.groupValues
+                    ?.get(1)
+                    ?.toLongOrNull() ?: 0L
+            if (tornCount > 0L) {
+                add("torn_or_unavailable=$tornCount")
+            }
+            warnings.firstOrNull { it.contains("bootstrap file was never published") }?.let { add(it) }
+        }
 
     private fun executeVerify(
         request: CorridorPlanVerifyCliRequest,
@@ -398,12 +434,18 @@ public object CorridorPlanCommand {
         val singleValues = LinkedHashMap<String, String>()
         val rawPins = ArrayList<String>()
         var includeCanonicalPath = true
+        var allowDegradedStackSlots = false
         var index = 0
         while (index < args.size) {
             when (val flag = args[index]) {
                 "--no-canonical-path" -> {
                     require(includeCanonicalPath) { "duplicate corridor-plan option: --no-canonical-path" }
                     includeCanonicalPath = false
+                    index++
+                }
+                "--allow-degraded-stack-slots" -> {
+                    require(!allowDegradedStackSlots) { "duplicate corridor-plan option: --allow-degraded-stack-slots" }
+                    allowDegradedStackSlots = true
                     index++
                 }
                 "--pin-jar" -> {
@@ -436,6 +478,7 @@ public object CorridorPlanCommand {
                 artifactsPath = artifactsPath,
                 includeCanonicalPath = includeCanonicalPath,
                 writeRoot = null,
+                allowDegradedStackSlots = allowDegradedStackSlots,
             )
         }
         val writeRoot =
@@ -456,6 +499,7 @@ public object CorridorPlanCommand {
             outputPath = Path.of(output),
             includeCanonicalPath = includeCanonicalPath,
             writeRoot = writeRoot,
+            allowDegradedStackSlots = allowDegradedStackSlots,
         )
     }
 

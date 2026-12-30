@@ -595,6 +595,86 @@ class CorridorSealCommandTest {
         }
     }
 
+    @Test
+    fun `verifies pinned live_stack_agent and manifest_probe_agent before probe execution`() {
+        val targetAgent = Files.writeString(tempDir.resolve("libmazewall_live_stack.so"), "live-agent-v1")
+        val probeAgent = Files.writeString(tempDir.resolve("libmazewall_manifest_probe.so"), "probe-agent-v1")
+        val imposterDir = Files.createDirectories(tempDir.resolve("imposter-agents"))
+        val imposterTarget = Files.writeString(imposterDir.resolve("libmazewall_live_stack.so"), "live-agent-v1")
+        val fixture =
+            exportReviewedFixture(
+                nativeAgents =
+                    listOf(
+                        PinnedManifestEntry("live_stack_agent", targetAgent.toAbsolutePath().normalize(), sha256(targetAgent)),
+                        PinnedManifestEntry("manifest_probe_agent", probeAgent.toAbsolutePath().normalize(), sha256(probeAgent)),
+                    ),
+            )
+
+        // Matching pins pass dry-run
+        val okExit =
+            CorridorSealCommand.execute(
+                listOf(
+                    "--artifacts",
+                    fixture.manifestPath.toString(),
+                    "--plan",
+                    fixture.planPath.toString(),
+                    "--approve-review",
+                    fixture.reviewSha256.take(12),
+                    "--target-main",
+                    "com.example.seal.SealFixture",
+                    "--target-agent",
+                    targetAgent.toString(),
+                    "--probe-agent",
+                    probeAgent.toString(),
+                    "--dry-run",
+                ),
+            )
+        assertEquals(0, okExit)
+
+        // Wrong path rejected
+        assertFailsWith<IllegalArgumentException> {
+            CorridorSealCommand.execute(
+                listOf(
+                    "--artifacts",
+                    fixture.manifestPath.toString(),
+                    "--plan",
+                    fixture.planPath.toString(),
+                    "--approve-review",
+                    fixture.reviewSha256.take(12),
+                    "--target-main",
+                    "com.example.seal.SealFixture",
+                    "--target-agent",
+                    imposterTarget.toString(),
+                    "--probe-agent",
+                    probeAgent.toString(),
+                    "--dry-run",
+                ),
+            )
+        }
+
+        // Tampered probe agent rejected
+        Files.writeString(probeAgent, "probe-agent-tampered")
+        assertFailsWith<IllegalArgumentException> {
+            CorridorSealCommand.execute(
+                listOf(
+                    "--artifacts",
+                    fixture.manifestPath.toString(),
+                    "--plan",
+                    fixture.planPath.toString(),
+                    "--approve-review",
+                    fixture.reviewSha256.take(12),
+                    "--target-main",
+                    "com.example.seal.SealFixture",
+                    "--target-agent",
+                    targetAgent.toString(),
+                    "--probe-agent",
+                    probeAgent.toString(),
+                    "--dry-run",
+                ),
+            )
+        }
+    }
+
     private data class ExportedFixture(
         val manifestPath: Path,
         val planPath: Path,
@@ -607,6 +687,7 @@ class CorridorSealCommandTest {
     private fun exportReviewedFixture(
         liveDir: Path? = Path.of("/etc/mazewall/live"),
         includePlatformModule: Boolean = true,
+        nativeAgents: List<PinnedManifestEntry> = emptyList(),
     ): ExportedFixture {
         val appJar = compileFixtureJar()
         val appSha = sha256(appJar)
@@ -626,6 +707,7 @@ class CorridorSealCommandTest {
                 modulePath = moduleEntries,
                 classPath = listOf(PinnedManifestEntry("app", appJar.toAbsolutePath().normalize(), appSha)),
                 liveDir = liveDir,
+                nativeAgents = nativeAgents,
             )
         val manifestPath = tempDir.resolve("pinned-artifacts.json")
         Files.writeString(manifestPath, manifest.toJson())
