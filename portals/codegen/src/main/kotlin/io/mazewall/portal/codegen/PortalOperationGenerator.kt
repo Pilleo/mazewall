@@ -36,11 +36,18 @@ internal object PortalOperationGenerator {
         .addMember("%T::class", ClassName("io.mazewall.platform.lifecycle", "MazewallInternal"))
         .build()
 
+    fun supportsOperation(method: PortalMethodSchema): Boolean =
+        method.request.parameters.none {
+            it.kind is Kind.InputSnapshot || it.kind is Kind.Blob || it.kind is Kind.CallbackT
+        } &&
+            method.reply.kind !is Kind.Blob &&
+            method.reply.kind !is Kind.HandleT
+
     fun addGrantRoots(
         schema: PortalServiceSchema,
         companion: TypeSpec.Builder,
     ) {
-        val roots = schema.methods
+        val roots = (schema.methods + schema.handles.flatMap { it.methods })
             .flatMap { it.request.parameters.mapNotNull(PortalParameterSchema::grantRoot) }
             .distinct()
             .sorted()
@@ -141,8 +148,12 @@ internal object PortalOperationGenerator {
         }
         code.add("{ writer, argument ->\n").indent()
         method.request.parameters.forEachIndexed { index, parameter ->
-            if (parameter.kind !is Kind.ReadFd) {
-                code.add(writeEncoded(parameter.kind, CodeBlock.of("writer"), argumentExpression(method, index), parameter.nullable, names, method.request.parameters.size == 1))
+            when (parameter.kind) {
+                Kind.ReadFd -> Unit
+                is Kind.CallbackT -> error("PortalOperation does not support @PortalCallback")
+                Kind.Blob, is Kind.InputSnapshot -> error("PortalOperation does not support auxiliary descriptors: ${parameter.kind}")
+                is Kind.Value ->
+                    code.add(writeEncoded(parameter.kind, CodeBlock.of("writer"), argumentExpression(method, index), parameter.nullable, names, method.request.parameters.size == 1))
             }
         }
         code.unindent().add("},\n")

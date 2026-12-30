@@ -7,7 +7,9 @@ import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.enforcer.api.PortalWorkerContainment
 import io.mazewall.enforcer.api.PreExecWorkerContainmentReceipt
 import io.mazewall.enforcer.api.Uncompiled
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.socket.RealSocketManager
+import io.mazewall.portal.Capability
 import io.mazewall.portal.PortalCallbackLimits
 import io.mazewall.portal.PortalContainmentPolicy
 import io.mazewall.portal.spi.JdkUnixDomainPortalChannel
@@ -15,8 +17,11 @@ import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.spi.PortalWorkerArgs
 import io.mazewall.portal.spi.PortalWorkerReady
 import io.mazewall.portal.wire.PortalAuxiliaryDescriptors
+import io.mazewall.portal.wire.PortalHandleTableScope
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalRequestWriter
+import io.mazewall.portal.wire.PortalWorkerCallbackSink
+import io.mazewall.portal.wire.WorkerHandleTable
 import java.net.URLClassLoader
 import java.nio.file.AccessDeniedException
 import java.nio.file.Files
@@ -371,6 +376,7 @@ public object PortalWorkerMain {
             return RuntimePortalWorkerBootstrap.createDispatcher(runtimeConfig, PortalWorkerMain::class.java.classLoader, maxResponseBytes).also(onRawHandle).dispatcher
         }
         val parentLoader = PortalWorkerMain::class.java.classLoader
+        var activeGuestLoader: URLClassLoader? = null
         val dispatcherTable =
             if (guestClasspath.isEmpty()) {
                 buildDispatcherTable(parentLoader, group)
@@ -386,19 +392,12 @@ public object PortalWorkerMain {
                             buildDispatcherTable(childLoader, group)
                         },
                         rollback = { childLoader.close() },
-                    ).also { onGuestLoader(childLoader) }
+                    ).also {
+                        activeGuestLoader = childLoader
+                        onGuestLoader(childLoader)
+                    }
             }
-        return PortalWorkerDispatcher { method, payload, fds ->
-            PortalRequestWriter.withReplyLimit(maxResponseBytes) {
-                when (method) {
-                    is PortalMethod.Generated -> dispatcherTable.dispatchOrNull(method, payload, fds) ?: throw UnknownPortalMethod(method)
-                    PortalMethod.Echo,
-                    PortalMethod.Checksum,
-                    PortalMethod.Sleep,
-                    -> PortalBuiltinDispatch.handle(method, payload, fds)
-                }
-            }
-        }
+        return createGeneratedWorkerDispatcher(dispatcherTable, maxResponseBytes, activeGuestLoader)
     }
 
     private fun buildDispatcherTable(
@@ -685,4 +684,64 @@ public object PortalWorkerMain {
             io.mazewall.portal.spi.PortalWorkerGeneration::readManifests,
     ): io.mazewall.portal.spi.PortalWorkerGeneration =
         PortalWorkerLaunchArgs.captureRequiredGeneration(args, group, rawConfig, classpath, classLoader, loadManifests, captureRaw, captureStandard, guestClasspath, readGuestManifests)
+}
+
+@OptIn(MazewallInternal::class)
+private fun createGeneratedWorkerDispatcher(
+    dispatcherTable: PortalDispatcherTable,
+    maxResponseBytes: Int,
+    guestLoader: URLClassLoader?,
+): PortalWorkerDispatcher {
+    return object : PortalWorkerDispatcher {
+        override fun supportsCallbacks(method: PortalMethod): Boolean = method is PortalMethod.Generated && dispatcherTable.supportsCallbacks(method)
+
+        override fun dispatch(
+            method: PortalMethod,
+            payload: ByteArray,
+            capabilities: List<Capability.ReadFd>,
+        ): ByteArray = dispatchWithCallbacks(method, payload, capabilities, callbackSink = null)
+
+        override fun dispatchWithCallbacks(
+            method: PortalMethod,
+            payload: ByteArray,
+            capabilities: List<Capability.ReadFd>,
+            callbackSink: PortalWorkerCallbackSink?,
+        ): ByteArray =
+            withOptionalContextClassLoader(guestLoader) {
+                PortalRequestWriter.withReplyLimit(maxResponseBytes) {
+                    when (method) {
+                        is PortalMethod.Generated ->
+                            dispatcherTable.dispatchOrNull(method, payload, capabilities, callbackSink)
+                                ?: throw UnknownPortalMethod(method)
+                        PortalMethod.Echo,
+                        PortalMethod.Checksum,
+                        PortalMethod.Sleep,
+                        -> PortalBuiltinDispatch.handle(method, payload, capabilities)
+                    }
+                }
+            }
+
+        override fun releaseHandles(
+            table: WorkerHandleTable,
+            payload: ByteArray,
+        ): ByteArray =
+            withOptionalContextClassLoader(guestLoader) {
+                PortalHandleTableScope.handleReleasePayload(table, payload)
+            }
+    }
+}
+
+private inline fun <T> withOptionalContextClassLoader(
+    classLoader: URLClassLoader?,
+    block: () -> T,
+): T {
+    if (classLoader == null) return block()
+    val thread = Thread.currentThread()
+    val previous = thread.contextClassLoader
+    thread.contextClassLoader = classLoader
+    return try {
+        block()
+    } finally {
+        thread.contextClassLoader = previous
+    }
 }

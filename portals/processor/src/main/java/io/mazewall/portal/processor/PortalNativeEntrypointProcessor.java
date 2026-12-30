@@ -97,6 +97,17 @@ public final class PortalNativeEntrypointProcessor extends AbstractProcessor {
         PackageElement targetPkg = elements.getPackageOf(annotated);
         String generatedPackage = targetPkg.isUnnamed() ? "" : targetPkg.getQualifiedName().toString();
 
+        if (JavaModelBoundaryClassifier.hasAnnotationNamed(annotated, JavaModelBoundaryClassifier.PORTAL_HANDLE)
+                || JavaModelBoundaryClassifier.hasAnnotationNamed(impl, JavaModelBoundaryClassifier.PORTAL_HANDLE)) {
+            error(annotated, "@PortalNativeEntrypoint does not support @PortalHandle types");
+            return;
+        }
+        if (JavaModelBoundaryClassifier.hasAnnotationNamed(annotated, JavaModelBoundaryClassifier.PORTAL_CALLBACK)
+                || JavaModelBoundaryClassifier.hasAnnotationNamed(impl, JavaModelBoundaryClassifier.PORTAL_CALLBACK)) {
+            error(annotated, "@PortalNativeEntrypoint does not support @PortalCallback types");
+            return;
+        }
+
         AnalyzedContract analyzed = analyzer.analyze(contract, true, this::error);
         if (analyzed == null) {
             return;

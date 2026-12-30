@@ -41,6 +41,8 @@ public final class JavaModelBoundaryClassifier {
     private static final int MAX_SCHEMA_DEPTH = 32;
     private static final Pattern SYNTHETIC_ARG_NAME = Pattern.compile("arg\\d+");
     private static final String KOTLIN_METADATA = "kotlin.Metadata";
+    public static final String PORTAL_HANDLE = "io.mazewall.portal.PortalHandle";
+    public static final String PORTAL_CALLBACK = "io.mazewall.portal.PortalCallback";
 
     private static final Map<String, Kind.Value> SCALAR_CLASS_KINDS =
             Map.ofEntries(
@@ -69,6 +71,8 @@ public final class JavaModelBoundaryClassifier {
     private final Elements elements;
     private final Types types;
     private final ErrorSink errors;
+    private final CallbackClassifier callbackClassifier;
+    private final HandleClassifier handleClassifier;
     private final TypeMirror inputStreamType;
     private final TypeMirror pathType;
     private final TypeMirror fileType;
@@ -81,15 +85,50 @@ public final class JavaModelBoundaryClassifier {
         void error(Element anchor, String message);
     }
 
+    /** Optional hook classifying direct {@code @PortalCallback} parameter interfaces. */
+    @FunctionalInterface
+    public interface CallbackClassifier {
+        Kind.CallbackT classify(
+                TypeElement callbackInterface,
+                PathContext ctx,
+                JavaModelBoundaryClassifier classifier,
+                Element anchor);
+    }
+
+    /** Optional hook classifying direct {@code @PortalHandle} return interfaces. */
+    @FunctionalInterface
+    public interface HandleClassifier {
+        Kind.HandleT classify(
+                TypeElement handleInterface,
+                PathContext ctx,
+                JavaModelBoundaryClassifier classifier,
+                Element anchor);
+    }
+
     public JavaModelBoundaryClassifier(Elements elements, Types types, ErrorSink errors) {
+        this(elements, types, errors, null, null);
+    }
+
+    public JavaModelBoundaryClassifier(
+            Elements elements,
+            Types types,
+            ErrorSink errors,
+            CallbackClassifier callbackClassifier,
+            HandleClassifier handleClassifier) {
         this.elements = elements;
         this.types = types;
         this.errors = errors;
+        this.callbackClassifier = callbackClassifier;
+        this.handleClassifier = handleClassifier;
         this.inputStreamType = lookupType("java.io.InputStream");
         this.pathType = lookupType("java.nio.file.Path");
         this.fileType = lookupType("java.io.File");
         this.runtimeExceptionType = lookupType("java.lang.RuntimeException");
         this.errorType = lookupType("java.lang.Error");
+    }
+
+    public ErrorSink errorSink() {
+        return errors;
     }
 
     private TypeMirror lookupType(String canonicalName) {
@@ -125,6 +164,41 @@ public final class JavaModelBoundaryClassifier {
         if (BoundaryTypes.PORTAL_BLOB.equals(binaryName)) {
             return Kind.Blob.INSTANCE;
         }
+        if (type instanceof DeclaredType dt && dt.asElement() instanceof TypeElement te) {
+            if (hasAnnotationNamed(te, PORTAL_HANDLE)) {
+                errors.error(
+                        anchor,
+                        "portal boundary "
+                                + ctx.getPath()
+                                + ": @PortalHandle type "
+                                + binaryName
+                                + " is supported only as a direct non-null return type of a root service method");
+                return null;
+            }
+            if (hasAnnotationNamed(te, PORTAL_CALLBACK)) {
+                if (!dt.getTypeArguments().isEmpty() || !te.getTypeParameters().isEmpty()) {
+                    errors.error(
+                            anchor,
+                            "portal boundary "
+                                    + ctx.getPath()
+                                    + ": generic @PortalCallback interface "
+                                    + binaryName
+                                    + " is not supported");
+                    return null;
+                }
+                if (callbackClassifier != null) {
+                    return callbackClassifier.classify(te, ctx, this, anchor);
+                }
+                errors.error(
+                        anchor,
+                        "portal boundary "
+                                + ctx.getPath()
+                                + ": @PortalCallback type "
+                                + binaryName
+                                + " is not supported in this context");
+                return null;
+            }
+        }
         return classifyValue(type, ctx, new HashSet<>(), anchor);
     }
 
@@ -143,6 +217,41 @@ public final class JavaModelBoundaryClassifier {
         }
         if (BoundaryTypes.PORTAL_BLOB.equals(binaryName)) {
             return Kind.Blob.INSTANCE;
+        }
+        if (type instanceof DeclaredType dt && dt.asElement() instanceof TypeElement te) {
+            if (hasAnnotationNamed(te, PORTAL_CALLBACK)) {
+                errors.error(
+                        anchor,
+                        "portal boundary "
+                                + ctx.getPath()
+                                + ": @PortalCallback type "
+                                + binaryName
+                                + " is supported only as a direct non-null parameter");
+                return null;
+            }
+            if (hasAnnotationNamed(te, PORTAL_HANDLE)) {
+                if (!dt.getTypeArguments().isEmpty() || !te.getTypeParameters().isEmpty()) {
+                    errors.error(
+                            anchor,
+                            "portal boundary "
+                                    + ctx.getPath()
+                                    + ": generic @PortalHandle interface "
+                                    + binaryName
+                                    + " is not supported");
+                    return null;
+                }
+                if (handleClassifier != null) {
+                    return handleClassifier.classify(te, ctx, this, anchor);
+                }
+                errors.error(
+                        anchor,
+                        "portal boundary "
+                                + ctx.getPath()
+                                + ": @PortalHandle type "
+                                + binaryName
+                                + " is not supported in this context");
+                return null;
+            }
         }
         return classifyValue(type, ctx, new HashSet<>(), anchor);
     }
@@ -243,6 +352,26 @@ public final class JavaModelBoundaryClassifier {
                     "portal boundary "
                             + ctx.getPath()
                             + ": PortalBlob is supported only as a direct parameter or direct return type");
+            return null;
+        }
+        if (hasAnnotationNamed(te, PORTAL_HANDLE)) {
+            errors.error(
+                    anchor,
+                    "portal boundary "
+                            + ctx.getPath()
+                            + ": @PortalHandle type "
+                            + binaryName
+                            + " is supported only as a direct non-null return type of a root service method");
+            return null;
+        }
+        if (hasAnnotationNamed(te, PORTAL_CALLBACK)) {
+            errors.error(
+                    anchor,
+                    "portal boundary "
+                            + ctx.getPath()
+                            + ": @PortalCallback type "
+                            + binaryName
+                            + " is supported only as a direct non-null parameter");
             return null;
         }
         Kind.Value scalar = SCALAR_CLASS_KINDS.get(qualifiedName);
@@ -1149,6 +1278,28 @@ public final class JavaModelBoundaryClassifier {
             current = currentType.getEnclosingElement();
         }
         return new BoundaryTypeName(pkgName, List.copyOf(names));
+    }
+
+    public String jvmDescriptor(TypeMirror erasedMirror) {
+        TypeKind kind = erasedMirror.getKind();
+        return switch (kind) {
+            case BOOLEAN -> "Z";
+            case BYTE -> "B";
+            case SHORT -> "S";
+            case INT -> "I";
+            case LONG -> "J";
+            case FLOAT -> "F";
+            case DOUBLE -> "D";
+            case CHAR -> "C";
+            case VOID -> "V";
+            case ARRAY -> "[" + jvmDescriptor(((ArrayType) erasedMirror).getComponentType());
+            case DECLARED -> {
+                DeclaredType dt = (DeclaredType) erasedMirror;
+                String binary = elements.getBinaryName((TypeElement) dt.asElement()).toString();
+                yield "L" + binary.replace('.', '/') + ";";
+            }
+            default -> erasedMirror.toString();
+        };
     }
 
     public String jvmBinaryName(TypeMirror erasedMirror) {
