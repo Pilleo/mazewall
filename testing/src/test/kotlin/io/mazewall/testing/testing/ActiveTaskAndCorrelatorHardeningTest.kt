@@ -762,6 +762,102 @@ class ActiveTaskAndCorrelatorHardeningTest {
         }
     }
 
+    @Test
+    fun `FFM trampoline unwrapping, idle epoll filtering, AmbiguousPool outcome, and empty-stack pigeonhole soundness`() {
+        val lfMh = StackTraceElement("java.lang.invoke.LambdaForm\$MH/0x1", "invoke", "LambdaForm\$MH", -1)
+        val lfExact = StackTraceElement("java.lang.invoke.LambdaForm\$MH/0x2", "invokeExact_MT", "LambdaForm\$MH", -1)
+        val downcall = StackTraceElement("jdk.internal.foreign.abi.DowncallStub/0x3", "invoke", null, -1)
+        val lfDmh = StackTraceElement("java.lang.invoke.LambdaForm\$DMH/0x4", "invokeStatic", "LambdaForm\$DMH", -1)
+        val epollFrame = StackTraceElement("com.zaxxer.nuprocess.linux.LibEpoll", "epoll_wait", "LibEpoll.java", 75)
+        val writeFrame = StackTraceElement("com.zaxxer.nuprocess.internal.LibC", "write", "LibC.java", 340)
+        val pureJavaFrame = StackTraceElement("com.example.App", "loop", "App.kt", 12)
+
+        val ffmEpollStack = listOf(lfMh, lfExact, downcall, lfDmh, lfMh, lfExact, epollFrame)
+        val ffmWriteStack = listOf(lfMh, lfExact, downcall, lfDmh, lfMh, lfExact, writeFrame)
+        val nonFfmLambdaStack = listOf(lfMh, lfDmh, pureJavaFrame)
+        assertTrue(LiveStackFrameClassifier.isInFfmDowncall(ffmEpollStack))
+        assertEquals(epollFrame, LiveStackFrameClassifier.effectiveSyscallEntryFrame(ffmEpollStack))
+        assertFalse(LiveStackFrameClassifier.isInFfmDowncall(nonFfmLambdaStack))
+        assertEquals(lfMh, LiveStackFrameClassifier.effectiveSyscallEntryFrame(nonFfmLambdaStack))
+
+        // >16-frame trampoline stays bounded.
+        val deepNoStubBefore16 = List(16) { lfMh } + downcall + epollFrame
+        assertFalse(LiveStackFrameClassifier.isInFfmDowncall(deepNoStubBefore16))
+        assertEquals(lfMh, LiveStackFrameClassifier.effectiveSyscallEntryFrame(deepNoStubBefore16))
+        val deepStubAt2 = listOf(lfMh, lfExact, downcall) + List(15) { lfMh } + epollFrame
+        assertTrue(LiveStackFrameClassifier.isInFfmDowncall(deepStubAt2))
+        assertEquals(lfMh, LiveStackFrameClassifier.effectiveSyscallEntryFrame(deepStubAt2))
+
+        // Idle epoll_wait filtered only on non-epoll syscalls.
+        assertTrue(LiveStackFrameClassifier.checkIdlePlatformWaitFrame(epollFrame, Syscall.WRITE))
+        assertFalse(LiveStackFrameClassifier.checkIdlePlatformWaitFrame(epollFrame, Syscall.EPOLL_WAIT))
+        assertFalse(LiveStackFrameClassifier.checkIdlePlatformWaitFrame(epollFrame, Syscall.EPOLL_PWAIT))
+        assertFalse(LiveStackFrameClassifier.checkIdlePlatformWaitFrame(epollFrame, Syscall.EPOLL_PWAIT2))
+        assertFalse(LiveStackFrameClassifier.checkIdlePlatformWaitFrame(epollFrame, null))
+
+        // selectActiveCandidateOutcome filters FFM epoll_wait sibling and prefers FFM downcall over pure-Java sibling.
+        val t0 = Thread.ofPlatform().name("NuProcessQueue-0").unstarted {}
+        val t1 = Thread.ofPlatform().name("NuProcessQueue-1").unstarted {}
+        val cEpoll = LiveStackCorrelator.ResolvedUnregisteredThread(t0, ffmEpollStack)
+        val cWrite = LiveStackCorrelator.ResolvedUnregisteredThread(t1, ffmWriteStack)
+        val cJava = LiveStackCorrelator.ResolvedUnregisteredThread(Thread.ofPlatform().name("NuProcessQueue-2").unstarted {}, listOf(pureJavaFrame))
+        val uniqueWrite = LiveStackCorrelator.selectActiveCandidateOutcome(listOf(cEpoll, cWrite, cJava), Syscall.WRITE)
+        assertTrue(uniqueWrite is LiveStackCorrelator.UnregisteredThreadResolution.Unique)
+        assertSame(cWrite, (uniqueWrite as LiveStackCorrelator.UnregisteredThreadResolution.Unique).resolved)
+
+        val cWrite2 = LiveStackCorrelator.ResolvedUnregisteredThread(t0, ffmWriteStack)
+        val ambiguous = LiveStackCorrelator.selectActiveCandidateOutcome(listOf(cWrite, cWrite2), Syscall.WRITE, allowAmbiguousPool = true)
+        assertTrue(ambiguous is LiveStackCorrelator.UnregisteredThreadResolution.AmbiguousPool)
+        assertEquals(2, (ambiguous as LiveStackCorrelator.UnregisteredThreadResolution.AmbiguousPool).candidates.size)
+        assertEquals(
+            LiveStackCorrelator.UnregisteredThreadResolution.Unresolved,
+            LiveStackCorrelator.selectActiveCandidateOutcome(listOf(cWrite, cWrite2), Syscall.WRITE, allowAmbiguousPool = false),
+        )
+
+        // Pigeonhole soundness: if any eligible candidate produces an empty stack, outcome MUST be Unresolved (never AmbiguousPool).
+        val release = CountDownLatch(1)
+        val ready = CountDownLatch(3)
+        val p0 = Thread
+            .ofPlatform()
+            .daemon(true)
+            .name("ph-pool-0")
+            .start {
+                ready.countDown()
+                release.await(5L, TimeUnit.SECONDS)
+            }
+        val p1 = Thread
+            .ofPlatform()
+            .daemon(true)
+            .name("ph-pool-1")
+            .start {
+                ready.countDown()
+                release.await(5L, TimeUnit.SECONDS)
+            }
+        val p2 = Thread
+            .ofPlatform()
+            .daemon(true)
+            .name("ph-pool-2")
+            .start {
+                ready.countDown()
+                release.await(5L, TimeUnit.SECONDS)
+            }
+        try {
+            assertTrue(ready.await(5L, TimeUnit.SECONDS))
+            val pigeonhole =
+                io.mazewall.testing.internal.testing.disambiguateActivePlatformThreadOutcome(
+                    candidates = listOf(p0, p1, p2),
+                    trappedSyscall = Syscall.FUTEX,
+                    stackSampler = { t -> if (t === p1) emptyList() else ffmWriteStack },
+                )
+            assertEquals(LiveStackCorrelator.UnregisteredThreadResolution.Unresolved, pigeonhole)
+        } finally {
+            release.countDown()
+            p0.join(5_000L)
+            p1.join(5_000L)
+            p2.join(5_000L)
+        }
+    }
+
     private fun awaitTopFrame(
         thread: Thread,
         className: String,

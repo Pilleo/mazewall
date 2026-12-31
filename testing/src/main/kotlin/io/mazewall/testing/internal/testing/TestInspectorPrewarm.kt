@@ -89,6 +89,17 @@ internal fun prewarmInspectorRuntime(
     val prewarmTop = StackTraceElement("java.io.FileInputStream", "readBytes", "FileInputStream.java", -2)
     val _ = LiveStackFrameClassifier.matchesSyscallNativeFamily(prewarmTop, Syscall.READ)
     val _ = LiveStackFrameClassifier.isIncompatibleSyscallNativeFrame(prewarmTop, Syscall.WRITE)
+    val prewarmFfmStack =
+        listOf(
+            StackTraceElement("java.lang.invoke.LambdaForm\$MH/0x1", "invoke", "LambdaForm\$MH", -1),
+            StackTraceElement("jdk.internal.foreign.abi.DowncallStub/0x1", "invoke", null, -1),
+            StackTraceElement("com.example.LibEpoll", "epoll_wait", "LibEpoll.java", 1),
+        )
+    val _ = LiveStackFrameClassifier.isInFfmDowncall(prewarmFfmStack)
+    val _ = LiveStackFrameClassifier.effectiveSyscallEntryFrame(prewarmFfmStack)?.let {
+        LiveStackFrameClassifier.checkIdlePlatformWaitFrame(it, Syscall.WRITE)
+    }
+    val _ = LiveStackCorrelator.selectActiveCandidateOutcome(emptyList(), Syscall.WRITE)
     val _ = InternalSnapshotGuard.isActive(0L, -1)
     val _ = FdDescriptorTable.classifyFilePath("/dev/null")
     prewarmBlindSpotRules()
@@ -300,6 +311,10 @@ private fun prewarmFaultCoordinatorPaths() {
     val _ = FaultInjectionArrival(1, 0L, 0, "prewarm", false, "write", PREWARM_FAULT_ERRNO, "EIO", null, null)
     val _ = FaultInjectionResult(Unit, emptyList(), 0, 0)
     val _ = FaultNotTriggeredException(0, 0, "prewarm")
+    val prewarmCand = LiveStackCorrelator.ResolvedUnregisteredThread(Thread.currentThread(), listOf(StackTraceElement("prewarm.Cls", "m", null, 1)))
+    val prewarmCorr = TaskCorrelation(0L, -1L, "prewarm-pool-", false, false, emptyList(), "prewarm-pool-", null, listOf(prewarmCand, prewarmCand))
+    val prewarmCtx = SyscallMatchContext("write", true, null, null, "", false) { emptyList() }
+    val _ = SyscallFaultCoordinator.tryMatchAmbiguousPool(fault.matcher, prewarmCtx, prewarmCorr)
 }
 
 private fun prewarmWave5Paths() {
@@ -389,10 +404,15 @@ private val PREWARM_CLASSES: List<Class<*>> =
         SupervisorEvent.FutexCounts::class.java,
         SupervisorEvent.InspectionExpired::class.java,
         LiveStackCorrelator.ResolvedUnregisteredThread::class.java,
+        LiveStackCorrelator.UnregisteredThreadResolution.Unique::class.java,
+        LiveStackCorrelator.UnregisteredThreadResolution.AmbiguousPool::class.java,
+        LiveStackCorrelator.UnregisteredThreadResolution.Unresolved::class.java,
+        UnanimousPoolMatch::class.java,
         LiveStackFrameClassifier::class.java,
         IoBoundaryEvaluator::class.java,
         IoBoundaryDiskFilter::class.java,
         IoBoundaryEffectRules::class.java,
+        JavaHomePathGuard::class.java,
         IoBoundaryEffectRules.ExecFdLeak::class.java,
         IoBoundaryEffectRules.EffectViolation::class.java,
         IoBoundaryEffectRules.ObservationBuildContext::class.java,
@@ -403,6 +423,7 @@ private val PREWARM_CLASSES: List<Class<*>> =
         io.mazewall.ffi.SocketFamily.Inet6::class.java,
         io.mazewall.ffi.SocketFamily.Netlink::class.java,
         io.mazewall.ffi.SocketFamily.Unknown::class.java,
+        io.mazewall.ffi.DecodedSocketType::class.java,
         io.mazewall.ffi.SocketSemantics.Stream::class.java,
         io.mazewall.ffi.SocketSemantics.Datagram::class.java,
         io.mazewall.ffi.SocketSemantics.Raw::class.java,

@@ -292,9 +292,18 @@ internal object SyscallBarrierInspection {
                 looksLikeTlsAppData = tls,
                 stackProvider = { lazyCorr.resolve(captureStack = true).stackTrace },
             )
-        return if (barrier.matcher.matches(matchCtx)) {
+        val directMatch = barrier.matcher.matches(matchCtx)
+        // Short-circuit safety: only inspect ambiguous pool when matcher actually requested stack capture.
+        val cachedCorr = lazyCorr.cachedOrNull()
+        val poolMatch =
+            if (!directMatch && cachedCorr != null) {
+                SyscallFaultCoordinator.tryMatchAmbiguousPool(barrier.matcher, matchCtx, cachedCorr)
+            } else {
+                null
+            }
+        return if (directMatch || poolMatch != null) {
             val corr = lazyCorr.resolve(captureStack = barrier.matcher is StackAwareSyscallMatcher)
-            val arrival = buildPendingArrival(ctx, barrier.matcher, corr, fdMeta, path, payload, matchCtx)
+            val arrival = buildPendingArrival(ctx, barrier.matcher, corr, fdMeta, path, payload, matchCtx, poolMatch)
             if (coordinator.onCandidateMatched(ctx.notifId, tlsForTarget, arrival)) {
                 NotifDecision.HoldBarrier(holdTimeoutMs)
             } else {
@@ -432,16 +441,18 @@ internal object SyscallBarrierInspection {
         path: String?,
         payload: PayloadSample?,
         matchCtx: SyscallMatchContext,
+        poolMatch: UnanimousPoolMatch? = null,
     ): PendingBarrierArrival {
         val matchedFrame =
-            if (matcher is StackAwareSyscallMatcher) {
-                matcher.findMatchingFrame(matchCtx.stackTrace)?.let(StackTraceFormatter::formatFrame)
-            } else {
-                null
+            when {
+                poolMatch != null -> poolMatch.matchedFrame
+                matcher is StackAwareSyscallMatcher ->
+                    matcher.findMatchingFrame(matchCtx.stackTrace)?.let(StackTraceFormatter::formatFrame)
+                else -> null
             }
         return PendingBarrierArrival(
             tid = ctx.tid,
-            threadName = corr.threadName,
+            threadName = poolMatch?.threadLabel ?: corr.threadName,
             isVirtualThread = corr.isVirtual,
             syscallName = ctx.syscall.linuxName,
             target = ViolationDiagnostics.formatFdTarget(fdMeta, path),
@@ -456,6 +467,8 @@ internal object SyscallBarrierInspection {
     ) {
         private var cached: TaskCorrelation? = null
         private var capturedStack: Boolean = false
+
+        fun cachedOrNull(): TaskCorrelation? = if (capturedStack) cached else null
 
         fun resolve(captureStack: Boolean): TaskCorrelation {
             val existing = cached

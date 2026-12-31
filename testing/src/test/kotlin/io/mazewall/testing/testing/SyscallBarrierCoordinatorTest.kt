@@ -618,4 +618,49 @@ class SyscallBarrierCoordinatorTest {
                 staggered += delayMillis to notifIds.toList()
             }
         }
+
+    @Test
+    fun `tryMatchAmbiguousPool matches unanimous pool candidates with matchedFrame and rejects mixed or non-empty-stack correlations`() {
+        val matchingStack = listOf(StackTraceElement("com.acme.FfmWriter", "writePipe", "FfmWriter.java", 42))
+        val otherStack = listOf(StackTraceElement("com.other.Reader", "readPipe", "Reader.java", 19))
+        val c1 = io.mazewall.testing.internal.testing.LiveStackCorrelator
+            .ResolvedUnregisteredThread(Thread.ofPlatform().name("ffm-pool-0").unstarted {}, matchingStack)
+        val c2 = io.mazewall.testing.internal.testing.LiveStackCorrelator
+            .ResolvedUnregisteredThread(Thread.ofPlatform().name("ffm-pool-1").unstarted {}, matchingStack)
+        val cOther = io.mazewall.testing.internal.testing.LiveStackCorrelator
+            .ResolvedUnregisteredThread(Thread.ofPlatform().name("ffm-pool-2").unstarted {}, otherStack)
+        val pipeMeta = ObservedFdMetadata(9, FdKind.OTHER, false, "pipe:[123]", null, 0L, 1L, 123L)
+        val stdioMeta = ObservedFdMetadata(1, FdKind.OTHER, false, "pipe:[124]", null, 0L, 1L, 124L)
+        val matcher = SyscallMatchers.nonStdioWriteFromStack("com.acme.FfmWriter")
+        val pipeCtx = SyscallMatchContext("write", true, pipeMeta, null, "", false) { emptyList() }
+        val stdioCtx = SyscallMatchContext("write", true, stdioMeta, null, "", false) { emptyList() }
+
+        val unanimous =
+            io.mazewall.testing.internal.testing
+                .TaskCorrelation(1L, -1L, "ffm-pool-", false, false, emptyList(), "ffm-pool-", ambiguousPoolCandidates = listOf(c1, c2))
+        val match = io.mazewall.testing.internal.testing.SyscallFaultCoordinator
+            .tryMatchAmbiguousPool(matcher, pipeCtx, unanimous)
+        assertNotNull(match)
+        assertEquals("ffm-pool-* (pool=2)", match!!.threadLabel)
+        assertEquals("com.acme.FfmWriter.writePipe(FfmWriter.java:42)", match.matchedFrame)
+
+        assertNull(
+            io.mazewall.testing.internal.testing.SyscallFaultCoordinator
+            .tryMatchAmbiguousPool(matcher, stdioCtx, unanimous),
+        )
+        val mixed =
+            io.mazewall.testing.internal.testing
+                .TaskCorrelation(1L, -1L, "ffm-pool-", false, false, emptyList(), "ffm-pool-", ambiguousPoolCandidates = listOf(c1, cOther))
+        assertNull(
+            io.mazewall.testing.internal.testing.SyscallFaultCoordinator
+            .tryMatchAmbiguousPool(matcher, pipeCtx, mixed),
+        )
+        val alreadyHasStack =
+            io.mazewall.testing.internal.testing
+                .TaskCorrelation(1L, -1L, "ffm-pool-", false, false, matchingStack, "ffm-pool-", ambiguousPoolCandidates = listOf(c1, c2))
+        assertNull(
+            io.mazewall.testing.internal.testing.SyscallFaultCoordinator
+            .tryMatchAmbiguousPool(matcher, pipeCtx, alreadyHasStack),
+        )
+    }
 }

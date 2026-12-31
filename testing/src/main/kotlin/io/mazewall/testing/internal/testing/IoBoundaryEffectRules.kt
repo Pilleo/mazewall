@@ -5,6 +5,7 @@
 
 package io.mazewall.testing.internal.testing
 
+import io.mazewall.ffi.DecodedSocketType
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.SocketFamily
 import io.mazewall.ffi.SocketSemantics
@@ -76,13 +77,16 @@ internal object IoBoundaryEffectRules {
             Syscall.ACCEPT4,
         )
 
-    private val DATAGRAM_CHECK_SYSCALLS: Set<Syscall> =
+    private val DATAGRAM_SOCKADDR_SYSCALLS: Set<Syscall> =
         setOf(
             Syscall.CONNECT,
+            Syscall.BIND,
             Syscall.SENDTO,
             Syscall.SENDMSG,
             Syscall.SENDMMSG,
         )
+
+    private val DATAGRAM_CHECK_SYSCALLS: Set<Syscall> = DATAGRAM_SOCKADDR_SYSCALLS + Syscall.SOCKET
 
     private val NATIVE_LIB_OPEN_SYSCALLS: Set<Syscall> =
         setOf(
@@ -126,7 +130,7 @@ internal object IoBoundaryEffectRules {
     ): Boolean =
         (spec.forbidUnixDomainSockets && syscall in UNIX_CHECK_SYSCALLS) ||
             (spec.forbidBindListen && syscall == Syscall.BIND) ||
-            (spec.forbidDatagramSockets && syscall in DATAGRAM_CHECK_SYSCALLS)
+            (spec.forbidDatagramSockets && syscall in DATAGRAM_SOCKADDR_SYSCALLS)
 
     fun buildObservation(
         input: ObservationBuildContext,
@@ -146,6 +150,8 @@ internal object IoBoundaryEffectRules {
                 sockDomain = input.fdResult?.domain ?: UNKNOWN_DOMAIN_RAW,
                 sockType = input.fdResult?.sockType ?: UNKNOWN_DOMAIN_RAW,
                 sockaddrFamily = readSockaddrFamilyIfNeeded(ctx, input.spec, input.captureObservations),
+                socketDomain = if (ctx.syscall == Syscall.SOCKET) ctx.args.getOrElse(0) { UNKNOWN_DOMAIN_RAW.toLong() }.toInt() else UNKNOWN_DOMAIN_RAW,
+                socketType = if (ctx.syscall == Syscall.SOCKET) ctx.args.getOrElse(1) { UNKNOWN_DOMAIN_RAW.toLong() }.toInt() else UNKNOWN_DOMAIN_RAW,
                 socketpairDomain = if (ctx.syscall == Syscall.SOCKETPAIR) ctx.args.getOrElse(0) { UNKNOWN_DOMAIN_RAW.toLong() }.toInt() else UNKNOWN_DOMAIN_RAW,
                 socketpairType = if (ctx.syscall == Syscall.SOCKETPAIR) ctx.args.getOrElse(1) { UNKNOWN_DOMAIN_RAW.toLong() }.toInt() else UNKNOWN_DOMAIN_RAW,
                 execFdLeaks = execFdLeaks,
@@ -504,56 +510,16 @@ internal object IoBoundaryEffectRules {
         }
     }
 
-    private fun evaluateDatagramSocket(obs: IoSyscallObservation): EffectViolation? {
-        if (obs.syscall !in DATAGRAM_CHECK_SYSCALLS) return null
-        return when (val domain = resolveSocketDomain(obs)) {
-            SocketFamily.Unix,
-            SocketFamily.Netlink,
-            -> null
-            SocketFamily.Unspec,
-            is SocketFamily.Unknown,
-            ->
-                EffectViolation(
-                    ViolationRule.FORBID_DATAGRAM_SOCKET,
-                    "Socket ${obs.syscall.linuxName} with unknown socket domain (${formatFamily(domain)}; fail-closed)",
-                    obs.fdMeta,
-                )
-            SocketFamily.Inet,
-            SocketFamily.Inet6,
-            -> evaluateInetSocketSemantics(obs, domain)
-        }
-    }
+    internal fun isSafeJavaHomeTraversal(
+        path: String,
+        javaHomeRoots: List<String> = JAVA_HOME_ROOTS,
+    ): Boolean = JavaHomePathGuard.isSafeJavaHomeTraversal(path, javaHomeRoots)
 
-    private fun evaluateInetSocketSemantics(
-        obs: IoSyscallObservation,
-        domain: SocketFamily,
-    ): EffectViolation? =
-        when (val semantics = SocketSemantics.fromRaw(obs.eventMeta.sockType)) {
-            SocketSemantics.Stream -> null
-            SocketSemantics.Datagram ->
-                EffectViolation(
-                    ViolationRule.FORBID_DATAGRAM_SOCKET,
-                    "Datagram socket (SOCK_DGRAM) ${obs.syscall.linuxName} on ${formatFamily(domain)} (${obs.fdMeta?.peer ?: "unconnected"})",
-                    obs.fdMeta,
-                )
-            SocketSemantics.Raw ->
-                EffectViolation(
-                    ViolationRule.FORBID_DATAGRAM_SOCKET,
-                    "Raw socket (SOCK_RAW) ${obs.syscall.linuxName} on ${formatFamily(domain)} (${obs.fdMeta?.peer ?: "unconnected"})",
-                    obs.fdMeta,
-                )
-            SocketSemantics.Seqpacket ->
-                EffectViolation(
-                    ViolationRule.FORBID_DATAGRAM_SOCKET,
-                    "Seqpacket socket (SOCK_SEQPACKET) ${obs.syscall.linuxName} on ${formatFamily(domain)} (${obs.fdMeta?.peer ?: "unconnected"})",
-                    obs.fdMeta,
-                )
-            is SocketSemantics.Unknown ->
-                EffectViolation(
-                    ViolationRule.FORBID_DATAGRAM_SOCKET,
-                    "Socket ${obs.syscall.linuxName} on ${formatFamily(domain)} with unknown SO_TYPE (${semantics.rawType}; fail-closed)",
-                    obs.fdMeta,
-                )
+    private fun evaluateDatagramSocket(obs: IoSyscallObservation): EffectViolation? =
+        when {
+            obs.syscall !in DATAGRAM_CHECK_SYSCALLS -> null
+            obs.syscall == Syscall.SOCKET -> evaluateSocketCreationDatagram(obs)
+            else -> evaluateSockaddrDatagram(obs)
         }
 
     private fun evaluateNativeLibraryLoad(obs: IoSyscallObservation): EffectViolation? {
@@ -571,10 +537,14 @@ internal object IoBoundaryEffectRules {
                     "Native library load check failed closed on relative path '$path' (${obs.syscall.linuxName})",
                 )
             ".." in path.split('/') ->
-                EffectViolation(
-                    ViolationRule.FORBID_NATIVE_LIBRARY_LOAD,
-                    "Native library load check failed closed on '..' traversal in '$path' (${obs.syscall.linuxName})",
-                )
+                if (isSafeJavaHomeTraversal(path)) {
+                    null
+                } else {
+                    EffectViolation(
+                        ViolationRule.FORBID_NATIVE_LIBRARY_LOAD,
+                        "Native library load check failed closed on '..' traversal in '$path' (${obs.syscall.linuxName})",
+                    )
+                }
             isSharedLibraryPath(path) && !FdDescriptorTable.isUnderDirectoryRoot(path, JAVA_HOME_ROOTS) ->
                 EffectViolation(
                     ViolationRule.FORBID_NATIVE_LIBRARY_LOAD,
@@ -606,6 +576,96 @@ internal object IoBoundaryEffectRules {
 
 private const val IPV4_OCTET_COUNT_TOP = 4
 private const val IPV4_OCTET_MAX_TOP = 255
+private const val HEX_RADIX = 16
+
+private fun evaluateSocketCreationDatagram(obs: IoSyscallObservation): IoBoundaryEffectRules.EffectViolation? =
+    when (val domain = SocketFamily.fromRaw(obs.eventMeta.socketDomain)) {
+        SocketFamily.Unix,
+        SocketFamily.Netlink,
+        -> null
+        SocketFamily.Unspec,
+        is SocketFamily.Unknown,
+        ->
+            IoBoundaryEffectRules.EffectViolation(
+                ViolationRule.FORBID_DATAGRAM_SOCKET,
+                "Socket ${obs.syscall.linuxName} with unknown socket domain (${formatFamily(domain)}; fail-closed)",
+                obs.fdMeta,
+            )
+        SocketFamily.Inet,
+        SocketFamily.Inet6,
+        -> evaluateCreatedInetSocketType(obs, domain)
+    }
+
+private fun evaluateCreatedInetSocketType(
+    obs: IoSyscallObservation,
+    domain: SocketFamily,
+): IoBoundaryEffectRules.EffectViolation? {
+    val rawType = obs.eventMeta.socketType
+    val decoded = DecodedSocketType.decode(rawType)
+    return if (decoded.unknownFlagBits != 0) {
+        val hexFlags = decoded.unknownFlagBits.toString(HEX_RADIX)
+        IoBoundaryEffectRules.EffectViolation(
+            ViolationRule.FORBID_DATAGRAM_SOCKET,
+            "Socket ${obs.syscall.linuxName} on ${formatFamily(domain)} with unknown type flag bits " +
+                "(raw=$rawType, unknownFlags=0x$hexFlags; fail-closed)",
+            obs.fdMeta,
+        )
+    } else {
+        evaluateInetSocketSemantics(obs, domain, decoded.semantics, "type")
+    }
+}
+
+private fun evaluateSockaddrDatagram(obs: IoSyscallObservation): IoBoundaryEffectRules.EffectViolation? =
+    when (val domain = IoBoundaryEffectRules.resolveSocketDomain(obs)) {
+        SocketFamily.Unix,
+        SocketFamily.Netlink,
+        -> null
+        SocketFamily.Unspec,
+        is SocketFamily.Unknown,
+        ->
+            IoBoundaryEffectRules.EffectViolation(
+                ViolationRule.FORBID_DATAGRAM_SOCKET,
+                "Socket ${obs.syscall.linuxName} with unknown socket domain (${formatFamily(domain)}; fail-closed)",
+                obs.fdMeta,
+            )
+        SocketFamily.Inet,
+        SocketFamily.Inet6,
+        -> evaluateInetSocketSemantics(obs, domain, SocketSemantics.fromRaw(obs.eventMeta.sockType), "SO_TYPE")
+    }
+
+private fun evaluateInetSocketSemantics(
+    obs: IoSyscallObservation,
+    domain: SocketFamily,
+    semantics: SocketSemantics,
+    typeSourceLabel: String,
+): IoBoundaryEffectRules.EffectViolation? =
+    when (semantics) {
+        SocketSemantics.Stream -> null
+        SocketSemantics.Datagram ->
+            IoBoundaryEffectRules.EffectViolation(
+                ViolationRule.FORBID_DATAGRAM_SOCKET,
+                "Datagram socket (SOCK_DGRAM) ${obs.syscall.linuxName} on ${formatFamily(domain)} (${obs.fdMeta?.peer ?: "unconnected"})",
+                obs.fdMeta,
+            )
+        SocketSemantics.Raw ->
+            IoBoundaryEffectRules.EffectViolation(
+                ViolationRule.FORBID_DATAGRAM_SOCKET,
+                "Raw socket (SOCK_RAW) ${obs.syscall.linuxName} on ${formatFamily(domain)} (${obs.fdMeta?.peer ?: "unconnected"})",
+                obs.fdMeta,
+            )
+        SocketSemantics.Seqpacket ->
+            IoBoundaryEffectRules.EffectViolation(
+                ViolationRule.FORBID_DATAGRAM_SOCKET,
+                "Seqpacket socket (SOCK_SEQPACKET) ${obs.syscall.linuxName} on ${formatFamily(domain)} (${obs.fdMeta?.peer ?: "unconnected"})",
+                obs.fdMeta,
+            )
+        is SocketSemantics.Unknown ->
+            IoBoundaryEffectRules.EffectViolation(
+                ViolationRule.FORBID_DATAGRAM_SOCKET,
+                "Socket ${obs.syscall.linuxName} on ${formatFamily(domain)} with unknown $typeSourceLabel (${semantics.rawType}; fail-closed)",
+                obs.fdMeta,
+            )
+    }
 
 private fun isStrictIpv4(host: String): Boolean {
     val parts = host.split('.')

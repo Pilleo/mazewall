@@ -228,6 +228,8 @@ internal data class IoEffectMeta(
     val sockDomain: Int = -1,
     val sockType: Int = -1,
     val sockaddrFamily: Int = -1,
+    val socketDomain: Int = -1,
+    val socketType: Int = -1,
     val socketpairDomain: Int = -1,
     val socketpairType: Int = -1,
     val execFdLeaks: List<IoBoundaryEffectRules.ExecFdLeak> = emptyList(),
@@ -253,6 +255,8 @@ internal class IoEventMeta(
     val sockDomain: Int get() = effectMeta.sockDomain
     val sockType: Int get() = effectMeta.sockType
     val sockaddrFamily: Int get() = effectMeta.sockaddrFamily
+    val socketDomain: Int get() = effectMeta.socketDomain
+    val socketType: Int get() = effectMeta.socketType
     val socketpairDomain: Int get() = effectMeta.socketpairDomain
     val socketpairType: Int get() = effectMeta.socketpairType
     val execFdLeaks: List<IoBoundaryEffectRules.ExecFdLeak> get() = effectMeta.execFdLeaks

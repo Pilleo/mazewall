@@ -8,10 +8,13 @@ import org.jetbrains.annotations.ApiStatus
 /**
  * Immutable configuration for [TestProfiler.assertNonBlockingThreads].
  *
- * By default, only threads registered via [TestProfiler.enterTask] or [TestProfiler.wrap] are evaluated.
- * Set [includeUnboundMatchingThreads] to monitor matching OS threads (such as `ForkJoinPool` carriers or
- * event loops) for blocking file/socket/sleep/poll syscalls even without `enterTask()`; contended `futex`
- * checks still require `enterTask()` so idle worker-pool parking does not cause false positives.
+ * By default, only threads registered via [TestProfiler.enterTask] or [TestProfiler.wrap] are evaluated,
+ * and every evaluated rule—including blind-spot checks such as [allowFileBackedMmap] and [allowIoUring]—is
+ * gated by [threadNameRegex] and [excludedThreadNameRegex] (unlike [IoBoundarySpec], which evaluates all
+ * scope-affiliated threads regardless of name). Set [includeUnboundMatchingThreads] to monitor matching OS
+ * threads (such as `ForkJoinPool` carriers or event loops) for blocking file/socket/sleep/poll and blind-spot
+ * syscalls even without `enterTask()`; contended `futex` checks still require `enterTask()` so idle
+ * worker-pool parking does not cause false positives.
  */
 internal data class NonBlockingBlindSpotOptions(
     val allowIoUring: Boolean = false,
@@ -151,11 +154,19 @@ public class NonBlockingSpec private constructor(
 
         public fun onUnsupportedPlatform(policy: OnUnsupportedPlatform): Builder = apply { this.onUnsupportedPlatform = policy }
 
-        /** Allows `io_uring` submissions inside this scope; defaults to `false` (fail-closed blind-spot detection). */
+        /**
+         * Allows `io_uring` submissions inside this scope; defaults to `false` (fail-closed blind-spot detection).
+         * Applies to threads matching [threadNameRegex] (and not [excludedThreadNameRegex]), including
+         * scope-registered threads.
+         */
         @JvmOverloads
         public fun allowIoUring(enabled: Boolean = true): Builder = apply { this.allowIoUring = enabled }
 
-        /** Allows non-exempt file-backed `mmap(2)` mappings inside this scope; defaults to `false` (fail-closed). */
+        /**
+         * Allows non-exempt file-backed `mmap(2)` mappings inside this scope; defaults to `false` (fail-closed).
+         * Applies to threads matching [threadNameRegex] (and not [excludedThreadNameRegex]), including
+         * scope-registered threads.
+         */
         @JvmOverloads
         public fun allowFileBackedMmap(enabled: Boolean = true): Builder = apply { this.allowFileBackedMmap = enabled }
 

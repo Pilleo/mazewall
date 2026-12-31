@@ -685,7 +685,8 @@ class JvmEffectParityEvaluatorTest {
         val rules = failClosed.violations().map { it.rule }
         assertTrue(ViolationRule.FORBID_NETWORK_BIND_LISTEN in rules)
         assertTrue(ViolationRule.FORBID_UNIX_DOMAIN_SOCKET in rules)
-        assertEquals(5, rules.count { it == ViolationRule.FORBID_DATAGRAM_SOCKET })
+        // Includes Syscall.BIND with unknown domain (Bug #111) plus the 5 SENDTO fail-closed cases.
+        assertEquals(6, rules.count { it == ViolationRule.FORBID_DATAGRAM_SOCKET })
     }
 
     @Test

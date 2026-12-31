@@ -20,6 +20,7 @@ internal class TaskCorrelation(
     val stackTrace: List<StackTraceElement>,
     val osThreadName: String?,
     val carrierThreadName: String? = null,
+    val ambiguousPoolCandidates: List<LiveStackCorrelator.ResolvedUnregisteredThread> = emptyList(),
 ) {
     fun withoutStackTrace(): TaskCorrelation =
         TaskCorrelation(
@@ -31,6 +32,7 @@ internal class TaskCorrelation(
             stackTrace = emptyList(),
             osThreadName = osThreadName,
             carrierThreadName = carrierThreadName,
+            ambiguousPoolCandidates = emptyList(),
         )
 }
 
@@ -430,18 +432,20 @@ internal object ActiveTaskRegistry {
         trappedSyscall: Syscall?,
     ): TaskCorrelation {
         val knownCarrier = carriers.validatedNameFor(tid, osName)
-        val resolved =
+        val outcome: LiveStackCorrelator.UnregisteredThreadResolution =
             when {
-                !resolveUnregisteredPlatform -> null
+                !resolveUnregisteredPlatform -> LiveStackCorrelator.UnregisteredThreadResolution.Unresolved
                 knownCarrier != null ->
-                    LiveStackCorrelator.resolvePlatformThreadByExactName(
-                        fullThreadName = knownCarrier,
-                        excludedThreads = boundPlatformThreads(),
-                        captureStack = captureStack,
-                        trappedSyscall = trappedSyscall,
-                    )
+                    LiveStackCorrelator
+                        .resolvePlatformThreadByExactName(
+                            fullThreadName = knownCarrier,
+                            excludedThreads = boundPlatformThreads(),
+                            captureStack = captureStack,
+                            trappedSyscall = trappedSyscall,
+                        )?.let(LiveStackCorrelator.UnregisteredThreadResolution::Unique)
+                        ?: LiveStackCorrelator.UnregisteredThreadResolution.Unresolved
                 else ->
-                    LiveStackCorrelator.resolveUnregisteredPlatformThread(
+                    resolveUnregisteredPlatformThreadOutcome(
                         osThreadName = osName,
                         excludedThreads = boundPlatformThreads(),
                         captureStack = captureStack,
@@ -449,15 +453,24 @@ internal object ActiveTaskRegistry {
                         excludedThreadNames = carriers.carrierNamesForOtherTids(tid),
                     )
             }
+        val resolvedUnique = (outcome as? LiveStackCorrelator.UnregisteredThreadResolution.Unique)?.resolved
+        val ambiguousCandidates =
+            when (outcome) {
+                is LiveStackCorrelator.UnregisteredThreadResolution.AmbiguousPool -> outcome.candidates
+                is LiveStackCorrelator.UnregisteredThreadResolution.Unique,
+                LiveStackCorrelator.UnregisteredThreadResolution.Unresolved,
+                -> emptyList()
+            }
         return TaskCorrelation(
             scopeId = latestActiveScopeId(),
-            logicalThreadId = resolved?.thread?.threadId() ?: -1L,
-            threadName = knownCarrier ?: resolved?.thread?.name ?: osName ?: "tid-$tid",
+            logicalThreadId = resolvedUnique?.thread?.threadId() ?: -1L,
+            threadName = knownCarrier ?: resolvedUnique?.thread?.name ?: osName ?: "tid-$tid",
             isVirtual = false,
             isTaskActive = false,
-            stackTrace = resolved?.stackTrace.orEmpty(),
+            stackTrace = resolvedUnique?.stackTrace.orEmpty(),
             osThreadName = osName,
             carrierThreadName = knownCarrier,
+            ambiguousPoolCandidates = ambiguousCandidates,
         )
     }
 
@@ -770,22 +783,6 @@ internal object ActiveTaskRegistry {
         @Volatile
         var closed: Boolean = false
     }
-}
-
-private fun <S> hasLiveAncestor(
-    scopes: Map<Long, S>,
-    startParentId: Long,
-    isClosed: (S) -> Boolean,
-    parentOf: (S) -> Long,
-): Boolean {
-    var cur = startParentId
-    while (cur != 0L) {
-        val ancestor = scopes[cur] ?: return false
-        if (!isClosed(ancestor)) return true
-        val next = parentOf(ancestor)
-        cur = if (next == cur) 0L else next
-    }
-    return false
 }
 
 private fun currentOsTid(): Int =

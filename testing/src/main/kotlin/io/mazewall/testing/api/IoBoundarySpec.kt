@@ -379,8 +379,9 @@ public class IoBoundarySpec private constructor(
         public fun forbidAccept(enabled: Boolean = true): Builder = apply { this.forbidAccept = enabled }
 
         /**
-         * Forbids non-`SOCK_STREAM` `AF_INET` / `AF_INET6` `connect`/`sendto`/`sendmsg`/`sendmmsg`
-         * (failing closed on unknown domain or `SO_TYPE`).
+         * Forbids non-`SOCK_STREAM` `AF_INET` / `AF_INET6` `socket(2)`, `bind(2)`, `connect(2)`,
+         * `sendto(2)`, `sendmsg(2)`, and `sendmmsg(2)` calls (failing closed on unknown domain,
+         * unknown `SO_TYPE`, or unknown `socket(2)` type flag bits).
          */
         @JvmOverloads
         public fun forbidDatagramSockets(enabled: Boolean = true): Builder = apply { this.forbidDatagramSockets = enabled }
@@ -388,7 +389,9 @@ public class IoBoundarySpec private constructor(
         /**
          * Forbids `open`/`openat`/`openat2` targeting `*.so` or `*.so.<digits>[.<digits>...]` outside
          * `${java.home}/`. Matches raw path operands before kernel symlink resolution and fails closed
-         * on unreadable paths, relative paths, and `..` traversal segments.
+         * on unreadable paths, relative paths, and unsafe `..` traversal segments; `..` segments are
+         * permitted only when every `..` step, the resolved parent directory, and any existing leaf
+         * target (including symlinks via `NOFOLLOW_LINKS`) stay strictly under `${java.home}/`.
          */
         @JvmOverloads
         public fun forbidNativeLibraryLoads(enabled: Boolean = true): Builder = apply { this.forbidNativeLibraryLoads = enabled }

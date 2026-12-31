@@ -334,11 +334,55 @@ private fun prewarmIoDiskAndEffectRules(
             .build()
     val _ = IoBoundaryEffectRules.shouldInspectFd(Syscall.BIND)
     val _ = IoBoundaryEffectRules.needsSockaddrFamily(Syscall.BIND, allRulesSpec)
+    val _ = IoBoundaryEffectRules.needsSockaddrFamily(Syscall.SOCKET, allRulesSpec)
     val _ = IoBoundaryEffectRules.isExternalChildProcess(0)
     val _ = IoBoundaryEffectRules.isJdkSpawnHelperExec(Syscall.EXECVE, "/bin/true")
     val _ = IoBoundaryEffectRules.isSharedLibraryPath("/tmp/libprewarm.so.1.2.3")
+    val javaHome = System.getProperty("java.home").trimEnd('/')
+    val _ = IoBoundaryEffectRules.isSafeJavaHomeTraversal("$javaHome/bin/../lib/libnio.so")
+    val _ = IoBoundaryEffectRules.isSafeJavaHomeTraversal("$javaHome/../evil.so")
     val _ = IoBoundaryEffectRules.isSharedWriteDiskMmap("/tmp/prewarm.dat", PREWARM_MMAP_SHARED, PREWARM_MMAP_WRITE)
     val _ = IoBoundaryEffectRules.evaluate(roObs, emptyList(), writeLike = false, spec = allRulesSpec)
+    val socketDgramObs =
+        IoSyscallObservation(
+            syscall = Syscall.SOCKET,
+            syscallNumber = 0,
+            fdMeta = null,
+            pathOperand = null,
+            correlation = corr,
+            offsetMillis = 0.0,
+            afterScopeClose = false,
+            isScopeAffiliated = true,
+            eventMeta =
+                IoEventMeta(
+                    effectMeta =
+                        IoEffectMeta(
+                            socketDomain = NativeConstants.AF_INET,
+                            socketType = NativeConstants.SOCK_DGRAM or NativeConstants.SOCK_CLOEXEC,
+                        ),
+                ),
+        )
+    val bindDgramObs =
+        IoSyscallObservation(
+            syscall = Syscall.BIND,
+            syscallNumber = 0,
+            fdMeta = null,
+            pathOperand = null,
+            correlation = corr,
+            offsetMillis = 0.0,
+            afterScopeClose = false,
+            isScopeAffiliated = true,
+            eventMeta =
+                IoEventMeta(
+                    effectMeta =
+                        IoEffectMeta(
+                            sockDomain = NativeConstants.AF_INET,
+                            sockType = NativeConstants.SOCK_DGRAM,
+                        ),
+                ),
+        )
+    val _ = IoBoundaryEffectRules.evaluate(socketDgramObs, emptyList(), writeLike = false, spec = allRulesSpec)
+    val _ = IoBoundaryEffectRules.evaluate(bindDgramObs, emptyList(), writeLike = false, spec = allRulesSpec)
     val _ = IoBoundaryEffectRules.inferDomainFromPeer(NetworkEndpoint("127.0.0.1", PREWARM_DB_PORT))
     val _ = IoBoundaryEffectRules.ExecFdLeak(0, "prewarm")
     val _ = ExecFdLeakScanner.parseFdinfoFlagsOctal("flags:\t02100000\n")
