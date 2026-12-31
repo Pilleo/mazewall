@@ -1,7 +1,7 @@
 package consumer.portal;
 
-import io.mazewall.portal.PortalBlob;
-import io.mazewall.portal.processor.PortalContract;
+import dev.mazewall.portal.PortalBlob;
+import dev.mazewall.portal.processor.PortalContract;
 
 @PortalContract
 public interface DigestContract {

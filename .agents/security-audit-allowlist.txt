@@ -9,6 +9,6 @@
 # behavior. Every entry must carry a reason referencing an issue or operator decision.
 #
 # Examples:
-# FallbackBehavior.WARN_AND_BYPASS::enforcer/src/main/kotlin/io/mazewall/enforcer/api/ContainedExecutors.kt::issue-135555 stringly valueOf() replaced by enum reference; behavior identical (operator-approved 2026-08-23)
+# FallbackBehavior.WARN_AND_BYPASS::enforcer/src/main/kotlin/dev/mazewall/enforcer/api/ContainedExecutors.kt::issue-135555 stringly valueOf() replaced by enum reference; behavior identical (operator-approved 2026-08-23)
 
-FallbackBehavior.WARN_AND_BYPASS::enforcer/src/main/kotlin/io/mazewall/enforcer/api/ContainedExecutors.kt::issue-20260823-135555: valueOf("WARN_AND_BYPASS") replaced with enum reference; comparison semantics unchanged (operator-approved 2026-08-23)
+FallbackBehavior.WARN_AND_BYPASS::enforcer/src/main/kotlin/dev/mazewall/enforcer/api/ContainedExecutors.kt::issue-20260823-135555: valueOf("WARN_AND_BYPASS") replaced with enum reference; comparison semantics unchanged (operator-approved 2026-08-23)

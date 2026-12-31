@@ -28,7 +28,7 @@ repositories {
                 }
             }
         }
-        filter { includeGroupByRegex('io\\.mazewall.*') }
+        filter { includeGroupByRegex('dev\\.mazewall.*') }
     }
     def isCi = providers.environmentVariable('CI').orNull?.equalsIgnoreCase('true') ||
         providers.environmentVariable('GITHUB_ACTIONS').orNull?.equalsIgnoreCase('true')
@@ -76,16 +76,16 @@ configurations {
 }
 
 dependencies {
-    implementation "io.mazewall:enforcer:${version}"
-    testImplementation "io.mazewall:profiler:${version}"
-    profilerOnlyCompile "io.mazewall:profiler:${version}"
-    sbobPreview "io.mazewall:sbob-annotations:${version}"
-    sbobPreview "io.mazewall:sbob-spring-boot:${version}"
-    sbobPluginPreview "io.mazewall:sbob-gradle-plugin:${version}"
-    sbobAgentBundle "io.mazewall:sbob-agent:${version}:agent@jar"
-    sbobPluginMarker "io.mazewall.sbob:io.mazewall.sbob.gradle.plugin:${version}@pom"
-    sbobMavenPlugin "io.mazewall.sbob:sbob-maven-plugin:${version}@jar"
-    sbobMavenPluginPom "io.mazewall.sbob:sbob-maven-plugin:${version}@pom"
+    implementation "dev.mazewall:enforcer:${version}"
+    testImplementation "dev.mazewall:profiler:${version}"
+    profilerOnlyCompile "dev.mazewall:profiler:${version}"
+    sbobPreview "dev.mazewall:sbob-annotations:${version}"
+    sbobPreview "dev.mazewall:sbob-spring-boot:${version}"
+    sbobPluginPreview "dev.mazewall:sbob-gradle-plugin:${version}"
+    sbobAgentBundle "dev.mazewall:sbob-agent:${version}:agent@jar"
+    sbobPluginMarker "dev.mazewall.sbob:dev.mazewall.sbob.gradle.plugin:${version}@pom"
+    sbobMavenPlugin "dev.mazewall.sbob:sbob-maven-plugin:${version}@jar"
+    sbobMavenPluginPom "dev.mazewall.sbob:sbob-maven-plugin:${version}@pom"
 }
 
 apply from: 'verify-packaged-artifacts.gradle'
@@ -107,19 +107,19 @@ tasks.register('verifyPreviewClasspaths') {
             throw new GradleException("sbobAgentBundle: expected ${expectedAgentName}, got ${agentFile}")
         }
         if (repoDir != null) {
-            def expectedAgentFile = new File(repoDir, "io/mazewall/sbob-agent/${version}/${expectedAgentName}")
+            def expectedAgentFile = new File(repoDir, "dev/mazewall/sbob-agent/${version}/${expectedAgentName}")
             if (agentFile.canonicalFile != expectedAgentFile.canonicalFile) {
                 throw new GradleException("sbobAgentBundle: expected ${expectedAgentFile}, got ${agentFile}")
             }
         }
         new java.util.jar.JarFile(agentFile).withCloseable { jar ->
             def premain = jar.manifest?.mainAttributes?.getValue('Premain-Class')
-            if (premain != 'io.mazewall.sbob.agent.SbobPremain') {
+            if (premain != 'dev.mazewall.sbob.agent.SbobPremain') {
                 throw new GradleException("sbobAgentBundle: unexpected Premain-Class '${premain}' in ${agentFile}")
             }
         }
         def markerFile = configurations.sbobPluginMarker.singleFile
-        def expectedMarkerName = "io.mazewall.sbob.gradle.plugin-${version}.pom"
+        def expectedMarkerName = "dev.mazewall.sbob.gradle.plugin-${version}.pom"
         if (markerFile.name != expectedMarkerName || !markerFile.isFile()) {
             throw new GradleException("sbobPluginMarker: expected ${expectedMarkerName}, got ${markerFile}")
         }
@@ -129,7 +129,7 @@ tasks.register('verifyPreviewClasspaths') {
             throw new GradleException("sbobMavenPlugin: expected ${expectedMavenPluginName}, got ${mavenPluginFile}")
         }
         if (repoDir != null) {
-            def expectedMavenPluginFile = new File(repoDir, "io/mazewall/sbob/sbob-maven-plugin/${version}/${expectedMavenPluginName}")
+            def expectedMavenPluginFile = new File(repoDir, "dev/mazewall/sbob/sbob-maven-plugin/${version}/${expectedMavenPluginName}")
             if (mavenPluginFile.canonicalFile != expectedMavenPluginFile.canonicalFile) {
                 throw new GradleException("sbobMavenPlugin: expected ${expectedMavenPluginFile}, got ${mavenPluginFile}")
             }
@@ -165,7 +165,7 @@ tasks.register('verifyPreviewClasspaths') {
             throw new GradleException("sbobMavenPluginPom: expected ${expectedMavenPluginPomName}, got ${mavenPluginPomFile}")
         }
         if (repoDir != null) {
-            def expectedMavenPluginPomFile = new File(repoDir, "io/mazewall/sbob/sbob-maven-plugin/${version}/${expectedMavenPluginPomName}")
+            def expectedMavenPluginPomFile = new File(repoDir, "dev/mazewall/sbob/sbob-maven-plugin/${version}/${expectedMavenPluginPomName}")
             if (mavenPluginPomFile.canonicalFile != expectedMavenPluginPomFile.canonicalFile) {
                 throw new GradleException("sbobMavenPluginPom: expected ${expectedMavenPluginPomFile}, got ${mavenPluginPomFile}")
             }

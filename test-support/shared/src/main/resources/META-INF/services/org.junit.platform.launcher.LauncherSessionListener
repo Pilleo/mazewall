@@ -1,1 +1,1 @@
-io.mazewall.core.NativeArenaSuiteLeakListener
+dev.mazewall.core.NativeArenaSuiteLeakListener

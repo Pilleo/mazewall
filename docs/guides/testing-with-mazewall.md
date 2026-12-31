@@ -1,6 +1,6 @@
 # Testing with Mazewall
 
-This guide covers dev/test-only cooperative OS-boundary verification with `:testing` (`io.mazewall:testing`, annotated `@MazewallExperimental` and `@ApiStatus.Experimental`) on **Linux `x86_64`** and **JDK 25+**. Artifacts are currently built and staged locally (see [local snapshot installation](../../GETTING_STARTED.md#installation); Maven Central is not yet published), Linux `aarch64` is not yet CI-qualified, and `--enable-native-access` is currently explicit.
+This guide covers dev/test-only cooperative OS-boundary verification with `:testing` (`dev.mazewall:testing`, annotated `@MazewallExperimental` and `@ApiStatus.Experimental`) on **Linux `x86_64`** and **JDK 25+**. Artifacts are currently built and staged locally (see [local snapshot installation](../../GETTING_STARTED.md#installation); Maven Central is not yet published), Linux `aarch64` is not yet CI-qualified, and `--enable-native-access` is currently explicit.
 
 For design specs, liveness proofs, and runnable tour sources, see [proposal-testing-profiler.md](../architecture/proposal-testing-profiler.md), [scoped-sbob-profiling.md](../architecture/scoped-sbob-profiling.md), and [demos/README.md](../../demos/README.md).
 
@@ -37,13 +37,13 @@ Publish local `0.1.0-SNAPSHOT` artifacts to `~/.m2/repository` from a Mazewall c
 ./gradlew :platform:publishToMavenLocal :enforcer:publishToMavenLocal :sbob:annotations:publishToMavenLocal :sbob:schema:publishToMavenLocal :sbob:core:publishToMavenLocal :profiler:publishToMavenLocal :testing:publishToMavenLocal
 ```
 
-Pass `--enable-native-access=ALL-UNNAMED` on the classpath or `--enable-native-access=io.mazewall.platform` on `--module-path` (see [GETTING_STARTED.md#installation](../../GETTING_STARTED.md#installation) for Linux/JDK prerequisites).
+Pass `--enable-native-access=ALL-UNNAMED` on the classpath or `--enable-native-access=dev.mazewall.platform` on `--module-path` (see [GETTING_STARTED.md#installation](../../GETTING_STARTED.md#installation) for Linux/JDK prerequisites).
 
 ### Gradle (Kotlin DSL)
 
 ```kotlin
 dependencies {
-    testImplementation("io.mazewall:testing:0.1.0-SNAPSHOT")
+    testImplementation("dev.mazewall:testing:0.1.0-SNAPSHOT")
 }
 
 tasks.named<Test>("test") {
@@ -55,12 +55,12 @@ tasks.register<Test>("kernelVerifyTest") {
     testClassesDirs = testSourceSet.map { it.output.classesDirs }.get()
     classpath = testSourceSet.map { it.runtimeClasspath }.get()
     useJUnitPlatform { includeTags("mazewall-kernel") }
-    jvmArgs("--enable-native-access=ALL-UNNAMED") // or io.mazewall.platform on --module-path
+    jvmArgs("--enable-native-access=ALL-UNNAMED") // or dev.mazewall.platform on --module-path
     forkEvery = 0 // or 1 for full per-class JVM isolation; call TestProfiler.resetToIdle() between classes when reusing a fork
 }
 ```
 
-Kotlin test projects can opt in globally via `tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile> { compilerOptions.freeCompilerArgs.add("-opt-in=io.mazewall.enforcer.api.MazewallExperimental") }` (or annotate individual tests with `@OptIn(MazewallExperimental::class)`).
+Kotlin test projects can opt in globally via `tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile> { compilerOptions.freeCompilerArgs.add("-opt-in=dev.mazewall.enforcer.api.MazewallExperimental") }` (or annotate individual tests with `@OptIn(MazewallExperimental::class)`).
 
 ### Maven Surefire
 
@@ -73,7 +73,7 @@ Projects compiling `src/main` at Java 17 (such as Spring Boot apps) can compile 
 </properties>
 
 <dependency>
-  <groupId>io.mazewall</groupId>
+  <groupId>dev.mazewall</groupId>
   <artifactId>testing</artifactId>
   <version>0.1.0-SNAPSHOT</version>
   <scope>test</scope>
@@ -243,11 +243,11 @@ Propagate scope attribution across async hops with three built-in JDK 25 adapter
    }
    ```
    Use `wrapThreadFactory(ThreadFactory)` for thread-per-task factories (`Thread.ofVirtual().factory()`, `StructuredTaskScope`), `wrap(ExecutorService)` / `wrap(Executor)` for pooled executors whose threads are reused across tasks, and `wrapRunnable(Runnable)` / `wrapCallable(Callable)` for individual tasks (all 2-arg pinned overloads require `scopeId > 0L`).
-3. **Kotlin Coroutines (`TestProfiler.coroutineContext()`):** `io.mazewall.testing.api.coroutineContext` uses a soft `compileOnly` (`requires static kotlinx.coroutines.core`) `CopyableThreadContextElement` adapter adding zero runtime dependency to `:testing`. It captures the launching scope for child coroutines across suspension boundaries and cleanly attaches/restores `ActiveTaskRegistry` across `Dispatchers.Default` and `Dispatchers.IO` hops:
+3. **Kotlin Coroutines (`TestProfiler.coroutineContext()`):** `dev.mazewall.testing.api.coroutineContext` uses a soft `compileOnly` (`requires static kotlinx.coroutines.core`) `CopyableThreadContextElement` adapter adding zero runtime dependency to `:testing`. It captures the launching scope for child coroutines across suspension boundaries and cleanly attaches/restores `ActiveTaskRegistry` across `Dispatchers.Default` and `Dispatchers.IO` hops:
    ```kotlin
-   import io.mazewall.enforcer.api.MazewallExperimental
-   import io.mazewall.testing.api.TestProfiler
-   import io.mazewall.testing.api.coroutineContext
+   import dev.mazewall.enforcer.api.MazewallExperimental
+   import dev.mazewall.testing.api.TestProfiler
+   import dev.mazewall.testing.api.coroutineContext
 
    @OptIn(MazewallExperimental::class)
    fun verifiesCoroutineIo() {
@@ -443,7 +443,7 @@ println("Primary coverage: ${execution.reconciliationReport?.primaryObservedCove
 
 ### `PortalTestProfiler`: Loopback Capability Pre-Flight Recipe
 
-When `:portals:testing` (`io.mazewall:portals-testing`, optional `requires static`) is on your test classpath, verify that guest worker implementations only read granted `Capability.ReadFd` `(st_dev, st_ino)` descriptors (and optional non-symlink `allowScratchDir` prefixes) — even if the worker catches and swallows `IOException`:
+When `:portals:testing` (`dev.mazewall:portals-testing`, optional `requires static`) is on your test classpath, verify that guest worker implementations only read granted `Capability.ReadFd` `(st_dev, st_ino)` descriptors (and optional non-symlink `allowScratchDir` prefixes) — even if the worker catches and swallows `IOException`:
 
 ```kotlin
 PortalLoopbackHarness.open(DocumentParserContract::class.java, DocumentParserWorker()).use { harness ->

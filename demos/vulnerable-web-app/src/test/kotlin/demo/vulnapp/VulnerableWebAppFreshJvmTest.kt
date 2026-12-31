@@ -11,10 +11,10 @@ import demo.vulnapp.config.collectorCoverage
 import demo.vulnapp.service.DefaultFileService
 import demo.vulnapp.service.FileService
 import demo.vulnapp.service.ProxyService
-import io.mazewall.enforcer.api.ContainmentViolationDetector
-import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
-import io.mazewall.enforcer.api.IsolatedProcessTester
-import io.mazewall.profiler.api.BillOfBehavior
+import dev.mazewall.enforcer.api.ContainmentViolationDetector
+import dev.mazewall.enforcer.api.EnabledIfLinuxAndSupported
+import dev.mazewall.enforcer.api.IsolatedProcessTester
+import dev.mazewall.profiler.api.BillOfBehavior
 import org.junit.jupiter.api.Test
 import org.springframework.boot.SpringApplication
 import org.springframework.boot.web.context.WebServerApplicationContext
@@ -90,7 +90,7 @@ class VulnerableWebAppFreshJvmTest {
             served.set(0)
             ProfileArtifactPublisher.publish(
                 target,
-                BillOfBehavior(opens = setOf(System.getProperty("java.home")), syscalls = setOf(io.mazewall.platform.syscall.Syscall.SOCKET, io.mazewall.platform.syscall.Syscall.CONNECT)),
+                BillOfBehavior(opens = setOf(System.getProperty("java.home")), syscalls = setOf(dev.mazewall.platform.syscall.Syscall.SOCKET, dev.mazewall.platform.syscall.Syscall.CONNECT)),
                 ExecutorDrain.Complete,
                 listOf(collectorCoverage()),
             )
@@ -257,11 +257,11 @@ class VulnerableWebAppFreshJvmTest {
                     application.getBean(FileService::class.java).runCommand("printf escaped > '$marker'")
                 }.exceptionOrNull()
                 assertTrue(ContainmentViolationDetector.findViolationCause(requireNotNull(failure)) != null)
-                val denied = kotlin.test.assertIs<io.mazewall.enforcer.api.ContainmentViolationException>(failure)
+                val denied = kotlin.test.assertIs<dev.mazewall.enforcer.api.ContainmentViolationException>(failure)
                 val nativeCause = kotlin.test.assertIs<java.io.IOException>(denied.cause)
                 assertTrue(nativeCause.message.orEmpty().contains("Cannot run program \"sh\""), "denial must be the command launch, not an unrelated resource failure")
                 assertTrue(Regex("\\berror[=:]\\s*(1|13)\\b").containsMatchIn(nativeCause.message.orEmpty()), nativeCause.toString())
-                assertEquals(io.mazewall.enforcer.api.ContainmentViolationEvidence.JDK_PERMISSION_DENIAL, ContainmentViolationDetector.diagnose(denied)?.evidence)
+                assertEquals(dev.mazewall.enforcer.api.ContainmentViolationEvidence.JDK_PERMISSION_DENIAL, ContainmentViolationDetector.diagnose(denied)?.evidence)
                 assertFalse(Files.exists(marker), "protected service command must not create its marker")
             }
             assertEquals(ExecutorDrain.Complete, owner.stopAdmissionAndDrain())
@@ -317,7 +317,7 @@ class VulnerableWebAppFreshJvmTest {
             }
 
             val generation = ProfileArtifactPublisher.readCurrent(target)
-            val profile = io.mazewall.sbob.runtime.SbobParser
+            val profile = dev.mazewall.sbob.runtime.SbobParser
                 .parseRuntimeProfile(generation.evidence)
             assertTrue(
                 profile.spec.execs.isNotEmpty() || profile.spec.syscalls.isNotEmpty(),

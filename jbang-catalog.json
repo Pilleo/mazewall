@@ -3,7 +3,7 @@
     "sbob": {
       "script-ref": "https://github.com/Pilleo/mazewall/releases/latest/download/sbob-cli-all.jar",
       "java": "25+",
-      "main": "io.mazewall.sbob.cli.SbobCli",
+      "main": "dev.mazewall.sbob.cli.SbobCli",
       "description": "SBoB Dependency X-Ray and static capability analyzer for JVM JARs and OCI images"
     }
   }

@@ -179,7 +179,7 @@ log, build floor from it.
 
 ### Implementation: `JvmFloorWorkload`
 
-The project now includes `io.mazewall.enforcer.JvmFloorWorkload`, a synthetic stress test designed to
+The project now includes `dev.mazewall.enforcer.JvmFloorWorkload`, a synthetic stress test designed to
 trigger the JVM subsystems that historically cause seccomp/Landlock issues:
 
 1. **JIT Compiler**: Compute-intensive hash loops to trigger C2 compilation and executable memory mappings.

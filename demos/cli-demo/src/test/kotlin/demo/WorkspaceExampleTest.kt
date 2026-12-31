@@ -1,12 +1,12 @@
 package demo
 
-import io.mazewall.enforcer.api.ContainmentViolationException
-import io.mazewall.enforcer.api.IsolatedProcessTester
-import io.mazewall.enforcer.api.Platform
-import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.api.ProcessPolicyBuilder
-import io.mazewall.enforcer.api.WorkerPolicyBuilder
-import io.mazewall.enforcer.api.execution.DomainLimits
+import dev.mazewall.enforcer.api.ContainmentViolationException
+import dev.mazewall.enforcer.api.IsolatedProcessTester
+import dev.mazewall.enforcer.api.Platform
+import dev.mazewall.enforcer.api.Policy
+import dev.mazewall.enforcer.api.ProcessPolicyBuilder
+import dev.mazewall.enforcer.api.WorkerPolicyBuilder
+import dev.mazewall.enforcer.api.execution.DomainLimits
 import org.junit.jupiter.api.Test
 import java.nio.file.AccessDeniedException
 import java.nio.file.Files

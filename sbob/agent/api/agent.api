@@ -1,20 +1,20 @@
-public final class io/mazewall/sbob/agent/AgentOptions {
-	public static final field Companion Lio/mazewall/sbob/agent/AgentOptions$Companion;
+public final class dev/mazewall/sbob/agent/AgentOptions {
+	public static final field Companion Ldev/mazewall/sbob/agent/AgentOptions$Companion;
 	public fun <init> ()V
-	public fun <init> (Lio/mazewall/sbob/agent/KernelMode;Ljava/lang/Boolean;Ljava/util/Set;Ljava/lang/String;ZLjava/nio/file/Path;)V
-	public synthetic fun <init> (Lio/mazewall/sbob/agent/KernelMode;Ljava/lang/Boolean;Ljava/util/Set;Ljava/lang/String;ZLjava/nio/file/Path;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun component1 ()Lio/mazewall/sbob/agent/KernelMode;
+	public fun <init> (Ldev/mazewall/sbob/agent/KernelMode;Ljava/lang/Boolean;Ljava/util/Set;Ljava/lang/String;ZLjava/nio/file/Path;)V
+	public synthetic fun <init> (Ldev/mazewall/sbob/agent/KernelMode;Ljava/lang/Boolean;Ljava/util/Set;Ljava/lang/String;ZLjava/nio/file/Path;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ldev/mazewall/sbob/agent/KernelMode;
 	public final fun component2 ()Ljava/lang/Boolean;
 	public final fun component3 ()Ljava/util/Set;
 	public final fun component4 ()Ljava/lang/String;
 	public final fun component5 ()Z
 	public final fun component6 ()Ljava/nio/file/Path;
-	public final fun copy (Lio/mazewall/sbob/agent/KernelMode;Ljava/lang/Boolean;Ljava/util/Set;Ljava/lang/String;ZLjava/nio/file/Path;)Lio/mazewall/sbob/agent/AgentOptions;
-	public static synthetic fun copy$default (Lio/mazewall/sbob/agent/AgentOptions;Lio/mazewall/sbob/agent/KernelMode;Ljava/lang/Boolean;Ljava/util/Set;Ljava/lang/String;ZLjava/nio/file/Path;ILjava/lang/Object;)Lio/mazewall/sbob/agent/AgentOptions;
+	public final fun copy (Ldev/mazewall/sbob/agent/KernelMode;Ljava/lang/Boolean;Ljava/util/Set;Ljava/lang/String;ZLjava/nio/file/Path;)Ldev/mazewall/sbob/agent/AgentOptions;
+	public static synthetic fun copy$default (Ldev/mazewall/sbob/agent/AgentOptions;Ldev/mazewall/sbob/agent/KernelMode;Ljava/lang/Boolean;Ljava/util/Set;Ljava/lang/String;ZLjava/nio/file/Path;ILjava/lang/Object;)Ldev/mazewall/sbob/agent/AgentOptions;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getClasspathOverride ()Ljava/lang/String;
 	public final fun getHaltOnFailure ()Z
-	public final fun getKernelMode ()Lio/mazewall/sbob/agent/KernelMode;
+	public final fun getKernelMode ()Ldev/mazewall/sbob/agent/KernelMode;
 	public final fun getObserveReportPath ()Ljava/nio/file/Path;
 	public final fun getRequireReadOnlyMountOverride ()Ljava/lang/Boolean;
 	public final fun getWritableOverridePaths ()Ljava/util/Set;
@@ -22,69 +22,69 @@ public final class io/mazewall/sbob/agent/AgentOptions {
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class io/mazewall/sbob/agent/AgentOptions$Companion {
-	public final fun parse (Ljava/lang/String;Ljava/util/Map;)Lio/mazewall/sbob/agent/AgentOptions;
-	public static synthetic fun parse$default (Lio/mazewall/sbob/agent/AgentOptions$Companion;Ljava/lang/String;Ljava/util/Map;ILjava/lang/Object;)Lio/mazewall/sbob/agent/AgentOptions;
+public final class dev/mazewall/sbob/agent/AgentOptions$Companion {
+	public final fun parse (Ljava/lang/String;Ljava/util/Map;)Ldev/mazewall/sbob/agent/AgentOptions;
+	public static synthetic fun parse$default (Ldev/mazewall/sbob/agent/AgentOptions$Companion;Ljava/lang/String;Ljava/util/Map;ILjava/lang/Object;)Ldev/mazewall/sbob/agent/AgentOptions;
 }
 
-public final class io/mazewall/sbob/agent/AgentRuntimeState {
-	public fun <init> (Lio/mazewall/sbob/core/VerifiedSealBundle;Lio/mazewall/sbob/agent/AgentOptions;Lio/mazewall/sbob/runtime/StageK0Receipt;Lio/mazewall/sbob/runtime/SbobObservationRecorder;)V
-	public synthetic fun <init> (Lio/mazewall/sbob/core/VerifiedSealBundle;Lio/mazewall/sbob/agent/AgentOptions;Lio/mazewall/sbob/runtime/StageK0Receipt;Lio/mazewall/sbob/runtime/SbobObservationRecorder;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun component1 ()Lio/mazewall/sbob/core/VerifiedSealBundle;
-	public final fun component2 ()Lio/mazewall/sbob/agent/AgentOptions;
-	public final fun component3 ()Lio/mazewall/sbob/runtime/StageK0Receipt;
-	public final fun component4 ()Lio/mazewall/sbob/runtime/SbobObservationRecorder;
-	public final fun copy (Lio/mazewall/sbob/core/VerifiedSealBundle;Lio/mazewall/sbob/agent/AgentOptions;Lio/mazewall/sbob/runtime/StageK0Receipt;Lio/mazewall/sbob/runtime/SbobObservationRecorder;)Lio/mazewall/sbob/agent/AgentRuntimeState;
-	public static synthetic fun copy$default (Lio/mazewall/sbob/agent/AgentRuntimeState;Lio/mazewall/sbob/core/VerifiedSealBundle;Lio/mazewall/sbob/agent/AgentOptions;Lio/mazewall/sbob/runtime/StageK0Receipt;Lio/mazewall/sbob/runtime/SbobObservationRecorder;ILjava/lang/Object;)Lio/mazewall/sbob/agent/AgentRuntimeState;
+public final class dev/mazewall/sbob/agent/AgentRuntimeState {
+	public fun <init> (Ldev/mazewall/sbob/core/VerifiedSealBundle;Ldev/mazewall/sbob/agent/AgentOptions;Ldev/mazewall/sbob/runtime/StageK0Receipt;Ldev/mazewall/sbob/runtime/SbobObservationRecorder;)V
+	public synthetic fun <init> (Ldev/mazewall/sbob/core/VerifiedSealBundle;Ldev/mazewall/sbob/agent/AgentOptions;Ldev/mazewall/sbob/runtime/StageK0Receipt;Ldev/mazewall/sbob/runtime/SbobObservationRecorder;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ldev/mazewall/sbob/core/VerifiedSealBundle;
+	public final fun component2 ()Ldev/mazewall/sbob/agent/AgentOptions;
+	public final fun component3 ()Ldev/mazewall/sbob/runtime/StageK0Receipt;
+	public final fun component4 ()Ldev/mazewall/sbob/runtime/SbobObservationRecorder;
+	public final fun copy (Ldev/mazewall/sbob/core/VerifiedSealBundle;Ldev/mazewall/sbob/agent/AgentOptions;Ldev/mazewall/sbob/runtime/StageK0Receipt;Ldev/mazewall/sbob/runtime/SbobObservationRecorder;)Ldev/mazewall/sbob/agent/AgentRuntimeState;
+	public static synthetic fun copy$default (Ldev/mazewall/sbob/agent/AgentRuntimeState;Ldev/mazewall/sbob/core/VerifiedSealBundle;Ldev/mazewall/sbob/agent/AgentOptions;Ldev/mazewall/sbob/runtime/StageK0Receipt;Ldev/mazewall/sbob/runtime/SbobObservationRecorder;ILjava/lang/Object;)Ldev/mazewall/sbob/agent/AgentRuntimeState;
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun getBundle ()Lio/mazewall/sbob/core/VerifiedSealBundle;
-	public final fun getObservationRecorder ()Lio/mazewall/sbob/runtime/SbobObservationRecorder;
-	public final fun getOptions ()Lio/mazewall/sbob/agent/AgentOptions;
-	public final fun getStageK0Receipt ()Lio/mazewall/sbob/runtime/StageK0Receipt;
+	public final fun getBundle ()Ldev/mazewall/sbob/core/VerifiedSealBundle;
+	public final fun getObservationRecorder ()Ldev/mazewall/sbob/runtime/SbobObservationRecorder;
+	public final fun getOptions ()Ldev/mazewall/sbob/agent/AgentOptions;
+	public final fun getStageK0Receipt ()Ldev/mazewall/sbob/runtime/StageK0Receipt;
 	public fun hashCode ()I
-	public final fun stageK1Receipt ()Lio/mazewall/sbob/runtime/StageK1Receipt;
+	public final fun stageK1Receipt ()Ldev/mazewall/sbob/runtime/StageK1Receipt;
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class io/mazewall/sbob/agent/KernelMode : java/lang/Enum {
-	public static final field DRY_RUN Lio/mazewall/sbob/agent/KernelMode;
-	public static final field ENFORCE Lio/mazewall/sbob/agent/KernelMode;
-	public static final field OBSERVE Lio/mazewall/sbob/agent/KernelMode;
+public final class dev/mazewall/sbob/agent/KernelMode : java/lang/Enum {
+	public static final field DRY_RUN Ldev/mazewall/sbob/agent/KernelMode;
+	public static final field ENFORCE Ldev/mazewall/sbob/agent/KernelMode;
+	public static final field OBSERVE Ldev/mazewall/sbob/agent/KernelMode;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
-	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/sbob/agent/KernelMode;
-	public static fun values ()[Lio/mazewall/sbob/agent/KernelMode;
+	public static fun valueOf (Ljava/lang/String;)Ldev/mazewall/sbob/agent/KernelMode;
+	public static fun values ()[Ldev/mazewall/sbob/agent/KernelMode;
 }
 
-public final class io/mazewall/sbob/agent/SbobAgent {
-	public static final field INSTANCE Lio/mazewall/sbob/agent/SbobAgent;
-	public final fun activeState ()Lio/mazewall/sbob/agent/AgentRuntimeState;
-	public static final fun engageSteadyState ()Lio/mazewall/sbob/runtime/StageK1Receipt;
-	public static final fun engageSteadyState (Ljava/util/List;)Lio/mazewall/sbob/runtime/StageK1Receipt;
-	public static final fun engageSteadyState (Ljava/util/List;Ljava/util/Map;)Lio/mazewall/sbob/runtime/StageK1Receipt;
-	public static final fun engageSteadyState (Ljava/util/List;Ljava/util/Map;Ljava/lang/ClassLoader;)Lio/mazewall/sbob/runtime/StageK1Receipt;
-	public static synthetic fun engageSteadyState$default (Ljava/util/List;Ljava/util/Map;Ljava/lang/ClassLoader;ILjava/lang/Object;)Lio/mazewall/sbob/runtime/StageK1Receipt;
+public final class dev/mazewall/sbob/agent/SbobAgent {
+	public static final field INSTANCE Ldev/mazewall/sbob/agent/SbobAgent;
+	public final fun activeState ()Ldev/mazewall/sbob/agent/AgentRuntimeState;
+	public static final fun engageSteadyState ()Ldev/mazewall/sbob/runtime/StageK1Receipt;
+	public static final fun engageSteadyState (Ljava/util/List;)Ldev/mazewall/sbob/runtime/StageK1Receipt;
+	public static final fun engageSteadyState (Ljava/util/List;Ljava/util/Map;)Ldev/mazewall/sbob/runtime/StageK1Receipt;
+	public static final fun engageSteadyState (Ljava/util/List;Ljava/util/Map;Ljava/lang/ClassLoader;)Ldev/mazewall/sbob/runtime/StageK1Receipt;
+	public static synthetic fun engageSteadyState$default (Ljava/util/List;Ljava/util/Map;Ljava/lang/ClassLoader;ILjava/lang/Object;)Ldev/mazewall/sbob/runtime/StageK1Receipt;
 	public static final fun enterSteadyState ()Z
 	public static final fun executeEnclave (Ljava/lang/String;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
-	public final fun initializeInProcess (Lio/mazewall/sbob/agent/AgentOptions;Ljava/lang/instrument/Instrumentation;Lio/mazewall/sbob/runtime/StartupFlagCheckInput;Lio/mazewall/sbob/runtime/KernelEnforcementBackend;Z)Lio/mazewall/sbob/agent/AgentRuntimeState;
-	public static synthetic fun initializeInProcess$default (Lio/mazewall/sbob/agent/SbobAgent;Lio/mazewall/sbob/agent/AgentOptions;Ljava/lang/instrument/Instrumentation;Lio/mazewall/sbob/runtime/StartupFlagCheckInput;Lio/mazewall/sbob/runtime/KernelEnforcementBackend;ZILjava/lang/Object;)Lio/mazewall/sbob/agent/AgentRuntimeState;
+	public final fun initializeInProcess (Ldev/mazewall/sbob/agent/AgentOptions;Ljava/lang/instrument/Instrumentation;Ldev/mazewall/sbob/runtime/StartupFlagCheckInput;Ldev/mazewall/sbob/runtime/KernelEnforcementBackend;Z)Ldev/mazewall/sbob/agent/AgentRuntimeState;
+	public static synthetic fun initializeInProcess$default (Ldev/mazewall/sbob/agent/SbobAgent;Ldev/mazewall/sbob/agent/AgentOptions;Ljava/lang/instrument/Instrumentation;Ldev/mazewall/sbob/runtime/StartupFlagCheckInput;Ldev/mazewall/sbob/runtime/KernelEnforcementBackend;ZILjava/lang/Object;)Ldev/mazewall/sbob/agent/AgentRuntimeState;
 	public static final fun premain (Ljava/lang/String;Ljava/lang/instrument/Instrumentation;)V
-	public static final fun stageK1Receipt ()Lio/mazewall/sbob/runtime/StageK1Receipt;
-	public final fun withInProcessState (Lio/mazewall/sbob/agent/AgentOptions;Ljava/lang/instrument/Instrumentation;Lio/mazewall/sbob/runtime/StartupFlagCheckInput;Lio/mazewall/sbob/runtime/KernelEnforcementBackend;ZLkotlin/jvm/functions/Function1;)Ljava/lang/Object;
-	public static synthetic fun withInProcessState$default (Lio/mazewall/sbob/agent/SbobAgent;Lio/mazewall/sbob/agent/AgentOptions;Ljava/lang/instrument/Instrumentation;Lio/mazewall/sbob/runtime/StartupFlagCheckInput;Lio/mazewall/sbob/runtime/KernelEnforcementBackend;ZLkotlin/jvm/functions/Function1;ILjava/lang/Object;)Ljava/lang/Object;
+	public static final fun stageK1Receipt ()Ldev/mazewall/sbob/runtime/StageK1Receipt;
+	public final fun withInProcessState (Ldev/mazewall/sbob/agent/AgentOptions;Ljava/lang/instrument/Instrumentation;Ldev/mazewall/sbob/runtime/StartupFlagCheckInput;Ldev/mazewall/sbob/runtime/KernelEnforcementBackend;ZLkotlin/jvm/functions/Function1;)Ljava/lang/Object;
+	public static synthetic fun withInProcessState$default (Ldev/mazewall/sbob/agent/SbobAgent;Ldev/mazewall/sbob/agent/AgentOptions;Ljava/lang/instrument/Instrumentation;Ldev/mazewall/sbob/runtime/StartupFlagCheckInput;Ldev/mazewall/sbob/runtime/KernelEnforcementBackend;ZLkotlin/jvm/functions/Function1;ILjava/lang/Object;)Ljava/lang/Object;
 }
 
-public final class io/mazewall/sbob/agent/SbobClassFileTransformer : java/lang/instrument/ClassFileTransformer {
-	public static final field Companion Lio/mazewall/sbob/agent/SbobClassFileTransformer$Companion;
-	public fun <init> (Lio/mazewall/sbob/runtime/BytecodeGuardEngine;Ljava/lang/ClassLoader;Ljava/lang/ClassLoader;Lkotlin/jvm/functions/Function0;ZLio/mazewall/sbob/runtime/SbobObservationRecorder;Ljava/nio/file/Path;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;)V
-	public synthetic fun <init> (Lio/mazewall/sbob/runtime/BytecodeGuardEngine;Ljava/lang/ClassLoader;Ljava/lang/ClassLoader;Lkotlin/jvm/functions/Function0;ZLio/mazewall/sbob/runtime/SbobObservationRecorder;Ljava/nio/file/Path;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+public final class dev/mazewall/sbob/agent/SbobClassFileTransformer : java/lang/instrument/ClassFileTransformer {
+	public static final field Companion Ldev/mazewall/sbob/agent/SbobClassFileTransformer$Companion;
+	public fun <init> (Ldev/mazewall/sbob/runtime/BytecodeGuardEngine;Ljava/lang/ClassLoader;Ljava/lang/ClassLoader;Lkotlin/jvm/functions/Function0;ZLdev/mazewall/sbob/runtime/SbobObservationRecorder;Ljava/nio/file/Path;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;)V
+	public synthetic fun <init> (Ldev/mazewall/sbob/runtime/BytecodeGuardEngine;Ljava/lang/ClassLoader;Ljava/lang/ClassLoader;Lkotlin/jvm/functions/Function0;ZLdev/mazewall/sbob/runtime/SbobObservationRecorder;Ljava/nio/file/Path;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun transform (Ljava/lang/ClassLoader;Ljava/lang/String;Ljava/lang/Class;Ljava/security/ProtectionDomain;[B)[B
 	public fun transform (Ljava/lang/Module;Ljava/lang/ClassLoader;Ljava/lang/String;Ljava/lang/Class;Ljava/security/ProtectionDomain;[B)[B
 }
 
-public final class io/mazewall/sbob/agent/SbobClassFileTransformer$Companion {
+public final class dev/mazewall/sbob/agent/SbobClassFileTransformer$Companion {
 }
 
-public final class io/mazewall/sbob/agent/SbobPremain {
+public final class dev/mazewall/sbob/agent/SbobPremain {
 	public static fun premain (Ljava/lang/String;Ljava/lang/instrument/Instrumentation;)V
 }
 

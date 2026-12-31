@@ -83,7 +83,7 @@ class OwnedProcessRunnerTest {
 
     @Test
     fun `safe and unsafe runners do not return before interrupted work stops`() {
-        io.mazewall.enforcer.api.IsolatedProcessTester.runIsolatedMethod(javaClass.name, "interruptedRunnersBody")
+        dev.mazewall.enforcer.api.IsolatedProcessTester.runIsolatedMethod(javaClass.name, "interruptedRunnersBody")
     }
 
     fun interruptedRunnersBody() {

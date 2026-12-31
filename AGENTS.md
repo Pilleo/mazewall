@@ -61,7 +61,7 @@ Skills live in `.agents/skills/` and are loaded when their task applies; do not 
 
 ## Native and lifecycle discipline
 
-- Keep FFM layouts and downcalls behind `NativeEngine`/`io.mazewall.ffi`; use confined arenas and capture `errno` immediately after a native call.
+- Keep FFM layouts and downcalls behind `NativeEngine`/`dev.mazewall.ffi`; use confined arenas and capture `errno` immediately after a native call.
 - Landlock setup precedes Seccomp installation. Preserve that order.
 - A file descriptor must be owned before it is closed. Do not mint a closeable token around an invented integer.
 - Do not turn kernel, permission, or containment failures into warnings unless the operator explicitly chose that fallback.

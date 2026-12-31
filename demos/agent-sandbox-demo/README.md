@@ -8,7 +8,7 @@ Seccomp/Landlock restrict work on dedicated platform workers. Experimental stack
 
 ## Demonstrated Threat Scenarios
 
-The runnable scenarios feed synthetic tool calls from [`MockAttackLlm`](src/main/kotlin/io/mazewall/demo/agent/MockAttackLlm.kt). They are deterministic boundary inputs, not a model or prompt-injection experiment. Each claim below is the kernel boundary exercised by that scenario:
+The runnable scenarios feed synthetic tool calls from [`MockAttackLlm`](src/main/kotlin/dev/mazewall/demo/agent/MockAttackLlm.kt). They are deterministic boundary inputs, not a model or prompt-injection experiment. Each claim below is the kernel boundary exercised by that scenario:
 
 Each run declares whether the selected operation must be allowed or denied and exits non-zero when reality differs. Only kernel-facing `OBSERVED_POLICY_DENIAL` evidence is reported as containment; permission-shaped exceptions without authenticated provenance are inconclusive infrastructure outcomes. Fixtures live under one fresh owner-only temporary root and are deleted without following symlinks after the scenario.
 
@@ -20,7 +20,7 @@ Each run declares whether the selected operation must be allowed or denied and e
     *   **Mitigation:** `mazewall` applies Landlock LSM rules to the file-handling thread, physically restricting its filesystem view to *only* the designated workspace directory. The kernel blocks the path traversal with `EACCES`.
 3.  **Arbitrary Command Execution / RCE (`--scenario rce_malicious` vs `--scenario rce_legit`)** — runnable: [`run --args="--scenario rce_malicious --mazewall"`](#3-rce-scenarios-stacktrace-enforced-execution)
     *   **Goal:** A synthetic call from outside `executeAuthorizedAnalysis` requests a shell command. This is not a model hijack.
-    *   **Mitigation:** `mazewall` uses **Stacktrace-Enforced Execution**. Spawning process commands is supervised and authorized only when the JVM stack contains the exact `io.mazewall.demo.agent.AgentTools.executeAuthorizedAnalysis` frame, a named body called by the legitimate `executeDataAnalysis` tool. Class or method substrings do not confer authority. Attempts from other contexts (like `fetchWebpage`) are denied by the kernel.
+    *   **Mitigation:** `mazewall` uses **Stacktrace-Enforced Execution**. Spawning process commands is supervised and authorized only when the JVM stack contains the exact `dev.mazewall.demo.agent.AgentTools.executeAuthorizedAnalysis` frame, a named body called by the legitimate `executeDataAnalysis` tool. Class or method substrings do not confer authority. Attempts from other contexts (like `fetchWebpage`) are denied by the kernel.
 
 ---
 

@@ -1,8 +1,8 @@
-import io.mazewall.build.FocusedTestTasks
-import io.mazewall.build.PortalNativeWorkerBinaryArgProvider
-import io.mazewall.build.PortalWorkerClasspathArgProvider
-import io.mazewall.build.configureJpmsModule
-import io.mazewall.build.registerKernelSourceSet
+import dev.mazewall.build.FocusedTestTasks
+import dev.mazewall.build.PortalNativeWorkerBinaryArgProvider
+import dev.mazewall.build.PortalWorkerClasspathArgProvider
+import dev.mazewall.build.configureJpmsModule
+import dev.mazewall.build.registerKernelSourceSet
 import org.gradle.api.attributes.LibraryElements
 import java.math.BigDecimal
 
@@ -27,7 +27,7 @@ publishing {
     }
 }
 
-configureJpmsModule("io.mazewall.portal.worker")
+configureJpmsModule("dev.mazewall.portal.worker")
 
 kotlin {
     explicitApi()
@@ -36,7 +36,7 @@ kotlin {
     abiValidation {
         filters {
             exclude {
-                annotatedWith.add("io.mazewall.platform.lifecycle.MazewallInternal")
+                annotatedWith.add("dev.mazewall.platform.lifecycle.MazewallInternal")
             }
         }
     }
@@ -185,7 +185,7 @@ tasks.register<Exec>("nativeWorkerImage") {
         commandLine(
             nativeImageBin,
             "--enable-native-access=ALL-UNNAMED",
-            "--initialize-at-build-time=io.mazewall.portal.worker.nativeimage.GraalNativeIsolateExecutor",
+            "--initialize-at-build-time=dev.mazewall.portal.worker.nativeimage.GraalNativeIsolateExecutor",
             "-H:+UnlockExperimentalVMOptions",
             "-H:-UseContainerSupport",
             "-H:NativeLinkerOption=${objFile.absolutePath}",
@@ -196,7 +196,7 @@ tasks.register<Exec>("nativeWorkerImage") {
             cp,
             "-o",
             outputFile.absolutePath,
-            "io.mazewall.portal.worker.PortalNativeWorkerMain",
+            "dev.mazewall.portal.worker.PortalNativeWorkerMain",
         )
     }
 }
@@ -255,7 +255,7 @@ tasks.register<Exec>("nativeWorkerTestImage") {
         commandLine(
             nativeImageBin,
             "--enable-native-access=ALL-UNNAMED",
-            "--initialize-at-build-time=io.mazewall.portal.worker.nativeimage.GraalNativeIsolateExecutor,io.mazewall.portal.worker.nativeimage.TestProbeGraalNativeIsolateExecutor",
+            "--initialize-at-build-time=dev.mazewall.portal.worker.nativeimage.GraalNativeIsolateExecutor,dev.mazewall.portal.worker.nativeimage.TestProbeGraalNativeIsolateExecutor",
             "-H:+UnlockExperimentalVMOptions",
             "-H:-UseContainerSupport",
             "-H:NativeLinkerOption=${objFile.absolutePath}",
@@ -266,7 +266,7 @@ tasks.register<Exec>("nativeWorkerTestImage") {
             cp,
             "-o",
             outputFile.absolutePath,
-            "io.mazewall.portal.worker.nativeimage.PortalNativeWorkerTestMain",
+            "dev.mazewall.portal.worker.nativeimage.PortalNativeWorkerTestMain",
         )
     }
 }
@@ -317,21 +317,21 @@ tasks.register<JavaExec>("runPortalProfileDiagnostics") {
     // Load late worker classes from opened archives after the worker installs containment.
     classpath = files(tasks.named<Jar>("jar"), profileDiagnosticsJar) +
         configurations.getByName(profileDiagnostics.runtimeClasspathConfigurationName)
-    mainClass.set("io.mazewall.portal.worker.PortalProfileDiagnosticsMain")
+    mainClass.set("dev.mazewall.portal.worker.PortalProfileDiagnosticsMain")
     jvmArgs("--enable-native-access=ALL-UNNAMED")
 }
 
 pitest {
     targetClasses.set(
         setOf(
-            "io.mazewall.portal.worker.PortalWorkerMachine*",
-            "io.mazewall.portal.worker.PortalDispatcherRegistry*",
-            "io.mazewall.portal.worker.PortalDispatcherTable*",
+            "dev.mazewall.portal.worker.PortalWorkerMachine*",
+            "dev.mazewall.portal.worker.PortalDispatcherRegistry*",
+            "dev.mazewall.portal.worker.PortalDispatcherTable*",
         ),
     )
     targetTests.set(
         setOf(
-            "io.mazewall.portal.worker.*",
+            "dev.mazewall.portal.worker.*",
         ),
     )
     timeoutConstInMillis.set(2000)

@@ -14,7 +14,7 @@
 
 - **Zero edits to `:platform`, `:enforcer`, or frozen trees** (`profiler/jvm-enricher/`, `profiler/hotspot-agentless/`, `profiler/native/`, `profiler-tier-e/`, `sbob/core/`).
 - **Zero new runtime dependencies & zero `kotlinx.coroutines.*` in `profiler/src/main`:** Use `java.time.Duration` on JVM-visible APIs (`@JvmSynthetic` overloads for `kotlin.time.Duration`), `ThrowingRunnable` / `ThrowingCallable<T>` for Java 25 checked-exception interop (`@JvmSynthetic` on Kotlin function-type overloads to avoid `javac` ambiguity), and `java.lang.AssertionError` subclasses (`MazewallAssertionError`, `BarrierTimeoutException`).
-- **Strict API & Detekt compliance:** All public declarations require `explicitApi()`, `@MazewallExperimental`, and `@ApiStatus.Experimental`; zero `public data class` declarations; zero `java.lang.foreign.*` imports outside `io.mazewall.profiler.ffi..` (`ProfilerArchitectureTest`); zero `java.net.*` imports inside `io.mazewall.profiler.internal.engine..`; zero `kotlin.runCatching`; zero `else ->` on sealed/enum `when`; respect K2 `mazewall.ConcurrentMutableStateBudget` (`maxMutableFields: 6`, `maxNullableOrBooleanVars: 3`) and cognitive/cyclomatic complexity `<= 15`.
+- **Strict API & Detekt compliance:** All public declarations require `explicitApi()`, `@MazewallExperimental`, and `@ApiStatus.Experimental`; zero `public data class` declarations; zero `java.lang.foreign.*` imports outside `dev.mazewall.profiler.ffi..` (`ProfilerArchitectureTest`); zero `java.net.*` imports inside `dev.mazewall.profiler.internal.engine..`; zero `kotlin.runCatching`; zero `else ->` on sealed/enum `when`; respect K2 `mazewall.ConcurrentMutableStateBudget` (`maxMutableFields: 6`, `maxNullableOrBooleanVars: 3`) and cognitive/cyclomatic complexity `<= 15`.
 - **Git & branch discipline:** Work on a feature branch (never commit or push directly to `master`); preserve unrelated files; do not create Git worktrees unless authorized.
 - **FD ownership (`ADR-004`):** Inspect tracee FDs exclusively via non-owning `FileDescriptor.generic(fd)` borrows; own and retire `listenerFd`, sockets, and `eventfd`s via `ResourceRetirement` so all 6 `ResourceLeakGuard` gates stay green.
 
@@ -30,21 +30,21 @@
 
 ## File Structure
 
-- **Public API (`profiler/src/main/kotlin/io/mazewall/profiler/api/`):**
+- **Public API (`profiler/src/main/kotlin/dev/mazewall/profiler/api/`):**
   - Create `TestProfilerTypes.kt`: `OnUnsupportedPlatform`, `ViolationRule`, `FdKind`, `ObservedFdMetadata`, `KernelViolation`, `MazewallAssertionError`, `BarrierTimeoutException`, `ThrowingCallable`, `IntThrowingConsumer`.
   - Create `IoBoundarySpec.kt`: fluent configuration builder for Feature 1 & Feature 2 (`assertIoBoundary`).
   - Create `NonBlockingSpec.kt`: fluent configuration builder for Feature 3 (`assertNonBlockingThreads`).
   - Create `SyscallBarrier.kt`: `BarrierReleaseOrder`, `SyscallMatcher`, `SyscallMatchers`, `SyscallBarrier` for Feature 4.
   - Create `ContentionBudgetSpec.kt`: `ContentionBudgetSpec` and `ContentionBudgetResult` for Feature 5.
   - Create `TestProfiler.kt`: public entrypoints (`isUserNotifSupported`, `enterTask`, `assertIoBoundary`, `assertNonBlockingThreads`, `withBarrier`, `assertContentionBudget`).
-- **Internal Engine (`profiler/src/main/kotlin/io/mazewall/profiler/internal/testing/` & `internal/engine/`):**
+- **Internal Engine (`profiler/src/main/kotlin/dev/mazewall/profiler/internal/testing/` & `internal/engine/`):**
   - Create `ObservedTestSyscall.kt`: architecture-exact (`AMD64`/`AARCH64`) syscall table + category lookup.
   - Create `TestProfilerBpfFilter.kt`: verified cBPF filter trapping `ObservedTestSyscall` + BPF `(op & 0x7f)` kernel pre-filter for `FUTEX_WAIT`/`FUTEX_WAIT_BITSET`.
   - Create `FdDescriptorTable.kt`: `(st_dev, st_ino, SO_COOKIE)`-validated FD classifier (`/proc/self/fd`, `fstat`, `fcntl(F_GETFL)`, `getpeername`, `getsockopt`, `SockaddrDecoder`).
   - Create `PayloadMemoryReader.kt`: `process_vm_readv` reader for path operands, `sockaddr`, flat buffers, scatter-gather `iovec`/`msghdr` payloads, and TLS record header detection.
   - Create `TestSupervisorProtocol.kt`: binary control frames between `ProfilerDaemon --test-supervisor` and `TestInspectorThread`.
   - Create `TestSupervisorDaemonMode.kt`: multi-in-flight `poll` loop, `inspectorTid` O(1) bypass, zero-IPC `futex` counter map, pre/post `UserNotifValidation`, held-barrier deadline watchdog.
-  - Modify `profiler/src/main/kotlin/io/mazewall/profiler/internal/engine/DaemonRunner.kt`: route `--test-supervisor <socketPath>` in `RealDaemonRunner.runDaemon`.
+  - Modify `profiler/src/main/kotlin/dev/mazewall/profiler/internal/engine/DaemonRunner.kt`: route `--test-supervisor <socketPath>` in `RealDaemonRunner.runDaemon`.
   - Create `ActiveTaskRegistry.kt` & `LiveStackCorrelator.kt`: platform `tid` + Loom `VirtualThread` scope/task correlation, `/proc/self/task/<tid>/comm` reader, and bounded stack-trace capture.
   - Create `TestProfilerRuntime.kt`: install-once multiplexed `USER_NOTIF` session client + `OnUnsupportedPlatform` gate.
   - Create `IoBoundaryEvaluator.kt`: pure decision engine + `IoScope` runner (DB roundtrips, TCP bytes via `ScopedProfiler`, DNS/network/disk rules, concurrent FD sharing, post-close orphan window, FD leak diff).
@@ -52,8 +52,8 @@
   - Create `SyscallBarrierCoordinator.kt`: barrier party matching, simultaneous/FIFO release, pool-starvation & TLS timeout diagnostics.
   - Create `ContentionBudgetRunner.kt`: warmup & measured worker bursts + daemon `futex` & `ThreadMXBean` CPU/off-CPU reporting.
 - **Tests, Demos & Docs:**
-  - Unit tests (`profiler/src/test/kotlin/io/mazewall/profiler/testing/`): `ObservedTestSyscallOracleTest.kt`, `TestProfilerBpfFilterTest.kt`, `FdDescriptorTableTest.kt`, `PayloadMemoryReaderTest.kt`, `TestSupervisorSessionTest.kt`, `IoBoundaryEvaluatorTest.kt`, `NonBlockingPurityEvaluatorTest.kt`, `SyscallBarrierCoordinatorTest.kt`.
-  - Live Linux kernel suites (`profiler/src/freshJvmTest/kotlin/io/mazewall/profiler/testing/`): `TestProfilerIoBoundaryKernelTest.kt`, `TestProfilerNonBlockingKernelTest.kt`, `TestProfilerBarrierKernelTest.kt`, `TestProfilerContentionKernelTest.kt`.
+  - Unit tests (`profiler/src/test/kotlin/dev/mazewall/profiler/testing/`): `ObservedTestSyscallOracleTest.kt`, `TestProfilerBpfFilterTest.kt`, `FdDescriptorTableTest.kt`, `PayloadMemoryReaderTest.kt`, `TestSupervisorSessionTest.kt`, `IoBoundaryEvaluatorTest.kt`, `NonBlockingPurityEvaluatorTest.kt`, `SyscallBarrierCoordinatorTest.kt`.
+  - Live Linux kernel suites (`profiler/src/freshJvmTest/kotlin/dev/mazewall/profiler/testing/`): `TestProfilerIoBoundaryKernelTest.kt`, `TestProfilerNonBlockingKernelTest.kt`, `TestProfilerBarrierKernelTest.kt`, `TestProfilerContentionKernelTest.kt`.
   - Outreach demo (`demos/cli-demo/`): `ConcurrencyRaceExample.kt`, `TestingProfilerPresentationTest.kt`, modify `demos/cli-demo/build.gradle.kts` and `demos/README.md`.
   - Docs & generated snapshots: update `docs/architecture/scoped-sbob-profiling.md`, `profiler/api/profiler.api`, and `docs/architecture/atlas.md`.
 
@@ -62,15 +62,15 @@
 ### Task 1: Public Types, `ObservedTestSyscall` UAPI Table & BPF Pre-Filtering Compiler
 
 **Files:**
-- Create: `profiler/src/main/kotlin/io/mazewall/profiler/api/TestProfilerTypes.kt`
-- Create: `profiler/src/main/kotlin/io/mazewall/profiler/internal/testing/ObservedTestSyscall.kt`
-- Create: `profiler/src/main/kotlin/io/mazewall/profiler/internal/testing/TestProfilerBpfFilter.kt`
-- Test: `profiler/src/test/kotlin/io/mazewall/profiler/testing/ObservedTestSyscallOracleTest.kt`
-- Test: `profiler/src/test/kotlin/io/mazewall/profiler/testing/TestProfilerBpfFilterTest.kt`
+- Create: `profiler/src/main/kotlin/dev/mazewall/profiler/api/TestProfilerTypes.kt`
+- Create: `profiler/src/main/kotlin/dev/mazewall/profiler/internal/testing/ObservedTestSyscall.kt`
+- Create: `profiler/src/main/kotlin/dev/mazewall/profiler/internal/testing/TestProfilerBpfFilter.kt`
+- Test: `profiler/src/test/kotlin/dev/mazewall/profiler/testing/ObservedTestSyscallOracleTest.kt`
+- Test: `profiler/src/test/kotlin/dev/mazewall/profiler/testing/TestProfilerBpfFilterTest.kt`
 
 **Interfaces:**
 - Produces:
-  - `io.mazewall.profiler.api.{OnUnsupportedPlatform, ViolationRule, FdKind, ObservedFdMetadata, KernelViolation, MazewallAssertionError, BarrierTimeoutException, ThrowingCallable, IntThrowingConsumer}`
+  - `dev.mazewall.profiler.api.{OnUnsupportedPlatform, ViolationRule, FdKind, ObservedFdMetadata, KernelViolation, MazewallAssertionError, BarrierTimeoutException, ThrowingCallable, IntThrowingConsumer}`
   - `internal enum class ObservedTestSyscall(val amd64: Int, val aarch64: Int, val linuxName: String, val category: TestSyscallCategory)` with `fun numberFor(arch: Arch): Int` and `companion object { fun byNumber(arch: Arch): Map<Int, ObservedTestSyscall> }`
   - `internal object TestProfilerBpfFilter { fun compile(arch: Arch): BpfProgram<BpfStatus.Verified> }`
 
@@ -107,7 +107,7 @@ fun `BPF filter traps FUTEX_WAIT and FUTEX_WAIT_BITSET including PRIVATE and REA
 
 - [ ] **Step 2: Run tests to verify failure**
 
-Run: `./gradlew :profiler:test --tests "io.mazewall.profiler.testing.*"`
+Run: `./gradlew :profiler:test --tests "dev.mazewall.profiler.testing.*"`
 Expected: FAIL (unresolved symbols `ObservedTestSyscall`, `TestProfilerBpfFilter`).
 
 - [ ] **Step 3: Implement `TestProfilerTypes.kt`, `ObservedTestSyscall.kt`, and `TestProfilerBpfFilter.kt`**
@@ -116,7 +116,7 @@ Include exact verified pairs in `ObservedTestSyscall`: `SOCKET(41, 198)`, `CONNE
 
 - [ ] **Step 4: Run tests to verify pass**
 
-Run: `./gradlew :profiler:test --tests "io.mazewall.profiler.testing.*"`
+Run: `./gradlew :profiler:test --tests "dev.mazewall.profiler.testing.*"`
 Expected: PASS.
 
 - [ ] **Step 5: Commit on feature branch**
@@ -128,10 +128,10 @@ Create feature branch `feat/testing-profiler` if still on `master`, stage Task 1
 ### Task 2: Recycling-Safe `FdDescriptorTable` & Scatter-Gather `PayloadMemoryReader`
 
 **Files:**
-- Create: `profiler/src/main/kotlin/io/mazewall/profiler/internal/testing/FdDescriptorTable.kt`
-- Create: `profiler/src/main/kotlin/io/mazewall/profiler/internal/testing/PayloadMemoryReader.kt`
-- Test: `profiler/src/test/kotlin/io/mazewall/profiler/testing/FdDescriptorTableTest.kt`
-- Test: `profiler/src/test/kotlin/io/mazewall/profiler/testing/PayloadMemoryReaderTest.kt`
+- Create: `profiler/src/main/kotlin/dev/mazewall/profiler/internal/testing/FdDescriptorTable.kt`
+- Create: `profiler/src/main/kotlin/dev/mazewall/profiler/internal/testing/PayloadMemoryReader.kt`
+- Test: `profiler/src/test/kotlin/dev/mazewall/profiler/testing/FdDescriptorTableTest.kt`
+- Test: `profiler/src/test/kotlin/dev/mazewall/profiler/testing/PayloadMemoryReaderTest.kt`
 
 **Interfaces:**
 - Consumes: `NativeEngine`, `TraceeMemoryReader`, `SockaddrDecoder`, `ProcReadlink`, `ObservedFdMetadata`, `FdKind`
@@ -164,7 +164,7 @@ fun `reassembles scatter-gather writev iovecs up to 512 bytes and flags TLS 0x17
 
 - [ ] **Step 2: Run tests to verify failure**
 
-Run: `./gradlew :profiler:test --tests "io.mazewall.profiler.testing.FdDescriptorTableTest" --tests "io.mazewall.profiler.testing.PayloadMemoryReaderTest"`
+Run: `./gradlew :profiler:test --tests "dev.mazewall.profiler.testing.FdDescriptorTableTest" --tests "dev.mazewall.profiler.testing.PayloadMemoryReaderTest"`
 Expected: FAIL.
 
 - [ ] **Step 3: Implement `FdDescriptorTable.kt` and `PayloadMemoryReader.kt`**
@@ -173,7 +173,7 @@ In `FdDescriptorTable`, borrow `FileDescriptor.generic(fd)` (`ADR-004`), run dou
 
 - [ ] **Step 4: Run tests to verify pass**
 
-Run: `./gradlew :profiler:test --tests "io.mazewall.profiler.testing.FdDescriptorTableTest" --tests "io.mazewall.profiler.testing.PayloadMemoryReaderTest"`
+Run: `./gradlew :profiler:test --tests "dev.mazewall.profiler.testing.FdDescriptorTableTest" --tests "dev.mazewall.profiler.testing.PayloadMemoryReaderTest"`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -185,10 +185,10 @@ Commit on `feat/testing-profiler`: `feat(profiler): add inode-validated FdDescri
 ### Task 3: Multi-In-Flight `--test-supervisor` Mode in `ProfilerDaemon`
 
 **Files:**
-- Create: `profiler/src/main/kotlin/io/mazewall/profiler/internal/testing/TestSupervisorProtocol.kt`
-- Create: `profiler/src/main/kotlin/io/mazewall/profiler/internal/testing/TestSupervisorDaemonMode.kt`
-- Modify: `profiler/src/main/kotlin/io/mazewall/profiler/internal/engine/DaemonRunner.kt:24-35`
-- Test: `profiler/src/test/kotlin/io/mazewall/profiler/testing/TestSupervisorSessionTest.kt`
+- Create: `profiler/src/main/kotlin/dev/mazewall/profiler/internal/testing/TestSupervisorProtocol.kt`
+- Create: `profiler/src/main/kotlin/dev/mazewall/profiler/internal/testing/TestSupervisorDaemonMode.kt`
+- Modify: `profiler/src/main/kotlin/dev/mazewall/profiler/internal/engine/DaemonRunner.kt:24-35`
+- Test: `profiler/src/test/kotlin/dev/mazewall/profiler/testing/TestSupervisorSessionTest.kt`
 
 **Interfaces:**
 - Consumes: `UserNotifValidation`, `UserNotifReceive`, `UserNotifReply`, `ParentPidfd`, `DaemonSecurityAttestation`, `UserNotifDaemonRole.ProfilerDaemon`, `ObservedTestSyscall`
@@ -213,7 +213,7 @@ fun `holds 2 concurrent notifications simultaneously, bypasses inspectorTid imme
 
 - [ ] **Step 2: Run test to verify failure**
 
-Run: `./gradlew :profiler:test --tests "io.mazewall.profiler.testing.TestSupervisorSessionTest"`
+Run: `./gradlew :profiler:test --tests "dev.mazewall.profiler.testing.TestSupervisorSessionTest"`
 Expected: FAIL.
 
 - [ ] **Step 3: Implement `TestSupervisorProtocol.kt`, `TestSupervisorDaemonMode.kt`, and `--test-supervisor` routing in `RealDaemonRunner`**
@@ -222,7 +222,7 @@ In `RealDaemonRunner.runDaemon`, if `args.size >= 2 && args[0] == "--test-superv
 
 - [ ] **Step 4: Run unit & repository witness tests to verify pass**
 
-Run: `./gradlew :profiler:test --tests "io.mazewall.profiler.testing.TestSupervisorSessionTest" --tests "io.mazewall.profiler.api.ProfilerArchitectureTest"`
+Run: `./gradlew :profiler:test --tests "dev.mazewall.profiler.testing.TestSupervisorSessionTest" --tests "dev.mazewall.profiler.api.ProfilerArchitectureTest"`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -234,10 +234,10 @@ Commit on `feat/testing-profiler`: `feat(profiler): add multi-in-flight --test-s
 ### Task 4: Loom-Safe `ActiveTaskRegistry`, `LiveStackCorrelator` & Multiplexed `TestProfilerRuntime`
 
 **Files:**
-- Create: `profiler/src/main/kotlin/io/mazewall/profiler/internal/testing/ActiveTaskRegistry.kt`
-- Create: `profiler/src/main/kotlin/io/mazewall/profiler/internal/testing/LiveStackCorrelator.kt`
-- Create: `profiler/src/main/kotlin/io/mazewall/profiler/internal/testing/TestProfilerRuntime.kt`
-- Test: `profiler/src/test/kotlin/io/mazewall/profiler/testing/LiveStackCorrelatorTest.kt`
+- Create: `profiler/src/main/kotlin/dev/mazewall/profiler/internal/testing/ActiveTaskRegistry.kt`
+- Create: `profiler/src/main/kotlin/dev/mazewall/profiler/internal/testing/LiveStackCorrelator.kt`
+- Create: `profiler/src/main/kotlin/dev/mazewall/profiler/internal/testing/TestProfilerRuntime.kt`
+- Test: `profiler/src/test/kotlin/dev/mazewall/profiler/testing/LiveStackCorrelatorTest.kt`
 
 **Interfaces:**
 - Consumes: `TestSupervisorProtocol`, `TestProfilerBpfFilter`, `FdDescriptorTable`, `PayloadMemoryReader`, `OnUnsupportedPlatform`
@@ -264,7 +264,7 @@ fun `checkPlatformGate respects SKIP_NON_LINUX_FAIL_LINUX, SKIP_ALWAYS, and FAIL
 
 - [ ] **Step 2: Run tests to verify failure**
 
-Run: `./gradlew :profiler:test --tests "io.mazewall.profiler.testing.LiveStackCorrelatorTest"`
+Run: `./gradlew :profiler:test --tests "dev.mazewall.profiler.testing.LiveStackCorrelatorTest"`
 Expected: FAIL.
 
 - [ ] **Step 3: Implement `ActiveTaskRegistry.kt`, `LiveStackCorrelator.kt`, and `TestProfilerRuntime.kt`**
@@ -273,7 +273,7 @@ In `TestProfilerRuntime`, lazily start one shared `--test-supervisor` daemon + `
 
 - [ ] **Step 4: Run tests to verify pass**
 
-Run: `./gradlew :profiler:test --tests "io.mazewall.profiler.testing.LiveStackCorrelatorTest"`
+Run: `./gradlew :profiler:test --tests "dev.mazewall.profiler.testing.LiveStackCorrelatorTest"`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -285,11 +285,11 @@ Commit on `feat/testing-profiler`: `feat(profiler): add Loom-safe task/stack cor
 ### Task 5: Feature 1 & 2 — `IoBoundarySpec`, `IoBoundaryEvaluator`, Orphan Window & Showcase Kernel Test A
 
 **Files:**
-- Create: `profiler/src/main/kotlin/io/mazewall/profiler/api/IoBoundarySpec.kt`
-- Create: `profiler/src/main/kotlin/io/mazewall/profiler/api/TestProfiler.kt` (initial entrypoints: `isUserNotifSupported`, `enterTask`, `assertIoBoundary`, `assertIoBoundaryValue`)
-- Create: `profiler/src/main/kotlin/io/mazewall/profiler/internal/testing/IoBoundaryEvaluator.kt`
-- Test: `profiler/src/test/kotlin/io/mazewall/profiler/testing/IoBoundaryEvaluatorTest.kt`
-- Test: `profiler/src/freshJvmTest/kotlin/io/mazewall/profiler/testing/TestProfilerIoBoundaryKernelTest.kt`
+- Create: `profiler/src/main/kotlin/dev/mazewall/profiler/api/IoBoundarySpec.kt`
+- Create: `profiler/src/main/kotlin/dev/mazewall/profiler/api/TestProfiler.kt` (initial entrypoints: `isUserNotifSupported`, `enterTask`, `assertIoBoundary`, `assertIoBoundaryValue`)
+- Create: `profiler/src/main/kotlin/dev/mazewall/profiler/internal/testing/IoBoundaryEvaluator.kt`
+- Test: `profiler/src/test/kotlin/dev/mazewall/profiler/testing/IoBoundaryEvaluatorTest.kt`
+- Test: `profiler/src/freshJvmTest/kotlin/dev/mazewall/profiler/testing/TestProfilerIoBoundaryKernelTest.kt`
 
 **Interfaces:**
 - Consumes: `TestProfilerRuntime`, `ScopedProfiler` (for `maxDbBytesTransferred`), `FdDescriptorTable`, `PayloadMemoryReader`, `ActiveTaskRegistry`
@@ -320,7 +320,7 @@ fun `showcase A - catches mid-tx external connect, post-return orphaned disk wri
 
 - [ ] **Step 2: Run unit test to verify failure**
 
-Run: `./gradlew :profiler:test --tests "io.mazewall.profiler.testing.IoBoundaryEvaluatorTest"`
+Run: `./gradlew :profiler:test --tests "dev.mazewall.profiler.testing.IoBoundaryEvaluatorTest"`
 Expected: FAIL.
 
 - [ ] **Step 3: Implement `IoBoundarySpec.kt`, `IoBoundaryEvaluator.kt`, and `TestProfiler.assertIoBoundary`**
@@ -329,7 +329,7 @@ Track per-`SocketIdentity` `(phase: IDLE | WRITE_PHASE | READ_PHASE, roundtrips,
 
 - [ ] **Step 4: Run unit and focused fresh-JVM kernel tests to verify pass**
 
-Run: `./gradlew :profiler:test --tests "io.mazewall.profiler.testing.IoBoundaryEvaluatorTest"` and `./gradlew :profiler:freshJvmTestFocused --tests "io.mazewall.profiler.testing.TestProfilerIoBoundaryKernelTest"`
+Run: `./gradlew :profiler:test --tests "dev.mazewall.profiler.testing.IoBoundaryEvaluatorTest"` and `./gradlew :profiler:freshJvmTestFocused --tests "dev.mazewall.profiler.testing.TestProfilerIoBoundaryKernelTest"`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -341,11 +341,11 @@ Commit on `feat/testing-profiler`: `feat(profiler): implement assertIoBoundary t
 ### Task 6: Feature 3 — Native-Aware Non-Blocking Thread Purity ("Kernel BlockHound") & Showcase Kernel Test B
 
 **Files:**
-- Create: `profiler/src/main/kotlin/io/mazewall/profiler/api/NonBlockingSpec.kt`
-- Create: `profiler/src/main/kotlin/io/mazewall/profiler/internal/testing/NonBlockingPurityEvaluator.kt`
-- Modify: `profiler/src/main/kotlin/io/mazewall/profiler/api/TestProfiler.kt` (add `assertNonBlockingThreads`)
-- Test: `profiler/src/test/kotlin/io/mazewall/profiler/testing/NonBlockingPurityEvaluatorTest.kt`
-- Test: `profiler/src/freshJvmTest/kotlin/io/mazewall/profiler/testing/TestProfilerNonBlockingKernelTest.kt`
+- Create: `profiler/src/main/kotlin/dev/mazewall/profiler/api/NonBlockingSpec.kt`
+- Create: `profiler/src/main/kotlin/dev/mazewall/profiler/internal/testing/NonBlockingPurityEvaluator.kt`
+- Modify: `profiler/src/main/kotlin/dev/mazewall/profiler/api/TestProfiler.kt` (add `assertNonBlockingThreads`)
+- Test: `profiler/src/test/kotlin/dev/mazewall/profiler/testing/NonBlockingPurityEvaluatorTest.kt`
+- Test: `profiler/src/freshJvmTest/kotlin/dev/mazewall/profiler/testing/TestProfilerNonBlockingKernelTest.kt`
 
 **Interfaces:**
 - Consumes: `TestProfilerRuntime`, `ActiveTaskRegistry`, `FdDescriptorTable`
@@ -372,7 +372,7 @@ fun `showcase B - catches native FFM usleep and blocking file read on worker thr
 
 - [ ] **Step 2: Run unit test to verify failure**
 
-Run: `./gradlew :profiler:test --tests "io.mazewall.profiler.testing.NonBlockingPurityEvaluatorTest"`
+Run: `./gradlew :profiler:test --tests "dev.mazewall.profiler.testing.NonBlockingPurityEvaluatorTest"`
 Expected: FAIL.
 
 - [ ] **Step 3: Implement `NonBlockingSpec.kt`, `NonBlockingPurityEvaluator.kt`, and `TestProfiler.assertNonBlockingThreads`**
@@ -381,7 +381,7 @@ Default target `/proc/self/task/<tid>/comm` regex: `^(ForkJoinPool-\d+-worker-\d
 
 - [ ] **Step 4: Run unit and focused fresh-JVM kernel tests to verify pass**
 
-Run: `./gradlew :profiler:test --tests "io.mazewall.profiler.testing.NonBlockingPurityEvaluatorTest"` and `./gradlew :profiler:freshJvmTestFocused --tests "io.mazewall.profiler.testing.TestProfilerNonBlockingKernelTest"`
+Run: `./gradlew :profiler:test --tests "dev.mazewall.profiler.testing.NonBlockingPurityEvaluatorTest"` and `./gradlew :profiler:freshJvmTestFocused --tests "dev.mazewall.profiler.testing.TestProfilerNonBlockingKernelTest"`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -393,11 +393,11 @@ Commit on `feat/testing-profiler`: `feat(profiler): implement native-aware non-b
 ### Task 7: Feature 4 — Deterministic `SyscallBarrier` Interleaving & Showcase Kernel Test C
 
 **Files:**
-- Create: `profiler/src/main/kotlin/io/mazewall/profiler/api/SyscallBarrier.kt`
-- Create: `profiler/src/main/kotlin/io/mazewall/profiler/internal/testing/SyscallBarrierCoordinator.kt`
-- Modify: `profiler/src/main/kotlin/io/mazewall/profiler/api/TestProfiler.kt` (add `withBarrier`)
-- Test: `profiler/src/test/kotlin/io/mazewall/profiler/testing/SyscallBarrierCoordinatorTest.kt`
-- Test: `profiler/src/freshJvmTest/kotlin/io/mazewall/profiler/testing/TestProfilerBarrierKernelTest.kt`
+- Create: `profiler/src/main/kotlin/dev/mazewall/profiler/api/SyscallBarrier.kt`
+- Create: `profiler/src/main/kotlin/dev/mazewall/profiler/internal/testing/SyscallBarrierCoordinator.kt`
+- Modify: `profiler/src/main/kotlin/dev/mazewall/profiler/api/TestProfiler.kt` (add `withBarrier`)
+- Test: `profiler/src/test/kotlin/dev/mazewall/profiler/testing/SyscallBarrierCoordinatorTest.kt`
+- Test: `profiler/src/freshJvmTest/kotlin/dev/mazewall/profiler/testing/TestProfilerBarrierKernelTest.kt`
 
 **Interfaces:**
 - Consumes: `TestProfilerRuntime`, `PayloadMemoryReader`, `FdDescriptorTable`
@@ -438,7 +438,7 @@ fun `releases held notification and throws actionable BarrierTimeoutException wh
 
 - [ ] **Step 2: Run unit test to verify failure**
 
-Run: `./gradlew :profiler:test --tests "io.mazewall.profiler.testing.SyscallBarrierCoordinatorTest"`
+Run: `./gradlew :profiler:test --tests "dev.mazewall.profiler.testing.SyscallBarrierCoordinatorTest"`
 Expected: FAIL.
 
 - [ ] **Step 3: Implement `SyscallBarrier.kt`, `SyscallBarrierCoordinator.kt`, and `TestProfiler.withBarrier`**
@@ -447,7 +447,7 @@ When `matcher` matches an incoming notification, commit `HOLD_BARRIER` via `CMD_
 
 - [ ] **Step 4: Run unit and focused fresh-JVM kernel tests to verify pass**
 
-Run: `./gradlew :profiler:test --tests "io.mazewall.profiler.testing.SyscallBarrierCoordinatorTest"` and `./gradlew :profiler:freshJvmTestFocused --tests "io.mazewall.profiler.testing.TestProfilerBarrierKernelTest"`
+Run: `./gradlew :profiler:test --tests "dev.mazewall.profiler.testing.SyscallBarrierCoordinatorTest"` and `./gradlew :profiler:freshJvmTestFocused --tests "dev.mazewall.profiler.testing.TestProfilerBarrierKernelTest"`
 Expected: PASS (20/20 deterministic race hits + clean pool-size-1 recovery).
 
 - [ ] **Step 5: Commit**
@@ -459,10 +459,10 @@ Commit on `feat/testing-profiler`: `feat(profiler): implement deterministic Sysc
 ### Task 8: Feature 5 — BPF-Filtered `futex` Contention Budgets & Acceptance Kernel Test
 
 **Files:**
-- Create: `profiler/src/main/kotlin/io/mazewall/profiler/api/ContentionBudgetSpec.kt`
-- Create: `profiler/src/main/kotlin/io/mazewall/profiler/internal/testing/ContentionBudgetRunner.kt`
-- Modify: `profiler/src/main/kotlin/io/mazewall/profiler/api/TestProfiler.kt` (add `assertContentionBudget`)
-- Test: `profiler/src/freshJvmTest/kotlin/io/mazewall/profiler/testing/TestProfilerContentionKernelTest.kt`
+- Create: `profiler/src/main/kotlin/dev/mazewall/profiler/api/ContentionBudgetSpec.kt`
+- Create: `profiler/src/main/kotlin/dev/mazewall/profiler/internal/testing/ContentionBudgetRunner.kt`
+- Modify: `profiler/src/main/kotlin/dev/mazewall/profiler/api/TestProfiler.kt` (add `assertContentionBudget`)
+- Test: `profiler/src/freshJvmTest/kotlin/dev/mazewall/profiler/testing/TestProfilerContentionKernelTest.kt`
 
 **Interfaces:**
 - Consumes: `TestProfilerRuntime` (`CMD_SET_MODE(resetFutexCounts = true)` & `CMD_QUERY_FUTEX`), `ManagementFactory.getThreadMXBean()`
@@ -503,7 +503,7 @@ Spawn `workers` dedicated platform worker threads (capturing each worker's OS `T
 
 - [ ] **Step 4: Run focused fresh-JVM kernel test to verify pass**
 
-Run: `./gradlew :profiler:freshJvmTestFocused --tests "io.mazewall.profiler.testing.TestProfilerContentionKernelTest"`
+Run: `./gradlew :profiler:freshJvmTestFocused --tests "dev.mazewall.profiler.testing.TestProfilerContentionKernelTest"`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**

@@ -6,14 +6,14 @@
 # Remaining entries represent the permanent security-encapsulation, forgery-proof, and white-box
 # fault-injection floor (keeping capability tokens private and unforgeable in exported packages).
 # max_total_sites = 33
-enforcer/src/test/kotlin/io/mazewall/execution/ManagedRuntimeWhiteBox.kt = 2
-enforcer/src/test/kotlin/io/mazewall/execution/OwnedRuntimeTest.kt = 3
-enforcer/src/test/kotlin/io/mazewall/ffi/internal/OwnedStackScopingPackagedBridge.kt = 5
-enforcer/src/test/kotlin/io/mazewall/ffi/internal/OwnedStackScopingTestFixture.kt = 9
-integrations/spring/mazewall-spring-boot/src/test/java/io/mazewall/spring/JdbcProxyFactoryTest.java = 1
-integrations/spring/mazewall-spring-boot/src/test/java/io/mazewall/spring/JdbcTransactionTest.java = 2
-platform/src/test/kotlin/io/mazewall/ffi/internal/RealNativeStackContextsTest.kt = 2
-portals/codegen/src/test/kotlin/io/mazewall/portal/codegen/PortalCodegenFunctionalTest.kt = 1
-portals/worker/src/test/kotlin/io/mazewall/portal/worker/PortalWorkerDriverTest.kt = 1
-portals/worker/src/test/kotlin/io/mazewall/portal/worker/PortalWorkerStartupTest.kt = 2
-test-support/shared/src/main/kotlin/io/mazewall/IsolatedProcessTester.kt = 5
+enforcer/src/test/kotlin/dev/mazewall/execution/ManagedRuntimeWhiteBox.kt = 2
+enforcer/src/test/kotlin/dev/mazewall/execution/OwnedRuntimeTest.kt = 3
+enforcer/src/test/kotlin/dev/mazewall/ffi/internal/OwnedStackScopingPackagedBridge.kt = 5
+enforcer/src/test/kotlin/dev/mazewall/ffi/internal/OwnedStackScopingTestFixture.kt = 9
+integrations/spring/mazewall-spring-boot/src/test/java/dev/mazewall/spring/JdbcProxyFactoryTest.java = 1
+integrations/spring/mazewall-spring-boot/src/test/java/dev/mazewall/spring/JdbcTransactionTest.java = 2
+platform/src/test/kotlin/dev/mazewall/ffi/internal/RealNativeStackContextsTest.kt = 2
+portals/codegen/src/test/kotlin/dev/mazewall/portal/codegen/PortalCodegenFunctionalTest.kt = 1
+portals/worker/src/test/kotlin/dev/mazewall/portal/worker/PortalWorkerDriverTest.kt = 1
+portals/worker/src/test/kotlin/dev/mazewall/portal/worker/PortalWorkerStartupTest.kt = 2
+test-support/shared/src/main/kotlin/dev/mazewall/IsolatedProcessTester.kt = 5

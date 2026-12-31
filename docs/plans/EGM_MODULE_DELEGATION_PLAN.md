@@ -20,7 +20,7 @@ This versioned playbook captures the complete output of **two consecutive 5-agen
    - *(Unfrozen for Keep & Connect track per [ADR-008](../decisions/ADR-008-observational-seeding-of-live-corridor-plans.md)):* `profiler-jvmti-ebpf/`, `enforcer/native/`, and `profiler-jvmti-ebpf/native/`. Do not edit these outside the Keep & Connect track.
 2. **Pre-Release Breaking-API Authorization (`D1`):**
    - Mazewall has zero external users and has not been formally released. Delete backward-compatibility shims, duplicate types, trap setters, and `public data class` ABI traps outright rather than maintaining deprecated wrappers.
-   - Exception for frozen friend compilation: `:profiler-jvmti-ebpf` uses `grantFriendAccess(":platform", ":enforcer", ":profiler")`; narrow legacy symbols referenced by `profiler-jvmti-ebpf` (such as `io.mazewall.profiler.api.Profiler`) from `public` to `internal` rather than deleting them so `-PincludeJvmtiEbpfProfiler=true` compiles with zero edits to `profiler-jvmti-ebpf/`.
+   - Exception for frozen friend compilation: `:profiler-jvmti-ebpf` uses `grantFriendAccess(":platform", ":enforcer", ":profiler")`; narrow legacy symbols referenced by `profiler-jvmti-ebpf` (such as `dev.mazewall.profiler.api.Profiler`) from `public` to `internal` rather than deleting them so `-PincludeJvmtiEbpfProfiler=true` compiles with zero edits to `profiler-jvmti-ebpf/`.
 3. **Git, Worktree & Backlog Discipline:**
    - Never push directly to `master`; use scoped PRs per module wave.
    - Do not create Git worktrees unless explicitly instructed by the operator; preserve any pre-existing uncommitted user files untouched.
@@ -89,13 +89,13 @@ This versioned playbook captures the complete output of **two consecutive 5-agen
 | A | [issue-20261225-021605-549](../internals/backlog/issue-20261225-021605-549-subprocessepollpoller-permanent-singleton-death-subproce.md) | `HIGH` | `SubprocessEpollPoller` loop safety, `SubprocessReaper` `EPOLLONESHOT`, `SubprocessSocketStreams`, `InheritedFdChildProcess`, `SharedSegment` |
 | A | `issue-20261225-021605-156` (resolved) | `HIGH` | Strip obsolete V1 workstation hashes/GOT offsets/`managed_fixture` from `ProductionDeploymentVerifier` (preserve Mode B Manifest v2!) |
 | A | [issue-20261225-021607-344](../internals/backlog/issue-20261225-021607-344-linuxnative-syscallresult-success-mutable-data-class-var.md) | `HIGH` | `LinuxNative.SyscallResult.Success` immutable primary ctor, `RealNativeStackContexts` `NativeArena`, `OwnedInvocation` CAS |
-| B1 | [issue-20261225-021606-564](../internals/backlog/issue-20261225-021606-564-sandboxedpath-inline-value-class-is-unconstructible-as-b.md) | `HIGH` | Convert `SandboxedPath` to regular immutable class + add `io.mazewall.platform.function.ThrowingRunnable` |
+| B1 | [issue-20261225-021606-564](../internals/backlog/issue-20261225-021606-564-sandboxedpath-inline-value-class-is-unconstructible-as-b.md) | `HIGH` | Convert `SandboxedPath` to regular immutable class + add `dev.mazewall.platform.function.ThrowingRunnable` |
 | B1 | [issue-20261225-021607-635](../internals/backlog/issue-20261225-021607-635-unify-nonblockingunixstream-layouts-timespec-platform-si.md) | `MEDIUM` | `NonblockingUnixStream` + `Layouts.TIMESPEC`, sidecar `main()` shells, `PosixSpawnCore`, `ChildStartupTransaction`, `O_APPEND`, FSM prune |
 
 ---
 
 ### Track 2 — `Agent-Enforcer-Kernel` (`:enforcer` Kernel, Subprocess, Supervisor & JSON Owner — 9 Issues)
-**Owned Paths:** `enforcer/src/main/kotlin/io/mazewall/{seccomp,landlock}/**`, `enforcer/src/main/kotlin/io/mazewall/enforcer/{subprocess,internal/seccomp,internal/supervisor,internal/artifact}/**`
+**Owned Paths:** `enforcer/src/main/kotlin/dev/mazewall/{seccomp,landlock}/**`, `enforcer/src/main/kotlin/dev/mazewall/enforcer/{subprocess,internal/seccomp,internal/supervisor,internal/artifact}/**`
 
 | Phase | Issue File | Severity | Summary |
 |---|---|---|---|
@@ -112,7 +112,7 @@ This versioned playbook captures the complete output of **two consecutive 5-agen
 ---
 
 ### Track 3 — `Agent-Enforcer-Runtime-API` (`:enforcer` Execution, Acquisition & Public API Owner — 9 Issues)
-**Owned Paths:** `enforcer/src/main/kotlin/io/mazewall/enforcer/{api,diagnostics,internal/execution}/**`, `enforcer/src/main/kotlin/io/mazewall/ffi/enforcer/internal/BootArtifact.kt`, `enforcer/api/enforcer.api`
+**Owned Paths:** `enforcer/src/main/kotlin/dev/mazewall/enforcer/{api,diagnostics,internal/execution}/**`, `enforcer/src/main/kotlin/dev/mazewall/ffi/enforcer/internal/BootArtifact.kt`, `enforcer/api/enforcer.api`
 
 | Phase | Issue File | Severity | Summary |
 |---|---|---|---|

@@ -212,7 +212,7 @@ class ReportHttpTest {
             if (measure.isAlive()) measure.destroyForcibly();
             assertTrue(measure.waitFor(5, TimeUnit.SECONDS));
         }
-        var document = io.mazewall.enforcer.api.OperationPolicyDocument.Companion.fromJson(Files.readString(candidate));
+        var document = dev.mazewall.enforcer.api.OperationPolicyDocument.Companion.fromJson(Files.readString(candidate));
         var review = new Properties();
         review.setProperty("reviewer", "explicit-native-test-fixture-not-production-approval");
         review.setProperty("documentSha256", document.sha256());

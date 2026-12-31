@@ -2,11 +2,11 @@
 
 package demo
 
-import io.mazewall.enforcer.api.IsolatedProcessTester
-import io.mazewall.enforcer.api.MazewallExperimental
-import io.mazewall.enforcer.api.Platform
-import io.mazewall.testing.api.TestProfiler
-import io.mazewall.testing.api.ViolationRule
+import dev.mazewall.enforcer.api.IsolatedProcessTester
+import dev.mazewall.enforcer.api.MazewallExperimental
+import dev.mazewall.enforcer.api.Platform
+import dev.mazewall.testing.api.TestProfiler
+import dev.mazewall.testing.api.ViolationRule
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test

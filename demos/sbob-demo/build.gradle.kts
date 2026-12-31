@@ -47,7 +47,7 @@ val agentArgProvider =
     }
 
 application {
-    mainClass.set("io.mazewall.demo.sbob.SbobFiveActDemoKt")
+    mainClass.set("dev.mazewall.demo.sbob.SbobFiveActDemoKt")
     applicationDefaultJvmArgs = listOf("--enable-native-access=ALL-UNNAMED")
 }
 

@@ -31,7 +31,7 @@ was retrieved as Linux man-pages 6.19. Context7 returned unversioned libseccomp
 
 ### 1. A termination token does not prove fragment-local termination
 
-[`BpfBuilder.Active.expect`](../../../enforcer/src/main/kotlin/io/mazewall/seccomp/BpfBuilder.kt#L95)
+[`BpfBuilder.Active.expect`](../../../enforcer/src/main/kotlin/dev/mazewall/seccomp/BpfBuilder.kt#L95)
 requires a current, same-owner `Terminated` token. Labels are owned by the builder,
 not by an individual inspection fragment. Consequently, its checks permit this
 shape inside an active builder:
@@ -65,7 +65,7 @@ remain green. Track in the fragment-exit resolution record (`archive/pre-doc-pru
 
 ### 2. Differential verification silently drops a missing verdict
 
-[`assertKernelVerdictMatchesSimulator`](../../../enforcer/src/integrationTest/kotlin/io/mazewall/seccomp/SeccompDifferentialVerdictTest.kt#L72)
+[`assertKernelVerdictMatchesSimulator`](../../../enforcer/src/integrationTest/kotlin/dev/mazewall/seccomp/SeccompDifferentialVerdictTest.kt#L72)
 maps simulator `null` to neither its blocked nor its allowed probe list. Both
 assertion loops then omit that probe. A missing verdict must fail the test with
 the input and program attached; it cannot count as agreement.
@@ -79,9 +79,9 @@ probe restrictions. Track in the missing-verdict resolution record (`archive/pre
 ### Independent semantic oracles
 
 The existing
-[`BpfFilterPropertyTest`](../../../enforcer/src/test/kotlin/io/mazewall/seccomp/BpfFilterPropertyTest.kt)
+[`BpfFilterPropertyTest`](../../../enforcer/src/test/kotlin/dev/mazewall/seccomp/BpfFilterPropertyTest.kt)
 checks dispatch boundary verdicts on both architectures. Some argument tests in
-[`BpfFilterTest`](../../../enforcer/src/test/kotlin/io/mazewall/seccomp/BpfFilterTest.kt#L278)
+[`BpfFilterTest`](../../../enforcer/src/test/kotlin/dev/mazewall/seccomp/BpfFilterTest.kt#L278)
 only assert that expected constants or instructions exist. Such checks do not
 establish that branches connect them correctly. Its property-test companion's
 "random combinations" size test enumerates fixed chunks of syscall entries.

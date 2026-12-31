@@ -1,45 +1,45 @@
-public abstract interface class io/mazewall/portal/worker/PortalNativeDispatcher {
+public abstract interface class dev/mazewall/portal/worker/PortalNativeDispatcher {
 	public abstract fun dispatch (I[BLjava/util/List;)[B
 }
 
-public final class io/mazewall/portal/worker/PortalNativeWorker {
-	public static final field INSTANCE Lio/mazewall/portal/worker/PortalNativeWorker;
+public final class dev/mazewall/portal/worker/PortalNativeWorker {
+	public static final field INSTANCE Ldev/mazewall/portal/worker/PortalNativeWorker;
 	public static final fun methodId (Ljava/lang/Class;Ljava/lang/String;[Ljava/lang/Class;)I
-	public static final fun run ([Ljava/lang/String;Lio/mazewall/portal/worker/PortalNativeDispatcher;)V
-	public static final fun run ([Ljava/lang/String;Ljava/lang/String;Lio/mazewall/portal/worker/PortalNativeDispatcher;)V
+	public static final fun run ([Ljava/lang/String;Ldev/mazewall/portal/worker/PortalNativeDispatcher;)V
+	public static final fun run ([Ljava/lang/String;Ljava/lang/String;Ldev/mazewall/portal/worker/PortalNativeDispatcher;)V
 }
 
-public final class io/mazewall/portal/worker/PortalWorkerConstructionContext {
+public final class dev/mazewall/portal/worker/PortalWorkerConstructionContext {
 	public final fun construct (Ljava/lang/Class;)Ljava/lang/Object;
 	public final fun construct (Ljava/lang/String;)Ljava/lang/Object;
 }
 
-public abstract interface class io/mazewall/portal/worker/PortalWorkerFactory {
-	public abstract fun create (Lio/mazewall/portal/PortalServiceManifest;)Ljava/lang/Object;
-	public fun create (Lio/mazewall/portal/PortalServiceManifest;Lio/mazewall/portal/worker/PortalWorkerConstructionContext;)Ljava/lang/Object;
+public abstract interface class dev/mazewall/portal/worker/PortalWorkerFactory {
+	public abstract fun create (Ldev/mazewall/portal/PortalServiceManifest;)Ljava/lang/Object;
+	public fun create (Ldev/mazewall/portal/PortalServiceManifest;Ldev/mazewall/portal/worker/PortalWorkerConstructionContext;)Ljava/lang/Object;
 }
 
-public final class io/mazewall/portal/worker/PortalWorkerFactory$DefaultImpls {
-	public static fun create (Lio/mazewall/portal/worker/PortalWorkerFactory;Lio/mazewall/portal/PortalServiceManifest;Lio/mazewall/portal/worker/PortalWorkerConstructionContext;)Ljava/lang/Object;
+public final class dev/mazewall/portal/worker/PortalWorkerFactory$DefaultImpls {
+	public static fun create (Ldev/mazewall/portal/worker/PortalWorkerFactory;Ldev/mazewall/portal/PortalServiceManifest;Ldev/mazewall/portal/worker/PortalWorkerConstructionContext;)Ljava/lang/Object;
 }
 
-public final class io/mazewall/portal/worker/PortalWorkerLogBridge {
-	public static final field INSTANCE Lio/mazewall/portal/worker/PortalWorkerLogBridge;
+public final class dev/mazewall/portal/worker/PortalWorkerLogBridge {
+	public static final field INSTANCE Ldev/mazewall/portal/worker/PortalWorkerLogBridge;
 	public final fun formatJsonLine (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
 	public static final fun julHandler ()Ljava/util/logging/Handler;
 	public static final fun julHandler (Ljava/io/PrintStream;)Ljava/util/logging/Handler;
 	public static synthetic fun julHandler$default (Ljava/io/PrintStream;ILjava/lang/Object;)Ljava/util/logging/Handler;
 }
 
-public final class io/mazewall/portal/worker/PortalWorkerLogBridge$JsonSystemLoggerFinder : java/lang/System$LoggerFinder {
+public final class dev/mazewall/portal/worker/PortalWorkerLogBridge$JsonSystemLoggerFinder : java/lang/System$LoggerFinder {
 	public fun <init> ()V
 	public fun <init> (Ljava/io/PrintStream;)V
 	public synthetic fun <init> (Ljava/io/PrintStream;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun getLogger (Ljava/lang/String;Ljava/lang/Module;)Ljava/lang/System$Logger;
 }
 
-public final class io/mazewall/portal/worker/PortalWorkerMain {
-	public static final field INSTANCE Lio/mazewall/portal/worker/PortalWorkerMain;
+public final class dev/mazewall/portal/worker/PortalWorkerMain {
+	public static final field INSTANCE Ldev/mazewall/portal/worker/PortalWorkerMain;
 	public static final field READY Ljava/lang/String;
 	public static final fun main ([Ljava/lang/String;)V
 }

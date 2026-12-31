@@ -1,4 +1,4 @@
-import io.mazewall.build.configureJpmsModule
+import dev.mazewall.build.configureJpmsModule
 import java.math.BigDecimal
 
 plugins {
@@ -30,13 +30,13 @@ kotlin {
     abiValidation {
         filters {
             exclude {
-                annotatedWith.add("io.mazewall.platform.lifecycle.MazewallInternal")
+                annotatedWith.add("dev.mazewall.platform.lifecycle.MazewallInternal")
             }
         }
     }
 }
 
-configureJpmsModule("io.mazewall.sbob.runtime")
+configureJpmsModule("dev.mazewall.sbob.runtime")
 
 dependencies {
     api(project(":sbob:schema"))
@@ -53,22 +53,22 @@ dependencies {
 pitest {
     targetClasses.set(
         setOf(
-            "io.mazewall.sbob.runtime.JvmRuntimeFlagValidator*",
-            "io.mazewall.sbob.runtime.JvmFileWriterFlagMatcher*",
-            "io.mazewall.sbob.runtime.NativeLibraryLoadGuard*",
-            "io.mazewall.sbob.runtime.NativeLibraryGuardEvaluator*",
-            "io.mazewall.sbob.runtime.NativeLibraryStager*",
-            "io.mazewall.sbob.runtime.SbobPolicyCompiler*",
-            "io.mazewall.sbob.runtime.BytecodeGuardEngine*",
-            "io.mazewall.sbob.runtime.SbobKernelLockdown*",
-            "io.mazewall.sbob.runtime.SbobParser*",
-            "io.mazewall.sbob.runtime.SbobPathPattern*",
-            "io.mazewall.sbob.runtime.ArchiveLayoutDetector*",
+            "dev.mazewall.sbob.runtime.JvmRuntimeFlagValidator*",
+            "dev.mazewall.sbob.runtime.JvmFileWriterFlagMatcher*",
+            "dev.mazewall.sbob.runtime.NativeLibraryLoadGuard*",
+            "dev.mazewall.sbob.runtime.NativeLibraryGuardEvaluator*",
+            "dev.mazewall.sbob.runtime.NativeLibraryStager*",
+            "dev.mazewall.sbob.runtime.SbobPolicyCompiler*",
+            "dev.mazewall.sbob.runtime.BytecodeGuardEngine*",
+            "dev.mazewall.sbob.runtime.SbobKernelLockdown*",
+            "dev.mazewall.sbob.runtime.SbobParser*",
+            "dev.mazewall.sbob.runtime.SbobPathPattern*",
+            "dev.mazewall.sbob.runtime.ArchiveLayoutDetector*",
         ),
     )
     targetTests.set(
         setOf(
-            "io.mazewall.sbob.runtime.*",
+            "dev.mazewall.sbob.runtime.*",
         ),
     )
     timeoutConstInMillis.set(2000)

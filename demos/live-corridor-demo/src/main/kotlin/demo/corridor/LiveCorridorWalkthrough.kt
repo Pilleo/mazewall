@@ -1,11 +1,11 @@
-@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+@file:OptIn(dev.mazewall.enforcer.api.MazewallExperimental::class)
 
 package demo.corridor
 
-import io.mazewall.profiler.api.ArtifactsLockCommand
-import io.mazewall.profiler.api.CorridorPlanCommand
-import io.mazewall.profiler.api.CorridorSealCommand
-import io.mazewall.profiler.api.CorridorSeedCommand
+import dev.mazewall.profiler.api.ArtifactsLockCommand
+import dev.mazewall.profiler.api.CorridorPlanCommand
+import dev.mazewall.profiler.api.CorridorSealCommand
+import dev.mazewall.profiler.api.CorridorSeedCommand
 import kotlinx.serialization.SerializationException
 import java.io.ByteArrayOutputStream
 import java.io.IOException

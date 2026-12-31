@@ -1,4 +1,4 @@
-import io.mazewall.build.StageTestKitMavenRepoTask
+import dev.mazewall.build.StageTestKitMavenRepoTask
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.Property
@@ -27,8 +27,8 @@ kotlin {
 gradlePlugin {
     plugins {
         create("sbob") {
-            id = "io.mazewall.sbob"
-            implementationClass = "io.mazewall.sbob.gradle.SbobGradlePlugin"
+            id = "dev.mazewall.sbob"
+            implementationClass = "dev.mazewall.sbob.gradle.SbobGradlePlugin"
         }
     }
 }
@@ -47,7 +47,7 @@ publishing {
 
 tasks.withType<Jar>().configureEach {
     manifest {
-        attributes("Automatic-Module-Name" to "io.mazewall.sbob.gradle")
+        attributes("Automatic-Module-Name" to "dev.mazewall.sbob.gradle")
     }
 }
 
@@ -135,7 +135,7 @@ val sbobConsumerPublishTasks =
 
 tasks.register<Test>("functionalTest") {
     group = "verification"
-    description = "Verifies the published io.mazewall.sbob Gradle plugin in an offline standalone consumer project."
+    description = "Verifies the published dev.mazewall.sbob Gradle plugin in an offline standalone consumer project."
     dependsOn(sbobConsumerPublishTasks)
     dependsOn(stageSbobConsumerThirdPartyRepo)
     testClassesDirs =

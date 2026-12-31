@@ -1,11 +1,11 @@
 package demo
 
-import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.api.ProcessPolicyBuilder
-import io.mazewall.enforcer.api.WorkerPolicyBuilder
-import io.mazewall.enforcer.api.execution.DomainLimits
-import io.mazewall.enforcer.api.execution.InProcessDomain
-import io.mazewall.enforcer.api.execution.ManagedRuntime
+import dev.mazewall.enforcer.api.Policy
+import dev.mazewall.enforcer.api.ProcessPolicyBuilder
+import dev.mazewall.enforcer.api.WorkerPolicyBuilder
+import dev.mazewall.enforcer.api.execution.DomainLimits
+import dev.mazewall.enforcer.api.execution.InProcessDomain
+import dev.mazewall.enforcer.api.execution.ManagedRuntime
 import java.util.concurrent.Callable
 
 object SafeRunner {

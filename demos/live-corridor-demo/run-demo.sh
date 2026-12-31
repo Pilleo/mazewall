@@ -47,7 +47,7 @@ ln -s "$SECRET_FILE" "$REPORTS_DIR/escape-link.txt"
 ENTRY_SPEC='demo.corridor.ReportReaderApp$EnrolledReportOperation#call()Ljava/lang/Object;'
 
 run_cli() {
-    "$JAVA_BIN" --enable-native-access=ALL-UNNAMED -cp "$CP" io.mazewall.profiler.api.LiveCorridorCli "$@"
+    "$JAVA_BIN" --enable-native-access=ALL-UNNAMED -cp "$CP" dev.mazewall.profiler.api.LiveCorridorCli "$@"
 }
 
 echo "=== [1/4] artifacts-lock (unprivileged) ==="
@@ -109,11 +109,11 @@ if ls /proc/self/map_files >/dev/null 2>&1; then
         -XX:-EnableDynamicAgentLoading \
         -Xshare:off \
         -XX:-EnableJVMCI \
-        --enable-native-access=io.mazewall.platform \
+        --enable-native-access=dev.mazewall.platform \
         --illegal-native-access=deny \
         --sun-misc-unsafe-memory-access=deny \
         --module-path="$PLATFORM_JAR:$ENFORCER_JAR:$KOTLIN_STDLIB_JAR" \
-        --add-modules=io.mazewall.platform,io.mazewall.enforcer,kotlin.stdlib \
+        --add-modules=dev.mazewall.platform,dev.mazewall.enforcer,kotlin.stdlib \
         "-agentpath:$LIVE_AGENT=live-stack=only,live-dir=$LIVE_DIR" \
         -cp "$DEMO_JAR:$REPORT_READER_JAR" \
         demo.corridor.LiveCorridorEnforcedRunner \

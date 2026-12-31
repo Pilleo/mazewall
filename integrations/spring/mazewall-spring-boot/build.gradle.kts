@@ -1,4 +1,4 @@
-import io.mazewall.build.PublicCompileClasspathArguments
+import dev.mazewall.build.PublicCompileClasspathArguments
 
 plugins {
     id("mazewall.java-quality-conventions")
@@ -59,6 +59,6 @@ publishing {
 
 tasks.named<Jar>("jar") {
     manifest {
-        attributes("Automatic-Module-Name" to "io.mazewall.spring.boot")
+        attributes("Automatic-Module-Name" to "dev.mazewall.spring.boot")
     }
 }

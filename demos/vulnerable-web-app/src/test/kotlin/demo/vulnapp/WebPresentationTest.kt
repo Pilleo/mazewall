@@ -1,7 +1,7 @@
 package demo.vulnapp
 
-import io.mazewall.enforcer.api.IsolatedProcessTester
-import io.mazewall.enforcer.api.Platform
+import dev.mazewall.enforcer.api.IsolatedProcessTester
+import dev.mazewall.enforcer.api.Platform
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.MethodOrderer
 import org.junit.jupiter.api.Order

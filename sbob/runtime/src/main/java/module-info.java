@@ -1,8 +1,8 @@
-module io.mazewall.sbob.runtime {
+module dev.mazewall.sbob.runtime {
     requires transitive kotlin.stdlib;
-    requires transitive io.mazewall.enforcer;
-    requires transitive io.mazewall.sbob.core;
-    requires transitive io.mazewall.sbob.schema;
+    requires transitive dev.mazewall.enforcer;
+    requires transitive dev.mazewall.sbob.core;
+    requires transitive dev.mazewall.sbob.schema;
 
-    exports io.mazewall.sbob.runtime;
+    exports dev.mazewall.sbob.runtime;
 }

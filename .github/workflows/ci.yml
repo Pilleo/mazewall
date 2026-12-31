@@ -186,8 +186,8 @@ jobs:
                   cli-jar: ${{ steps.sbob-dogfood-prep.outputs.cli_jar }}
                   cli-jar-sha256: ${{ steps.sbob-dogfood-prep.outputs.cli_jar_sha256 }}
                   target-jar: ${{ steps.sbob-dogfood-prep.outputs.cli_jar }}
-                  entry-class: io.mazewall.sbob.cli.SbobCli
-                  app-packages: io.mazewall.sbob
+                  entry-class: dev.mazewall.sbob.cli.SbobCli
+                  app-packages: dev.mazewall.sbob
                   sarif-out: sbob/cli/build/reports/sbob/dogfood/sbob-cli-xray.sarif
                   html-out: sbob/cli/build/reports/sbob/dogfood/sbob-cli-xray.html
                   summary-out: sbob/cli/build/reports/sbob/dogfood/sbob-cli-xray-summary.md
@@ -204,8 +204,8 @@ jobs:
                   cli-jar: ${{ steps.sbob-dogfood-prep.outputs.cli_jar }}
                   cli-jar-sha256: ${{ steps.sbob-dogfood-prep.outputs.cli_jar_sha256 }}
                   target-jar: ${{ steps.sbob-dogfood-prep.outputs.cli_jar }}
-                  entry-class: io.mazewall.sbob.cli.SbobCli
-                  app-packages: io.mazewall.sbob
+                  entry-class: dev.mazewall.sbob.cli.SbobCli
+                  app-packages: dev.mazewall.sbob
                   sarif-out: sbob/cli/build/reports/sbob/dogfood/sbob-cli-autodiff.sarif
                   html-out: sbob/cli/build/reports/sbob/dogfood/sbob-cli-autodiff.html
                   summary-out: sbob/cli/build/reports/sbob/dogfood/sbob-cli-autodiff-summary.md

@@ -1,6 +1,6 @@
 ---
 status: active
-owner_packages: ["io.mazewall.enforcer.api", "io.mazewall.profiler.api", "io.mazewall.sbob.schema", "io.mazewall.sbob.runtime"]
+owner_packages: ["dev.mazewall.enforcer.api", "dev.mazewall.profiler.api", "dev.mazewall.sbob.schema", "dev.mazewall.sbob.runtime"]
 last_verified: 2026-12-24
 ---
 
@@ -10,7 +10,7 @@ Status: Implemented across PR 4A-1 (Landlock `EXECUTE` + ABI 4 TCP port policy),
 Spec pin: [sbob-spec 0.4.0](https://github.com/k8sstormcenter/sbob-spec/blob/main/spec/sbob-v0.4.0.md) (`apiVersion: profiles.sbob/v1beta1`, `kind: RuntimeProfile`). The website summary still says 0.3.2; that summary is not the pin.
 Date: 2026-12-16.
 
-This design covers both directions: the profiler emits a document a 0.4.0 consumer can read, and `:sbob:runtime` (`io.mazewall.sbob.runtime.SbobParser`) projects a 0.4.0 document onto `:enforcer` policies using only public APIs. Mazewall supports only the standard SBOB v0.4.0 `RuntimeProfile` YAML/JSON format (`SbobParser.parseToPolicy` / `parseRuntimeProfile` / `project` / `projectYaml`, and `BillOfBehavior` / `ProfilingResult` / `ProfileDocument.toRuntimeProfile` / `toRuntimeProfileYaml`); legacy private JSON (`sbob.schema.json`, `BobDeserializer`, `PolicyTransformer`, `SbobParser.parseJsonToPolicy`) has been removed pre-1.0. Note also that `ProfileDocument.toJson()` (`formatVersion`, `behavior`, `coverage`) is Mazewall's profiler envelope JSON and remains distinct from SBOB manifests. The concept of record, including the static fat-JAR generator, is [proposal-sbob-concept.md](proposal-sbob-concept.md).
+This design covers both directions: the profiler emits a document a 0.4.0 consumer can read, and `:sbob:runtime` (`dev.mazewall.sbob.runtime.SbobParser`) projects a 0.4.0 document onto `:enforcer` policies using only public APIs. Mazewall supports only the standard SBOB v0.4.0 `RuntimeProfile` YAML/JSON format (`SbobParser.parseToPolicy` / `parseRuntimeProfile` / `project` / `projectYaml`, and `BillOfBehavior` / `ProfilingResult` / `ProfileDocument.toRuntimeProfile` / `toRuntimeProfileYaml`); legacy private JSON (`sbob.schema.json`, `BobDeserializer`, `PolicyTransformer`, `SbobParser.parseJsonToPolicy`) has been removed pre-1.0. Note also that `ProfileDocument.toJson()` (`formatVersion`, `behavior`, `coverage`) is Mazewall's profiler envelope JSON and remains distinct from SBOB manifests. The concept of record, including the static fat-JAR generator, is [proposal-sbob-concept.md](proposal-sbob-concept.md).
 
 ## Decision
 
@@ -58,7 +58,7 @@ A learned document must not carry `sbob/managed-by: User` (1.2.3, 1.2.4). The ex
 
 ## Document model
 
-Reuses [`:sbob:schema`](../../sbob/schema/src/main/kotlin/io/mazewall/sbob/schema/RuntimeProfileDocument.kt) (`io.mazewall.sbob.schema.RuntimeProfileDocument` and `RuntimeProfileCodec`), exposed via compiled JPMS (`module io.mazewall.sbob.schema`, `requires transitive` from `io.mazewall.enforcer`) rather than duplicating a second model or YAML parser in `:enforcer`. YAML uses `snakeyaml-engine` (`3.2`) with duplicate keys, recursive keys, and alias expansion disabled; JSON stays on `kotlinx.serialization`. Unknown fields and the difference between absent, empty, and null round-trip unchanged (1.9).
+Reuses [`:sbob:schema`](../../sbob/schema/src/main/kotlin/dev/mazewall/sbob/schema/RuntimeProfileDocument.kt) (`dev.mazewall.sbob.schema.RuntimeProfileDocument` and `RuntimeProfileCodec`), exposed via compiled JPMS (`module dev.mazewall.sbob.schema`, `requires transitive` from `dev.mazewall.enforcer`) rather than duplicating a second model or YAML parser in `:enforcer`. YAML uses `snakeyaml-engine` (`3.2`) with duplicate keys, recursive keys, and alias expansion disabled; JSON stays on `kotlinx.serialization`. Unknown fields and the difference between absent, empty, and null round-trip unchanged (1.9).
 
 `SbobParser.parseToPolicy` parses standard SBOB v0.4.0 `RuntimeProfile` YAML/JSON documents (`kind: RuntimeProfile` and `apiVersion` starting with `profiles.sbob/`) via `parseRuntimeProfile` and projects them through `SbobProjector`. Legacy private JSON objects without `kind`/`apiVersion` are rejected with `IllegalArgumentException`.
 

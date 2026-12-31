@@ -2,11 +2,11 @@
 
 package demo
 
-import io.mazewall.enforcer.api.MazewallExperimental
-import io.mazewall.portal.testing.PortalLoopbackHarness
-import io.mazewall.testing.api.PortalTestProfiler
-import io.mazewall.testing.api.SyscallMatchers
-import io.mazewall.testing.api.ViolationRule
+import dev.mazewall.enforcer.api.MazewallExperimental
+import dev.mazewall.portal.testing.PortalLoopbackHarness
+import dev.mazewall.testing.api.PortalTestProfiler
+import dev.mazewall.testing.api.SyscallMatchers
+import dev.mazewall.testing.api.ViolationRule
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.charset.StandardCharsets

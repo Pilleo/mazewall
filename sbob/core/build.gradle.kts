@@ -1,4 +1,4 @@
-import io.mazewall.build.configureJpmsModule
+import dev.mazewall.build.configureJpmsModule
 import java.math.BigDecimal
 
 plugins {
@@ -31,13 +31,13 @@ kotlin {
     abiValidation {
         filters {
             exclude {
-                byNames.add("io.mazewall.sbob.core.internal.**")
+                byNames.add("dev.mazewall.sbob.core.internal.**")
             }
         }
     }
 }
 
-configureJpmsModule("io.mazewall.sbob.core")
+configureJpmsModule("dev.mazewall.sbob.core")
 
 dependencies {
     api(project(":sbob:annotations"))
@@ -64,7 +64,7 @@ tasks.register<JavaExec>("generateJdkSinkCatalog") {
     group = "sbob"
     description = "Derives JDK public OS-boundary sinks from jdk-native-chokepoints.tsv against the target JDK jrt:/ image."
     classpath = sourceSets["main"].runtimeClasspath
-    mainClass.set("io.mazewall.sbob.core.internal.JdkSinkCatalogGeneratorMain")
+    mainClass.set("dev.mazewall.sbob.core.internal.JdkSinkCatalogGeneratorMain")
     args(
         layout.buildDirectory
             .file("generated/jdk-sink-catalog.tsv")
@@ -83,7 +83,7 @@ val generateSbobCoreVersionProperties =
         inputs.property("version", versionValue)
         outputs.dir(outputDir)
         doLast {
-            val target = outputDir.get().file("io/mazewall/sbob/core/sbob-core-version.properties").asFile
+            val target = outputDir.get().file("dev/mazewall/sbob/core/sbob-core-version.properties").asFile
             target.parentFile.mkdirs()
             target.writeText("version=$versionValue\n", Charsets.UTF_8)
         }
@@ -97,74 +97,74 @@ tasks.named<org.gradle.language.jvm.tasks.ProcessResources>("processResources") 
 pitest {
     targetClasses.set(
         setOf(
-            "io.mazewall.sbob.core.internal.Elf64Support*",
-            "io.mazewall.sbob.core.internal.SyscallEffectMapper*",
-            "io.mazewall.sbob.core.internal.ProfileDocumentParser*",
-            "io.mazewall.sbob.core.internal.JvmEnricherDocumentParser*",
-            "io.mazewall.sbob.core.internal.KubescapeCrdDocumentParser*",
-            "io.mazewall.sbob.core.internal.BoundedYamlConfigLoader*",
-            "io.mazewall.sbob.core.internal.TraceFormatClassifier*",
-            "io.mazewall.sbob.core.internal.ZipHygieneScanner*",
-            "io.mazewall.sbob.core.internal.PosixTarReader*",
-            "io.mazewall.sbob.core.internal.OciImageReader*",
-            "io.mazewall.sbob.core.internal.OciPathResolver*",
-            "io.mazewall.sbob.core.internal.OciManifestSelector*",
-            "io.mazewall.sbob.core.internal.OciImageConfigParser*",
-            "io.mazewall.sbob.core.internal.XrayArtifactLoader*",
-            "io.mazewall.sbob.core.internal.NativeLibraryClassifier*",
-            "io.mazewall.sbob.core.internal.XrayZipFallbackReader*",
-            "io.mazewall.sbob.core.internal.XrayClassfileValidator*",
-            "io.mazewall.sbob.core.internal.XrayHtmlTemplateSupport*",
-            "io.mazewall.sbob.core.internal.XrayReportRenderer*",
-            "io.mazewall.sbob.core.internal.XrayReportJsonCodec*",
-            "io.mazewall.sbob.core.internal.XrayDiffRenderer*",
-            "io.mazewall.sbob.core.internal.XraySarifSupport*",
-            "io.mazewall.sbob.core.internal.XrayComparisonRenderer*",
-            "io.mazewall.sbob.core.internal.XrayUrlSinkClassifier*",
-            "io.mazewall.sbob.core.internal.XrayUrlEvidenceScan*",
-            "io.mazewall.sbob.core.internal.EnforcementReadinessAnalyzer*",
-            "io.mazewall.sbob.core.internal.XrayReadinessRendererSupport*",
-            "io.mazewall.sbob.core.XrayReportDiffer*",
-            "io.mazewall.sbob.core.SealVerifier*",
-            "io.mazewall.sbob.core.internal.ContractValidator*",
-            "io.mazewall.sbob.core.internal.UnsoundnessGuard*",
+            "dev.mazewall.sbob.core.internal.Elf64Support*",
+            "dev.mazewall.sbob.core.internal.SyscallEffectMapper*",
+            "dev.mazewall.sbob.core.internal.ProfileDocumentParser*",
+            "dev.mazewall.sbob.core.internal.JvmEnricherDocumentParser*",
+            "dev.mazewall.sbob.core.internal.KubescapeCrdDocumentParser*",
+            "dev.mazewall.sbob.core.internal.BoundedYamlConfigLoader*",
+            "dev.mazewall.sbob.core.internal.TraceFormatClassifier*",
+            "dev.mazewall.sbob.core.internal.ZipHygieneScanner*",
+            "dev.mazewall.sbob.core.internal.PosixTarReader*",
+            "dev.mazewall.sbob.core.internal.OciImageReader*",
+            "dev.mazewall.sbob.core.internal.OciPathResolver*",
+            "dev.mazewall.sbob.core.internal.OciManifestSelector*",
+            "dev.mazewall.sbob.core.internal.OciImageConfigParser*",
+            "dev.mazewall.sbob.core.internal.XrayArtifactLoader*",
+            "dev.mazewall.sbob.core.internal.NativeLibraryClassifier*",
+            "dev.mazewall.sbob.core.internal.XrayZipFallbackReader*",
+            "dev.mazewall.sbob.core.internal.XrayClassfileValidator*",
+            "dev.mazewall.sbob.core.internal.XrayHtmlTemplateSupport*",
+            "dev.mazewall.sbob.core.internal.XrayReportRenderer*",
+            "dev.mazewall.sbob.core.internal.XrayReportJsonCodec*",
+            "dev.mazewall.sbob.core.internal.XrayDiffRenderer*",
+            "dev.mazewall.sbob.core.internal.XraySarifSupport*",
+            "dev.mazewall.sbob.core.internal.XrayComparisonRenderer*",
+            "dev.mazewall.sbob.core.internal.XrayUrlSinkClassifier*",
+            "dev.mazewall.sbob.core.internal.XrayUrlEvidenceScan*",
+            "dev.mazewall.sbob.core.internal.EnforcementReadinessAnalyzer*",
+            "dev.mazewall.sbob.core.internal.XrayReadinessRendererSupport*",
+            "dev.mazewall.sbob.core.XrayReportDiffer*",
+            "dev.mazewall.sbob.core.SealVerifier*",
+            "dev.mazewall.sbob.core.internal.ContractValidator*",
+            "dev.mazewall.sbob.core.internal.UnsoundnessGuard*",
         ),
     )
     targetTests.set(
         setOf(
-            "io.mazewall.sbob.core.NativeBinarySealTest",
-            "io.mazewall.sbob.core.NativeLibraryClassifierTest",
-            "io.mazewall.sbob.core.SteadyStateDropAndIoUringTest",
-            "io.mazewall.sbob.core.SbobCoreSoundnessRegressionTest",
-            "io.mazewall.sbob.core.SbobCoreSoundnessJvmSemanticsTest",
-            "io.mazewall.sbob.core.JvmEnricherReconcileParityTest",
-            "io.mazewall.sbob.core.MultiFormatReconcileParityTest",
-            "io.mazewall.sbob.core.KubescapeCrdDocumentParserTest",
-            "io.mazewall.sbob.core.BoundedYamlConfigLoaderTest",
-            "io.mazewall.sbob.core.SinkSiteManifestAndReconcilerTest",
-            "io.mazewall.sbob.core.SbobTamperRejectionTest",
-            "io.mazewall.sbob.core.EdgeCasesAndCoverageTest",
-            "io.mazewall.sbob.core.SealVerifierEdgeCasesTest",
-            "io.mazewall.sbob.core.SbobIoSurfaceAndEnvContractTest",
-            "io.mazewall.sbob.core.ClasspathDirAndObserveIngestTest",
-            "io.mazewall.sbob.core.ContractAndBytecodeVersionTest",
-            "io.mazewall.sbob.core.UnmodeledJniTest",
-            "io.mazewall.sbob.core.PosixTarAndOciImageReaderTest",
-            "io.mazewall.sbob.core.OciLayerDecompressorSpiTest",
-            "io.mazewall.sbob.core.XrayLoaderAndRendererPitestTest",
-            "io.mazewall.sbob.core.XrayDiffAndCodecPitestTest",
-            "io.mazewall.sbob.core.XrayProvenanceAndSarifPitestTest",
-            "io.mazewall.sbob.core.XrayReportSarifTest",
-            "io.mazewall.sbob.core.XrayPhase2ReachabilityAndSinksTest",
-            "io.mazewall.sbob.core.XrayAutoReachabilityTest",
-            "io.mazewall.sbob.core.XrayPolicyAndComparePitestTest",
-            "io.mazewall.sbob.core.XrayHtmlReportsTest",
-            "io.mazewall.sbob.core.DependencyXrayUrlSinkRegressionTest",
-            "io.mazewall.sbob.core.DependencyXrayUrlSinkRound3Test",
-            "io.mazewall.sbob.core.EnforcementReadinessAnalyzerTest",
-            "io.mazewall.sbob.core.internal.IntegrityHardeningRegressionTest",
-            "io.mazewall.sbob.core.internal.SyscallEffectMapperParityTest",
-            "io.mazewall.sbob.core.internal.UnsoundnessGuardPitestTest",
+            "dev.mazewall.sbob.core.NativeBinarySealTest",
+            "dev.mazewall.sbob.core.NativeLibraryClassifierTest",
+            "dev.mazewall.sbob.core.SteadyStateDropAndIoUringTest",
+            "dev.mazewall.sbob.core.SbobCoreSoundnessRegressionTest",
+            "dev.mazewall.sbob.core.SbobCoreSoundnessJvmSemanticsTest",
+            "dev.mazewall.sbob.core.JvmEnricherReconcileParityTest",
+            "dev.mazewall.sbob.core.MultiFormatReconcileParityTest",
+            "dev.mazewall.sbob.core.KubescapeCrdDocumentParserTest",
+            "dev.mazewall.sbob.core.BoundedYamlConfigLoaderTest",
+            "dev.mazewall.sbob.core.SinkSiteManifestAndReconcilerTest",
+            "dev.mazewall.sbob.core.SbobTamperRejectionTest",
+            "dev.mazewall.sbob.core.EdgeCasesAndCoverageTest",
+            "dev.mazewall.sbob.core.SealVerifierEdgeCasesTest",
+            "dev.mazewall.sbob.core.SbobIoSurfaceAndEnvContractTest",
+            "dev.mazewall.sbob.core.ClasspathDirAndObserveIngestTest",
+            "dev.mazewall.sbob.core.ContractAndBytecodeVersionTest",
+            "dev.mazewall.sbob.core.UnmodeledJniTest",
+            "dev.mazewall.sbob.core.PosixTarAndOciImageReaderTest",
+            "dev.mazewall.sbob.core.OciLayerDecompressorSpiTest",
+            "dev.mazewall.sbob.core.XrayLoaderAndRendererPitestTest",
+            "dev.mazewall.sbob.core.XrayDiffAndCodecPitestTest",
+            "dev.mazewall.sbob.core.XrayProvenanceAndSarifPitestTest",
+            "dev.mazewall.sbob.core.XrayReportSarifTest",
+            "dev.mazewall.sbob.core.XrayPhase2ReachabilityAndSinksTest",
+            "dev.mazewall.sbob.core.XrayAutoReachabilityTest",
+            "dev.mazewall.sbob.core.XrayPolicyAndComparePitestTest",
+            "dev.mazewall.sbob.core.XrayHtmlReportsTest",
+            "dev.mazewall.sbob.core.DependencyXrayUrlSinkRegressionTest",
+            "dev.mazewall.sbob.core.DependencyXrayUrlSinkRound3Test",
+            "dev.mazewall.sbob.core.EnforcementReadinessAnalyzerTest",
+            "dev.mazewall.sbob.core.internal.IntegrityHardeningRegressionTest",
+            "dev.mazewall.sbob.core.internal.SyscallEffectMapperParityTest",
+            "dev.mazewall.sbob.core.internal.UnsoundnessGuardPitestTest",
         ),
     )
     timeoutConstInMillis.set(2000)

@@ -16,18 +16,18 @@
 
     <dependencies>
         <dependency>
-            <groupId>io.mazewall</groupId>
+            <groupId>dev.mazewall</groupId>
             <artifactId>portals-runtime</artifactId>
             <version>${mazewall.version}</version>
         </dependency>
         <dependency>
-            <groupId>io.mazewall</groupId>
+            <groupId>dev.mazewall</groupId>
             <artifactId>portals-processor</artifactId>
             <version>${mazewall.version}</version>
             <scope>provided</scope>
         </dependency>
         <dependency>
-            <groupId>io.mazewall</groupId>
+            <groupId>dev.mazewall</groupId>
             <artifactId>portals-worker</artifactId>
             <version>${mazewall.version}</version>
             <scope>runtime</scope>
@@ -45,7 +45,7 @@
                     <parameters>true</parameters>
                     <annotationProcessorPaths>
                         <path>
-                            <groupId>io.mazewall</groupId>
+                            <groupId>dev.mazewall</groupId>
                             <artifactId>portals-processor</artifactId>
                             <version>${mazewall.version}</version>
                         </path>

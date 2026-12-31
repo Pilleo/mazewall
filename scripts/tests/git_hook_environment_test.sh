@@ -401,7 +401,7 @@ GRADLE
 set -euo pipefail
 case "\$*" in
   *" info "*) printf '["name=seccomp,profile=builtin"]\n' ;;
-  *"io.mazewall.containerfile.sha256"*) printf '%s\n' "$csha" ;;
+  *"dev.mazewall.containerfile.sha256"*) printf '%s\n' "$csha" ;;
   *"{{.Id}}"*) printf 'sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n' ;;
   *) echo "unexpected docker invocation: \$*" >&2; exit 99 ;;
 esac

@@ -1,15 +1,15 @@
 @file:OptIn(
-    io.mazewall.enforcer.api.MazewallExperimental::class,
-    io.mazewall.platform.lifecycle.MazewallInternal::class,
+    dev.mazewall.enforcer.api.MazewallExperimental::class,
+    dev.mazewall.platform.lifecycle.MazewallInternal::class,
 )
 
 package test.callbackschema
 
-import io.mazewall.portal.Capability
-import io.mazewall.portal.PortalBlob
-import io.mazewall.portal.PortalCallback
-import io.mazewall.portal.PortalHandle
-import io.mazewall.portal.PortalInputSnapshotAdapter
+import dev.mazewall.portal.Capability
+import dev.mazewall.portal.PortalBlob
+import dev.mazewall.portal.PortalCallback
+import dev.mazewall.portal.PortalHandle
+import dev.mazewall.portal.PortalInputSnapshotAdapter
 import java.io.IOException
 import java.io.InputStream
 import java.util.Optional

@@ -220,7 +220,7 @@ if [[ "${CONTAINER_ENGINE}" == podman ]]; then
 fi
 
 CONTAINERFILE_SHA=$(sha256sum "${PROJECT_ROOT}/infra/dev/Containerfile" | cut -d' ' -f1)
-image_sha=$("${ENGINE_COMMAND[@]}" image inspect mazewall-test-runner --format '{{index .Config.Labels "io.mazewall.containerfile.sha256"}}' 2>/dev/null || true)
+image_sha=$("${ENGINE_COMMAND[@]}" image inspect mazewall-test-runner --format '{{index .Config.Labels "dev.mazewall.containerfile.sha256"}}' 2>/dev/null || true)
 if [[ "$image_sha" != "$CONTAINERFILE_SHA" ]]; then
     echo "Building test runner image..."
     build_runner_image "$PROJECT_ROOT" "$CONTAINERFILE_SHA" "$CONTAINER_ENGINE" "${ENGINE_COMMAND[@]}"

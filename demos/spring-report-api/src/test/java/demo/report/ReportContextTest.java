@@ -2,15 +2,15 @@ package demo.report;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import io.mazewall.spring.SpringTransactionEffects;
+import dev.mazewall.spring.SpringTransactionEffects;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 class ReportContextTest {
     @Test void onlyActualReadyOwnerStateCanAdmitTraffic() {
-        for (var state : io.mazewall.enforcer.api.execution.ExecutionDiagnosticState.values()) {
-            assertEquals(state == io.mazewall.enforcer.api.execution.ExecutionDiagnosticState.READY, ReportConfiguration.ready(state));
+        for (var state : dev.mazewall.enforcer.api.execution.ExecutionDiagnosticState.values()) {
+            assertEquals(state == dev.mazewall.enforcer.api.execution.ExecutionDiagnosticState.READY, ReportConfiguration.ready(state));
         }
     }
     @Test void receiptsAndSecurityRestoreAfterFailureAndRejectMissingCorrelation() throws Exception {

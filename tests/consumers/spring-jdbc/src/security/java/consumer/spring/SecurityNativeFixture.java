@@ -1,7 +1,7 @@
 package consumer.spring;
 
-import io.mazewall.enforcer.api.execution.InvocationContextBridge;
-import io.mazewall.spring.*;
+import dev.mazewall.enforcer.api.execution.InvocationContextBridge;
+import dev.mazewall.spring.*;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;

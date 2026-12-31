@@ -107,7 +107,7 @@ class BootPresentationTest {
             assertEquals("org.springframework.boot.loader.launch.JarLauncher", jar.getManifest().getMainAttributes().getValue("Main-Class"));
             assertEquals("4.1.1", jar.getManifest().getMainAttributes().getValue("Spring-Boot-Version"));
             for (String artifact : List.of("platform", "enforcer", "mazewall-spring-boot", "mazewall-spring-boot-starter")) {
-                Path published = repository.resolve("io/mazewall/" + artifact + "/" + version + "/" + artifact + "-" + version + ".jar");
+                Path published = repository.resolve("dev/mazewall/" + artifact + "/" + version + "/" + artifact + "-" + version + ".jar");
                 var entry = jar.getJarEntry("BOOT-INF/lib/" + artifact + "-" + version + ".jar");
                 assertNotNull(entry, artifact);
                 try (var bytes = jar.getInputStream(entry)) { assertArrayEquals(Files.readAllBytes(published), bytes.readAllBytes(), artifact); }

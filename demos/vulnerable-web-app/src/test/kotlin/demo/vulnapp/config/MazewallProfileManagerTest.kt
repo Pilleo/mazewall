@@ -1,8 +1,8 @@
 package demo.vulnapp.config
 
 import com.fasterxml.jackson.databind.ObjectMapper
-import io.mazewall.profiler.api.BillOfBehavior
-import io.mazewall.profiler.api.ProfilingResult
+import dev.mazewall.profiler.api.BillOfBehavior
+import dev.mazewall.profiler.api.ProfilingResult
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files

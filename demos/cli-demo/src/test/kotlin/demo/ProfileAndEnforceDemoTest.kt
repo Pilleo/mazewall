@@ -1,9 +1,9 @@
 package demo
 
-import io.mazewall.enforcer.api.IsolatedProcessTester
-import io.mazewall.profiler.api.BillOfBehavior
-import io.mazewall.profiler.api.IncompleteProfileException
-import io.mazewall.profiler.api.ProfilingResult
+import dev.mazewall.enforcer.api.IsolatedProcessTester
+import dev.mazewall.profiler.api.BillOfBehavior
+import dev.mazewall.profiler.api.IncompleteProfileException
+import dev.mazewall.profiler.api.ProfilingResult
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
@@ -16,7 +16,7 @@ class ProfileAndEnforceDemoTest {
     @Test
     @EnabledOnOs(OS.LINUX)
     fun `compiled file profile preserves the positive operation without stack supervision`() {
-        if (!io.mazewall.enforcer.api.Platform.isSupported()) return
+        if (!dev.mazewall.enforcer.api.Platform.isSupported()) return
         IsolatedProcessTester.runIsolatedMethod(javaClass.name, "compiledFileBody")
     }
 
@@ -24,15 +24,15 @@ class ProfileAndEnforceDemoTest {
         DemoFixture.create().use { fixture ->
             val file = fixture.root.resolve("config").toFile().apply { writeText("before") }
             val workload = ProfiledFileWorkload(file)
-            val result = io.mazewall.profiler.api.MazewallProfiler.open().use { it.profile { workload.readConfiguration() } }
+            val result = dev.mazewall.profiler.api.MazewallProfiler.open().use { it.profile { workload.readConfiguration() } }
             val policy = compileProfileForDemo(result)
             file.writeText("after")
-            val baseline = io.mazewall.enforcer.api.ProcessPolicyBuilder.denyList().allowNonThreadClone().build()
+            val baseline = dev.mazewall.enforcer.api.ProcessPolicyBuilder.denyList().allowNonThreadClone().build()
             OwnedDemoRuntime.run(baseline) { runtime ->
-                val domain = runtime.prepare(policy, io.mazewall.enforcer.api.execution.DomainLimits(1, 1))
+                val domain = runtime.prepare(policy, dev.mazewall.enforcer.api.execution.DomainLimits(1, 1))
                 val invocation = runtime.submit(domain, java.util.concurrent.Callable { workload.readConfiguration() })
                 assertEquals("after", OwnedDemoRuntime.await(invocation))
-                kotlin.test.assertIs<io.mazewall.enforcer.api.execution.ExecutionEnd.Finished>(invocation.executionEnd().toCompletableFuture().get(5, java.util.concurrent.TimeUnit.SECONDS))
+                kotlin.test.assertIs<dev.mazewall.enforcer.api.execution.ExecutionEnd.Finished>(invocation.executionEnd().toCompletableFuture().get(5, java.util.concurrent.TimeUnit.SECONDS))
             }
         }
     }
@@ -65,7 +65,7 @@ class ProfileAndEnforceDemoTest {
     @Test
     @EnabledOnOs(OS.LINUX)
     fun `profile demo does not claim success from inferred containment`() {
-        if (!io.mazewall.enforcer.api.Platform.isSupported()) return
+        if (!dev.mazewall.enforcer.api.Platform.isSupported()) return
 
         IsolatedProcessTester.runIsolatedMethod(javaClass.name, "profileBody")
     }
@@ -83,8 +83,8 @@ class ProfileAndEnforceDemoTest {
                 is ScenarioOutcome.Denied -> assertTrue(result.passed)
                 is ScenarioOutcome.PermissionRefused -> kotlin.test.fail("Profile mode still requires authenticated denial")
                 is ScenarioOutcome.InfrastructureFailure -> {
-                    assertEquals(io.mazewall.enforcer.api.ContainmentViolationEvidence.JDK_PERMISSION_DENIAL,
-                        io.mazewall.enforcer.api.ContainmentViolationDetector.diagnose(outcome.cause)?.evidence,
+                    assertEquals(dev.mazewall.enforcer.api.ContainmentViolationEvidence.JDK_PERMISSION_DENIAL,
+                        dev.mazewall.enforcer.api.ContainmentViolationDetector.diagnose(outcome.cause)?.evidence,
                         report.summary())
                     assertFalse(report.passed, report.summary())
                 }

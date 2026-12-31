@@ -1,9 +1,9 @@
 package fixture;
 
-import io.mazewall.enforcer.api.execution.InvocationHandle;
-import io.mazewall.portal.PortalRuntime;
-import io.mazewall.portal.PortalRuntimeConfig;
-import io.mazewall.portal.PortalServiceId;
+import dev.mazewall.enforcer.api.execution.InvocationHandle;
+import dev.mazewall.portal.PortalRuntime;
+import dev.mazewall.portal.PortalRuntimeConfig;
+import dev.mazewall.portal.PortalServiceId;
 import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;

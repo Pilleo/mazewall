@@ -1,4 +1,4 @@
-package io.mazewall.platform.engine
+package dev.mazewall.platform.engine
 
 internal class LegacyNativeEngine : NativeEngine {
     override val fileSystem: NativeFileSystem get() = throw AssertionError("fileSystem")

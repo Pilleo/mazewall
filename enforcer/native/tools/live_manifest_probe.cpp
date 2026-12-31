@@ -1329,8 +1329,8 @@ bool dump_manifest(JNIEnv* env, std::string& err) {
     }
 
     const std::array<std::pair<const char*, const char*>, 2> auto_roles{{
-        {"helper", "io.mazewall.ffi.internal.LiveStackBootstrap"},
-        {"enforcer", "io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap"},
+        {"helper", "dev.mazewall.ffi.internal.LiveStackBootstrap"},
+        {"enforcer", "dev.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap"},
     }};
     for (const auto& [role_name, anchor_class] : auto_roles) {
         if (role_to_mp_idx.count(role_name) != 0) continue;
@@ -1402,11 +1402,11 @@ bool dump_manifest(JNIEnv* env, std::string& err) {
     }
 
     const std::array<std::pair<const char*, const char*>, 5> core_witnesses{{
-        {"io.mazewall.ffi.internal.LiveStackBootstrap", "helper"},
-        {"io.mazewall.ffi.internal.ProductionDeploymentVerifier", "helper"},
-        {"io.mazewall.ffi.internal.RealNativeStackContexts", "helper"},
-        {"io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap", "enforcer"},
-        {"io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrapKt", "enforcer"},
+        {"dev.mazewall.ffi.internal.LiveStackBootstrap", "helper"},
+        {"dev.mazewall.ffi.internal.ProductionDeploymentVerifier", "helper"},
+        {"dev.mazewall.ffi.internal.RealNativeStackContexts", "helper"},
+        {"dev.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap", "enforcer"},
+        {"dev.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrapKt", "enforcer"},
     }};
     std::vector<std::pair<std::string, std::string>> effective_witnesses = spec.witnesses;
     std::set<std::string> seen_witness_names;
@@ -1423,8 +1423,8 @@ bool dump_manifest(JNIEnv* env, std::string& err) {
         std::string actual_path;
         if (!resolve_class_codesource_realpath(env, wcls, actual_path, err)) return false;
         if (const auto mit = role_to_mp_idx.find(wrole); mit != role_to_mp_idx.end()) {
-            const char* expected_mod = wrole == "helper" ? "io.mazewall.platform"
-                : wrole == "enforcer" ? "io.mazewall.enforcer" : nullptr;
+            const char* expected_mod = wrole == "helper" ? "dev.mazewall.platform"
+                : wrole == "enforcer" ? "dev.mazewall.enforcer" : nullptr;
             if (!expected_mod) {
                 err = "module-path witness role must be helper or enforcer: " + wrole + " for " + wcls;
                 return false;

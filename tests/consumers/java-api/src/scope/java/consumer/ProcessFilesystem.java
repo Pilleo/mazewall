@@ -1,6 +1,6 @@
 package consumer;
 
-import io.mazewall.enforcer.api.ProcessPolicyBuilder;
+import dev.mazewall.enforcer.api.ProcessPolicyBuilder;
 
 public final class ProcessFilesystem {
     public static void configure() {

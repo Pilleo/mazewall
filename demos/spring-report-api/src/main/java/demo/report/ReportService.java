@@ -1,6 +1,6 @@
 package demo.report;
 
-import io.mazewall.spring.MazewallOperation;
+import dev.mazewall.spring.MazewallOperation;
 import java.nio.file.Path;
 import java.nio.file.Files;
 import java.nio.ByteBuffer;

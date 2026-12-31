@@ -1,7 +1,7 @@
 package demo.vulnapp.config
 
-import io.mazewall.enforcer.api.ContainmentViolationEvidence
-import io.mazewall.enforcer.api.ContainmentViolationException
+import dev.mazewall.enforcer.api.ContainmentViolationEvidence
+import dev.mazewall.enforcer.api.ContainmentViolationException
 import org.junit.jupiter.api.Test
 import org.springframework.http.HttpStatus
 import kotlin.test.assertEquals

@@ -1,7 +1,7 @@
 package fixture;
 
-import io.mazewall.portal.Capability;
-import io.mazewall.portal.PortalGrantFrom;
+import dev.mazewall.portal.Capability;
+import dev.mazewall.portal.PortalGrantFrom;
 import java.io.IOException;
 
 public interface Digest {

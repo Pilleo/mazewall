@@ -1,6 +1,6 @@
 package demo.vulnapp.config
 
-import io.mazewall.profiler.api.BillOfBehavior
+import dev.mazewall.profiler.api.BillOfBehavior
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path

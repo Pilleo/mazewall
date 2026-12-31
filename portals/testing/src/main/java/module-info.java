@@ -1,6 +1,6 @@
-module io.mazewall.portal.testing {
+module dev.mazewall.portal.testing {
     requires transitive kotlin.stdlib;
-    requires transitive io.mazewall.portal.runtime;
+    requires transitive dev.mazewall.portal.runtime;
 
-    exports io.mazewall.portal.testing;
+    exports dev.mazewall.portal.testing;
 }

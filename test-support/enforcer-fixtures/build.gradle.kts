@@ -1,4 +1,4 @@
-import io.mazewall.build.BuildPolicy
+import dev.mazewall.build.BuildPolicy
 
 plugins {
     id("mazewall.test-support-conventions")

@@ -1,4 +1,4 @@
-import io.mazewall.build.BuildPolicy
+import dev.mazewall.build.BuildPolicy
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
@@ -58,14 +58,14 @@ kotlin {
     abiValidation {
         filters {
             exclude {
-                byNames.add("io.mazewall.sbob.cli.internal.**")
+                byNames.add("dev.mazewall.sbob.cli.internal.**")
             }
         }
     }
 }
 
 application {
-    mainClass.set("io.mazewall.sbob.cli.SbobCli")
+    mainClass.set("dev.mazewall.sbob.cli.SbobCli")
 }
 
 abstract class GenerateSbobCliVersionPropertiesTask : DefaultTask() {
@@ -77,7 +77,7 @@ abstract class GenerateSbobCliVersionPropertiesTask : DefaultTask() {
 
     @TaskAction
     fun generate() {
-        val target = outputDir.get().file("io/mazewall/sbob/cli/sbob-cli-version.properties").asFile
+        val target = outputDir.get().file("dev/mazewall/sbob/cli/sbob-cli-version.properties").asFile
         target.parentFile.mkdirs()
         target.writeText("version=${cliVersion.get()}\n", StandardCharsets.UTF_8)
     }
@@ -273,7 +273,7 @@ tasks.named<ProcessResources>("processResources") {
 tasks.withType<Jar>().configureEach {
     manifest {
         attributes(
-            "Automatic-Module-Name" to "io.mazewall.sbob.cli",
+            "Automatic-Module-Name" to "dev.mazewall.sbob.cli",
             "Implementation-Title" to "sbob-cli",
             "Implementation-Version" to cliVersionValue,
         )
@@ -324,8 +324,8 @@ val cliBundleJar =
         }
         manifest {
             attributes(
-                "Main-Class" to "io.mazewall.sbob.cli.SbobCli",
-                "Automatic-Module-Name" to "io.mazewall.sbob.cli",
+                "Main-Class" to "dev.mazewall.sbob.cli.SbobCli",
+                "Automatic-Module-Name" to "dev.mazewall.sbob.cli",
                 "Implementation-Title" to "sbob-cli",
                 "Implementation-Version" to cliVersionValue,
             )

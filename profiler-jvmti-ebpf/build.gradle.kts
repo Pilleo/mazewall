@@ -1,8 +1,8 @@
-import io.mazewall.build.ConformanceFixturesArgumentProvider
-import io.mazewall.build.FocusedTestTasks
-import io.mazewall.build.GenerateInvocationStateBtf
-import io.mazewall.build.StackSlotNativeArgumentProvider
-import io.mazewall.build.grantFriendAccess
+import dev.mazewall.build.ConformanceFixturesArgumentProvider
+import dev.mazewall.build.FocusedTestTasks
+import dev.mazewall.build.GenerateInvocationStateBtf
+import dev.mazewall.build.StackSlotNativeArgumentProvider
+import dev.mazewall.build.grantFriendAccess
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.language.jvm.tasks.ProcessResources
 
@@ -17,7 +17,7 @@ kotlin {
 }
 
 application {
-    mainClass.set("io.mazewall.profiler.jvmtiebpf.daemon.JvmtiEbpfDaemonMain")
+    mainClass.set("dev.mazewall.profiler.jvmtiebpf.daemon.JvmtiEbpfDaemonMain")
     applicationName = "jvmti-ebpf-daemon"
     applicationDefaultJvmArgs =
         listOf(
@@ -37,7 +37,7 @@ val generateInvocationStateBtf =
     tasks.register<GenerateInvocationStateBtf>("generateInvocationStateBtf") {
         source.set(layout.projectDirectory.file("src/main/c/btf/invocation_state.c"))
         resource.set(layout.buildDirectory.file("generated/resources/btf/invocation_state.btf"))
-        clangVersion.set(providers.of(io.mazewall.build.ClangVersionValueSource::class.java) {})
+        clangVersion.set(providers.of(dev.mazewall.build.ClangVersionValueSource::class.java) {})
         requireClang.set(requireClangBtf)
         if (prebuiltBtf.asFile.isFile) {
             fallbackBtf.set(prebuiltBtf)
@@ -177,7 +177,7 @@ val tierEToolingJar =
 val tierEToolsStartScripts =
     tasks.register<org.gradle.jvm.application.tasks.CreateStartScripts>("tierEToolsStartScripts") {
         applicationName = "jvmti-ebpf-tools"
-        mainClass.set("io.mazewall.profiler.jvmtiebpf.tools.JvmtiEbpfToolsMainKt")
+        mainClass.set("dev.mazewall.profiler.jvmtiebpf.tools.JvmtiEbpfToolsMainKt")
         classpath = files(tierEToolingJar, tasks.named("jar"), configurations.runtimeClasspath)
         defaultJvmOpts = application.applicationDefaultJvmArgs
         outputDir =
@@ -190,7 +190,7 @@ val tierEToolsStartScripts =
 val tierETargetHelperStartScripts =
     tasks.register<org.gradle.jvm.application.tasks.CreateStartScripts>("tierETargetHelperStartScripts") {
         applicationName = "jvmti-ebpf-target-helper"
-        mainClass.set("io.mazewall.profiler.jvmtiebpf.daemon.JvmtiEbpfTargetHelperKt")
+        mainClass.set("dev.mazewall.profiler.jvmtiebpf.daemon.JvmtiEbpfTargetHelperKt")
         classpath = files(tasks.named("jar"), configurations.runtimeClasspath)
         defaultJvmOpts = application.applicationDefaultJvmArgs
         outputDir =
@@ -341,8 +341,8 @@ tasks.check {
 
 val installedDistributionTestClasses =
     listOf(
-        "io.mazewall.profiler.jvmtiebpf.tools.TierEInstalledLauncherTest",
-        "io.mazewall.profiler.jvmtiebpf.daemon.JvmtiEbpfTargetHelperTest",
+        "dev.mazewall.profiler.jvmtiebpf.tools.TierEInstalledLauncherTest",
+        "dev.mazewall.profiler.jvmtiebpf.daemon.JvmtiEbpfTargetHelperTest",
     )
 
 tasks.test {
@@ -363,7 +363,7 @@ tasks.register<Test>("conformanceDifferentialTest") {
     useJUnitPlatform()
     attachConformanceFixtures(requiredFlavoursValue = "jvmti_only,arch_b_stack_slot")
     filter {
-        includeTestsMatching("io.mazewall.profiler.jvmtiebpf.ProfilerFlavourDifferentialTest")
+        includeTestsMatching("dev.mazewall.profiler.jvmtiebpf.ProfilerFlavourDifferentialTest")
     }
 }
 

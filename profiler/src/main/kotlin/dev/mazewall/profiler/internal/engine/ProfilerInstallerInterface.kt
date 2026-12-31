@@ -1,0 +1,81 @@
+package dev.mazewall.profiler.internal.engine
+
+import dev.mazewall.enforcer.api.Platform
+import dev.mazewall.enforcer.api.PolicyDefinition
+import dev.mazewall.ffi.enforcer.networking.ListenerStartupReporter
+import dev.mazewall.ffi.enforcer.networking.SeccompInstallationGate
+import dev.mazewall.platform.engine.NativeEngine
+import dev.mazewall.platform.fd.FdOwnership
+import dev.mazewall.platform.fd.FdState
+import dev.mazewall.platform.fd.FileDescriptor
+import dev.mazewall.platform.fd.FileDescriptorRole
+import dev.mazewall.profiler.api.TraceEvent
+
+internal interface ProfilerInstallerInterface {
+    /** The real coordinator rechecks the owning session after its blocking handshake. */
+    fun forSession(checkActive: () -> Unit): ProfilerInstallerInterface = this
+
+    /** Native installation commits under the same gate as the owning session's close. */
+    fun forSession(installationGate: SeccompInstallationGate): ProfilerInstallerInterface = this
+
+    fun installProfilingFilterForThread(
+        socketPath: String,
+        policy: PolicyDefinition<*>,
+        accumulatedLogs: MutableList<TraceEvent>,
+        stackTracesMap: MutableMap<TraceEvent, MutableList<Array<StackTraceElement>>>?,
+        pathCache: MutableMap<String, Long>,
+        processWide: Boolean = false,
+        startTraceListener: (
+            FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+            MutableList<TraceEvent>,
+            MutableMap<TraceEvent, MutableList<Array<StackTraceElement>>>?,
+            MutableMap<String, Long>,
+            ListenerStartupReporter,
+        ) -> Unit,
+    )
+}
+
+internal class RealProfilerInstaller private constructor(
+    private val native: NativeEngine,
+    private val userNotifSupported: Boolean,
+    private val checkActive: () -> Unit,
+    private val installationGate: SeccompInstallationGate,
+) : ProfilerInstallerInterface {
+    constructor(
+        native: NativeEngine,
+        userNotifSupported: Boolean = Platform.featureMatrix.seccompUserNotifSupported,
+        checkActive: () -> Unit = {},
+    ) : this(native, userNotifSupported, checkActive, SeccompInstallationGate.Direct)
+
+    override fun forSession(checkActive: () -> Unit): ProfilerInstallerInterface = RealProfilerInstaller(native, userNotifSupported, checkActive)
+
+    override fun forSession(installationGate: SeccompInstallationGate): ProfilerInstallerInterface = RealProfilerInstaller(native, userNotifSupported, checkActive, installationGate)
+
+    override fun installProfilingFilterForThread(
+        socketPath: String,
+        policy: PolicyDefinition<*>,
+        accumulatedLogs: MutableList<TraceEvent>,
+        stackTracesMap: MutableMap<TraceEvent, MutableList<Array<StackTraceElement>>>?,
+        pathCache: MutableMap<String, Long>,
+        processWide: Boolean,
+        startTraceListener: (
+            FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+            MutableList<TraceEvent>,
+            MutableMap<TraceEvent, MutableList<Array<StackTraceElement>>>?,
+            MutableMap<String, Long>,
+            ListenerStartupReporter,
+        ) -> Unit,
+    ) {
+        ProfilerInstaller.installProfilingFilterForThread(
+            context = ProfilerInstallationContext(native, userNotifSupported, checkActive),
+            socketPath = socketPath,
+            policy = policy,
+            accumulatedLogs = accumulatedLogs,
+            stackTracesMap = stackTracesMap,
+            pathCache = pathCache,
+            processWide = processWide,
+            installationGate = installationGate,
+            startTraceListener = startTraceListener,
+        )
+    }
+}

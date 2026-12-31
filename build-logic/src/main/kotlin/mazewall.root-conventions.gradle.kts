@@ -1,24 +1,24 @@
-import io.mazewall.build.ArchitectureAtlasPolicy
-import io.mazewall.build.BuildPolicy
-import io.mazewall.build.DETEKT_TEST_TASK_NAMES
-import io.mazewall.build.JacocoCoveragePolicy
-import io.mazewall.build.JpmsModuleDiscoveryPolicy
-import io.mazewall.build.PackageTopologyPolicy
-import io.mazewall.build.ReportArchitectureMetrics
-import io.mazewall.build.ShrinkTestReflectionRatchet
-import io.mazewall.build.SupportedApiSurfacePolicy
-import io.mazewall.build.TestReflectionRatchetPolicy
-import io.mazewall.build.UpdateArchitectureAtlas
-import io.mazewall.build.ValidateBacklogAction
-import io.mazewall.build.VerifyAgentRouting
-import io.mazewall.build.VerifyArchitectureAtlas
-import io.mazewall.build.VerifyDependencyState
-import io.mazewall.build.VerifyJpmsModules
-import io.mazewall.build.VerifyPackageTopology
-import io.mazewall.build.VerifySupportedApiSurface
-import io.mazewall.build.VerifyTestReflectionRatchet
-import io.mazewall.build.WriteStampAction
-import io.mazewall.build.resolveKernelLane
+import dev.mazewall.build.ArchitectureAtlasPolicy
+import dev.mazewall.build.BuildPolicy
+import dev.mazewall.build.DETEKT_TEST_TASK_NAMES
+import dev.mazewall.build.JacocoCoveragePolicy
+import dev.mazewall.build.JpmsModuleDiscoveryPolicy
+import dev.mazewall.build.PackageTopologyPolicy
+import dev.mazewall.build.ReportArchitectureMetrics
+import dev.mazewall.build.ShrinkTestReflectionRatchet
+import dev.mazewall.build.SupportedApiSurfacePolicy
+import dev.mazewall.build.TestReflectionRatchetPolicy
+import dev.mazewall.build.UpdateArchitectureAtlas
+import dev.mazewall.build.ValidateBacklogAction
+import dev.mazewall.build.VerifyAgentRouting
+import dev.mazewall.build.VerifyArchitectureAtlas
+import dev.mazewall.build.VerifyDependencyState
+import dev.mazewall.build.VerifyJpmsModules
+import dev.mazewall.build.VerifyPackageTopology
+import dev.mazewall.build.VerifySupportedApiSurface
+import dev.mazewall.build.VerifyTestReflectionRatchet
+import dev.mazewall.build.WriteStampAction
+import dev.mazewall.build.resolveKernelLane
 import org.gradle.api.Project
 import org.gradle.api.plugins.ExtensionAware
 import org.gradle.api.specs.Specs
@@ -337,34 +337,34 @@ val verifyJpmsModules =
         runtimeDependencies.from(sbobJpmsModules)
         expectedPublicExports.set(
             mapOf(
-                "io.mazewall.platform" to
+                "dev.mazewall.platform" to
                     setOf(
-                        "io.mazewall.platform",
-                        "io.mazewall.platform.function",
-                        "io.mazewall.platform.lifecycle",
-                        "io.mazewall.platform.process",
-                        "io.mazewall.platform.syscall",
+                        "dev.mazewall.platform",
+                        "dev.mazewall.platform.function",
+                        "dev.mazewall.platform.lifecycle",
+                        "dev.mazewall.platform.process",
+                        "dev.mazewall.platform.syscall",
                     ),
-                "io.mazewall.enforcer" to
+                "dev.mazewall.enforcer" to
                     setOf(
-                        "io.mazewall.enforcer.api",
-                        "io.mazewall.enforcer.api.execution",
-                        "io.mazewall.enforcer.diagnostics",
+                        "dev.mazewall.enforcer.api",
+                        "dev.mazewall.enforcer.api.execution",
+                        "dev.mazewall.enforcer.diagnostics",
                     ),
-                "io.mazewall.profiler" to
+                "dev.mazewall.profiler" to
                     setOf(
-                        "io.mazewall.profiler.api",
+                        "dev.mazewall.profiler.api",
                     ),
-                "io.mazewall.testing" to setOf("io.mazewall.testing.api"),
-                "io.mazewall.portal.runtime" to setOf("io.mazewall.portal", "io.mazewall.portal.wire"),
-                "io.mazewall.portal.worker" to setOf("io.mazewall.portal.worker"),
-                "io.mazewall.portal.processor" to setOf("io.mazewall.portal.processor"),
-                "io.mazewall.portal.testing" to setOf("io.mazewall.portal.testing"),
-                "io.mazewall.sbob.annotations" to setOf("io.mazewall.sbob.annotations"),
-                "io.mazewall.sbob.schema" to setOf("io.mazewall.sbob.schema"),
-                "io.mazewall.sbob.core" to setOf("io.mazewall.sbob.core"),
-                "io.mazewall.sbob.runtime" to setOf("io.mazewall.sbob.runtime"),
-                "io.mazewall.sbob.agent" to setOf("io.mazewall.sbob.agent"),
+                "dev.mazewall.testing" to setOf("dev.mazewall.testing.api"),
+                "dev.mazewall.portal.runtime" to setOf("dev.mazewall.portal", "dev.mazewall.portal.wire"),
+                "dev.mazewall.portal.worker" to setOf("dev.mazewall.portal.worker"),
+                "dev.mazewall.portal.processor" to setOf("dev.mazewall.portal.processor"),
+                "dev.mazewall.portal.testing" to setOf("dev.mazewall.portal.testing"),
+                "dev.mazewall.sbob.annotations" to setOf("dev.mazewall.sbob.annotations"),
+                "dev.mazewall.sbob.schema" to setOf("dev.mazewall.sbob.schema"),
+                "dev.mazewall.sbob.core" to setOf("dev.mazewall.sbob.core"),
+                "dev.mazewall.sbob.runtime" to setOf("dev.mazewall.sbob.runtime"),
+                "dev.mazewall.sbob.agent" to setOf("dev.mazewall.sbob.agent"),
             ),
         )
         val launcher =
@@ -513,7 +513,7 @@ val validateDocRefs =
         inputs.files(sourceInputs, docInputs).withPropertyName("docRefSourcesAndTargets").withPathSensitivity(PathSensitivity.RELATIVE)
         outputs.file(stamp)
         outputs.cacheIf(Specs.SATISFIES_ALL)
-        doLast(io.mazewall.build.ValidateDocRefsAction(repoRoot, sourceRoots))
+        doLast(dev.mazewall.build.ValidateDocRefsAction(repoRoot, sourceRoots))
         doLast(WriteStampAction(stamp.get().asFile))
     }
 

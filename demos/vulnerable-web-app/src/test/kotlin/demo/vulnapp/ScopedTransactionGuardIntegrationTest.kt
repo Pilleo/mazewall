@@ -1,13 +1,13 @@
-@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+@file:OptIn(dev.mazewall.enforcer.api.MazewallExperimental::class)
 
 package demo.vulnapp
 
 import com.sun.net.httpserver.HttpServer
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
-import io.mazewall.testing.api.SbobAssertionError
-import io.mazewall.testing.api.ScopeHandle
-import io.mazewall.testing.api.ScopedProfiler
+import dev.mazewall.testing.api.SbobAssertionError
+import dev.mazewall.testing.api.ScopeHandle
+import dev.mazewall.testing.api.ScopedProfiler
 import org.h2.tools.Server
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test

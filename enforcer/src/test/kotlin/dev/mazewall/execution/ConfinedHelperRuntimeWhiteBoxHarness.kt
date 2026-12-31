@@ -1,0 +1,238 @@
+package dev.mazewall.enforcer.api.execution
+
+import dev.mazewall.enforcer.api.Policy
+import dev.mazewall.enforcer.internal.execution.GenerationPhase
+import dev.mazewall.enforcer.internal.execution.HelperSupportCapture
+import dev.mazewall.enforcer.internal.execution.HelperSweepController
+import dev.mazewall.enforcer.internal.execution.LiveCancellationPermit
+import dev.mazewall.enforcer.internal.execution.LiveRelease
+import dev.mazewall.enforcer.internal.execution.LiveValidationTransport
+import dev.mazewall.enforcer.internal.execution.LiveWorkerSlot
+import dev.mazewall.enforcer.internal.execution.LiveWorkers
+import dev.mazewall.enforcer.internal.execution.OwnedDomain
+import dev.mazewall.enforcer.internal.execution.OwnedInvocation
+import dev.mazewall.enforcer.internal.execution.PreparedHelperReadPlan
+import dev.mazewall.enforcer.internal.execution.RuntimeOperationsPermit
+import dev.mazewall.enforcer.internal.execution.ScopingPreparation
+import dev.mazewall.enforcer.internal.execution.ScopingTestEffects
+import dev.mazewall.enforcer.internal.execution.setHelperPlanForTest
+import dev.mazewall.enforcer.internal.execution.setHelperSessionForTest
+import dev.mazewall.enforcer.internal.supervisor.ConfinedHelperControl
+import dev.mazewall.enforcer.internal.supervisor.ConfinedHelperSession
+import dev.mazewall.enforcer.internal.supervisor.SupervisorDaemonManager
+import dev.mazewall.enforcer.internal.supervisor.SupervisorOwnedFd
+import dev.mazewall.enforcer.internal.supervisor.liveObservationOfForTest
+import dev.mazewall.ffi.enforcer.networking.SeccompInstallHandshake
+import dev.mazewall.ffi.enforcer.networking.SupervisorSeccompNotifInstaller
+import dev.mazewall.ffi.memory.NativeArena
+import dev.mazewall.ffi.networking.ConfinedHelperControlTest
+import dev.mazewall.landlock.PreparedLandlock
+import dev.mazewall.platform.engine.TaskLease
+import dev.mazewall.platform.engine.getFdOrThrow
+import dev.mazewall.platform.fd.FdOwnership
+import dev.mazewall.platform.fd.FdState
+import dev.mazewall.platform.fd.FileDescriptor
+import dev.mazewall.platform.fd.FileDescriptorRole
+import dev.mazewall.platform.fd.retireAfter
+import dev.mazewall.platform.lifecycle.Deadline
+import dev.mazewall.platform.lifecycle.OpenFlags
+import dev.mazewall.platform.seccomp.daemon.NotificationWork
+import dev.mazewall.platform.seccomp.daemon.PreludeOutcome
+import dev.mazewall.platform.socket.RealSocketManager
+import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Semaphore
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+// SUPPRESSION-RATIONALE: [security-encapsulation-proof] OwnedDomain.pending stays private; EnforcerEncapsulationArchitectureTest enforces no accessor exists.
+@Suppress("UNCHECKED_CAST")
+internal fun ownedDomainPendingForTest(domain: OwnedDomain): MutableSet<Any> = ManagedRuntimeWhiteBox.readAnyField(OwnedDomain::class.java, domain, "pending") as MutableSet<Any>
+
+/** Shared white-box state inspection and synthetic transfer harness for confined helper drain tests. */
+internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRuntimeHarness() {
+    private fun readRuntimeField(
+        runtime: ManagedRuntime,
+        name: String,
+    ): Any? = ManagedRuntimeWhiteBox.readField(runtime, name)
+
+    protected fun runtimeState(runtime: ManagedRuntime): ManagedRuntime.RuntimeState = readRuntimeField(runtime, "shared") as ManagedRuntime.RuntimeState
+
+    protected fun runtimeManager(runtime: ManagedRuntime): ThreadPoolExecutor = readRuntimeField(runtime, "manager") as ThreadPoolExecutor
+
+    protected fun domainHelperPlan(domain: OwnedDomain): PreparedHelperReadPlan = checkNotNull(domain.helperPlan)
+
+    protected fun setDomainHelperPlan(
+        domain: OwnedDomain,
+        plan: PreparedHelperReadPlan?,
+    ) {
+        domain.setHelperPlanForTest(plan)
+    }
+
+    protected fun domainHelperCapture(domain: OwnedDomain): HelperSupportCapture = checkNotNull(domain.helperCapture)
+
+    protected fun preparedLandlockRuleset(landlock: PreparedLandlock): Any? = landlock.acquiredRulesetForTest
+
+    protected fun runtimeOperations(runtime: ManagedRuntime): ManagedRuntime.RuntimeOperations = readRuntimeField(runtime, "operations") as ManagedRuntime.RuntimeOperations
+
+    protected fun runtimeOperationsPermit(runtime: ManagedRuntime): RuntimeOperationsPermit = runtime.operationsPermit
+
+    protected fun setDomainHelperSession(
+        domain: OwnedDomain,
+        session: ConfinedHelperSession?,
+    ) {
+        domain.setHelperSessionForTest(session)
+    }
+
+    protected fun domainHelperSession(domain: OwnedDomain): ConfinedHelperSession? = domain.helperSession
+
+    protected fun domainLiveWorkers(domain: OwnedDomain): LiveWorkers = domain.liveWorkers
+
+    protected fun registerDomainThread(
+        domain: OwnedDomain,
+        worker: Thread,
+    ) {
+        domain.threads = domain.threads + worker
+    }
+
+    protected fun domainPhase(domain: OwnedDomain): Any = checkNotNull(ManagedRuntimeWhiteBox.readAnyField(OwnedDomain::class.java, domain, "phase"))
+
+    protected fun setDomainPhase(
+        domain: OwnedDomain,
+        phase: GenerationPhase,
+    ) {
+        ManagedRuntimeWhiteBox.setAnyField(OwnedDomain::class.java, domain, "phase", phase)
+    }
+
+    protected fun domainCancellationPermit(domain: OwnedDomain): LiveCancellationPermit =
+        checkNotNull(
+            ManagedRuntimeWhiteBox.readAnyField(OwnedDomain::class.java, domain, "liveCancellationPermit"),
+        ) as LiveCancellationPermit
+
+    protected fun domainAdmission(domain: OwnedDomain): Semaphore = domain.admission
+
+    protected fun domainPending(domain: OwnedDomain): MutableSet<Any> = ownedDomainPendingForTest(domain)
+
+    protected fun isPlanClosed(plan: PreparedHelperReadPlan): Boolean = plan.isClosedForTest()
+
+    protected fun prepareScoping(
+        runtime: ManagedRuntime,
+        policy: Policy<*, dev.mazewall.enforcer.api.Uncompiled>,
+        limits: DomainLimits,
+        stackScoping: PreparedStackScoping,
+        effects: ScopingTestEffects,
+    ): Any? = runtime.prepareScoping(policy, limits, stackScoping, effects)
+
+    protected fun invocationTaskEnd(invocation: OwnedInvocation<*>): Any? = invocation.taskEnd
+
+    protected fun scopingEffects(
+        afterTypedStore: () -> Unit = {},
+        waitFailureObserver: () -> Unit = {},
+        afterDomainCommit: () -> Unit = {},
+        beforeWait: () -> Unit = {},
+        beforePolicySnapshot: () -> Unit = {},
+    ): ScopingTestEffects = ScopingTestEffects(afterTypedStore, waitFailureObserver, afterDomainCommit, beforeWait, beforePolicySnapshot)
+
+    protected fun notificationWorkObservation(work: NotificationWork): Any? = liveObservationOfForTest(work)
+
+    protected fun confinedHelperManagerOriginalContext(manager: Any): Any? = (manager as SupervisorDaemonManager).confinedOriginalContextForTest()
+
+    protected fun clearLiveWorkerSlotPublication(
+        slot: LiveWorkerSlot,
+        beforeUnlock: () -> Unit = {},
+    ) = slot.clearPublicationForTest(beforeUnlock)
+
+    protected fun callRuntimeInline(
+        runtime: ManagedRuntime,
+        body: Callable<*>,
+    ): Any? = runtime.callInlineForTest(runtime.operationsPermit, body)
+
+    protected fun invokeEndLiveTask(
+        invocation: OwnedInvocation<*>,
+        slot: LiveWorkerSlot,
+        lease: TaskLease?,
+    ) = invocation.endLiveTask(slot, checkNotNull(lease))
+
+    protected fun invocationTaskReceipt(invocation: OwnedInvocation<*>): Any? = invocation.taskReceipt
+
+    protected fun runtimeHelperSweep(runtime: ManagedRuntime): HelperSweepController = runtime.helperSweep
+
+    protected fun helperCaptureOwner(capture: HelperSupportCapture): Any = capture.ownerIdentityForTest
+
+    protected fun helperCaptureClaimCarrier(capture: HelperSupportCapture): ScopingPreparation.ClaimProgress = capture.claimCarrierForTest
+
+    protected fun helperPlanSupportOwner(plan: PreparedHelperReadPlan): Any? = plan.supportOwner
+
+    protected fun domainLiveRelease(domain: OwnedDomain): LiveRelease = checkNotNull(domain.liveReleaseForTest)
+
+    protected fun preparedResourcesPhaseName(resources: PreparedOperationResources): String = resources.phaseNameForTest()
+
+    protected fun confinedReapAttempt(fixture: RuntimeFixture): CountDownLatch =
+        fixture.relay.pool
+        .singleConfinedReapLatchForTest()
+        .also { assertEquals(1L, it.count) }
+
+    protected fun dedicatedRetirementThread(runtime: ManagedRuntime): Thread {
+        val state = runtimeState(runtime)
+        return synchronized(state.lock) {
+            val domain = assertIs<OwnedDomain>(state.domains.values.single())
+            checkNotNull(domain.retirement).thread
+        }
+    }
+
+    protected fun awaitPhysicalRetirement(
+        actor: Thread,
+        reapAttempt: CountDownLatch,
+    ) {
+        val completionDeadline = System.nanoTime() + timeout.toNanos()
+        assertTrue(reapAttempt.await(timeout.toNanos(), TimeUnit.NANOSECONDS))
+        val remaining = completionDeadline - System.nanoTime()
+        assertTrue(remaining > 0, "retirement completion budget exhausted")
+        TimeUnit.NANOSECONDS.timedJoin(actor, remaining)
+        assertFalse(actor.isAlive, "original retirement actor must physically exit")
+    }
+
+    // The socket and task are genuine component authorities. This does not exercise a kernel notification.
+    protected fun withTransferredLiveListener(
+        fixture: RuntimeFixture,
+        receipt: LiveValidationTransport,
+        body: (
+            live: ConfinedHelperControlTest.RelayFixture.Connection,
+            received: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
+            admission: ConfinedHelperControl.LiveAdmission,
+        ) -> Unit,
+    ) {
+        fixture.relay.connect(holdClose = true).use { live ->
+            val socket = live.parentSocket
+            NativeArena.ofConfined().use { arena ->
+                val listener =
+                    fixture.relay.native.fileSystem
+                        .open(arena.allocateFrom("/dev/null"), OpenFlags.RDONLY)
+                        .getFdOrThrow("synthetic owned listener", FileDescriptorRole.SeccompNotif)
+                SupervisorOwnedFd(listener, fixture.relay.native.fileSystem).retireAfter {
+                    assertTrue(
+                        SupervisorSeccompNotifInstaller.transferLiveListener(
+                            fixture.relay.native,
+                            socket,
+                            listener,
+                            receipt,
+                            SeccompInstallHandshake({}),
+                        ),
+                    )
+                    val accepted = assertIs<PreludeOutcome.LiveListener>(live.loopEnded.get(5, TimeUnit.SECONDS))
+                    val received = checkNotNull(RealSocketManager.capture(fixture.relay.native).recvDescriptor(live.accepted))
+                    SupervisorOwnedFd(received, fixture.relay.native.fileSystem).retireAfter {
+                        val admission = assertIs<ConfinedHelperControl.LiveAdmission>(accepted.admission)
+                        admission.attach(live.accepted)
+                        body(live, received, admission)
+                    }
+                }
+            }
+        }
+    }
+}

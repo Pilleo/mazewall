@@ -1,14 +1,14 @@
 package demo.vulnapp.config
 
-import io.mazewall.enforcer.api.ContainmentViolationDetector
-import io.mazewall.enforcer.api.ContainmentViolationEvidence
-import io.mazewall.enforcer.api.ContainmentViolationException
-import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
-import io.mazewall.enforcer.api.IsolatedProcessTester
-import io.mazewall.enforcer.api.WorkerPolicyBuilder
-import io.mazewall.enforcer.api.execution.ExecutionEnd
-import io.mazewall.enforcer.api.execution.IncompleteDrainException
-import io.mazewall.platform.syscall.Syscall
+import dev.mazewall.enforcer.api.ContainmentViolationDetector
+import dev.mazewall.enforcer.api.ContainmentViolationEvidence
+import dev.mazewall.enforcer.api.ContainmentViolationException
+import dev.mazewall.enforcer.api.EnabledIfLinuxAndSupported
+import dev.mazewall.enforcer.api.IsolatedProcessTester
+import dev.mazewall.enforcer.api.WorkerPolicyBuilder
+import dev.mazewall.enforcer.api.execution.ExecutionEnd
+import dev.mazewall.enforcer.api.execution.IncompleteDrainException
+import dev.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Test
 import java.net.InetAddress
 import java.net.InetSocketAddress

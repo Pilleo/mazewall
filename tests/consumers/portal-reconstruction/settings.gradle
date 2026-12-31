@@ -4,7 +4,7 @@ pluginManagement {
             forRepository {
                 maven { url = uri('../../../build/portal-reconstruction-repository') }
             }
-            filter { includeGroupByRegex('io\\.mazewall.*') }
+            filter { includeGroupByRegex('dev\\.mazewall.*') }
         }
         def isCi = providers.environmentVariable('CI').orNull?.equalsIgnoreCase('true') ||
             providers.environmentVariable('GITHUB_ACTIONS').orNull?.equalsIgnoreCase('true')
@@ -21,7 +21,7 @@ pluginManagement {
         mavenCentral()
     }
     plugins {
-        id 'io.mazewall.portal.codegen' version '0.1.0-SNAPSHOT'
+        id 'dev.mazewall.portal.codegen' version '0.1.0-SNAPSHOT'
     }
 }
 rootProject.name = 'portal-reconstruction'

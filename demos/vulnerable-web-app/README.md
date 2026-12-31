@@ -28,7 +28,7 @@ The checked-in `results_report.md` records only isolated-fixture packaging and p
 
 The script and any manual reproduction use the same order. Protected start is forbidden before both gates pass:
 
-1. Build the selected JAR and a run-specific image. The image label `io.mazewall.demo.jar-sha256` and every service image id must match that JAR. A stale `:latest` image does not skip the build. Mismatch exits `identity-failure` (4) before a protected verdict.
+1. Build the selected JAR and a run-specific image. The image label `dev.mazewall.demo.jar-sha256` and every service image id must match that JAR. A stale `:latest` image does not skip the build. Mismatch exits `identity-failure` (4) before a protected verdict.
 2. Start only `profile` and `unprotected` on a fresh project `mazewall-web-<run-id>` with an empty project volume `mazewall-web-<run-id>_profile-artifacts`.
 3. Wait until each acquired container is running that image and its own `curl` of `/admin/log` returns HTTP 200 and exactly `Log processed: 1.0`. Connect timeout is 3s, request max is 5s, and the phase deadline is 120s (`MAZEWALL_READY_DEADLINE`). HTTP 404/500 never counts as ready. A host listener cannot impersonate the container.
 4. Exercise only benign admin, benign upload, and the project-network proxy target `http://unprotected:8080/admin/log`. Do not train attack paths.

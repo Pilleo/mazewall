@@ -1,11 +1,11 @@
 package consumer.jpms;
 
-import io.mazewall.enforcer.api.MazewallProcess;
-import io.mazewall.enforcer.api.ProcAccess;
-import io.mazewall.enforcer.api.ProcessDegradedPolicy;
-import io.mazewall.enforcer.api.ProcessNetworkPolicy;
-import io.mazewall.enforcer.api.ProcessSandboxSpec;
-import io.mazewall.enforcer.api.SandboxedProcess;
+import dev.mazewall.enforcer.api.MazewallProcess;
+import dev.mazewall.enforcer.api.ProcAccess;
+import dev.mazewall.enforcer.api.ProcessDegradedPolicy;
+import dev.mazewall.enforcer.api.ProcessNetworkPolicy;
+import dev.mazewall.enforcer.api.ProcessSandboxSpec;
+import dev.mazewall.enforcer.api.SandboxedProcess;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;

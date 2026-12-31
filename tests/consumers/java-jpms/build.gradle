@@ -8,7 +8,7 @@ java {
 }
 
 dependencies {
-    implementation "io.mazewall:enforcer:${providers.gradleProperty('consumerVersion').get()}"
+    implementation "dev.mazewall:enforcer:${providers.gradleProperty('consumerVersion').get()}"
 }
 
 sourceSets {
@@ -46,7 +46,7 @@ tasks.register('runJpmsEnforcer', JavaExec) {
     classpath = sourceSets.main.runtimeClasspath
     mainModule = 'consumer.enforcer.jpms'
     mainClass = 'consumer.jpms.JpmsEnforcerConsumer'
-    jvmArgs '--enable-native-access=io.mazewall.platform', '--illegal-native-access=deny'
+    jvmArgs '--enable-native-access=dev.mazewall.platform', '--illegal-native-access=deny'
     def out = new ByteArrayOutputStream()
     standardOutput = out
     errorOutput = out

@@ -148,13 +148,13 @@ add_test(NAME live_stack_refuses_shared_option
 
 get_filename_component(MAZEWALL_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 set(AGENT_TEST_CLASSES "${CMAKE_CURRENT_BINARY_DIR}/agent-test-classes")
-set(LIVE_TEST_CLASS "${AGENT_TEST_CLASSES}/io/mazewall/ffi/internal/LiveStackContextWorkload.class")
-set(LIVE_HELPER_SOURCE "${MAZEWALL_SOURCE_ROOT}/platform/src/main/java/io/mazewall/ffi/internal/LiveStackBootstrap.java")
-set(LIVE_HELPER_CLASS "${AGENT_TEST_CLASSES}/io/mazewall/ffi/internal/LiveStackBootstrap.class")
-set(LIVE_OBSERVER_SOURCE "${MAZEWALL_SOURCE_ROOT}/platform/src/main/java/io/mazewall/ffi/internal/ProductionDeploymentVerifier.java")
-set(LIVE_OBSERVER_CLASS "${AGENT_TEST_CLASSES}/io/mazewall/ffi/internal/ProductionDeploymentVerifier.class")
+set(LIVE_TEST_CLASS "${AGENT_TEST_CLASSES}/dev/mazewall/ffi/internal/LiveStackContextWorkload.class")
+set(LIVE_HELPER_SOURCE "${MAZEWALL_SOURCE_ROOT}/platform/src/main/java/dev/mazewall/ffi/internal/LiveStackBootstrap.java")
+set(LIVE_HELPER_CLASS "${AGENT_TEST_CLASSES}/dev/mazewall/ffi/internal/LiveStackBootstrap.class")
+set(LIVE_OBSERVER_SOURCE "${MAZEWALL_SOURCE_ROOT}/platform/src/main/java/dev/mazewall/ffi/internal/ProductionDeploymentVerifier.java")
+set(LIVE_OBSERVER_CLASS "${AGENT_TEST_CLASSES}/dev/mazewall/ffi/internal/ProductionDeploymentVerifier.class")
 set(LIVE_RETRANSFORM_CLASSES "${CMAKE_CURRENT_BINARY_DIR}/live-retransform-classes")
-set(LIVE_RETRANSFORM_CLASS "${LIVE_RETRANSFORM_CLASSES}/io/mazewall/ffi/internal/LiveRetransformAgent.class")
+set(LIVE_RETRANSFORM_CLASS "${LIVE_RETRANSFORM_CLASSES}/dev/mazewall/ffi/internal/LiveRetransformAgent.class")
 set(LIVE_RETRANSFORM_AGENT_JAR "${CMAKE_CURRENT_BINARY_DIR}/live-retransform-agent.jar")
 
 add_custom_command(OUTPUT "${LIVE_RETRANSFORM_CLASS}"
@@ -165,7 +165,7 @@ add_custom_command(OUTPUT "${LIVE_RETRANSFORM_CLASS}"
 add_custom_command(OUTPUT "${LIVE_RETRANSFORM_AGENT_JAR}"
     COMMAND "${Java_JAR_EXECUTABLE}" cfm "${LIVE_RETRANSFORM_AGENT_JAR}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/live-retransform-agent.mf"
-        -C "${LIVE_RETRANSFORM_CLASSES}" io/mazewall/ffi/internal
+        -C "${LIVE_RETRANSFORM_CLASSES}" dev/mazewall/ffi/internal
     DEPENDS "${LIVE_RETRANSFORM_CLASS}" tests/live-retransform-agent.mf VERBATIM)
 add_custom_target(live_retransform_agent_jar ALL DEPENDS "${LIVE_RETRANSFORM_AGENT_JAR}")
 
@@ -182,7 +182,7 @@ add_dependencies(live_stack_test_classes live_retransform_agent_jar)
 foreach(startup_case only missing loader mismatch annotated)
     add_test(NAME live_stack_agent_${startup_case}
         COMMAND "${Java_JAVA_EXECUTABLE}" -cp "${AGENT_TEST_CLASSES}"
-            io.mazewall.ffi.internal.LiveStackContextWorkload ${startup_case}
+            dev.mazewall.ffi.internal.LiveStackContextWorkload ${startup_case}
             $<TARGET_FILE:mazewall_live_stack_jni_test> "${AGENT_TEST_CLASSES}"
             "${CMAKE_CURRENT_BINARY_DIR}/live-startup-${startup_case}")
     set_tests_properties(live_stack_agent_${startup_case} PROPERTIES TIMEOUT 45)
@@ -196,7 +196,7 @@ foreach(probe_startup probe_true probe_throw)
     endif()
     add_test(NAME live_stack_agent_${probe_startup}
         COMMAND "${Java_JAVA_EXECUTABLE}" -cp "${AGENT_TEST_CLASSES}"
-            io.mazewall.ffi.internal.LiveStackContextWorkload ${probe_startup}
+            dev.mazewall.ffi.internal.LiveStackContextWorkload ${probe_startup}
             $<TARGET_FILE:live_stack_preparation_fault_${probe_fault}> "${AGENT_TEST_CLASSES}"
             "${CMAKE_CURRENT_BINARY_DIR}/live-startup-${probe_startup}")
     set_tests_properties(live_stack_agent_${probe_startup} PROPERTIES TIMEOUT 45)
@@ -204,7 +204,7 @@ endforeach()
 
 add_custom_command(OUTPUT "${LIVE_FIXTURE_JAR}"
     COMMAND "${Java_JAR_EXECUTABLE}" --create --file "${LIVE_FIXTURE_JAR}"
-        -C "${AGENT_TEST_CLASSES}" io/mazewall/ffi/internal
+        -C "${AGENT_TEST_CLASSES}" dev/mazewall/ffi/internal
     DEPENDS "${LIVE_TEST_CLASS}" "${LIVE_HELPER_CLASS}" "${LIVE_OBSERVER_CLASS}" VERBATIM)
 add_custom_target(live_stack_fixture_jar ALL DEPENDS "${LIVE_FIXTURE_JAR}")
 add_dependencies(live_stack_fixture_jar live_stack_test_classes live_stack_participant)
@@ -216,7 +216,7 @@ foreach(preparation_case IN LISTS LIVE_PREPARATION_CASES)
             -XX:-EnableDynamicAgentLoading -Xshare:off -XX:+UnlockExperimentalVMOptions -XX:-EnableJVMCI
             --enable-native-access=ALL-UNNAMED --add-opens=java.base/sun.nio.fs=ALL-UNNAMED
             "-agentpath:$<TARGET_FILE:mazewall_live_stack>=live-stack=only"
-            -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
+            -cp "${LIVE_FIXTURE_JAR}" dev.mazewall.ffi.internal.LiveStackContextWorkload
             ${preparation_case} $<TARGET_FILE:mazewall_live_stack>
             "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
     set_tests_properties(live_stack_agent_${preparation_case} PROPERTIES TIMEOUT 90 LABELS "host-excluded")
@@ -227,7 +227,7 @@ add_test(NAME live_stack_agent_deployment_init_failure
         -Xshare:off -XX:+UnlockExperimentalVMOptions -XX:-EnableJVMCI
         --enable-native-access=ALL-UNNAMED --add-opens=java.base/sun.nio.fs=ALL-UNNAMED
         "-agentpath:$<TARGET_FILE:mazewall_live_stack_jni_test>=live-stack=only"
-        -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
+        -cp "${LIVE_FIXTURE_JAR}" dev.mazewall.ffi.internal.LiveStackContextWorkload
         deployment_init_failure $<TARGET_FILE:mazewall_live_stack_jni_test>
         "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
 set_tests_properties(live_stack_agent_deployment_init_failure PROPERTIES TIMEOUT 90 LABELS "host-excluded")
@@ -242,7 +242,7 @@ foreach(jni_case deployment_projection_dispatch deployment_rebind_check deployme
             -Xshare:off -XX:+UnlockExperimentalVMOptions -XX:-EnableJVMCI
             --enable-native-access=ALL-UNNAMED --add-opens=java.base/sun.nio.fs=ALL-UNNAMED
             "-agentpath:$<TARGET_FILE:mazewall_live_stack_jni_test>=live-stack=only"
-            -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
+            -cp "${LIVE_FIXTURE_JAR}" dev.mazewall.ffi.internal.LiveStackContextWorkload
             ${jni_case} $<TARGET_FILE:mazewall_live_stack_jni_test>
             "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
     set_tests_properties(live_stack_agent_${jni_case} PROPERTIES TIMEOUT 90)
@@ -256,7 +256,7 @@ add_test(NAME live_stack_agent_guard_fifo_only
         -Xshare:off -XX:+UnlockExperimentalVMOptions -XX:-EnableJVMCI
         --enable-native-access=ALL-UNNAMED --add-opens=java.base/sun.nio.fs=ALL-UNNAMED
         "-agentpath:$<TARGET_FILE:mazewall_live_stack_jni_test>=live-stack=only"
-        -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
+        -cp "${LIVE_FIXTURE_JAR}" dev.mazewall.ffi.internal.LiveStackContextWorkload
         guard_fifo_only $<TARGET_FILE:mazewall_live_stack_jni_test>
         "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
 set_tests_properties(live_stack_agent_guard_fifo_only PROPERTIES TIMEOUT 90 LABELS "host-excluded")
@@ -266,7 +266,7 @@ add_test(NAME live_stack_agent_guard_fifo_openat_only
         -Xshare:off -XX:+UnlockExperimentalVMOptions -XX:-EnableJVMCI
         --enable-native-access=ALL-UNNAMED --add-opens=java.base/sun.nio.fs=ALL-UNNAMED
         "-agentpath:$<TARGET_FILE:mazewall_live_stack_jni_test>=live-stack=only"
-        -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
+        -cp "${LIVE_FIXTURE_JAR}" dev.mazewall.ffi.internal.LiveStackContextWorkload
         guard_fifo_openat_only $<TARGET_FILE:mazewall_live_stack_jni_test>
         "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
 set_tests_properties(live_stack_agent_guard_fifo_openat_only PROPERTIES TIMEOUT 90 LABELS "host-excluded")
@@ -277,14 +277,14 @@ add_test(NAME live_stack_agent_retransform_only
         --enable-native-access=ALL-UNNAMED --add-opens=java.base/sun.nio.fs=ALL-UNNAMED
         "-agentpath:$<TARGET_FILE:mazewall_live_stack_jni_test>=live-stack=only"
         "-javaagent:${LIVE_RETRANSFORM_AGENT_JAR}"
-        -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
+        -cp "${LIVE_FIXTURE_JAR}" dev.mazewall.ffi.internal.LiveStackContextWorkload
         retransform_only $<TARGET_FILE:mazewall_live_stack_jni_test>
         "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation"
         "${LIVE_RETRANSFORM_AGENT_JAR}")
 set_tests_properties(live_stack_agent_retransform_only PROPERTIES TIMEOUT 90)
 
 add_test(NAME live_stack_agent_retransform_refusal
-    COMMAND "${Java_JAVA_EXECUTABLE}" -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
+    COMMAND "${Java_JAVA_EXECUTABLE}" -cp "${LIVE_FIXTURE_JAR}" dev.mazewall.ffi.internal.LiveStackContextWorkload
         retransform_refusal $<TARGET_FILE:mazewall_live_stack_jni_test>
         "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation"
         "${LIVE_RETRANSFORM_AGENT_JAR}")
@@ -295,7 +295,7 @@ add_test(NAME live_stack_agent_guard_error_path_only
         -Xshare:off -XX:+UnlockExperimentalVMOptions -XX:-EnableJVMCI
         --enable-native-access=ALL-UNNAMED --add-opens=java.base/sun.nio.fs=ALL-UNNAMED
         "-agentpath:$<TARGET_FILE:mazewall_live_stack_jni_test>=live-stack=only"
-        -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
+        -cp "${LIVE_FIXTURE_JAR}" dev.mazewall.ffi.internal.LiveStackContextWorkload
         guard_error_path_only $<TARGET_FILE:mazewall_live_stack_jni_test>
         "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
 set_tests_properties(live_stack_agent_guard_error_path_only PROPERTIES TIMEOUT 90 LABELS "host-excluded")
@@ -305,13 +305,13 @@ add_test(NAME live_stack_agent_guard_hiding_only
         -Xshare:off -XX:+UnlockExperimentalVMOptions -XX:-EnableJVMCI
         --enable-native-access=ALL-UNNAMED --add-opens=java.base/sun.nio.fs=ALL-UNNAMED
         "-agentpath:$<TARGET_FILE:mazewall_live_stack_jni_test>=live-stack=only"
-        -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
+        -cp "${LIVE_FIXTURE_JAR}" dev.mazewall.ffi.internal.LiveStackContextWorkload
         guard_hiding_only $<TARGET_FILE:mazewall_live_stack_jni_test>
         "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
 set_tests_properties(live_stack_agent_guard_hiding_only PROPERTIES TIMEOUT 90 LABELS "host-excluded")
 
 add_test(NAME live_stack_agent_deployment_launch_matrix
-    COMMAND "${Java_JAVA_EXECUTABLE}" -cp "${LIVE_FIXTURE_JAR}" io.mazewall.ffi.internal.LiveStackContextWorkload
+    COMMAND "${Java_JAVA_EXECUTABLE}" -cp "${LIVE_FIXTURE_JAR}" dev.mazewall.ffi.internal.LiveStackContextWorkload
         deployment_launch_matrix $<TARGET_FILE:mazewall_live_stack_jni_test>
         "${MAZEWALL_SOURCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/live-preparation")
 set_tests_properties(live_stack_agent_deployment_launch_matrix PROPERTIES TIMEOUT 90)
@@ -336,23 +336,23 @@ add_custom_command(
            "${MANIFEST_PROBE_WORK}/helper.jar"
            "${MANIFEST_PROBE_WORK}/enforcer.jar"
            "${MANIFEST_PROBE_WORK}/app.jar"
-    COMMAND "${CMAKE_COMMAND}" -E make_directory "${MANIFEST_PROBE_WORK}/src/helper/io/mazewall/ffi/internal"
-    COMMAND "${CMAKE_COMMAND}" -E make_directory "${MANIFEST_PROBE_WORK}/src/enforcer/io/mazewall/ffi/enforcer/internal"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${MANIFEST_PROBE_WORK}/src/helper/dev/mazewall/ffi/internal"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${MANIFEST_PROBE_WORK}/src/enforcer/dev/mazewall/ffi/enforcer/internal"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${MANIFEST_PROBE_WORK}/classes/helper"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${MANIFEST_PROBE_WORK}/classes/enforcer"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${MANIFEST_PROBE_WORK}/out"
     COMMAND "${Java_JAVAC_EXECUTABLE}" -d "${MANIFEST_PROBE_WORK}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/LiveManifestProbeDriver.java"
-    COMMAND /bin/sh -c "printf 'module io.mazewall.platform { exports io.mazewall.ffi.internal to io.mazewall.enforcer; }' > '${MANIFEST_PROBE_WORK}/src/helper/module-info.java' && printf 'module io.mazewall.enforcer { requires transitive io.mazewall.platform; }' > '${MANIFEST_PROBE_WORK}/src/enforcer/module-info.java' && printf 'package io.mazewall.ffi.internal; public class LiveStackBootstrap {}' > '${MANIFEST_PROBE_WORK}/src/helper/io/mazewall/ffi/internal/LiveStackBootstrap.java' && printf 'package io.mazewall.ffi.internal; public class ProductionDeploymentVerifier {}' > '${MANIFEST_PROBE_WORK}/src/helper/io/mazewall/ffi/internal/ProductionDeploymentVerifier.java' && printf 'package io.mazewall.ffi.internal; public class RealNativeStackContexts {}' > '${MANIFEST_PROBE_WORK}/src/helper/io/mazewall/ffi/internal/RealNativeStackContexts.java' && printf 'package io.mazewall.ffi.enforcer.internal; public class OwnedStackScopingBootstrap {}' > '${MANIFEST_PROBE_WORK}/src/enforcer/io/mazewall/ffi/enforcer/internal/OwnedStackScopingBootstrap.java' && printf 'package io.mazewall.ffi.enforcer.internal; public class OwnedStackScopingBootstrapKt {}' > '${MANIFEST_PROBE_WORK}/src/enforcer/io/mazewall/ffi/enforcer/internal/OwnedStackScopingBootstrapKt.java'"
+    COMMAND /bin/sh -c "printf 'module dev.mazewall.platform { exports dev.mazewall.ffi.internal to dev.mazewall.enforcer; }' > '${MANIFEST_PROBE_WORK}/src/helper/module-info.java' && printf 'module dev.mazewall.enforcer { requires transitive dev.mazewall.platform; }' > '${MANIFEST_PROBE_WORK}/src/enforcer/module-info.java' && printf 'package dev.mazewall.ffi.internal; public class LiveStackBootstrap {}' > '${MANIFEST_PROBE_WORK}/src/helper/dev/mazewall/ffi/internal/LiveStackBootstrap.java' && printf 'package dev.mazewall.ffi.internal; public class ProductionDeploymentVerifier {}' > '${MANIFEST_PROBE_WORK}/src/helper/dev/mazewall/ffi/internal/ProductionDeploymentVerifier.java' && printf 'package dev.mazewall.ffi.internal; public class RealNativeStackContexts {}' > '${MANIFEST_PROBE_WORK}/src/helper/dev/mazewall/ffi/internal/RealNativeStackContexts.java' && printf 'package dev.mazewall.ffi.enforcer.internal; public class OwnedStackScopingBootstrap {}' > '${MANIFEST_PROBE_WORK}/src/enforcer/dev/mazewall/ffi/enforcer/internal/OwnedStackScopingBootstrap.java' && printf 'package dev.mazewall.ffi.enforcer.internal; public class OwnedStackScopingBootstrapKt {}' > '${MANIFEST_PROBE_WORK}/src/enforcer/dev/mazewall/ffi/enforcer/internal/OwnedStackScopingBootstrapKt.java'"
     COMMAND "${Java_JAVAC_EXECUTABLE}" -d "${MANIFEST_PROBE_WORK}/classes/helper"
         "${MANIFEST_PROBE_WORK}/src/helper/module-info.java"
-        "${MANIFEST_PROBE_WORK}/src/helper/io/mazewall/ffi/internal/LiveStackBootstrap.java"
-        "${MANIFEST_PROBE_WORK}/src/helper/io/mazewall/ffi/internal/ProductionDeploymentVerifier.java"
-        "${MANIFEST_PROBE_WORK}/src/helper/io/mazewall/ffi/internal/RealNativeStackContexts.java"
+        "${MANIFEST_PROBE_WORK}/src/helper/dev/mazewall/ffi/internal/LiveStackBootstrap.java"
+        "${MANIFEST_PROBE_WORK}/src/helper/dev/mazewall/ffi/internal/ProductionDeploymentVerifier.java"
+        "${MANIFEST_PROBE_WORK}/src/helper/dev/mazewall/ffi/internal/RealNativeStackContexts.java"
     COMMAND "${Java_JAR_EXECUTABLE}" cf "${MANIFEST_PROBE_WORK}/helper.jar" -C "${MANIFEST_PROBE_WORK}/classes/helper" .
     COMMAND "${Java_JAVAC_EXECUTABLE}" --module-path "${MANIFEST_PROBE_WORK}/helper.jar" -d "${MANIFEST_PROBE_WORK}/classes/enforcer"
         "${MANIFEST_PROBE_WORK}/src/enforcer/module-info.java"
-        "${MANIFEST_PROBE_WORK}/src/enforcer/io/mazewall/ffi/enforcer/internal/OwnedStackScopingBootstrap.java"
-        "${MANIFEST_PROBE_WORK}/src/enforcer/io/mazewall/ffi/enforcer/internal/OwnedStackScopingBootstrapKt.java"
+        "${MANIFEST_PROBE_WORK}/src/enforcer/dev/mazewall/ffi/enforcer/internal/OwnedStackScopingBootstrap.java"
+        "${MANIFEST_PROBE_WORK}/src/enforcer/dev/mazewall/ffi/enforcer/internal/OwnedStackScopingBootstrapKt.java"
     COMMAND "${Java_JAR_EXECUTABLE}" cf "${MANIFEST_PROBE_WORK}/enforcer.jar" -C "${MANIFEST_PROBE_WORK}/classes/enforcer" .
     COMMAND "${Java_JAR_EXECUTABLE}" cf "${MANIFEST_PROBE_WORK}/app.jar" -C "${MANIFEST_PROBE_WORK}" LiveManifestProbeDriver.class
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/LiveManifestProbeDriver.java"
@@ -361,22 +361,22 @@ add_custom_command(
 add_custom_target(manifest_probe_v2_fixtures ALL DEPENDS "${MANIFEST_PROBE_WORK}/helper.jar" "${MANIFEST_PROBE_WORK}/enforcer.jar" "${MANIFEST_PROBE_WORK}/app.jar")
 add_test(
     NAME live_manifest_probe_v2_test
-    COMMAND /bin/sh -c "set -e; printf 'out_dir=${MANIFEST_PROBE_WORK}/out\\ntarget_agent=$<TARGET_FILE:mazewall_live_stack>\\nsource=probe:ctest\\nmp_role=0:helper\\nmp_role=1:enforcer\\ncp_role=0:app_jar\\nwitness=io.mazewall.ffi.internal.LiveStackBootstrap:helper\\nwitness=io.mazewall.ffi.internal.ProductionDeploymentVerifier:helper\\nwitness=io.mazewall.ffi.internal.RealNativeStackContexts:helper\\nwitness=io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap:enforcer\\nwitness=io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrapKt:enforcer\\n' > '${MANIFEST_PROBE_WORK}/spec.conf'; '${Java_JAVA_EXECUTABLE}' -XX:+DisableAttachMechanism -XX:-EnableDynamicAgentLoading -Xshare:off -XX:+UnlockExperimentalVMOptions -XX:-EnableJVMCI --enable-native-access=io.mazewall.platform --illegal-native-access=deny --sun-misc-unsafe-memory-access=deny --add-modules=io.mazewall.enforcer '--module-path=${MANIFEST_PROBE_WORK}/helper.jar:${MANIFEST_PROBE_WORK}/enforcer.jar' --add-opens=java.base/sun.nio.fs=io.mazewall.enforcer '-agentpath:$<TARGET_FILE:mazewall_manifest_probe>=${MANIFEST_PROBE_WORK}/spec.conf' -cp '${MANIFEST_PROBE_WORK}/app.jar' LiveManifestProbeDriver io.mazewall.ffi.internal.LiveStackBootstrap io.mazewall.ffi.internal.ProductionDeploymentVerifier io.mazewall.ffi.internal.RealNativeStackContexts io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrapKt; '$<TARGET_FILE:live_manifest_probe_v2_test>' '${MANIFEST_PROBE_WORK}/out'"
+    COMMAND /bin/sh -c "set -e; printf 'out_dir=${MANIFEST_PROBE_WORK}/out\\ntarget_agent=$<TARGET_FILE:mazewall_live_stack>\\nsource=probe:ctest\\nmp_role=0:helper\\nmp_role=1:enforcer\\ncp_role=0:app_jar\\nwitness=dev.mazewall.ffi.internal.LiveStackBootstrap:helper\\nwitness=dev.mazewall.ffi.internal.ProductionDeploymentVerifier:helper\\nwitness=dev.mazewall.ffi.internal.RealNativeStackContexts:helper\\nwitness=dev.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap:enforcer\\nwitness=dev.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrapKt:enforcer\\n' > '${MANIFEST_PROBE_WORK}/spec.conf'; '${Java_JAVA_EXECUTABLE}' -XX:+DisableAttachMechanism -XX:-EnableDynamicAgentLoading -Xshare:off -XX:+UnlockExperimentalVMOptions -XX:-EnableJVMCI --enable-native-access=dev.mazewall.platform --illegal-native-access=deny --sun-misc-unsafe-memory-access=deny --add-modules=dev.mazewall.enforcer '--module-path=${MANIFEST_PROBE_WORK}/helper.jar:${MANIFEST_PROBE_WORK}/enforcer.jar' --add-opens=java.base/sun.nio.fs=dev.mazewall.enforcer '-agentpath:$<TARGET_FILE:mazewall_manifest_probe>=${MANIFEST_PROBE_WORK}/spec.conf' -cp '${MANIFEST_PROBE_WORK}/app.jar' LiveManifestProbeDriver dev.mazewall.ffi.internal.LiveStackBootstrap dev.mazewall.ffi.internal.ProductionDeploymentVerifier dev.mazewall.ffi.internal.RealNativeStackContexts dev.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap dev.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrapKt; '$<TARGET_FILE:live_manifest_probe_v2_test>' '${MANIFEST_PROBE_WORK}/out'"
 )
 set_tests_properties(live_manifest_probe_v2_test PROPERTIES TIMEOUT 60)
 add_test(
     NAME live_manifest_probe_v2_custom_live_dir_test
-    COMMAND /bin/sh -c "set -e; mkdir -p '${MANIFEST_PROBE_WORK}/out-custom'; printf 'out_dir=${MANIFEST_PROBE_WORK}/out-custom\\nlive_dir=/opt/mazewall-probe-test/live\\ntarget_agent=$<TARGET_FILE:mazewall_live_stack>\\nsource=probe:ctest-custom\\nmp_role=0:helper\\nmp_role=1:enforcer\\ncp_role=0:app_jar\\nwitness=io.mazewall.ffi.internal.LiveStackBootstrap:helper\\nwitness=io.mazewall.ffi.internal.ProductionDeploymentVerifier:helper\\nwitness=io.mazewall.ffi.internal.RealNativeStackContexts:helper\\nwitness=io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap:enforcer\\nwitness=io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrapKt:enforcer\\n' > '${MANIFEST_PROBE_WORK}/spec-custom.conf'; '${Java_JAVA_EXECUTABLE}' -XX:+DisableAttachMechanism -XX:-EnableDynamicAgentLoading -Xshare:off -XX:+UnlockExperimentalVMOptions -XX:-EnableJVMCI --enable-native-access=io.mazewall.platform --illegal-native-access=deny --sun-misc-unsafe-memory-access=deny --add-modules=io.mazewall.enforcer '--module-path=${MANIFEST_PROBE_WORK}/helper.jar:${MANIFEST_PROBE_WORK}/enforcer.jar' --add-opens=java.base/sun.nio.fs=io.mazewall.enforcer '-agentpath:$<TARGET_FILE:mazewall_manifest_probe>=${MANIFEST_PROBE_WORK}/spec-custom.conf' -cp '${MANIFEST_PROBE_WORK}/app.jar' LiveManifestProbeDriver io.mazewall.ffi.internal.LiveStackBootstrap io.mazewall.ffi.internal.ProductionDeploymentVerifier io.mazewall.ffi.internal.RealNativeStackContexts io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrapKt; '$<TARGET_FILE:live_manifest_probe_v2_test>' '${MANIFEST_PROBE_WORK}/out-custom' --live-dir /opt/mazewall-probe-test/live"
+    COMMAND /bin/sh -c "set -e; mkdir -p '${MANIFEST_PROBE_WORK}/out-custom'; printf 'out_dir=${MANIFEST_PROBE_WORK}/out-custom\\nlive_dir=/opt/mazewall-probe-test/live\\ntarget_agent=$<TARGET_FILE:mazewall_live_stack>\\nsource=probe:ctest-custom\\nmp_role=0:helper\\nmp_role=1:enforcer\\ncp_role=0:app_jar\\nwitness=dev.mazewall.ffi.internal.LiveStackBootstrap:helper\\nwitness=dev.mazewall.ffi.internal.ProductionDeploymentVerifier:helper\\nwitness=dev.mazewall.ffi.internal.RealNativeStackContexts:helper\\nwitness=dev.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap:enforcer\\nwitness=dev.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrapKt:enforcer\\n' > '${MANIFEST_PROBE_WORK}/spec-custom.conf'; '${Java_JAVA_EXECUTABLE}' -XX:+DisableAttachMechanism -XX:-EnableDynamicAgentLoading -Xshare:off -XX:+UnlockExperimentalVMOptions -XX:-EnableJVMCI --enable-native-access=dev.mazewall.platform --illegal-native-access=deny --sun-misc-unsafe-memory-access=deny --add-modules=dev.mazewall.enforcer '--module-path=${MANIFEST_PROBE_WORK}/helper.jar:${MANIFEST_PROBE_WORK}/enforcer.jar' --add-opens=java.base/sun.nio.fs=dev.mazewall.enforcer '-agentpath:$<TARGET_FILE:mazewall_manifest_probe>=${MANIFEST_PROBE_WORK}/spec-custom.conf' -cp '${MANIFEST_PROBE_WORK}/app.jar' LiveManifestProbeDriver dev.mazewall.ffi.internal.LiveStackBootstrap dev.mazewall.ffi.internal.ProductionDeploymentVerifier dev.mazewall.ffi.internal.RealNativeStackContexts dev.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap dev.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrapKt; '$<TARGET_FILE:live_manifest_probe_v2_test>' '${MANIFEST_PROBE_WORK}/out-custom' --live-dir /opt/mazewall-probe-test/live"
 )
 set_tests_properties(live_manifest_probe_v2_custom_live_dir_test PROPERTIES TIMEOUT 60)
 add_test(
     NAME live_manifest_probe_v2_autodetect_test
-    COMMAND /bin/sh -c "set -e; mkdir -p '${MANIFEST_PROBE_WORK}/out-auto'; printf 'out_dir=${MANIFEST_PROBE_WORK}/out-auto\\nlive_dir=/opt/mazewall-autodetect/live\\ntarget_agent=$<TARGET_FILE:mazewall_live_stack>\\nsource=probe:ctest-auto\\n' > '${MANIFEST_PROBE_WORK}/spec-auto.conf'; '${Java_JAVA_EXECUTABLE}' -XX:+DisableAttachMechanism -XX:-EnableDynamicAgentLoading -Xshare:off -XX:+UnlockExperimentalVMOptions -XX:-EnableJVMCI -XX:+UseG1GC -XX:MaxRAMPercentage=75.0 -Xlog:gc=info:stdout:time,level,tags -Dapp.env=ctest --enable-native-access=io.mazewall.platform --illegal-native-access=deny --sun-misc-unsafe-memory-access=deny --add-modules=io.mazewall.enforcer '--module-path=${MANIFEST_PROBE_WORK}/helper.jar:${MANIFEST_PROBE_WORK}/enforcer.jar' --add-opens=java.base/sun.nio.fs=io.mazewall.enforcer '-agentpath:$<TARGET_FILE:mazewall_manifest_probe>=${MANIFEST_PROBE_WORK}/spec-auto.conf' -cp '${MANIFEST_PROBE_WORK}/app.jar' LiveManifestProbeDriver; '$<TARGET_FILE:live_manifest_probe_v2_test>' '${MANIFEST_PROBE_WORK}/out-auto' --live-dir /opt/mazewall-autodetect/live"
+    COMMAND /bin/sh -c "set -e; mkdir -p '${MANIFEST_PROBE_WORK}/out-auto'; printf 'out_dir=${MANIFEST_PROBE_WORK}/out-auto\\nlive_dir=/opt/mazewall-autodetect/live\\ntarget_agent=$<TARGET_FILE:mazewall_live_stack>\\nsource=probe:ctest-auto\\n' > '${MANIFEST_PROBE_WORK}/spec-auto.conf'; '${Java_JAVA_EXECUTABLE}' -XX:+DisableAttachMechanism -XX:-EnableDynamicAgentLoading -Xshare:off -XX:+UnlockExperimentalVMOptions -XX:-EnableJVMCI -XX:+UseG1GC -XX:MaxRAMPercentage=75.0 -Xlog:gc=info:stdout:time,level,tags -Dapp.env=ctest --enable-native-access=dev.mazewall.platform --illegal-native-access=deny --sun-misc-unsafe-memory-access=deny --add-modules=dev.mazewall.enforcer '--module-path=${MANIFEST_PROBE_WORK}/helper.jar:${MANIFEST_PROBE_WORK}/enforcer.jar' --add-opens=java.base/sun.nio.fs=dev.mazewall.enforcer '-agentpath:$<TARGET_FILE:mazewall_manifest_probe>=${MANIFEST_PROBE_WORK}/spec-auto.conf' -cp '${MANIFEST_PROBE_WORK}/app.jar' LiveManifestProbeDriver; '$<TARGET_FILE:live_manifest_probe_v2_test>' '${MANIFEST_PROBE_WORK}/out-auto' --live-dir /opt/mazewall-autodetect/live"
 )
 set_tests_properties(live_manifest_probe_v2_autodetect_test PROPERTIES TIMEOUT 60)
 add_test(
     NAME live_manifest_probe_v2_forbidden_env_test
-    COMMAND /bin/sh -c "set -e; for pair in 'JAVA_TOOL_OPTIONS=-Dfoo=1' 'JDK_JAVA_OPTIONS=-Dfoo=1' '_JAVA_OPTIONS=-Dfoo=1' 'LD_PRELOAD=/nonexistent/mw-probe-test.so' 'LD_AUDIT=/nonexistent/mw-probe-test.so'; do var=\${pair%%=*}; val=\${pair#*=}; out='${MANIFEST_PROBE_WORK}/out-env-'\"\$var\"; rm -rf \"\$out\"; mkdir -p \"\$out\"; printf 'out_dir=%s\\ntarget_agent=$<TARGET_FILE:mazewall_live_stack>\\nsource=probe:ctest-env\\n' \"\$out\" > \"\$out/spec.conf\"; if env \"\$var=\$val\" '${Java_JAVA_EXECUTABLE}' -XX:+DisableAttachMechanism -XX:-EnableDynamicAgentLoading -Xshare:off -XX:+UnlockExperimentalVMOptions -XX:-EnableJVMCI --enable-native-access=io.mazewall.platform --illegal-native-access=deny --sun-misc-unsafe-memory-access=deny --add-modules=io.mazewall.enforcer '--module-path=${MANIFEST_PROBE_WORK}/helper.jar:${MANIFEST_PROBE_WORK}/enforcer.jar' --add-opens=java.base/sun.nio.fs=io.mazewall.enforcer '-agentpath:$<TARGET_FILE:mazewall_manifest_probe>='\"\$out/spec.conf\" -cp '${MANIFEST_PROBE_WORK}/app.jar' LiveManifestProbeDriver >\"\$out/stdout\" 2>\"\$out/stderr\"; then echo \"FAIL: probe succeeded with \$var\"; exit 1; fi; grep -Fq \"forbidden startup environment variable set: \$var\" \"\$out/stderr\" || { echo \"FAIL: missing error for \$var:\"; cat \"\$out/stderr\"; exit 1; }; test ! -e \"\$out/distribution.v1\" || { echo \"FAIL: distribution.v1 emitted with \$var\"; exit 1; }; done; echo 'live_manifest_probe_v2_forbidden_env_test: passed'"
+    COMMAND /bin/sh -c "set -e; for pair in 'JAVA_TOOL_OPTIONS=-Dfoo=1' 'JDK_JAVA_OPTIONS=-Dfoo=1' '_JAVA_OPTIONS=-Dfoo=1' 'LD_PRELOAD=/nonexistent/mw-probe-test.so' 'LD_AUDIT=/nonexistent/mw-probe-test.so'; do var=\${pair%%=*}; val=\${pair#*=}; out='${MANIFEST_PROBE_WORK}/out-env-'\"\$var\"; rm -rf \"\$out\"; mkdir -p \"\$out\"; printf 'out_dir=%s\\ntarget_agent=$<TARGET_FILE:mazewall_live_stack>\\nsource=probe:ctest-env\\n' \"\$out\" > \"\$out/spec.conf\"; if env \"\$var=\$val\" '${Java_JAVA_EXECUTABLE}' -XX:+DisableAttachMechanism -XX:-EnableDynamicAgentLoading -Xshare:off -XX:+UnlockExperimentalVMOptions -XX:-EnableJVMCI --enable-native-access=dev.mazewall.platform --illegal-native-access=deny --sun-misc-unsafe-memory-access=deny --add-modules=dev.mazewall.enforcer '--module-path=${MANIFEST_PROBE_WORK}/helper.jar:${MANIFEST_PROBE_WORK}/enforcer.jar' --add-opens=java.base/sun.nio.fs=dev.mazewall.enforcer '-agentpath:$<TARGET_FILE:mazewall_manifest_probe>='\"\$out/spec.conf\" -cp '${MANIFEST_PROBE_WORK}/app.jar' LiveManifestProbeDriver >\"\$out/stdout\" 2>\"\$out/stderr\"; then echo \"FAIL: probe succeeded with \$var\"; exit 1; fi; grep -Fq \"forbidden startup environment variable set: \$var\" \"\$out/stderr\" || { echo \"FAIL: missing error for \$var:\"; cat \"\$out/stderr\"; exit 1; }; test ! -e \"\$out/distribution.v1\" || { echo \"FAIL: distribution.v1 emitted with \$var\"; exit 1; }; done; echo 'live_manifest_probe_v2_forbidden_env_test: passed'"
 )
 set_tests_properties(live_manifest_probe_v2_forbidden_env_test PROPERTIES TIMEOUT 60)
 

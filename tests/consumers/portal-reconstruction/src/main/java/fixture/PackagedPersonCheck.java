@@ -1,11 +1,11 @@
 package fixture;
 
-import io.mazewall.portal.PortalCallException;
-import io.mazewall.portal.PortalInvocationEvidence;
-import io.mazewall.portal.PortalRemoteCallException;
-import io.mazewall.portal.PortalRuntime;
-import io.mazewall.portal.PortalRuntimeConfig;
-import io.mazewall.portal.PortalRuntimeLimits;
+import dev.mazewall.portal.PortalCallException;
+import dev.mazewall.portal.PortalInvocationEvidence;
+import dev.mazewall.portal.PortalRemoteCallException;
+import dev.mazewall.portal.PortalRuntime;
+import dev.mazewall.portal.PortalRuntimeConfig;
+import dev.mazewall.portal.PortalRuntimeLimits;
 
 import java.io.IOException;
 import java.nio.file.Path;

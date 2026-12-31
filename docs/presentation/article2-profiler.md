@@ -74,7 +74,7 @@ val workload = {
 To profile this workload and generate its SBoB, we wrap it in mazewall's built-in profiler:
 
 ```kotlin
-import io.mazewall.profiler.Profiler
+import dev.mazewall.profiler.Profiler
  
 fun main() {
     // Run the workload under the Profiler to audit exact syscalls & path accesses
@@ -199,7 +199,7 @@ Because the Profiler records the *exact* physical execution of the thread, the a
 Once you have generated your `Policy` using the Profiler, enforcing it in production requires wrapping your thread pool with mazewall's decorator:
 
 ```kotlin
-import io.mazewall.enforcer.api.ContainedExecutors
+import dev.mazewall.enforcer.api.ContainedExecutors
 
 // Create a standard Java thread pool
 val baseExecutor = Executors.newFixedThreadPool(4)

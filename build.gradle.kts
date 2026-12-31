@@ -252,7 +252,7 @@ val cpdRelativeSourceDirs =
     }
 val cpdReportFile = layout.buildDirectory.file("reports/cpd/kotlin-cpd.txt")
 
-tasks.register<io.mazewall.build.CpdCheckTask>("cpdCheck") {
+tasks.register<dev.mazewall.build.CpdCheckTask>("cpdCheck") {
     group = "verification"
     description = "Runs PMD Copy/Paste Detector (CPD) over active production Kotlin sources."
     pmdClasspath.from(pmdCpd)

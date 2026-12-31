@@ -1,4 +1,4 @@
-public abstract class io/mazewall/sbob/gradle/DiffSbobTask : org/gradle/api/DefaultTask {
+public abstract class dev/mazewall/sbob/gradle/DiffSbobTask : org/gradle/api/DefaultTask {
 	public fun <init> ()V
 	public final fun diffProfiles ()V
 	public abstract fun getBaselineFile ()Lorg/gradle/api/file/RegularFileProperty;
@@ -8,7 +8,7 @@ public abstract class io/mazewall/sbob/gradle/DiffSbobTask : org/gradle/api/Defa
 	public abstract fun getReportFile ()Lorg/gradle/api/file/RegularFileProperty;
 }
 
-public abstract class io/mazewall/sbob/gradle/ExplainSbobTask : org/gradle/api/DefaultTask {
+public abstract class dev/mazewall/sbob/gradle/ExplainSbobTask : org/gradle/api/DefaultTask {
 	public fun <init> ()V
 	public final fun explain ()V
 	public abstract fun getAdapterClasspath ()Lorg/gradle/api/file/ConfigurableFileCollection;
@@ -18,7 +18,7 @@ public abstract class io/mazewall/sbob/gradle/ExplainSbobTask : org/gradle/api/D
 	public abstract fun getEntryClass ()Lorg/gradle/api/provider/Property;
 	public abstract fun getFormat ()Lorg/gradle/api/provider/Property;
 	public abstract fun getInputJar ()Lorg/gradle/api/file/RegularFileProperty;
-	public abstract fun getLibraryCapabilities ()Lio/mazewall/sbob/gradle/LibraryCapabilitiesSpec;
+	public abstract fun getLibraryCapabilities ()Ldev/mazewall/sbob/gradle/LibraryCapabilitiesSpec;
 	public abstract fun getMaxWitnessesPerEffect ()Lorg/gradle/api/provider/Property;
 	public abstract fun getMetadataRepos ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public abstract fun getObserveReports ()Lorg/gradle/api/file/ConfigurableFileCollection;
@@ -34,7 +34,7 @@ public abstract class io/mazewall/sbob/gradle/ExplainSbobTask : org/gradle/api/D
 	public final fun setTargetOptions (Ljava/util/List;)V
 }
 
-public abstract class io/mazewall/sbob/gradle/GenerateGraalvmSbobTask : org/gradle/api/DefaultTask {
+public abstract class dev/mazewall/sbob/gradle/GenerateGraalvmSbobTask : org/gradle/api/DefaultTask {
 	public fun <init> ()V
 	public final fun generateNative ()V
 	public abstract fun getAdapterClasspath ()Lorg/gradle/api/file/ConfigurableFileCollection;
@@ -42,7 +42,7 @@ public abstract class io/mazewall/sbob/gradle/GenerateGraalvmSbobTask : org/grad
 	public abstract fun getClassesDirs ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public abstract fun getDependencyJars ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public abstract fun getEntryClass ()Lorg/gradle/api/provider/Property;
-	public abstract fun getLibraryCapabilities ()Lio/mazewall/sbob/gradle/LibraryCapabilitiesSpec;
+	public abstract fun getLibraryCapabilities ()Ldev/mazewall/sbob/gradle/LibraryCapabilitiesSpec;
 	public abstract fun getMetadataRepos ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public abstract fun getNativeBinaryPath ()Lorg/gradle/api/provider/Property;
 	public abstract fun getObserveReports ()Lorg/gradle/api/file/ConfigurableFileCollection;
@@ -52,7 +52,7 @@ public abstract class io/mazewall/sbob/gradle/GenerateGraalvmSbobTask : org/grad
 	public abstract fun getWaiversFile ()Lorg/gradle/api/file/RegularFileProperty;
 }
 
-public abstract class io/mazewall/sbob/gradle/GenerateLibrarySbobTask : org/gradle/api/DefaultTask {
+public abstract class dev/mazewall/sbob/gradle/GenerateLibrarySbobTask : org/gradle/api/DefaultTask {
 	public fun <init> ()V
 	public final fun generateLibrary ()V
 	public abstract fun getBaselineManifestFile ()Lorg/gradle/api/file/RegularFileProperty;
@@ -65,7 +65,7 @@ public abstract class io/mazewall/sbob/gradle/GenerateLibrarySbobTask : org/grad
 	public abstract fun getWaiversFile ()Lorg/gradle/api/file/RegularFileProperty;
 }
 
-public abstract class io/mazewall/sbob/gradle/GenerateSbobTask : org/gradle/api/DefaultTask {
+public abstract class dev/mazewall/sbob/gradle/GenerateSbobTask : org/gradle/api/DefaultTask {
 	public fun <init> ()V
 	public final fun generate ()V
 	public abstract fun getAdapterClasspath ()Lorg/gradle/api/file/ConfigurableFileCollection;
@@ -74,7 +74,7 @@ public abstract class io/mazewall/sbob/gradle/GenerateSbobTask : org/gradle/api/
 	public abstract fun getContainerJarPath ()Lorg/gradle/api/provider/Property;
 	public abstract fun getEntryClass ()Lorg/gradle/api/provider/Property;
 	public abstract fun getInputJar ()Lorg/gradle/api/file/RegularFileProperty;
-	public abstract fun getLibraryCapabilities ()Lio/mazewall/sbob/gradle/LibraryCapabilitiesSpec;
+	public abstract fun getLibraryCapabilities ()Ldev/mazewall/sbob/gradle/LibraryCapabilitiesSpec;
 	public abstract fun getMetadataRepos ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public abstract fun getObserveReports ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public abstract fun getOutputDir ()Lorg/gradle/api/file/DirectoryProperty;
@@ -85,17 +85,17 @@ public abstract class io/mazewall/sbob/gradle/GenerateSbobTask : org/gradle/api/
 	public abstract fun getWaiversFile ()Lorg/gradle/api/file/RegularFileProperty;
 }
 
-public abstract class io/mazewall/sbob/gradle/LibraryCapabilitiesSpec {
+public abstract class dev/mazewall/sbob/gradle/LibraryCapabilitiesSpec {
 	public fun <init> ()V
-	public final fun allow (Ljava/lang/String;[Lio/mazewall/sbob/schema/JvmEffect;)V
-	public final fun allowStartupOnly (Ljava/lang/String;[Lio/mazewall/sbob/schema/JvmEffect;)V
+	public final fun allow (Ljava/lang/String;[Ldev/mazewall/sbob/schema/JvmEffect;)V
+	public final fun allowStartupOnly (Ljava/lang/String;[Ldev/mazewall/sbob/schema/JvmEffect;)V
 	public final fun disable (Ljava/lang/String;)V
 	public abstract fun getOverrideSpecs ()Lorg/gradle/api/provider/ListProperty;
 	public abstract fun getPolicyFile ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getUseBuiltinCatalog ()Lorg/gradle/api/provider/Property;
 }
 
-public abstract class io/mazewall/sbob/gradle/PrintJlinkCommandTask : org/gradle/api/DefaultTask {
+public abstract class dev/mazewall/sbob/gradle/PrintJlinkCommandTask : org/gradle/api/DefaultTask {
 	public fun <init> ()V
 	public abstract fun getJlinkCommandFile ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getJlinkOutputDir ()Lorg/gradle/api/provider/Property;
@@ -103,7 +103,7 @@ public abstract class io/mazewall/sbob/gradle/PrintJlinkCommandTask : org/gradle
 	public final fun printCommand ()V
 }
 
-public abstract class io/mazewall/sbob/gradle/ReconcileSbobTask : org/gradle/api/DefaultTask {
+public abstract class dev/mazewall/sbob/gradle/ReconcileSbobTask : org/gradle/api/DefaultTask {
 	public fun <init> ()V
 	public abstract fun getAdapterClasspath ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public abstract fun getAdmissionDraftFile ()Lorg/gradle/api/file/RegularFileProperty;
@@ -115,7 +115,7 @@ public abstract class io/mazewall/sbob/gradle/ReconcileSbobTask : org/gradle/api
 	public abstract fun getFailOnEscape ()Lorg/gradle/api/provider/Property;
 	public abstract fun getFormat ()Lorg/gradle/api/provider/Property;
 	public abstract fun getInputJar ()Lorg/gradle/api/file/RegularFileProperty;
-	public abstract fun getLibraryCapabilities ()Lio/mazewall/sbob/gradle/LibraryCapabilitiesSpec;
+	public abstract fun getLibraryCapabilities ()Ldev/mazewall/sbob/gradle/LibraryCapabilitiesSpec;
 	public abstract fun getMetadataRepos ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public abstract fun getMinCoverage ()Lorg/gradle/api/provider/Property;
 	public abstract fun getMinSteadyStateCoverage ()Lorg/gradle/api/provider/Property;
@@ -131,7 +131,7 @@ public abstract class io/mazewall/sbob/gradle/ReconcileSbobTask : org/gradle/api
 	public final fun reconcile ()V
 }
 
-public abstract interface class io/mazewall/sbob/gradle/SbobExtension {
+public abstract interface class dev/mazewall/sbob/gradle/SbobExtension {
 	public abstract fun getAdapterClasspath ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public abstract fun getAdmissionDraftFile ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getAppPackages ()Lorg/gradle/api/provider/SetProperty;
@@ -156,7 +156,7 @@ public abstract interface class io/mazewall/sbob/gradle/SbobExtension {
 	public abstract fun getJlinkCommandFile ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getJlinkOutputDir ()Lorg/gradle/api/provider/Property;
 	public abstract fun getLibraryBaselineFile ()Lorg/gradle/api/file/RegularFileProperty;
-	public abstract fun getLibraryCapabilities ()Lio/mazewall/sbob/gradle/LibraryCapabilitiesSpec;
+	public abstract fun getLibraryCapabilities ()Ldev/mazewall/sbob/gradle/LibraryCapabilitiesSpec;
 	public abstract fun getLibraryManifestFile ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getLibraryModule ()Lorg/gradle/api/provider/Property;
 	public abstract fun getLibraryVersion ()Lorg/gradle/api/provider/Property;
@@ -179,30 +179,30 @@ public abstract interface class io/mazewall/sbob/gradle/SbobExtension {
 	public abstract fun getSinkSitesReportFile ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getStrictLibraryClassLoading ()Lorg/gradle/api/provider/Property;
 	public abstract fun getWaiversFile ()Lorg/gradle/api/file/RegularFileProperty;
-	public abstract fun getXray ()Lio/mazewall/sbob/gradle/XraySpec;
+	public abstract fun getXray ()Ldev/mazewall/sbob/gradle/XraySpec;
 	public fun libraryCapabilities (Lorg/gradle/api/Action;)V
 	public fun xray (Lorg/gradle/api/Action;)V
 }
 
-public final class io/mazewall/sbob/gradle/SbobExtension$DefaultImpls {
-	public static fun libraryCapabilities (Lio/mazewall/sbob/gradle/SbobExtension;Lorg/gradle/api/Action;)V
-	public static fun xray (Lio/mazewall/sbob/gradle/SbobExtension;Lorg/gradle/api/Action;)V
+public final class dev/mazewall/sbob/gradle/SbobExtension$DefaultImpls {
+	public static fun libraryCapabilities (Ldev/mazewall/sbob/gradle/SbobExtension;Lorg/gradle/api/Action;)V
+	public static fun xray (Ldev/mazewall/sbob/gradle/SbobExtension;Lorg/gradle/api/Action;)V
 }
 
-public final class io/mazewall/sbob/gradle/SbobGradlePlugin : org/gradle/api/Plugin {
+public final class dev/mazewall/sbob/gradle/SbobGradlePlugin : org/gradle/api/Plugin {
 	public fun <init> ()V
 	public synthetic fun apply (Ljava/lang/Object;)V
 	public fun apply (Lorg/gradle/api/Project;)V
 }
 
-public abstract class io/mazewall/sbob/gradle/SealClasspathDirTask : org/gradle/api/DefaultTask {
+public abstract class dev/mazewall/sbob/gradle/SealClasspathDirTask : org/gradle/api/DefaultTask {
 	public fun <init> ()V
 	public abstract fun getAdapterClasspath ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public abstract fun getAppPackages ()Lorg/gradle/api/provider/SetProperty;
 	public abstract fun getAssertVendor ()Lorg/gradle/api/provider/Property;
 	public abstract fun getEntryClass ()Lorg/gradle/api/provider/Property;
 	public abstract fun getInputDir ()Lorg/gradle/api/file/DirectoryProperty;
-	public abstract fun getLibraryCapabilities ()Lio/mazewall/sbob/gradle/LibraryCapabilitiesSpec;
+	public abstract fun getLibraryCapabilities ()Ldev/mazewall/sbob/gradle/LibraryCapabilitiesSpec;
 	public abstract fun getMetadataRepos ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public abstract fun getObserveReports ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public abstract fun getOutputDir ()Lorg/gradle/api/file/DirectoryProperty;
@@ -213,7 +213,7 @@ public abstract class io/mazewall/sbob/gradle/SealClasspathDirTask : org/gradle/
 	public final fun sealDir ()V
 }
 
-public abstract class io/mazewall/sbob/gradle/SealLibrarySbobTask : org/gradle/api/DefaultTask {
+public abstract class dev/mazewall/sbob/gradle/SealLibrarySbobTask : org/gradle/api/DefaultTask {
 	public fun <init> ()V
 	public abstract fun getInputJar ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getLibraryModule ()Lorg/gradle/api/provider/Property;
@@ -224,7 +224,7 @@ public abstract class io/mazewall/sbob/gradle/SealLibrarySbobTask : org/gradle/a
 	public final fun sealLibrary ()V
 }
 
-public abstract class io/mazewall/sbob/gradle/SealNativeSbobTask : org/gradle/api/DefaultTask {
+public abstract class dev/mazewall/sbob/gradle/SealNativeSbobTask : org/gradle/api/DefaultTask {
 	public fun <init> ()V
 	public abstract fun getDetached ()Lorg/gradle/api/provider/Property;
 	public abstract fun getDetachedSealFile ()Lorg/gradle/api/file/RegularFileProperty;
@@ -235,7 +235,7 @@ public abstract class io/mazewall/sbob/gradle/SealNativeSbobTask : org/gradle/ap
 	public final fun sealNative ()V
 }
 
-public abstract class io/mazewall/sbob/gradle/SealSbobTask : org/gradle/api/DefaultTask {
+public abstract class dev/mazewall/sbob/gradle/SealSbobTask : org/gradle/api/DefaultTask {
 	public fun <init> ()V
 	public abstract fun getAdapterClasspath ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public abstract fun getAppPackages ()Lorg/gradle/api/provider/SetProperty;
@@ -244,7 +244,7 @@ public abstract class io/mazewall/sbob/gradle/SealSbobTask : org/gradle/api/Defa
 	public abstract fun getEmbedFrameworkProperties ()Lorg/gradle/api/provider/Property;
 	public abstract fun getEntryClass ()Lorg/gradle/api/provider/Property;
 	public abstract fun getInputJar ()Lorg/gradle/api/file/RegularFileProperty;
-	public abstract fun getLibraryCapabilities ()Lio/mazewall/sbob/gradle/LibraryCapabilitiesSpec;
+	public abstract fun getLibraryCapabilities ()Ldev/mazewall/sbob/gradle/LibraryCapabilitiesSpec;
 	public abstract fun getMetadataRepos ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public abstract fun getObserveReports ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public abstract fun getPackagingLayout ()Lorg/gradle/api/provider/Property;
@@ -256,7 +256,7 @@ public abstract class io/mazewall/sbob/gradle/SealSbobTask : org/gradle/api/Defa
 	public final fun seal ()V
 }
 
-public abstract class io/mazewall/sbob/gradle/SinkSitesSbobTask : org/gradle/api/DefaultTask {
+public abstract class dev/mazewall/sbob/gradle/SinkSitesSbobTask : org/gradle/api/DefaultTask {
 	public fun <init> ()V
 	public final fun emitSinkSites ()V
 	public abstract fun getAdapterClasspath ()Lorg/gradle/api/file/ConfigurableFileCollection;
@@ -266,7 +266,7 @@ public abstract class io/mazewall/sbob/gradle/SinkSitesSbobTask : org/gradle/api
 	public abstract fun getEntryClass ()Lorg/gradle/api/provider/Property;
 	public abstract fun getFormat ()Lorg/gradle/api/provider/Property;
 	public abstract fun getInputJar ()Lorg/gradle/api/file/RegularFileProperty;
-	public abstract fun getLibraryCapabilities ()Lio/mazewall/sbob/gradle/LibraryCapabilitiesSpec;
+	public abstract fun getLibraryCapabilities ()Ldev/mazewall/sbob/gradle/LibraryCapabilitiesSpec;
 	public abstract fun getMetadataRepos ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public abstract fun getObserveReports ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public abstract fun getPackagingLayout ()Lorg/gradle/api/provider/Property;
@@ -277,7 +277,7 @@ public abstract class io/mazewall/sbob/gradle/SinkSitesSbobTask : org/gradle/api
 	public abstract fun getWaiversFile ()Lorg/gradle/api/file/RegularFileProperty;
 }
 
-public abstract class io/mazewall/sbob/gradle/XrayAggregateSbobTask : org/gradle/api/DefaultTask {
+public abstract class dev/mazewall/sbob/gradle/XrayAggregateSbobTask : org/gradle/api/DefaultTask {
 	public fun <init> ()V
 	public final fun aggregateXray ()V
 	public abstract fun getAggregateHtmlFile ()Lorg/gradle/api/file/RegularFileProperty;
@@ -290,7 +290,7 @@ public abstract class io/mazewall/sbob/gradle/XrayAggregateSbobTask : org/gradle
 	public abstract fun getSubjectName ()Lorg/gradle/api/provider/Property;
 }
 
-public abstract class io/mazewall/sbob/gradle/XrayCompareSbobTask : org/gradle/api/DefaultTask {
+public abstract class dev/mazewall/sbob/gradle/XrayCompareSbobTask : org/gradle/api/DefaultTask {
 	public fun <init> ()V
 	public final fun compareXray ()V
 	public abstract fun getAllowPartial ()Lorg/gradle/api/provider/Property;
@@ -311,7 +311,7 @@ public abstract class io/mazewall/sbob/gradle/XrayCompareSbobTask : org/gradle/a
 	public final fun setGavOptions (Ljava/util/List;)V
 }
 
-public abstract class io/mazewall/sbob/gradle/XrayDiffSbobTask : org/gradle/api/DefaultTask {
+public abstract class dev/mazewall/sbob/gradle/XrayDiffSbobTask : org/gradle/api/DefaultTask {
 	public fun <init> ()V
 	public final fun diffXray ()V
 	public abstract fun getAllowPartial ()Lorg/gradle/api/provider/Property;
@@ -346,7 +346,7 @@ public abstract class io/mazewall/sbob/gradle/XrayDiffSbobTask : org/gradle/api/
 	public final fun setUpdateBaselineOption (Z)V
 }
 
-public abstract class io/mazewall/sbob/gradle/XraySbobTask : org/gradle/api/DefaultTask {
+public abstract class dev/mazewall/sbob/gradle/XraySbobTask : org/gradle/api/DefaultTask {
 	public fun <init> ()V
 	public abstract fun getAllowPartial ()Lorg/gradle/api/provider/Property;
 	public abstract fun getAppPackages ()Lorg/gradle/api/provider/ListProperty;
@@ -377,7 +377,7 @@ public abstract class io/mazewall/sbob/gradle/XraySbobTask : org/gradle/api/Defa
 	public final fun xray ()V
 }
 
-public abstract class io/mazewall/sbob/gradle/XraySpec {
+public abstract class dev/mazewall/sbob/gradle/XraySpec {
 	public fun <init> ()V
 	public final fun clearDefaultReports ()V
 	public abstract fun getAggregateHtmlFile ()Lorg/gradle/api/file/RegularFileProperty;

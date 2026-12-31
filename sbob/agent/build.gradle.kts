@@ -1,5 +1,5 @@
-import io.mazewall.build.configureJpmsModule
-import io.mazewall.build.registerKernelSourceSet
+import dev.mazewall.build.configureJpmsModule
+import dev.mazewall.build.registerKernelSourceSet
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.PathSensitive
@@ -38,12 +38,12 @@ kotlin {
     abiValidation()
 }
 
-configureJpmsModule("io.mazewall.sbob.agent")
+configureJpmsModule("dev.mazewall.sbob.agent")
 registerKernelSourceSet("integrationTest")
 
 val agentManifestAttributes =
     mapOf(
-        "Premain-Class" to "io.mazewall.sbob.agent.SbobPremain",
+        "Premain-Class" to "dev.mazewall.sbob.agent.SbobPremain",
         "Can-Retransform-Classes" to "true",
         "Can-Redefine-Classes" to "false",
     )
@@ -131,17 +131,17 @@ dependencies {
 pitest {
     targetClasses.set(
         setOf(
-            "io.mazewall.sbob.agent.AgentOptions*",
-            "io.mazewall.sbob.agent.SbobClassFileTransformer*",
-            "io.mazewall.sbob.agent.SbobAgent*",
-            "io.mazewall.sbob.agent.internal.NativeLibraryCallSiteRewriter*",
+            "dev.mazewall.sbob.agent.AgentOptions*",
+            "dev.mazewall.sbob.agent.SbobClassFileTransformer*",
+            "dev.mazewall.sbob.agent.SbobAgent*",
+            "dev.mazewall.sbob.agent.internal.NativeLibraryCallSiteRewriter*",
         ),
     )
     targetTests.set(
         setOf(
-            "io.mazewall.sbob.agent.SbobAgentUnitTest",
-            "io.mazewall.sbob.agent.SbobAgentLifecycleAndCliTest",
-            "io.mazewall.sbob.agent.SbobAgentHardeningTest",
+            "dev.mazewall.sbob.agent.SbobAgentUnitTest",
+            "dev.mazewall.sbob.agent.SbobAgentLifecycleAndCliTest",
+            "dev.mazewall.sbob.agent.SbobAgentHardeningTest",
         ),
     )
     timeoutConstInMillis.set(2000)

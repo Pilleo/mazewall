@@ -1,7 +1,7 @@
 package demo
 
-import io.mazewall.enforcer.api.ContainmentViolationEvidence
-import io.mazewall.enforcer.api.ContainmentViolationException
+import dev.mazewall.enforcer.api.ContainmentViolationEvidence
+import dev.mazewall.enforcer.api.ContainmentViolationException
 import org.junit.jupiter.api.Test
 import java.io.IOException
 import java.net.ConnectException

@@ -1,6 +1,6 @@
 package consumer.spring;
 
-import io.mazewall.spring.MazewallOperation;
+import dev.mazewall.spring.MazewallOperation;
 import org.springframework.transaction.annotation.Transactional;
 
 /** Compiled into a separate actual ordinary JAR, never an included implementation owner. */

@@ -1,6 +1,6 @@
 # SBoB Packaged Gradle Plugin Consumer
 
-Standalone Gradle project verifying the published `io.mazewall.sbob` Gradle plugin
+Standalone Gradle project verifying the published `dev.mazewall.sbob` Gradle plugin
 and its transitive `:sbob:*` libraries from a local Maven repository without relying
 on `includeBuild` or composite-build wiring.
 

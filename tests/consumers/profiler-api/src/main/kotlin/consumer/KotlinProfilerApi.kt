@@ -1,32 +1,32 @@
 package consumer
 
-import io.mazewall.enforcer.api.MazewallExperimental
-import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.api.PolicyScope
-import io.mazewall.enforcer.api.Uncompiled
-import io.mazewall.platform.syscall.Syscall
-import io.mazewall.profiler.api.ProfilingResult
-import io.mazewall.sbob.schema.JvmEffect
-import io.mazewall.testing.api.BarrierTimeoutException
-import io.mazewall.testing.api.ContentionBudgetResult
-import io.mazewall.testing.api.ContentionBudgetSpec
-import io.mazewall.testing.api.FaultInjectionArrival
-import io.mazewall.testing.api.FaultInjectionResult
-import io.mazewall.testing.api.FaultNotTriggeredException
-import io.mazewall.testing.api.IoBoundaryHandle
-import io.mazewall.testing.api.IoBoundarySpec
-import io.mazewall.testing.api.KernelFaultErrno
-import io.mazewall.testing.api.MazewallAssertionError
-import io.mazewall.testing.api.NonBlockingSpec
-import io.mazewall.testing.api.OnUnsupportedPlatform
-import io.mazewall.testing.api.ProfilerAssertionError
-import io.mazewall.testing.api.SbobAssertionError
-import io.mazewall.testing.api.SbobEscapeAssertionError
-import io.mazewall.testing.api.SbobTestProfiler
-import io.mazewall.testing.api.SyscallBarrier
-import io.mazewall.testing.api.SyscallFault
-import io.mazewall.testing.api.SyscallMatchers
-import io.mazewall.testing.api.TestProfiler
+import dev.mazewall.enforcer.api.MazewallExperimental
+import dev.mazewall.enforcer.api.Policy
+import dev.mazewall.enforcer.api.PolicyScope
+import dev.mazewall.enforcer.api.Uncompiled
+import dev.mazewall.platform.syscall.Syscall
+import dev.mazewall.profiler.api.ProfilingResult
+import dev.mazewall.sbob.schema.JvmEffect
+import dev.mazewall.testing.api.BarrierTimeoutException
+import dev.mazewall.testing.api.ContentionBudgetResult
+import dev.mazewall.testing.api.ContentionBudgetSpec
+import dev.mazewall.testing.api.FaultInjectionArrival
+import dev.mazewall.testing.api.FaultInjectionResult
+import dev.mazewall.testing.api.FaultNotTriggeredException
+import dev.mazewall.testing.api.IoBoundaryHandle
+import dev.mazewall.testing.api.IoBoundarySpec
+import dev.mazewall.testing.api.KernelFaultErrno
+import dev.mazewall.testing.api.MazewallAssertionError
+import dev.mazewall.testing.api.NonBlockingSpec
+import dev.mazewall.testing.api.OnUnsupportedPlatform
+import dev.mazewall.testing.api.ProfilerAssertionError
+import dev.mazewall.testing.api.SbobAssertionError
+import dev.mazewall.testing.api.SbobEscapeAssertionError
+import dev.mazewall.testing.api.SbobTestProfiler
+import dev.mazewall.testing.api.SyscallBarrier
+import dev.mazewall.testing.api.SyscallFault
+import dev.mazewall.testing.api.SyscallMatchers
+import dev.mazewall.testing.api.TestProfiler
 import java.time.Duration
 import java.util.concurrent.Callable
 import java.util.concurrent.Executor
@@ -223,8 +223,8 @@ internal fun probeWave5TestingApis(): Boolean {
         val released = control.release()
         voidControlOk = control.isReleased && waited.size == released.size
     }
-    val orphanRule = io.mazewall.testing.api.ViolationRule.ORPHANED_SUBPROCESS
-    val handleRule = io.mazewall.testing.api.ViolationRule.UNCLOSED_PORTAL_HANDLE
+    val orphanRule = dev.mazewall.testing.api.ViolationRule.ORPHANED_SUBPROCESS
+    val handleRule = dev.mazewall.testing.api.ViolationRule.UNCLOSED_PORTAL_HANDLE
     return descSpec.forbidOrphanedSubprocesses &&
         portMatcher != connectBarrier.matcher &&
         controlRes != null &&

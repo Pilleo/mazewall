@@ -5,7 +5,7 @@ java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
 repositories {
     maven {
         url = uri(providers.gradleProperty('consumerRepository').get())
-        content { includeGroup 'io.mazewall' }
+        content { includeGroup 'dev.mazewall' }
     }
     def isCi = providers.environmentVariable('CI').orNull?.equalsIgnoreCase('true') ||
         providers.environmentVariable('GITHUB_ACTIONS').orNull?.equalsIgnoreCase('true')
@@ -16,15 +16,15 @@ repositories {
             mavenContent {
                 releasesOnly()
             }
-            content { excludeGroup 'io.mazewall' }
+            content { excludeGroup 'dev.mazewall' }
         }
     }
-    mavenCentral { content { excludeGroup 'io.mazewall' } }
+    mavenCentral { content { excludeGroup 'dev.mazewall' } }
 }
 
 dependencies {
     def artifact = providers.gradleProperty('useStarter').getOrElse('false') == 'true' ? 'mazewall-spring-boot-starter' : 'mazewall-spring-boot'
-    implementation "io.mazewall:${artifact}:${providers.gradleProperty('consumerVersion').get()}"
+    implementation "dev.mazewall:${artifact}:${providers.gradleProperty('consumerVersion').get()}"
     implementation platform('org.springframework.boot:spring-boot-dependencies:4.2.1')
     implementation 'com.h2database:h2'
     testImplementation platform('org.junit:junit-bom:5.10.2')

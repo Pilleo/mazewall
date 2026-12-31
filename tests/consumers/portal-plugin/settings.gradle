@@ -2,7 +2,7 @@ pluginManagement {
     repositories {
         exclusiveContent {
             forRepository { maven { url = uri(providers.gradleProperty('consumerRepository').get()) } }
-            filter { includeGroupByRegex('io\\.mazewall.*') }
+            filter { includeGroupByRegex('dev\\.mazewall.*') }
         }
         def isCi = providers.environmentVariable('CI').orNull?.equalsIgnoreCase('true') ||
             providers.environmentVariable('GITHUB_ACTIONS').orNull?.equalsIgnoreCase('true')
@@ -20,7 +20,7 @@ pluginManagement {
     }
     plugins {
         id 'org.jetbrains.kotlin.jvm' version '2.4.21'
-        id 'io.mazewall.portal.codegen' version providers.gradleProperty('consumerVersion').get()
+        id 'dev.mazewall.portal.codegen' version providers.gradleProperty('consumerVersion').get()
     }
 }
 rootProject.name = 'published-portal-plugin-consumer'

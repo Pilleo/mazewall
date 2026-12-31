@@ -1,4 +1,4 @@
-module io.mazewall.sbob.conformance
+module dev.mazewall.sbob.conformance
 
 go 1.24
 

@@ -1,6 +1,6 @@
 package demo.report;
 
-import io.mazewall.enforcer.api.ContainmentViolationException;
+import dev.mazewall.enforcer.api.ContainmentViolationException;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeoutException;
@@ -15,8 +15,8 @@ final class ReportController {
     private static final System.Logger LOG = System.getLogger(ReportController.class.getName());
     private final Reports reports;
     private final ReportConfiguration.OrdinaryService ordinary;
-    private final io.mazewall.spring.DomainLifecycle domain;
-    ReportController(Reports reports, ReportConfiguration.OrdinaryService ordinary, io.mazewall.spring.DomainLifecycle domain) { this.reports = reports; this.ordinary = ordinary; this.domain = domain; }
+    private final dev.mazewall.spring.DomainLifecycle domain;
+    ReportController(Reports reports, ReportConfiguration.OrdinaryService ordinary, dev.mazewall.spring.DomainLifecycle domain) { this.reports = reports; this.ordinary = ordinary; this.domain = domain; }
     @GetMapping("/ordinary") String ordinary() { return ordinary.status(); }
     @GetMapping("/reports/{template}") ResponseEntity<String> report(@PathVariable("template") String template) {
         var receipt = new ReportRequestContext.Receipt();
@@ -44,7 +44,7 @@ final class ReportController {
     }
     static Outcome outcome(Throwable failure, boolean bodyEntered) {
         for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
-            if (!bodyEntered && cause instanceof io.mazewall.spring.DomainLifecycle.InactiveDomainException) return Outcome.BUSY;
+            if (!bodyEntered && cause instanceof dev.mazewall.spring.DomainLifecycle.InactiveDomainException) return Outcome.BUSY;
             if (cause instanceof ContainmentViolationException || cause instanceof java.nio.file.AccessDeniedException) return Outcome.CONTAINMENT_REFUSED;
             if (cause instanceof AccessDeniedException) return Outcome.AUTHORIZATION_DENIED;
             if (cause instanceof TimeoutException || cause instanceof InterruptedException) return Outcome.OUTCOME_UNKNOWN;

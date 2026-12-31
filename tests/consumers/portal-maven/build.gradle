@@ -11,16 +11,16 @@ java {
 def consumerVersion = providers.gradleProperty('consumerVersion').get()
 
 dependencies {
-    implementation "io.mazewall:portals-runtime:${consumerVersion}"
-    runtimeOnly "io.mazewall:portals-worker:${consumerVersion}"
-    compileOnly "io.mazewall:portals-processor:${consumerVersion}"
-    annotationProcessor "io.mazewall:portals-processor:${consumerVersion}"
+    implementation "dev.mazewall:portals-runtime:${consumerVersion}"
+    runtimeOnly "dev.mazewall:portals-worker:${consumerVersion}"
+    compileOnly "dev.mazewall:portals-processor:${consumerVersion}"
+    annotationProcessor "dev.mazewall:portals-processor:${consumerVersion}"
 }
 
 tasks.named('compileJava', JavaCompile) {
     options.compilerArgs.add('-parameters')
     options.compilerArgs.add('-processor')
-    options.compilerArgs.add('io.mazewall.portal.processor.PortalContractProcessor')
+    options.compilerArgs.add('dev.mazewall.portal.processor.PortalContractProcessor')
 }
 
 tasks.register('verifyPortalMavenArtifacts') {
@@ -35,7 +35,7 @@ tasks.register('verifyPortalMavenArtifacts') {
         def text = file('pom.xml').getText('UTF-8')
         assert doc.getElementsByTagName('artifactId').length >= 4 : 'pom.xml missing expected artifactId elements'
         ['portals-runtime', 'portals-worker', 'portals-processor'].each { id ->
-            assert text.contains("<artifactId>${id}</artifactId>") : "pom.xml missing io.mazewall:${id}"
+            assert text.contains("<artifactId>${id}</artifactId>") : "pom.xml missing dev.mazewall:${id}"
         }
         assert text.contains('<annotationProcessorPaths>') : 'pom.xml missing annotationProcessorPaths'
         logger.lifecycle('PORTAL_MAVEN_ARTIFACTS_OK')

@@ -1,6 +1,6 @@
 package consumer.portal;
 
-import io.mazewall.portal.PortalBlob;
+import dev.mazewall.portal.PortalBlob;
 import java.io.IOException;
 import java.io.InputStream;
 import java.security.MessageDigest;

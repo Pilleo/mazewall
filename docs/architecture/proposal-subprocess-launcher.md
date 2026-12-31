@@ -1,13 +1,13 @@
 ---
 status: proposal
-owner_packages: ["io.mazewall.enforcer.api", "io.mazewall.platform"]
+owner_packages: ["dev.mazewall.enforcer.api", "dev.mazewall.platform"]
 last_verified: 2026-12-15
 ---
 
 # Design Document: Sandboxed Subprocess Launcher (`MazewallProcess`)
 
 * **Status:** Accepted / ADR-Locked (Final)
-* **Target Modules:** `:platform` (FFM syscalls, layouts, ELF `PT_INTERP` parser, `posix_spawn` + `pidfd`/`epoll` launcher and non-blocking pipe poller), `:enforcer` (`io.mazewall.enforcer.api` primary home for process-wide zero-profiling presets and `MazewallProcess`), `:profiler` (`ProfileStrategy` subprocess flavours and `BillOfBehavior` → `ProcessSandboxSpec` compiler), incubator Spring AI adapters (`ToolCallback` / `spring-ai-agent`), and release/consumer qualification under `tests/consumers/`
+* **Target Modules:** `:platform` (FFM syscalls, layouts, ELF `PT_INTERP` parser, `posix_spawn` + `pidfd`/`epoll` launcher and non-blocking pipe poller), `:enforcer` (`dev.mazewall.enforcer.api` primary home for process-wide zero-profiling presets and `MazewallProcess`), `:profiler` (`ProfileStrategy` subprocess flavours and `BillOfBehavior` → `ProcessSandboxSpec` compiler), incubator Spring AI adapters (`ToolCallback` / `spring-ai-agent`), and release/consumer qualification under `tests/consumers/`
 * **Target Runtime:** Linux 5.13+ (Landlock ABI v1–v8, Seccomp-BPF), JDK 25+ (`--release 25` / `-Xjdk-release=25`, pure FFM API, `explicitApi()`, `checkKotlinAbi`, `verifySupportedApiSurface`), `x86_64` qualified (`aarch64` planned via `issue-768`)
 
 ---
@@ -50,7 +50,7 @@ If the host JVM has already installed process-wide Tier 1 `NO_EXEC` (`SECCOMP_FI
 
 ### Goals
 
-* Provide a `ProcessBuilder`-equivalent API in `io.mazewall.enforcer.api` returning `SandboxedProcess : Process` with sub-millisecond typical sandbox setup overhead (expected ~300–800 µs p50, 1–5 ms p99, verified in a standalone benchmark under `benchmarks/`).
+* Provide a `ProcessBuilder`-equivalent API in `dev.mazewall.enforcer.api` returning `SandboxedProcess : Process` with sub-millisecond typical sandbox setup overhead (expected ~300–800 µs p50, 1–5 ms p99, verified in a standalone benchmark under `benchmarks/`).
 * Enforce VFS least privilege, `PT_INTERP` + single-binary `EXECUTE` pinning, environment secret scrubbing, and L4 socket/port isolation without root or `CLONE_NEWUSER`.
 * Block same-UID child attacks against the parent JVM: signals, `ptrace`/memory reads, `/proc/{parent}` reads, and cross-process resource/scheduler/SHM DoS (`prlimit64`, `setpriority`, `sched_setaffinity`, `ioprio_set`, SysV SHM).
 * Preserve full Virtual Thread (Loom) compatibility — zero carrier pinning during both spawn and pipe `InputStream`/`OutputStream` I/O.
@@ -69,7 +69,7 @@ If the host JVM has already installed process-wide Tier 1 `NO_EXEC` (`SECCOMP_FI
    * **INV-3 (Zero Loom Carrier Pinning & Pool Contamination):** Virtual Threads and pooled platform threads must never invoke `landlock_restrict_self` or `seccomp`, must never hold `processInstallationLock`, must never execute blocking FFM `read(2)`/`write(2)` downcalls on pipe streams, and must never hold a `synchronized` monitor across `LockSupport.park()` (which pins Virtual Thread carriers on JDK 22–23 prior to JEP 491).
 * **INV-4 (Thread-Confined FFM Memory & Typed FDs):** Every native struct (`sock_fprog`, `posix_spawnattr_t`, `posix_spawn_file_actions_t`, `argv`/`envp` C strings) must be allocated in a confined `Arena` owned by the exact OS thread executing the downcall (`ScopedBpfProgram` pattern). All FDs use `:platform`'s typed `FileDescriptorRole` (never `FileDescriptor.unsafe`); temporary `O_PATH` FDs close immediately after `landlock_add_rule`.
 * **INV-5 (Never Mutate Host Dumpability or `PR_SET_PDEATHSIG`):** `prctl(PR_SET_DUMPABLE, ...)` is strictly forbidden (process-wide `mm_struct` side effect breaking `jcmd`/`jstack` and Mazewall supervisor inspection, reset on `execve` anyway). `prctl(PR_SET_PDEATHSIG, ...)` is also forbidden on the ephemeral launcher thread because Linux delivers `PDEATHSIG` as soon as the spawning OS thread exits.
-* **INV-6 (ArchUnit & Package Topology Compliance):** `:enforcer` never imports `java.lang.foreign.*`; all FFM downcalls, layouts, ELF parsing, pipes, and `epoll`/`pidfd` reaping live in `:platform`. Public API types live under `io.mazewall.enforcer.api` with zero non-whitelisted `:platform` types leaked in signatures (`verifySupportedApiSurface`).
+* **INV-6 (ArchUnit & Package Topology Compliance):** `:enforcer` never imports `java.lang.foreign.*`; all FFM downcalls, layouts, ELF parsing, pipes, and `epoll`/`pidfd` reaping live in `:platform`. Public API types live under `dev.mazewall.enforcer.api` with zero non-whitelisted `:platform` types leaked in signatures (`verifySupportedApiSurface`).
 * **INV-7 (Fail-Closed Default & Explicit Degradation):** Defaults are `ProcessNetworkPolicy.DenyAll`, `ProcAccess.NONE`, and `ProcessDegradedPolicy.STRICT`. `ProcessDegradedPolicy` ignores global `IO_MAZEWALL_FALLBACK` environment overrides; missing OS/kernel support throws existing `UnsupportedPlatformException` / `UnsupportedKernelFeatureException`.
 
 ---
@@ -192,12 +192,12 @@ Architecture-aware (`x86_64` and `aarch64` via `:platform` `Arch.kt`) **denylist
 
 ---
 
-## 6. Public API Surface (`io.mazewall.enforcer.api`)
+## 6. Public API Surface (`dev.mazewall.enforcer.api`)
 
-Placed directly in `io.mazewall.enforcer.api` to comply with ``docs/architecture/overview.md``, `ArchitectureTest.kt`, `explicitApi()`, `checkKotlinAbi`, and `verifySupportedApiSurface`, with zero non-whitelisted `:platform` types exposed. Until Stage 1 Preview promotion, experimental types carry dual Java + Kotlin opt-in enforcement (`@MazewallExperimental` with `@RequiresOptIn` + `@ApiStatus.Experimental`, or isolated incubator separation — never KDoc-only); note `:enforcer` currently inherits only `org.jetbrains:annotations:13.0` transitively via `kotlin-stdlib`, so Phase 3 declares `compileOnly("org.jetbrains:annotations:...")` (`>= 17.0` for `@ApiStatus.Experimental`), and `verifySupportedApiSurface` in `build.gradle.kts` permits `CLASS`-retention JetBrains annotations on `enforcer/api/enforcer.api`:
+Placed directly in `dev.mazewall.enforcer.api` to comply with ``docs/architecture/overview.md``, `ArchitectureTest.kt`, `explicitApi()`, `checkKotlinAbi`, and `verifySupportedApiSurface`, with zero non-whitelisted `:platform` types exposed. Until Stage 1 Preview promotion, experimental types carry dual Java + Kotlin opt-in enforcement (`@MazewallExperimental` with `@RequiresOptIn` + `@ApiStatus.Experimental`, or isolated incubator separation — never KDoc-only); note `:enforcer` currently inherits only `org.jetbrains:annotations:13.0` transitively via `kotlin-stdlib`, so Phase 3 declares `compileOnly("org.jetbrains:annotations:...")` (`>= 17.0` for `@ApiStatus.Experimental`), and `verifySupportedApiSurface` in `build.gradle.kts` permits `CLASS`-retention JetBrains annotations on `enforcer/api/enforcer.api`:
 
 ```kotlin
-package io.mazewall.enforcer.api
+package dev.mazewall.enforcer.api
 
 import org.jetbrains.annotations.ApiStatus
 import java.io.IOException
@@ -428,7 +428,7 @@ Existing `ProfileStrategy` values (`USER_NOTIF`, `EBPF`, `HYBRID_NO_URING`, and 
 4. **`SUBPROCESS_EBPF_TIER_E` (Privileged / Split-Privilege Sidecar — High-Throughput & `io_uring`-Visible):**
    * Extends `:profiler`'s existing Tier E collector (`SchedProcessExecTracepoint`, `RawSyscallTracepoint`, `TierERingBufferCollector`) scoped to the spawned process group / root `childPid` tree, providing zero-syscall-pause tracing and `IoUringVisibility.OBSERVED` completeness for `io_uring`-heavy or latency-sensitive external binaries.
 
-### 8.3 Profiler Facade & `BillOfBehavior` Compilation Contract (`io.mazewall.profiler.api`)
+### 8.3 Profiler Facade & `BillOfBehavior` Compilation Contract (`dev.mazewall.profiler.api`)
 
 * **Facade entrypoint:** `MazewallProfiler.profileProcess(spec: ProcessSandboxSpec)` (and `Builder` overload) returns `ProfilingResult<SandboxedProcessOutcome>` containing `BillOfBehavior`, `ProfilingCoverage` (`processWide = false`, `stacks = StackAttribution.SKIPPED`, explicit descendant-tree coverage, `ioUring` visibility, and `complete` integrity proof), and persisted `ProfileDocument` JSON support.
 * **Compilation to `ProcessSandboxSpec` & DSL:** Add `BillOfBehavior.toProcessSandboxSpec(base, coverage)` and `BillOfBehavior.toProcessDsl(coverage)` (mirroring `toPolicy()` / `toDsl()`):
@@ -448,7 +448,7 @@ Aligned with `STABILITY.md` and the current Mazewall consolidation direction (su
 
 ### 9.1 Retiring Standalone `:lockdown` & Consolidating Around `:enforcer`
 
-Standalone `:lockdown` (`io.mazewall:mazewall-lockdown`) was an interim split that is **deprecated and scheduled for retirement before `0.2.0`**. Process-wide lockdown folds directly into `:enforcer`'s zero-profiling presets alongside `MazewallProcess`. Rather than burying `MazewallProcess` behind `:lockdown`, `:enforcer` (zero-profiling process-wide presets + `MazewallProcess`) becomes the single front door of `README.md` and `STABILITY.md`.
+Standalone `:lockdown` (`dev.mazewall:mazewall-lockdown`) was an interim split that is **deprecated and scheduled for retirement before `0.2.0`**. Process-wide lockdown folds directly into `:enforcer`'s zero-profiling presets alongside `MazewallProcess`. Rather than burying `MazewallProcess` behind `:lockdown`, `:enforcer` (zero-profiling process-wide presets + `MazewallProcess`) becomes the single front door of `README.md` and `STABILITY.md`.
 
 ### 9.2 Staged Stability & Versioning Roadmap
 
@@ -456,7 +456,7 @@ Standalone `:lockdown` (`io.mazewall:mazewall-lockdown`) was an interim split th
 | --- | --- | --- | --- |
 | **Stage 0 — Experimental** | `0.2.0-SNAPSHOT` (`master`) | **Experimental** | Land `:platform` primitives, `:enforcer` `MazewallProcess` API, and `:profiler` `SUBPROCESS_USER_NOTIF` + `toProcessSandboxSpec()`. Enforce accidental-use prevention in **both** languages via either physical incubator separation or dual opt-in annotations (`@MazewallExperimental` with `@RequiresOptIn` for Kotlin compiler enforcement + `@ApiStatus.Experimental` for Java IDEs, with isolated Java entry points) — never KDoc-only. |
 | **Stage 1 — Developer Preview** | `0.2.0-alpha.1` (GitHub Packages) | **Preview** | Promote `MazewallProcess` and `SUBPROCESS_USER_NOTIF` alongside `:enforcer`'s zero-profiling process-wide presets to **Preview** in `STABILITY.md` with a dedicated quickstart and `CHANGELOG.md` entry. Gates: external packaged Java 22 and Kotlin (`2.4.21+`) consumer tests in `tests/consumers/` (`--enable-native-access`); CI kernel matrix across Linux `5.15` (ABI v1), `6.8` (ABI v4), `6.12+` (ABI v6), and `7.0+` (ABI v8, verifying zero `TSYNC`) on `x86_64` and `aarch64` (JDK 22 & 25); clean `checkKotlinAbi`, `verifySupportedApiSurface`, `verifyPackageTopology`, `ArchitectureTest`, and `:enforcer` 82% / `:profiler` 60% host coverage floors. |
-| **Stage 2 — Beta & Final** | `0.2.0-beta.1` → `0.2.0` | **Beta → Stable** | Complete standalone `:lockdown` retirement, run a `jdeps` / `-verbose:class` closure audit to keep `:enforcer` lean (free of profiler, serialization, and supervisor bloat), freeze checked-in `:enforcer` ABI dumps (`enforcer.api`), and enforce source + binary compatibility across `0.2.x`. Publish on GitHub Packages first (`io.mazewall`), promoting to Maven Central once namespace verification and `SECURITY.md` disclosure routing are complete. |
+| **Stage 2 — Beta & Final** | `0.2.0-beta.1` → `0.2.0` | **Beta → Stable** | Complete standalone `:lockdown` retirement, run a `jdeps` / `-verbose:class` closure audit to keep `:enforcer` lean (free of profiler, serialization, and supervisor bloat), freeze checked-in `:enforcer` ABI dumps (`enforcer.api`), and enforce source + binary compatibility across `0.2.x`. Publish on GitHub Packages first (`dev.mazewall`), promoting to Maven Central once namespace verification and `SECURITY.md` disclosure routing are complete. |
 
 ### 9.3 Documentation & Operator Rollout Checklist
 
@@ -477,7 +477,7 @@ Standalone `:lockdown` (`io.mazewall:mazewall-lockdown`) was an interim split th
    * Fix `Landlock.kt` char-device non-directory bit-stripping (line 503) and relax `LandlockState.kt` (line 286) so `ipcScope` is allowed on subprocess rulesets.
    * Refactor `ContainmentStateRegistry.processInstallationLock` from `Any` to `ReentrantReadWriteLock`, migrating all existing `synchronized(processLock)` sites (including `ContainedExecutors.installInternal` and `PolicyCompilationCache` mutation) to `writeLock()` and acquiring `readLock()` strictly around `requireUnfiltered()` + `posix_spawn`.
    * Build the subprocess Landlock composer (`PT_INTERP` pinning, `ProcAccess`, `allowSystemTlsCerts()` with `/etc/pki/ca-trust` + symlink target ancestors, `BIND_TCP | CONNECT_TCP`) and Seccomp denylist composer (dedicated subprocess clone inspector + `Clone3Inspector`, 32-bit PID/PGID guards, unsigned `tgkill` high-bit check, `prlimit64`/`sched_*`/SHM guards, socket enum/protocol checks), behind an `internal` `NativeEngine` seam for host unit-test coverage.
-3. **Phase 3 — Public API (`io.mazewall.enforcer.api`) & ArchUnit:**
+3. **Phase 3 — Public API (`dev.mazewall.enforcer.api`) & ArchUnit:**
    * Declare `compileOnly("org.jetbrains:annotations:...")` (`>= 17.0` for `@ApiStatus.Experimental`) in `:enforcer` (regenerating dependency locks and verification metadata via `./gradlew dependencies --write-locks --write-verification-metadata sha256`) and confirm `verifySupportedApiSurface` accepts `CLASS`-retention JetBrains annotations on `enforcer/api/enforcer.api`.
    * Implement `MazewallProcess` (`@Throws(IOException::class)` on `start`), `ProcessSandboxSpec`, `SandboxedProcess` (`@Throws(TimeoutException::class, InterruptedException::class)` on `runAndWait`), `ProcessNetworkPolicy` (with `@JvmStatic` factories), `ProcAccess`, and `ProcessDegradedPolicy` with dual `@MazewallExperimental` / `@ApiStatus.Experimental` opt-in enforcement, `explicitApi()` KDoc, NUL-byte/port/absolute-path validation, and `ArchitectureTest.kt` allowlists (ephemeral spawner thread, shared `epoll` poller thread, and `sealedSecurityOutcomesHaveAClosedSubclassSet`).
    * Update ABI dumps via `:enforcer:updateKotlinAbi` / `:platform:updateKotlinAbi` and verify `:enforcer:checkKotlinAbi`, `:platform:checkKotlinAbi`, `:verifySupportedApiSurface`, and `:verifyPackageTopology`.

@@ -6,7 +6,7 @@ pluginManagement {
             maven {
                 url = new File(sbobRepo).toURI()
                 content {
-                    includeGroupByRegex('io\\.mazewall.*')
+                    includeGroupByRegex('dev\\.mazewall.*')
                 }
             }
         }
@@ -14,7 +14,7 @@ pluginManagement {
             maven {
                 url = new File(sbobOfflineRepo).toURI()
                 content {
-                    excludeGroupByRegex('io\\.mazewall.*')
+                    excludeGroupByRegex('dev\\.mazewall.*')
                 }
             }
         } else {
@@ -34,7 +34,7 @@ pluginManagement {
         }
     }
     plugins {
-        id 'io.mazewall.sbob' version providers.gradleProperty('sbobVersion').get()
+        id 'dev.mazewall.sbob' version providers.gradleProperty('sbobVersion').get()
     }
 }
 

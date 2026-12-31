@@ -13,12 +13,12 @@ allprojects {
         def offlineRepo = providers.gradleProperty('consumerOfflineRepo').orNull
         maven {
             url = uri(providers.gradleProperty('consumerRepository').get())
-            content { includeGroup 'io.mazewall' }
+            content { includeGroup 'dev.mazewall' }
         }
         if (offlineRepo != null && !offlineRepo.trim().isEmpty()) {
             maven {
                 url = new File(offlineRepo).toURI()
-                content { excludeGroup 'io.mazewall' }
+                content { excludeGroup 'dev.mazewall' }
             }
         } else {
             def isCi = providers.environmentVariable('CI').orNull?.equalsIgnoreCase('true') ||
@@ -30,11 +30,11 @@ allprojects {
                     mavenContent {
                         releasesOnly()
                     }
-                    content { excludeGroup 'io.mazewall' }
+                    content { excludeGroup 'dev.mazewall' }
                 }
             }
             mavenCentral {
-                content { excludeGroup 'io.mazewall' }
+                content { excludeGroup 'dev.mazewall' }
             }
         }
     }
@@ -57,7 +57,7 @@ dependencies {
     springCandidate platform("org.springframework.boot:spring-boot-dependencies:${springBootVersion}")
     springCandidate 'org.springframework:spring-aop'
     springCandidate 'org.springframework:spring-jdbc'
-    springCandidate "io.mazewall:enforcer:${providers.gradleProperty('consumerVersion').get()}"
+    springCandidate "dev.mazewall:enforcer:${providers.gradleProperty('consumerVersion').get()}"
 }
 
 tasks.register('resolveIntegrationBaselines') {

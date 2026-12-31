@@ -1,9 +1,9 @@
-@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+@file:OptIn(dev.mazewall.enforcer.api.MazewallExperimental::class)
 
 package test.typedcallbacks
 
-import io.mazewall.portal.PortalBlob
-import io.mazewall.portal.PortalCallback
+import dev.mazewall.portal.PortalBlob
+import dev.mazewall.portal.PortalCallback
 
 public class KeyDeniedException(
     message: String,

@@ -59,7 +59,7 @@ class UploadStagedMavenTest(unittest.TestCase):
             pom_path.write_bytes(pom_bytes)
             primaries = [(pom_path, pom_bytes)]
 
-            if artifact != "io.mazewall.sbob.gradle.plugin":
+            if artifact != "dev.mazewall.sbob.gradle.plugin":
                 jar_path = ver_dir / f"{artifact}-{version}.jar"
                 jar_bytes = f"jar:{artifact}:{version}".encode("utf-8")
                 jar_path.write_bytes(jar_bytes)
@@ -135,14 +135,14 @@ class UploadStagedMavenTest(unittest.TestCase):
                 mod.verify_and_collect(missing_root, "0.1.0-alpha.1")
 
             # Orphan checksum sidecar
-            orphan = staging / "io/mazewall/platform/0.1.0-alpha.1/ghost.jar.sha256"
+            orphan = staging / "dev/mazewall/platform/0.1.0-alpha.1/ghost.jar.sha256"
             orphan.write_text("0" * 64 + "\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "Orphan checksum sidecar"):
                 mod.verify_and_collect(staging, "0.1.0-alpha.1")
             orphan.unlink()
 
             # Checksum mismatch
-            bad_sidecar = staging / "io/mazewall/platform/0.1.0-alpha.1/platform-0.1.0-alpha.1.jar.sha256"
+            bad_sidecar = staging / "dev/mazewall/platform/0.1.0-alpha.1/platform-0.1.0-alpha.1.jar.sha256"
             orig_checksum = bad_sidecar.read_text(encoding="utf-8")
             bad_sidecar.write_text("f" * 64 + "\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "Checksum mismatch"):

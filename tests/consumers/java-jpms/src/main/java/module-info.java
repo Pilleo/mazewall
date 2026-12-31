@@ -1,3 +1,3 @@
 module consumer.enforcer.jpms {
-    requires io.mazewall.enforcer;
+    requires dev.mazewall.enforcer;
 }

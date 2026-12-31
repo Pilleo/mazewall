@@ -119,8 +119,8 @@ final class DigestOfferedLoad {
         var cause = failure instanceof ExecutionException ? failure.getCause() : failure;
         if (cause instanceof TimeoutException || cause instanceof java.net.http.HttpTimeoutException) return "timeout";
         if (cause instanceof RejectedExecutionException) return "execution_rejected";
-        if (cause instanceof io.mazewall.portal.PortalCallException portal
-            && portal.getEvidence() == io.mazewall.portal.PortalInvocationEvidence.NOT_STARTED) return "not_started";
+        if (cause instanceof dev.mazewall.portal.PortalCallException portal
+            && portal.getEvidence() == dev.mazewall.portal.PortalInvocationEvidence.NOT_STARTED) return "not_started";
         return "failed";
     }
 

@@ -77,7 +77,7 @@ dependencyResolutionManagement {
             maven {
                 url = uri("https://maven.pkg.github.com/Pilleo/mazewall")
                 content {
-                    includeGroupByRegex("io\\.mazewall(\\..*)?")
+                    includeGroupByRegex("dev\\.mazewall(\\..*)?")
                 }
                 credentials {
                     username = actor

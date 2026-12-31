@@ -1,4 +1,4 @@
-package io.mazewall.ffi.internal;
+package dev.mazewall.ffi.internal;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
@@ -92,8 +92,8 @@ public final class LiveStackContextWorkload {
         if (test.startsWith("probe_throw")) expected = "probe preparation exception";
         if (test.equals("missing") || test.equals("mismatch") || test.equals("annotated")) {
             childClasses = Files.createDirectory(output.resolve("classes"));
-            Path pkg = Files.createDirectories(childClasses.resolve("io/mazewall/ffi/internal"));
-            Path sourcePkg = classes.resolve("io/mazewall/ffi/internal");
+            Path pkg = Files.createDirectories(childClasses.resolve("dev/mazewall/ffi/internal"));
+            Path sourcePkg = classes.resolve("dev/mazewall/ffi/internal");
             try (var files = Files.list(sourcePkg)) {
                 for (var file : files.filter(p -> p.getFileName().toString().startsWith("LiveStackContextWorkload")).toList()) {
                     Files.copy(file, pkg.resolve(file.getFileName()));
@@ -111,7 +111,7 @@ public final class LiveStackContextWorkload {
                         + "private static native void prepareWorker0(); private static native void checkSeal0(long id, long generation); "
                         + "private static native String[] pinnedPlan0();";
                 }
-                Files.writeString(source, "package io.mazewall.ffi.internal; final class LiveStackBootstrap { " + body + " }");
+                Files.writeString(source, "package dev.mazewall.ffi.internal; final class LiveStackBootstrap { " + body + " }");
                 int result = ToolProvider.getSystemJavaCompiler().run(null, null, null,
                     "--release", "22", "-d", childClasses.toString(), source.toString());
                 require(result == 0, "negative helper javac");
@@ -144,7 +144,7 @@ public final class LiveStackContextWorkload {
     }
 
     private static void checkHelper() throws Throwable {
-        Class<?> helper = Class.forName("io.mazewall.ffi.internal.LiveStackBootstrap");
+        Class<?> helper = Class.forName("dev.mazewall.ffi.internal.LiveStackBootstrap");
         require(helper.getClassLoader() == ClassLoader.getSystemClassLoader(), "actual system helper loader");
         require(helper.getModule() == ClassLoader.getSystemClassLoader().getUnnamedModule(), "actual unnamed module");
         require(Modifier.isFinal(helper.getModifiers()) && !Modifier.isPublic(helper.getModifiers()), "hidden final helper");
@@ -231,7 +231,7 @@ public final class LiveStackContextWorkload {
         for (String source : List.of("enforcer/native/src/live_stack_agent.cpp",
                 "enforcer/native/include/open_mode.hpp", "enforcer/native/src/live_stack_jni.cpp",
                 "enforcer/native/include/live_stack_jni.hpp", "enforcer/native/src/live_stack_context.cpp",
-                "enforcer/native/CMakeLists.txt", "platform/src/main/java/io/mazewall/ffi/internal/LiveStackBootstrap.java")) {
+                "enforcer/native/CMakeLists.txt", "platform/src/main/java/dev/mazewall/ffi/internal/LiveStackBootstrap.java")) {
             md.update(source.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             md.update(Files.readAllBytes(root.resolve(source)));
         }

@@ -1,10 +1,10 @@
 package demo
 
-import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.api.ProcessPolicyBuilder
-import io.mazewall.enforcer.api.execution.DomainLimits
-import io.mazewall.profiler.api.MazewallProfiler
-import io.mazewall.profiler.api.ProfilingResult
+import dev.mazewall.enforcer.api.Policy
+import dev.mazewall.enforcer.api.ProcessPolicyBuilder
+import dev.mazewall.enforcer.api.execution.DomainLimits
+import dev.mazewall.profiler.api.MazewallProfiler
+import dev.mazewall.profiler.api.ProfilingResult
 import java.io.File
 import java.util.concurrent.Callable
 
@@ -34,7 +34,7 @@ internal fun runProfileAndEnforce(): DemoReport = DemoFixture.create("profile").
 
     val compiled = try {
         compileProfileForDemo(profiled)
-    } catch (failure: io.mazewall.profiler.api.IncompleteProfileException) {
+    } catch (failure: dev.mazewall.profiler.api.IncompleteProfileException) {
         results += ScenarioResult("policy generation", ExpectedResult.ALLOWED, ScenarioOutcome.InfrastructureFailure(failure))
         println("Incomplete evidence is diagnostic-only. Enforcement was not installed.")
         return@use DemoReport(results)

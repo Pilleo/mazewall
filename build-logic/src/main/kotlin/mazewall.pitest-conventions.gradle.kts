@@ -1,6 +1,6 @@
+import dev.mazewall.build.VerifyPitestTargetInventory
 import info.solidsoft.gradle.pitest.PitestPluginExtension
 import info.solidsoft.gradle.pitest.PitestTask
-import io.mazewall.build.VerifyPitestTargetInventory
 import org.gradle.api.GradleException
 import org.gradle.api.artifacts.VersionCatalogsExtension
 

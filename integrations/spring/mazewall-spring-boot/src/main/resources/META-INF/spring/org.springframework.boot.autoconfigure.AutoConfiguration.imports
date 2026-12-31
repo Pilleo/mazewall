@@ -1,2 +1,2 @@
-io.mazewall.spring.MazewallSecurityAutoConfiguration
-io.mazewall.spring.diagnostics.MazewallDiagnosticsAutoConfiguration
+dev.mazewall.spring.MazewallSecurityAutoConfiguration
+dev.mazewall.spring.diagnostics.MazewallDiagnosticsAutoConfiguration

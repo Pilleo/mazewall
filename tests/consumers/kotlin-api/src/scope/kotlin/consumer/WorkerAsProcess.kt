@@ -1,3 +1,3 @@
 package consumer
 
-fun probe() = io.mazewall.enforcer.api.ContainedExecutors.installOnProcess(io.mazewall.enforcer.api.WorkerPolicyBuilder.denyList().build())
+fun probe() = dev.mazewall.enforcer.api.ContainedExecutors.installOnProcess(dev.mazewall.enforcer.api.WorkerPolicyBuilder.denyList().build())

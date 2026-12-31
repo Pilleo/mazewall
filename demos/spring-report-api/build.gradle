@@ -14,13 +14,13 @@ repositories {
                 if (url.scheme == 'https' && url.host == 'maven.pkg.github.com') credentials(PasswordCredentials)
             }
         }
-        filter { includeGroup 'io.mazewall' }
+        filter { includeGroup 'dev.mazewall' }
     }
     mavenCentral()
 }
 dependencies {
     implementation platform('org.springframework.boot:spring-boot-dependencies:4.1.1')
-    implementation "io.mazewall:mazewall-spring-boot-starter:$candidate"
+    implementation "dev.mazewall:mazewall-spring-boot-starter:$candidate"
     implementation 'org.springframework.boot:spring-boot-starter-webmvc'
     implementation 'org.springframework.boot:spring-boot-starter-jdbc'
     implementation 'org.springframework.boot:spring-boot-starter-security'
@@ -94,7 +94,7 @@ tasks.register('verifyPublishedClosure') {
         if (graph.incoming.resolutionResult.allComponents.any { it.id instanceof org.gradle.api.artifacts.component.ProjectComponentIdentifier && it.id != rootId }) {
             throw new GradleException('Published dependencies only; no sibling source substitution')
         }
-        def artifacts = graph.resolvedConfiguration.resolvedArtifacts.findAll { it.moduleVersion.id.group == 'io.mazewall' }
+        def artifacts = graph.resolvedConfiguration.resolvedArtifacts.findAll { it.moduleVersion.id.group == 'dev.mazewall' }
         if (artifacts.isEmpty()) throw new GradleException('Actual published mazewall closure required')
         artifacts.each {
             if (it.moduleVersion.id.version != candidate) throw new GradleException('Mixed mazewall versions')

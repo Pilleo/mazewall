@@ -1,6 +1,6 @@
 ---
 status: active
-owner_packages: ["io.mazewall.build"]
+owner_packages: ["dev.mazewall.build"]
 last_verified: 2026-12-25
 ---
 
@@ -26,7 +26,7 @@ Every file in `docs/architecture/` must start with exactly three metadata keys:
 ```yaml
 ---
 status: active | experimental | frozen | proposal
-owner_packages: ["io.mazewall.enforcer", "..."]
+owner_packages: ["dev.mazewall.enforcer", "..."]
 last_verified: YYYY-MM-DD
 ---
 ```

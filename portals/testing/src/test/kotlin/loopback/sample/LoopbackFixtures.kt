@@ -1,12 +1,12 @@
 package loopback.sample
 
-import io.mazewall.enforcer.api.MazewallExperimental
-import io.mazewall.portal.Capability
-import io.mazewall.portal.PortalBlob
-import io.mazewall.portal.PortalCallback
-import io.mazewall.portal.PortalHandle
-import io.mazewall.portal.PortalProtocolViolation
-import io.mazewall.portal.PortalTypeAdapter
+import dev.mazewall.enforcer.api.MazewallExperimental
+import dev.mazewall.portal.Capability
+import dev.mazewall.portal.PortalBlob
+import dev.mazewall.portal.PortalCallback
+import dev.mazewall.portal.PortalHandle
+import dev.mazewall.portal.PortalProtocolViolation
+import dev.mazewall.portal.PortalTypeAdapter
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.text.ParseException

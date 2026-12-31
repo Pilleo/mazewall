@@ -3,8 +3,8 @@ package fixture;
 import io.micronaut.context.ApplicationContext;
 import io.micronaut.json.JsonMapper;
 import io.micronaut.serde.annotation.Serdeable;
-import io.mazewall.portal.wire.PortalCodec;
-import io.mazewall.portal.PortalMalformedPayloadException;
+import dev.mazewall.portal.wire.PortalCodec;
+import dev.mazewall.portal.PortalMalformedPayloadException;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;

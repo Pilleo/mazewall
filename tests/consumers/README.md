@@ -1,7 +1,7 @@
 # Independent packaged consumer gates
 
-This separate Gradle build consumes real pinned `io.mazewall:enforcer` and
-`io.mazewall:platform` Maven publications from an explicit file repository.
+This separate Gradle build consumes real pinned `dev.mazewall:enforcer` and
+`dev.mazewall:platform` Maven publications from an explicit file repository.
 External artifacts resolve from Maven Central. It has no included source builds
 or project dependencies; the gates reject dependency edges selecting projects
 and require the MazeWall JAR paths to match the supplied repository/version.

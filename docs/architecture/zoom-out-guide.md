@@ -1,6 +1,6 @@
 ---
 status: active
-owner_packages: ["io.mazewall.build"]
+owner_packages: ["dev.mazewall.build"]
 last_verified: 2026-12-24
 ---
 
@@ -28,7 +28,7 @@ Repeatable guide for navigating Mazewall without reading 800 files cold, running
 jbcontext search "public entry point for installing seccomp and landlock containment policy"
 
 # Offline structural TOC (always works)
-ast-grep outline enforcer/src/main/kotlin/io/mazewall/enforcer/api/ --items exports
+ast-grep outline enforcer/src/main/kotlin/dev/mazewall/enforcer/api/ --items exports
 ```
 
 ## 2. 10-Minute Human Presentation Playbook
@@ -85,7 +85,7 @@ flowchart LR
 | Restrict a sync Java parser to paths/ports | `ManagedRuntime` + `InProcessDomain.call` | Linux + Landlock + Seccomp | Shared heap & open FDs; bypassed by sibling pools without Tier 1; no virtual threads |
 | Run an untrusted external CLI binary | `MazewallProcess` (or `SealedProcessSpawner`) | Linux x86_64, `glibc >= 2.34`, Landlock v4+ | L4 ports only (no IP/DNS filter without `PreConnectedProxy`); no `#!` scripts |
 | Isolate an untrusted Java/JNI/FFM plugin | `PortalRuntime` or `RawPortal` | Linux 5.13+ (ABI v8 for isolated daemon), cgroup v2 | Shared `STATELESS` worker pool does not isolate tenants across sequential calls |
-| Seal a Spring Boot AOT / GraalVM app | `io.mazewall.sbob` + `:sbob:agent` + `:sbob:spring-boot` | Linux 6.x (K0/W0-W1); ABI v8 for K1 `W2` | Closed-world AOT only; dynamic reflection/native libs need waivers |
+| Seal a Spring Boot AOT / GraalVM app | `dev.mazewall.sbob` + `:sbob:agent` + `:sbob:spring-boot` | Linux 6.x (K0/W0-W1); ABI v8 for K1 `W2` | Closed-world AOT only; dynamic reflection/native libs need waivers |
 | Discover syscalls/paths/ports pre-policy | `MazewallProfiler` or `profiler/jvm-enricher` | Disposable test JVM or K8s eBPF | Observer-only; requires human review (`policy_eligibility=false` for eBPF) |
 | Catch leaked HTTP/gRPC in DB tx tests | `ScopedProfiler.capture(...)` | Any Linux + `/proc/self/fd` (`RuntimeDefault`-safe) | Process-wide capture (`@ResourceLock`); TCP only |
 

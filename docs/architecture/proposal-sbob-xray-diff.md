@@ -1,6 +1,6 @@
 ---
 status: proposal
-owner_packages: ["io.mazewall.sbob.core", "io.mazewall.sbob.cli", "io.mazewall.sbob.gradle"]
+owner_packages: ["dev.mazewall.sbob.core", "dev.mazewall.sbob.cli", "dev.mazewall.sbob.gradle"]
 last_verified: 2026-12-29
 ---
 
@@ -30,7 +30,7 @@ Instead of requiring teams to manually inspect full X-Ray dumps on every Renovat
    - Fails closed with `SbobFailureException(ExitCode.ERR_INVALID_INPUT, ...)` on missing files, oversized payloads, malformed JSON, unknown enum values, or wrong field types.
    - Guarantees lossless round-trip parity with `XrayReport.toJson()`.
    - When `"enforcementReadiness"` is present, requires a JSON object (explicitly rejecting both `JsonNull` and non-object values, validating inner `runsAsRootAdvisory` / `controls` fields) while keeping legacy lockfiles that omit `"enforcementReadiness"` valid.
-2. **Diff Models (`io.mazewall.sbob.core.XrayDiffModels.kt`):**
+2. **Diff Models (`dev.mazewall.sbob.core.XrayDiffModels.kt`):**
    - `XrayDiffFormat`: `TEXT`, `MARKDOWN`, `JSON`, `SARIF`.
    - `XrayArtifactDiffStatus`: `ADDED`, `REMOVED`, `ESCALATED`, `CHANGED_NO_ESCALATION`.
    - `XrayArtifactDiff`: per-artifact delta across versions, SHA-256 digests, roles, effects, `<clinit>` effects, risk flags, env vars, full/dynamic env flags, system properties, `--enable-native-access`, bundled native libraries, cross-JAR high-impact references, guarantee gap codes, focused witnesses, and `isEscalated`.
@@ -38,12 +38,12 @@ Instead of requiring teams to manually inspect full X-Ray dumps on every Renovat
    - `XrayControlReadinessDiff`: per-`EnforcementControl` baseline/candidate `ControlReadinessTier`, added/removed blockers, and `regressed` flag (`candidateTier.rank > baselineTier.rank`).
    - `XrayProvenanceDiff`: `baselineAnalyzerVersion`, `candidateAnalyzerVersion`, `baselineCatalogSha256`, `candidateCatalogSha256`, and derived `hasDrift` (also captures composite `catalogSha256` drift from union-only `--extra-sinks`).
    - `XrayDiffReport`: completeness regression status, unanalyzed counts, posture diff, `readinessDiffs`, `nonJvmFileCountEscalated`, `provenanceDiff`, `policyAudit: XrayPolicyAuditSummary? = null`, `appPackagePrefixes: List<String> = emptyList()` (preserving 12-arg, 14-arg, and 15-arg binary-compat constructors), added global gaps, candidate guarantee gaps, canonical `artifactDiffs`, `unchangedArtifactCount`, derived `hasReadinessRegression` / `hasEscalation` / `escalatedArtifactCount`, and `render(format)` / `toText()` / `toMarkdown()` / `toJson()` / `toSarif()`.
-3. **Dual-File Advisory Policy (`io.mazewall.sbob.core.XrayPolicy`, `internal/XrayPolicyLoader.kt`):**
+3. **Dual-File Advisory Policy (`dev.mazewall.sbob.core.XrayPolicy`, `internal/XrayPolicyLoader.kt`):**
    - Strictly separated from the raw lockfile/baseline (`xray-lock.json` / `sbob-xray-baseline.json`) and never weakens `SbobGenerator`. Parsed via `BoundedYamlConfigLoader.parseDocuments` (`NOFOLLOW_LINKS`, `MAX_POLICY_BYTES = 1 MiB`, strict UTF-8, single mapping doc, `version: 1`, strict key allowlists, non-blank control/BiDi-free `artifact`, `reason`, and `omitPaths` fields; fails closed with `ERR_INVALID_CONFIGURATION`).
    - `ignore` rules (`XrayPolicyIgnoreRule(artifactPattern, capabilities, reason)`) expand shorthands: `NET` → 5 `JVM_EFFECT_NET_*` effects, `FS` → `JVM_EFFECT_FS_READ` + `JVM_EFFECT_FS_WRITE_MUTATE`, `NATIVE` → `JVM_EFFECT_NATIVE_LIB_LOAD` + `JVM_EFFECT_FFI_DOWNCALL`, `EXEC` / `PROCESS` → `JVM_EFFECT_PROCESS_EXEC`, and `ENV` → `ENV_READ` (`XrayPolicyLoader.ENV_READ_CAPABILITY`), plus exact `JvmEffect` (prefixed or unprefixed) and exact `XrayRiskFlag` names.
    - `omitPaths` uses a linear, non-backtracking two-pointer `*` wildcard matcher to trim matching witness frames without stripping effects, `<clinit>` effects, risk flags, or guarantee gaps.
    - `XrayPolicyAuditSummary(suppressedCount, suppressedEntries, omittedWitnessCount)` records deduplicated `XrayPolicySuppressedEntry(artifactId, capability, reason)` transparency across Text, Markdown, JSON, SARIF, and GitHub summaries.
-4. **Diff Engine (`io.mazewall.sbob.core.XrayReportDiffer`):**
+4. **Diff Engine (`dev.mazewall.sbob.core.XrayReportDiffer`):**
    - `diff(baseline, candidate): XrayDiffReport`
    - `diffJsonFiles(baselinePath, candidatePath)`
    - `diffAgainstJar`, `diffAgainstDirectory`, `diffAgainstFiles(baselinePath, files, subjectName, options)`, `diffAgainstImage`, `diffAgainstRootfsDir` (returning `Pair<XrayReport, XrayDiffReport>`).
@@ -106,7 +106,7 @@ sbob xray-diff --baseline <json>
 
 ### 4.1 Gradle Task Contract (`:sbob:gradle-plugin`)
 
-`io.mazewall.sbob` registers `@CacheableTask` `xrayDiffSbob` (`XrayDiffSbobTask`, group `verification`) wired from `sbob.xray { ... }` (`XraySpec`):
+`dev.mazewall.sbob` registers `@CacheableTask` `xrayDiffSbob` (`XrayDiffSbobTask`, group `verification`) wired from `sbob.xray { ... }` (`XraySpec`):
 - Inputs: conditional lazy `runtimeClasspath` (plus optional CC-safe `includeAnnotationProcessors` and `includeCompileClasspath` toggles), resolved and fingerprinted as `@Classpath` only when no explicit input (`inputJar`, `scanDir`, `rootfsDir`, `imageArchive`, `ociLayoutDir`, `candidateFile`) is set. Phase 2 adds `entryClass` (`Property<String>`, `@Input`), `appPackages` (`ListProperty<String>`, `@Input`), `policyFile` (`RegularFileProperty`, `@InputFile`, `PathSensitivity.RELATIVE`), and `extraSinksFiles` (`ConfigurableFileCollection`, `@InputFiles`, `PathSensitivity.RELATIVE`, sorted deterministically inside `@TaskAction`). `targetJdkHome` is `@Internal` and fingerprinted via its `release` file SHA-256 and runtime layout markers (`lib/modules`, `jmods`, `jre/lib/rt.jar`) rather than snapshotting the entire JDK tree. Note: Gradle's `@InputDirectory` snapshotting on `rootfsDir` can fail on broken OS symlinks (see [proposal-sbob-dependency-xray.md](proposal-sbob-dependency-xray.md#56-gradle-plugin-integration-sbobgradle-plugin)).
 - Outputs & baseline: `baselineFile` defaults to `sbob-xray-baseline.json` (project dir); `diffJsonFile` and `diffMarkdownFile` default under `build/reports/sbob/xray/`; `diffSarifFile`, `diffTextFile`, `githubSummaryFile`, and `writeCandidateFile` are optional. All configured outputs (plus baseline distinctness and `candidateFile` collision checks) are validated up front before scanning or writing any file.
 - Flags: `failOnEscalation` defaults to `false` (matching `DiffSbobTask`); `updateBaseline` is wired from `-Psbob.xray.updateBaseline` (parsed strictly as trimmed case-insensitive `true` or `false`, failing with `IllegalArgumentException` otherwise) and `--update-baseline` (`@Option`). Combining `updateBaseline = true` with `failOnEscalation = true` fails closed with `ExitCode.ERR_INVALID_CONFIGURATION` (`18`).

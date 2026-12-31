@@ -170,7 +170,7 @@ static void test_v2(const char* manifest_path) {
             std::string("--sun-misc-unsafe-memory-access=allow"),
             std::string("--add-modules=ALL-MODULE-PATH"),
             std::string("--add-modules=java.base"),
-            std::string("--add-modules=io.mazewall.enforcer"),
+            std::string("--add-modules=dev.mazewall.enforcer"),
             std::string("--add-opens=java.base/sun.nio.fs=ALL-UNNAMED"),
             std::string("--module-path=/fixture/other.jar")}) {
         auto m_bad = m;
@@ -180,8 +180,8 @@ static void test_v2(const char* manifest_path) {
     }
     {
         auto m_opens = m;
-        m_opens.jvm_args.insert(m_opens.jvm_args.begin(), "--add-opens=java.base/sun.nio.fs=io.mazewall.enforcer");
-        m_opens.process_args.insert(m_opens.process_args.begin() + 1, "--add-opens=java.base/sun.nio.fs=io.mazewall.enforcer");
+        m_opens.jvm_args.insert(m_opens.jvm_args.begin(), "--add-opens=java.base/sun.nio.fs=dev.mazewall.enforcer");
+        m_opens.process_args.insert(m_opens.process_args.begin() + 1, "--add-opens=java.base/sun.nio.fs=dev.mazewall.enforcer");
         require(supports_protected_launch(m_opens));
     }
 

@@ -1,2 +1,2 @@
 org.springframework.context.ApplicationContextInitializer=\
-io.mazewall.sbob.spring.SbobAgentApplicationContextInitializer
+dev.mazewall.sbob.spring.SbobAgentApplicationContextInitializer

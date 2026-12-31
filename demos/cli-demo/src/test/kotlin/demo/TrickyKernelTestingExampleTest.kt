@@ -2,19 +2,19 @@
 
 package demo
 
-import io.mazewall.enforcer.api.MazewallExperimental
-import io.mazewall.testing.api.BarrierTimeoutException
-import io.mazewall.testing.api.FaultNotTriggeredException
-import io.mazewall.testing.api.IoBoundarySpec
-import io.mazewall.testing.api.KernelFaultErrno
-import io.mazewall.testing.api.MazewallAssertionError
-import io.mazewall.testing.api.NonBlockingSpec
-import io.mazewall.testing.api.OnUnsupportedPlatform
-import io.mazewall.testing.api.ProfilerAssertionError
-import io.mazewall.testing.api.SbobAssertionError
-import io.mazewall.testing.api.SbobEscapeAssertionError
-import io.mazewall.testing.api.SyscallFault
-import io.mazewall.testing.api.SyscallMatchers
+import dev.mazewall.enforcer.api.MazewallExperimental
+import dev.mazewall.testing.api.BarrierTimeoutException
+import dev.mazewall.testing.api.FaultNotTriggeredException
+import dev.mazewall.testing.api.IoBoundarySpec
+import dev.mazewall.testing.api.KernelFaultErrno
+import dev.mazewall.testing.api.MazewallAssertionError
+import dev.mazewall.testing.api.NonBlockingSpec
+import dev.mazewall.testing.api.OnUnsupportedPlatform
+import dev.mazewall.testing.api.ProfilerAssertionError
+import dev.mazewall.testing.api.SbobAssertionError
+import dev.mazewall.testing.api.SbobEscapeAssertionError
+import dev.mazewall.testing.api.SyscallFault
+import dev.mazewall.testing.api.SyscallMatchers
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

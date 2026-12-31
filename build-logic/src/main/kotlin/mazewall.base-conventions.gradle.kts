@@ -1,4 +1,4 @@
-import io.mazewall.build.BuildPolicy
+import dev.mazewall.build.BuildPolicy
 
 group = BuildPolicy.GROUP
 version = BuildPolicy.VERSION

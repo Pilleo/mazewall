@@ -1,10 +1,10 @@
 package consumer.portal;
 
-import io.mazewall.portal.IsolatedPortal;
-import io.mazewall.portal.PortalBlob;
-import io.mazewall.portal.PortalIsolateConfig;
-import io.mazewall.portal.PortalServiceHealth;
-import io.mazewall.portal.Portals;
+import dev.mazewall.portal.IsolatedPortal;
+import dev.mazewall.portal.PortalBlob;
+import dev.mazewall.portal.PortalIsolateConfig;
+import dev.mazewall.portal.PortalServiceHealth;
+import dev.mazewall.portal.Portals;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.HexFormat;

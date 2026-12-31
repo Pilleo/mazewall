@@ -1,0 +1,354 @@
+package dev.mazewall.ffi.enforcer.networking
+import dev.mazewall.enforcer.internal.supervisor.JvmVerdict
+import dev.mazewall.enforcer.internal.supervisor.SupervisorNotificationRouter
+import dev.mazewall.ffi.Layouts
+import dev.mazewall.ffi.NativeConstants
+import dev.mazewall.ffi.enforcer.SupervisorResponseLayout
+import dev.mazewall.ffi.enforcer.SupervisorResponseSegment
+import dev.mazewall.ffi.memory.ManagedSegment
+import dev.mazewall.ffi.memory.NativeArena
+import dev.mazewall.ffi.memory.PollFdSegment
+import dev.mazewall.ffi.memory.readByte
+import dev.mazewall.platform.engine.LinuxNative
+import dev.mazewall.platform.engine.NativeEngine
+import dev.mazewall.platform.fd.FdOwnership
+import dev.mazewall.platform.fd.FdState
+import dev.mazewall.platform.fd.FileDescriptor
+import dev.mazewall.platform.fd.FileDescriptorRole
+import dev.mazewall.platform.fd.ResourceRetirement
+import dev.mazewall.platform.fd.Retireable
+import dev.mazewall.platform.fd.close
+import dev.mazewall.platform.lifecycle.Deadline
+import dev.mazewall.platform.socket.NonblockingUnixStream
+import java.io.DataInputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.InterruptedIOException
+
+/**
+ * Encapsulates the FFM/Arena details and response structures for the Supervisor JVM Validation process.
+ * This class exposes a high-level safe interface to the enforcer packages, hiding MemorySegments and Arenas.
+ */
+internal class SupervisorValidationChannel(
+    private val socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+    private val native: NativeEngine,
+    private val timeoutMillis: Long = SupervisorInstallTimeout.configuredMillis(),
+) : Retireable {
+    private val arena: NativeArena
+    private val stopping = java.util.concurrent.atomic
+        .AtomicBoolean(false)
+    private var requestRead: RequestRead? = null
+
+    private sealed interface RequestRead {
+        data object Idle : RequestRead
+
+        data class Receiving(
+            val deadline: Deadline,
+        ) : RequestRead
+    }
+
+    private class AllocatedBuffers(
+        val singleByteInput: ManagedSegment,
+        val bulkInput: ManagedSegment,
+        val pollFd: PollFdSegment,
+        val responseSegment: SupervisorResponseSegment,
+    )
+
+    private val singleByteInput: ManagedSegment
+    private val bulkInput: ManagedSegment
+    private val pollFd: PollFdSegment
+    private val responseSegment: SupervisorResponseSegment
+
+    init {
+        val (allocatedArena, buffers) =
+            ResourceRetirement.runWithFailureRollback(
+                action = {
+                    configureSocketNonblocking()
+                    // SUPPRESSION-RATIONALE: [ownership-transfer] Owned by SupervisorValidationChannel.arena and closed in close().
+                    @Suppress("MissingUseCall")
+                    val sharedArena = NativeArena.ofShared()
+                    val allocated =
+                        ResourceRetirement.runWithRollback(
+                            action = {
+                                val singleByte = sharedArena.allocate(1)
+                                val bulk = sharedArena.allocate(INPUT_BUFFER_SIZE.toLong())
+                                val poll =
+                                    PollFdSegment.of(sharedArena.allocate(Layouts.POLLFD)).apply {
+                                        setFd(socketFd.value)
+                                        setEvents(NativeConstants.POLLIN)
+                                    }
+                                val response = with(sharedArena) { SupervisorResponseSegment.allocate() }
+                                AllocatedBuffers(singleByte, bulk, poll, response)
+                            },
+                            rollback = sharedArena::close,
+                        )
+                    sharedArena to allocated
+                },
+                rollback = {
+                    attempt { socketFd.close(native.fileSystem) }
+                },
+            )
+        arena = allocatedArena
+        singleByteInput = buffers.singleByteInput
+        bulkInput = buffers.bulkInput
+        pollFd = buffers.pollFd
+        responseSegment = buffers.responseSegment
+    }
+
+    public val inputStream: InputStream = object : InputStream() {
+        override fun read(): Int {
+            return readBounded(singleByteInput, 1) { singleByteInput.readByte(0).toInt() and 0xff }
+        }
+
+        override fun read(
+            bytes: ByteArray,
+            offset: Int,
+            length: Int,
+        ): Int {
+            java.util.Objects.checkFromIndexSize(offset, length, bytes.size)
+            if (length == 0) return 0
+            val count = minOf(length, INPUT_BUFFER_SIZE).toLong()
+            return readBounded(bulkInput, count) { read ->
+                dev.mazewall.ffi.memory.ManagedSegment
+                    .copy(bulkInput, 0, bytes, offset, read.toInt())
+                read.toInt()
+            }
+        }
+    }
+
+    /** Requests reactor-owned cleanup without closing an arena under an active native read. */
+    internal fun requestStop() {
+        stopping.set(true)
+    }
+
+    internal fun <T> readRequest(
+        input: DataInputStream,
+        decode: (DataInputStream) -> T,
+    ): T? {
+        check(requestRead == null && input.markSupported())
+        input.mark(1)
+        requestRead = RequestRead.Idle
+        try {
+            if (input.read() < 0) return null
+            requestRead = RequestRead.Receiving(Deadline.afterMillis(timeoutMillis))
+            input.reset()
+            return decode(input)
+        } finally {
+            requestRead = null
+        }
+    }
+
+    private fun readBounded(
+        buffer: dev.mazewall.ffi.memory.ManagedSegment,
+        count: Long,
+        decode: (Long) -> Int,
+    ): Int {
+        val deadline = when (val phase = requestRead) {
+            RequestRead.Idle -> null
+            is RequestRead.Receiving -> phase.deadline
+            null -> Deadline.afterMillis(timeoutMillis)
+        }
+        while (true) {
+            awaitReady(NativeConstants.POLLIN, deadline)
+            when (val result = native.memory.read(socketFd, buffer, count)) {
+                is LinuxNative.SyscallResult.Success -> {
+                    if (result.value < 0 || result.value > count) throw IOException("invalid validation read ${result.value}")
+                    return if (result.value == 0L) -1 else decode(result.value)
+                }
+                is LinuxNative.SyscallResult.Error -> when (result.errno) {
+                    NativeConstants.EINTR, NativeConstants.EAGAIN -> Unit
+                    else -> throw IOException("validation read errno=${result.errno}")
+                }
+            }
+        }
+    }
+
+    private fun configureSocketNonblocking() {
+        val result = NonblockingUnixStream.setNonblocking(native.raw, socketFd)
+        if (result is LinuxNative.SyscallResult.Error) {
+            throw java.io.IOException("validation fcntl nonblocking errno=${result.errno}")
+        }
+    }
+
+    public fun sendResponse(
+        id: Long,
+        decision: Byte,
+        errorNr: Int,
+        path: String? = null,
+    ) {
+        sendResponse(
+            id,
+            SupervisorNotificationRouter.parseJvmVerdict(decision.toInt(), errorNr),
+            path,
+        )
+    }
+
+    internal fun sendResponse(
+        id: Long,
+        verdict: JvmVerdict,
+        path: String? = null,
+    ) {
+        val resp = SupervisorResponseSegment.of(responseSegment.managed)
+        resp.setId(id)
+        resp.setDecision(verdict.toWire().toByte())
+        val errorNr = when (verdict) {
+            is JvmVerdict.Deny -> verdict.errorNr
+            is JvmVerdict.Allow, is JvmVerdict.InjectFd -> 0
+        }
+        resp.setErrorNr(errorNr)
+        resp.setPath(path)
+        writeFully(responseSegment.managed, SupervisorResponseLayout.SIZE)
+    }
+
+    private fun writeFully(
+        buf: dev.mazewall.ffi.memory.ManagedSegment,
+        total: Long,
+    ) {
+        val deadline = Deadline.afterMillis(timeoutMillis)
+        var written = 0L
+        while (written < total) {
+            awaitReady(NativeConstants.POLLOUT, deadline)
+            val remaining = total - written
+            when (val res = native.memory.write(socketFd, buf.asSlice(written, remaining), remaining)) {
+                is LinuxNative.SyscallResult.Error<*> -> when (res.errno) {
+                    NativeConstants.EINTR, NativeConstants.EAGAIN -> Unit
+                    else -> throw java.io.IOException("Supervisor validation write failed errno=${res.errno}")
+                }
+                is LinuxNative.SyscallResult.Success -> {
+                    if (res.value <= 0 || res.value > remaining) {
+                        throw java.io.IOException("Supervisor validation short write ${res.value}")
+                    }
+                    written += res.value
+                }
+            }
+        }
+    }
+
+    private fun awaitReady(
+        event: Short,
+        deadline: Deadline?,
+    ) {
+        while (true) {
+            when (val outcome = pollOnce(event, deadline)) {
+                ValidationPollOutcome.Ready -> return
+                ValidationPollOutcome.Retry -> Unit
+                is ValidationPollOutcome.Failure -> throw outcome.toException()
+            }
+        }
+    }
+
+    private fun pollOnce(
+        event: Short,
+        deadline: Deadline?,
+    ): ValidationPollOutcome {
+        val preflightFailure = checkWaitPreflight()
+        if (preflightFailure != null) return preflightFailure
+        val remaining = deadline?.remainingMillis()
+        val pollTimeout = computePollTimeout(remaining) ?: return ValidationPollOutcome.Failure.TimedOut
+        pollFd.setEvents(event)
+        pollFd.setRevents(0)
+        val result = native.raw.poll(pollFd.managed, 1, pollTimeout)
+        return classifyPollResult(result, pollFd.getRevents().toInt(), event, pollTimeout, remaining)
+    }
+
+    private fun checkWaitPreflight(): ValidationPollOutcome.Failure? =
+        when {
+            stopping.get() -> ValidationPollOutcome.Failure.OwnerTerminated
+            Thread.currentThread().isInterrupted -> {
+                Thread.currentThread().interrupt()
+                ValidationPollOutcome.Failure.Interrupted
+            }
+            else -> null
+        }
+
+    internal sealed interface ValidationPollOutcome {
+        data object Ready : ValidationPollOutcome
+
+        data object Retry : ValidationPollOutcome
+
+        sealed interface Failure : ValidationPollOutcome {
+            fun toException(): IOException
+
+            data object OwnerTerminated : Failure {
+                override fun toException(): IOException = IOException("supervisor installation owner terminated")
+            }
+
+            data object Interrupted : Failure {
+                override fun toException(): IOException = InterruptedIOException("validation readiness interrupted")
+            }
+
+            data object TimedOut : Failure {
+                override fun toException(): IOException = IOException("supervisor validation readiness timed out")
+            }
+
+            data object PeerClosed : Failure {
+                override fun toException(): IOException = IOException("validation peer closed during readiness wait")
+            }
+
+            data class PollError(
+                val errno: Int,
+            ) : Failure {
+                override fun toException(): IOException = IOException("validation poll errno=$errno")
+            }
+        }
+    }
+
+    override fun retire() {
+        try {
+            native.fileSystem.close(socketFd).getOrThrow("close validation socket")
+        } finally {
+            arena.close()
+        }
+    }
+
+    internal companion object {
+        private const val STOP_CHECK_INTERVAL_MILLIS = 100
+        private const val INPUT_BUFFER_SIZE = 8192
+
+        internal fun computePollTimeout(remaining: Int?): Int? =
+            when {
+                remaining == null -> STOP_CHECK_INTERVAL_MILLIS
+                remaining <= 0 -> null
+                else -> minOf(remaining, STOP_CHECK_INTERVAL_MILLIS)
+            }
+
+        internal fun classifyPollResult(
+            result: LinuxNative.SyscallResult<Long, *>,
+            reventsRaw: Int,
+            expectedEvent: Short,
+            pollTimeout: Int,
+            remaining: Int?,
+        ): ValidationPollOutcome =
+            when (result) {
+                is LinuxNative.SyscallResult.Success ->
+                    classifyPollSuccess(result.value, reventsRaw, expectedEvent, pollTimeout, remaining)
+                is LinuxNative.SyscallResult.Error ->
+                    if (result.errno == NativeConstants.EINTR) {
+                        ValidationPollOutcome.Retry
+                    } else {
+                        ValidationPollOutcome.Failure.PollError(result.errno)
+                    }
+            }
+
+        private fun classifyPollSuccess(
+            readyCount: Long,
+            reventsRaw: Int,
+            expectedEvent: Short,
+            pollTimeout: Int,
+            remaining: Int?,
+        ): ValidationPollOutcome {
+            if (readyCount == 0L) {
+                return if (pollTimeout == remaining) {
+                    ValidationPollOutcome.Failure.TimedOut
+                } else {
+                    ValidationPollOutcome.Retry
+                }
+            }
+            return if (NonblockingUnixStream.isPollEventReady(reventsRaw, expectedEvent)) {
+                ValidationPollOutcome.Ready
+            } else {
+                ValidationPollOutcome.Failure.PeerClosed
+            }
+        }
+    }
+}

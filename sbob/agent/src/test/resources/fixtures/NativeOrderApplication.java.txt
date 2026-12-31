@@ -1,6 +1,6 @@
 package com.acme.orders;
 
-import io.mazewall.sbob.runtime.NativeLibraryLoadGuard;
+import dev.mazewall.sbob.runtime.NativeLibraryLoadGuard;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;

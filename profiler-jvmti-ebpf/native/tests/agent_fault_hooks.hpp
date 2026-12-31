@@ -202,7 +202,7 @@ inline void JNICALL on_class_prepare(jvmtiEnv* jvmti, JNIEnv* env, jthread, jcla
     }
     const bool is_probe_class = std::strcmp(
         signature,
-        "Lio/mazewall/profiler/jvmtiebpf/stress/TierESharedOpenatOracleWorkload;") == 0;
+        "Ldev/mazewall/profiler/jvmtiebpf/stress/TierESharedOpenatOracleWorkload;") == 0;
     (void)jvmti->Deallocate(reinterpret_cast<unsigned char*>(signature));
     if (!is_probe_class) return;
     const auto method = env->GetStaticMethodID(klass, "callbackSuppressionProbe", "()V");

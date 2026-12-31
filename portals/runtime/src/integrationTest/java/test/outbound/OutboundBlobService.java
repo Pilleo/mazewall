@@ -1,6 +1,6 @@
 package test.outbound;
 
-import io.mazewall.portal.PortalBlob;
+import dev.mazewall.portal.PortalBlob;
 
 public interface OutboundBlobService {
     PortalBlob produceBytes(int size, int seed);

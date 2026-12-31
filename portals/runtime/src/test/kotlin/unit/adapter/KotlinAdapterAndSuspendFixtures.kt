@@ -108,7 +108,7 @@ public class AdaptedServiceImpl : AdaptedService {
     override fun echoEnvelope(envelope: AdaptedEnvelope): AdaptedEnvelope = envelope
 }
 
-public class PublicThirdPartyAdapter : io.mazewall.portal.PortalTypeAdapter<ThirdPartyValue, WireRecord> {
+public class PublicThirdPartyAdapter : dev.mazewall.portal.PortalTypeAdapter<ThirdPartyValue, WireRecord> {
     override val id: String = "public-third-party-v1"
     override val externalType: Class<ThirdPartyValue> = ThirdPartyValue::class.java
     override val wireType: Class<WireRecord> = WireRecord::class.java

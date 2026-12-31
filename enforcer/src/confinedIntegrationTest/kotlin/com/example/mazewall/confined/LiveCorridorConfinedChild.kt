@@ -1,20 +1,20 @@
-@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+@file:OptIn(dev.mazewall.enforcer.api.MazewallExperimental::class)
 
 package com.example.mazewall.confined
 
 import com.example.mazewall.conformance.CanonicalCorridorWorkload
-import io.mazewall.enforcer.api.CanonicalPolicyArtifact
-import io.mazewall.enforcer.api.OperationAdapter
-import io.mazewall.enforcer.api.OperationBinding
-import io.mazewall.enforcer.api.OperationPolicyDocument
-import io.mazewall.enforcer.api.ReviewedOperationArtifact
-import io.mazewall.enforcer.api.TrustedPolicyReview
-import io.mazewall.enforcer.api.WorkerPolicyBuilder
-import io.mazewall.enforcer.api.execution.DomainLimits
-import io.mazewall.enforcer.api.execution.DrainReport
-import io.mazewall.enforcer.api.execution.LiveCorridorBootstrap
-import io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionStatus
-import io.mazewall.enforcer.api.execution.PreparedOperationResources
+import dev.mazewall.enforcer.api.CanonicalPolicyArtifact
+import dev.mazewall.enforcer.api.OperationAdapter
+import dev.mazewall.enforcer.api.OperationBinding
+import dev.mazewall.enforcer.api.OperationPolicyDocument
+import dev.mazewall.enforcer.api.ReviewedOperationArtifact
+import dev.mazewall.enforcer.api.TrustedPolicyReview
+import dev.mazewall.enforcer.api.WorkerPolicyBuilder
+import dev.mazewall.enforcer.api.execution.DomainLimits
+import dev.mazewall.enforcer.api.execution.DrainReport
+import dev.mazewall.enforcer.api.execution.LiveCorridorBootstrap
+import dev.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionStatus
+import dev.mazewall.enforcer.api.execution.PreparedOperationResources
 import java.io.ByteArrayOutputStream
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -45,10 +45,10 @@ object LiveCorridorConfinedChild {
 
         // Confirm untrusted -cp code runs in unnamed module with zero FFM/internal access.
         check(!LiveCorridorConfinedChild::class.java.module.isNamed) { "app child must run in unnamed module" }
-        check(io.mazewall.enforcer.api.ProcessLockdown::class.java.module.name == "io.mazewall.enforcer") { "enforcer must run in io.mazewall.enforcer module" }
+        check(dev.mazewall.enforcer.api.ProcessLockdown::class.java.module.name == "dev.mazewall.enforcer") { "enforcer must run in dev.mazewall.enforcer module" }
         check(
-            io.mazewall.platform.syscall.Arch::class.java.module.name == "io.mazewall.platform",
-        ) { "platform must run in io.mazewall.platform module" }
+            dev.mazewall.platform.syscall.Arch::class.java.module.name == "dev.mazewall.platform",
+        ) { "platform must run in dev.mazewall.platform module" }
         assertUntrustedBoundariesBlocked()
         println("MODE_B_JPMS_FFM_BOUNDARY_OK")
 
@@ -174,15 +174,15 @@ object LiveCorridorConfinedChild {
             Linker.nativeLinker().downcallHandle(FunctionDescriptor.ofVoid())
             throw AssertionError("untrusted -cp code must not obtain FFM downcallHandle")
         } catch (_: IllegalCallerException) {
-            // Expected under --enable-native-access=io.mazewall.platform --illegal-native-access=deny
+            // Expected under --enable-native-access=dev.mazewall.platform --illegal-native-access=deny
         }
         val appModule = LiveCorridorConfinedChild::class.java.module
-        val platformModule = io.mazewall.platform.syscall.Arch::class.java.module
-        check(!platformModule.isExported("io.mazewall.ffi.internal", appModule)) {
-            "untrusted -cp code must not access io.mazewall.ffi.internal (exported)"
+        val platformModule = dev.mazewall.platform.syscall.Arch::class.java.module
+        check(!platformModule.isExported("dev.mazewall.ffi.internal", appModule)) {
+            "untrusted -cp code must not access dev.mazewall.ffi.internal (exported)"
         }
-        check(!platformModule.isOpen("io.mazewall.ffi.internal", appModule)) {
-            "untrusted -cp code must not access io.mazewall.ffi.internal (opened)"
+        check(!platformModule.isOpen("dev.mazewall.ffi.internal", appModule)) {
+            "untrusted -cp code must not access dev.mazewall.ffi.internal (opened)"
         }
     }
 }

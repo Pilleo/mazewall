@@ -2,13 +2,13 @@ import java.time.Duration
 
 plugins {
     id 'java'
-    id 'io.mazewall.portal.codegen'
+    id 'dev.mazewall.portal.codegen'
 }
 
 repositories {
     exclusiveContent {
         forRepository { maven { url = uri('../../../build/portal-reconstruction-repository') } }
-        filter { includeGroup('io.mazewall') }
+        filter { includeGroup('dev.mazewall') }
     }
     def isCi = providers.environmentVariable('CI').orNull?.equalsIgnoreCase('true') ||
         providers.environmentVariable('GITHUB_ACTIONS').orNull?.equalsIgnoreCase('true')
@@ -33,7 +33,7 @@ java {
 portalCodegen.services.register('person-parser') {
     contractName.set('fixture.PersonParser')
     implementationName.set('fixture.PersonParserWorker')
-    instanceMode.set(io.mazewall.portal.PortalInstanceMode.STATELESS)
+    instanceMode.set(dev.mazewall.portal.PortalInstanceMode.STATELESS)
     policyProfile.set('portal-compute')
 }
 
@@ -41,7 +41,7 @@ def micronautBom = 'io.micronaut:micronaut-core-bom:4.9.8'
 def serdeJackson = 'io.micronaut.serde:micronaut-serde-jackson:2.15.1'
 
 dependencies {
-    portalApiImplementation 'io.mazewall:portals-runtime:0.1.0-SNAPSHOT'
+    portalApiImplementation 'dev.mazewall:portals-runtime:0.1.0-SNAPSHOT'
     portalWorkerImplementation platform(micronautBom)
     portalWorkerImplementation serdeJackson
     portalWorkerAnnotationProcessor 'io.micronaut:micronaut-inject-java:4.9.8'

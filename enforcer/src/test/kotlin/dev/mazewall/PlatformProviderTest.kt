@@ -1,0 +1,128 @@
+package dev.mazewall.enforcer.api
+
+import dev.mazewall.enforcer.api.*
+import dev.mazewall.platform.engine.*
+import dev.mazewall.platform.fd.*
+import dev.mazewall.platform.lifecycle.*
+import dev.mazewall.platform.process.*
+import dev.mazewall.platform.socket.*
+import dev.mazewall.platform.syscall.*
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.parallel.Isolated
+import kotlin.test.*
+
+@Isolated
+class PlatformProviderTest {
+    @AfterEach
+    fun tearDown() {
+        Platform.resetToDefault()
+    }
+
+    @Test
+    fun `isLinux returns true when provider says so`() {
+        val mock = MockPlatformProvider()
+        mock.mockOsName = "Linux"
+        assertTrue(Platform.isLinux(mock))
+    }
+
+    @Test
+    fun `isLinux returns false for Windows`() {
+        val mock = MockPlatformProvider()
+        mock.mockOsName = "Windows 11"
+        assertFalse(Platform.isLinux(mock))
+    }
+
+    @Test
+    fun `diagnose uses provider values`() {
+        val mock = MockPlatformProvider()
+        mock.mockOsName = "MockOS"
+        mock.mockOsVersion = "1.2.3"
+        mock.mockOsArch = "mock-arch"
+        mock.mockNoNewPrivsEnabled = true
+        mock.mockSeccompMode = SeccompMode.Filter
+        mock.mockYamaPtraceScope = YamaPtraceScope.AdminOnly
+        mock.mockLandlockAbiVersion = 4
+        mock.mockContainer = true
+
+        val d = Platform.diagnose(mock)
+
+        assertEquals("MockOS", d.osName)
+        assertEquals("1.2.3", d.osVersion)
+        assertEquals("mock-arch", d.osArch)
+        assertEquals(true, d.isNoNewPrivsEnabled)
+        assertEquals(SeccompMode.Filter, d.seccompMode)
+        assertEquals(YamaPtraceScope.AdminOnly, d.yamaPtraceScope)
+        assertEquals(4, d.features.landlockAbiVersion)
+        assertEquals(true, d.isContainer)
+        assertFalse(d.isLinux)
+    }
+
+    @Test
+    fun `isSupported returns false if sanity check fails`() {
+        val mock = MockPlatformProvider()
+        mock.mockOsName = "Linux"
+        mock.mockKernelSeccompSupport = true
+        // Sanity check fails (returns success instead of expected EINVAL)
+        mock.mockSeccompSanityCheckResult = LinuxNative.SyscallResult.Success(0L)
+
+        assertFalse(Platform.isSupported(mock))
+    }
+
+    @Test
+    fun `isSupported returns false if no kernel support`() {
+        val mock = MockPlatformProvider()
+        mock.mockOsName = "Linux"
+        mock.mockKernelSeccompSupport = false
+
+        assertFalse(Platform.isSupported(mock))
+    }
+
+    @Test
+    fun `featureMatrix resolves correctly from provider`() {
+        val mock = MockPlatformProvider()
+        mock.mockKernelSeccompSupport = true
+        mock.mockSeccompTsyncSupported = true
+        mock.mockSeccompUserNotifSupported = false
+        mock.mockLandlockAbiVersion = 5
+
+        val matrix = Platform.featureMatrix(mock)
+
+        assertTrue(matrix.seccompSupported)
+        assertTrue(matrix.seccompTsyncSupported)
+        assertFalse(matrix.seccompUserNotifSupported)
+        assertEquals(5, matrix.landlockAbiVersion)
+        assertTrue(matrix.landlockSupported)
+        assertFalse(matrix.landlockTsyncSupported) // Needs ABI 8
+    }
+
+    @Test
+    fun `legacy provider receives typed Landlock capability by default`() {
+        val legacyProvider = MockPlatformProvider().apply { mockLandlockAbiVersion = 7 }
+
+        assertEquals(KernelCapability.Available(7), legacyProvider.getLandlockCapability())
+
+        legacyProvider.mockLandlockAbiVersion = 0
+        assertEquals(KernelCapability.Unsupported, legacyProvider.getLandlockCapability())
+    }
+
+    @Test
+    fun `assessment uses cached typed capability instead of reconstructing it from ABI zero`() {
+        val provider =
+            object : MockPlatformProvider() {
+                override fun getLandlockCapability(): KernelCapability<Int> = KernelCapability.Rejected(dev.mazewall.ffi.NativeConstants.EPERM)
+            }
+        Platform.setProvider(provider)
+
+        assertEquals(0, Platform.featureMatrix.landlockAbiVersion)
+
+        val policy = WorkerPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .allowFsRead("/tmp")
+            .build()
+        val assessment = InstallationAssessor.assess(policy.definition, processWide = false)
+
+        assertContains(assessment.blockingReasons, "landlock capability rejected with errno 1")
+    }
+}

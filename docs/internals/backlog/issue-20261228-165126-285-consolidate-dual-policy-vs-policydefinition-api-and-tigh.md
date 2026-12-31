@@ -5,10 +5,10 @@ status: "open"
 dependencies: []
 component: "enforcer"
 target_files:
-  - "enforcer/src/main/kotlin/io/mazewall/enforcer/api/Policy.kt"
-  - "enforcer/src/main/kotlin/io/mazewall/enforcer/api/PolicyDefinition.kt"
-  - "enforcer/src/main/kotlin/io/mazewall/enforcer/api/InstallationReceipt.kt"
-  - "enforcer/src/main/kotlin/io/mazewall/enforcer/api/SealedProcessSpawner.kt"
+  - "enforcer/src/main/kotlin/dev/mazewall/enforcer/api/Policy.kt"
+  - "enforcer/src/main/kotlin/dev/mazewall/enforcer/api/PolicyDefinition.kt"
+  - "enforcer/src/main/kotlin/dev/mazewall/enforcer/api/InstallationReceipt.kt"
+  - "enforcer/src/main/kotlin/dev/mazewall/enforcer/api/SealedProcessSpawner.kt"
 target_symbols:
   - "Policy"
   - "PolicyDefinition"

@@ -1,10 +1,10 @@
 package demo.vulnapp.config
 
-import io.mazewall.profiler.api.BillOfBehavior
-import io.mazewall.profiler.api.MazewallProfiler
-import io.mazewall.profiler.api.ProfiledExecutor
-import io.mazewall.profiler.api.ProfilingCoverage
-import io.mazewall.profiler.api.ProfilingResult
+import dev.mazewall.profiler.api.BillOfBehavior
+import dev.mazewall.profiler.api.MazewallProfiler
+import dev.mazewall.profiler.api.ProfiledExecutor
+import dev.mazewall.profiler.api.ProfilingCoverage
+import dev.mazewall.profiler.api.ProfilingResult
 import jakarta.annotation.PreDestroy
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.stereotype.Component

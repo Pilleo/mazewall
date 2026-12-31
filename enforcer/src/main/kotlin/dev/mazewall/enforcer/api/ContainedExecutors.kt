@@ -1,0 +1,732 @@
+package dev.mazewall.enforcer.api
+
+import dev.mazewall.enforcer.diagnostics.MazewallEvents
+import dev.mazewall.enforcer.diagnostics.requirePlatformThread
+import dev.mazewall.enforcer.engine.FilterInstallationPlanner
+import dev.mazewall.enforcer.state.CetThreadProof
+import dev.mazewall.enforcer.state.ContainerState
+import dev.mazewall.enforcer.state.ContainmentRegistryEffect
+import dev.mazewall.enforcer.state.ContainmentRegistryEffectInterpreter
+import dev.mazewall.enforcer.state.ContainmentStateRegistry
+import dev.mazewall.enforcer.state.InstallationEvidence
+import dev.mazewall.landlock.Landlock
+import dev.mazewall.landlock.LandlockIpcScope
+import dev.mazewall.landlock.toFailure
+import dev.mazewall.platform.MazewallException
+import dev.mazewall.platform.engine.LinuxNative
+import dev.mazewall.platform.fd.retireAfter
+import dev.mazewall.platform.lifecycle.SandboxedPath
+import dev.mazewall.platform.lifecycle.isUnderAny
+import dev.mazewall.platform.lifecycle.resolveReal
+import dev.mazewall.platform.seccomp.SyscallProbeMatrix
+import dev.mazewall.platform.syscall.SeccompAction
+import dev.mazewall.platform.syscall.Syscall
+import dev.mazewall.seccomp.PureJavaBpfEngine
+import java.util.concurrent.ExecutorService
+import java.util.logging.Logger
+
+// @ref: docs/architecture/security-model.md — Shared-memory ACE escape threat model, Tier 1/Tier 2 boundary definitions
+// @ref: docs/architecture/enforcer-bpf.md — Filter installation ordering (Landlock before Seccomp), TSYNC semantics
+
+/**
+ * Explicit permanent process/thread installation, assessment and violation detection.
+ * Synchronous application work uses [dev.mazewall.enforcer.api.execution.ManagedRuntime]
+ * preparation and owned Callable invocations. Closing a receipt releases registration, never filters.
+ *
+ * ARCHITECTURAL INVARIANT: Container state is maintained via immutable [ContainerState] objects,
+ * which are updated atomically via [ContainmentStateRegistry]. This ensures
+ * that the library has a consistent and race-free view of the active sandbox configuration
+ * during concurrent or nested filter installations.
+ *
+ * ### Thread Safety & Global Policies
+ * Modifying process-wide global security policies (e.g., via [installOnProcess]) while
+ * asynchronous contained workers are active, executing tasks,
+ * or undergoing shutdown is unsupported. Doing so can cause late-running tasks in the queue to
+ * resolve an inconsistent security state because global state transitions and per-task filter
+ * installations may interleave unpredictably. All global policies should be fully installed
+ * before preparing or running asynchronous contained workers.
+ *
+ * ### Signal Mask Inheritance Warning
+ * When using thread installations with policies that configure `SeccompAction.ACT_TRAP`, the seccomp
+ * filter relies on the kernel delivering `SIGSYS` to the violating thread. Standard JVM thread pools
+ * (such as [ExecutorService]) do not automatically reset POSIX signal masks (`sigprocmask`) or alternate
+ * signal stacks (`sigaltstack`) when reusing threads. If a previous uncontained task executing native code (JNI/FFM)
+ * blocked `SIGSYS` or corrupted the signal stack, a subsequently contained task on that same carrier thread
+ * will not receive `SIGSYS` when it violates the seccomp policy, defeating `ACT_TRAP` actions.
+ * Therefore, `ACT_TRAP` is unreliable in environments where native libraries might modify thread signal masks.
+ * For guaranteed immediate enforcement in such environments, prefer process- or thread-killing actions like
+ * `ACT_KILL_PROCESS` or `ACT_KILL_THREAD`.
+ *
+ * Furthermore, when a new thread is spawned by an [ExecutorService], it inherits the signal mask of its parent.
+ * If the seccomp filter restricts `rt_sigprocmask`, the new thread might be permanently trapped with blocked signals.
+ * To prevent unkillable threads or missed interruptions (e.g. `Thread.interrupt()` failing to wake up blocked I/O calls),
+ * policies should ideally allow `rt_sigprocmask` and `rt_sigaction` for standard JVM thread management.
+ * Note that `BpfFilter.getJvmCriticalNrs` explicitly and unconditionally whitelists `rt_sigprocmask`, `rt_sigaction`, and
+ * `rt_sigreturn` to protect against this failure mode.
+ */
+public object ContainedExecutors {
+    private val logger = Logger.getLogger(ContainedExecutors::class.java.name)
+
+    init {
+        // Pre-load exception-related classes to avoid NoClassDefFoundError when classloading under active seccomp
+        val classNames = listOf(
+            ContainmentViolationDetector::class.java.name,
+            ContainmentViolationException::class.java.name,
+            "dev.mazewall.platform.fd.FailureBoundary",
+            dev.mazewall.enforcer.api.Platform.FallbackBehavior::class.java.name,
+            dev.mazewall.enforcer.api.InstallationReceipt::class.java.name,
+            // Receipt deltas and partial-failure reporting must resolve before class reads can be denied.
+            InstallationProgress::class.java.name,
+            PartialInstallationException::class.java.name,
+            ContainmentRegistryEffect.LandlockApplied::class.java.name,
+            ContainmentRegistryEffect.SeccompInstalled::class.java.name,
+            ContainmentRegistryEffect.EngineStateUpdated::class.java.name,
+            ContainmentRegistryEffect.InstallationFailed::class.java.name,
+            ContainmentRegistryEffect.CetLocked::class.java.name,
+            ContainmentRegistryEffectInterpreter::class.java.name,
+            InstallationEvidence::class.java.name,
+            CetThreadProof::class.java.name,
+            CetOutcome::class.java.name,
+            // Post-Landlock install/cleanup/transition types must resolve before Landlock denies class reads.
+            dev.mazewall.landlock.LandlockState::class.java.name,
+            dev.mazewall.landlock.LandlockState.Applied::class.java.name,
+            dev.mazewall.landlock.LandlockState.Failed::class.java.name,
+            dev.mazewall.landlock.LandlockRestrictOutcome::class.java.name,
+            dev.mazewall.landlock.LandlockRestrictOutcome.Ok::class.java.name,
+            dev.mazewall.landlock.LandlockRestrictOutcome.Err::class.java.name,
+            dev.mazewall.landlock.LandlockApplyResult::class.java.name,
+            dev.mazewall.landlock.LandlockApplyResult.Applied::class.java.name,
+            dev.mazewall.landlock.LandlockApplyResult.Bypassed::class.java.name,
+            dev.mazewall.landlock.LandlockApplyResult.Rejected::class.java.name,
+            "dev.mazewall.landlock.LandlockApplyResultKt",
+            "dev.mazewall.landlock.LandlockKt",
+            dev.mazewall.platform.fd.ResourceRetirement::class.java.name,
+            dev.mazewall.platform.fd.CleanupFailures::class.java.name,
+            LandlockStep::class.java.name,
+            LandlockStep.Applied::class.java.name,
+            LandlockStep.Unchanged::class.java.name,
+            LandlockStep.Bypassed::class.java.name,
+            ContainedExecutorSeccompInstaller::class.java.name,
+            InstallationScoping.Legacy::class.java.name,
+            InstallationScoping.Live::class.java.name,
+            // Post-install self-verification must be resolvable BEFORE any restrictive filter
+            // exists: under a jvmFloor-style policy, reading build/classes/** afterwards is
+            // denied and manifests as NoClassDefFoundError (issue-20260823-172003).
+            dev.mazewall.seccomp.InstallSelfVerifier::class.java.name,
+            dev.mazewall.seccomp.InstallSelfVerifier.SelfVerificationException::class.java.name,
+            dev.mazewall.platform.seccomp.BpfSimulator::class.java.name,
+            dev.mazewall.platform.seccomp.SyscallProbeMatrix::class.java.name,
+            // Self-verification result emission touches the diagnostics SPI post-install.
+            dev.mazewall.enforcer.diagnostics.MazewallEvents::class.java.name,
+            dev.mazewall.enforcer.diagnostics.MazewallEvents.LandlockApplied::class.java.name,
+            dev.mazewall.enforcer.diagnostics.MazewallEvents.FallbackEngaged::class.java.name,
+            dev.mazewall.enforcer.diagnostics.MazewallEvents.CetOutcome::class.java.name,
+            dev.mazewall.enforcer.diagnostics.MazewallEvents.SelfVerificationResult::class.java.name,
+            TcpPortPolicy::class.java.name,
+            TcpPortPolicy.Unrestricted::class.java.name,
+            TcpPortPolicy.AllowPorts::class.java.name,
+            MazewallException::class.java.name,
+            UnsupportedKernelFeatureException::class.java.name,
+        )
+        for (name in classNames) {
+            try {
+                Class.forName(name)
+            } catch (e: ClassNotFoundException) {
+                throw IllegalStateException("Failed to preload $name before Seccomp installation", e)
+            } catch (e: LinkageError) {
+                throw IllegalStateException("Failed to link $name before Seccomp installation", e)
+            }
+        }
+        // Warm the self-verification transitive closure (method-level, not just Class objects):
+        // lazy JVM/Kotlin machinery must be resolved BEFORE containment makes class reads
+        // unreliable (issue-20260823-172003).
+        try {
+            dev.mazewall.seccomp.InstallSelfVerifier
+                .warmup()
+        } catch (e: IllegalStateException) {
+            throw IllegalStateException("Failed to warm self-verification before Seccomp installation", e)
+        } catch (e: MazewallException) {
+            throw IllegalStateException("Failed to warm self-verification before Seccomp installation", e)
+        }
+    }
+
+    /**
+     * Installs the given policies onto the current thread immediately.
+     */
+    public fun installOnCurrentThread(vararg policies: Policy<*, Uncompiled>): dev.mazewall.enforcer.api.InstallationReceipt {
+        val combined = PolicyDefinition.combineAllClaimingScope(policies.map { it.definition })
+        return installOnCurrentThread(combined)
+    }
+
+    public fun installOnCurrentThread(
+        policy: Policy<*, Uncompiled>,
+        scopingPolicy: StacktraceScopingPolicy,
+    ): dev.mazewall.enforcer.api.InstallationReceipt {
+        return installOnCurrentThread(policy.definition, scopingPolicy)
+    }
+
+    internal fun installOnCurrentThread(policy: PolicyDefinition<*>): dev.mazewall.enforcer.api.InstallationReceipt {
+        return installOnCurrentThread(policy, dev.mazewall.enforcer.api.DefaultStacktraceScopingPolicy)
+    }
+
+    internal fun installOnCurrentThread(
+        policy: PolicyDefinition<*>,
+        scopingPolicy: StacktraceScopingPolicy,
+        environment: InstallationEnvironment = InstallationEnvironment.capture(),
+        preparedLandlock: dev.mazewall.landlock.PreparedLandlock? = null,
+    ): dev.mazewall.enforcer.api.InstallationReceipt {
+        return installInternal(false, policy, scopingPolicy, environment, preparedLandlock)
+    }
+
+    internal fun installOnCurrentThread(
+        policy: PolicyDefinition<*>,
+        scoping: dev.mazewall.enforcer.internal.execution.FrozenStackScoping,
+        environment: InstallationEnvironment,
+        preparedLandlock: dev.mazewall.landlock.PreparedLandlock?,
+        liveValidation: dev.mazewall.enforcer.internal.execution.LiveValidationTransport? = null,
+    ): dev.mazewall.enforcer.api.InstallationReceipt {
+        dev.mazewall.enforcer.diagnostics
+            .requirePlatformThread()
+        return when (scoping) {
+            is dev.mazewall.enforcer.internal.execution.FrozenStackScoping.Legacy -> installInternal(false, policy, scoping.policy, environment, preparedLandlock)
+            is dev.mazewall.enforcer.internal.execution.FrozenStackScoping.Live -> {
+                val _ = augmentForScoping(policy, scoping)
+                val validation = liveValidation
+                if (validation == null || scoping.bootstrap.helperContext == null) {
+                    requireLiveScopingDispatcherAvailable()
+                }
+                installInternal(false, policy, environment = environment, preparedLandlock = preparedLandlock, live = scoping to requireNotNull(validation))
+            }
+        }
+    }
+
+    /** Read-only preflight. Does not install filters. */
+    public fun assessOnProcess(policy: Policy<PolicyScope.ProcessWideSafe, Uncompiled>): InstallationAssessment {
+        policy.definition.requireNoWorkerFilesystemIntent()
+        return InstallationAssessor.assess(policy.definition, processWide = true)
+    }
+
+    /** Read-only preflight for the current thread. Does not install filters. */
+    public fun assessOnCurrentThread(policy: Policy<*, Uncompiled>): InstallationAssessment = InstallationAssessor.assess(policy.definition, processWide = false)
+
+    /**
+     * Installs the given policies onto the entire process (all threads) immediately.
+     */
+    public fun installOnProcess(vararg policies: Policy<PolicyScope.ProcessWideSafe, Uncompiled>): dev.mazewall.enforcer.api.InstallationReceipt {
+        val combined = acceptedProcessDefinition(policies.map { it.definition })
+        return ContainmentStateRegistry.withProcessWriteLock { installInternal(true, combined) }
+    }
+
+    internal fun installOnProcess(
+        policy: PolicyDefinition<PolicyScope.ProcessWideSafe>,
+        environment: InstallationEnvironment,
+    ): InstallationReceipt {
+        policy.claimProcessScope()
+        return ContainmentStateRegistry.withProcessWriteLock { installInternal(true, policy, environment = environment) }
+    }
+
+    /**
+     * Installs a permanent baseline in a dedicated child process, including existing JVM threads.
+     * Unlike the general process API, this internal entry accepts filesystem policies only when
+     * Landlock TSYNC is available (ABI 8+). The child must not publish readiness on failure;
+     * successful stages remain irreversible and are recorded by the ordinary installer.
+     */
+    @dev.mazewall.platform.lifecycle.MazewallInternal
+    public fun installOnDedicatedProcess(vararg policies: Policy<*, Uncompiled>): InstallationReceipt = installDedicatedProcess(policies, LandlockIpcScope.NONE)
+
+    internal fun installDedicatedProcess(
+        policies: Array<out Policy<*, Uncompiled>>,
+        ipcScope: LandlockIpcScope,
+    ): InstallationReceipt {
+        dev.mazewall.enforcer.diagnostics
+            .requirePlatformThread()
+        requireNonQuarantinedScope()
+        val environment = InstallationEnvironment.capture()
+        check(environment.platform.isLinux) { "Mazewall requires Linux for kernel-level containment." }
+        check(environment.fallback == Platform.FallbackBehavior.FAIL) { "Dedicated process containment forbids fallback" }
+        val combined = PolicyDefinition.combineAllClaimingScope(policies.map { it.definition })
+        dev.mazewall.seccomp.WxRuntimeGuard
+            .requireSupported(combined.allowMmapExec, "ContainedExecutors.installOnDedicatedProcess")
+        check(ipcScope == LandlockIpcScope.NONE || combined.enforceLandlock) {
+            "Dedicated process signal scoping requires a Landlock filesystem policy"
+        }
+        check(!combined.enforceLandlock || environment.platform.capabilities.matrix.landlockTsyncSupported) {
+            "Dedicated process filesystem containment requires Landlock TSYNC (ABI 8+)"
+        }
+        val receipt = ContainmentStateRegistry.withProcessWriteLock {
+            check(ipcScope == LandlockIpcScope.NONE || ContainmentStateRegistry.processState.landlockPolicy == null) {
+                "Dedicated process signal scoping requires a fresh Landlock installation"
+            }
+            installInternal(true, combined, environment = environment, landlockScope = ipcScope).requireInstalled()
+        }
+        check(!combined.enforceLandlock || receipt.landlockApplied) { "Dedicated process Landlock was not applied" }
+        return receipt
+    }
+
+    /**
+     * Concurrency model (issue-20260823-135557 resolution):
+     *
+     * - [ContainmentStateRegistry.threadState] is a ThreadLocal. Supervised installation captures
+     *   its holder before the native call so the uncontained coordinator can publish that stage
+     *   before releasing the installer's handshake latch. The gap between the Landlock critical section
+     *   ([applyLandlockIfNecessary]) and the Seccomp critical section ([installSeccompFilter]) —
+     *   both individually guarded by `processLock` — cannot be corrupted by concurrent
+     *   thread-scoped installs on other threads: their interleaved steps touch exclusively their
+     *   own ThreadLocal state.
+     * - Process-wide installs serialize fully per phase on the same lock. Two process-wide installs
+     *   may interleave phases (P1.landlock, P2.landlock, P2.seccomp, P1.seccomp), but both Landlock
+     *   self-restriction and TSYNC seccomp are monotonic-restrictive with union semantics, so the
+     *   final kernel state is order-independent; [dev.mazewall.enforcer.state.ContainmentStateRegistry]
+     *   process state is updated atomically per phase.
+     * - Native stages publish their successful irreversible changes before verification or
+     *   diagnostics. Failures expose partial progress; neither this installer nor its wrappers
+     *   rewind the registry to a pre-install snapshot.
+     * - Process-wide installation holds the same monitor as the dedicated lockdown installer
+     *   through planning, publication, verification, and failure recording. Process-wide
+     *   supervision is rejected before daemon startup. Thread-scoped supervision spawns its
+     *   daemon before acquiring the monitor for filter installation.
+     */
+
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record irreversible partial progress and quarantine scope on every Throwable (incl. Error).
+    private fun installInternal(
+        processWide: Boolean,
+        policy: PolicyDefinition<*>,
+        scopingPolicy: StacktraceScopingPolicy = dev.mazewall.enforcer.api.DefaultStacktraceScopingPolicy,
+        environment: InstallationEnvironment = InstallationEnvironment.capture(),
+        preparedLandlock: dev.mazewall.landlock.PreparedLandlock? = null,
+        live: Pair<dev.mazewall.enforcer.internal.execution.FrozenStackScoping.Live, dev.mazewall.enforcer.internal.execution.LiveValidationTransport>? = null,
+        landlockScope: LandlockIpcScope = LandlockIpcScope.NONE,
+    ): dev.mazewall.enforcer.api.InstallationReceipt {
+        dev.mazewall.enforcer.diagnostics
+            .requirePlatformThread()
+        dev.mazewall.seccomp.WxRuntimeGuard
+            .requireSupported(policy.allowMmapExec, "ContainedExecutors.install")
+        requireNonQuarantinedScope()
+        // A failed permanent listener cannot be repaired by policy planning or operator bypass.
+        dev.mazewall.enforcer.internal.supervisor.SupervisorInstaller
+            .requireReusableInstallations()
+        val capturedScoping = if (live == null) captureSupportedScoping(policy, scopingPolicy, environment)?.let { InstallationScoping.Legacy(it) } else InstallationScoping.Live(live.second)
+        val augmentedPolicy = when (capturedScoping) {
+            null -> null
+            is InstallationScoping.Legacy -> prepareSpawnPolicy(policy, capturedScoping.captured)
+            is InstallationScoping.Live -> augmentForScoping(policy.copy(syscallActions = java.util.Map.copyOf(policy.syscallActions)), requireNotNull(live).first)
+        }
+        // preparePreSeccompEffects spawns the supervisor; refuse before that effect or the failure quarantine.
+        if (processWide && augmentedPolicy?.hasSupervisedSyscalls == true) {
+            throw UnsupportedOperationException("Process-wide supervised filters are not supported. Use thread-scoped supervision instead.")
+        }
+        val attempt = InstallationAttempt(processWide, environment, preparedLandlock, landlockScope)
+        if (policy.lockIntelCet) attempt.cetOutcome = CetOutcome.UNCONFIRMED
+        try {
+            check(!processWide || !policy.lockIntelCet) { "Process-wide shadow-stack locking is unsupported; CET controls apply to the installing platform thread" }
+            unsupportedPlatformReceipt(processWide, policy, attempt)?.let { return recordInstallationResult(it) }
+            val captured = requireNotNull(capturedScoping)
+            val preparedPolicy = requireNotNull(augmentedPolicy)
+            check(captured !is InstallationScoping.Live || preparedPolicy.hasSupervisedSyscalls) { "Live supervision requires a listener" }
+
+            check(attempt.platform.isLinux) { "Mazewall requires Linux for kernel-level containment." }
+            preparePreSeccompEffects(preparedPolicy, attempt, captured is InstallationScoping.Legacy)
+            return recordInstallationResult(installLandlockThenSeccomp(processWide, policy, preparedPolicy, captured, attempt))
+        } catch (fatal: Error) {
+            fatal.addSuppressed(PartialInstallationException(attempt.snapshot()))
+            ContainmentRegistryEffectInterpreter.apply(ContainmentRegistryEffect.InstallationFailed(processWide, fatal))
+            throw fatal
+        } catch (expectedInstallFailure: Throwable) {
+            return handleInstallationFailure(processWide, policy, attempt, expectedInstallFailure)
+        }
+    }
+
+    private fun handleInstallationFailure(
+        processWide: Boolean,
+        policy: PolicyDefinition<*>,
+        attempt: InstallationAttempt,
+        expectedInstallFailure: Throwable,
+    ): InstallationReceipt {
+        // Installed stages are irreversible. Only their installer publishes state;
+        // callers and wrappers never restore a pre-install snapshot.
+        val fallback = attempt.fallback
+        val progress = attempt.snapshot()
+        val failure = if (progress.landlockApplied || progress.seccompApplied || progress.cetLocked) {
+            PartialInstallationException(progress, expectedInstallFailure)
+        } else {
+            expectedInstallFailure
+        }
+        ContainmentRegistryEffectInterpreter.apply(ContainmentRegistryEffect.InstallationFailed(processWide, failure))
+        val landlockInForce = attempt.landlockApplied || scopeLandlockApplied(processWide)
+        when (fallback) {
+            Platform.FallbackBehavior.FAIL -> throw failure
+            Platform.FallbackBehavior.SILENT_BYPASS -> Unit
+            Platform.FallbackBehavior.WARN_AND_BYPASS -> {
+                val failureMessage = expectedInstallFailure.message ?: expectedInstallFailure.javaClass.simpleName
+                when {
+                    progress.seccompApplied -> logger.warning("Installation failed after Seccomp applied: $failureMessage. The filter remains installed; completed stages=$progress.")
+                    landlockInForce -> logger.warning(
+                        "Seccomp installation failed after Landlock applied: $failureMessage. " +
+                            "Filesystem Landlock remains in force; seccomp did not install.",
+                    )
+                    else -> logger.warning("Seccomp installation failed: $failureMessage. The receipt reports bypass; required execution will reject it.")
+                }
+            }
+        }
+        return dev.mazewall.enforcer.api.InstallationReceipt.failed(
+            processWide = processWide,
+            requestedPolicy = policy,
+            cause = failure,
+            fallback = fallback,
+            landlockApplied = landlockInForce,
+            progress = progress,
+            cetOutcome = attempt.cetOutcome,
+        )
+    }
+
+    private fun requireLiveScopingDispatcherAvailable() {
+        throw UnsupportedOperationException("Live stack scoping dispatcher is not available")
+    }
+
+    private fun requireNonQuarantinedScope() {
+        ContainerState.resolveCurrentState().installationFailure?.let { throw it }
+    }
+
+    private fun recordInstallationResult(receipt: InstallationReceipt): InstallationReceipt {
+        if (!receipt.installed) {
+            val failure = receipt.failure ?: IllegalStateException("Required containment installation did not complete")
+            ContainmentRegistryEffectInterpreter.apply(ContainmentRegistryEffect.InstallationFailed(receipt.processWide, failure))
+        }
+        return receipt
+    }
+
+    internal fun augmentForScoping(
+        policy: PolicyDefinition<*>,
+        scoping: dev.mazewall.enforcer.internal.execution.FrozenStackScoping,
+    ): PolicyDefinition<*> =
+        when (scoping) {
+            is dev.mazewall.enforcer.internal.execution.FrozenStackScoping.Legacy -> augmentForScoping(policy, scoping.policy)
+            is dev.mazewall.enforcer.internal.execution.FrozenStackScoping.Live -> scoping.bootstrap.planScoping(policy)
+        }
+
+    private fun augmentForScoping(
+        policy: PolicyDefinition<*>,
+        scopingPolicy: StacktraceScopingPolicy,
+    ): PolicyDefinition<*> {
+        validateScopingComposition(policy, scopingPolicy)
+        return policy.copy(
+            syscallActions = policy.syscallActions +
+                scopingPolicy.handlers.keys
+                    .mapNotNull { syscall ->
+                val action = policy.syscallActions[syscall] ?: policy.defaultAction
+                when (action) {
+                    SeccompAction.ACT_KILL_PROCESS, SeccompAction.ACT_KILL_THREAD, SeccompAction.ACT_TRAP, is SeccompAction.ACT_ERRNO -> null
+                    SeccompAction.ACT_ALLOW, SeccompAction.ACT_NOTIFY, SeccompAction.ACT_LOG, is SeccompAction.ACT_TRACE -> syscall to SeccompAction.ACT_NOTIFY
+                }
+            }.toMap(),
+        )
+    }
+
+    internal fun captureSupportedScoping(
+        policy: PolicyDefinition<*>,
+        scopingPolicy: StacktraceScopingPolicy,
+        environment: InstallationEnvironment,
+    ): dev.mazewall.enforcer.internal.supervisor.CapturedScopingPolicy? {
+        if (!environment.platform.isSupported()) return null
+        val captured = dev.mazewall.enforcer.internal.supervisor.CapturedScopingPolicy
+            .capture(scopingPolicy)
+        validateScopingComposition(policy, captured.dispatch)
+        return captured
+    }
+
+    private fun validateScopingComposition(
+        policy: PolicyDefinition<*>,
+        scopingPolicy: StacktraceScopingPolicy,
+    ) {
+        for (syscall in scopingPolicy.handlers.keys) {
+            require(syscall != Syscall.EXECVE && syscall != Syscall.EXECVEAT) {
+                "Stacktrace scoping for $syscall is not supported; use MazewallProcess / SealedProcessSpawner for confined subprocess execution"
+            }
+            when (policy.syscallActions[syscall] ?: policy.defaultAction) {
+                SeccompAction.ACT_LOG, is SeccompAction.ACT_TRACE ->
+                    throw IllegalArgumentException("Selected stacktrace handler cannot compose with LOG or TRACE: $syscall")
+                SeccompAction.ACT_KILL_PROCESS, SeccompAction.ACT_KILL_THREAD, SeccompAction.ACT_TRAP,
+                is SeccompAction.ACT_ERRNO, SeccompAction.ACT_ALLOW, SeccompAction.ACT_NOTIFY,
+                -> Unit
+            }
+        }
+    }
+
+    internal fun prepareSpawnPolicy(
+        policy: PolicyDefinition<*>,
+        captured: dev.mazewall.enforcer.internal.supervisor.CapturedScopingPolicy?,
+    ): PolicyDefinition<*>? {
+        if (captured == null) return null
+        val snapshot = policy.copy(syscallActions = java.util.Map.copyOf(policy.syscallActions))
+        return augmentForScoping(snapshot, captured.dispatch)
+    }
+
+    private fun unsupportedPlatformReceipt(
+        processWide: Boolean,
+        policy: PolicyDefinition<*>,
+        attempt: InstallationAttempt,
+    ): dev.mazewall.enforcer.api.InstallationReceipt? {
+        if (attempt.platform.isSupported()) return null
+        handleUnsupportedPlatform(attempt.fallback)
+        return dev.mazewall.enforcer.api.InstallationReceipt.bypassed(
+            processWide = processWide,
+            requestedPolicy = policy,
+            reason = UnsupportedOperationException("Platform does not support seccomp"),
+            fallback = attempt.fallback,
+            progress = attempt.snapshot(),
+            cetOutcome = attempt.cetOutcome,
+        )
+    }
+
+    private fun preparePreSeccompEffects(
+        policy: PolicyDefinition<*>,
+        attempt: InstallationAttempt,
+        spawnLegacyDaemon: Boolean,
+    ) {
+        dev.mazewall.enforcer.api.InstallationReceipt
+            .preloadForSeccompInstall()
+        if (policy.lockIntelCet) armIntelCet(attempt)
+        if (policy.hasSupervisedSyscalls && spawnLegacyDaemon) {
+            val _ = dev.mazewall.enforcer.internal.supervisor.SupervisorDaemonManager
+                .getInstance()
+                .getOrSpawnSharedDaemon(attempt.native)
+        }
+    }
+
+    private fun installLandlockThenSeccomp(
+        processWide: Boolean,
+        requestedPolicy: PolicyDefinition<*>,
+        policy: PolicyDefinition<*>,
+        scopingPolicy: InstallationScoping,
+        attempt: InstallationAttempt,
+    ): dev.mazewall.enforcer.api.InstallationReceipt {
+        val preArmed =
+            if (!processWide && policy.enforceLandlock && policy.hasSupervisedSyscalls) {
+                dev.mazewall.ffi.enforcer.networking.SupervisorSeccompNotifInstaller.UncontainedCoordinator
+                    .start()
+            } else {
+                null
+            }
+        val run: (dev.mazewall.ffi.enforcer.networking.SupervisorSeccompNotifInstaller.UncontainedCoordinator?) -> dev.mazewall.enforcer.api.InstallationReceipt = { coordinator ->
+            dev.mazewall.seccomp.PureJavaBpfEngine
+                .preloadInstallClasses()
+            when (val landlockStep = applyLandlockIfNecessary(processWide, policy, attempt)) {
+                is LandlockStep.Bypassed ->
+                    dev.mazewall.enforcer.api.InstallationReceipt.bypassed(
+                        processWide = processWide,
+                        requestedPolicy = requestedPolicy,
+                        reason = landlockStep.reason,
+                        fallback = attempt.fallback,
+                        landlockApplied = scopeLandlockApplied(processWide),
+                        progress = attempt.snapshot(),
+                        cetOutcome = attempt.cetOutcome,
+                    )
+                LandlockStep.Applied ->
+                    installSeccompFilter(
+                        processWide,
+                        policy,
+                        scopingPolicy,
+                        true,
+                        attempt,
+                        coordinator,
+                        dev.mazewall.landlock.LandlockOrderProof
+                            .applied(),
+                    )
+                LandlockStep.Unchanged ->
+                    installSeccompFilter(
+                        processWide,
+                        policy,
+                        scopingPolicy,
+                        scopeLandlockApplied(processWide),
+                        attempt,
+                        coordinator,
+                        dev.mazewall.landlock.LandlockOrderProof
+                            .notApplicable(),
+                    )
+            }
+        }
+        return if (preArmed != null) preArmed.retireAfter(run) else run(null)
+    }
+
+    private fun installSeccompFilter(
+        processWide: Boolean,
+        combinedPolicy: PolicyDefinition<*>,
+        scopingPolicy: InstallationScoping,
+        landlockApplied: Boolean,
+        attempt: InstallationAttempt,
+        coordinator: dev.mazewall.ffi.enforcer.networking.SupervisorSeccompNotifInstaller.UncontainedCoordinator? = null,
+        landlockOrder: dev.mazewall.landlock.LandlockOrderProof,
+    ): dev.mazewall.enforcer.api.InstallationReceipt {
+        // FAST PATH: Check if the current thread state already satisfies the policy without locking
+        val fastState = installationState(processWide)
+        val fastDecision = FilterInstallationPlanner.plan(combinedPolicy, fastState)
+        if (fastDecision is FilterInstallationPlanner.PlanDecision.AlreadySatisfied) {
+            check(scopingPolicy !is InstallationScoping.Live) { "Live supervision requires a new listener" }
+            if (!combinedPolicy.hasSupervisedSyscalls || processWide) {
+                return ContainedExecutorSeccompInstaller.installedReceipt(processWide, combinedPolicy, landlockApplied, attempt)
+            }
+        }
+
+        return ContainmentStateRegistry.withProcessWriteLock {
+            val session = ContainedExecutorSeccompInstaller.installPlannedFilter(processWide, combinedPolicy, scopingPolicy, attempt, coordinator, landlockOrder)
+            val supervisorRegistration =
+                if (!processWide && combinedPolicy.hasSupervisedSyscalls) {
+                    ContainedExecutorSeccompInstaller.resolveSupervisorRegistration(session, scopingPolicy, attempt.native)
+                } else {
+                    null
+                }
+            ContainedExecutorSeccompInstaller.installedReceipt(
+                processWide = processWide,
+                combinedPolicy = combinedPolicy,
+                landlockApplied = landlockApplied,
+                attempt = attempt,
+                supervisorRegistration = supervisorRegistration,
+            )
+        }
+    }
+
+    private sealed interface LandlockStep {
+        data object Unchanged : LandlockStep
+
+        data object Applied : LandlockStep
+
+        data class Bypassed(
+            val reason: Throwable,
+        ) : LandlockStep
+    }
+
+    private fun applyLandlockIfNecessary(
+        processWide: Boolean,
+        policy: PolicyDefinition<*>,
+        attempt: InstallationAttempt,
+    ): LandlockStep {
+        if (!policy.enforceLandlock) return LandlockStep.Unchanged
+
+        return ContainmentStateRegistry.withProcessWriteLock {
+            val state = if (processWide) ContainmentStateRegistry.processState else ContainmentStateRegistry.threadState
+            val landlockPolicy = state.landlockPolicy
+
+            check(landlockPolicy == null || isLandlockPolicySubset(landlockPolicy, policy, ::isPathSubset)) {
+                "Cannot expand Landlock filesystem permissions on an already restricted thread."
+            }
+
+            if (!isLandlockPolicyDifferent(landlockPolicy, policy)) {
+                LandlockStep.Unchanged
+            } else {
+                val publish = ContainmentRegistryEffectInterpreter.prepare(
+                    ContainmentRegistryEffect.LandlockApplied(processWide, policy),
+                )
+                val capabilities = attempt.platform.capabilities
+                val onApplied = {
+                    attempt.landlockApplied = true
+                    publish()
+                }
+                val applied = attempt.preparedLandlock?.apply(onApplied)
+                    ?: Landlock.tryApplyRuleset(
+                        policy,
+                        processWide,
+                        fallback = attempt.fallback,
+                        native = attempt.native,
+                        capabilities = capabilities,
+                        ipcScope = attempt.requestedLandlockScope,
+                        onRestrictionApplied = onApplied,
+                    )
+                when (applied) {
+                    is dev.mazewall.landlock.LandlockApplyResult.Applied -> {
+                        dev.mazewall.enforcer.diagnostics.MazewallEvents.emit(
+                            dev.mazewall.enforcer.diagnostics.MazewallEvents.LandlockApplied(
+                                processWide = processWide,
+                                abiVersion = capabilities.matrix.landlockAbiVersion,
+                            ),
+                        )
+                        LandlockStep.Applied
+                    }
+                    is dev.mazewall.landlock.LandlockApplyResult.Bypassed -> LandlockStep.Bypassed(applied.toFailure())
+                    is dev.mazewall.landlock.LandlockApplyResult.Rejected -> {
+                        applied.orThrow()
+                        error("Landlock rejection did not throw")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun handleUnsupportedPlatform(fallback: Platform.FallbackBehavior) {
+        when (fallback) {
+            Platform.FallbackBehavior.FAIL ->
+                throw UnsupportedOperationException("Platform does not support seccomp")
+
+            Platform.FallbackBehavior.WARN_AND_BYPASS -> {
+                logger.warning("Platform does not support seccomp. The receipt reports bypass; required execution will reject it.")
+                dev.mazewall.enforcer.diagnostics.MazewallEvents.emit(
+                    dev.mazewall.enforcer.diagnostics.MazewallEvents.FallbackEngaged(
+                        behaviorName = fallback.name,
+                        reason = "Platform does not support seccomp",
+                    ),
+                )
+            }
+
+            Platform.FallbackBehavior.SILENT_BYPASS -> {}
+        }
+    }
+
+    private fun armIntelCet(attempt: InstallationAttempt) {
+        val native = attempt.native
+        val owner = Thread.currentThread()
+        val prior = ContainmentStateRegistry.threadState.installationEvidence.cet
+        if (prior != null && prior.owner === owner && prior.nativeIdentity === native.engineIdentity) {
+            attempt.cetOutcome = CetOutcome.VERIFIED_CURRENT_THREAD
+            return
+        }
+            requireEnabledShadowStack(attempt, "before lock")
+            val lock = native.process.archPrctl(dev.mazewall.ffi.NativeConstants.ARCH_SHSTK_LOCK, dev.mazewall.ffi.NativeConstants.ARCH_SHSTK_SHSTK)
+            check(lock is LinuxNative.SyscallResult.Success && lock.value == 0L) {
+                when (lock) {
+                    is LinuxNative.SyscallResult.Error -> "ARCH_SHSTK_LOCK failed with errno=${lock.errno}"
+                    is LinuxNative.SyscallResult.Success -> "ARCH_SHSTK_LOCK returned unexpected success value ${lock.value}"
+                }
+            }
+            // Successful LOCK is irreversible even if later status/diagnostic work fails.
+            attempt.cetLocked = true
+            requireEnabledShadowStack(attempt, "after lock")
+            ContainmentRegistryEffectInterpreter.apply(ContainmentRegistryEffect.CetLocked(CetThreadProof(native.engineIdentity, owner)))
+            attempt.cetOutcome = CetOutcome.VERIFIED_CURRENT_THREAD
+            dev.mazewall.enforcer.diagnostics.MazewallEvents.emit(
+                dev.mazewall.enforcer.diagnostics.MazewallEvents.CetOutcome(
+                    armed = true,
+                    detail = "pre-enabled SHSTK locked and verified on the installing platform thread",
+                ),
+            )
+    }
+
+    private fun requireEnabledShadowStack(
+        attempt: InstallationAttempt,
+        phase: String,
+    ) {
+        val status = Platform.probeShstkStatus(attempt.native, attempt.platform.isCetEligible)
+        if (status !is KernelCapability.Available) throw Platform.cetStatusFailure(status)
+        check((status.value and dev.mazewall.ffi.NativeConstants.ARCH_SHSTK_SHSTK) != 0L) {
+            "Shadow stack is inactive $phase. A compatible runtime/loader must enable SHSTK before library entry; late FFM enablement is unsupported."
+        }
+    }
+}
+
+/** Installs the dedicated Portal worker baseline with a fresh process-wide signal scope. */
+@dev.mazewall.platform.lifecycle.MazewallInternal
+public fun installOnSignalIsolatedDedicatedProcess(vararg policies: Policy<*, Uncompiled>): InstallationReceipt =
+    ContainedExecutors.installDedicatedProcess(policies, LandlockIpcScope.SIGNALS).requireProcessWideSignalIsolation()
+
+/**
+ * True when every [childPaths] entry lies beneath some [parentPaths] entry.
+ * Uses canonical real paths on both sides because Landlock binds rules to dentries.
+ * Unresolvable operands compare only by their syntactic value; different unresolved
+ * spellings are rejected, preserving the existing fail-closed subset semantics.
+ */
+private fun isPathSubset(
+    parentPaths: Set<SandboxedPath>,
+    childPaths: Set<SandboxedPath>,
+): Boolean {
+    if (childPaths.isEmpty()) return true
+    val resolvedParents = parentPaths.map { it.resolveReal() }.toSet()
+    return childPaths.all { child -> child.resolveReal().isUnderAny(resolvedParents) }
+}

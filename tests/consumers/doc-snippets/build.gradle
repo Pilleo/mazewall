@@ -5,8 +5,8 @@ plugins {
 
 kotlin { jvmToolchain(providers.gradleProperty('consumerJdk').getOrElse('25').toInteger()) }
 dependencies {
-    implementation "io.mazewall:enforcer:${providers.gradleProperty('consumerVersion').get()}"
-    implementation "io.mazewall:profiler:${providers.gradleProperty('consumerVersion').get()}"
+    implementation "dev.mazewall:enforcer:${providers.gradleProperty('consumerVersion').get()}"
+    implementation "dev.mazewall:profiler:${providers.gradleProperty('consumerVersion').get()}"
 }
 application { mainClass = 'consumer.ProfileRefusalKt' }
 
