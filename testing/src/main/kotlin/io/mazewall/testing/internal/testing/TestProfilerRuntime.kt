@@ -5,14 +5,11 @@ package io.mazewall.testing.internal.testing
 import io.mazewall.enforcer.api.PreExecLandlockLaunchRequest
 import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import io.mazewall.enforcer.api.UnsupportedPlatformException
-import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
-import io.mazewall.ffi.memory.readByte
 import io.mazewall.ffi.memory.readInt
 import io.mazewall.ffi.memory.writeInt
-import io.mazewall.ffi.memory.writeShort
 import io.mazewall.ffi.networking.SupervisorSocketUtils
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
@@ -23,8 +20,6 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.close
-import io.mazewall.platform.lifecycle.Deadline
-import io.mazewall.platform.socket.SocketIo
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.platform.syscall.PrctlCommand
@@ -53,8 +48,14 @@ internal object TestProfilerRuntime {
     const val RULE_CONTENTION: Int = 1 shl 3
     const val RULE_BARRIER_OPEN: Int = 1 shl 4
 
+    internal const val ALLOW_BPF_ONLY_DAEMON_PROP: String = "mazewall.testing.allowBpfOnlyDaemonWithoutLandlock"
+
+    internal fun isBpfOnlyDaemonOptInEnabled(): Boolean = System.getProperty(ALLOW_BPF_ONLY_DAEMON_PROP) == "true"
+
     internal sealed interface SupportProbeResult {
-        data object Supported : SupportProbeResult
+        data class Supported(
+            val confinementMode: TestSupervisorDaemonMain.DaemonConfinementMode,
+        ) : SupportProbeResult
 
         data class Unsupported(
             val featureMessage: String,
@@ -67,14 +68,19 @@ internal object TestProfilerRuntime {
         tsyncSupported: Boolean,
         landlockAbi: Int,
         hasAddChdirNp: Boolean,
+        allowBpfOnlyWithoutLandlock: Boolean = false,
     ): SupportProbeResult =
         when {
             !isLinux -> SupportProbeResult.Unsupported("Linux with SECCOMP_RET_USER_NOTIF and Landlock ABI v1+")
             !userNotifSupported -> SupportProbeResult.Unsupported("SECCOMP_RET_USER_NOTIF")
             !tsyncSupported -> SupportProbeResult.Unsupported("SECCOMP_FILTER_FLAG_TSYNC")
-            landlockAbi < 1 -> SupportProbeResult.Unsupported("Landlock ABI v1+ (Linux 5.13+)")
+            landlockAbi < 1 && !allowBpfOnlyWithoutLandlock ->
+                SupportProbeResult.Unsupported(
+                    "Landlock ABI v1+ (Linux 5.13+; set -D$ALLOW_BPF_ONLY_DAEMON_PROP=true for explicit Seccomp-BPF-only daemon confinement)",
+                )
             !hasAddChdirNp -> SupportProbeResult.Unsupported("glibc posix_spawn_file_actions_addchdir_np")
-            else -> SupportProbeResult.Supported
+            landlockAbi >= 1 -> SupportProbeResult.Supported(TestSupervisorDaemonMain.DaemonConfinementMode.PRE_EXEC_LANDLOCK)
+            else -> SupportProbeResult.Supported(TestSupervisorDaemonMain.DaemonConfinementMode.SECCOMP_BPF_ONLY)
         }
 
     private fun probeCurrentSupport(): SupportProbeResult {
@@ -86,6 +92,7 @@ internal object TestProfilerRuntime {
                 tsyncSupported = false,
                 landlockAbi = 0,
                 hasAddChdirNp = false,
+                allowBpfOnlyWithoutLandlock = false,
             )
         }
         val arch =
@@ -131,6 +138,7 @@ internal object TestProfilerRuntime {
             tsyncSupported = tsyncRes is LinuxNative.SyscallResult.Error && tsyncRes.errno == NativeConstants.EFAULT,
             landlockAbi = landlockAbi,
             hasAddChdirNp = native.subprocess.spawnCapabilities().hasAddChdirNp,
+            allowBpfOnlyWithoutLandlock = isBpfOnlyDaemonOptInEnabled(),
         )
     }
 
@@ -162,11 +170,10 @@ internal object TestProfilerRuntime {
         return if (listenerFailure != null) {
             evaluateFeatureGate(policy, isLinux, supported = false, featureMessage = listenerFailure)
         } else {
-            val probe = probeCurrentSupport()
-            if (probe is SupportProbeResult.Supported) {
-                tryStartSessionForGate(policy)
-            } else {
-                evaluateFeatureGate(policy, isLinux, supported = false, featureMessage = (probe as SupportProbeResult.Unsupported).featureMessage)
+            when (val probe = probeCurrentSupport()) {
+                is SupportProbeResult.Supported -> tryStartSessionForGate(policy)
+                is SupportProbeResult.Unsupported ->
+                    evaluateFeatureGate(policy, isLinux, supported = false, featureMessage = probe.featureMessage)
             }
         }
     }
@@ -410,6 +417,14 @@ internal object TestProfilerRuntime {
 
     private fun startRuntimeSession(): RuntimeSession {
         lifecycleGate.ensureUsable()
+        val confinementMode =
+            when (val probe = probeCurrentSupport()) {
+                is SupportProbeResult.Supported -> probe.confinementMode
+                is SupportProbeResult.Unsupported ->
+                    throw UnsupportedKernelFeatureException(
+                        "Linux kernel/environment lacks ${probe.featureMessage} required by TestProfiler.",
+                    )
+            }
         prewarmLoomPoller()
         val native = LinuxNative.snapshot()
         val arch = Arch.current()
@@ -420,7 +435,7 @@ internal object TestProfilerRuntime {
             val samplerTid = LiveStackCorrelator.ensureSamplerStarted()
             samplerStarted = true
             lifecycleGate.ensureUsable()
-            val supervisor = TestSupervisorLauncher.launch(native)
+            val supervisor = TestSupervisorLauncher.launch(native, confinementMode)
             val inspector = TestInspectorBridge(native, arch)
             val discoveredJimage = JimageFdDiscovery.discover(native)
             val jimageFd = discoveredJimage?.fd ?: -1
@@ -465,7 +480,6 @@ internal object TestProfilerRuntime {
 
 private const val HANDSHAKE_TIMEOUT_MS = 10_000L
 private const val STEP1_FAST_SPIN_MS = 50L
-private const val ALIGN_8 = 8L
 private const val PREWARM_SOCKET_ITERS = 50
 private const val PREWARM_POST_STEP1_ITERS = 300
 private const val TSYNC_CMD_WAIT = 0
@@ -482,7 +496,7 @@ private fun installTwoStepFilterAndHandshake(
     jimageFd: Int,
     onListenerUnavailable: (String) -> Unit,
 ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
-    sendHello(native, clientFd, inspectorTid, samplerTid, jimageFd)
+    TestProfilerHandshakeWire.sendHello(native, clientFd, inspectorTid, samplerTid, jimageFd)
     val testFilter = TestProfilerBpfFilter.compile(arch, jimageFd)
     val dummyAllow = TestProfilerBpfFilter.compileDummyAllow(arch)
     val handshake = TsyncHandshakeState()
@@ -733,21 +747,6 @@ private fun awaitStep1(handshake: TsyncHandshakeState): LinuxNative.SyscallResul
     return checkNotNull(handshake.listenerResult.get()) { "Timed out waiting for Step 1 NEW_LISTENER install" }
 }
 
-private fun sendHello(
-    native: NativeEngine,
-    clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
-    inspectorTid: Int,
-    samplerTid: Int,
-    jimageFd: Int,
-) {
-    val helloBytes = TestSupervisorProtocol.encodeHello(TestSupervisorHello(inspectorTid, samplerTid, jimageFd))
-    NativeArena.ofConfined().use { arena ->
-        val helloSeg = arena.allocate(helloBytes.size.toLong())
-        ManagedSegment.copy(helloBytes, 0, helloSeg, 0L, helloBytes.size)
-        SocketIo.writeFully(native.memory, clientFd, helloSeg, helloBytes.size.toLong()).getOrThrow("send HELLO")
-    }
-}
-
 private fun transferListenerAndAwaitAck(
     native: NativeEngine,
     clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
@@ -760,7 +759,7 @@ private fun transferListenerAndAwaitAck(
             "Failed to send listenerFd via SCM_RIGHTS to TestSupervisorDaemonMain --fd3"
         }
         if (listenerFd.isLiveForIo()) listenerFd.close(native.fileSystem)
-        awaitReadyAck(native, clientFd)
+        TestProfilerHandshakeWire.awaitReadyAck(native, clientFd)
         val flags = native.raw.fcntl(clientFd, NativeConstants.F_GETFL, 0L).getOrThrow("fcntl(F_GETFL)")
         native.raw.fcntl(clientFd, NativeConstants.F_SETFL, flags or NativeConstants.O_NONBLOCK).getOrThrow("fcntl(F_SETFL, O_NONBLOCK)")
         committed = true
@@ -769,24 +768,6 @@ private fun transferListenerAndAwaitAck(
             handshake.command.set(TSYNC_CMD_ABORT)
             if (listenerFd.isLiveForIo()) listenerFd.close(native.fileSystem)
         }
-    }
-}
-
-private fun awaitReadyAck(
-    native: NativeEngine,
-    clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
-) {
-    NativeArena.ofConfined().use { arena ->
-        val ack = arena.allocate(1L)
-        val pfd = arena.allocate(Layouts.POLLFD_SIZE, ALIGN_8)
-        pfd.writeInt(Layouts.POLLFD_FD_OFFSET, clientFd.value)
-        pfd.writeShort(Layouts.POLLFD_EVENTS_OFFSET, NativeConstants.POLLIN)
-        SocketIo
-            .readFully(native.memory, clientFd, ack, 1L, Deadline.afterMillis(HANDSHAKE_TIMEOUT_MS)) { timeoutMs ->
-                pfd.writeShort(Layouts.POLLFD_REVENTS_OFFSET, 0)
-                native.raw.poll(pfd, 1L, timeoutMs)
-            }.getOrThrow("read READY_ACK")
-        check(ack.readByte(0L) == TestSupervisorProtocol.READY_ACK_BYTE) { "Unexpected READY_ACK byte" }
     }
 }
 

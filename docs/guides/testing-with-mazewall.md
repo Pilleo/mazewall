@@ -547,6 +547,7 @@ Verified on Linux `6.18.65 x86_64` with OpenJDK `25.0.5.1` against unmodified up
 - **Mixing `TestProfiler` and `ProcessLockdown.install(...)`:** Isolate them in separate JVM forks so process-wide seccomp filters do not collide.
 - **Spring MVC `MockServletContext` disk probes:** `forbidDiskIo(true, true)` exempts read-only classpath JARs and exploded `java.class.path` roots (`0` violations on service/repository/REST calls), while full MockMvc Thymeleaf renders still emit relative `src/main/webapp/*` `stat` probes outside `java.class.path`.
 - **`INSPECTION_TIMEOUT` and peer-tool routing:** `INSPECTION_TIMEOUT` fires fail-closed only when a non-futex notification exceeds the 5 s daemon deadline (futex liveness keeps a 25 ms non-failing valve). See [testing-profiler-target-strategy.md](../internals/research/testing-profiler-target-strategy.md) for peer tool routing when `Tooling:` hints fire.
+- **Linux kernels without `CONFIG_SECURITY_LANDLOCK` (cloud VMs / DevBox / WSL2):** `TestProfiler` fails closed by default when Landlock ABI v1+ is absent. If the kernel supports `SECCOMP_RET_USER_NOTIF` + `SECCOMP_FILTER_FLAG_TSYNC` + glibc `addchdir_np`, you may explicitly opt into Seccomp-BPF-only daemon confinement with `-Dmazewall.testing.allowBpfOnlyDaemonWithoutLandlock=true` (when Landlock ABI v1+ is present, Mazewall always uses pre-exec read-only Landlock even if this property is set).
 
 ### Runnable Repository Demos
 

@@ -19,6 +19,7 @@ import io.mazewall.testing.internal.testing.RuntimeLifecycleGate
 import io.mazewall.testing.internal.testing.RuntimeScopeCoordinator
 import io.mazewall.testing.internal.testing.TestInspectorBridge
 import io.mazewall.testing.internal.testing.TestProfilerRuntime
+import io.mazewall.testing.internal.testing.TestSupervisorDaemonMain
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNull
@@ -263,19 +264,35 @@ class TestProfilerRuntimeStateTest {
 
     @Test
     fun `probeSupport accepts Landlock ABI 1 through 8 and fails closed on missing requirements`() {
-        assertInstanceOf(
-            TestProfilerRuntime.SupportProbeResult.Unsupported::class.java,
+        val noLandlock =
+            assertInstanceOf(
+                TestProfilerRuntime.SupportProbeResult.Unsupported::class.java,
+                TestProfilerRuntime.probeSupport(
+                    isLinux = true,
+                    userNotifSupported = true,
+                    tsyncSupported = true,
+                    landlockAbi = 0,
+                    hasAddChdirNp = true,
+                ),
+            )
+        assertTrue(
+            noLandlock.featureMessage.contains(TestProfilerRuntime.ALLOW_BPF_ONLY_DAEMON_PROP),
+            "Expected opt-in property hint in message: ${noLandlock.featureMessage}",
+        )
+        assertEquals(
+            TestProfilerRuntime.SupportProbeResult.Supported(TestSupervisorDaemonMain.DaemonConfinementMode.SECCOMP_BPF_ONLY),
             TestProfilerRuntime.probeSupport(
                 isLinux = true,
                 userNotifSupported = true,
                 tsyncSupported = true,
                 landlockAbi = 0,
                 hasAddChdirNp = true,
+                allowBpfOnlyWithoutLandlock = true,
             ),
         )
         for (abi in listOf(1, 4, 7, 8)) {
             assertEquals(
-                TestProfilerRuntime.SupportProbeResult.Supported,
+                TestProfilerRuntime.SupportProbeResult.Supported(TestSupervisorDaemonMain.DaemonConfinementMode.PRE_EXEC_LANDLOCK),
                 TestProfilerRuntime.probeSupport(
                     isLinux = true,
                     userNotifSupported = true,
@@ -284,6 +301,18 @@ class TestProfilerRuntimeStateTest {
                     hasAddChdirNp = true,
                 ),
                 "Expected Landlock ABI v$abi to be supported",
+            )
+            assertEquals(
+                TestProfilerRuntime.SupportProbeResult.Supported(TestSupervisorDaemonMain.DaemonConfinementMode.PRE_EXEC_LANDLOCK),
+                TestProfilerRuntime.probeSupport(
+                    isLinux = true,
+                    userNotifSupported = true,
+                    tsyncSupported = true,
+                    landlockAbi = abi,
+                    hasAddChdirNp = true,
+                    allowBpfOnlyWithoutLandlock = true,
+                ),
+                "Expected Landlock ABI v$abi to prefer PRE_EXEC_LANDLOCK even with BPF-only opt-in set",
             )
         }
         assertInstanceOf(
@@ -302,8 +331,9 @@ class TestProfilerRuntimeStateTest {
                 isLinux = true,
                 userNotifSupported = false,
                 tsyncSupported = true,
-                landlockAbi = 8,
+                landlockAbi = 0,
                 hasAddChdirNp = true,
+                allowBpfOnlyWithoutLandlock = true,
             ),
         )
         assertInstanceOf(
@@ -312,8 +342,20 @@ class TestProfilerRuntimeStateTest {
                 isLinux = true,
                 userNotifSupported = true,
                 tsyncSupported = false,
-                landlockAbi = 8,
+                landlockAbi = 0,
                 hasAddChdirNp = true,
+                allowBpfOnlyWithoutLandlock = true,
+            ),
+        )
+        assertInstanceOf(
+            TestProfilerRuntime.SupportProbeResult.Unsupported::class.java,
+            TestProfilerRuntime.probeSupport(
+                isLinux = true,
+                userNotifSupported = true,
+                tsyncSupported = true,
+                landlockAbi = 0,
+                hasAddChdirNp = false,
+                allowBpfOnlyWithoutLandlock = true,
             ),
         )
         assertInstanceOf(
