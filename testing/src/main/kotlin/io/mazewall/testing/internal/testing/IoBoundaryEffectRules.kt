@@ -95,6 +95,21 @@ internal object IoBoundaryEffectRules {
             Syscall.OPENAT2,
         )
 
+    internal val FD_SOCKET_PROBE_SYSCALLS: Set<Syscall> =
+        setOf(
+            Syscall.CONNECT,
+            Syscall.BIND,
+            Syscall.LISTEN,
+            Syscall.ACCEPT,
+            Syscall.ACCEPT4,
+            Syscall.SENDTO,
+            Syscall.SENDMSG,
+            Syscall.SENDMMSG,
+            Syscall.RECVFROM,
+            Syscall.RECVMSG,
+            Syscall.RECVMMSG,
+        )
+
     internal data class ExecFdLeak(
         val fd: Int,
         val detail: String,
@@ -310,6 +325,18 @@ internal object IoBoundaryEffectRules {
         guardCheck: () -> Unit = {},
     ): List<ExecFdLeak> = ExecFdLeakScanner.scanSelfExecFds(native, fdDir, readLink, getFdFlags, selfProcFdDir, guardCheck)
 
+    /**
+     * Returns true when an FD-taking socket syscall passes a negative 32-bit C `int sockfd`
+     * (kernel-guaranteed `-EBADF` capability probe such as Netty Epoll's
+     * `syscall(SYS_sendmmsg, -1, NULL, 0, 0)`). Never includes `socket`/`socketpair` whose
+     * `args[0]` is `domain`, and uses `args[0].toInt() < 0` so zero-extended 32-bit `-1`
+     * (`0x0000_0000_FFFF_FFFFL`) is handled identically to sign-extended `-1L`.
+     */
+    internal fun isNegativeSockFdCapabilityProbe(
+        syscall: Syscall,
+        args: LongArray,
+    ): Boolean = syscall in FD_SOCKET_PROBE_SYSCALLS && args.isNotEmpty() && args[0].toInt() < 0
+
     internal fun isJdkSpawnHelperExec(
         syscall: Syscall,
         execPath: String?,
@@ -410,22 +437,6 @@ internal object IoBoundaryEffectRules {
                 !IoBoundaryDiskFilter.isAllowedReadWritePath(obs.secondaryPathOperand, allowedReadWritePrefixes) ->
                 obs.secondaryPathOperand
             else -> null
-        }
-
-    private fun isDiskFileKind(kind: FdKind?): Boolean =
-        when (kind) {
-            FdKind.REGULAR_FILE_APP,
-            FdKind.REGULAR_FILE_TEMP,
-            FdKind.REGULAR_FILE_CLASSPATH,
-            FdKind.REGULAR_FILE_ETC_RESOLVER,
-            -> true
-            FdKind.DB_SOCKET,
-            FdKind.DNS_SOCKET,
-            FdKind.EXTERNAL_NETWORK_SOCKET,
-            FdKind.EVENT_LOOP_SELECTOR,
-            FdKind.OTHER,
-            null,
-            -> false
         }
 
     private fun evaluateUnixDomainSocket(obs: IoSyscallObservation): EffectViolation? =
@@ -577,6 +588,22 @@ internal object IoBoundaryEffectRules {
 private const val IPV4_OCTET_COUNT_TOP = 4
 private const val IPV4_OCTET_MAX_TOP = 255
 private const val HEX_RADIX = 16
+
+private fun isDiskFileKind(kind: FdKind?): Boolean =
+    when (kind) {
+        FdKind.REGULAR_FILE_APP,
+        FdKind.REGULAR_FILE_TEMP,
+        FdKind.REGULAR_FILE_CLASSPATH,
+        FdKind.REGULAR_FILE_ETC_RESOLVER,
+        -> true
+        FdKind.DB_SOCKET,
+        FdKind.DNS_SOCKET,
+        FdKind.EXTERNAL_NETWORK_SOCKET,
+        FdKind.EVENT_LOOP_SELECTOR,
+        FdKind.OTHER,
+        null,
+        -> false
+    }
 
 private fun evaluateSocketCreationDatagram(obs: IoSyscallObservation): IoBoundaryEffectRules.EffectViolation? =
     when (val domain = SocketFamily.fromRaw(obs.eventMeta.socketDomain)) {

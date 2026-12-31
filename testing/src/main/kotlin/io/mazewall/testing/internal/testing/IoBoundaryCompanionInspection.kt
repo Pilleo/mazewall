@@ -214,42 +214,45 @@ internal object IoBoundaryCompanionInspection {
         val offsetMillis = computeOffsetMillis(startNanos, closeNanos, afterClose)
         if (BlindSpotRules.isIoUringSubmission(ctx.syscall, ctx.args)) {
             recordIoUringIfApplicable(ctx, initialCorr, evaluator, spec, offsetMillis, afterClose, isAffiliated, descendantRecord)
-            return
+        } else if (!IoBoundaryEffectRules.isNegativeSockFdCapabilityProbe(ctx.syscall, ctx.args)) {
+            val captureObservations = evaluator.observationRecorder != null
+            val isExec = ctx.syscall in ZeroCopySyscallInspector.PROCESS_EXEC_SYSCALLS
+            val remoteInspector = if (descendantRecord != null) evaluator.descendantInspector else null
+            val zeroCopyFds = inspectZeroCopy(ctx, classifierConfig, descendantRecord, remoteInspector)
+            val fdResult =
+                if (zeroCopyFds == null) inspectFdResultForNotif(ctx, classifierConfig, spec, descendantRecord, remoteInspector) else null
+            val fdMeta = zeroCopyFds?.primaryMeta() ?: fdResult?.toPublic()
+            val externalChildExec =
+                isExternalChildExec(isExec, afterClose, isAffiliated, spec, ctx.tid, captureObservations, descendantRecord != null)
+            val shouldInspect =
+                isAffiliated ||
+                    descendantRecord != null ||
+                    isTouchedInOrphan(afterClose, zeroCopyFds, fdMeta, evaluator) ||
+                    externalChildExec
+            if (shouldInspect) {
+                val stackProvider = selectStackProvider(ctx, spec, initialCorr, captureObservations, externalChildExec, descendantRecord)
+                val observation =
+                    IoBoundaryEffectRules.buildObservation(
+                        IoBoundaryEffectRules.ObservationBuildContext(
+                            ctx = ctx,
+                            spec = spec,
+                            initialCorr = initialCorr,
+                            offsetMillis = offsetMillis,
+                            afterClose = afterClose,
+                            isAffiliated = isAffiliated || externalChildExec || descendantRecord != null,
+                            externalChildExec = externalChildExec || (isExec && descendantRecord != null),
+                            isExec = isExec,
+                            zeroCopyFds = zeroCopyFds,
+                            fdResult = fdResult,
+                            fdMeta = fdMeta,
+                            captureObservations = captureObservations,
+                            descendantProcess = descendantRecord,
+                        ),
+                        stackProvider,
+                    )
+                evaluator.evaluateSyscall(observation)
+            }
         }
-        val captureObservations = evaluator.observationRecorder != null
-        val isExec = ctx.syscall in ZeroCopySyscallInspector.PROCESS_EXEC_SYSCALLS
-        val remoteInspector = if (descendantRecord != null) evaluator.descendantInspector else null
-        val zeroCopyFds = inspectZeroCopy(ctx, classifierConfig, descendantRecord, remoteInspector)
-        val fdResult = if (zeroCopyFds == null) inspectFdResultForNotif(ctx, classifierConfig, spec, descendantRecord, remoteInspector) else null
-        val fdMeta = zeroCopyFds?.primaryMeta() ?: fdResult?.toPublic()
-        val externalChildExec = isExternalChildExec(isExec, afterClose, isAffiliated, spec, ctx.tid, captureObservations, descendantRecord != null)
-        val shouldInspect =
-            isAffiliated ||
-                descendantRecord != null ||
-                isTouchedInOrphan(afterClose, zeroCopyFds, fdMeta, evaluator) ||
-                externalChildExec
-        if (!shouldInspect) return
-        val stackProvider = selectStackProvider(ctx, spec, initialCorr, captureObservations, externalChildExec, descendantRecord)
-        val observation =
-            IoBoundaryEffectRules.buildObservation(
-                IoBoundaryEffectRules.ObservationBuildContext(
-                    ctx = ctx,
-                    spec = spec,
-                    initialCorr = initialCorr,
-                    offsetMillis = offsetMillis,
-                    afterClose = afterClose,
-                    isAffiliated = isAffiliated || externalChildExec || descendantRecord != null,
-                    externalChildExec = externalChildExec || (isExec && descendantRecord != null),
-                    isExec = isExec,
-                    zeroCopyFds = zeroCopyFds,
-                    fdResult = fdResult,
-                    fdMeta = fdMeta,
-                    captureObservations = captureObservations,
-                    descendantProcess = descendantRecord,
-                ),
-                stackProvider,
-            )
-        evaluator.evaluateSyscall(observation)
     }
 
     internal fun computeOffsetMillis(
