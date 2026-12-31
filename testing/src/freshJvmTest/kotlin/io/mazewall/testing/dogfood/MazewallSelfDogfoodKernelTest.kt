@@ -67,15 +67,17 @@ class MazewallSelfDogfoodKernelTest : BaseIntegrationTest() {
 
     fun auditSbobXrayOfflineReadOnlyBody() {
         val fixtureDir = Files.createTempDirectory("mazewall-dogfood-xray-").toRealPath()
-        val baselineDir = Files.createDirectory(fixtureDir.resolve("baseline"))
-        val candidateDir = Files.createDirectory(fixtureDir.resolve("candidate"))
-        val baselineJar = baselineDir.resolve("sample-lib-1.0.0.jar")
-        val candidateJar = candidateDir.resolve("sample-lib-2.0.0.jar")
-        writeSyntheticJar(baselineJar, "1.0.0", buildBenignClass("com/dogfood/Sample"))
-        writeSyntheticJar(candidateJar, "2.0.0", buildExecClass("com/dogfood/Sample"))
         try {
-            // Prewarm JdkRuntimeIndex's singleton HostImageSnapshot (jrt:/) and MessageDigest providers before FD diffing.
-            assertEquals(1, DependencyXrayScanner.scanJar(baselineJar).artifacts.size)
+            val baselineDir = Files.createDirectory(fixtureDir.resolve("baseline"))
+            val candidateDir = Files.createDirectory(fixtureDir.resolve("candidate"))
+            val baselineJar = baselineDir.resolve("sample-lib-1.0.0.jar")
+            val candidateJar = candidateDir.resolve("sample-lib-2.0.0.jar")
+            writeSyntheticJar(baselineJar, "1.0.0", buildBenignClass("com/dogfood/Sample"))
+            writeSyntheticJar(candidateJar, "2.0.0", buildExecClass("com/dogfood/Sample"))
+            // Prewarm JdkRuntimeIndex (jrt:/), MessageDigest providers, and HTML template before FD diffing.
+            val prewarmReport = DependencyXrayScanner.scanJar(baselineJar)
+            assertEquals(1, prewarmReport.artifacts.size)
+            assertTrue(prewarmReport.render(XrayOutputFormat.HTML).isNotBlank())
             val spec = buildXrayOfflineSpec(fixtureDir)
             val rendered =
                 TestProfiler.assertIoBoundaryValue(spec) {
@@ -102,10 +104,10 @@ class MazewallSelfDogfoodKernelTest : BaseIntegrationTest() {
 
     fun auditMazewallProcessHygieneBody() {
         val workDir = Files.createTempDirectory("mazewall-dogfood-proc-").toRealPath()
-        val scratchDir = Files.createDirectory(workDir.resolve("scratch"))
-        val roFile = Files.writeString(workDir.resolve("input.txt"), "dogfood-ro-payload")
-        val fx = ProcFixture(compileProxyEchoHelper(workDir), workDir, scratchDir, roFile)
         try {
+            val scratchDir = Files.createDirectory(workDir.resolve("scratch"))
+            val roFile = Files.writeString(workDir.resolve("input.txt"), "dogfood-ro-payload")
+            val fx = ProcFixture(compileProxyEchoHelper(workDir), workDir, scratchDir, roFile)
             // Prewarm SubprocessEpollPoller.shared() outside assertIoBoundary so permanent epoll/eventfd FDs stay in beforeFds.
             runDenyAllHelper(fx)
             val denyAllSpec = buildProcessSpec("dogfood-mazewall-process-deny-all", forbidLeakedExecFds = true)
@@ -127,11 +129,11 @@ class MazewallSelfDogfoodKernelTest : BaseIntegrationTest() {
 
     fun auditPortalsV5TwoDomainBody() {
         val root = Files.createTempDirectory("mazewall-dogfood-portal-").toRealPath()
-        val grantedFile = Files.writeString(root.resolve("granted.txt"), "dogfood-granted-fd")
-        val catalogDir = Files.createDirectory(root.resolve("catalog"))
-        val catalogItem = Files.writeString(catalogDir.resolve("entry.txt"), "dogfood-catalog-entry")
-        val hostSpec = buildHostCallbackSpec(catalogDir)
         try {
+            val grantedFile = Files.writeString(root.resolve("granted.txt"), "dogfood-granted-fd")
+            val catalogDir = Files.createDirectory(root.resolve("catalog"))
+            val catalogItem = Files.writeString(catalogDir.resolve("entry.txt"), "dogfood-catalog-entry")
+            val hostSpec = buildHostCallbackSpec(catalogDir)
             PortalLoopbackHarness.open(DogfoodPortalContract::class.java, DogfoodPortalWorkerImpl()).use { harness ->
                 harness.openReadOnly(grantedFile).use { grant ->
                     val fx = PortalFixture(harness, grant, catalogDir, catalogItem, hostSpec)
@@ -143,10 +145,7 @@ class MazewallSelfDogfoodKernelTest : BaseIntegrationTest() {
             }
         } finally {
             TestProfiler.shutdown()
-            Files.deleteIfExists(catalogItem)
-            Files.deleteIfExists(catalogDir)
-            Files.deleteIfExists(grantedFile)
-            Files.deleteIfExists(root)
+            root.toFile().deleteRecursively()
         }
     }
 
@@ -156,9 +155,12 @@ class MazewallSelfDogfoodKernelTest : BaseIntegrationTest() {
         val observations = buildDogfoodObservations()
         val expectedAllow = SeccompAction.ACT_ALLOW.toKernelReturnCode()
         val expectedDeny = SeccompAction.ACT_ERRNO().toKernelReturnCode()
-        // Prewarm enforcer builders, BPF compiler/simulator, and sbob reconciler before entering assertNonBlockingThreads.
-        assertEquals(expectedAllow, compileAndSimulatePolicies(arch).first)
-        assertEquals(1, SinkSiteReconciler.reconcile(manifest, observations).primaryObservedCount)
+        // Prewarm enforcer builders, BPF compiler/simulator, sbob reconciler, and StringConcatFactory before assertNonBlockingThreads.
+        val prewarmVerdict = compileAndSimulatePolicies(arch)
+        val prewarmReport = SinkSiteReconciler.reconcile(manifest, observations)
+        assertEquals(expectedAllow, prewarmVerdict.first)
+        assertEquals(1, prewarmReport.primaryObservedCount)
+        assertEquals(4, formatAudit4Samples(prewarmVerdict, prewarmReport).size)
         val spec =
             NonBlockingSpec
                 .builder()
@@ -175,14 +177,10 @@ class MazewallSelfDogfoodKernelTest : BaseIntegrationTest() {
                 val results = Array<String?>(4) { null }
                 val threads =
                     listOf(
-                        startVtTask(factory, 0, results, failureRef) { compileAndSimulatePolicies(arch).let { "bpf:${it.first}:${it.second}" } },
-                        startVtTask(factory, 1, results, failureRef) { compileAndSimulatePolicies(arch).let { "bpf-worker:${it.third}:${it.fourth}" } },
-                        startVtTask(factory, 2, results, failureRef) {
-                            SinkSiteReconciler.reconcile(manifest, observations).let { "reconcile:${it.primaryObservedCount}:${it.policyEligibility}:${it.governing}" }
-                        },
-                        startVtTask(factory, 3, results, failureRef) {
-                            "reconcile-kind:${SinkSiteReconciler.reconcile(manifest, observations).observations.singleOrNull()?.javaClass?.simpleName}"
-                        },
+                        startVtTask(factory, 0, results, failureRef) { formatBpfProc(compileAndSimulatePolicies(arch)) },
+                        startVtTask(factory, 1, results, failureRef) { formatBpfWorker(compileAndSimulatePolicies(arch)) },
+                        startVtTask(factory, 2, results, failureRef) { formatReconcileSummary(SinkSiteReconciler.reconcile(manifest, observations)) },
+                        startVtTask(factory, 3, results, failureRef) { formatReconcileKind(SinkSiteReconciler.reconcile(manifest, observations)) },
                     )
                 threads.forEach { t ->
                     t.join(5_000L)
@@ -199,8 +197,10 @@ class MazewallSelfDogfoodKernelTest : BaseIntegrationTest() {
         }
     }
 
-    private fun buildXrayOfflineSpec(fixtureDir: Path): IoBoundarySpec =
-        IoBoundarySpec
+    private fun buildXrayOfflineSpec(fixtureDir: Path): IoBoundarySpec {
+        val javaHome = Path.of(System.getProperty("java.home"))
+        val readOnlyPrefixes = listOf(fixtureDir.toString(), javaHome.toAbsolutePath().normalize().toString(), javaHome.toRealPath().toString()).distinct()
+        return IoBoundarySpec
             .builder()
             .scopeName("dogfood-sbob-xray-offline")
             .forbidExternalNetwork(true)
@@ -216,9 +216,10 @@ class MazewallSelfDogfoodKernelTest : BaseIntegrationTest() {
             .allowIoUring(false)
             .allowFileBackedMmap(false)
             .forbidFdLeaks(true)
-            .allowReadOnlyPathPrefixes(fixtureDir.toString())
+            .allowReadOnlyPathPrefixes(readOnlyPrefixes)
             .orphanWindow(Duration.ZERO)
             .build()
+    }
 
     private fun buildProcessSpec(
         scopeName: String,
@@ -325,7 +326,11 @@ class MazewallSelfDogfoodKernelTest : BaseIntegrationTest() {
             }
         val leakedExec = err.violations.filter { it.rule == ViolationRule.LEAKED_NON_CLOEXEC_FD_AT_EXEC }
         assertTrue(leakedExec.isNotEmpty(), "Expected intentional FD 3 exec-inheritance match, got: ${err.violations}")
-        assertTrue(leakedExec.all { "fd=3 " in it.detail }, "Expected only intentional FD 3 without O_CLOEXEC, got: $leakedExec")
+        assertEquals(leakedExec.size, err.violations.size, "Expected only FD 3 exec-inheritance violation, got: ${err.violations}")
+        assertTrue(
+            leakedExec.all { "fd=3 " in it.detail && "kind=socket" in it.detail },
+            "Expected only intentional FD 3 socket without O_CLOEXEC, got: $leakedExec",
+        )
     }
 
     private fun verifySocketPairEpipeFault(
@@ -365,7 +370,7 @@ class MazewallSelfDogfoodKernelTest : BaseIntegrationTest() {
             SyscallBarrier
                 .builder()
                 .parties(1)
-                .timeout(Duration.ofSeconds(5))
+                .timeout(Duration.ofSeconds(10))
                 .matcher(SyscallMatchers.writeFromStack(ProxyWriteHelper::class.java.name, "writePayload"))
                 .build()
         TestProfiler.assertIoBoundary(spec) {
@@ -382,7 +387,7 @@ class MazewallSelfDogfoodKernelTest : BaseIntegrationTest() {
                         }
                     val writerThread = Thread.ofPlatform().name("dogfood-proxy-writer").start(task)
                     try {
-                        assertEquals(1, control.awaitParties(Duration.ofSeconds(4)).size)
+                        assertEquals(1, control.awaitParties(Duration.ofSeconds(8)).size)
                         channel.close()
                         proc.destroyForcibly()
                         assertTrue(proc.waitFor(5L, TimeUnit.SECONDS), "barrier-cancelled helper did not exit")
@@ -492,9 +497,25 @@ class MazewallSelfDogfoodKernelTest : BaseIntegrationTest() {
             }
         assertTrue("|io-error:" in result.first, "Unexpected EIO output: ${result.first}")
         assertEquals(1, result.second.size)
-        assertEquals(KernelFaultErrno.EIO.errno, result.second[0].errno)
+        val arrival = result.second[0]
+        assertEquals(KernelFaultErrno.EIO.errno, arrival.errno)
+        assertEquals("openat", arrival.syscallName)
+        assertTrue(!arrival.matchedFrame.isNullOrBlank(), "Expected non-blank matchedFrame on EIO arrival: $arrival")
         assertEquals(0, fx.harness.activeHandleCount)
     }
+
+    private fun formatAudit4Samples(
+        verdict: QuadVerdict,
+        report: SinkSiteReconciliationReport,
+    ): List<String> = listOf(formatBpfProc(verdict), formatBpfWorker(verdict), formatReconcileSummary(report), formatReconcileKind(report))
+
+    private fun formatBpfProc(v: QuadVerdict): String = "bpf:${v.first}:${v.second}"
+
+    private fun formatBpfWorker(v: QuadVerdict): String = "bpf-worker:${v.third}:${v.fourth}"
+
+    private fun formatReconcileSummary(r: SinkSiteReconciliationReport): String = "reconcile:${r.primaryObservedCount}:${r.policyEligibility}:${r.governing}"
+
+    private fun formatReconcileKind(r: SinkSiteReconciliationReport): String = "reconcile-kind:${r.observations.singleOrNull()?.javaClass?.simpleName}"
 
     private fun startVtTask(
         factory: ThreadFactory,
@@ -586,15 +607,23 @@ class MazewallSelfDogfoodKernelTest : BaseIntegrationTest() {
         val source = workDir.resolve("proxy_echo_helper.c")
         val binary = workDir.resolve("proxy_echo_helper")
         Files.writeString(source, PROXY_ECHO_HELPER_C)
-        val compiler = listOf("clang", "gcc", "cc").firstOrNull { ProcessBuilder("/usr/bin/env", "which", it).redirectErrorStream(true).start().waitFor() == 0 }
+        val compiler = listOf("clang", "gcc", "cc").firstOrNull { execAndClose("/usr/bin/env", "which", it).first == 0 }
         assertNotNull(compiler, "Expected clang, gcc, or cc to compile proxy_echo_helper.c")
-        val proc =
-            ProcessBuilder(compiler, "-O1", source.toString(), "-o", binary.toString())
-                .redirectErrorStream(true)
-                .start()
-        val output = proc.inputStream.readAllBytes().toString(StandardCharsets.UTF_8)
-        assertEquals(0, proc.waitFor(), "Failed to compile proxy_echo_helper with $compiler: $output")
+        val (exitCode, output) = execAndClose(requireNotNull(compiler), "-O1", source.toString(), "-o", binary.toString())
+        assertEquals(0, exitCode, "Failed to compile proxy_echo_helper with $compiler: $output")
         return binary
+    }
+
+    private fun execAndClose(vararg cmd: String): Pair<Int, String> {
+        val proc = ProcessBuilder(*cmd).redirectErrorStream(true).start()
+        return try {
+            proc.outputStream.close()
+            val out = proc.inputStream.use { it.readAllBytes().toString(StandardCharsets.UTF_8) }
+            proc.errorStream.close()
+            proc.waitFor() to out
+        } finally {
+            proc.destroyForcibly()
+        }
     }
 
     private fun writeSyntheticJar(

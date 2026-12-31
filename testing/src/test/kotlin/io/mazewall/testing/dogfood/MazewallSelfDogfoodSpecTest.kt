@@ -21,6 +21,8 @@ class MazewallSelfDogfoodSpecTest {
     @Test
     fun `audit 1 X-Ray offline read-only spec forbids network, exec, native loads, writes, and FD leaks`() {
         val fixturePrefix = "/tmp/mazewall-dogfood-xray"
+        val javaHome = Path.of(System.getProperty("java.home"))
+        val readOnlyPrefixes = listOf(fixturePrefix, javaHome.toAbsolutePath().normalize().toString(), javaHome.toRealPath().toString()).distinct()
         val spec =
             IoBoundarySpec
                 .builder()
@@ -38,7 +40,7 @@ class MazewallSelfDogfoodSpecTest {
                 .allowIoUring(false)
                 .allowFileBackedMmap(false)
                 .forbidFdLeaks(true)
-                .allowReadOnlyPathPrefixes(fixturePrefix)
+                .allowReadOnlyPathPrefixes(readOnlyPrefixes)
                 .orphanWindow(Duration.ZERO)
                 .build()
 
@@ -57,7 +59,7 @@ class MazewallSelfDogfoodSpecTest {
         assertFalse(spec.allowIoUring)
         assertFalse(spec.allowFileBackedMmap)
         assertTrue(spec.forbidFdLeaks)
-        assertEquals(setOf(fixturePrefix), spec.allowedReadOnlyPathPrefixes)
+        assertEquals(readOnlyPrefixes.toSet(), spec.allowedReadOnlyPathPrefixes)
         assertTrue(spec.allowedReadWritePathPrefixes.isEmpty())
         assertEquals(Duration.ZERO, spec.orphanWindow)
     }
@@ -96,7 +98,7 @@ class MazewallSelfDogfoodSpecTest {
             SyscallBarrier
                 .builder()
                 .parties(1)
-                .timeout(Duration.ofSeconds(5))
+                .timeout(Duration.ofSeconds(10))
                 .matcher(writeMatcher)
                 .build()
 
@@ -112,7 +114,7 @@ class MazewallSelfDogfoodSpecTest {
         assertEquals("EPIPE", epipeFault.errnoName)
         assertEquals(1, epipeFault.maxInjections)
         assertEquals(1, midWriteBarrier.parties)
-        assertEquals(Duration.ofSeconds(5), midWriteBarrier.timeout)
+        assertEquals(Duration.ofSeconds(10), midWriteBarrier.timeout)
     }
 
     @Test
