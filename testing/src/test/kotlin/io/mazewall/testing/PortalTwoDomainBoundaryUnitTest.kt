@@ -10,8 +10,11 @@ import io.mazewall.testing.api.KernelViolation
 import io.mazewall.testing.api.OnUnsupportedPlatform
 import io.mazewall.testing.api.PortalTestProfiler
 import io.mazewall.testing.api.ViolationRule
+import io.mazewall.testing.internal.testing.DomainRoutingInput
+import io.mazewall.testing.internal.testing.FdClassifierConfig
 import io.mazewall.testing.internal.testing.FdDescriptorTable
 import io.mazewall.testing.internal.testing.InspectedNotifContext
+import io.mazewall.testing.internal.testing.IoBoundaryCompanionInspection
 import io.mazewall.testing.internal.testing.IoBoundaryEvaluator
 import io.mazewall.testing.internal.testing.IoEventMeta
 import io.mazewall.testing.internal.testing.IoSyscallObservation
@@ -22,6 +25,8 @@ import io.mazewall.testing.internal.testing.PortalTwoDomainSupport
 import io.mazewall.testing.internal.testing.TaskCorrelation
 import io.mazewall.testing.internal.testing.ViolationDiagnostics
 import io.mazewall.testing.internal.testing.effectiveLayer1Policy
+import io.mazewall.testing.internal.testing.inspectOrphanFdsForRouting
+import io.mazewall.testing.internal.testing.resolveDomainWithFrames
 import io.mazewall.testing.internal.testing.resolveUnaffiliatedDomain
 import io.mazewall.testing.internal.testing.strictestPolicy
 import io.mazewall.testing.internal.testing.validateLayer1BudgetPorts
@@ -663,6 +668,87 @@ class PortalTwoDomainBoundaryUnitTest {
         assertEquals(0, PortalTwoDomainSupport.callbackDepth(callerTid))
     }
 
+    @Test
+    fun `unaffiliated open io_uring falls through to host rule when no boundary frame matches and exec guard keeps worker`() {
+        val allowUring =
+            IoBoundarySpec
+                .builder()
+                .allowIoUring(true)
+                .build()
+        val denyUring =
+            IoBoundarySpec
+                .builder()
+                .allowIoUring(false)
+                .build()
+        val callbackFrame = StackTraceElement(PortalTwoDomainSupport.CALLBACK_SCOPE_CLASS, PortalTwoDomainSupport.CALLBACK_SCOPE_HOST_METHOD, "PortalCallbackScope.kt", 109)
+        val workerFrame = StackTraceElement(PortalTwoDomainSupport.LOOPBACK_BROKER_CLASS, PortalTwoDomainSupport.LOOPBACK_BROKER_DISPATCH_METHOD, "LoopbackWireBroker.kt", 482)
+        val input =
+            DomainRoutingInput(
+                isAffiliated = false,
+                hasExplicitDepth = false,
+                checkFramesWhenExplicit = false,
+                closed = false,
+                isIoUring = true,
+                isExec = false,
+                workerSpec = allowUring,
+                hostCallbackSpec = denyUring,
+            )
+        assertEquals(PortalExecutionDomain.HOST_CALLBACK, resolveDomainWithFrames(input) { emptyList() })
+        assertEquals(PortalExecutionDomain.WORKER, resolveDomainWithFrames(input) { listOf(workerFrame) })
+        assertEquals(PortalExecutionDomain.HOST_CALLBACK, resolveDomainWithFrames(input) { listOf(callbackFrame) })
+        assertEquals(
+            PortalExecutionDomain.WORKER,
+            resolveDomainWithFrames(input.copy(workerSpec = denyUring, hostCallbackSpec = allowUring)) { emptyList() },
+        )
+        val captured = AtomicInteger(0)
+        assertEquals(
+            PortalExecutionDomain.HOST_CALLBACK,
+            resolveDomainWithFrames(input.copy(hasExplicitDepth = true, workerSpec = denyUring, hostCallbackSpec = allowUring)) {
+                captured.incrementAndGet()
+                emptyList()
+            },
+        )
+        assertEquals(0, captured.get())
+
+        val workerExecOnly =
+            IoBoundarySpec
+                .builder()
+                .forbidProcessExec(true)
+                .inspectDescendantProcesses(false)
+                .build()
+        val hostDescOnly =
+            IoBoundarySpec
+                .builder()
+                .forbidProcessExec(false)
+                .forbidLeakedExecFds(false)
+                .inspectDescendantProcesses(true)
+                .forbidOrphanedSubprocesses(true)
+                .build()
+        assertEquals(
+            PortalExecutionDomain.WORKER,
+            resolveUnaffiliatedDomain(false, closed = false, isIoUring = false, isExec = true, workerSpec = workerExecOnly, hostCallbackSpec = hostDescOnly),
+        )
+    }
+
+    @Test
+    fun `inspectOrphanFdsForRouting inspects MMAP, BIND, and LISTEN single-FD operands`() {
+        val classifier = FdClassifierConfig(emptySet(), emptySet())
+        for (syscall in listOf(Syscall.MMAP, Syscall.BIND, Syscall.LISTEN)) {
+            assertTrue(IoBoundaryCompanionInspection.needsSingleFdInspection(syscall), "Expected single-FD inspection for $syscall")
+        }
+        val mmapCtx = stubContext(1L, Syscall.MMAP, longArrayOf(0L, 4096L, 1L, 2L, 0L, 0L))
+        val bindCtx = stubContext(2L, Syscall.BIND, longArrayOf(0L, 0L, 0L, 0L, 0L, 0L))
+        val listenCtx = stubContext(3L, Syscall.LISTEN, longArrayOf(0L, 16L, 0L, 0L, 0L, 0L))
+        val execCtx = stubContext(4L, Syscall.EXECVE, longArrayOf(0L, 0L, 0L, 0L, 0L, 0L))
+        val openCtx = stubContext(5L, Syscall.OPENAT, longArrayOf(0L, 0L, 0L, 0L, 0L, 0L))
+
+        assertTrue(inspectOrphanFdsForRouting(mmapCtx, classifier).isNotEmpty())
+        assertTrue(inspectOrphanFdsForRouting(bindCtx, classifier).isNotEmpty())
+        assertTrue(inspectOrphanFdsForRouting(listenCtx, classifier).isNotEmpty())
+        assertTrue(inspectOrphanFdsForRouting(execCtx, classifier).isEmpty())
+        assertTrue(inspectOrphanFdsForRouting(openCtx, classifier).isEmpty())
+    }
+
     private fun diskObs(
         corr: TaskCorrelation,
         path: String,
@@ -679,14 +765,18 @@ class PortalTwoDomainBoundaryUnitTest {
             eventMeta = IoEventMeta(tid = 10, notifId = 0L),
         )
 
-    private fun stubContext(notifId: Long): InspectedNotifContext {
+    private fun stubContext(
+        notifId: Long,
+        syscall: Syscall = Syscall.OPENAT,
+        args: LongArray = LongArray(6),
+    ): InspectedNotifContext {
         val native = LinuxNative.snapshot()
         return InspectedNotifContext(
             notifId = notifId,
             tid = 10,
-            syscall = Syscall.OPENAT,
+            syscall = syscall,
             syscallNumber = 257,
-            args = LongArray(6),
+            args = args,
             native = native,
             fdTable = FdDescriptorTable(native),
             payloadReader = PayloadMemoryReader(TraceeMemoryReader.captured(native)),

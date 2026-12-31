@@ -464,7 +464,7 @@ internal object IoBoundaryCompanionInspection {
             else -> inspectSingleFdOperand(ctx, classifierConfig, descendant, remoteInspector)
         }
 
-    private fun needsSingleFdInspection(syscall: Syscall): Boolean = syscall == Syscall.MMAP || syscall in FD_ARG_SYSCALLS || IoBoundaryEffectRules.shouldInspectFd(syscall)
+    internal fun needsSingleFdInspection(syscall: Syscall): Boolean = syscall == Syscall.MMAP || syscall in FD_ARG_SYSCALLS || IoBoundaryEffectRules.shouldInspectFd(syscall)
 
     private fun inspectEmptyPathStat(
         ctx: InspectedNotifContext,

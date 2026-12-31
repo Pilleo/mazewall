@@ -488,29 +488,33 @@ internal object PortalTwoDomainSupport {
         context: TwoDomainHandlerContext,
     ): PortalExecutionDomain {
         val hasExplicitDepth = callbackDepth(initialCorr.logicalThreadId) > 0
-        if (isAffiliated || (isIoUring && !closed)) {
-            val checkFramesWhenExplicit = context.workerSpec.captureStackTraces || context.hostCallbackSpec.captureStackTraces
-            return classifyDomain(hasExplicitDepth, checkFramesWhenExplicit) {
-                ActiveTaskRegistry
-                    .resolveAtFreeze(ctx.tid, initialCorr.osThreadName, trappedSyscall = ctx.syscall)
-                    .stackTrace
-            }
-        }
+        val checkFramesWhenExplicit = context.workerSpec.captureStackTraces || context.hostCallbackSpec.captureStackTraces
         val shouldCheckTouchedFds =
             closed &&
+                !isAffiliated &&
                 !isIoUring &&
                 context.workerSpec.forbidOrphanedAsyncIo &&
                 context.hostCallbackSpec.forbidOrphanedAsyncIo
         val orphanFds = if (shouldCheckTouchedFds) inspectOrphanFdsForRouting(ctx, context.workerClassifier) else emptyList()
-        return resolveUnaffiliatedDomain(
-            hasExplicitDepth = hasExplicitDepth,
-            closed = closed,
-            isIoUring = isIoUring,
-            isExec = ctx.syscall in ZeroCopySyscallInspector.PROCESS_EXEC_SYSCALLS,
-            workerSpec = context.workerSpec,
-            hostCallbackSpec = context.hostCallbackSpec,
-            touchedByWorker = orphanFds.any { context.workerEvaluator.isTouchedFd(it) },
-            touchedByHost = orphanFds.any { context.hostCallbackEvaluator.isTouchedFd(it) },
+        return resolveDomainWithFrames(
+            input =
+                DomainRoutingInput(
+                    isAffiliated = isAffiliated,
+                    hasExplicitDepth = hasExplicitDepth,
+                    checkFramesWhenExplicit = checkFramesWhenExplicit,
+                    closed = closed,
+                    isIoUring = isIoUring,
+                    isExec = ctx.syscall in ZeroCopySyscallInspector.PROCESS_EXEC_SYSCALLS,
+                    workerSpec = context.workerSpec,
+                    hostCallbackSpec = context.hostCallbackSpec,
+                    touchedByWorker = orphanFds.any { context.workerEvaluator.isTouchedFd(it) },
+                    touchedByHost = orphanFds.any { context.hostCallbackEvaluator.isTouchedFd(it) },
+                ),
+            framesProvider = {
+                ActiveTaskRegistry
+                    .resolveAtFreeze(ctx.tid, initialCorr.osThreadName, trappedSyscall = ctx.syscall)
+                    .stackTrace
+            },
         )
     }
 
@@ -593,6 +597,59 @@ internal fun validateLayer1BudgetPorts(
     }
 }
 
+internal data class DomainRoutingInput(
+    val isAffiliated: Boolean,
+    val hasExplicitDepth: Boolean,
+    val checkFramesWhenExplicit: Boolean,
+    val closed: Boolean,
+    val isIoUring: Boolean,
+    val isExec: Boolean,
+    val workerSpec: IoBoundarySpec,
+    val hostCallbackSpec: IoBoundarySpec,
+    val touchedByWorker: Boolean = false,
+    val touchedByHost: Boolean = false,
+)
+
+internal fun resolveDomainWithFrames(
+    input: DomainRoutingInput,
+    framesProvider: () -> List<StackTraceElement>,
+): PortalExecutionDomain =
+    when {
+        input.isAffiliated ->
+            PortalTwoDomainSupport.classifyDomain(input.hasExplicitDepth, input.checkFramesWhenExplicit, framesProvider)
+        input.isIoUring && !input.closed ->
+            resolveUnaffiliatedOpenIoUringDomain(input, framesProvider)
+        else ->
+            resolveUnaffiliatedDomain(
+                hasExplicitDepth = input.hasExplicitDepth,
+                closed = input.closed,
+                isIoUring = input.isIoUring,
+                isExec = input.isExec,
+                workerSpec = input.workerSpec,
+                hostCallbackSpec = input.hostCallbackSpec,
+                touchedByWorker = input.touchedByWorker,
+                touchedByHost = input.touchedByHost,
+            )
+    }
+
+private fun resolveUnaffiliatedOpenIoUringDomain(
+    input: DomainRoutingInput,
+    framesProvider: () -> List<StackTraceElement>,
+): PortalExecutionDomain =
+    if (input.hasExplicitDepth && !input.checkFramesWhenExplicit) {
+        PortalExecutionDomain.HOST_CALLBACK
+    } else {
+        PortalTwoDomainSupport.findBoundaryDomainInFrames(framesProvider())
+            ?: resolveUnaffiliatedDomain(
+                hasExplicitDepth = input.hasExplicitDepth,
+                closed = false,
+                isIoUring = true,
+                isExec = input.isExec,
+                workerSpec = input.workerSpec,
+                hostCallbackSpec = input.hostCallbackSpec,
+            )
+    }
+
 internal fun resolveUnaffiliatedDomain(
     hasExplicitDepth: Boolean,
     closed: Boolean,
@@ -608,14 +665,26 @@ internal fun resolveUnaffiliatedDomain(
         isIoUring && workerSpec.allowIoUring && !hostCallbackSpec.allowIoUring ->
             PortalExecutionDomain.HOST_CALLBACK
         closed -> resolveClosedUnaffiliatedDomain(workerSpec, hostCallbackSpec, touchedByWorker, touchedByHost)
-        isExec && prefersHostForUnaffiliatedExec(workerSpec, hostCallbackSpec) ->
-            PortalExecutionDomain.HOST_CALLBACK
+        else -> resolveOpenUnaffiliatedDomain(isExec, workerSpec, hostCallbackSpec)
+    }
+
+private fun resolveOpenUnaffiliatedDomain(
+    isExec: Boolean,
+    workerSpec: IoBoundarySpec,
+    hostCallbackSpec: IoBoundarySpec,
+): PortalExecutionDomain {
+    val workerChecksExec = workerSpec.forbidProcessExec || workerSpec.forbidLeakedExecFds
+    val hostChecksExec = hostCallbackSpec.forbidProcessExec || hostCallbackSpec.forbidLeakedExecFds
+    return when {
+        isExec && !workerChecksExec && hostChecksExec -> PortalExecutionDomain.HOST_CALLBACK
+        isExec && workerChecksExec && !hostChecksExec -> PortalExecutionDomain.WORKER
         !workerSpec.inspectDescendantProcesses && hostCallbackSpec.inspectDescendantProcesses ->
             PortalExecutionDomain.HOST_CALLBACK
         hostCallbackSpec.forbidOrphanedSubprocesses && !workerSpec.forbidOrphanedSubprocesses ->
             PortalExecutionDomain.HOST_CALLBACK
         else -> PortalExecutionDomain.WORKER
     }
+}
 
 private fun resolveClosedUnaffiliatedDomain(
     workerSpec: IoBoundarySpec,
@@ -631,30 +700,18 @@ private fun resolveClosedUnaffiliatedDomain(
         else -> PortalExecutionDomain.WORKER
     }
 
-private fun prefersHostForUnaffiliatedExec(
-    workerSpec: IoBoundarySpec,
-    hostCallbackSpec: IoBoundarySpec,
-): Boolean {
-    val workerChecksExec = workerSpec.forbidProcessExec || workerSpec.forbidLeakedExecFds
-    val hostChecksExec = hostCallbackSpec.forbidProcessExec || hostCallbackSpec.forbidLeakedExecFds
-    return !workerChecksExec && hostChecksExec
-}
-
-private fun inspectOrphanFdsForRouting(
+internal fun inspectOrphanFdsForRouting(
     ctx: InspectedNotifContext,
     classifierConfig: FdClassifierConfig,
-): List<ObservedFdMetadata> {
-    val isSingleFd =
-        ctx.syscall in ZeroCopySyscallInspector.BASE_NETWORK_IO_SYSCALLS ||
-            ctx.syscall in ZeroCopySyscallInspector.FD_DISK_SYSCALLS
-    return when {
+): List<ObservedFdMetadata> =
+    when {
         ctx.syscall in ZeroCopySyscallInspector.PROCESS_EXEC_SYSCALLS -> emptyList()
         ZeroCopySyscallInspector.isZeroCopySyscall(ctx.syscall) ->
             ZeroCopySyscallInspector
                 .inspectDualFds(ctx.syscall, ctx.args, ctx.fdTable, classifierConfig)
                 ?.toUniqueList()
                 .orEmpty()
-        !isSingleFd -> emptyList()
+        !IoBoundaryCompanionInspection.needsSingleFdInspection(ctx.syscall) -> emptyList()
         else -> {
             val fd = BlindSpotRules.fdArgFor(ctx.syscall, ctx.args)
             if (fd < 0) {
@@ -666,7 +723,6 @@ private fun inspectOrphanFdsForRouting(
             }
         }
     }
-}
 
 private fun isObjectMethod(method: Method): Boolean =
     when (method.name) {
