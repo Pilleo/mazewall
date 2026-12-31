@@ -7,6 +7,7 @@ import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.testing.api.IoBoundarySpec
 import io.mazewall.testing.api.KernelViolation
+import io.mazewall.testing.api.OnUnsupportedPlatform
 import io.mazewall.testing.api.PortalTestProfiler
 import io.mazewall.testing.api.ViolationRule
 import io.mazewall.testing.internal.testing.FdDescriptorTable
@@ -20,6 +21,10 @@ import io.mazewall.testing.internal.testing.PortalExecutionDomain
 import io.mazewall.testing.internal.testing.PortalTwoDomainSupport
 import io.mazewall.testing.internal.testing.TaskCorrelation
 import io.mazewall.testing.internal.testing.ViolationDiagnostics
+import io.mazewall.testing.internal.testing.effectiveLayer1Policy
+import io.mazewall.testing.internal.testing.resolveUnaffiliatedDomain
+import io.mazewall.testing.internal.testing.strictestPolicy
+import io.mazewall.testing.internal.testing.validateLayer1BudgetPorts
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -31,6 +36,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 class PortalTwoDomainBoundaryUnitTest {
     @AfterEach
@@ -313,6 +319,348 @@ class PortalTwoDomainBoundaryUnitTest {
         val hint = ViolationDiagnostics.remediationHint(ViolationRule.UNCLOSED_PORTAL_HANDLE)
         assertTrue(hint.isNotBlank())
         assertTrue(hint.contains("@PortalHandle"))
+    }
+
+    @Test
+    fun `wrapCallback frame beats enclosing executeScopedCall while nested worker frame wins and matches live stack`() {
+        val userFrame = StackTraceElement("com.example.App", "doWork", "App.kt", 42)
+        val brokerFrame = StackTraceElement("io.mazewall.portal.testing.LoopbackWireBroker", "executeScopedCall", "LoopbackWireBroker.kt", 482)
+        val wrapFrame =
+            StackTraceElement(
+                PortalTwoDomainSupport.WRAP_CALLBACK_CLASS,
+                PortalTwoDomainSupport.WRAP_CALLBACK_METHOD,
+                "PortalTwoDomainSupport.kt",
+                514,
+            )
+
+        assertEquals(
+            PortalExecutionDomain.HOST_CALLBACK,
+            PortalTwoDomainSupport.findBoundaryDomainInFrames(listOf(userFrame, wrapFrame, brokerFrame)),
+        )
+        assertEquals(
+            PortalExecutionDomain.WORKER,
+            PortalTwoDomainSupport.findBoundaryDomainInFrames(listOf(userFrame, brokerFrame, wrapFrame)),
+        )
+
+        val liveFrames = AtomicReference<List<StackTraceElement>>(emptyList())
+        val wrapped =
+            PortalTestProfiler.wrapCallback(
+                SampleCallback::class.java,
+                object : SampleCallback {
+                    override fun call(mode: String): String {
+                        liveFrames.set(Thread.currentThread().stackTrace.toList())
+                        return mode
+                    }
+                },
+            )
+        assertEquals("live", wrapped.call("live"))
+        assertTrue(
+            liveFrames.get().any {
+                it.className == PortalTwoDomainSupport.WRAP_CALLBACK_CLASS &&
+                    it.methodName == PortalTwoDomainSupport.WRAP_CALLBACK_METHOD
+            },
+            "Expected live stack trace to include ${PortalTwoDomainSupport.WRAP_CALLBACK_CLASS}#${PortalTwoDomainSupport.WRAP_CALLBACK_METHOD}, got: ${liveFrames.get()}",
+        )
+        assertEquals(PortalExecutionDomain.HOST_CALLBACK, PortalTwoDomainSupport.findBoundaryDomainInFrames(liveFrames.get()))
+    }
+
+    @Test
+    fun `passesGates combines OnUnsupportedPlatform policies using strictest precedence`() {
+        val skip = OnUnsupportedPlatform.SKIP_ALWAYS
+        val hybrid = OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX
+        val fail = OnUnsupportedPlatform.FAIL_ALWAYS
+
+        assertEquals(skip, strictestPolicy(skip, skip))
+        assertEquals(hybrid, strictestPolicy(skip, hybrid))
+        assertEquals(fail, strictestPolicy(skip, fail))
+        assertEquals(hybrid, strictestPolicy(hybrid, skip))
+        assertEquals(hybrid, strictestPolicy(hybrid, hybrid))
+        assertEquals(fail, strictestPolicy(hybrid, fail))
+        assertEquals(fail, strictestPolicy(fail, skip))
+        assertEquals(fail, strictestPolicy(fail, hybrid))
+        assertEquals(fail, strictestPolicy(fail, fail))
+
+        val workerSkipNoBudget =
+            IoBoundarySpec
+                .builder()
+                .onUnsupportedPlatform(skip)
+                .build()
+        val hostFailWithBudget =
+            IoBoundarySpec
+                .builder()
+                .onUnsupportedPlatform(fail)
+                .dbPorts(5432)
+                .maxDbBytesTransferred(1024L)
+                .build()
+        val seenPlatform = mutableListOf<OnUnsupportedPlatform>()
+        val seenLayer1 = mutableListOf<OnUnsupportedPlatform>()
+        assertTrue(
+            PortalTwoDomainSupport.passesGates(
+                workerSpec = workerSkipNoBudget,
+                hostCallbackSpec = hostFailWithBudget,
+                checkPlatform = {
+                    seenPlatform += it
+                    true
+                },
+                checkLayer1 = {
+                    seenLayer1 += it
+                    true
+                },
+            ),
+        )
+        assertEquals(listOf(fail), seenPlatform)
+        assertEquals(listOf(fail), seenLayer1)
+
+        val workerHybridNoBudget =
+            IoBoundarySpec
+                .builder()
+                .onUnsupportedPlatform(hybrid)
+                .build()
+        val hostSkipNoBudget =
+            IoBoundarySpec
+                .builder()
+                .onUnsupportedPlatform(skip)
+                .build()
+        seenPlatform.clear()
+        seenLayer1.clear()
+        assertFalse(
+            PortalTwoDomainSupport.passesGates(
+                workerSpec = workerHybridNoBudget,
+                hostCallbackSpec = hostSkipNoBudget,
+                checkPlatform = {
+                    seenPlatform += it
+                    false
+                },
+                checkLayer1 = {
+                    seenLayer1 += it
+                    true
+                },
+            ),
+        )
+        assertEquals(listOf(hybrid), seenPlatform)
+        assertTrue(seenLayer1.isEmpty())
+
+        assertEquals(
+            fail,
+            effectiveLayer1Policy(
+                IoBoundarySpec
+                    .builder()
+                    .onUnsupportedPlatform(hybrid)
+                    .dbPorts(5432)
+                    .maxDbBytesTransferred(64L)
+                    .build(),
+                IoBoundarySpec
+                    .builder()
+                    .onUnsupportedPlatform(fail)
+                    .dbPorts(5433)
+                    .maxDbBytesTransferred(64L)
+                    .build(),
+            ),
+        )
+    }
+
+    @Test
+    fun `unaffiliated routing handles asymmetric exec, io_uring, orphan, and descendant rules without silent fail-open`() {
+        val base =
+            IoBoundarySpec
+                .builder()
+                .forbidOrphanedAsyncIo(false)
+                .allowIoUring(true)
+                .forbidProcessExec(false)
+                .forbidLeakedExecFds(false)
+                .inspectDescendantProcesses(false)
+                .forbidOrphanedSubprocesses(false)
+                .build()
+
+        // forbidProcessExec / forbidLeakedExecFds host-only.
+        val hostExec =
+            IoBoundarySpec
+                .builder()
+                .forbidProcessExec(true)
+                .build()
+        val hostLeakExec =
+            IoBoundarySpec
+                .builder()
+                .forbidLeakedExecFds(true)
+                .build()
+        assertEquals(
+            PortalExecutionDomain.HOST_CALLBACK,
+            resolveUnaffiliatedDomain(false, closed = false, isIoUring = false, isExec = true, workerSpec = base, hostCallbackSpec = hostExec),
+        )
+        assertEquals(
+            PortalExecutionDomain.HOST_CALLBACK,
+            resolveUnaffiliatedDomain(false, closed = false, isIoUring = false, isExec = true, workerSpec = base, hostCallbackSpec = hostLeakExec),
+        )
+        assertEquals(
+            PortalExecutionDomain.WORKER,
+            resolveUnaffiliatedDomain(false, closed = false, isIoUring = false, isExec = true, workerSpec = hostExec, hostCallbackSpec = hostExec),
+        )
+
+        // allowIoUring host-stricter (even when closed).
+        val hostNoUring =
+            IoBoundarySpec
+                .builder()
+                .allowIoUring(false)
+                .build()
+        assertEquals(
+            PortalExecutionDomain.HOST_CALLBACK,
+            resolveUnaffiliatedDomain(false, closed = false, isIoUring = true, isExec = false, workerSpec = base, hostCallbackSpec = hostNoUring),
+        )
+        assertEquals(
+            PortalExecutionDomain.HOST_CALLBACK,
+            resolveUnaffiliatedDomain(false, closed = true, isIoUring = true, isExec = false, workerSpec = base, hostCallbackSpec = hostNoUring),
+        )
+
+        // forbidOrphanedAsyncIo host-only and dual with touched-FD routing.
+        val orphanSpec =
+            IoBoundarySpec
+                .builder()
+                .forbidOrphanedAsyncIo(true)
+                .build()
+        assertEquals(
+            PortalExecutionDomain.HOST_CALLBACK,
+            resolveUnaffiliatedDomain(false, closed = true, isIoUring = false, isExec = false, workerSpec = base, hostCallbackSpec = orphanSpec),
+        )
+        assertEquals(
+            PortalExecutionDomain.HOST_CALLBACK,
+            resolveUnaffiliatedDomain(
+                hasExplicitDepth = false,
+                closed = true,
+                isIoUring = false,
+                isExec = false,
+                workerSpec = orphanSpec,
+                hostCallbackSpec = orphanSpec,
+                touchedByWorker = false,
+                touchedByHost = true,
+            ),
+        )
+        assertEquals(
+            PortalExecutionDomain.WORKER,
+            resolveUnaffiliatedDomain(
+                hasExplicitDepth = false,
+                closed = true,
+                isIoUring = false,
+                isExec = false,
+                workerSpec = orphanSpec,
+                hostCallbackSpec = orphanSpec,
+                touchedByWorker = true,
+                touchedByHost = true,
+            ),
+        )
+
+        // inspectDescendantProcesses / forbidOrphanedSubprocesses.
+        val descendantsOnly =
+            IoBoundarySpec
+                .builder()
+                .inspectDescendantProcesses(true)
+                .forbidOrphanedSubprocesses(false)
+                .build()
+        val descendantsOrphan =
+            IoBoundarySpec
+                .builder()
+                .inspectDescendantProcesses(true)
+                .forbidOrphanedSubprocesses(true)
+                .build()
+        assertEquals(
+            PortalExecutionDomain.HOST_CALLBACK,
+            resolveUnaffiliatedDomain(false, closed = false, isIoUring = false, isExec = false, workerSpec = base, hostCallbackSpec = descendantsOnly),
+        )
+        assertEquals(
+            PortalExecutionDomain.HOST_CALLBACK,
+            resolveUnaffiliatedDomain(false, closed = false, isIoUring = false, isExec = false, workerSpec = descendantsOnly, hostCallbackSpec = descendantsOrphan),
+        )
+        assertEquals(
+            PortalExecutionDomain.WORKER,
+            resolveUnaffiliatedDomain(false, closed = false, isIoUring = false, isExec = false, workerSpec = descendantsOrphan, hostCallbackSpec = descendantsOrphan),
+        )
+    }
+
+    @Test
+    fun `validateLayer1BudgetPorts rejects dual budgets with empty or overlapping dbPorts and accepts disjoint ports`() {
+        val noBudget = IoBoundarySpec.builder().build()
+        val emptyBudget =
+            IoBoundarySpec
+                .builder()
+                .maxDbBytesTransferred(1024L)
+                .build()
+        val port5432 =
+            IoBoundarySpec
+                .builder()
+                .dbPorts(5432)
+                .maxDbBytesTransferred(1024L)
+                .build()
+        val port5432And6379 =
+            IoBoundarySpec
+                .builder()
+                .dbPorts(5432, 6379)
+                .maxDbBytesTransferred(1024L)
+                .build()
+        val port6379 =
+            IoBoundarySpec
+                .builder()
+                .dbPorts(6379)
+                .maxDbBytesTransferred(1024L)
+                .build()
+
+        // Single-domain budget and dual disjoint budgets are allowed.
+        validateLayer1BudgetPorts(emptyBudget, noBudget)
+        validateLayer1BudgetPorts(noBudget, emptyBudget)
+        validateLayer1BudgetPorts(port5432, port6379)
+
+        // Empty or overlapping dual budgets fail closed.
+        assertThrows(IllegalArgumentException::class.java) { validateLayer1BudgetPorts(emptyBudget, port5432) }
+        assertThrows(IllegalArgumentException::class.java) { validateLayer1BudgetPorts(port5432, emptyBudget) }
+        assertThrows(IllegalArgumentException::class.java) { validateLayer1BudgetPorts(emptyBudget, emptyBudget) }
+        assertThrows(IllegalArgumentException::class.java) { validateLayer1BudgetPorts(port5432, port5432And6379) }
+    }
+
+    @Test
+    fun `wrapCallback isolates and unwinds callback depth on virtual threads`() {
+        val callerTid = Thread.currentThread().threadId()
+        val vtTid = AtomicReference<Long>(0L)
+        val observedInsideVt = AtomicInteger(-1)
+        val observedOnCallerDuringVt = AtomicInteger(-1)
+        val failure = AtomicReference<Throwable?>(null)
+
+        val wrapped =
+            PortalTestProfiler.wrapCallback(
+                SampleCallback::class.java,
+                object : SampleCallback {
+                    override fun call(mode: String): String {
+                        val id = Thread.currentThread().threadId()
+                        vtTid.set(id)
+                        observedInsideVt.set(PortalTwoDomainSupport.callbackDepth(id))
+                        observedOnCallerDuringVt.set(PortalTwoDomainSupport.callbackDepth(callerTid))
+                        if (mode == "boom") throw IllegalStateException("vt boom")
+                        return "vt-ok"
+                    }
+                },
+            )
+
+        val vtOk =
+            Thread.ofVirtual().start {
+                try {
+                    assertEquals("vt-ok", wrapped.call("ok"))
+                } catch (t: Throwable) {
+                    failure.set(t)
+                }
+            }
+        vtOk.join()
+        assertNull(failure.get())
+        assertEquals(1, observedInsideVt.get())
+        assertEquals(0, observedOnCallerDuringVt.get())
+        assertEquals(0, PortalTwoDomainSupport.callbackDepth(vtTid.get()))
+        assertEquals(0, PortalTwoDomainSupport.callbackDepth(callerTid))
+
+        val vtBoomTid = AtomicReference<Long>(0L)
+        val vtBoom =
+            Thread.ofVirtual().start {
+                vtBoomTid.set(Thread.currentThread().threadId())
+                assertThrows(IllegalStateException::class.java) { wrapped.call("boom") }
+            }
+        vtBoom.join()
+        assertEquals(0, PortalTwoDomainSupport.callbackDepth(vtBoomTid.get()))
+        assertEquals(0, PortalTwoDomainSupport.callbackDepth(callerTid))
     }
 
     private fun diskObs(

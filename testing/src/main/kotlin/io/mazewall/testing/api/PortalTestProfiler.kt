@@ -150,7 +150,13 @@ public object PortalTestProfiler {
      * When [forbidUnclosedPortalHandles] is `true`, asserts on normal completion of [block] that
      * `harness.activeHandleCount` did not increase, failing with [ViolationRule.UNCLOSED_PORTAL_HANDLE]
      * without masking exceptions thrown by [block]. Returns `null` only if skipped via
-     * [OnUnsupportedPlatform].
+     * [OnUnsupportedPlatform] (evaluating the strictest policy across both domains).
+     *
+     * Because two-domain execution shares a single Layer 1 `ScopeHandle`, setting
+     * `maxDbBytesTransferred` on both domains requires non-empty disjoint `dbPorts` on both specs
+     * (overlapping or empty `dbPorts` are rejected via `IllegalArgumentException`). When both specs
+     * enable `forbidOrphanedSubprocesses`, the worker domain owns unaffiliated descendant processes
+     * unless the syscall originates inside a callback frame.
      */
     @JvmStatic
     @JvmOverloads

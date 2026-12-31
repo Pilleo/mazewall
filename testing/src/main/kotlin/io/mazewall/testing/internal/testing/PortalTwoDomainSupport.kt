@@ -7,6 +7,8 @@ import io.mazewall.platform.syscall.Syscall
 import io.mazewall.testing.api.IoBoundarySpec
 import io.mazewall.testing.api.KernelViolation
 import io.mazewall.testing.api.MazewallAssertionError
+import io.mazewall.testing.api.ObservedFdMetadata
+import io.mazewall.testing.api.OnUnsupportedPlatform
 import io.mazewall.testing.api.ScopeHandle
 import io.mazewall.testing.api.ViolationRule
 import io.mazewall.testing.api.ViolationThread
@@ -39,6 +41,8 @@ internal object PortalTwoDomainSupport {
     internal const val CALLBACK_SCOPE_WORKER_METHOD: String = "withActivePortalCall"
     internal const val LOOPBACK_BROKER_CLASS: String = "io.mazewall.portal.testing.LoopbackWireBroker"
     internal const val LOOPBACK_BROKER_DISPATCH_METHOD: String = "executeScopedCall"
+    internal const val WRAP_CALLBACK_CLASS: String = "io.mazewall.testing.internal.testing.PortalTwoDomainSupport"
+    internal const val WRAP_CALLBACK_METHOD: String = "invokeCallbackProxy"
 
     private val callbackDepths = ConcurrentHashMap<Long, Int>()
 
@@ -104,7 +108,7 @@ internal object PortalTwoDomainSupport {
 
     internal fun findBoundaryDomainInFrames(frames: List<StackTraceElement>): PortalExecutionDomain? {
         for (frame in frames) {
-            if (frame.className == CALLBACK_SCOPE_CLASS && frame.methodName == CALLBACK_SCOPE_HOST_METHOD) {
+            if (isHostCallbackBoundaryFrame(frame)) {
                 return PortalExecutionDomain.HOST_CALLBACK
             }
             if (isWorkerBoundaryFrame(frame)) {
@@ -257,6 +261,7 @@ internal object PortalTwoDomainSupport {
         forbidUnclosedPortalHandles: Boolean,
         block: () -> T,
     ): T? {
+        validateLayer1BudgetPorts(workerSpec, hostCallbackSpec)
         if (!passesGates(workerSpec, hostCallbackSpec)) return null
         val timing = TwoDomainTiming()
         return ActiveTaskRegistry.runInScope { scopeId ->
@@ -279,19 +284,17 @@ internal object PortalTwoDomainSupport {
         }
     }
 
-    private fun passesGates(
+    internal fun passesGates(
         workerSpec: IoBoundarySpec,
         hostCallbackSpec: IoBoundarySpec,
-    ): Boolean =
-        when {
-            !TestProfilerRuntime.checkPlatformGate(workerSpec.onUnsupportedPlatform) -> false
-            !TestProfilerRuntime.checkPlatformGate(hostCallbackSpec.onUnsupportedPlatform) -> false
-            workerSpec.maxDbBytesTransferred != null &&
-                !TestProfilerRuntime.checkLayer1ByteBudgetGate(workerSpec.onUnsupportedPlatform) -> false
-            hostCallbackSpec.maxDbBytesTransferred != null &&
-                !TestProfilerRuntime.checkLayer1ByteBudgetGate(hostCallbackSpec.onUnsupportedPlatform) -> false
-            else -> true
-        }
+        checkPlatform: (OnUnsupportedPlatform) -> Boolean = TestProfilerRuntime::checkPlatformGate,
+        checkLayer1: (OnUnsupportedPlatform) -> Boolean = TestProfilerRuntime::checkLayer1ByteBudgetGate,
+    ): Boolean {
+        val platformPolicy = strictestPolicy(workerSpec.onUnsupportedPlatform, hostCallbackSpec.onUnsupportedPlatform)
+        if (!checkPlatform(platformPolicy)) return false
+        val layer1Policy = effectiveLayer1Policy(workerSpec, hostCallbackSpec)
+        return layer1Policy == null || checkLayer1(layer1Policy)
+    }
 
     private fun createContext(
         scopeId: Long,
@@ -493,14 +496,22 @@ internal object PortalTwoDomainSupport {
                     .stackTrace
             }
         }
-        return when {
-            hasExplicitDepth -> PortalExecutionDomain.HOST_CALLBACK
-            closed && !context.workerSpec.forbidOrphanedAsyncIo && context.hostCallbackSpec.forbidOrphanedAsyncIo ->
-                PortalExecutionDomain.HOST_CALLBACK
-            !closed && !context.workerSpec.inspectDescendantProcesses && context.hostCallbackSpec.inspectDescendantProcesses ->
-                PortalExecutionDomain.HOST_CALLBACK
-            else -> PortalExecutionDomain.WORKER
-        }
+        val shouldCheckTouchedFds =
+            closed &&
+                !isIoUring &&
+                context.workerSpec.forbidOrphanedAsyncIo &&
+                context.hostCallbackSpec.forbidOrphanedAsyncIo
+        val orphanFds = if (shouldCheckTouchedFds) inspectOrphanFdsForRouting(ctx, context.workerClassifier) else emptyList()
+        return resolveUnaffiliatedDomain(
+            hasExplicitDepth = hasExplicitDepth,
+            closed = closed,
+            isIoUring = isIoUring,
+            isExec = ctx.syscall in ZeroCopySyscallInspector.PROCESS_EXEC_SYSCALLS,
+            workerSpec = context.workerSpec,
+            hostCallbackSpec = context.hostCallbackSpec,
+            touchedByWorker = orphanFds.any { context.workerEvaluator.isTouchedFd(it) },
+            touchedByHost = orphanFds.any { context.hostCallbackEvaluator.isTouchedFd(it) },
+        )
     }
 
     private fun invokeCallbackProxy(
@@ -535,6 +546,128 @@ internal object PortalTwoDomainSupport {
         }
 }
 
+internal fun strictestPolicy(
+    first: OnUnsupportedPlatform,
+    second: OnUnsupportedPlatform,
+): OnUnsupportedPlatform =
+    when (first) {
+        OnUnsupportedPlatform.FAIL_ALWAYS -> OnUnsupportedPlatform.FAIL_ALWAYS
+        OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX ->
+            when (second) {
+                OnUnsupportedPlatform.FAIL_ALWAYS -> OnUnsupportedPlatform.FAIL_ALWAYS
+                OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX,
+                OnUnsupportedPlatform.SKIP_ALWAYS,
+                -> OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX
+            }
+        OnUnsupportedPlatform.SKIP_ALWAYS -> second
+    }
+
+internal fun effectiveLayer1Policy(
+    workerSpec: IoBoundarySpec,
+    hostCallbackSpec: IoBoundarySpec,
+): OnUnsupportedPlatform? =
+    when {
+        workerSpec.maxDbBytesTransferred != null && hostCallbackSpec.maxDbBytesTransferred != null ->
+            strictestPolicy(workerSpec.onUnsupportedPlatform, hostCallbackSpec.onUnsupportedPlatform)
+        workerSpec.maxDbBytesTransferred != null -> workerSpec.onUnsupportedPlatform
+        hostCallbackSpec.maxDbBytesTransferred != null -> hostCallbackSpec.onUnsupportedPlatform
+        else -> null
+    }
+
+internal fun validateLayer1BudgetPorts(
+    workerSpec: IoBoundarySpec,
+    hostCallbackSpec: IoBoundarySpec,
+) {
+    if (workerSpec.maxDbBytesTransferred == null || hostCallbackSpec.maxDbBytesTransferred == null) return
+    val workerPorts = workerSpec.dbPorts
+    val hostPorts = hostCallbackSpec.dbPorts
+    require(workerPorts.isNotEmpty() && hostPorts.isNotEmpty()) {
+        "Cannot enforce maxDbBytesTransferred on both worker and host callback domains unless both specify non-empty disjoint dbPorts " +
+            "(two-domain mode uses a single shared Layer 1 ScopeHandle; empty dbPorts matches all DB ports). " +
+            "Got workerDbPorts=$workerPorts, hostDbPorts=$hostPorts"
+    }
+    val overlap = workerPorts.intersect(hostPorts)
+    require(overlap.isEmpty()) {
+        "Cannot enforce maxDbBytesTransferred on both worker and host callback domains with overlapping dbPorts $overlap " +
+            "(two-domain mode uses a single shared Layer 1 ScopeHandle). Use disjoint dbPorts or enforce maxDbBytesTransferred on only one domain."
+    }
+}
+
+internal fun resolveUnaffiliatedDomain(
+    hasExplicitDepth: Boolean,
+    closed: Boolean,
+    isIoUring: Boolean,
+    isExec: Boolean,
+    workerSpec: IoBoundarySpec,
+    hostCallbackSpec: IoBoundarySpec,
+    touchedByWorker: Boolean = false,
+    touchedByHost: Boolean = false,
+): PortalExecutionDomain =
+    when {
+        hasExplicitDepth -> PortalExecutionDomain.HOST_CALLBACK
+        isIoUring && workerSpec.allowIoUring && !hostCallbackSpec.allowIoUring ->
+            PortalExecutionDomain.HOST_CALLBACK
+        closed -> resolveClosedUnaffiliatedDomain(workerSpec, hostCallbackSpec, touchedByWorker, touchedByHost)
+        isExec && prefersHostForUnaffiliatedExec(workerSpec, hostCallbackSpec) ->
+            PortalExecutionDomain.HOST_CALLBACK
+        !workerSpec.inspectDescendantProcesses && hostCallbackSpec.inspectDescendantProcesses ->
+            PortalExecutionDomain.HOST_CALLBACK
+        hostCallbackSpec.forbidOrphanedSubprocesses && !workerSpec.forbidOrphanedSubprocesses ->
+            PortalExecutionDomain.HOST_CALLBACK
+        else -> PortalExecutionDomain.WORKER
+    }
+
+private fun resolveClosedUnaffiliatedDomain(
+    workerSpec: IoBoundarySpec,
+    hostCallbackSpec: IoBoundarySpec,
+    touchedByWorker: Boolean,
+    touchedByHost: Boolean,
+): PortalExecutionDomain =
+    when {
+        !workerSpec.forbidOrphanedAsyncIo && hostCallbackSpec.forbidOrphanedAsyncIo ->
+            PortalExecutionDomain.HOST_CALLBACK
+        workerSpec.forbidOrphanedAsyncIo && hostCallbackSpec.forbidOrphanedAsyncIo && touchedByHost && !touchedByWorker ->
+            PortalExecutionDomain.HOST_CALLBACK
+        else -> PortalExecutionDomain.WORKER
+    }
+
+private fun prefersHostForUnaffiliatedExec(
+    workerSpec: IoBoundarySpec,
+    hostCallbackSpec: IoBoundarySpec,
+): Boolean {
+    val workerChecksExec = workerSpec.forbidProcessExec || workerSpec.forbidLeakedExecFds
+    val hostChecksExec = hostCallbackSpec.forbidProcessExec || hostCallbackSpec.forbidLeakedExecFds
+    return !workerChecksExec && hostChecksExec
+}
+
+private fun inspectOrphanFdsForRouting(
+    ctx: InspectedNotifContext,
+    classifierConfig: FdClassifierConfig,
+): List<ObservedFdMetadata> {
+    val isSingleFd =
+        ctx.syscall in ZeroCopySyscallInspector.BASE_NETWORK_IO_SYSCALLS ||
+            ctx.syscall in ZeroCopySyscallInspector.FD_DISK_SYSCALLS
+    return when {
+        ctx.syscall in ZeroCopySyscallInspector.PROCESS_EXEC_SYSCALLS -> emptyList()
+        ZeroCopySyscallInspector.isZeroCopySyscall(ctx.syscall) ->
+            ZeroCopySyscallInspector
+                .inspectDualFds(ctx.syscall, ctx.args, ctx.fdTable, classifierConfig)
+                ?.toUniqueList()
+                .orEmpty()
+        !isSingleFd -> emptyList()
+        else -> {
+            val fd = BlindSpotRules.fdArgFor(ctx.syscall, ctx.args)
+            if (fd < 0) {
+                emptyList()
+            } else {
+                listOfNotNull(
+                    ctx.fdTable.inspect(fd, classifierConfig, connectTarget = null, cacheObservedTarget = false)?.toPublic(),
+                )
+            }
+        }
+    }
+}
+
 private fun isObjectMethod(method: Method): Boolean =
     when (method.name) {
         "equals" -> method.parameterCount == 1 && method.parameterTypes[0] == Any::class.java
@@ -542,6 +675,16 @@ private fun isObjectMethod(method: Method): Boolean =
         "toString" -> method.parameterCount == 0
         else -> false
     }
+
+private fun isHostCallbackBoundaryFrame(frame: StackTraceElement): Boolean =
+    (
+        frame.className == PortalTwoDomainSupport.CALLBACK_SCOPE_CLASS &&
+            frame.methodName == PortalTwoDomainSupport.CALLBACK_SCOPE_HOST_METHOD
+    ) ||
+        (
+            frame.className == PortalTwoDomainSupport.WRAP_CALLBACK_CLASS &&
+                frame.methodName == PortalTwoDomainSupport.WRAP_CALLBACK_METHOD
+        )
 
 private fun isWorkerBoundaryFrame(frame: StackTraceElement): Boolean =
     (

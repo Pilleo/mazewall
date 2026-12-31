@@ -62,16 +62,19 @@ class PortalCallbackConfusedDeputyKernelTest : BaseIntegrationTest() {
         val leakedHandles = mutableListOf<LeakedSessionHandle>()
         try {
             PortalLoopbackHarness.open(TwoDomainContract::class.java, TwoDomainWorkerImpl()).use { harness ->
-                harness.openReadOnly(grantedFile).use { grant ->
-                    verifyCleanTwoDomainCall(harness, grant, catalogDir, hostCallbackSpec)
-                    verifyDirectWorkerEscape(harness, grant, catalogItem, hostCallbackSpec)
-                    verifyConfusedDeputyAttack(harness, grant, catalogDir, hostCallbackSpec)
-                    verifyHostAbortUnwindsDomainAttribution(harness, secretKey, hostCallbackSpec)
-                    verifyUnclosedPortalHandleDetection(harness, hostCallbackSpec, leakedHandles)
+                try {
+                    harness.openReadOnly(grantedFile).use { grant ->
+                        verifyCleanTwoDomainCall(harness, grant, catalogDir, hostCallbackSpec)
+                        verifyDirectWorkerEscape(harness, grant, catalogItem, hostCallbackSpec)
+                        verifyConfusedDeputyAttack(harness, grant, catalogDir, hostCallbackSpec)
+                        verifyHostAbortUnwindsDomainAttribution(harness, secretKey, hostCallbackSpec)
+                        verifyUnclosedPortalHandleDetection(harness, hostCallbackSpec, leakedHandles)
+                    }
+                } finally {
+                    leakedHandles.forEach { it.close() }
                 }
             }
         } finally {
-            leakedHandles.forEach { it.close() }
             TestProfiler.shutdown()
             Files.deleteIfExists(secretKey)
             Files.deleteIfExists(catalogItem)
