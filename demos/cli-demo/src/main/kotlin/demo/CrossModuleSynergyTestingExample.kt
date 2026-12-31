@@ -3,20 +3,20 @@
 
 package demo
 
-import io.mazewall.enforcer.api.MazewallExperimental
-import io.mazewall.portal.Capability
-import io.mazewall.portal.PortalCallback
-import io.mazewall.portal.PortalHandle
-import io.mazewall.portal.testing.PortalLoopbackHarness
-import io.mazewall.testing.api.IoBoundarySpec
-import io.mazewall.testing.api.MazewallAssertionError
-import io.mazewall.testing.api.OnUnsupportedPlatform
-import io.mazewall.testing.api.PortalTestProfiler
-import io.mazewall.testing.api.SyscallBarrier
-import io.mazewall.testing.api.SyscallMatcher
-import io.mazewall.testing.api.SyscallMatchers
-import io.mazewall.testing.api.TestProfiler
-import io.mazewall.testing.api.ViolationRule
+import dev.mazewall.enforcer.api.MazewallExperimental
+import dev.mazewall.portal.Capability
+import dev.mazewall.portal.PortalCallback
+import dev.mazewall.portal.PortalHandle
+import dev.mazewall.portal.testing.PortalLoopbackHarness
+import dev.mazewall.testing.api.IoBoundarySpec
+import dev.mazewall.testing.api.MazewallAssertionError
+import dev.mazewall.testing.api.OnUnsupportedPlatform
+import dev.mazewall.testing.api.PortalTestProfiler
+import dev.mazewall.testing.api.SyscallBarrier
+import dev.mazewall.testing.api.SyscallMatcher
+import dev.mazewall.testing.api.SyscallMatchers
+import dev.mazewall.testing.api.TestProfiler
+import dev.mazewall.testing.api.ViolationRule
 import java.io.BufferedReader
 import java.io.IOException
 import java.io.InputStreamReader

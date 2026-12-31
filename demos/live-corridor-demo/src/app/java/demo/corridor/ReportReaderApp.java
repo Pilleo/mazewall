@@ -17,7 +17,7 @@ import java.util.concurrent.Callable;
 /**
  * Pure-JDK target workload for the zero-eBPF Live Corridor demo.
  *
- * <p>Intentionally contains ZERO {@code io.mazewall.*} imports so the packaged
+ * <p>Intentionally contains ZERO {@code dev.mazewall.*} imports so the packaged
  * {@code report-reader.jar} models an ordinary untrusted application artifact.
  */
 public final class ReportReaderApp {

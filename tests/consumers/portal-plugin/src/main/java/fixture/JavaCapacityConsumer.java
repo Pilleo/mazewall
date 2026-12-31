@@ -1,11 +1,11 @@
 package fixture;
 
-import io.mazewall.portal.PortalCapacityBudget;
-import io.mazewall.portal.PortalCapacityPlan;
-import io.mazewall.portal.PortalRuntime;
-import io.mazewall.portal.PortalRuntimeConfig;
-import io.mazewall.portal.PortalRuntimeOptions;
-import io.mazewall.portal.PortalWorkerProfile;
+import dev.mazewall.portal.PortalCapacityBudget;
+import dev.mazewall.portal.PortalCapacityPlan;
+import dev.mazewall.portal.PortalRuntime;
+import dev.mazewall.portal.PortalRuntimeConfig;
+import dev.mazewall.portal.PortalRuntimeOptions;
+import dev.mazewall.portal.PortalWorkerProfile;
 
 public final class JavaCapacityConsumer {
     public static PortalCapacityPlan capacity(PortalRuntimeConfig config) {

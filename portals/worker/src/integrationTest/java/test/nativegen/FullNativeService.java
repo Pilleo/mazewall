@@ -1,7 +1,7 @@
 package test.nativegen;
 
-import io.mazewall.portal.Capability;
-import io.mazewall.portal.PortalBlob;
+import dev.mazewall.portal.Capability;
+import dev.mazewall.portal.PortalBlob;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;

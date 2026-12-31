@@ -1,9 +1,9 @@
-module io.mazewall.sbob.agent {
+module dev.mazewall.sbob.agent {
     requires transitive kotlin.stdlib;
-    requires transitive io.mazewall.sbob.runtime;
+    requires transitive dev.mazewall.sbob.runtime;
     requires transitive java.instrument;
     requires java.management;
     requires jdk.management;
 
-    exports io.mazewall.sbob.agent;
+    exports dev.mazewall.sbob.agent;
 }

@@ -6,22 +6,22 @@ See the [stability policy](../STABILITY.md) for compatibility and runtime qualif
 
 - **Enforcer preview** uses `ProcessLockdown.install(Preset)` or `ProcessLockdown.builder(Preset)` with one of the three presets (`MAZEWALL`, `ELASTICSEARCH`, `OPENSEARCH`). The returned `ProcessLockdown.Receipt` reports filter depth, architecture, `landlock`, and `spawnerChannelOpen`. [Enforcer quickstart](../enforcer/README.md#process-wide-lockdown-at-startup)
 - **Profiler preview** uses synchronous `USER_NOTIF` through `MazewallProfiler.open` and `profile`. Inspect coverage and the profile document before using the observations in policy design. [Profiler quickstart](../profiler/README.md#quick-start)
-- **Experimental subprocess confinement (`MazewallProcess`)** exposes `MazewallProcess`, `ProcessSandboxSpec`, `SandboxedProcess`, `ProcessNetworkPolicy`, `ProcAccess`, and `ProcessDegradedPolicy` in `io.mazewall.enforcer.api` under dual opt-in (`@MazewallExperimental` for Kotlin compiler error enforcement and `@ApiStatus.Experimental` for Java IDE/static-analysis inspection). [Subprocess guide](../enforcer/README.md#confining-external-subprocesses-mazewallprocess-experimental)
-- **Experimental pre-lockdown catalog spawner (`SealedProcessSpawner`)** exposes `SealedProcessSpawner`, `SealedCommandTemplate`, `ArgSegment`, and `ArgSlot` (`EnumChoice`, `BoundedInt`, `Token`, `ScopedPath`) in `io.mazewall.enforcer.api` under dual opt-in (`@MazewallExperimental` + `@ApiStatus.Experimental`) so callers can open a fixed command catalog before `ProcessLockdown.install(...)` while recording `spawnerChannelOpen = true` on `ProcessLockdown.Receipt`. See [the sealed spawner design](architecture/proposal-sealed-process-spawner.md).
+- **Experimental subprocess confinement (`MazewallProcess`)** exposes `MazewallProcess`, `ProcessSandboxSpec`, `SandboxedProcess`, `ProcessNetworkPolicy`, `ProcAccess`, and `ProcessDegradedPolicy` in `dev.mazewall.enforcer.api` under dual opt-in (`@MazewallExperimental` for Kotlin compiler error enforcement and `@ApiStatus.Experimental` for Java IDE/static-analysis inspection). [Subprocess guide](../enforcer/README.md#confining-external-subprocesses-mazewallprocess-experimental)
+- **Experimental pre-lockdown catalog spawner (`SealedProcessSpawner`)** exposes `SealedProcessSpawner`, `SealedCommandTemplate`, `ArgSegment`, and `ArgSlot` (`EnumChoice`, `BoundedInt`, `Token`, `ScopedPath`) in `dev.mazewall.enforcer.api` under dual opt-in (`@MazewallExperimental` + `@ApiStatus.Experimental`) so callers can open a fixed command catalog before `ProcessLockdown.install(...)` while recording `spawnerChannelOpen = true` on `ProcessLockdown.Receipt`. See [the sealed spawner design](architecture/proposal-sealed-process-spawner.md).
 - **Experimental features — `:enforcer`, `:profiler`, `:testing`, `:portals:*`, `:integrations:*`:**
   - Retained in-repository for active development and evaluation (Landlock, thread-scoped workers, `USER_NOTIF` stacktrace supervision, profiling, OS-boundary test assertions, and out-of-process portals).
   - Enforcer, Profiler, Testing, and Portal have checked-in ABI baselines and run through `verifySupportedApiSurface`.
-- **Internal — `:platform`, `io.mazewall.ffi.*`, `io.mazewall.seccomp.*`, `io.mazewall.platform.*`, `*.internal.*`:**
+- **Internal — `:platform`, `dev.mazewall.ffi.*`, `dev.mazewall.seccomp.*`, `dev.mazewall.platform.*`, `*.internal.*`:**
   - Private implementation details with no compatibility guarantee.
 
 ## In-Repository Experimental Surface (`0.1.0-SNAPSHOT` modules)
 
 Supported in-repo experimental contracts across the evaluation modules are limited to:
 
-- `io.mazewall.enforcer.api` and `io.mazewall.enforcer.api.execution`: `ProcessLockdown`, `InProcessDomain`, `ManagedRuntime`, `SandboxedProcess`, `SealedProcessSpawner`, `ContainmentViolationDetector`, policies, receipts, and diagnostics;
-- `io.mazewall.profiler.api`: profiling options, sessions, results and behavioural evidence;
-- `io.mazewall.testing.api`: Layer 1 `ScopedProfiler`, Layer 2 `TestProfiler`, `SbobTestProfiler`, and optional `PortalTestProfiler`;
-- `io.mazewall.portal`: Portal application types and the generated-code bridges below.
+- `dev.mazewall.enforcer.api` and `dev.mazewall.enforcer.api.execution`: `ProcessLockdown`, `InProcessDomain`, `ManagedRuntime`, `SandboxedProcess`, `SealedProcessSpawner`, `ContainmentViolationDetector`, policies, receipts, and diagnostics;
+- `dev.mazewall.profiler.api`: profiling options, sessions, results and behavioural evidence;
+- `dev.mazewall.testing.api`: Layer 1 `ScopedProfiler`, Layer 2 `TestProfiler`, `SbobTestProfiler`, and optional `PortalTestProfiler`;
+- `dev.mazewall.portal`: Portal application types and the generated-code bridges below.
 
 Native engines, syscalls, FFM layouts, descriptor ownership, BPF programs, daemon protocols, attribution, replay and collector types are implementation details. They are not extension points and may change without compatibility notice. The Tier E daemon launcher is an executable JVM entrypoint, not a library API.
 
@@ -44,10 +44,10 @@ Snapshot: [testing.api](/testing/api/testing.api) (all Layer 1/Layer 2, SBoB, an
 | **Layer 1 (`ScopedProfiler`)** | `ScopedProfiler`, `ScopeHandle`, `ScopeOptions`, `ScopedBillOfBehavior`, `ScopedCaptureResult`, `SbobEffect`, `VanishedSocketPolicy`, `CallAttribution`, `SocketIdentity`, `IoUringActivityKind` (`NetworkEndpoint` in `:profiler`) | `:testing` |
 | **Layer 2 (`TestProfiler`)** | `TestProfiler` (`beginIoBoundary`, `resetToIdle`, `assertIoBoundary`, `assertNonBlockingThreads`, `withBarrier`, `withBarrierControl`, `withBarrierControlVoid`, `withFault`, `assertContentionBudget`), `IoBoundaryHandle`, `IoBoundarySpec` (`inspectDescendantProcesses`, `forbidOrphanedSubprocesses`), `NonBlockingSpec`, `ContentionBudgetSpec`, `ContentionBudgetResult`, `SyscallBarrier`, `BarrierControl`, `BarrierControlCallable`, `BarrierControlAction`, `SyscallMatcher`, `SyscallMatchers` (`connectFromStack`, `connectToPort`), `SyscallMatchContext`, `BarrierReleaseOrder`, `BarrierArrival`, `ObservedFdMetadata`, `FdKind`, `GrantedDescriptorIdentity`, `ViolationRule` (`ORPHANED_SUBPROCESS`, `UNCLOSED_PORTAL_HANDLE`), `KernelViolation`, `OnUnsupportedPlatform`, `TestProfiler.coroutineContext` (`TestProfilerCoroutinesKt`) | `:testing` |
 | **SBoB reconciliation (`SbobTestProfiler`)** | `SbobTestProfiler` (`specFromAllowedEffects`, `specFromLibraryManifest`, `specFromXrayReadiness`, `assertAllowedEffects`, `assertLibraryManifest`, `captureAndReconcile`), `SbobCapturedExecution` | `:testing` (transitive `:sbob:core`) |
-| **Portal pre-flight (`PortalTestProfiler`)** | `PortalTestProfiler` (`descriptorIdentity`, `workerBoundarySpec`, `assertWorkerIoBoundary`, `wrapCallback`, `assertTwoDomainIoBoundary`, `assertTwoDomainIoBoundaryVoid`) | `:testing` (optional `requires static io.mazewall.portal.testing`) |
+| **Portal pre-flight (`PortalTestProfiler`)** | `PortalTestProfiler` (`descriptorIdentity`, `workerBoundarySpec`, `assertWorkerIoBoundary`, `wrapCallback`, `assertTwoDomainIoBoundary`, `assertTwoDomainIoBoundaryVoid`) | `:testing` (optional `requires static dev.mazewall.portal.testing`) |
 | **Fault injection** | `SyscallFault`, `KernelFaultErrno`, `FaultInjectionArrival`, `FaultInjectionResult` | `:testing` |
 | **Sealed assertion errors** | `ProfilerAssertionError` (`SbobAssertionError`, `SbobEscapeAssertionError`, `MazewallAssertionError`, `BarrierTimeoutException`, `FaultNotTriggeredException`) | `:testing` |
-| **Functional interfaces** | `IntThrowingConsumer` (`io.mazewall.testing.api`), `io.mazewall.platform.function.ThrowingRunnable` (`:platform`) | `:testing` / `:platform` |
+| **Functional interfaces** | `IntThrowingConsumer` (`dev.mazewall.testing.api`), `dev.mazewall.platform.function.ThrowingRunnable` (`:platform`) | `:testing` / `:platform` |
 
 ## Migration from native and platform APIs
 

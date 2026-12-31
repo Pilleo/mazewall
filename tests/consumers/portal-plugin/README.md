@@ -1,6 +1,6 @@
 # Published Portal plugin regression
 
-This independent build applies the real `io.mazewall.portal.codegen` Maven
+This independent build applies the real `dev.mazewall.portal.codegen` Maven
 plugin marker and stable Kotlin **2.4.21**, which the published plugin also brings
 onto its classpath. It generates and compiles host stubs and dedicated worker
 dispatchers for Java contracts and builds Java and Kotlin capacity consumers.
@@ -156,7 +156,7 @@ memory matrix. The memory task additionally takes `-PportalMemoryMatrix` to
 generate the second isolation group in the staged artifact.
 
 Against the historical c049 repository the actual plugin request must fail
-with missing `io.mazewall:worker:0.1.0-candidate.c049dd3c`. A successful
+with missing `dev.mazewall:worker:0.1.0-candidate.c049dd3c`. A successful
 checking-coordinate run is a publication regression check, not final-candidate
 or native containment acceptance. Task6d1's controller-owned evidence records
 the exact source hash, commands, publication metadata and physical end.

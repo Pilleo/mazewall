@@ -1,6 +1,6 @@
 ---
 status: experimental
-owner_packages: ["io.mazewall.portal", "io.mazewall.portal.wire", "io.mazewall.portal.spi", "io.mazewall.portal.worker", "io.mazewall.portal.codegen", "io.mazewall.portal.processor", "io.mazewall.portal.testing"]
+owner_packages: ["dev.mazewall.portal", "dev.mazewall.portal.wire", "dev.mazewall.portal.spi", "dev.mazewall.portal.worker", "dev.mazewall.portal.codegen", "dev.mazewall.portal.processor", "dev.mazewall.portal.testing"]
 last_verified: 2026-12-30
 ---
 
@@ -11,25 +11,25 @@ preserving typed Java/Kotlin call ergonomics across an `AF_UNIX` IPC boundary.
 
 ## Module Topology
 
-- **`:portals:runtime` (`io.mazewall:portals-runtime`)** — Five JPMS packages:
-  - `io.mazewall.portal`: public API (`PortalRuntime`, `Portals.isolate`/`IsolatedPortal`/
+- **`:portals:runtime` (`dev.mazewall:portals-runtime`)** — Five JPMS packages:
+  - `dev.mazewall.portal`: public API (`PortalRuntime`, `Portals.isolate`/`IsolatedPortal`/
     `PortalIsolateConfig`, `RawPortal`/`RawPortalHandler`, `PortalBlob`, `Capability.ReadFd`,
     `@PortalCallback`/`PortalCallbackContext`/`PortalCallbackLimits`, `@PortalHandle`/`PortalHandles`,
     `PortalIdempotentTransaction`, `PortalClasspath`, `PortalContainmentPolicy`, `PortalNativeImageSpec`,
     `PortalNativeLibrarySpec`, `PortalTypeAdapter`, `PortalWorkerLogSink`, `PortalDeathEvent`, health/denial types).
-  - `io.mazewall.portal.wire`: unqualified `@MazewallInternal` stub ABI (`PortalWireBroker`,
+  - `dev.mazewall.portal.wire`: unqualified `@MazewallInternal` stub ABI (`PortalWireBroker`,
     `PortalMethod`, `PortalCodec`, `PortalRequestWriter`, `PortalReplyBudget`, `ReplyBudgetProfile`,
     `PortalDeclaredExceptionMapper`, `PortalCallbackScope`/`Wire`/`Dispatcher`/`Outcome`/`Spec`,
     `PortalWorkerCallbackSink`, `PortalHandleProxy`/`StubFactory`/`TableScope`, `WorkerHandleTable`,
     `@PortalGeneratedContract`).
-  - `io.mazewall.portal.spi` (`to :portals:worker, :portals:codegen, :portals:testing`) and
-    `io.mazewall.portal.spi.schema` (`to :portals:worker, :portals:codegen, :portals:processor,
+  - `dev.mazewall.portal.spi` (`to :portals:worker, :portals:codegen, :portals:testing`) and
+    `dev.mazewall.portal.spi.schema` (`to :portals:worker, :portals:codegen, :portals:processor,
     :portals:testing`): `@MazewallInternal` transport/launch SPI (`PortalChannel`, `PortalIo`,
     `JdkUnixDomainPortalChannel`, `WorkerBundleMaterializer`) plus pure-JDK `BoundaryTypeName`,
     `BoundaryTypes`, `PortalWireSchema`, `RuntimePortalSynthesizer`, and `java.lang.classfile` synthesis.
-  - `io.mazewall.portal.internal` (unexported): `ProcessBroker`, `PortalBrokerTransport`, cgroup v2,
+  - `dev.mazewall.portal.internal` (unexported): `ProcessBroker`, `PortalBrokerTransport`, cgroup v2,
     `PortalIsolatedLauncherMain`, `PortalAuditSession`, `PortalCachePaths`, and broker state machines.
-- **`:portals:worker` (`io.mazewall:portals-worker`)** — Child entrypoints (`PortalWorkerMain`,
+- **`:portals:worker` (`dev.mazewall:portals-worker`)** — Child entrypoints (`PortalWorkerMain`,
   `PortalNativeWorker.run` / `PortalNativeWorker.methodId` / `PortalNativeDispatcher` Path A SPI, plus
   bundled `META-INF/mazewall/native/portal_native_pthread_entry.c`), permanent pre-exec Landlock +
   `TSYNC` Seccomp containment (`PortalWorkerSeccompComposer`), `PortalBrokerWatchdog` (20 ms disconnect
@@ -44,14 +44,14 @@ preserving typed Java/Kotlin call ergonomics across an `AF_UNIX` IPC boundary.
   `portalWorkerBundle` ZIPs with wire/fingerprint parity for `@PortalHandle` and `@PortalCallback`
   (`PortalOperationGenerator` excludes handle/callback methods; Path A `PortalNativeModelAdapter`
   rejects both fail-closed). Does not support `PortalTypeAdapter` (use `Portals.isolate` instead).
-- **`:portals:processor` (`io.mazewall:portals-processor`)** — Pure-Java zero-dep build-agnostic JSR-269
+- **`:portals:processor` (`dev.mazewall:portals-processor`)** — Pure-Java zero-dep build-agnostic JSR-269
   annotation processor for Maven, Gradle, Bazel, and `javac`: `@PortalContract` / `PortalContractProcessor`
   validates contracts (including `default` methods, all 8 nullable annotations, `@PortalHandle` via
   `PortalHandleContractValidator`, and `@PortalCallback` via `PortalCallbackValidator` with cross-feature
   rejection parity), while `@PortalNativeEntrypoint` / `PortalNativeEntrypointProcessor` emits
   zero-reflection Path A `PortalNativeDispatcher` + `main(String[])` entrypoints via shared
   `JavaModelContractAnalyzer` and `PortalNativeDispatcherEmitter` (rejecting handles/callbacks fail-closed).
-- **`:portals:testing` (`io.mazewall:portals-testing`)** — Test-only in-memory loopback harness
+- **`:portals:testing` (`dev.mazewall:portals-testing`)** — Test-only in-memory loopback harness
   (`PortalLoopbackHarness`, `PortalLoopbackOptions`, `PortalLoopbackFault`) running real
   runtime-synthesized stubs, `PortalCodec`, `PortalReplyBudget`, `PortalDeclaredExceptionMapper`,
   `PortalProtocolViolationContext`, `@PortalCallback` wire exchanges + `PortalCallbackScope`,
@@ -87,9 +87,9 @@ preserving typed Java/Kotlin call ergonomics across an `AF_UNIX` IPC boundary.
 2. `PortalLaunchProfile()` defaults to `PortalLaunchProfile.strict()` (empty child environment,
    strict startup descriptors; supports validated `-D` flags via `strict(..., jvmArgs)` /
    `withJvmArgs(...)`; opt into ambient env via `inheritedEnvironment()`). `PortalWorkerModulePath`
-   places the 5 trusted named runtime modules (`io.mazewall.platform`, `io.mazewall.enforcer`,
-   `io.mazewall.portal.runtime`, `io.mazewall.portal.worker`, `kotlin.stdlib`) on `--module-path`
-   (`--enable-native-access=io.mazewall.platform,io.mazewall.enforcer`) and optional allowlisted
+   places the 5 trusted named runtime modules (`dev.mazewall.platform`, `dev.mazewall.enforcer`,
+   `dev.mazewall.portal.runtime`, `dev.mazewall.portal.worker`, `kotlin.stdlib`) on `--module-path`
+   (`--enable-native-access=dev.mazewall.platform,dev.mazewall.enforcer`) and optional allowlisted
    non-network JDK modules (`PortalIsolateConfig.additionalJdkModules`, 8-module closed allowlist;
    caller raw `--add-modules` remains rejected) via broker-owned `--add-modules`, while guest/bundle
    JARs travel via `--guest-classpath` for post-Seccomp `URLClassLoader` loading.

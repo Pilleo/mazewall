@@ -1,9 +1,9 @@
-@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+@file:OptIn(dev.mazewall.enforcer.api.MazewallExperimental::class)
 
 package demo.corridor
 
-import io.mazewall.enforcer.api.execution.LiveCorridorPlan
-import io.mazewall.enforcer.api.execution.LiveCorridorRoute
+import dev.mazewall.enforcer.api.execution.LiveCorridorPlan
+import dev.mazewall.enforcer.api.execution.LiveCorridorRoute
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files

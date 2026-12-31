@@ -1,6 +1,6 @@
 package preview;
 
-import io.mazewall.enforcer.api.ProcessLockdown;
+import dev.mazewall.enforcer.api.ProcessLockdown;
 
 public final class EnforcerQuickstart {
     public static void main(String[] args) throws Exception {

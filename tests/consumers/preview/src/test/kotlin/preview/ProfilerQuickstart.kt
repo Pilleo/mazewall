@@ -1,8 +1,8 @@
 package preview
 
-import io.mazewall.profiler.api.MazewallProfiler
-import io.mazewall.profiler.api.ProfileOptions
-import io.mazewall.profiler.api.ProfileStrategy
+import dev.mazewall.profiler.api.MazewallProfiler
+import dev.mazewall.profiler.api.ProfileOptions
+import dev.mazewall.profiler.api.ProfileStrategy
 import java.nio.file.Files
 
 fun main() {

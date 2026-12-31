@@ -1,10 +1,10 @@
 package demo.vulnapp.config
 
-import io.mazewall.profiler.api.EbpfLoad
-import io.mazewall.profiler.api.ProfileEnvironment
-import io.mazewall.profiler.api.ProfileStrategy
-import io.mazewall.profiler.api.ProfilingCoverage
-import io.mazewall.profiler.api.StackAttribution
+import dev.mazewall.profiler.api.EbpfLoad
+import dev.mazewall.profiler.api.ProfileEnvironment
+import dev.mazewall.profiler.api.ProfileStrategy
+import dev.mazewall.profiler.api.ProfilingCoverage
+import dev.mazewall.profiler.api.StackAttribution
 
 internal fun collectorCoverage(droppedEvents: Int = 0): ProfilingCoverage =
     ProfilingCoverage.infer(

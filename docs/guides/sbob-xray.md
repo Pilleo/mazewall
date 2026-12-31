@@ -144,14 +144,14 @@ The composite action [`.github/actions/sbob-xray/action.yml`](../../.github/acti
 
 When `mode: auto-diff` runs without an explicit `base-target-jar`/`base-target-dir`/`base-image`, it falls back from the PR base commit's baseline file to the latest default-branch baseline artifact, and finally bootstraps cleanly on first run with an `Auto-Diff Bootstrap` summary notice.
 
-### Gradle Plugin (`io.mazewall.sbob`)
+### Gradle Plugin (`dev.mazewall.sbob`)
 
-Apply `io.mazewall.sbob` and configure the Configuration-Cache-safe `sbob.xray` block to register `xraySbob`, `xrayDiffSbob`, `xrayCompareSbob`, and (on the root project) multi-project `xrayAggregate`:
+Apply `dev.mazewall.sbob` and configure the Configuration-Cache-safe `sbob.xray` block to register `xraySbob`, `xrayDiffSbob`, `xrayCompareSbob`, and (on the root project) multi-project `xrayAggregate`:
 
 ```kotlin
 plugins {
     java
-    id("io.mazewall.sbob") version "<version>"
+    id("dev.mazewall.sbob") version "<version>"
 }
 
 sbob {
@@ -176,22 +176,22 @@ sbob {
 - **`--gav` scanning & comparison:** Pass `--gav g:a:v[:c]` (or set `gavCoordinate`, `mavenRepositories`, `m2CacheDir`, `resolveTransitiveGav`) on `xraySbob`, or compare JARs, JSON reports, and `--gav` coordinates side by side via `xrayCompareSbob` (add dependencies to `sbobXrayCompare`).
 - **Multi-project aggregation:** Run `./gradlew xrayAggregate` on the root project (or `sbob xray-aggregate ...` from the CLI) to merge subproject `xraySbob` JSON reports into `build/reports/sbob/xray/xray-aggregate.{json,md,html}`.
 
-### Maven Plugin (`io.mazewall.sbob:sbob-maven-plugin`)
+### Maven Plugin (`dev.mazewall.sbob:sbob-maven-plugin`)
 
-The thin JDK 17+ Maven plugin exposes `xray`, `xray-diff`, `xray-compare`, and the reactor aggregator goal `xray-aggregate` (default phase `verify`, `threadSafe=true`), delegating execution to `sbob-cli` via a 3-tier fail-closed resolver (`cliExecutable`/`cliJar` override -> JDK 25+ Maven artifact resolution of `io.mazewall:sbob-cli:jar:all:<version>` -> SHA-256-verified Tier 3 `jlink` archive download when `cliArchiveSha256` is configured):
+The thin JDK 17+ Maven plugin exposes `xray`, `xray-diff`, `xray-compare`, and the reactor aggregator goal `xray-aggregate` (default phase `verify`, `threadSafe=true`), delegating execution to `sbob-cli` via a 3-tier fail-closed resolver (`cliExecutable`/`cliJar` override -> JDK 25+ Maven artifact resolution of `dev.mazewall:sbob-cli:jar:all:<version>` -> SHA-256-verified Tier 3 `jlink` archive download when `cliArchiveSha256` is configured):
 
 ```bash
 # Scan the project runtime classpath (writes target/sbob/xray/xray-report.{json,md,html} + optional SARIF/CycloneDX)
-mvn io.mazewall.sbob:sbob-maven-plugin:<version>:xray \
+mvn dev.mazewall.sbob:sbob-maven-plugin:<version>:xray \
   -Dsbob.sarifReportFile=target/sbob/xray/xray-report.sarif \
   -Dsbob.cycloneDxReportFile=target/sbob/xray/xray-report.cdx.json
 
 # Bootstrap or refresh baseline, then gate PR builds on capability escalation (exit 14)
-mvn io.mazewall.sbob:sbob-maven-plugin:<version>:xray-diff -Dsbob.updateBaseline=true
-mvn io.mazewall.sbob:sbob-maven-plugin:<version>:xray-diff -Dsbob.failOnEscalation=true
+mvn dev.mazewall.sbob:sbob-maven-plugin:<version>:xray-diff -Dsbob.updateBaseline=true
+mvn dev.mazewall.sbob:sbob-maven-plugin:<version>:xray-diff -Dsbob.failOnEscalation=true
 
 # Aggregate subproject JSON reports across a multi-module reactor
-mvn io.mazewall.sbob:sbob-maven-plugin:<version>:xray-aggregate \
+mvn dev.mazewall.sbob:sbob-maven-plugin:<version>:xray-aggregate \
   -Dsbob.aggregateCycloneDxFile=target/sbob/xray/xray-aggregate.cdx.json
 ```
 

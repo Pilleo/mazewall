@@ -1,12 +1,12 @@
 package demo.vulnapp.config
 
-import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
-import io.mazewall.enforcer.api.IsolatedProcessTester
-import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.api.ProcessPolicyBuilder
-import io.mazewall.enforcer.api.WorkerPolicyBuilder
-import io.mazewall.platform.syscall.Syscall
-import io.mazewall.profiler.api.MazewallProfiler
+import dev.mazewall.enforcer.api.EnabledIfLinuxAndSupported
+import dev.mazewall.enforcer.api.IsolatedProcessTester
+import dev.mazewall.enforcer.api.Policy
+import dev.mazewall.enforcer.api.ProcessPolicyBuilder
+import dev.mazewall.enforcer.api.WorkerPolicyBuilder
+import dev.mazewall.platform.syscall.Syscall
+import dev.mazewall.profiler.api.MazewallProfiler
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.time.Duration

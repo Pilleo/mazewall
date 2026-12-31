@@ -1,6 +1,6 @@
 package test.devcontainment;
 
-import io.mazewall.portal.Capability;
+import dev.mazewall.portal.Capability;
 
 public interface DevReadFdService {
     String read(Capability.ReadFd fd);

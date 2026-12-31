@@ -66,7 +66,7 @@ mazewall:
             - "java.lang.classfile.CodeElement"
             - "java.lang.classfile.constantpool.PoolEntry"
             # Pre-existing in frozen :sbob:core pending static SBOB unfreeze.
-            - "io.mazewall.sbob.core.internal.StaticProxyTupleExtractor.AbsVal"
+            - "dev.mazewall.sbob.core.internal.StaticProxyTupleExtractor.AbsVal"
 
 config:
     validation: true
@@ -475,7 +475,7 @@ potential-bugs:
         severity: error
         ignoredSubjectTypes:
             # Profiler collectors dispatch a small subset of Syscall and ignore or forward the rest.
-            - "io.mazewall.platform.syscall.Syscall"
+            - "dev.mazewall.platform.syscall.Syscall"
             # JDK FFM layout hierarchy; remaining layouts are MemorySegment.
             - "java.lang.foreign.MemoryLayout"
             # JDK 25 ClassFile API sealed hierarchies; callers inspect only a subset of elements.
@@ -641,28 +641,28 @@ standard-library:
             - "java.io.StringReader"
             - "java.io.StringWriter"
             # Public *.api AutoCloseable types whose ownership transfers out of factories to callers (cannot migrate off AutoCloseable without breaking ABI)
-            - "io.mazewall.enforcer.api.InstallationReceipt"
-            - "io.mazewall.enforcer.api.SandboxedProcess"
-            - "io.mazewall.enforcer.api.SealedProcessSpawner"
-            - "io.mazewall.enforcer.api.execution.ManagedRuntime"
-            - "io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionOwner"
-            - "io.mazewall.enforcer.api.execution.PreparedOperationResources"
-            - "io.mazewall.portal.Capability.ReadFd"
-            - "io.mazewall.portal.PortalInputSnapshot"
-            - "io.mazewall.portal.RawPortal"
-            - "io.mazewall.profiler.api.MazewallProfiler"
-            - "io.mazewall.profiler.api.ProfiledExecutor"
-            - "io.mazewall.testing.api.IoBoundaryHandle"
-            - "io.mazewall.testing.api.ScopeHandle"
+            - "dev.mazewall.enforcer.api.InstallationReceipt"
+            - "dev.mazewall.enforcer.api.SandboxedProcess"
+            - "dev.mazewall.enforcer.api.SealedProcessSpawner"
+            - "dev.mazewall.enforcer.api.execution.ManagedRuntime"
+            - "dev.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionOwner"
+            - "dev.mazewall.enforcer.api.execution.PreparedOperationResources"
+            - "dev.mazewall.portal.Capability.ReadFd"
+            - "dev.mazewall.portal.PortalInputSnapshot"
+            - "dev.mazewall.portal.RawPortal"
+            - "dev.mazewall.profiler.api.MazewallProfiler"
+            - "dev.mazewall.profiler.api.ProfiledExecutor"
+            - "dev.mazewall.testing.api.IoBoundaryHandle"
+            - "dev.mazewall.testing.api.ScopeHandle"
             # JDK InputStream/OutputStream/ExecutorService or public SubprocessChannel adapters whose ownership transfers to callers
-            - "io.mazewall.enforcer.internal.ContainedExecutorWrapper"
-            - "io.mazewall.enforcer.subprocess.RealSandboxedProcess"
-            - "io.mazewall.enforcer.subprocess.RealSubprocessChannel"
-            - "io.mazewall.enforcer.subprocess.RemoteSandboxedProcess"
-            - "io.mazewall.platform.subprocess.SubprocessPipeInputStream"
-            - "io.mazewall.platform.subprocess.SubprocessPipeOutputStream"
-            - "io.mazewall.profiler.internal.NativeSocketInputStream"
-            - "io.mazewall.testing.internal.scoped.ScopedBehaviorEngine.ActiveScopeHandle"
+            - "dev.mazewall.enforcer.internal.ContainedExecutorWrapper"
+            - "dev.mazewall.enforcer.subprocess.RealSandboxedProcess"
+            - "dev.mazewall.enforcer.subprocess.RealSubprocessChannel"
+            - "dev.mazewall.enforcer.subprocess.RemoteSandboxedProcess"
+            - "dev.mazewall.platform.subprocess.SubprocessPipeInputStream"
+            - "dev.mazewall.platform.subprocess.SubprocessPipeOutputStream"
+            - "dev.mazewall.profiler.internal.NativeSocketInputStream"
+            - "dev.mazewall.testing.internal.scoped.ScopedBehaviorEngine.ActiveScopeHandle"
     MultilineRawStringIndentation:
         active: false
         indentSize: 4

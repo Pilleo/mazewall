@@ -1,8 +1,8 @@
 package demo
 
-import io.mazewall.enforcer.api.execution.CancellationDisposition
-import io.mazewall.enforcer.api.execution.ExecutionEnd
-import io.mazewall.enforcer.api.execution.InvocationHandle
+import dev.mazewall.enforcer.api.execution.CancellationDisposition
+import dev.mazewall.enforcer.api.execution.ExecutionEnd
+import dev.mazewall.enforcer.api.execution.InvocationHandle
 import org.junit.jupiter.api.Test
 import java.nio.file.AccessDeniedException
 import java.util.concurrent.CancellationException

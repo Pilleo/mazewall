@@ -1,5 +1,5 @@
-import io.mazewall.build.BuildPolicy
-import io.mazewall.build.KernelEnvironmentFingerprint
+import dev.mazewall.build.BuildPolicy
+import dev.mazewall.build.KernelEnvironmentFingerprint
 import org.gradle.api.logging.LogLevel
 import org.gradle.api.specs.Specs
 import org.gradle.api.tasks.PathSensitivity
@@ -66,7 +66,7 @@ val freshJvmForks =
 val kernelTestGate =
     gradle.sharedServices.registerIfAbsent(
         "mazewallKernelTestGate",
-        io.mazewall.build.KernelTestConcurrencyService::class.java,
+        dev.mazewall.build.KernelTestConcurrencyService::class.java,
     ) {
         maxParallelUsages.set(BuildPolicy.adaptiveKernelTestSlots(cpus))
     }
@@ -114,7 +114,7 @@ tasks.withType<Test>().configureEach {
     }
     minHeapSize = testMinHeap
     maxHeapSize = testHeap
-    systemProperty("io.mazewall.test", "true")
+    systemProperty("dev.mazewall.test", "true")
     systemProperty("mazewall.leakAudit", "true")
     systemProperty("mazewall.leakAudit.threads", "true")
     systemProperty("junit.jupiter.execution.timeout.default", "2 m")

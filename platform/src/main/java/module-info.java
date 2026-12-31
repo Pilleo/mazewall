@@ -1,73 +1,73 @@
-module io.mazewall.platform {
+module dev.mazewall.platform {
     requires transitive kotlin.stdlib;
     requires java.management;
 
-    exports io.mazewall.platform;
-    exports io.mazewall.platform.function;
-    exports io.mazewall.platform.lifecycle;
-    exports io.mazewall.platform.process;
-    exports io.mazewall.platform.syscall;
+    exports dev.mazewall.platform;
+    exports dev.mazewall.platform.function;
+    exports dev.mazewall.platform.lifecycle;
+    exports dev.mazewall.platform.process;
+    exports dev.mazewall.platform.syscall;
 
-    exports io.mazewall.platform.fd to
-        io.mazewall.enforcer,
-        io.mazewall.profiler,
-        io.mazewall.testing,
-        io.mazewall.portal.runtime,
-        io.mazewall.portal.worker;
-    exports io.mazewall.ffi to
-        io.mazewall.enforcer,
-        io.mazewall.profiler,
-        io.mazewall.testing,
-        io.mazewall.portal.runtime,
-        io.mazewall.portal.worker;
-    exports io.mazewall.ffi.memory to
-        io.mazewall.enforcer,
-        io.mazewall.profiler,
-        io.mazewall.testing,
-        io.mazewall.portal.runtime,
-        io.mazewall.portal.worker;
-    exports io.mazewall.platform.engine to
-        io.mazewall.enforcer,
-        io.mazewall.profiler,
-        io.mazewall.testing,
-        io.mazewall.portal.runtime,
-        io.mazewall.portal.worker;
-    exports io.mazewall.platform.socket to
-        io.mazewall.enforcer,
-        io.mazewall.profiler,
-        io.mazewall.testing,
-        io.mazewall.portal.runtime,
-        io.mazewall.portal.worker;
+    exports dev.mazewall.platform.fd to
+        dev.mazewall.enforcer,
+        dev.mazewall.profiler,
+        dev.mazewall.testing,
+        dev.mazewall.portal.runtime,
+        dev.mazewall.portal.worker;
+    exports dev.mazewall.ffi to
+        dev.mazewall.enforcer,
+        dev.mazewall.profiler,
+        dev.mazewall.testing,
+        dev.mazewall.portal.runtime,
+        dev.mazewall.portal.worker;
+    exports dev.mazewall.ffi.memory to
+        dev.mazewall.enforcer,
+        dev.mazewall.profiler,
+        dev.mazewall.testing,
+        dev.mazewall.portal.runtime,
+        dev.mazewall.portal.worker;
+    exports dev.mazewall.platform.engine to
+        dev.mazewall.enforcer,
+        dev.mazewall.profiler,
+        dev.mazewall.testing,
+        dev.mazewall.portal.runtime,
+        dev.mazewall.portal.worker;
+    exports dev.mazewall.platform.socket to
+        dev.mazewall.enforcer,
+        dev.mazewall.profiler,
+        dev.mazewall.testing,
+        dev.mazewall.portal.runtime,
+        dev.mazewall.portal.worker;
 
-    exports io.mazewall.ffi.networking to
-        io.mazewall.enforcer,
-        io.mazewall.profiler,
-        io.mazewall.testing,
-        io.mazewall.portal.runtime,
-        io.mazewall.portal.worker;
+    exports dev.mazewall.ffi.networking to
+        dev.mazewall.enforcer,
+        dev.mazewall.profiler,
+        dev.mazewall.testing,
+        dev.mazewall.portal.runtime,
+        dev.mazewall.portal.worker;
 
-    exports io.mazewall.ffi.internal to
-        io.mazewall.enforcer,
-        io.mazewall.profiler;
-    exports io.mazewall.platform.daemon to
-        io.mazewall.enforcer,
-        io.mazewall.profiler;
-    exports io.mazewall.platform.seccomp to
-        io.mazewall.enforcer,
-        io.mazewall.profiler,
-        io.mazewall.testing;
-    exports io.mazewall.platform.seccomp.daemon to
-        io.mazewall.enforcer,
-        io.mazewall.profiler,
-        io.mazewall.testing;
-    exports io.mazewall.platform.cgroup to
-        io.mazewall.portal.runtime,
-        io.mazewall.portal.worker,
-        io.mazewall.enforcer;
-    exports io.mazewall.platform.subprocess to
-        io.mazewall.enforcer,
-        io.mazewall.profiler,
-        io.mazewall.testing,
-        io.mazewall.portal.runtime,
-        io.mazewall.portal.worker;
+    exports dev.mazewall.ffi.internal to
+        dev.mazewall.enforcer,
+        dev.mazewall.profiler;
+    exports dev.mazewall.platform.daemon to
+        dev.mazewall.enforcer,
+        dev.mazewall.profiler;
+    exports dev.mazewall.platform.seccomp to
+        dev.mazewall.enforcer,
+        dev.mazewall.profiler,
+        dev.mazewall.testing;
+    exports dev.mazewall.platform.seccomp.daemon to
+        dev.mazewall.enforcer,
+        dev.mazewall.profiler,
+        dev.mazewall.testing;
+    exports dev.mazewall.platform.cgroup to
+        dev.mazewall.portal.runtime,
+        dev.mazewall.portal.worker,
+        dev.mazewall.enforcer;
+    exports dev.mazewall.platform.subprocess to
+        dev.mazewall.enforcer,
+        dev.mazewall.profiler,
+        dev.mazewall.testing,
+        dev.mazewall.portal.runtime,
+        dev.mazewall.portal.worker;
 }

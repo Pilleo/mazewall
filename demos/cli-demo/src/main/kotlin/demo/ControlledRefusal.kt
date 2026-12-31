@@ -1,8 +1,8 @@
 package demo
 
-import io.mazewall.enforcer.api.ContainmentViolationDetector
-import io.mazewall.enforcer.api.ContainmentViolationEvidence
-import io.mazewall.enforcer.api.ContainmentViolationException
+import dev.mazewall.enforcer.api.ContainmentViolationDetector
+import dev.mazewall.enforcer.api.ContainmentViolationEvidence
+import dev.mazewall.enforcer.api.ContainmentViolationException
 import java.io.IOException
 import java.net.SocketException
 import java.util.concurrent.CancellationException

@@ -16,7 +16,7 @@ See the [preview scope and compatibility policy](STABILITY.md).
 | You need to run an untrusted or external native CLI binary / `stdio` tool (without `CLONE_NEWUSER`) with restricted filesystem, `/proc`, environment, and L4 TCP ports. | Use [`MazewallProcess`](enforcer/README.md#confining-external-subprocesses-mazewallprocess-experimental) (`@MazewallExperimental`, returns `AutoCloseable` `SandboxedProcess`). Confines the child on an unrestricted ephemeral spawner without contaminating host threads; for pre-lockdown catalog coexistence with `ProcessLockdown`, use `SealedProcessSpawner` with `ArgSlot.bind`. |
 | A document-processing plugin needs a separate address space and OS identity to keep host credentials out of reach. | Use a process Portal: direct `PortalRuntime.builder(...)` or codegen-free `RawPortal.builder(...)` with `PortalClasspath` runs on **Linux 5.13+** (Landlock ABI v1+). For dedicated OS UID/GID + namespace isolation, use the optional **Linux 7.0+ / ABI v8** root daemon ([dedicated-identity deployment](docs/guides/portal-service-isolation.md#dedicated-identity-launcher-preview)). |
 | You need to learn which files or syscalls a trusted workload uses before writing a policy. | Profile representative runs in a disposable test JVM. Review coverage and warnings, then independently review and test the policy before enforcement. See the [Profiler quickstart](#quickstart-profile-a-workload-in-tests). |
-| A Spring Boot 4.2+ AOT application needs an offline, sealed static capability ceiling with `-javaagent` Stage K0 + Stage K1 ratchet and explicit scoped enclaves. | Use the `io.mazewall.sbob` Gradle plugin, `:sbob:agent`, and `:sbob:spring-boot`. See the [SBoB for Spring Boot guide](docs/guides/sbob-spring-boot.md). |
+| A Spring Boot 4.2+ AOT application needs an offline, sealed static capability ceiling with `-javaagent` Stage K0 + Stage K1 ratchet and explicit scoped enclaves. | Use the `dev.mazewall.sbob` Gradle plugin, `:sbob:agent`, and `:sbob:spring-boot`. See the [SBoB for Spring Boot guide](docs/guides/sbob-spring-boot.md). |
 | You want CI tests to catch leaked HTTP/gRPC calls, synchronous dual-writes, or 2nd HikariCP sockets inside DB transactions. | Use [`ScopedProfiler`](#quickstart-verify-transaction-tcp-io-scopedbillofbehavior-experimental) (`ScopedProfiler.capture`, `@MazewallExperimental`). Zero `-javaagent`; works under container `RuntimeDefault` seccomp. |
 | You want CI tests to catch external I/O, DNS/disk leaks, native carrier stalls (FFM/JNI), orphaned async writes, check-then-act races, or hidden C++/lock `futex` contention. | Use [`TestProfiler`](docs/guides/testing-with-mazewall.md) (`@MazewallExperimental`, Layer 2 `seccomp_unotify`). See the [Testing with Mazewall guide](docs/guides/testing-with-mazewall.md). |
 | You want to inspect what OS capabilities JARs, class directories, rootfs trees, or OCI/Docker images can invoke — compare candidate libraries side by side, or block capability escalations in CI PRs — completely offline on any OS. | Use the [SBoB X-Ray guide](docs/guides/sbob-xray.md) and [60-second X-Ray quickstart](#quickstart-audit-a-jar-image-or-maven-library-in-60-seconds-sbob-xray) (`sbob xray app.jar`, `--sarif-out`, `--gav` comparison, `sbob xray-diff`, Gradle `xraySbob` / `xrayDiffSbob` / `xrayCompareSbob` / `xrayAggregate`, Maven `sbob-maven-plugin`, and turnkey [`.github/actions/sbob-xray/action.yml`](.github/actions/sbob-xray/action.yml)). |
@@ -25,8 +25,8 @@ Owned workers share the host heap and the process descriptor table. Landlock
 can deny opening a path while a descriptor opened earlier still grants access.
 Work sent to an unrelated executor uses that executor's restrictions. The process
 baseline applies across threads and still allows resources outside its rules.
-The native tests show both a [preopened descriptor remaining usable](enforcer/src/integrationTest/kotlin/io/mazewall/PreparedOperationNativeTest.kt)
-and an [independent executor reading a path denied to the contained worker](enforcer/src/integrationTest/kotlin/io/mazewall/enforcer/api/execution/OwnedIndependentHelperNativeTest.kt).
+The native tests show both a [preopened descriptor remaining usable](enforcer/src/integrationTest/kotlin/dev/mazewall/PreparedOperationNativeTest.kt)
+and an [independent executor reading a path denied to the contained worker](enforcer/src/integrationTest/kotlin/dev/mazewall/enforcer/api/execution/OwnedIndependentHelperNativeTest.kt).
 A Portal gives the worker its own address space. For direct child launch,
 require a strict profile when the child needs a fresh environment. The startup
 and replacement paths must stay eligible under the
@@ -71,7 +71,7 @@ required child-process startup before installing the filter. Enable native acces
 with `--enable-native-access=ALL-UNNAMED` when using the classpath.
 
 ```java
-import io.mazewall.enforcer.api.ProcessLockdown;
+import dev.mazewall.enforcer.api.ProcessLockdown;
 
 public final class ServiceBootstrap {
     public static void main(String[] args) {
@@ -100,13 +100,13 @@ Confine an external OS binary under Landlock (filesystem + TCP port rules),
 a Seccomp denylist, and a scrubbed environment, even inside unprivileged containers
 where `CLONE_NEWUSER` is disabled. Enable native access with
 `--enable-native-access=ALL-UNNAMED` (classpath) or
-`--enable-native-access=io.mazewall.platform` (`--module-path`).
+`--enable-native-access=dev.mazewall.platform` (`--module-path`).
 
 ```java
-import io.mazewall.enforcer.api.MazewallProcess;
-import io.mazewall.enforcer.api.ProcAccess;
-import io.mazewall.enforcer.api.ProcessNetworkPolicy;
-import io.mazewall.enforcer.api.SandboxedProcess;
+import dev.mazewall.enforcer.api.MazewallProcess;
+import dev.mazewall.enforcer.api.ProcAccess;
+import dev.mazewall.enforcer.api.ProcessNetworkPolicy;
+import dev.mazewall.enforcer.api.SandboxedProcess;
 import java.nio.file.Path;
 import java.time.Duration;
 
@@ -123,10 +123,10 @@ In Kotlin, opt in explicitly with `@OptIn(MazewallExperimental::class)`:
 
 <!-- consumer: readme-subprocess -->
 ```kotlin
-import io.mazewall.enforcer.api.MazewallExperimental
-import io.mazewall.enforcer.api.MazewallProcess
-import io.mazewall.enforcer.api.ProcAccess
-import io.mazewall.enforcer.api.ProcessNetworkPolicy
+import dev.mazewall.enforcer.api.MazewallExperimental
+import dev.mazewall.enforcer.api.MazewallProcess
+import dev.mazewall.enforcer.api.ProcAccess
+import dev.mazewall.enforcer.api.ProcessNetworkPolicy
 import java.nio.file.Path
 import java.time.Duration
 
@@ -166,9 +166,9 @@ the profiler starts a helper process.
 
 <!-- consumer: readme-profiler-preview -->
 ```kotlin
-import io.mazewall.profiler.api.MazewallProfiler
-import io.mazewall.profiler.api.ProfileOptions
-import io.mazewall.profiler.api.ProfileStrategy
+import dev.mazewall.profiler.api.MazewallProfiler
+import dev.mazewall.profiler.api.ProfileOptions
+import dev.mazewall.profiler.api.ProfileStrategy
 
 fun profileInTests(workload: () -> Unit) {
     val options = ProfileOptions(strategy = ProfileStrategy.USER_NOTIF)
@@ -191,7 +191,7 @@ verifies what TCP traffic crossed the Linux OS boundary during a test block usin
 `TCP_INFO` byte conservation (works under Docker/K8s/GHA `RuntimeDefault` seccomp
 without `seccomp(2)` or `ptrace(2)`).
 
-Requires `--enable-native-access=io.mazewall.platform` on modular JDK 25+ runs, and
+Requires `--enable-native-access=dev.mazewall.platform` on modular JDK 25+ runs, and
 `@OptIn(MazewallExperimental::class)` from Kotlin. Observations are JVM-wide across
 `/proc/self/fd`; serialize parallel tests with `@ResourceLock`.
 
@@ -225,8 +225,8 @@ For Layer 2 kernel-level test assertions beyond Layer 1 TCP (DNS/disk hygiene, o
 
 Mazewall dogfoods `ScopedProfiler` inside its own verification suites:
 
-- [ScopedBillOfBehaviorTcpOnlyKernelTest.kt](testing/src/freshJvmTest/kotlin/io/mazewall/testing/ScopedBillOfBehaviorTcpOnlyKernelTest.kt) — verifies warm keep-alive transfers, raw FFM `write(2)` (`NativeOrUnmatched`), 2nd-socket detection, vanished sockets (`FAIL_CLOSED` vs `JFR_DISAMBIGUATED`), opt-in ephemeral JFR detection, and zero JFR temp dumps on clean scopes.
-- [ScopedFdHygieneFreshJvmTest.kt](testing/src/freshJvmTest/kotlin/io/mazewall/testing/ScopedFdHygieneFreshJvmTest.kt) — asserts zero leaked `/proc/self/fd` `(st_dev, st_ino)` descriptors across aborted scopes, JFR dumps, and `MazewallProcess` completions, timeouts, and spawn failures.
+- [ScopedBillOfBehaviorTcpOnlyKernelTest.kt](testing/src/freshJvmTest/kotlin/dev/mazewall/testing/ScopedBillOfBehaviorTcpOnlyKernelTest.kt) — verifies warm keep-alive transfers, raw FFM `write(2)` (`NativeOrUnmatched`), 2nd-socket detection, vanished sockets (`FAIL_CLOSED` vs `JFR_DISAMBIGUATED`), opt-in ephemeral JFR detection, and zero JFR temp dumps on clean scopes.
+- [ScopedFdHygieneFreshJvmTest.kt](testing/src/freshJvmTest/kotlin/dev/mazewall/testing/ScopedFdHygieneFreshJvmTest.kt) — asserts zero leaked `/proc/self/fd` `(st_dev, st_ino)` descriptors across aborted scopes, JFR dumps, and `MazewallProcess` completions, timeouts, and spawn failures.
 - [ScopedTransactionGuardIntegrationTest.kt](demos/vulnerable-web-app/src/test/kotlin/demo/vulnapp/ScopedTransactionGuardIntegrationTest.kt) — real HikariCP + TCP H2 + Spring `TransactionExecutionListener` catching warm mid-TX HTTP leaks, dirty rollback leaks, and `REQUIRES_NEW` 2nd-socket checkouts.
 
 ## Experimental containment and integrations
@@ -331,11 +331,11 @@ The filter is applied via Linux `prctl`/`seccomp` — the same mechanism Docker 
 
 <!-- consumer: readme-owned -->
 ```kotlin
-import io.mazewall.enforcer.api.ProcessLockdown
-import io.mazewall.enforcer.api.WorkerPolicyBuilder
-import io.mazewall.enforcer.api.execution.DomainLimits
-import io.mazewall.enforcer.api.execution.InProcessDomain
-import io.mazewall.enforcer.api.execution.ManagedRuntime
+import dev.mazewall.enforcer.api.ProcessLockdown
+import dev.mazewall.enforcer.api.WorkerPolicyBuilder
+import dev.mazewall.enforcer.api.execution.DomainLimits
+import dev.mazewall.enforcer.api.execution.InProcessDomain
+import dev.mazewall.enforcer.api.execution.ManagedRuntime
 import java.time.Duration
 import java.util.concurrent.Callable
 
@@ -383,8 +383,8 @@ The `:profiler` module observes your workload during a test run and **generates 
 
 <!-- consumer: readme-profile -->
 ```kotlin
-import io.mazewall.enforcer.api.WorkerPolicyBuilder
-import io.mazewall.profiler.api.MazewallProfiler
+import dev.mazewall.enforcer.api.WorkerPolicyBuilder
+import dev.mazewall.profiler.api.MazewallProfiler
 
 fun discoverCandidate(workload: () -> Unit) {
     MazewallProfiler.open().use { session ->
@@ -469,7 +469,7 @@ Elasticsearch pioneered a process-wide variant of this pattern in the JVM since 
 
 ## What Happens When a Policy Blocks an Operation
 
-When Seccomp-BPF or Landlock denies a syscall, the Linux kernel returns an `errno` (`EPERM`, `EACCES`, or `ENOSYS` for a defunct supervisor) rather than killing the JVM. Use [`ContainmentViolationDetector`](enforcer/src/main/kotlin/io/mazewall/enforcer/api/ContainmentViolationDetector.kt) in `io.mazewall.enforcer.api` to distinguish kernel-observed denials from JDK permission exceptions:
+When Seccomp-BPF or Landlock denies a syscall, the Linux kernel returns an `errno` (`EPERM`, `EACCES`, or `ENOSYS` for a defunct supervisor) rather than killing the JVM. Use [`ContainmentViolationDetector`](enforcer/src/main/kotlin/dev/mazewall/enforcer/api/ContainmentViolationDetector.kt) in `dev.mazewall.enforcer.api` to distinguish kernel-observed denials from JDK permission exceptions:
 
 | Scenario | Kernel / Runtime Outcome | How `ContainmentViolationDetector` Classifies It |
 |---|---|---|
@@ -534,10 +534,10 @@ and regression checks.
 
 | Module | Purpose | Status |
 |---|---|---|
-| `:platform` | Linux UAPI FFM layouts, native downcalls, owned `FileDescriptor` lifecycle, and socket/daemon transport | Internal ABI boundary (`io.mazewall.platform`) |
+| `:platform` | Linux UAPI FFM layouts, native downcalls, owned `FileDescriptor` lifecycle, and socket/daemon transport | Internal ABI boundary (`dev.mazewall.platform`) |
 | `:enforcer` | Process lockdown, worker containment, Landlock, `MazewallProcess`, and `USER_NOTIF` supervision | Process lockdown & SBOB projection in preview; worker/`MazewallProcess` experimental |
 | `:profiler` | Developer tool — profiles workloads via `USER_NOTIF` and exports SBOB v0.4.0 YAML / policy DSL | Synchronous profiling in preview; generated policies require validation |
-| `:testing` | Experimental OS-boundary test assertions — `ScopedProfiler`, `TestProfiler`, `SbobTestProfiler`, and optional `PortalTestProfiler` (`requires static io.mazewall.portal.testing`) | Experimental (`@MazewallExperimental`) |
+| `:testing` | Experimental OS-boundary test assertions — `ScopedProfiler`, `TestProfiler`, `SbobTestProfiler`, and optional `PortalTestProfiler` (`requires static dev.mazewall.portal.testing`) | Experimental (`@MazewallExperimental`) |
 | `:portals:runtime`, `:portals:worker`, `:portals:codegen`, `:portals:testing` | Out-of-process worker isolation over framed `AF_UNIX` RPC, `SCM_RIGHTS` read FDs, Gradle/KotlinPoet stubs, and in-memory `PortalLoopbackHarness` | Experimental OS-process isolation (**Linux 5.13+** direct Portals / `RawPortal`; optional **Linux 7.0+ / ABI v8** root daemon) |
 | `:sbob:annotations`, `:sbob:schema`, `:sbob:core`, `:sbob:adapters`, `:sbob:graalvm-feature`, `:sbob:cli`, `:sbob:gradle-plugin`, `:sbob:maven-plugin`, `:sbob:runtime`, `:sbob:agent`, `:sbob:spring-boot`, `:sbob:micronaut` | Offline static AOT / GraalVM SBoB analysis & sealing, cross-platform `sbob xray` / `sbob xray-compare` / `sbob xray-diff` / `sbob xray-aggregate` (`:sbob:cli`), Gradle `xraySbob` / `xrayDiffSbob` / `xrayCompareSbob` / `xrayAggregate` (`:sbob:gradle-plugin`), JDK 17+ Maven `sbob:xray` / `sbob:xray-diff` / `sbob:xray-compare` / `sbob:xray-aggregate` (`:sbob:maven-plugin`), `-javaagent` Stage K0 guard, and Stage K1 ratchet + explicit enclaves | Preview (`sbob xray` / `sbob xray-compare` / `sbob xray-diff` / `sbob xray-aggregate` / Gradle & Maven X-Ray plugins cross-platform offline; `W2` path-scoped Stage K1 locked to Linux 7.0+ ABI v8+ `TSYNC`) |
 | `:demos:sbob-demo` | 5-act end-to-end SBoB showcase | 🚫 Demo only |

@@ -20,7 +20,7 @@
     <ID>CognitiveComplexMethod:TierETargetExitCoordinator.kt:TierETargetExitCoordinator$fun watch: AutoCloseable</ID>
     <ID>CognitiveComplexMethod:TierEbpfEngine.kt:TierEbpfEngine$@Suppress("TooGenericExceptionCaught") // native acquisition and rollback must retain every failure type public fun install</ID>
     <ID>CognitiveComplexMethod:TierEbpfEngine.kt:TierEbpfEngine$public fun readContextMetrics: Map&lt;Long, Long&gt;</ID>
-    <ID>CognitiveComplexMethod:TierEbpfEngine.kt:TierEbpfEngine$public fun scanRecoveryBatch: io.mazewall.profiler.jvmtiebpf.attribution.RecoveryScanPage</ID>
+    <ID>CognitiveComplexMethod:TierEbpfEngine.kt:TierEbpfEngine$public fun scanRecoveryBatch: dev.mazewall.profiler.jvmtiebpf.attribution.RecoveryScanPage</ID>
     <ID>ConcurrentMutableStateBudget:AttributionCollector.kt:AttributionCollector</ID>
     <ID>ConcurrentMutableStateBudget:StackDictionaryStreamEncoder.kt:StackDictionaryStreamEncoder</ID>
     <ID>ConcurrentMutableStateBudget:TierECollectorLoop.kt:TierECollectorLoop : AutoCloseable</ID>
@@ -168,10 +168,10 @@
     <ID>MagicNumber:UsdtProbeNote.kt:UsdtProbeNotes$4</ID>
     <ID>MagicNumber:UsdtProbeNote.kt:UsdtProbeNotes$5</ID>
     <ID>MagicNumber:UsdtProbeNote.kt:UsdtProbeNotes$8</ID>
-    <ID>MaxFileLength:TierEBpfProgramBuilder.kt:io.mazewall.profiler.jvmtiebpf.engine.TierEBpfProgramBuilder.kt</ID>
-    <ID>MaxFileLength:TierEKotlinDaemon.kt:io.mazewall.profiler.jvmtiebpf.daemon.TierEKotlinDaemon.kt</ID>
-    <ID>MaxFileLength:TierEProfilerSession.kt:io.mazewall.profiler.jvmtiebpf.attribution.TierEProfilerSession.kt</ID>
-    <ID>MaxFileLength:TierEbpfEngine.kt:io.mazewall.profiler.jvmtiebpf.engine.TierEbpfEngine.kt</ID>
+    <ID>MaxFileLength:TierEBpfProgramBuilder.kt:dev.mazewall.profiler.jvmtiebpf.engine.TierEBpfProgramBuilder.kt</ID>
+    <ID>MaxFileLength:TierEKotlinDaemon.kt:dev.mazewall.profiler.jvmtiebpf.daemon.TierEKotlinDaemon.kt</ID>
+    <ID>MaxFileLength:TierEProfilerSession.kt:dev.mazewall.profiler.jvmtiebpf.attribution.TierEProfilerSession.kt</ID>
+    <ID>MaxFileLength:TierEbpfEngine.kt:dev.mazewall.profiler.jvmtiebpf.engine.TierEbpfEngine.kt</ID>
     <ID>MayBeConstant:AgentDefinitionFile.kt:AgentDefinitionFile$private val MAX_SELECTIVE_RECORD_COUNT = MAX_DECODED_BYTES / RECORD_HEADER_SIZE</ID>
     <ID>MayBeConstant:ControlProtocol.kt:private val USAGE_ERR = "USAGE: ATTACH &lt;pid&gt; &lt;auto|uprobe|usdt&gt; &lt;agent.so&gt; &lt;marker-offset&gt; &lt;session-tag-hex&gt; [full-stream|unique-stack-syscall] | DETACH | STATUS | SHUTDOWN"</ID>
     <ID>MissingUseCall:AgentProfiler.kt:AgentProfiler$openLiveCollector(pid, agentLibrary, pidNamespace)</ID>
@@ -222,7 +222,7 @@
     <ID>UnnecessaryChainedSafeCall:TierEMarkerVersionProof.kt:TierEMarkerVersionProof.Companion$requireNotNull(fields.getValue("process_starttime").toLongOrNull()?.takeIf { it &gt; 0 }) { "invalid marker-version proof process incarnation" }</ID>
     <ID>UnnecessaryChainedSafeCall:TierEMarkerVersionProof.kt:TierEMarkerVersionProof.Companion$requireNotNull(fields.getValue("session_tag").toIntOrNull(16)?.takeIf { it &gt; 0 }) { "invalid marker-version proof session tag" }</ID>
     <ID>UnnecessaryChainedSafeCall:TierEbpfEngine.kt:TierEbpfEngine$checkNotNull(installed.recoveryEdgeFd?.value) { "recovery map is not installed" }</ID>
-    <ID>UnusedImport:JvmtiEbpfProfiler.kt:import io.mazewall.profiler.api.BillOfBehavior</ID>
+    <ID>UnusedImport:JvmtiEbpfProfiler.kt:import dev.mazewall.profiler.api.BillOfBehavior</ID>
     <ID>UnusedImport:TierEClientSession.kt:import java.nio.channels.Channels</ID>
     <ID>UnusedPrivateProperty:AttributionCollector.kt:AttributionCollector$val</ID>
     <ID>UnusedPrivateProperty:TierEProfilerSession.kt:TierEProfilerSession$val</ID>

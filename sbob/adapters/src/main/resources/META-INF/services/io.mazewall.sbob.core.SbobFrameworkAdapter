@@ -1,4 +1,0 @@
-io.mazewall.sbob.adapters.SpringBootAotFrameworkAdapter
-io.mazewall.sbob.adapters.QuarkusFastJarFrameworkAdapter
-io.mazewall.sbob.adapters.MicronautAotFrameworkAdapter
-io.mazewall.sbob.adapters.HelidonFrameworkAdapter

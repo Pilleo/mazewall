@@ -1,28 +1,28 @@
 @file:OptIn(
-    io.mazewall.enforcer.api.MazewallExperimental::class,
-    io.mazewall.platform.lifecycle.MazewallInternal::class,
+    dev.mazewall.enforcer.api.MazewallExperimental::class,
+    dev.mazewall.platform.lifecycle.MazewallInternal::class,
 )
 
 package fixture
 
-import io.mazewall.enforcer.api.PreExecLandlockLaunchRequest
-import io.mazewall.enforcer.api.PreExecLandlockLauncher
-import io.mazewall.platform.engine.LinuxNative
-import io.mazewall.platform.socket.RealSocketManager
-import io.mazewall.portal.PortalBlob
-import io.mazewall.portal.PortalIsolateConfig
-import io.mazewall.portal.PortalNativeImageSpec
-import io.mazewall.portal.PortalRecyclePolicy
-import io.mazewall.portal.PortalRuntime
-import io.mazewall.portal.PortalRuntimeLimits
-import io.mazewall.portal.PortalWorkerProfile
-import io.mazewall.portal.Portals
-import io.mazewall.portal.spi.PortalChannel
-import io.mazewall.portal.spi.PortalFrame
-import io.mazewall.portal.spi.PortalKind
-import io.mazewall.portal.spi.schema.PortalWireSchema
-import io.mazewall.ffi.networking.SeqpacketSocket
-import io.mazewall.portal.wire.PortalMethod
+import dev.mazewall.enforcer.api.PreExecLandlockLaunchRequest
+import dev.mazewall.enforcer.api.PreExecLandlockLauncher
+import dev.mazewall.platform.engine.LinuxNative
+import dev.mazewall.platform.socket.RealSocketManager
+import dev.mazewall.portal.PortalBlob
+import dev.mazewall.portal.PortalIsolateConfig
+import dev.mazewall.portal.PortalNativeImageSpec
+import dev.mazewall.portal.PortalRecyclePolicy
+import dev.mazewall.portal.PortalRuntime
+import dev.mazewall.portal.PortalRuntimeLimits
+import dev.mazewall.portal.PortalWorkerProfile
+import dev.mazewall.portal.Portals
+import dev.mazewall.portal.spi.PortalChannel
+import dev.mazewall.portal.spi.PortalFrame
+import dev.mazewall.portal.spi.PortalKind
+import dev.mazewall.portal.spi.schema.PortalWireSchema
+import dev.mazewall.ffi.networking.SeqpacketSocket
+import dev.mazewall.portal.wire.PortalMethod
 import java.io.BufferedReader
 import java.io.File
 import java.io.InputStreamReader
@@ -158,7 +158,7 @@ private fun compileBlobDigestJars(workDir: Path): Pair<Path, Path> {
         ifaceFile,
         """
         package fixture.bench;
-        import io.mazewall.portal.PortalBlob;
+        import dev.mazewall.portal.PortalBlob;
         public interface BlobDigest {
             byte[] sha256Bytes(byte[] data);
             byte[] sha256Blob(PortalBlob blob);
@@ -170,7 +170,7 @@ private fun compileBlobDigestJars(workDir: Path): Pair<Path, Path> {
         implFile,
         """
         package fixture.bench;
-        import io.mazewall.portal.PortalBlob;
+        import dev.mazewall.portal.PortalBlob;
         import java.nio.ByteBuffer;
         import java.security.MessageDigest;
         import java.security.NoSuchAlgorithmException;
@@ -431,9 +431,9 @@ private fun runLeydenAotBenchmarks(
             "-XX:AOTCacheOutput=$aotFile",
             "--module-path",
             trainingModulePath,
-            "--enable-native-access=io.mazewall.platform,io.mazewall.enforcer",
+            "--enable-native-access=dev.mazewall.platform,dev.mazewall.enforcer",
             "-m",
-            "io.mazewall.portal.worker/io.mazewall.portal.worker.PortalWorkerMain",
+            "dev.mazewall.portal.worker/dev.mazewall.portal.worker.PortalWorkerMain",
         )
     val trainPb = ProcessBuilder(trainCmd).redirectErrorStream(true)
     trainPb.environment().clear()
@@ -599,10 +599,10 @@ private fun buildPathABlobDigestBinary(
         """
         package fixture.bench;
 
-        import io.mazewall.portal.Capability;
-        import io.mazewall.portal.wire.PortalCodec;
-        import io.mazewall.portal.wire.PortalRequestWriter;
-        import io.mazewall.portal.worker.PortalNativeWorker;
+        import dev.mazewall.portal.Capability;
+        import dev.mazewall.portal.wire.PortalCodec;
+        import dev.mazewall.portal.wire.PortalRequestWriter;
+        import dev.mazewall.portal.worker.PortalNativeWorker;
         import java.security.MessageDigest;
         import java.security.NoSuchAlgorithmException;
         import java.util.List;
@@ -830,7 +830,7 @@ private fun closeNativeWorker(
 private fun requiredRuntimeModuleJars(): List<Path> {
     val combined =
         listOfNotNull(
-            System.getProperty("io.mazewall.bench.worker.modules"),
+            System.getProperty("dev.mazewall.bench.worker.modules"),
             System.getProperty("java.class.path"),
         ).joinToString(File.pathSeparator)
     val byModule = LinkedHashMap<String, Path>()
@@ -849,10 +849,10 @@ private fun requiredRuntimeModuleJars(): List<Path> {
 
 private val REQUIRED_MODULES =
     setOf(
-        "io.mazewall.platform",
-        "io.mazewall.enforcer",
-        "io.mazewall.portal.runtime",
-        "io.mazewall.portal.worker",
+        "dev.mazewall.platform",
+        "dev.mazewall.enforcer",
+        "dev.mazewall.portal.runtime",
+        "dev.mazewall.portal.worker",
         "kotlin.stdlib",
     )
 

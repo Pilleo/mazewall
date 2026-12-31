@@ -282,7 +282,7 @@ export APP_JAR_SHA256="${jar_sha}"
 run_bounded "${compose[@]}" build profile
 image_json=$(run_bounded "${engine[@]}" image inspect "${image}")
 image_id=$(printf '%s' "${image_json}" | json_get Id)
-label=$(printf '%s' "${image_json}" | python3 -c 'import json,sys; doc=json.load(sys.stdin); doc=doc[0] if isinstance(doc, list) else doc; print(doc["Config"]["Labels"]["io.mazewall.demo.jar-sha256"])')
+label=$(printf '%s' "${image_json}" | python3 -c 'import json,sys; doc=json.load(sys.stdin); doc=doc[0] if isinstance(doc, list) else doc; print(doc["Config"]["Labels"]["dev.mazewall.demo.jar-sha256"])')
 if [[ ${label} != "${jar_sha}" || -z ${image_id} ]]; then
     echo "built image id or JAR digest does not match the selected artifact" >&2
     main_status=identity-failure

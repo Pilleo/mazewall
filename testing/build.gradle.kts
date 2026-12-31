@@ -1,6 +1,6 @@
-import io.mazewall.build.FocusedTestTasks
-import io.mazewall.build.configureJpmsModule
-import io.mazewall.build.registerKernelSourceSet
+import dev.mazewall.build.FocusedTestTasks
+import dev.mazewall.build.configureJpmsModule
+import dev.mazewall.build.registerKernelSourceSet
 
 plugins {
     id("mazewall.quality-conventions")
@@ -14,13 +14,13 @@ kotlin {
     abiValidation {
         filters {
             exclude {
-                annotatedWith.add("io.mazewall.platform.lifecycle.MazewallInternal")
+                annotatedWith.add("dev.mazewall.platform.lifecycle.MazewallInternal")
             }
         }
     }
 }
 
-configureJpmsModule("io.mazewall.testing")
+configureJpmsModule("dev.mazewall.testing")
 
 registerKernelSourceSet("integrationTest", extraSourceSets = listOf("test"))
 registerKernelSourceSet("freshJvmTest", extraSourceSets = listOf("test", "integrationTest"))

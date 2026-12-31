@@ -1,6 +1,6 @@
-import io.mazewall.build.JacocoCoveragePolicy
-import io.mazewall.build.PrepareOwnedChildCoverageAction
-import io.mazewall.build.resolveKernelLane
+import dev.mazewall.build.JacocoCoveragePolicy
+import dev.mazewall.build.PrepareOwnedChildCoverageAction
+import dev.mazewall.build.resolveKernelLane
 import org.gradle.api.artifacts.VersionCatalogsExtension
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.SourceSetContainer

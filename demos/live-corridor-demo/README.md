@@ -34,7 +34,7 @@ Run the end-to-end shell script:
 
 ## Module layout
 
-- `src/app/java/demo/corridor/ReportReaderApp.java` — pure-JDK 25 target app (**zero** `io.mazewall.*` imports), packaged into `report-reader.jar`.
+- `src/app/java/demo/corridor/ReportReaderApp.java` — pure-JDK 25 target app (**zero** `dev.mazewall.*` imports), packaged into `report-reader.jar`.
 - `src/main/kotlin/demo/corridor/LiveCorridorWalkthrough.kt` — unprivileged 4-step walkthrough using `LiveCorridorCli` commands.
 - `src/main/kotlin/demo/corridor/LiveCorridorEnforcedRunner.kt` — runtime enforcement entrypoint under `libmazewall_live_stack.so`.
 - `src/test/kotlin/demo/corridor/LiveCorridorDemoTest.kt` — happy-path and fail-closed negative tests (tampered JAR, tampered plan, wrong approval prefix).

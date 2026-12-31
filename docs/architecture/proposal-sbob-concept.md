@@ -1,6 +1,6 @@
 ---
 status: proposal
-owner_packages: ["io.mazewall.enforcer.api", "io.mazewall.profiler.api"]
+owner_packages: ["dev.mazewall.enforcer.api", "dev.mazewall.profiler.api"]
 last_verified: 2026-12-15
 ---
 

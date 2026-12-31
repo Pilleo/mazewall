@@ -40,7 +40,7 @@ export PATH="$JAVA_HOME/bin:$PATH"
 # Use the established Gradle cache; set GRADLE_USER_HOME at the owning command.
 timeout --signal=TERM --kill-after=30s 600s \
   ./gradlew --no-daemon -Pkotlin.compiler.execution.strategy=in-process \
-  :portals:runtime:integrationTest --rerun --tests io.mazewall.portal.RequiredWorkerLaunchProfileTest \
+  :portals:runtime:integrationTest --rerun --tests dev.mazewall.portal.RequiredWorkerLaunchProfileTest \
   --offline
 ```
 

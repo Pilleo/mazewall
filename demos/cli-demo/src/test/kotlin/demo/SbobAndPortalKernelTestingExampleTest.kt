@@ -2,19 +2,19 @@
 
 package demo
 
-import io.mazewall.enforcer.api.MazewallExperimental
-import io.mazewall.portal.testing.PortalLoopbackHarness
-import io.mazewall.sbob.core.SinkSiteManifest
-import io.mazewall.sbob.core.SinkSiteReconciliationReport
-import io.mazewall.sbob.schema.JvmEffect
-import io.mazewall.testing.api.BarrierTimeoutException
-import io.mazewall.testing.api.FaultNotTriggeredException
-import io.mazewall.testing.api.MazewallAssertionError
-import io.mazewall.testing.api.PortalTestProfiler
-import io.mazewall.testing.api.ProfilerAssertionError
-import io.mazewall.testing.api.SbobAssertionError
-import io.mazewall.testing.api.SbobEscapeAssertionError
-import io.mazewall.testing.api.SbobTestProfiler
+import dev.mazewall.enforcer.api.MazewallExperimental
+import dev.mazewall.portal.testing.PortalLoopbackHarness
+import dev.mazewall.sbob.core.SinkSiteManifest
+import dev.mazewall.sbob.core.SinkSiteReconciliationReport
+import dev.mazewall.sbob.schema.JvmEffect
+import dev.mazewall.testing.api.BarrierTimeoutException
+import dev.mazewall.testing.api.FaultNotTriggeredException
+import dev.mazewall.testing.api.MazewallAssertionError
+import dev.mazewall.testing.api.PortalTestProfiler
+import dev.mazewall.testing.api.ProfilerAssertionError
+import dev.mazewall.testing.api.SbobAssertionError
+import dev.mazewall.testing.api.SbobEscapeAssertionError
+import dev.mazewall.testing.api.SbobTestProfiler
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.charset.StandardCharsets

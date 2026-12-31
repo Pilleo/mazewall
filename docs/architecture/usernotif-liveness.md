@@ -1,6 +1,6 @@
 ---
 status: active
-owner_packages: ["io.mazewall.platform.seccomp.daemon", "io.mazewall.enforcer.internal.supervisor"]
+owner_packages: ["dev.mazewall.platform.seccomp.daemon", "dev.mazewall.enforcer.internal.supervisor"]
 last_verified: 2026-12-24
 ---
 

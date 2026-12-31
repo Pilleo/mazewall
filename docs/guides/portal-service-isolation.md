@@ -11,7 +11,7 @@ Start small and layer hardening only when your threat model or latency budget as
 
 ### 1. 10-minute zero-codegen quickstart (`Portals.isolate` + `PortalClasspath`)
 
-Add the host runtime and the worker runtime module (`io.mazewall:portals-worker` on `runtimeOnly`) and pass
+Add the host runtime and the worker runtime module (`dev.mazewall:portals-worker` on `runtimeOnly`) and pass
 `--enable-native-access=ALL-UNNAMED` to the host JVM (or declare `Enable-Native-Access: ALL-UNNAMED` in a Spring Boot
 `bootJar` `MANIFEST.MF` — see below). `PortalClasspath` auto-discovers the 5 trusted
 Mazewall runtime modules and snapshots exploded IDE/Gradle/Maven class outputs (or Spring Boot
@@ -21,8 +21,8 @@ Mazewall runtime modules and snapshots exploded IDE/Gradle/Maven class outputs (
 ```kotlin
 // build.gradle.kts (matches demos/portal-document-parser)
 dependencies {
-    implementation("io.mazewall:portals-runtime:$mazewallVersion")
-    runtimeOnly("io.mazewall:portals-worker:$mazewallVersion")
+    implementation("dev.mazewall:portals-runtime:$mazewallVersion")
+    runtimeOnly("dev.mazewall:portals-worker:$mazewallVersion")
 }
 // Host JVM argument: --enable-native-access=ALL-UNNAMED
 ```
@@ -30,7 +30,7 @@ dependencies {
 > **Kotlin `@MazewallExperimental` opt-in & Java `.INSTANCE` singletons:**
 > - Kotlin callers referencing `@MazewallExperimental` APIs (`PortalBlob`, `PortalLoopbackHarness`,
 >   `registerDeathListener`, `PortalProtocolViolation`, `PortalSealedSpawner`) must opt in with
->   `@OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)` (Java callers do not require an
+>   `@OptIn(dev.mazewall.enforcer.api.MazewallExperimental::class)` (Java callers do not require an
 >   annotation).
 > - Java callers referencing Kotlin `data object` singletons access the static `.INSTANCE` field:
 >   `PortalContainmentPolicy.LinuxKernelStrict.INSTANCE`,
@@ -108,8 +108,8 @@ and `nativeLibrary`.
   `maven-jar-plugin` / `spring-boot-maven-plugin` manifest entries.) Merged Shadow/Shade uber-JARs
   fail fast with remediation guidance because flattening destroys the JPMS `--module-path` vs
   `--guest-classpath` trust split.
-- **Compile-time contract validation & Path A native codegen (`io.mazewall:portals-processor`):** Add
-  `io.mazewall:portals-processor` (`:portals:processor`) as a JSR-269 annotation processor in Maven,
+- **Compile-time contract validation & Path A native codegen (`dev.mazewall:portals-processor`):** Add
+  `dev.mazewall:portals-processor` (`:portals:processor`) as a JSR-269 annotation processor in Maven,
   Gradle, Bazel, or `javac`: `@PortalContract` validates contract interfaces at compile time (including
   `default` methods and all 8 nullable annotations), and `@PortalNativeEntrypoint` generates turnkey
   zero-reflection Path A `PortalNativeDispatcher` + `main(String[])` entrypoints for GraalVM Native
@@ -213,7 +213,7 @@ implementations in `src/portalWorker/java` or `src/portalWorker/kotlin`, and the
 application in `src/main`.
 
 ```kotlin
-import io.mazewall.portal.PortalInstanceMode
+import dev.mazewall.portal.PortalInstanceMode
 
 portalCodegen {
     services {
@@ -227,7 +227,7 @@ portalCodegen {
 }
 
 dependencies {
-    add("portalApiImplementation", "io.mazewall:portals-runtime:$mazewallVersion")
+    add("portalApiImplementation", "dev.mazewall:portals-runtime:$mazewallVersion")
 }
 ```
 
@@ -296,8 +296,8 @@ prohibited overload and its intended Portal entry. An optional exception names
 an exact host caller method for that rule.
 
 ```kotlin
-import io.mazewall.portal.codegen.PortalHostCallRule
-import io.mazewall.portal.codegen.PortalJvmMethod
+import dev.mazewall.portal.codegen.PortalHostCallRule
+import dev.mazewall.portal.codegen.PortalJvmMethod
 
 portalHostCalls {
     enabled.set(true)
@@ -381,9 +381,9 @@ inheriting the deployment environment, pass
 operator preparation callback uses the operator's own environment policy.
 
 Pre-exec direct workers launch the 5 trusted Mazewall runtime modules
-(`io.mazewall.platform`, `io.mazewall.enforcer`, `io.mazewall.portal.runtime`,
-`io.mazewall.portal.worker`, `kotlin.stdlib`) on `--module-path` with scoped
-`--enable-native-access=io.mazewall.platform,io.mazewall.enforcer`; bundle/guest
+(`dev.mazewall.platform`, `dev.mazewall.enforcer`, `dev.mazewall.portal.runtime`,
+`dev.mazewall.portal.worker`, `kotlin.stdlib`) on `--module-path` with scoped
+`--enable-native-access=dev.mazewall.platform,dev.mazewall.enforcer`; bundle/guest
 JARs travel via `--guest-classpath` and load in a post-Seccomp `URLClassLoader`.
 
 Use `PortalRuntime.open(config, PortalRuntimeOptions(...))` when combining
@@ -538,7 +538,7 @@ only registered selectors, measured generation/resource identities, a launch
 nonce, and its remaining startup budget. It cannot provide a command, path,
 credential, or wider timeout.
 
-Run `io.mazewall.portal.internal.PortalIsolatedLauncherMain` from the exact installed
+Run `dev.mazewall.portal.internal.PortalIsolatedLauncherMain` from the exact installed
 runtime classpath with the registry path as its sole argument. The qualified
 systemd service used `Type=exec`, `KillMode=control-group`,
 `NoNewPrivileges=yes`, a finite stop timeout, and this capability bounding set:
@@ -1073,30 +1073,30 @@ or alter state.
   path with exception isolation so a failing sink never stops draining worker output.
 - **`PortalDeathEvent` (`@MazewallExperimental`):** Subscribe via `runtime.registerDeathListener(listener)`
   or `portal.registerDeathListener(listener)` (returns an `AutoCloseable` handle; Kotlin callers require
-  `@OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)`) to receive immutable,
+  `@OptIn(dev.mazewall.enforcer.api.MazewallExperimental::class)`) to receive immutable,
   broker-authoritative worker death notifications (`isolationGroup`, `workerPid`, `workerEpoch: Int`,
   `reason`, `exitCode`, `signal`, `oomKilled`, `crashReport`, `timestamp`) dispatched asynchronously off
   `PortalIo`.
 
 ### Fast in-memory contract testing (`PortalLoopbackHarness`)
 
-Add `io.mazewall:portals-testing` (`:portals:testing`) on `testImplementation` for sub-millisecond unit
+Add `dev.mazewall:portals-testing` (`:portals:testing`) on `testImplementation` for sub-millisecond unit
 tests without spawning OS worker processes. Kotlin tests using `@MazewallExperimental` types opt in with
-`@OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)`. `PortalLoopbackHarness.open(MyService::class.java, implClassName)`
+`@OptIn(dev.mazewall.enforcer.api.MazewallExperimental::class)`. `PortalLoopbackHarness.open(MyService::class.java, implClassName)`
 (or `open(MyService::class.java, testFakeInstance)`) executes the real runtime-synthesized
 stub, `PortalCodec`, `ReplyBudgetProfile`, `PortalDeclaredExceptionMapper`,
 `PortalProtocolViolation`, `PortalBlob`, and `openReadOnly(Path)` against an isolated
 child `URLClassLoader`, and supports deterministic fault injection via
 `PortalLoopbackFault` (`WorkerCrash`, `MalformedPayload`, `StateLost`,
 `UnknownCompletion`, `CallbackReentrancy`; Java callers use `.INSTANCE` for `data object` faults such as
-`PortalLoopbackFault.StateLost.INSTANCE`). `io.mazewall:portals-testing` is strictly test-only
+`PortalLoopbackFault.StateLost.INSTANCE`). `dev.mazewall:portals-testing` is strictly test-only
 and is never exposed as a production containment policy.
 
 When `jdk.jfr` is present on the boot layer (`requires static jdk.jfr;`, so
 minimal `jlink` images without `jdk.jfr` still boot cleanly), `:portals:runtime`
-emits low-frequency `io.mazewall.portal.WorkerSpawn`,
-`io.mazewall.portal.WorkerRetire`, and `@Threshold("10 ms")` caller-thread
-`io.mazewall.portal.Rpc` events.
+emits low-frequency `dev.mazewall.portal.WorkerSpawn`,
+`dev.mazewall.portal.WorkerRetire`, and `@Threshold("10 ms")` caller-thread
+`dev.mazewall.portal.Rpc` events.
 
 For end-to-end runnable references, see the JDK-only
 [portal-document-parser demo](../../demos/portal-document-parser/README.md)
@@ -1176,7 +1176,7 @@ To isolate memory-unsafe C/C++ libraries (`ffmpeg`, `libvips`, `sqlite`, `zstd`,
 
 ### Path A — Static GraalVM Native Image (`@PortalNativeEntrypoint`, `PortalNativeImageSpec` & `PortalNativeWorker`)
 
-Add `implementation("io.mazewall:portals-worker:$mazewallVersion")` plus `io.mazewall:portals-processor`
+Add `implementation("dev.mazewall:portals-worker:$mazewallVersion")` plus `dev.mazewall:portals-processor`
 on `annotationProcessor` (`<annotationProcessorPaths>` in Maven, `java_plugin` in Bazel) and annotate
 your implementation class (or a 2-line Java binding class with `implementation = MyKotlinImpl.class`)
 with `@PortalNativeEntrypoint(contract = MyService.class)`. At `javac` time,
@@ -1197,9 +1197,9 @@ overload:
 ```kotlin
 // Native worker module build.gradle.kts:
 dependencies {
-    implementation("io.mazewall:portals-worker:$mazewallVersion")
-    compileOnly("io.mazewall:portals-processor:$mazewallVersion")
-    annotationProcessor("io.mazewall:portals-processor:$mazewallVersion")
+    implementation("dev.mazewall:portals-worker:$mazewallVersion")
+    compileOnly("dev.mazewall:portals-processor:$mazewallVersion")
+    annotationProcessor("dev.mazewall:portals-processor:$mazewallVersion")
 }
 ```
 
@@ -1237,17 +1237,17 @@ and `@PortalCallback` contracts fail-closed.
 
 For Gradle builds (including pure Kotlin contracts, `data class` / `@JvmRecord` DTOs, `sealed`
 hierarchies, `data object`, nullable `T?`, inherited generics, `default` methods, and `suspend fun`
-with **zero `kapt`**), apply `io.mazewall.portal.codegen` and register each native worker under
+with **zero `kapt`**), apply `dev.mazewall.portal.codegen` and register each native worker under
 `portalCodegen.nativeWorkers`:
 
 ```kotlin
 plugins {
     id("org.jetbrains.kotlin.jvm")
-    id("io.mazewall.portal.codegen")
+    id("dev.mazewall.portal.codegen")
 }
 
 dependencies {
-    implementation("io.mazewall:portals-worker:$mazewallVersion")
+    implementation("dev.mazewall:portals-worker:$mazewallVersion")
 }
 
 portalCodegen {
@@ -1306,7 +1306,7 @@ Configure `PortalIsolateConfig.builder().nativeLibrary(spec)` (or per-group via
 - Explicit build-time resolved ELF64 `DT_NEEDED` dependency closure allowlist (`allowedDependencies`), verified directly by the pure-Kotlin `ElfDynamicDependencyParser` (`PT_DYNAMIC` -> `DT_STRTAB` + `DT_NEEDED`).
 - One or more thin explicit non-open named JPMS adapter modules (`adapterModuleName`, `adapterModuleJar`, `adapterModuleSha256`, plus `.addAdapterModule(...)` / `additionalAdapterModules` for multi-adapter stacks) verified via SHA-256 and `java.lang.module.ModuleDescriptor.read(...)`. Verification errors report caller-supplied paths/filenames rather than internal staged temp paths.
 
-Before launch, the broker stages verified `.so` files in an owner-only immutable `0500` directory, grants `LANDLOCK_ACCESS_FS_EXECUTE` exclusively on that pinned `0500` directory/files, places only the verified adapter module JARs alongside the 5 trusted Mazewall modules on `--module-path` (`--enable-native-access=io.mazewall.platform,io.mazewall.enforcer,<adapterModules...>`, never `ALL-UNNAMED`), injects `-Djava.library.path=<pinned0500Dir>` and broker-owned `LD_LIBRARY_PATH=<pinned0500Dir>` strictly after stripping caller/host injection variables (so `SymbolLookup.libraryLookup("libfoo.so", Arena.global())` and sibling `.so` `DT_NEEDED` dependencies resolve automatically without manual topological preloading or `DT_RUNPATH`), and sets the guest `URLClassLoader` as `Thread.currentThread().contextClassLoader` during guest instantiation and dispatch (restored in `finally`) so `DriverManager` / `ServiceLoader` discover guest providers cleanly.
+Before launch, the broker stages verified `.so` files in an owner-only immutable `0500` directory, grants `LANDLOCK_ACCESS_FS_EXECUTE` exclusively on that pinned `0500` directory/files, places only the verified adapter module JARs alongside the 5 trusted Mazewall modules on `--module-path` (`--enable-native-access=dev.mazewall.platform,dev.mazewall.enforcer,<adapterModules...>`, never `ALL-UNNAMED`), injects `-Djava.library.path=<pinned0500Dir>` and broker-owned `LD_LIBRARY_PATH=<pinned0500Dir>` strictly after stripping caller/host injection variables (so `SymbolLookup.libraryLookup("libfoo.so", Arena.global())` and sibling `.so` `DT_NEEDED` dependencies resolve automatically without manual topological preloading or `DT_RUNPATH`), and sets the guest `URLClassLoader` as `Thread.currentThread().contextClassLoader` during guest instantiation and dispatch (restored in `finally`) so `DriverManager` / `ServiceLoader` discover guest providers cleanly.
 
 - **W^X & `MS_NOEXEC` scratch invariant:** Combining `PortalNativeLibrarySpec` with `PortalScratchPolicy.EphemeralDir` fails closed (`PortalIsolationException`) unless the scratch parent filesystem is mounted `noexec` (`ST_NOEXEC`), because `LANDLOCK_ACCESS_FS_EXECUTE` does not block `dlopen`/`mmap(PROT_EXEC)` under HotSpot W^X. Use `PortalScratchPolicy.Disabled` (Java: `PortalScratchPolicy.Disabled.INSTANCE`), mount a `noexec` `tmpfs` scratch parent, or use Path A `PortalNativeImageSpec`. For read-only/in-memory SQLite without WAL/SHM scratch files, open databases with `?vfs=unix-none` (or point scratch at a `noexec` `tmpfs`).
 - **Safe opt-in JDK platform modules (`additionalJdkModules`):** Request additional safe non-network/non-privileged JDK modules via `PortalIsolateConfig.builder().additionalJdkModules(Set.of("java.sql", "java.xml"))` (closed allowlist: `java.sql`, `java.xml`, `java.logging`, `java.naming`, `java.desktop`, `java.datatransfer`, `java.prefs`, `java.transaction.xa`). The broker emits them via broker-owned `--add-modules`; unsafe modules (`jdk.attach`, `jdk.compiler`, `java.instrument`, `jdk.unsupported`, `java.net.http`, etc.) and caller raw `--add-modules`, `--enable-native-access`, `-Djava.library.path=`, or `LD_LIBRARY_PATH` remain unconditionally rejected.
@@ -1336,12 +1336,12 @@ extending `AutoCloseable` with `1..64` business methods besides `close()`, and r
 **Kotlin:**
 
 ```kotlin
-import io.mazewall.portal.PortalHandle
-import io.mazewall.portal.PortalHandles
-import io.mazewall.portal.PortalIdempotentTransaction
-import io.mazewall.portal.PortalIsolateConfig
-import io.mazewall.portal.PortalRuntimeLimits
-import io.mazewall.portal.Portals
+import dev.mazewall.portal.PortalHandle
+import dev.mazewall.portal.PortalHandles
+import dev.mazewall.portal.PortalIdempotentTransaction
+import dev.mazewall.portal.PortalIsolateConfig
+import dev.mazewall.portal.PortalRuntimeLimits
+import dev.mazewall.portal.Portals
 import java.time.Duration
 
 @PortalHandle
@@ -1378,11 +1378,11 @@ Portals.isolate(DocumentService::class.java, "example.DocumentServiceImpl", conf
 **Java:**
 
 ```java
-import io.mazewall.portal.PortalIdempotentTransaction;
-import io.mazewall.portal.PortalIsolateConfig;
-import io.mazewall.portal.PortalRecyclePolicy;
-import io.mazewall.portal.PortalRuntimeLimits;
-import io.mazewall.portal.Portals;
+import dev.mazewall.portal.PortalIdempotentTransaction;
+import dev.mazewall.portal.PortalIsolateConfig;
+import dev.mazewall.portal.PortalRecyclePolicy;
+import dev.mazewall.portal.PortalRuntimeLimits;
+import dev.mazewall.portal.Portals;
 import java.time.Duration;
 
 var config = PortalIsolateConfig.builder()
@@ -1427,12 +1427,12 @@ method). Non-callback methods pay zero overhead and reject unsolicited `Callback
 **Kotlin:**
 
 ```kotlin
-import io.mazewall.portal.PortalCallback
-import io.mazewall.portal.PortalCallbackContext
-import io.mazewall.portal.PortalCallbackLimits
-import io.mazewall.portal.PortalIsolateConfig
-import io.mazewall.portal.PortalRuntimeLimits
-import io.mazewall.portal.Portals
+import dev.mazewall.portal.PortalCallback
+import dev.mazewall.portal.PortalCallbackContext
+import dev.mazewall.portal.PortalCallbackLimits
+import dev.mazewall.portal.PortalIsolateConfig
+import dev.mazewall.portal.PortalRuntimeLimits
+import dev.mazewall.portal.Portals
 
 @PortalCallback
 public fun interface ProgressListener {
@@ -1463,11 +1463,11 @@ Portals.isolate(AnalysisService::class.java, "example.AnalysisServiceImpl", conf
 **Java:**
 
 ```java
-import io.mazewall.portal.PortalCallbackContext;
-import io.mazewall.portal.PortalCallbackLimits;
-import io.mazewall.portal.PortalIsolateConfig;
-import io.mazewall.portal.PortalRuntimeLimits;
-import io.mazewall.portal.Portals;
+import dev.mazewall.portal.PortalCallbackContext;
+import dev.mazewall.portal.PortalCallbackLimits;
+import dev.mazewall.portal.PortalIsolateConfig;
+import dev.mazewall.portal.PortalRuntimeLimits;
+import dev.mazewall.portal.Portals;
 
 var config = PortalIsolateConfig.builder()
         .limits(PortalRuntimeLimits.builder()

@@ -20,7 +20,7 @@ publishing {
 
 tasks.named<Jar>("jar") {
     manifest {
-        attributes("Automatic-Module-Name" to "io.mazewall.sbob.micronaut")
+        attributes("Automatic-Module-Name" to "dev.mazewall.sbob.micronaut")
     }
 }
 

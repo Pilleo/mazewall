@@ -52,7 +52,7 @@ Measured on Linux `7.3.8-x64v3-xanmod1` (`x86_64`, Landlock ABI `11`), glibc `2.
 
 ### Startup Prewarm & Citation Notes
 
-- `TestInspectorPrewarm` preloads 426 classes in `io/mazewall/profiler/(internal/testing|api)/*.class` (`89.94 ms` cold / `47.41 ms` warm).
+- `TestInspectorPrewarm` preloads 426 classes in `dev/mazewall/profiler/(internal/testing|api)/*.class` (`89.94 ms` cold / `47.41 ms` warm).
 - `Class.forName("sun.nio.ch.Poller", true, null)` initializes `MasterPoller` and its 10 `anon_inode:[eventpoll]` FDs before `TSYNC` without violating the ArchUnit virtual-thread ban.
 - `JDK-8358890` covers obsoleting JVMTI `-XX:AllowRedefinitionToAddDeleteMethods` (not Loom virtual-thread I/O) and is excluded from `TestProfiler` target claims.
 

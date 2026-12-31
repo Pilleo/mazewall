@@ -1,14 +1,14 @@
 package demo.vulnapp.config
 
-import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.api.ProcessPolicyBuilder
-import io.mazewall.enforcer.api.Uncompiled
-import io.mazewall.enforcer.api.execution.DomainLimits
-import io.mazewall.enforcer.api.execution.DrainReport
-import io.mazewall.enforcer.api.execution.InProcessDomain
-import io.mazewall.enforcer.api.execution.IncompleteDrainException
-import io.mazewall.enforcer.api.execution.InvocationHandle
-import io.mazewall.enforcer.api.execution.ManagedRuntime
+import dev.mazewall.enforcer.api.Policy
+import dev.mazewall.enforcer.api.ProcessPolicyBuilder
+import dev.mazewall.enforcer.api.Uncompiled
+import dev.mazewall.enforcer.api.execution.DomainLimits
+import dev.mazewall.enforcer.api.execution.DrainReport
+import dev.mazewall.enforcer.api.execution.InProcessDomain
+import dev.mazewall.enforcer.api.execution.IncompleteDrainException
+import dev.mazewall.enforcer.api.execution.InvocationHandle
+import dev.mazewall.enforcer.api.execution.ManagedRuntime
 import jakarta.annotation.PreDestroy
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -124,7 +124,7 @@ internal inline fun <T> forEachRetainingCleanupFailures(
 ) {
     var failure: Throwable? = null
     items.forEach { item ->
-        val caught = io.mazewall.platform.fd.FailureBoundary
+        val caught = dev.mazewall.platform.fd.FailureBoundary
             .captureThrowable { action(item) }
         if (caught != null) failure = mergeCleanupFailure(failure, caught)
     }
@@ -519,7 +519,7 @@ internal class ServiceExecutorOwner(
 
     private fun attemptDrainStep(action: () -> ExecutorDrain): ExecutorDrain {
         var result: ExecutorDrain = ExecutorDrain.Complete
-        val failure = io.mazewall.platform.fd.FailureBoundary
+        val failure = dev.mazewall.platform.fd.FailureBoundary
             .captureThrowable { result = action() }
         return if (failure != null) ExecutorDrain.Incomplete.ProfilerCleanup(failure) else result
     }

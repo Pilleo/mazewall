@@ -1,6 +1,6 @@
 package demo
 
-import io.mazewall.enforcer.api.Platform
+import dev.mazewall.enforcer.api.Platform
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import kotlin.test.assertEquals

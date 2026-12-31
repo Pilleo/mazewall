@@ -1,10 +1,10 @@
 package demo
 
-import io.mazewall.enforcer.api.IsolatedProcessTester
-import io.mazewall.enforcer.api.Platform
-import io.mazewall.profiler.api.BillOfBehavior
-import io.mazewall.profiler.api.IncompleteProfileException
-import io.mazewall.profiler.api.ProfilingResult
+import dev.mazewall.enforcer.api.IsolatedProcessTester
+import dev.mazewall.enforcer.api.Platform
+import dev.mazewall.profiler.api.BillOfBehavior
+import dev.mazewall.profiler.api.IncompleteProfileException
+import dev.mazewall.profiler.api.ProfilingResult
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.MethodOrderer
 import org.junit.jupiter.api.Order
@@ -49,8 +49,8 @@ class ProfilePresentationTest {
             is ScenarioOutcome.Denied -> println("RESULT: ${attack.render()}")
             is ScenarioOutcome.PermissionRefused -> error("Profile mode still requires authenticated denial")
             is ScenarioOutcome.InfrastructureFailure -> {
-                val evidence = io.mazewall.enforcer.api.ContainmentViolationDetector.diagnose(outcome.cause)?.evidence
-                assertEquals(io.mazewall.enforcer.api.ContainmentViolationEvidence.JDK_PERMISSION_DENIAL, evidence)
+                val evidence = dev.mazewall.enforcer.api.ContainmentViolationDetector.diagnose(outcome.cause)?.evidence
+                assertEquals(dev.mazewall.enforcer.api.ContainmentViolationEvidence.JDK_PERMISSION_DENIAL, evidence)
                 println("RESULT: unprofiled read fails; evidence is inferred permission failure, not authenticated denial")
             }
         }

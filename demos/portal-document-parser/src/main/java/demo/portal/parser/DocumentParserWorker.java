@@ -1,6 +1,6 @@
 package demo.portal.parser;
 
-import io.mazewall.portal.PortalBlob;
+import dev.mazewall.portal.PortalBlob;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.InputStream;

@@ -1,5 +1,5 @@
-import io.mazewall.build.BuildPolicy
-import io.mazewall.build.configureJvmRelease
+import dev.mazewall.build.BuildPolicy
+import dev.mazewall.build.configureJvmRelease
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.provider.Property
@@ -23,7 +23,7 @@ plugins {
 configureJvmRelease(BuildPolicy.COMPAT_JAVA_RELEASE)
 
 description = "Thin JDK 17 Maven plugin delegating Dependency X-Ray scans and lockfile diffs to sbob-cli"
-group = "io.mazewall.sbob"
+group = "dev.mazewall.sbob"
 
 base {
     archivesName.set("sbob-maven-plugin")
@@ -32,7 +32,7 @@ base {
 publishing {
     publications {
         create<MavenPublication>("mavenJava") {
-            groupId = "io.mazewall.sbob"
+            groupId = "dev.mazewall.sbob"
             artifactId = "sbob-maven-plugin"
             from(components["java"])
             pom {
@@ -44,7 +44,7 @@ publishing {
 
 tasks.withType<Jar>().configureEach {
     manifest {
-        attributes("Automatic-Module-Name" to "io.mazewall.sbob.maven")
+        attributes("Automatic-Module-Name" to "dev.mazewall.sbob.maven")
     }
 }
 
@@ -67,10 +67,10 @@ abstract class GenerateMavenPluginDescriptorTask : DefaultTask() {
         pluginXml.parentFile.mkdirs()
         pluginXml.writeText(renderPluginXml(ver), StandardCharsets.UTF_8)
 
-        val pomProps = root.resolve("META-INF/maven/io.mazewall.sbob/sbob-maven-plugin/pom.properties")
+        val pomProps = root.resolve("META-INF/maven/dev.mazewall.sbob/sbob-maven-plugin/pom.properties")
         pomProps.parentFile.mkdirs()
         pomProps.writeText(
-            "groupId=io.mazewall.sbob\nartifactId=sbob-maven-plugin\nversion=$ver\n",
+            "groupId=dev.mazewall.sbob\nartifactId=sbob-maven-plugin\nversion=$ver\n",
             StandardCharsets.UTF_8,
         )
     }
@@ -258,7 +258,7 @@ abstract class GenerateMavenPluginDescriptorTask : DefaultTask() {
                 listOf(
                     MojoDescriptorSpec(
                         goal = "xray",
-                        implementation = "io.mazewall.sbob.maven.SbobXrayMojo",
+                        implementation = "dev.mazewall.sbob.maven.SbobXrayMojo",
                         description = "Run offline SBoB Dependency X-Ray on the project runtime classpath or an explicit target.",
                         phase = "verify",
                         requiresDependencyResolution = "runtime",
@@ -304,7 +304,7 @@ abstract class GenerateMavenPluginDescriptorTask : DefaultTask() {
                     ),
                     MojoDescriptorSpec(
                         goal = "xray-diff",
-                        implementation = "io.mazewall.sbob.maven.SbobXrayDiffMojo",
+                        implementation = "dev.mazewall.sbob.maven.SbobXrayDiffMojo",
                         description = "Diff current SBoB Dependency X-Ray capabilities against a baseline JSON report.",
                         phase = "verify",
                         requiresDependencyResolution = "runtime",
@@ -380,7 +380,7 @@ abstract class GenerateMavenPluginDescriptorTask : DefaultTask() {
                     ),
                     MojoDescriptorSpec(
                         goal = "xray-compare",
-                        implementation = "io.mazewall.sbob.maven.SbobXrayCompareMojo",
+                        implementation = "dev.mazewall.sbob.maven.SbobXrayCompareMojo",
                         description = "Compare two or more candidate JARs, JSON X-Ray reports, or Maven GAVs side by side.",
                         phase = "verify",
                         requirements = sharedReqs,
@@ -435,7 +435,7 @@ abstract class GenerateMavenPluginDescriptorTask : DefaultTask() {
                     ),
                     MojoDescriptorSpec(
                         goal = "xray-aggregate",
-                        implementation = "io.mazewall.sbob.maven.SbobXrayAggregateMojo",
+                        implementation = "dev.mazewall.sbob.maven.SbobXrayAggregateMojo",
                         description = "Aggregate subproject X-Ray JSON reports into a single deduplicated report.",
                         phase = "verify",
                         aggregator = true,
@@ -515,7 +515,7 @@ abstract class GenerateMavenPluginDescriptorTask : DefaultTask() {
                 append("<plugin>\n")
                 append("  <name>sbob-maven-plugin</name>\n")
                 append("  <description>Thin JDK 17 Maven plugin delegating Dependency X-Ray scans and lockfile diffs to sbob-cli</description>\n")
-                append("  <groupId>io.mazewall.sbob</groupId>\n")
+                append("  <groupId>dev.mazewall.sbob</groupId>\n")
                 append("  <artifactId>sbob-maven-plugin</artifactId>\n")
                 append("  <version>").append(safeVersion).append("</version>\n")
                 append("  <goalPrefix>sbob</goalPrefix>\n")

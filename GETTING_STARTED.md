@@ -59,7 +59,7 @@ module uses Clang to compile BTF). Publish the artifacts locally:
 ```
 
 This builds the library artifacts without installing containment in your application
-or running the kernel integration suites. It installs `io.mazewall` version
+or running the kernel integration suites. It installs `dev.mazewall` version
 `0.1.0-SNAPSHOT` locally; repeating it replaces that local snapshot. It does not
 publish to a remote package service.
 
@@ -68,7 +68,7 @@ In a **separate application project**, add the local repository and dependency:
 Java and Kotlin consumers use the same published coordinates and scopes as
 [`tests/consumers/java-api`](tests/consumers/java-api/build.gradle) and
 [`tests/consumers/kotlin-api`](tests/consumers/kotlin-api/build.gradle):
-`implementation` of `io.mazewall:enforcer`. `platform` arrives on the compile
+`implementation` of `dev.mazewall:enforcer`. `platform` arrives on the compile
 classpath through that artifact's `api` edge; do not redeclare it as
 `implementation`. Profiler stays `testImplementation` when a fixture opts in.
 
@@ -77,7 +77,7 @@ classpath through that artifact's `api` edge; do not redeclare it as
 dependencyResolutionManagement {
     repositories {
         mavenLocal {
-            content { includeGroup("io.mazewall") }
+            content { includeGroup("dev.mazewall") }
         }
         mavenCentral()
     }
@@ -85,12 +85,12 @@ dependencyResolutionManagement {
 
 // build.gradle.kts — same coordinates for a Java build.gradle
 dependencies {
-    implementation("io.mazewall:enforcer:0.1.0-SNAPSHOT")
-    testImplementation("io.mazewall:profiler:0.1.0-SNAPSHOT")
+    implementation("dev.mazewall:enforcer:0.1.0-SNAPSHOT")
+    testImplementation("dev.mazewall:profiler:0.1.0-SNAPSHOT")
 }
 ```
 
-Use `--enable-native-access=io.mazewall.platform` when running on the JPMS module
+Use `--enable-native-access=dev.mazewall.platform` when running on the JPMS module
 path, or `--enable-native-access=ALL-UNNAMED` when running a classpath
 application that installs containment (or declare
 `Enable-Native-Access: ALL-UNNAMED` in `META-INF/MANIFEST.MF` for executable
@@ -99,7 +99,7 @@ any policy; continue with the [preview quickstarts](README.md#quickstart-process
 
 To evaluate static SBoB sealing and enforcement for Spring Boot 4.2+ AOT locally,
 publish the `:sbob:*` modules as well (including the `-agent` classifier bundle for
-`io.mazewall:sbob-agent:<version>:agent`):
+`dev.mazewall:sbob-agent:<version>:agent`):
 
 ```bash
 ./gradlew \
@@ -182,12 +182,12 @@ not preserve permission to replace it later. Do not silently weaken the baseline
 
 <!-- consumer: getting-started-owned -->
 ```kotlin
-import io.mazewall.enforcer.api.ProcessLockdown
-import io.mazewall.enforcer.api.WorkerPolicyBuilder
-import io.mazewall.enforcer.api.execution.DomainLimits
-import io.mazewall.enforcer.api.execution.DrainReport
-import io.mazewall.enforcer.api.execution.InProcessDomain
-import io.mazewall.enforcer.api.execution.ManagedRuntime
+import dev.mazewall.enforcer.api.ProcessLockdown
+import dev.mazewall.enforcer.api.WorkerPolicyBuilder
+import dev.mazewall.enforcer.api.execution.DomainLimits
+import dev.mazewall.enforcer.api.execution.DrainReport
+import dev.mazewall.enforcer.api.execution.InProcessDomain
+import dev.mazewall.enforcer.api.execution.ManagedRuntime
 import java.time.Duration
 import java.util.concurrent.Callable
 
@@ -252,9 +252,9 @@ Caller interruption and exceptional result delivery are not physical-end evidenc
 
 <!-- consumer: getting-started-parser -->
 ```kotlin
-import io.mazewall.enforcer.api.WorkerPolicyBuilder
-import io.mazewall.enforcer.api.execution.DomainLimits
-import io.mazewall.enforcer.api.execution.ManagedRuntime
+import dev.mazewall.enforcer.api.WorkerPolicyBuilder
+import dev.mazewall.enforcer.api.execution.DomainLimits
+import dev.mazewall.enforcer.api.execution.ManagedRuntime
 
 fun prepareParser(runtime: ManagedRuntime) = runtime.prepare(
     WorkerPolicyBuilder.denyList()
@@ -275,9 +275,9 @@ mapping denial is not safe merely because work runs on one HotSpot worker.
 
 <!-- consumer: getting-started-compute -->
 ```kotlin
-import io.mazewall.enforcer.api.WorkerPolicyBuilder
-import io.mazewall.enforcer.api.execution.DomainLimits
-import io.mazewall.enforcer.api.execution.ManagedRuntime
+import dev.mazewall.enforcer.api.WorkerPolicyBuilder
+import dev.mazewall.enforcer.api.execution.DomainLimits
+import dev.mazewall.enforcer.api.execution.ManagedRuntime
 
 fun prepareCompute(runtime: ManagedRuntime) = runtime.prepare(
     WorkerPolicyBuilder.denyList()
@@ -297,9 +297,9 @@ fun prepareCompute(runtime: ManagedRuntime) = runtime.prepare(
 
 <!-- consumer: getting-started-data -->
 ```kotlin
-import io.mazewall.enforcer.api.WorkerPolicyBuilder
-import io.mazewall.enforcer.api.execution.DomainLimits
-import io.mazewall.enforcer.api.execution.ManagedRuntime
+import dev.mazewall.enforcer.api.WorkerPolicyBuilder
+import dev.mazewall.enforcer.api.execution.DomainLimits
+import dev.mazewall.enforcer.api.execution.ManagedRuntime
 
 fun prepareDataOperation(runtime: ManagedRuntime) = runtime.prepare(
     WorkerPolicyBuilder.denyList()
@@ -324,7 +324,7 @@ certification. Preserve observed versus inferred diagnostics and the original ca
 
 <!-- consumer: getting-started-custom -->
 ```kotlin
-import io.mazewall.enforcer.api.WorkerPolicyBuilder
+import dev.mazewall.enforcer.api.WorkerPolicyBuilder
 
 fun customPolicy() = WorkerPolicyBuilder.denyList()
     // Block process creation while keeping HotSpot JIT executable mappings allowed

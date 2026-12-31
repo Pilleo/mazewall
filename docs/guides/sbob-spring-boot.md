@@ -1,7 +1,7 @@
 # SBoB for Spring Boot 4 AOT
 
 This guide covers building, sealing, launching, and verifying **Spring Boot 4.2+ AOT**
-applications with mazewall's static SBoB pipeline (`io.mazewall.sbob`, `:sbob:agent`,
+applications with mazewall's static SBoB pipeline (`dev.mazewall.sbob`, `:sbob:agent`,
 and `:sbob:spring-boot`) on **JDK 25+** and **Linux `x86_64`**.
 
 For full design details, exit codes, and threat-model invariants, see
@@ -32,20 +32,20 @@ before `main()`, and Spring Boot ratchets into **Stage K1** on `ApplicationReady
 
 ## Gradle Build Setup
 
-Apply `org.springframework.boot` and `io.mazewall.sbob` in your Spring Boot 4.2+
-application build. When both plugins are applied, `io.mazewall.sbob` auto-wires
+Apply `org.springframework.boot` and `dev.mazewall.sbob` in your Spring Boot 4.2+
+application build. When both plugins are applied, `dev.mazewall.sbob` auto-wires
 `bootJar`'s archive output into `sbob.inputJar`:
 
 ```kotlin
 plugins {
     java
     id("org.springframework.boot") version "4.2.0"
-    id("io.mazewall.sbob") version mazewallVersion
+    id("dev.mazewall.sbob") version mazewallVersion
 }
 
 dependencies {
-    implementation("io.mazewall:sbob-annotations:$mazewallVersion")
-    implementation("io.mazewall:sbob-spring-boot:$mazewallVersion")
+    implementation("dev.mazewall:sbob-annotations:$mazewallVersion")
+    implementation("dev.mazewall:sbob-spring-boot:$mazewallVersion")
 }
 
 sbob {
@@ -119,10 +119,10 @@ reject active HotSpot AOT Cache / AppCDS flags (`-XX:AOTCache*`, `-XX:AOTMode!=o
 GitHub Packages and preview builds publish all `:sbob:*` modules using `sbob-*`
 coordinates (preserving `:sbob:schema` as `schema`), including:
 
-- Standalone `-javaagent` bundle: `io.mazewall:sbob-agent:<version>:agent` (`agent` classifier JAR)
-- Gradle plugin marker: `io.mazewall.sbob` (`io.mazewall.sbob:io.mazewall.sbob.gradle.plugin`)
-- Spring Boot integration: `io.mazewall:sbob-spring-boot:<version>` and `io.mazewall:sbob-annotations:<version>`
-- CLI generator & sealer: `io.mazewall:sbob-cli:<version>`
+- Standalone `-javaagent` bundle: `dev.mazewall:sbob-agent:<version>:agent` (`agent` classifier JAR)
+- Gradle plugin marker: `dev.mazewall.sbob` (`dev.mazewall.sbob:dev.mazewall.sbob.gradle.plugin`)
+- Spring Boot integration: `dev.mazewall:sbob-spring-boot:<version>` and `dev.mazewall:sbob-annotations:<version>`
+- CLI generator & sealer: `dev.mazewall:sbob-cli:<version>`
 
 ### `FAT_JAR` (Default)
 
@@ -276,8 +276,8 @@ were dropped in favor of coordinate-matched summaries — see
       libraryCapabilities {
           useBuiltinCatalog.set(true)
           // policyFile.set(layout.projectDirectory.file("sbob-library-capabilities.yaml"))
-          allow("ch.qos.logback:*", io.mazewall.sbob.schema.JvmEffect.JVM_EFFECT_NET_CONNECT_TCP)
-          // allowStartupOnly("com.example:lib", io.mazewall.sbob.schema.JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE)
+          allow("ch.qos.logback:*", dev.mazewall.sbob.schema.JvmEffect.JVM_EFFECT_NET_CONNECT_TCP)
+          // allowStartupOnly("com.example:lib", dev.mazewall.sbob.schema.JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE)
           // disable("com.example:raw-lib")
       }
   }

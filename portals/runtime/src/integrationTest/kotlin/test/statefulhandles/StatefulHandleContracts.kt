@@ -1,12 +1,12 @@
-@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+@file:OptIn(dev.mazewall.enforcer.api.MazewallExperimental::class)
 
 package test.statefulhandles
 
-import io.mazewall.portal.Capability
-import io.mazewall.portal.PortalBlob
-import io.mazewall.portal.PortalCallback
-import io.mazewall.portal.PortalGrantFrom
-import io.mazewall.portal.PortalHandle
+import dev.mazewall.portal.Capability
+import dev.mazewall.portal.PortalBlob
+import dev.mazewall.portal.PortalCallback
+import dev.mazewall.portal.PortalGrantFrom
+import dev.mazewall.portal.PortalHandle
 
 public class ArchiveEntryNotFoundException(
     message: String,

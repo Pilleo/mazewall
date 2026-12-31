@@ -498,7 +498,7 @@ GRADLE
     "${TEMURIN_IMAGE}" \
     sh -c 'mkdir -p /mw-out && exec "$@"' -- \
     java --enable-native-access=ALL-UNNAMED -cp "${UN_CP}" \
-      io.mazewall.profiler.tooling.UserNotifProfileMain \
+      dev.mazewall.profiler.tooling.UserNotifProfileMain \
       --main-class com.acme.parity.ParityProbeApp \
       --app-classpath /app/classes \
       --out-profile-doc /mw-out/user-notif-profile.json \

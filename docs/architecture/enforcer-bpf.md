@@ -1,6 +1,6 @@
 ---
 status: active
-owner_packages: ["io.mazewall.enforcer.internal.seccomp", "io.mazewall.seccomp", "io.mazewall.ffi"]
+owner_packages: ["dev.mazewall.enforcer.internal.seccomp", "dev.mazewall.seccomp", "dev.mazewall.ffi"]
 last_verified: 2026-12-26
 ---
 
@@ -11,7 +11,7 @@ last_verified: 2026-12-26
 ## BPF Construction
 
 - **Linear scan architecture**: `BpfFilter` emits a deterministic, forward-only classic BPF program ordered by syscall number and verdict action. No loops, backward jumps, or unbounded state exist.
-- **Unified chunked rule compiler (`BpfRuleCompiler`)**: `PortalWorkerSeccompComposer`, `SealedSpawnerSeccompComposer`, `SubprocessSeccompComposer`, `UserNotifDaemonSeccompComposer`, `SubprocessUserNotifFilter`, and `TestProfilerBpfFilter` compile declarative `BpfRuleSet` definitions through `BpfRuleCompiler` (`io.mazewall.seccomp`). It enforces architecture/x32 guards, duplicate-NR conflict detection, JVM-floor disjointness (for non-ALLOW groups), and bounded jump chunks (`<= 100` syscalls per block).
+- **Unified chunked rule compiler (`BpfRuleCompiler`)**: `PortalWorkerSeccompComposer`, `SealedSpawnerSeccompComposer`, `SubprocessSeccompComposer`, `UserNotifDaemonSeccompComposer`, `SubprocessUserNotifFilter`, and `TestProfilerBpfFilter` compile declarative `BpfRuleSet` definitions through `BpfRuleCompiler` (`dev.mazewall.seccomp`). It enforces architecture/x32 guards, duplicate-NR conflict detection, JVM-floor disjointness (for non-ALLOW groups), and bounded jump chunks (`<= 100` syscalls per block).
 - **64-bit `ArgCheck.MaskEquals` & alias symmetry**: `BpfFilter` never emits a vacuous `(argHi & 0) == 0` check — when `maskHi == 0 && maskLo != 0`, it explicitly checks `argHi == 0` so upper-32-bit flags (such as `CLONE_INTO_CGROUP = 1L << 33`) cannot bypass `clone` or `mmap` inspections. `ThreadCloneInspector` denies `CLONE_NEW_MASK` and high-32-bit flags even when `allowNonThreadClone == true`. `SocketAddressFamilyInspector` never downgrades `ACT_NOTIFY`/`ACT_LOG` to `ACT_ALLOW` and never punches an unconditional `AF_UNIX` `socket()` hole without explicit `allowedSocketDomains` opt-in. `validateSupervisedAliasSymmetry` includes `Syscall.CREAT` in the `"open"` family on `AMD64`.
 - **8-bit relative jump limit**: Every `BPF_JMP` instruction encodes `jt` and `jf` as unsigned 8-bit offsets (`0..255` instructions). Forward label resolution fails closed if a branch target overflows 255 instructions or attempts a backward jump, using bounded dispatch groups when policies grow.
 - **32-filter depth & instruction budget**: Linux enforces a cumulative limit across stacked seccomp filters (4096 total instructions and practical filter depth caps; mazewall tests guard the 32-filter stacking limit and compact dispatch groups).
@@ -29,7 +29,7 @@ Even under `PURE_COMPUTE`, the HotSpot JVM will crash or deadlock at safepoints,
 
 ## FFM Struct Layouts
 
-All UAPI structs live exclusively in `io.mazewall.ffi.Layouts` using explicit `MemoryLayout.structLayout(...)` definitions verified against native headers:
+All UAPI structs live exclusively in `dev.mazewall.ffi.Layouts` using explicit `MemoryLayout.structLayout(...)` definitions verified against native headers:
 
 - **`struct sock_filter`**:
   - `code`: 16-bit (`ValueLayout.JAVA_SHORT`, native byte order)

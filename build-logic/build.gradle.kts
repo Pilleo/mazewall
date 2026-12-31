@@ -181,7 +181,7 @@ tasks.jacocoTestReport {
         files(
             classDirectories.files.map {
                 fileTree(it) {
-                    include("io/mazewall/build/**")
+                    include("dev/mazewall/build/**")
                 }
             },
         ),
@@ -195,7 +195,7 @@ val jacocoCoverageVerification =
             files(
                 classDirectories.files.map {
                     fileTree(it) {
-                        include("io/mazewall/build/**")
+                        include("dev/mazewall/build/**")
                     }
                 },
             ),

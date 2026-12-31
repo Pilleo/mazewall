@@ -1,9 +1,9 @@
-@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+@file:OptIn(dev.mazewall.enforcer.api.MazewallExperimental::class)
 
 package unit.outbound
 
-import io.mazewall.portal.Capability
-import io.mazewall.portal.PortalBlob
+import dev.mazewall.portal.Capability
+import dev.mazewall.portal.PortalBlob
 import java.util.Optional
 
 public interface DirectOutboundBlobContract {

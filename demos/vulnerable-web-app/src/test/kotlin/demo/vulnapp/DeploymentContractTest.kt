@@ -79,7 +79,7 @@ class DeploymentContractTest {
             ARG APP_JAR_SHA256
             COPY ${'$'}{APP_JAR} /app/vulnerable-app.jar
             RUN test -n "${'$'}APP_JAR_SHA256" && printf '%s  %s\n' "${'$'}APP_JAR_SHA256" /app/vulnerable-app.jar | sha256sum -c -
-            LABEL io.mazewall.demo.jar-sha256=${'$'}{APP_JAR_SHA256}
+            LABEL dev.mazewall.demo.jar-sha256=${'$'}{APP_JAR_SHA256}
         """.trimIndent()
         assertTrue(containerfile.contains(expected), containerfile)
     }

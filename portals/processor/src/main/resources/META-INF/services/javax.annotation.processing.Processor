@@ -1,2 +1,2 @@
-io.mazewall.portal.processor.PortalContractProcessor
-io.mazewall.portal.processor.PortalNativeEntrypointProcessor
+dev.mazewall.portal.processor.PortalContractProcessor
+dev.mazewall.portal.processor.PortalNativeEntrypointProcessor

@@ -2,14 +2,14 @@
 
 package demo
 
-import io.mazewall.enforcer.api.MazewallExperimental
-import io.mazewall.testing.api.IoBoundarySpec
-import io.mazewall.testing.api.MazewallAssertionError
-import io.mazewall.testing.api.NonBlockingSpec
-import io.mazewall.testing.api.SyscallBarrier
-import io.mazewall.testing.api.SyscallMatchers
-import io.mazewall.testing.api.TestProfiler
-import io.mazewall.testing.api.ViolationRule
+import dev.mazewall.enforcer.api.MazewallExperimental
+import dev.mazewall.testing.api.IoBoundarySpec
+import dev.mazewall.testing.api.MazewallAssertionError
+import dev.mazewall.testing.api.NonBlockingSpec
+import dev.mazewall.testing.api.SyscallBarrier
+import dev.mazewall.testing.api.SyscallMatchers
+import dev.mazewall.testing.api.TestProfiler
+import dev.mazewall.testing.api.ViolationRule
 import java.io.BufferedReader
 import java.io.IOException
 import java.io.InputStreamReader

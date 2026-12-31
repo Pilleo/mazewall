@@ -1,6 +1,6 @@
 ---
 status: active
-owner_packages: ["io.mazewall.landlock", "io.mazewall.enforcer.api.execution", "io.mazewall.platform.fd"]
+owner_packages: ["dev.mazewall.landlock", "dev.mazewall.enforcer.api.execution", "dev.mazewall.platform.fd"]
 last_verified: 2026-12-19
 ---
 
@@ -8,7 +8,7 @@ last_verified: 2026-12-19
 
 ## Landlock Rule Construction & Ordering
 
-`io.mazewall.landlock.Landlock` builds least-privilege filesystem, TCP port, and IPC rulesets using Linux Landlock ABI versions detected at runtime (`landlock_create_ruleset` with `LANDLOCK_CREATE_RULESET_VERSION`):
+`dev.mazewall.landlock.Landlock` builds least-privilege filesystem, TCP port, and IPC rulesets using Linux Landlock ABI versions detected at runtime (`landlock_create_ruleset` with `LANDLOCK_CREATE_RULESET_VERSION`):
 
 - **Ordering invariant**: Landlock setup and `landlock_restrict_self` always execute **before** Seccomp-BPF installation (`NO_EXEC` / `STRICT` filters block `landlock_*` syscalls). Non-directory inodes (including character devices such as `/dev/null`) strip directory-only `FS_*` bits before `landlock_add_rule`.
 - **ABI capability gating**: Policies requiring unsupported features (e.g., `TcpPortPolicy.AllowPorts` or `AllowTcpConnect` on ABI < 4, signal/abstract-UDS scoping on ABI < 6/8, or `TSYNC` on ABI < 8) fail closed unless the caller explicitly configures degraded fallback. When `TcpPortPolicy` is restricted (`AllowPorts`) without filesystem grants (`enforceFilesystemLandlock == false`), Landlock sets `handled_access_fs = 0` and skips `PATH_BENEATH` rules so absent filesystem policies never turn into filesystem deny-all; empty `AllowPorts(emptySet())` sets `handled_access_net` with zero port rules to deny all TCP cleanly. Literal `allowedFsExecutePaths` grants `LANDLOCK_ACCESS_FS_EXECUTE`, and parent-directory write promotion on non-existent `/` children is refused.
@@ -17,7 +17,7 @@ last_verified: 2026-12-19
 
 ## FD Token Ownership
 
-`FileDescriptor<Role, State, Ownership>` (`io.mazewall.platform.fd`) prevents double-close races, FD reuse hazards, and invented descriptor leaks:
+`FileDescriptor<Role, State, Ownership>` (`dev.mazewall.platform.fd`) prevents double-close races, FD reuse hazards, and invented descriptor leaks:
 
 1. **Phantom type state**: File descriptors track `FileDescriptorRole` (`OPath`, `UnixSocket`, `SeccompNotif`, `Granted`, etc.), `FdState` (`Open`, `Closed`), and `FdOwnership` (`Owned`, `Borrowed`).
 2. **No invented FDs**: An owned closeable token is constructed only from an actual verified kernel FD (`openat2`, `socketpair`, `seccomp`, `recvmsg` `SCM_RIGHTS`).
@@ -34,7 +34,7 @@ last_verified: 2026-12-19
   - **Exploded directory roots**: Requires an explicitly reviewed directory grant (max 4,096 descendants, depth 64, 256 MiB aggregate; rejects descendant symlinks and special files).
   - **Spring Boot 4.1.1 executable JARs**: Verified `LaunchedClassLoader -> JarUrlClassLoader -> URLClassLoader`, pinned loader bytecode SHA-256, bounded ZIP32 central/local header consistency checks (rejects ZIP64/encrypted/aliased entries), and whole outer-JAR SHA-256.
 - **Owned worker retirement**: Physical I/O capture, native cancellation, and validator threads are tracked by explicit ownership handles; `close()` waits under budget or remains retryable (`Unknown`/`Pending`), never claiming closure before thread join.
-- **Unified slot retirement & JPMS encapsulation**: `PreparedOperationResources.resolve(...)` backs every pinned `O_PATH` descriptor (explicit grants, strict read-only paths, and automatic runtime paths) with a single flat `List<PreparedPath.TrackedOPathSlot>` guarded by a `ReentrantReadWriteLock` (`validate()` acquires the read lock; `claim()` and `retire()`/`close()` acquire the write lock). Each slot tracks `NotOpened / Open / Dispatched / Complete / Unknown` state so a close failure with unknown outcome is never replayed while remaining independent `O_PATH` descriptors still close instead of leaking. `PreparedLandlock` owns only its `Ruleset` FD (preserving `excludedPaths` for Live Corridor helper-only Landlock isolation), `ManagedRuntime.prepareDefinition` uses linear `ResourceRetirement.runWithRollback` directly on `ManagedRuntime.manager`, and `SocketHelperPool` separates `LegacySocketHelperPool` from `ConfinedHelperLease`. Internal execution machinery resides in unexported `io.mazewall.enforcer.internal.execution` and authenticates cross-boundary calls with typed identity-keyed capability tokens (`RuntimeOperationsPermit`, `LiveCancellationPermit`, `ScopingObservationToken`). `ManagedRuntimeAcquisitionOwner` owns a single HotSpot process baseline and its `ManagedRuntime`, backing `ProtectedLiveOwner` (`LiveCorridorBootstrap.kt`), Spring `DomainLifecycle`, and `PreparedOperation`. It serializes helper-daemon spawn state (`helperSpawnInFlight` / `helperStopped`) with `retire()` so concurrent retirement during startup cannot mark `physicalComplete = true` or orphan a newly spawned `SupervisorDaemonManager`.
+- **Unified slot retirement & JPMS encapsulation**: `PreparedOperationResources.resolve(...)` backs every pinned `O_PATH` descriptor (explicit grants, strict read-only paths, and automatic runtime paths) with a single flat `List<PreparedPath.TrackedOPathSlot>` guarded by a `ReentrantReadWriteLock` (`validate()` acquires the read lock; `claim()` and `retire()`/`close()` acquire the write lock). Each slot tracks `NotOpened / Open / Dispatched / Complete / Unknown` state so a close failure with unknown outcome is never replayed while remaining independent `O_PATH` descriptors still close instead of leaking. `PreparedLandlock` owns only its `Ruleset` FD (preserving `excludedPaths` for Live Corridor helper-only Landlock isolation), `ManagedRuntime.prepareDefinition` uses linear `ResourceRetirement.runWithRollback` directly on `ManagedRuntime.manager`, and `SocketHelperPool` separates `LegacySocketHelperPool` from `ConfinedHelperLease`. Internal execution machinery resides in unexported `dev.mazewall.enforcer.internal.execution` and authenticates cross-boundary calls with typed identity-keyed capability tokens (`RuntimeOperationsPermit`, `LiveCancellationPermit`, `ScopingObservationToken`). `ManagedRuntimeAcquisitionOwner` owns a single HotSpot process baseline and its `ManagedRuntime`, backing `ProtectedLiveOwner` (`LiveCorridorBootstrap.kt`), Spring `DomainLifecycle`, and `PreparedOperation`. It serializes helper-daemon spawn state (`helperSpawnInFlight` / `helperStopped`) with `retire()` so concurrent retirement during startup cannot mark `physicalComplete = true` or orphan a newly spawned `SupervisorDaemonManager`.
 
 ## Execution Diagnostics
 
@@ -49,7 +49,7 @@ Experimental `CLONE_NEWNET` support (`network-namespace-design.md`) requires unp
 
 ## Rule-Mask & Path-Type Invariants
 
-- `LandlockAbiProfile(abi)` (`io.mazewall.landlock`) is the single source of truth for ABI constants (`ABI_MIN`..`ABI_TSYNC`), `landlock_ruleset_attr` sizing, and least-privilege access masks across all Landlock appliers (`Landlock`/`LandlockSession`, `LandlockWriteAllowlist`, `SubprocessLandlockComposer`, `DaemonSecurityAttestation`, `ConfinedHelperConfinement`, `SocketHelperMain`, `ProfilerPreparationMain`). `LandlockApplier` centralizes `landlock_create_ruleset` marshalling and rollback-safe `ResourceRetirement` enforcement.
+- `LandlockAbiProfile(abi)` (`dev.mazewall.landlock`) is the single source of truth for ABI constants (`ABI_MIN`..`ABI_TSYNC`), `landlock_ruleset_attr` sizing, and least-privilege access masks across all Landlock appliers (`Landlock`/`LandlockSession`, `LandlockWriteAllowlist`, `SubprocessLandlockComposer`, `DaemonSecurityAttestation`, `ConfinedHelperConfinement`, `SocketHelperMain`, `ProfilerPreparationMain`). `LandlockApplier` centralizes `landlock_create_ruleset` marshalling and rollback-safe `ResourceRetirement` enforcement.
 - `LandlockAbiProfile.writeRights(directory)` and `LandlockWriteAllowlist` default dir/file grants exclude special-file creation (`MAKE_CHAR`, `MAKE_BLOCK`, `MAKE_SOCK`, `MAKE_FIFO`, `MAKE_SYM`) and `IOCTL_DEV` while keeping those rights in `handledWriteFsMask` so they are denied unless explicitly granted. `LandlockWriteAllowlist.install` records its installed policy marker in `ContainmentStateRegistry`.
 - `Landlock.calculateFinalAccess`, `statOpenedPathOrThrow`, and `fstatFileType` classify the opened `O_PATH` descriptor strictly via `fstat(pathFd)` (`st_mode and S_IFMT`) and fail closed on any `fstat` error (including `ENOSYS`) with zero string `Path.of` fallback.
 - `SubprocessLandlockComposer` and `LandlockRules` fail closed on missing, symlink, or dangling-symlink single-file read-write grants (`LinkOption.NOFOLLOW_LINKS` / `O_NOFOLLOW`) instead of escalating to parent-directory read/write/delete/symlink rights. `Landlock.addJvmClasspathRules` filters blank entries (`String::isNotBlank`).
@@ -60,7 +60,7 @@ Experimental `CLONE_NEWNET` support (`network-namespace-design.md`) requires unp
 
 ## `PreExecLandlockLaunchRequest` Inherited FD 3 & Chained Executables
 
-`PreExecLandlockLaunchRequest` (`io.mazewall.enforcer.api`, `@MazewallInternal`) supports two additional containment-preserving options for `:portals:*` without exporting `io.mazewall.enforcer.subprocess`:
+`PreExecLandlockLaunchRequest` (`dev.mazewall.enforcer.api`, `@MazewallInternal`) supports two additional containment-preserving options for `:portals:*` without exporting `dev.mazewall.enforcer.subprocess`:
 
 - **`inheritedFd3`**: Optional owned `AF_UNIX` socket transferred to `PreExecLandlockLauncher.start`, normalized to a safe slot (`>= 4`), duplicated onto child FD 3 without `FD_CLOEXEC`, and closed in the parent on both success and validation/spawn failure (via `ResourceRetirement.runWithRollback`). `SubprocessLauncher.startLandlockOnly` selects `CloseFrom(4)` or `CloseRangeUnshare(4)` and rejects `PreConnectedProxy` when `inheritedFd3` is set.
 - **`extraExecutables`**: Optional set of additional executable paths granted `LANDLOCK_ACCESS_FS_EXECUTE` alongside `command.first()` for multi-step pre-exec launchers (such as `setpriv` → `unshare` → `java`).

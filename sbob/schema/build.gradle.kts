@@ -1,4 +1,4 @@
-import io.mazewall.build.configureJpmsModule
+import dev.mazewall.build.configureJpmsModule
 import java.math.BigDecimal
 
 plugins {
@@ -26,7 +26,7 @@ kotlin {
     abiValidation()
 }
 
-configureJpmsModule("io.mazewall.sbob.schema")
+configureJpmsModule("dev.mazewall.sbob.schema")
 
 dependencies {
     implementation(libs.snakeyaml.engine)
@@ -41,18 +41,18 @@ dependencies {
 pitest {
     targetClasses.set(
         setOf(
-            "io.mazewall.sbob.schema.SbobWaivers*",
-            "io.mazewall.sbob.schema.Sha256*",
-            "io.mazewall.sbob.schema.internal.RuntimeProfileDecoder*",
-            "io.mazewall.sbob.schema.internal.YamlSupport*",
+            "dev.mazewall.sbob.schema.SbobWaivers*",
+            "dev.mazewall.sbob.schema.Sha256*",
+            "dev.mazewall.sbob.schema.internal.RuntimeProfileDecoder*",
+            "dev.mazewall.sbob.schema.internal.YamlSupport*",
         ),
     )
     targetTests.set(
         setOf(
-            "io.mazewall.sbob.schema.SchemaCodecAndModelTest",
-            "io.mazewall.sbob.schema.SchemaEdgeCasesTest",
-            "io.mazewall.sbob.schema.WaiverPatternTest",
-            "io.mazewall.sbob.schema.SbobBundleManifestTest",
+            "dev.mazewall.sbob.schema.SchemaCodecAndModelTest",
+            "dev.mazewall.sbob.schema.SchemaEdgeCasesTest",
+            "dev.mazewall.sbob.schema.WaiverPatternTest",
+            "dev.mazewall.sbob.schema.SbobBundleManifestTest",
         ),
     )
     timeoutConstInMillis.set(2000)

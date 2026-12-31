@@ -108,8 +108,8 @@ echo "Generating SBoB X-Ray showcase artifacts in $out_dir using $cli_jar ..."
 
 "$java_bin" "${java_flags[@]}" -jar "$cli_jar" xray \
   --jar "$cli_jar" \
-  --entry-class io.mazewall.sbob.cli.SbobCli \
-  --app-package io.mazewall.sbob \
+  --entry-class dev.mazewall.sbob.cli.SbobCli \
+  --app-package dev.mazewall.sbob \
   --html-out "$out_dir/sbob-cli-self-xray.html" \
   --markdown-out "$out_dir/sbob-cli-self-xray.md" \
   --format text >/dev/null

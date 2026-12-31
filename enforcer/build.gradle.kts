@@ -1,13 +1,13 @@
-import io.mazewall.build.ConfinedFixtureClasspathArgumentProvider
-import io.mazewall.build.ConfinedLaneFingerprintTask
-import io.mazewall.build.ConfinedLiveStackNativeArgumentProvider
-import io.mazewall.build.ConformanceFixturesArgumentProvider
-import io.mazewall.build.FocusedTestTasks
-import io.mazewall.build.KernelEnvironmentFingerprint
-import io.mazewall.build.MapFilesAccessCheckAction
-import io.mazewall.build.configureJpmsModule
-import io.mazewall.build.registerKernelSourceSet
-import io.mazewall.build.resolveKernelLane
+import dev.mazewall.build.ConfinedFixtureClasspathArgumentProvider
+import dev.mazewall.build.ConfinedLaneFingerprintTask
+import dev.mazewall.build.ConfinedLiveStackNativeArgumentProvider
+import dev.mazewall.build.ConformanceFixturesArgumentProvider
+import dev.mazewall.build.FocusedTestTasks
+import dev.mazewall.build.KernelEnvironmentFingerprint
+import dev.mazewall.build.MapFilesAccessCheckAction
+import dev.mazewall.build.configureJpmsModule
+import dev.mazewall.build.registerKernelSourceSet
+import dev.mazewall.build.resolveKernelLane
 import org.gradle.api.specs.Specs
 import org.gradle.api.tasks.PathSensitivity
 import java.io.File
@@ -31,20 +31,20 @@ kotlin {
     abiValidation {
         filters {
             exclude {
-                annotatedWith.add("io.mazewall.platform.lifecycle.MazewallInternal")
+                annotatedWith.add("dev.mazewall.platform.lifecycle.MazewallInternal")
                 byNames.addAll(
-                    "io.mazewall.enforcer.internal.**",
-                    "io.mazewall.enforcer.subprocess.**",
-                    "io.mazewall.ffi.enforcer.**",
-                    "io.mazewall.landlock.**",
-                    "io.mazewall.seccomp.**",
+                    "dev.mazewall.enforcer.internal.**",
+                    "dev.mazewall.enforcer.subprocess.**",
+                    "dev.mazewall.ffi.enforcer.**",
+                    "dev.mazewall.landlock.**",
+                    "dev.mazewall.seccomp.**",
                 )
             }
         }
     }
 }
 
-configureJpmsModule("io.mazewall.enforcer")
+configureJpmsModule("dev.mazewall.enforcer")
 
 registerKernelSourceSet("integrationTest") {
     kotlin.exclude("**/CetExploitDemoTest.kt")
@@ -118,7 +118,7 @@ fun Test.configureEnforcerSuite(suiteName: String) {
         jvmArgs("-Ddebug.disableSelfVerify=true")
     }
     if (System.getProperty("debug.enableSelfVerify") == "true") {
-        jvmArgs("-Dio.mazewall.selfVerify=true")
+        jvmArgs("-Ddev.mazewall.selfVerify=true")
     }
 }
 
@@ -163,11 +163,11 @@ fun Test.configureBaselineLane() {
     description = "Kernel tests that do not install on the JUnit worker JVM"
     forkEvery = 0
     maxParallelForks =
-        io.mazewall.build.BuildPolicy.resolveFreshJvmForks(
+        dev.mazewall.build.BuildPolicy.resolveFreshJvmForks(
             providers.gradleProperty("mazewall.freshJvm.maxParallelForks").orNull,
             isCi,
             Runtime.getRuntime().availableProcessors(),
-            io.mazewall.build.BuildPolicy
+            dev.mazewall.build.BuildPolicy
                 .hostMemoryGiB(),
         )
 }
@@ -197,10 +197,10 @@ val compileConfinedOperationFixture =
         source(layout.projectDirectory.file("src/confinedIntegrationTest/resources/fixture/Operation.java"))
         classpath = files()
         destinationDirectory.set(layout.buildDirectory.dir("classes/java/confinedOperationFixture"))
-        options.release.set(io.mazewall.build.BuildPolicy.RELEASE_VERSION)
+        options.release.set(dev.mazewall.build.BuildPolicy.RELEASE_VERSION)
         javaCompiler.set(
             javaToolchains.compilerFor {
-                languageVersion.set(JavaLanguageVersion.of(io.mazewall.build.BuildPolicy.TOOLCHAIN_VERSION))
+                languageVersion.set(JavaLanguageVersion.of(dev.mazewall.build.BuildPolicy.TOOLCHAIN_VERSION))
             },
         )
     }
@@ -242,7 +242,7 @@ val compileConfinedLiveStackNative =
         val javaHome =
             javaToolchains
                 .launcherFor {
-                    languageVersion.set(JavaLanguageVersion.of(io.mazewall.build.BuildPolicy.TOOLCHAIN_VERSION))
+                    languageVersion.set(JavaLanguageVersion.of(dev.mazewall.build.BuildPolicy.TOOLCHAIN_VERSION))
                 }.map { it.metadata.installationPath.asFile.absolutePath }
         inputs.dir(nativeRoot.dir("include"))
         inputs.dir(nativeRoot.dir("src")).withPathSensitivity(PathSensitivity.RELATIVE)
@@ -464,46 +464,46 @@ pitest {
     // Core security logic must have high mutation coverage
     targetClasses.set(
         setOf(
-            "io.mazewall.enforcer.api.Policy",
-            "io.mazewall.enforcer.api.Policy\$*",
-            "io.mazewall.enforcer.api.PolicyKt",
-            "io.mazewall.enforcer.api.PolicyArgumentRules*",
-            "io.mazewall.enforcer.internal.seccomp.BpfFilter*",
-            "io.mazewall.seccomp.SyscallInspector*",
-            "io.mazewall.seccomp.ThreadCloneInspector*",
-            "io.mazewall.seccomp.MmapExecInspector*",
-            "io.mazewall.seccomp.UnsafePrctlInspector*",
-            "io.mazewall.seccomp.Clone3Inspector*",
-            "io.mazewall.seccomp.SocketAddressFamilyInspector*",
-            "io.mazewall.seccomp.SeccompMonotonicInspector*",
-            "io.mazewall.seccomp.PureJavaBpfEngine*",
-            "io.mazewall.enforcer.engine.FilterInstallationPlanner*",
-            "io.mazewall.enforcer.internal.supervisor.SupervisorNotificationRouter*",
-            "io.mazewall.enforcer.state.ContainmentStateRegistry*",
-            "io.mazewall.landlock.LandlockRules*",
-            "io.mazewall.landlock.LandlockAbiProfile*",
-            "io.mazewall.landlock.LandlockPlan*",
-            "io.mazewall.landlock.LandlockApplier*",
-            "io.mazewall.seccomp.BpfRuleCompiler*",
-            "io.mazewall.seccomp.DaemonSecurityAttestation*",
-            "io.mazewall.seccomp.SubprocessSeccompComposer*",
-            "io.mazewall.seccomp.SeccompComposerPrimitives*",
-            "io.mazewall.seccomp.ProcessFilterInstaller*",
-            "io.mazewall.landlock.SubprocessLandlockComposer*",
-            "io.mazewall.landlock.LandlockWriteAllowlist*",
-            "io.mazewall.seccomp.SealedSpawnerSeccompComposer*",
-            "io.mazewall.seccomp.BpfStaticVerifier*",
-            "io.mazewall.seccomp.PortalWorkerSeccompComposer*",
-            "io.mazewall.seccomp.UserNotifDaemonSeccompComposer*",
-            "io.mazewall.seccomp.InstallSelfVerifier*",
-            "io.mazewall.enforcer.internal.supervisor.TraceeAuthorityDecisionPolicy*",
-            "io.mazewall.enforcer.internal.supervisor.TraceeAuthorityProtocol*",
-            "io.mazewall.enforcer.internal.supervisor.SupervisorAdmission*",
-            "io.mazewall.enforcer.internal.supervisor.SupervisorOpenPlan*",
-            "io.mazewall.enforcer.internal.supervisor.SupervisorValidationDecoder*",
-            "io.mazewall.enforcer.subprocess.SealedSpawnerArgValidator*",
-            "io.mazewall.enforcer.subprocess.ImmutablePathVerifier*",
-            "io.mazewall.enforcer.internal.artifact.StrictArtifactJson*",
+            "dev.mazewall.enforcer.api.Policy",
+            "dev.mazewall.enforcer.api.Policy\$*",
+            "dev.mazewall.enforcer.api.PolicyKt",
+            "dev.mazewall.enforcer.api.PolicyArgumentRules*",
+            "dev.mazewall.enforcer.internal.seccomp.BpfFilter*",
+            "dev.mazewall.seccomp.SyscallInspector*",
+            "dev.mazewall.seccomp.ThreadCloneInspector*",
+            "dev.mazewall.seccomp.MmapExecInspector*",
+            "dev.mazewall.seccomp.UnsafePrctlInspector*",
+            "dev.mazewall.seccomp.Clone3Inspector*",
+            "dev.mazewall.seccomp.SocketAddressFamilyInspector*",
+            "dev.mazewall.seccomp.SeccompMonotonicInspector*",
+            "dev.mazewall.seccomp.PureJavaBpfEngine*",
+            "dev.mazewall.enforcer.engine.FilterInstallationPlanner*",
+            "dev.mazewall.enforcer.internal.supervisor.SupervisorNotificationRouter*",
+            "dev.mazewall.enforcer.state.ContainmentStateRegistry*",
+            "dev.mazewall.landlock.LandlockRules*",
+            "dev.mazewall.landlock.LandlockAbiProfile*",
+            "dev.mazewall.landlock.LandlockPlan*",
+            "dev.mazewall.landlock.LandlockApplier*",
+            "dev.mazewall.seccomp.BpfRuleCompiler*",
+            "dev.mazewall.seccomp.DaemonSecurityAttestation*",
+            "dev.mazewall.seccomp.SubprocessSeccompComposer*",
+            "dev.mazewall.seccomp.SeccompComposerPrimitives*",
+            "dev.mazewall.seccomp.ProcessFilterInstaller*",
+            "dev.mazewall.landlock.SubprocessLandlockComposer*",
+            "dev.mazewall.landlock.LandlockWriteAllowlist*",
+            "dev.mazewall.seccomp.SealedSpawnerSeccompComposer*",
+            "dev.mazewall.seccomp.BpfStaticVerifier*",
+            "dev.mazewall.seccomp.PortalWorkerSeccompComposer*",
+            "dev.mazewall.seccomp.UserNotifDaemonSeccompComposer*",
+            "dev.mazewall.seccomp.InstallSelfVerifier*",
+            "dev.mazewall.enforcer.internal.supervisor.TraceeAuthorityDecisionPolicy*",
+            "dev.mazewall.enforcer.internal.supervisor.TraceeAuthorityProtocol*",
+            "dev.mazewall.enforcer.internal.supervisor.SupervisorAdmission*",
+            "dev.mazewall.enforcer.internal.supervisor.SupervisorOpenPlan*",
+            "dev.mazewall.enforcer.internal.supervisor.SupervisorValidationDecoder*",
+            "dev.mazewall.enforcer.subprocess.SealedSpawnerArgValidator*",
+            "dev.mazewall.enforcer.subprocess.ImmutablePathVerifier*",
+            "dev.mazewall.enforcer.internal.artifact.StrictArtifactJson*",
         ),
     )
 
@@ -512,50 +512,50 @@ pitest {
     // PBTs run hundreds of iterations per mutant, causing combinatorial explosion and minion timeouts.
     targetTests.set(
         setOf(
-            "io.mazewall.enforcer.api.PolicyTest",
-            "io.mazewall.seccomp.BpfFilterTest",
-            "io.mazewall.seccomp.BpfSymbolicDifferentialTest",
-            "io.mazewall.seccomp.PureJavaBpfEngineDowncallTest",
-            "io.mazewall.seccomp.PureJavaBpfEngineBypassTest",
-            "io.mazewall.seccomp.PureJavaBpfEngineCascadingFailureTest",
-            "io.mazewall.seccomp.PureJavaBpfEngineReproductionTest",
-            "io.mazewall.seccomp.PureJavaBpfEngineThreadStateSynchronizationTest",
-            "io.mazewall.seccomp.SeccompEngineTest",
-            "io.mazewall.seccomp.BpfRuleCompilerAndHardeningTest",
-            "io.mazewall.seccomp.UnifiedBpfComposerMatrixTest",
-            "io.mazewall.seccomp.PortalWorkerSeccompComposerWxTest",
-            "io.mazewall.seccomp.SelfVerificationPlanTest",
-            "io.mazewall.seccomp.DaemonSecurityAttestationTest",
-            "io.mazewall.landlock.SubprocessLandlockComposerNetDenyTest",
-            "io.mazewall.enforcer.subprocess.SealedHelperPreparationAndCeilingTest",
-            "io.mazewall.enforcer.FilterInstallationPlannerTest",
-            "io.mazewall.enforcer.internal.supervisor.SupervisorNotificationRouterTest",
-            "io.mazewall.enforcer.ContainmentStateRegistryTest",
-            "io.mazewall.landlock.LandlockAbiMatrixTest",
-            "io.mazewall.landlock.LandlockWriteAllowlistTest",
-            "io.mazewall.landlock.LandlockExceptionSafetyTest",
-            "io.mazewall.seccomp.SubprocessSeccompComposerTest",
-            "io.mazewall.seccomp.ProcessFilterInstallerTest",
-            "io.mazewall.landlock.LandlockFailureModeTest",
-            "io.mazewall.landlock.LandlockApplyResultTest",
-            "io.mazewall.landlock.SubprocessLandlockComposerTest",
-            "io.mazewall.landlock.CapturedLandlockBackendTest",
-            "io.mazewall.seccomp.SealedSpawnerSeccompComposerTest",
-            "io.mazewall.enforcer.PolicyFieldDifferentialWitnessTest",
-            "io.mazewall.seccomp.StackedFilterDifferentialOracleTest",
-            "io.mazewall.seccomp.BpfStaticVerifierTest",
-            "io.mazewall.seccomp.PortalWorkerSeccompComposerTest",
-            "io.mazewall.seccomp.UserNotifDaemonSeccompComposerTest",
-            "io.mazewall.seccomp.InstallSelfVerifierTest",
-            "io.mazewall.enforcer.internal.supervisor.TraceeAuthorityDecisionTest",
-            "io.mazewall.enforcer.internal.supervisor.TraceeAuthorityProtocolTest",
-            "io.mazewall.enforcer.internal.supervisor.SupervisorAdmissionTest",
-            "io.mazewall.enforcer.internal.supervisor.SupervisedOpenTest",
-            "io.mazewall.enforcer.internal.supervisor.OpenAt2HowValidationTest",
-            "io.mazewall.enforcer.internal.supervisor.SupervisorValidationDecoderTest",
-            "io.mazewall.enforcer.subprocess.SealedSpawnerArgValidatorTest",
-            "io.mazewall.enforcer.subprocess.ImmutablePathVerifierTest",
-            "io.mazewall.enforcer.internal.artifact.StrictArtifactJsonTest",
+            "dev.mazewall.enforcer.api.PolicyTest",
+            "dev.mazewall.seccomp.BpfFilterTest",
+            "dev.mazewall.seccomp.BpfSymbolicDifferentialTest",
+            "dev.mazewall.seccomp.PureJavaBpfEngineDowncallTest",
+            "dev.mazewall.seccomp.PureJavaBpfEngineBypassTest",
+            "dev.mazewall.seccomp.PureJavaBpfEngineCascadingFailureTest",
+            "dev.mazewall.seccomp.PureJavaBpfEngineReproductionTest",
+            "dev.mazewall.seccomp.PureJavaBpfEngineThreadStateSynchronizationTest",
+            "dev.mazewall.seccomp.SeccompEngineTest",
+            "dev.mazewall.seccomp.BpfRuleCompilerAndHardeningTest",
+            "dev.mazewall.seccomp.UnifiedBpfComposerMatrixTest",
+            "dev.mazewall.seccomp.PortalWorkerSeccompComposerWxTest",
+            "dev.mazewall.seccomp.SelfVerificationPlanTest",
+            "dev.mazewall.seccomp.DaemonSecurityAttestationTest",
+            "dev.mazewall.landlock.SubprocessLandlockComposerNetDenyTest",
+            "dev.mazewall.enforcer.subprocess.SealedHelperPreparationAndCeilingTest",
+            "dev.mazewall.enforcer.FilterInstallationPlannerTest",
+            "dev.mazewall.enforcer.internal.supervisor.SupervisorNotificationRouterTest",
+            "dev.mazewall.enforcer.ContainmentStateRegistryTest",
+            "dev.mazewall.landlock.LandlockAbiMatrixTest",
+            "dev.mazewall.landlock.LandlockWriteAllowlistTest",
+            "dev.mazewall.landlock.LandlockExceptionSafetyTest",
+            "dev.mazewall.seccomp.SubprocessSeccompComposerTest",
+            "dev.mazewall.seccomp.ProcessFilterInstallerTest",
+            "dev.mazewall.landlock.LandlockFailureModeTest",
+            "dev.mazewall.landlock.LandlockApplyResultTest",
+            "dev.mazewall.landlock.SubprocessLandlockComposerTest",
+            "dev.mazewall.landlock.CapturedLandlockBackendTest",
+            "dev.mazewall.seccomp.SealedSpawnerSeccompComposerTest",
+            "dev.mazewall.enforcer.PolicyFieldDifferentialWitnessTest",
+            "dev.mazewall.seccomp.StackedFilterDifferentialOracleTest",
+            "dev.mazewall.seccomp.BpfStaticVerifierTest",
+            "dev.mazewall.seccomp.PortalWorkerSeccompComposerTest",
+            "dev.mazewall.seccomp.UserNotifDaemonSeccompComposerTest",
+            "dev.mazewall.seccomp.InstallSelfVerifierTest",
+            "dev.mazewall.enforcer.internal.supervisor.TraceeAuthorityDecisionTest",
+            "dev.mazewall.enforcer.internal.supervisor.TraceeAuthorityProtocolTest",
+            "dev.mazewall.enforcer.internal.supervisor.SupervisorAdmissionTest",
+            "dev.mazewall.enforcer.internal.supervisor.SupervisedOpenTest",
+            "dev.mazewall.enforcer.internal.supervisor.OpenAt2HowValidationTest",
+            "dev.mazewall.enforcer.internal.supervisor.SupervisorValidationDecoderTest",
+            "dev.mazewall.enforcer.subprocess.SealedSpawnerArgValidatorTest",
+            "dev.mazewall.enforcer.subprocess.ImmutablePathVerifierTest",
+            "dev.mazewall.enforcer.internal.artifact.StrictArtifactJsonTest",
         ),
     )
 
@@ -575,10 +575,10 @@ val managedLayoutFixtureJar =
         dependsOn(tasks.named("testClasses"))
         archiveClassifier.set("managed-layout-fixture")
         from(sourceSets.test.get().output) {
-            include("io/mazewall/ffi/internal/OwnedStackScopingPackagedFixture*.class")
-            include("io/mazewall/ffi/internal/OwnedStackScopingPackagedWorkload.class")
-            include("io/mazewall/ffi/internal/OwnedStackScopingPackagedBridge*.class")
-            include("io/mazewall/ffi/internal/ManagedLayoutTestVerifier*.class")
+            include("dev/mazewall/ffi/internal/OwnedStackScopingPackagedFixture*.class")
+            include("dev/mazewall/ffi/internal/OwnedStackScopingPackagedWorkload.class")
+            include("dev/mazewall/ffi/internal/OwnedStackScopingPackagedBridge*.class")
+            include("dev/mazewall/ffi/internal/ManagedLayoutTestVerifier*.class")
         }
     }
 
@@ -588,10 +588,10 @@ tasks.named<Test>("test") {
             .gradleProperty("mazewall.test.maxParallelForks")
             .orNull
             ?.toInt()
-            ?: io.mazewall.build.BuildPolicy.adaptiveEnforcerUnitTestForks(
+            ?: dev.mazewall.build.BuildPolicy.adaptiveEnforcerUnitTestForks(
                 isCi,
                 Runtime.getRuntime().availableProcessors(),
-                io.mazewall.build.BuildPolicy
+                dev.mazewall.build.BuildPolicy
                     .hostMemoryGiB(),
             )
     jvmArgs(
@@ -605,19 +605,19 @@ tasks.named<Test>("test") {
             .gradleProperty("mazewall.test.probeParallelism")
             .orNull
             ?.toInt()
-            ?: io.mazewall.build.BuildPolicy
+            ?: dev.mazewall.build.BuildPolicy
                 .adaptiveProbeParallelism(isCi, Runtime.getRuntime().availableProcessors())
     systemProperty("junit.jupiter.execution.parallel.enabled", "true")
     systemProperty("junit.jupiter.execution.parallel.mode.default", "same_thread")
     systemProperty("junit.jupiter.execution.parallel.mode.classes.default", "same_thread")
     systemProperty("junit.jupiter.execution.parallel.config.strategy", "fixed")
     jvmArgumentProviders.add(
-        objects.newInstance(io.mazewall.build.ProbeParallelismArgumentProvider::class.java).also {
+        objects.newInstance(dev.mazewall.build.ProbeParallelismArgumentProvider::class.java).also {
             it.parallelism.set(probeParallelism)
         },
     )
     jvmArgumentProviders.add(
-        objects.newInstance(io.mazewall.build.ManagedFixtureClasspathArgumentProvider::class.java).also { fixtureArgs ->
+        objects.newInstance(dev.mazewall.build.ManagedFixtureClasspathArgumentProvider::class.java).also { fixtureArgs ->
             fixtureArgs.platformJar.from(resolvedPlatformJar)
             fixtureArgs.enforcerJar.set(tasks.named<Jar>("jar").flatMap { it.archiveFile })
             fixtureArgs.fixtureJar.set(managedLayoutFixtureJar.flatMap { it.archiveFile })

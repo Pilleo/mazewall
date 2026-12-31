@@ -3,12 +3,12 @@ plugins { id 'application' }
 java { toolchain { languageVersion = JavaLanguageVersion.of(providers.gradleProperty('consumerJdk').getOrElse('25').toInteger()) } }
 
 dependencies {
-    implementation "io.mazewall:enforcer:${providers.gradleProperty('consumerVersion').get()}"
+    implementation "dev.mazewall:enforcer:${providers.gradleProperty('consumerVersion').get()}"
 }
 
 if (providers.gradleProperty('includeProfilerApi').getOrElse('false').toBoolean()) {
     dependencies {
-        testImplementation "io.mazewall:profiler:${providers.gradleProperty('consumerVersion').get()}"
+        testImplementation "dev.mazewall:profiler:${providers.gradleProperty('consumerVersion').get()}"
     }
     tasks.register('verifyProfilerTestScope') {
         doLast {

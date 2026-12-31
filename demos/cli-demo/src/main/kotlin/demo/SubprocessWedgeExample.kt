@@ -2,11 +2,11 @@
 
 package demo
 
-import io.mazewall.enforcer.api.MazewallExperimental
-import io.mazewall.enforcer.api.MazewallProcess
-import io.mazewall.enforcer.api.ProcAccess
-import io.mazewall.enforcer.api.ProcessDegradedPolicy
-import io.mazewall.enforcer.api.ProcessNetworkPolicy
+import dev.mazewall.enforcer.api.MazewallExperimental
+import dev.mazewall.enforcer.api.MazewallProcess
+import dev.mazewall.enforcer.api.ProcAccess
+import dev.mazewall.enforcer.api.ProcessDegradedPolicy
+import dev.mazewall.enforcer.api.ProcessNetworkPolicy
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -88,7 +88,7 @@ internal fun runSubprocessWedgeDemo(fixtureRoot: Path): SubprocessWedgeOutcome {
     )
 }
 
-private inline fun <T> io.mazewall.enforcer.api.SandboxedProcess.useStreams(block: (io.mazewall.enforcer.api.SandboxedProcess) -> T): T =
+private inline fun <T> dev.mazewall.enforcer.api.SandboxedProcess.useStreams(block: (dev.mazewall.enforcer.api.SandboxedProcess) -> T): T =
     try {
         block(this)
     } finally {

@@ -5,7 +5,7 @@ plugins {
 }
 
 application {
-    mainClass.set("io.mazewall.demo.agent.AgentDemoKt")
+    mainClass.set("dev.mazewall.demo.agent.AgentDemoKt")
     applicationDefaultJvmArgs = listOf(
         "--enable-native-access=ALL-UNNAMED",
         "-Djdk.lang.Process.launchMechanism=vfork"

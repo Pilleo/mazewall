@@ -1,12 +1,12 @@
 ---
 status: experimental
-owner_packages: ["io.mazewall.platform", "io.mazewall.testing.api", "io.mazewall.testing.internal.scoped"]
+owner_packages: ["dev.mazewall.platform", "dev.mazewall.testing.api", "dev.mazewall.testing.internal.scoped"]
 last_verified: 2026-12-30
 ---
 
 # Scoped SBoB Profiling & Transaction I/O Verification
 
-`ScopedProfiler` and `ScopedBillOfBehavior` (`io.mazewall.testing.api`) provide low-overhead, multi-window Layer 1 OS-boundary verification inside `:platform` and `:testing` (`io.mazewall:testing`) — with zero *new* runtime third-party dependencies, no `-javaagent`, and no native `.so` / JVMTI binaries.
+`ScopedProfiler` and `ScopedBillOfBehavior` (`dev.mazewall.testing.api`) provide low-overhead, multi-window Layer 1 OS-boundary verification inside `:platform` and `:testing` (`dev.mazewall:testing`) — with zero *new* runtime third-party dependencies, no `-javaagent`, and no native `.so` / JVMTI binaries.
 
 Database `ROLLBACK` only undoes SQL changes on one connection. Scoped SBoB lets tests verify what TCP activity crossed the Linux OS boundary inside a transaction or pure-compute block so leaked HTTP/gRPC calls, synchronous broker/cache dual-writes, and second HikariCP socket checkouts fail CI.
 
@@ -17,12 +17,12 @@ Database `ROLLBACK` only undoes SQL changes on one connection. Scoped SBoB lets 
 | Component | Mechanism | Container / CI Compatibility | Default? |
 |---|---|---|---|
 | **Layer 1 conservation** | `/proc/self/fd` + `fstat` (`st_dev`, `st_ino`) + `SO_COOKIE` + 216-byte `<linux/tcp.h>` `TCP_INFO` prefix | Works under Docker/K8s/GHA `RuntimeDefault` seccomp (zero `seccomp(2)` / `ptrace(2)`) | **Yes** |
-| **Optional slow-path JFR** | `jdk.jfr` (`requires static jdk.jfr`) with in-memory `Recording` (`isToDisk = false`), causal `io.mazewall.ScopeFence` events, `jdk.DataLoss` detection, and idle rotation | Runs `dumpScope()` (writes & deletes a temp `.jfr` file in `java.io.tmpdir`) **only** when TCP transfers occur, `JFR_DISAMBIGUATED` sees a vanished socket, or `detectEphemeralViaJfr(true)` is enabled | Attribution on transfer only |
+| **Optional slow-path JFR** | `jdk.jfr` (`requires static jdk.jfr`) with in-memory `Recording` (`isToDisk = false`), causal `dev.mazewall.ScopeFence` events, `jdk.DataLoss` detection, and idle rotation | Runs `dumpScope()` (writes & deletes a temp `.jfr` file in `java.io.tmpdir`) **only** when TCP transfers occur, `JFR_DISAMBIGUATED` sees a vanished socket, or `detectEphemeralViaJfr(true)` is enabled | Attribution on transfer only |
 
 Key invariants:
 - **Fail-closed probing:** `ScopedProfiler.isSupported(options)` checks Linux, readable `/proc/self/fd`, a live `SO_COOKIE` + `TCP_INFO >= 216` socket probe, and `jdk.jfr` availability when `JFR_DISAMBIGUATED` or `detectEphemeralViaJfr` is requested. `begin` throws `UnsupportedPlatformException` off Linux, `IllegalStateException` on unreadable `/proc/self/fd` or missing JFR, and `UnsupportedKernelFeatureException` when `SO_COOKIE`/`TCP_INFO` is unavailable or denied.
 - **Retransmission-safe math:** `logicalBytes = max(0, tcpi_bytes_sent - tcpi_bytes_retrans) + Integer.toUnsignedLong(tcpi_notsent_bytes)`, keyed by `(SO_COOKIE, st_ino)` with double-`fstat` `(st_dev, st_ino)` checks on both established and `TCP_LISTEN` sockets.
-- **Causal JFR fencing:** `JfrFenceFilter` slices events strictly by `io.mazewall.ScopeFence` (`PHASE_BEGIN` / `PHASE_END`) inside JFR's own monotonic clock domain, avoiding `CLOCK_REALTIME` vs TSC skew and cross-scope bleed. Clean zero-delta scopes with default options perform **zero** JFR dumps to `/tmp`. If `dumpScope()` fails with `IOException` (e.g., read-only `/tmp`), `TCP_INFO` violations are preserved as `CallAttribution.NativeOrUnmatched` and vanished sockets fall back to `FAIL_CLOSED`.
+- **Causal JFR fencing:** `JfrFenceFilter` slices events strictly by `dev.mazewall.ScopeFence` (`PHASE_BEGIN` / `PHASE_END`) inside JFR's own monotonic clock domain, avoiding `CLOCK_REALTIME` vs TSC skew and cross-scope bleed. Clean zero-delta scopes with default options perform **zero** JFR dumps to `/tmp`. If `dumpScope()` fails with `IOException` (e.g., read-only `/tmp`), `TCP_INFO` violations are preserved as `CallAttribution.NativeOrUnmatched` and vanished sockets fall back to `FAIL_CLOSED`.
 - **Vanished sockets:** `VanishedSocketPolicy.FAIL_CLOSED` is the default (`SbobEffect.VanishedSocket` fails `assertNoTcp()` and `assertOnlyTcpTo()`). Opt-in `VanishedSocketPolicy.JFR_DISAMBIGUATED` sums matching `jdk.SocketWrite` bytes and fails closed if the `PHASE_BEGIN` fence was evicted, `jdk.DataLoss` occurred, or the dump failed.
 - **No thread-lineage suppression:** JFR `jdk.SocketWrite` is strictly diagnostic and never suppresses writes by daemon thread name, because `HttpClient`, Netty, gRPC, and Kafka all execute on shared daemon pools.
 - **Harness & in-JVM server exclusions:** `HarnessExclusionDetector` gates both ancestor-PID `/proc/<ppid>/fd` socket matching (via `/proc/net/tcp{,6}`) and the `hidepid=2` stdout flush probe fallback on `isKnownTestRunner()`, while JDWP (`server=y`/`server=n`), `-Xrunjdwp:`, and JMX/`jmxremote.rmi.port` JVM-arg port exclusions apply unconditionally. Loopback sockets accepted by an in-JVM `TCP_LISTEN` endpoint are excluded (`excludeInJvmListeningSockets = true`) **only** when both loopback endpoints belong to distinct sockets owned by the current JVM (exact reverse 4-tuple peer match, listener endpoint match, and fail-closed when both endpoints match listeners) across both `TCP_INFO` conservation and exact-IP JFR ephemeral suppression.

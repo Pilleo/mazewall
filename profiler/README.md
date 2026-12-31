@@ -12,7 +12,7 @@ Figuring out which system calls and filesystem paths your code uses by hand is e
 
 <!-- consumer: profiler-collect -->
 ```kotlin
-import io.mazewall.profiler.api.MazewallProfiler
+import dev.mazewall.profiler.api.MazewallProfiler
 
 fun collectProfile(workload: () -> Unit) = MazewallProfiler.open().use { session ->
     session.profile { workload() }
@@ -30,10 +30,10 @@ For a HotSpot JVM, normalize the template's executable-mapping floor explicitly:
 
 <!-- consumer: profiler-convert -->
 ```kotlin
-import io.mazewall.enforcer.api.ProcessPolicyBuilder
-import io.mazewall.enforcer.api.WorkerPolicyBuilder
-import io.mazewall.enforcer.api.restrictFurtherWith
-import io.mazewall.profiler.api.ProfilingResult
+import dev.mazewall.enforcer.api.ProcessPolicyBuilder
+import dev.mazewall.enforcer.api.WorkerPolicyBuilder
+import dev.mazewall.enforcer.api.restrictFurtherWith
+import dev.mazewall.profiler.api.ProfilingResult
 
 fun convertProfile(result: ProfilingResult<*>) = run {
     val profileBase = WorkerPolicyBuilder.denyList()
@@ -61,11 +61,11 @@ prepare it in an explicitly bootstrapped owned runtime:
 
 <!-- consumer: profiler-prepare -->
 ```kotlin
-import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.api.PolicyScope
-import io.mazewall.enforcer.api.Uncompiled
-import io.mazewall.enforcer.api.execution.DomainLimits
-import io.mazewall.enforcer.api.execution.ManagedRuntime
+import dev.mazewall.enforcer.api.Policy
+import dev.mazewall.enforcer.api.PolicyScope
+import dev.mazewall.enforcer.api.Uncompiled
+import dev.mazewall.enforcer.api.execution.DomainLimits
+import dev.mazewall.enforcer.api.execution.ManagedRuntime
 
 fun prepareCandidate(
     runtime: ManagedRuntime,
@@ -97,7 +97,7 @@ The profiler handles all of this by observing the actual execution.
 
 ## Layer 1 (`ScopedProfiler`) & Layer 2 (`TestProfiler`)
 
-OS-boundary test verification APIs (`ScopedProfiler` and `TestProfiler`, including `TestSupervisorDaemonMain --fd3`) live in the `:testing` module (`io.mazewall:testing`). See [testing/README.md](../testing/README.md) and [Testing with Mazewall](../docs/guides/testing-with-mazewall.md).
+OS-boundary test verification APIs (`ScopedProfiler` and `TestProfiler`, including `TestSupervisorDaemonMain --fd3`) live in the `:testing` module (`dev.mazewall:testing`). See [testing/README.md](../testing/README.md) and [Testing with Mazewall](../docs/guides/testing-with-mazewall.md).
 
 ---
 
@@ -142,7 +142,7 @@ The profiler's final output is a `BillOfBehavior` — a structured behavioral co
 
 <!-- consumer: profiler-exports -->
 ```kotlin
-import io.mazewall.profiler.api.ProfilingResult
+import dev.mazewall.profiler.api.ProfilingResult
 
 fun inspectProfile(result: ProfilingResult<*>) {
     val behavior = result.behavior
@@ -195,14 +195,14 @@ Layer 1 `ScopedProfiler` and Layer 2 `TestProfiler` live in `:testing` ([testing
 
 ```
 profiler/src/
-├── main/kotlin/io/mazewall/profiler/
+├── main/kotlin/dev/mazewall/profiler/
 │   ├── api/                 # MazewallProfiler, BillOfBehavior, ProfilingResult
 │   ├── compiler/            # BobCompiler, StraceLogParser, SubprocessSpecCompiler, RuntimeProfileExporter
 │   ├── internal/
 │   │   ├── engine/          # USER_NOTIF daemon & session handlers
 │   │   └── ...              # TraceEventQueue (intrinsic monitor, no kotlinx-coroutines), ProfilerTraceListener
 │   └── triage/              # Internal diagnostic tooling
-└── tooling/kotlin/io/mazewall/profiler/
+└── tooling/kotlin/dev/mazewall/profiler/
     ├── api/TraceableWorkload.kt
     ├── collector/StraceCollector.kt
     ├── internal/DescendantStrace.kt

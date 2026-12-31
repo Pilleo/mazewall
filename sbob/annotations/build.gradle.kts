@@ -1,5 +1,5 @@
-import io.mazewall.build.BuildPolicy
-import io.mazewall.build.configureJvmRelease
+import dev.mazewall.build.BuildPolicy
+import dev.mazewall.build.configureJvmRelease
 
 plugins {
     id("mazewall.java-quality-conventions")

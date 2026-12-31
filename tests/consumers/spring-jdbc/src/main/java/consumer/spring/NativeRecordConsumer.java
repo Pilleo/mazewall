@@ -1,8 +1,8 @@
 package consumer.spring;
 
-import io.mazewall.enforcer.api.*;
-import io.mazewall.enforcer.api.execution.*;
-import io.mazewall.spring.*;
+import dev.mazewall.enforcer.api.*;
+import dev.mazewall.enforcer.api.execution.*;
+import dev.mazewall.spring.*;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -29,7 +29,7 @@ public final class NativeRecordConsumer {
         @Override @MazewallOperation("record-report") @Transactional(transactionManager = "jdbc")
         public Report generate(String mode) {
             worker = Thread.currentThread();
-            check(!worker.isVirtual() && io.mazewall.enforcer.api.execution.InProcessDomain.currentInvocationEvidence() != null, "Actual owned platform worker required");
+            check(!worker.isVirtual() && dev.mazewall.enforcer.api.execution.InProcessDomain.currentInvocationEvidence() != null, "Actual owned platform worker required");
             jdbc.update("insert into audit values (?)", mode);
             return new Report(1, "é".repeat(32_768), mode.equals("large") ? "x" : null);
         }

@@ -1,8 +1,8 @@
 package demo.report;
 
-import io.mazewall.enforcer.api.execution.InvocationContextBridge;
-import io.mazewall.spring.SpringSecurityContextBridge;
-import io.mazewall.spring.SpringTransactionEffects;
+import dev.mazewall.enforcer.api.execution.InvocationContextBridge;
+import dev.mazewall.spring.SpringSecurityContextBridge;
+import dev.mazewall.spring.SpringTransactionEffects;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicInteger;

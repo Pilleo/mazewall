@@ -1,10 +1,10 @@
-import io.mazewall.build.BuildPolicy
-import io.mazewall.build.ClangVersionValueSource
-import io.mazewall.build.ConformanceFixturesArgumentProvider
-import io.mazewall.build.FocusedTestTasks
-import io.mazewall.build.StackSlotNativeArgumentProvider
-import io.mazewall.build.configureJpmsModule
-import io.mazewall.build.registerKernelSourceSet
+import dev.mazewall.build.BuildPolicy
+import dev.mazewall.build.ClangVersionValueSource
+import dev.mazewall.build.ConformanceFixturesArgumentProvider
+import dev.mazewall.build.FocusedTestTasks
+import dev.mazewall.build.StackSlotNativeArgumentProvider
+import dev.mazewall.build.configureJpmsModule
+import dev.mazewall.build.registerKernelSourceSet
 import org.gradle.process.ExecOperations
 import org.gradle.work.DisableCachingByDefault
 import java.io.RandomAccessFile
@@ -29,13 +29,13 @@ kotlin {
     abiValidation {
         filters {
             exclude {
-                annotatedWith.add("io.mazewall.platform.lifecycle.MazewallInternal")
+                annotatedWith.add("dev.mazewall.platform.lifecycle.MazewallInternal")
             }
         }
     }
 }
 
-configureJpmsModule("io.mazewall.profiler")
+configureJpmsModule("dev.mazewall.profiler")
 
 // Standalone failure-triage entrypoint: keeps :runTriage free of :platform/:enforcer/BTF compilation.
 val triageSourceSet = sourceSets.create("triage")
@@ -332,7 +332,7 @@ tasks.register<Test>("stackSlotIntegrationTest") {
     maxParallelForks = 1
     outputs.cacheIf { false }
     filter {
-        includeTestsMatching("io.mazewall.profiler.ProfilerConformanceIntegrationTest")
+        includeTestsMatching("dev.mazewall.profiler.ProfilerConformanceIntegrationTest")
     }
 }
 
@@ -383,37 +383,37 @@ publishing {
 pitest {
     targetClasses.set(
         setOf(
-            "io.mazewall.profiler.compiler.BobCompiler*",
-            "io.mazewall.profiler.internal.engine.SyscallPathResolver*",
-            "io.mazewall.profiler.internal.engine.ProfilerSessionMachine*",
-            "io.mazewall.profiler.compiler.SubprocessSpecCompiler*",
-            "io.mazewall.profiler.compiler.OpenFlagsDecoder*",
-            "io.mazewall.profiler.compiler.EndpointClassifier*",
-            "io.mazewall.profiler.compiler.MutationTrapAudit*",
-            "io.mazewall.profiler.internal.decoder.SockaddrDecoder*",
-            "io.mazewall.profiler.internal.TraceEventDecoder*",
-            "io.mazewall.profiler.internal.TraceListenerMachine*",
-            "io.mazewall.profiler.internal.engine.SubprocessUserNotifFilter*",
-            "io.mazewall.profiler.internal.engine.ProfilerPreparationProtocol*",
+            "dev.mazewall.profiler.compiler.BobCompiler*",
+            "dev.mazewall.profiler.internal.engine.SyscallPathResolver*",
+            "dev.mazewall.profiler.internal.engine.ProfilerSessionMachine*",
+            "dev.mazewall.profiler.compiler.SubprocessSpecCompiler*",
+            "dev.mazewall.profiler.compiler.OpenFlagsDecoder*",
+            "dev.mazewall.profiler.compiler.EndpointClassifier*",
+            "dev.mazewall.profiler.compiler.MutationTrapAudit*",
+            "dev.mazewall.profiler.internal.decoder.SockaddrDecoder*",
+            "dev.mazewall.profiler.internal.TraceEventDecoder*",
+            "dev.mazewall.profiler.internal.TraceListenerMachine*",
+            "dev.mazewall.profiler.internal.engine.SubprocessUserNotifFilter*",
+            "dev.mazewall.profiler.internal.engine.ProfilerPreparationProtocol*",
         ),
     )
 
     targetTests.set(
         setOf(
-            "io.mazewall.profiler.compiler.BobCompilerTest",
-            "io.mazewall.profiler.compiler.RuntimeProfileExporterTest",
-            "io.mazewall.profiler.internal.engine.SyscallPathResolverTest",
-            "io.mazewall.profiler.internal.engine.ProfilerSessionMachineTest",
-            "io.mazewall.profiler.compiler.SubprocessSpecCompilerTest",
-            "io.mazewall.profiler.compiler.OpenFlagsDecoderTest",
-            "io.mazewall.profiler.compiler.OpenFlagsAndEndpointClassifierTest",
-            "io.mazewall.profiler.compiler.MutationTrapAuditTest",
-            "io.mazewall.profiler.internal.TraceEventDecoderTest",
-            "io.mazewall.profiler.internal.TraceListenerMachineTest",
-            "io.mazewall.profiler.internal.engine.SubprocessUserNotifFilterTest",
-            "io.mazewall.profiler.internal.engine.ProfilerPreparationProtocolTest",
-            "io.mazewall.profiler.internal.engine.ProfilerPreparationProtocolLangSecTest",
-            "io.mazewall.profiler.internal.engine.ConnectAddressResolverTest",
+            "dev.mazewall.profiler.compiler.BobCompilerTest",
+            "dev.mazewall.profiler.compiler.RuntimeProfileExporterTest",
+            "dev.mazewall.profiler.internal.engine.SyscallPathResolverTest",
+            "dev.mazewall.profiler.internal.engine.ProfilerSessionMachineTest",
+            "dev.mazewall.profiler.compiler.SubprocessSpecCompilerTest",
+            "dev.mazewall.profiler.compiler.OpenFlagsDecoderTest",
+            "dev.mazewall.profiler.compiler.OpenFlagsAndEndpointClassifierTest",
+            "dev.mazewall.profiler.compiler.MutationTrapAuditTest",
+            "dev.mazewall.profiler.internal.TraceEventDecoderTest",
+            "dev.mazewall.profiler.internal.TraceListenerMachineTest",
+            "dev.mazewall.profiler.internal.engine.SubprocessUserNotifFilterTest",
+            "dev.mazewall.profiler.internal.engine.ProfilerPreparationProtocolTest",
+            "dev.mazewall.profiler.internal.engine.ProfilerPreparationProtocolLangSecTest",
+            "dev.mazewall.profiler.internal.engine.ConnectAddressResolverTest",
         ),
     )
 

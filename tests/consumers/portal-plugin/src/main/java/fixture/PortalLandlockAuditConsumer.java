@@ -1,17 +1,17 @@
 package fixture;
 
-import io.mazewall.portal.PortalRuntime;
-import io.mazewall.portal.PortalCallException;
-import io.mazewall.portal.PortalDenialCoverage;
-import io.mazewall.portal.PortalDenialCursor;
-import io.mazewall.portal.PortalDenialGapReason;
-import io.mazewall.portal.PortalDenialObservation;
-import io.mazewall.portal.PortalDenialReader;
-import io.mazewall.portal.PortalDenialRecord;
-import io.mazewall.portal.PortalDenialSource;
-import io.mazewall.portal.PortalInvocationEvidence;
-import io.mazewall.portal.PortalRemoteCallException;
-import io.mazewall.portal.PortalRuntimeOptions;
+import dev.mazewall.portal.PortalRuntime;
+import dev.mazewall.portal.PortalCallException;
+import dev.mazewall.portal.PortalDenialCoverage;
+import dev.mazewall.portal.PortalDenialCursor;
+import dev.mazewall.portal.PortalDenialGapReason;
+import dev.mazewall.portal.PortalDenialObservation;
+import dev.mazewall.portal.PortalDenialReader;
+import dev.mazewall.portal.PortalDenialRecord;
+import dev.mazewall.portal.PortalDenialSource;
+import dev.mazewall.portal.PortalInvocationEvidence;
+import dev.mazewall.portal.PortalRemoteCallException;
+import dev.mazewall.portal.PortalRuntimeOptions;
 import java.nio.file.Files;
 import java.nio.file.Path;
 

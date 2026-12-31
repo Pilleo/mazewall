@@ -1,8 +1,8 @@
 package fixture
 
-import io.mazewall.portal.PortalOperationCall
-import io.mazewall.portal.PortalRuntime
-import io.mazewall.portal.PortalServiceId
+import dev.mazewall.portal.PortalOperationCall
+import dev.mazewall.portal.PortalRuntime
+import dev.mazewall.portal.PortalServiceId
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit.SECONDS
 

@@ -1,6 +1,6 @@
 ---
 status: active
-owner_packages: ["io.mazewall.build"]
+owner_packages: ["dev.mazewall.build"]
 last_verified: 2026-12-24
 ---
 
@@ -120,17 +120,17 @@ flowchart LR
 
 | Module | Entrypoint | Source Path |
 |---|---|---|
-| `:enforcer` | `LiveCorridorProbeMain` | `enforcer/src/main/kotlin/io/mazewall/enforcer/api/execution/LiveCorridorProbeMain.kt` |
-| `:enforcer` | `SocketHelperMain` | `enforcer/src/main/kotlin/io/mazewall/enforcer/internal/supervisor/SocketHelperMain.kt` |
-| `:enforcer` | `SupervisorDaemon` | `enforcer/src/main/kotlin/io/mazewall/enforcer/internal/supervisor/SupervisorDaemon.kt` |
-| `:enforcer` | `SealedSpawnerMain` | `enforcer/src/main/kotlin/io/mazewall/enforcer/subprocess/SealedSpawnerMain.kt` |
-| `:portals:runtime` | `PortalIsolatedLauncherService` | `portals/runtime/src/main/kotlin/io/mazewall/portal/internal/PortalIsolatedLauncherService.kt` |
-| `:portals:worker` | `PortalNativeWorkerMain` | `portals/worker/src/main/kotlin/io/mazewall/portal/worker/PortalNativeWorkerMain.kt` |
-| `:portals:worker` | `PortalSealedSpawnerMain` | `portals/worker/src/main/kotlin/io/mazewall/portal/worker/PortalSealedSpawnerMain.kt` |
-| `:portals:worker` | `PortalWorkerMain` | `portals/worker/src/main/kotlin/io/mazewall/portal/worker/PortalWorkerMain.kt` |
-| `:profiler` | `LiveCorridorCli` | `profiler/src/main/kotlin/io/mazewall/profiler/api/LiveCorridorCli.kt` |
-| `:profiler` | `ProfilerDaemon` | `profiler/src/main/kotlin/io/mazewall/profiler/internal/engine/ProfilerDaemon.kt` |
-| `:profiler` | `ProfilerPreparationMain` | `profiler/src/main/kotlin/io/mazewall/profiler/internal/engine/ProfilerPreparationMain.kt` |
-| `:sbob:cli` | `SbobCli` | `sbob/cli/src/main/kotlin/io/mazewall/sbob/cli/SbobCli.kt` |
-| `:sbob:core` | `JdkSinkCatalogDeriver` | `sbob/core/src/main/kotlin/io/mazewall/sbob/core/internal/JdkSinkCatalogDeriver.kt` |
-| `:testing` | `TestSupervisorDaemonMain` | `testing/src/main/kotlin/io/mazewall/testing/internal/testing/TestSupervisorDaemonMain.kt` |
+| `:enforcer` | `LiveCorridorProbeMain` | `enforcer/src/main/kotlin/dev/mazewall/enforcer/api/execution/LiveCorridorProbeMain.kt` |
+| `:enforcer` | `SocketHelperMain` | `enforcer/src/main/kotlin/dev/mazewall/enforcer/internal/supervisor/SocketHelperMain.kt` |
+| `:enforcer` | `SupervisorDaemon` | `enforcer/src/main/kotlin/dev/mazewall/enforcer/internal/supervisor/SupervisorDaemon.kt` |
+| `:enforcer` | `SealedSpawnerMain` | `enforcer/src/main/kotlin/dev/mazewall/enforcer/subprocess/SealedSpawnerMain.kt` |
+| `:portals:runtime` | `PortalIsolatedLauncherService` | `portals/runtime/src/main/kotlin/dev/mazewall/portal/internal/PortalIsolatedLauncherService.kt` |
+| `:portals:worker` | `PortalNativeWorkerMain` | `portals/worker/src/main/kotlin/dev/mazewall/portal/worker/PortalNativeWorkerMain.kt` |
+| `:portals:worker` | `PortalSealedSpawnerMain` | `portals/worker/src/main/kotlin/dev/mazewall/portal/worker/PortalSealedSpawnerMain.kt` |
+| `:portals:worker` | `PortalWorkerMain` | `portals/worker/src/main/kotlin/dev/mazewall/portal/worker/PortalWorkerMain.kt` |
+| `:profiler` | `LiveCorridorCli` | `profiler/src/main/kotlin/dev/mazewall/profiler/api/LiveCorridorCli.kt` |
+| `:profiler` | `ProfilerDaemon` | `profiler/src/main/kotlin/dev/mazewall/profiler/internal/engine/ProfilerDaemon.kt` |
+| `:profiler` | `ProfilerPreparationMain` | `profiler/src/main/kotlin/dev/mazewall/profiler/internal/engine/ProfilerPreparationMain.kt` |
+| `:sbob:cli` | `SbobCli` | `sbob/cli/src/main/kotlin/dev/mazewall/sbob/cli/SbobCli.kt` |
+| `:sbob:core` | `JdkSinkCatalogDeriver` | `sbob/core/src/main/kotlin/dev/mazewall/sbob/core/internal/JdkSinkCatalogDeriver.kt` |
+| `:testing` | `TestSupervisorDaemonMain` | `testing/src/main/kotlin/dev/mazewall/testing/internal/testing/TestSupervisorDaemonMain.kt` |

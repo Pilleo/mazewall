@@ -1,9 +1,9 @@
 package consumer.spring;
 
-import io.mazewall.enforcer.api.*;
-import io.mazewall.enforcer.api.execution.*;
-import io.mazewall.spring.*;
-import io.mazewall.enforcer.api.execution.InvocationContextBridge;
+import dev.mazewall.enforcer.api.*;
+import dev.mazewall.enforcer.api.execution.*;
+import dev.mazewall.spring.*;
+import dev.mazewall.enforcer.api.execution.InvocationContextBridge;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -57,7 +57,7 @@ public final class NativeJdbcConsumer {
             worker = Thread.currentThread();
             check(!worker.isVirtual(), "Target must run on an owned platform worker");
             check(TransactionSynchronizationManager.hasResource(jdbc.getDataSource()), "SQL uses manager's SAME datasource");
-            evidence = io.mazewall.enforcer.api.execution.InProcessDomain.currentInvocationEvidence();
+            evidence = dev.mazewall.enforcer.api.execution.InProcessDomain.currentInvocationEvidence();
             check(evidence != null, "Actual owned runtime evidence required");
             jdbc.update("insert into effects(name) values (?)", mode);
             switch (mode) {

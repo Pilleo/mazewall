@@ -16,7 +16,7 @@ These real, reproducible capability nutrition labels were generated directly fro
 
 | Subject | Interactive HTML | Markdown Summary | Key Static Highlights |
 | --- | --- | --- | --- |
-| `sbob-cli-0.1.0-SNAPSHOT-all.jar` (`--entry-class io.mazewall.sbob.cli.SbobCli --app-package io.mazewall.sbob`) | [sbob-cli-self-xray.html](sbob-cli-self-xray.html) | [sbob-cli-self-xray.md](sbob-cli-self-xray.md) | `COMPLETE_WITH_STATIC_LIMITATIONS` (`1` analyzed, `0` unanalyzed); surfaces `SHADED_OR_UNIDENTIFIED_ARTIFACT` (`org.jetbrains:annotations`, `org.snakeyaml:snakeyaml-engine`), `NATIVE_CODE_OPAQUE` (bundled `zstd-jni`), `PROCESS_EXEC` (`NativeBinarySealer#runObjcopy`), `NET_CONNECT_TCP` (`MavenGavResolver`), and `ENV_AND_NET_EXFIL_PAIR` (`CI`, `GITHUB_ACTIONS`, `SOURCE_DATE_EPOCH`). |
+| `sbob-cli-0.1.0-SNAPSHOT-all.jar` (`--entry-class dev.mazewall.sbob.cli.SbobCli --app-package dev.mazewall.sbob`) | [sbob-cli-self-xray.html](sbob-cli-self-xray.html) | [sbob-cli-self-xray.md](sbob-cli-self-xray.md) | `COMPLETE_WITH_STATIC_LIMITATIONS` (`1` analyzed, `0` unanalyzed); surfaces `SHADED_OR_UNIDENTIFIED_ARTIFACT` (`org.jetbrains:annotations`, `org.snakeyaml:snakeyaml-engine`), `NATIVE_CODE_OPAQUE` (bundled `zstd-jni`), `PROCESS_EXEC` (`NativeBinarySealer#runObjcopy`), `NET_CONNECT_TCP` (`MavenGavResolver`), and `ENV_AND_NET_EXFIL_PAIR` (`CI`, `GITHUB_ACTIONS`, `SOURCE_DATE_EPOCH`). |
 
 ## Reproduce Locally
 

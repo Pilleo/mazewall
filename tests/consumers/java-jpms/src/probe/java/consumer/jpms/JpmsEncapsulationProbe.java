@@ -19,9 +19,9 @@ public final class JpmsEncapsulationProbe {
             throw new AssertionError("JDK compiler required for JPMS encapsulation verification");
         }
         for (String forbiddenImport : List.of(
-            "io.mazewall.enforcer.subprocess.SubprocessLauncher",
-            "io.mazewall.seccomp.SubprocessSeccompComposer",
-            "io.mazewall.ffi.NativeConstants"
+            "dev.mazewall.enforcer.subprocess.SubprocessLauncher",
+            "dev.mazewall.seccomp.SubprocessSeccompComposer",
+            "dev.mazewall.ffi.NativeConstants"
         )) {
             assertRejected(compiler, modulePath, forbiddenImport);
         }
@@ -41,7 +41,7 @@ public final class JpmsEncapsulationProbe {
                 workDir.resolve("src/module-info.java"),
                 """
                 module probe.neg {
-                    requires io.mazewall.enforcer;
+                    requires dev.mazewall.enforcer;
                 }
                 """
             );

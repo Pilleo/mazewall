@@ -1,5 +1,5 @@
-import io.mazewall.build.ConsumerCheckArgumentProvider
-import io.mazewall.build.StageTestKitMavenRepoTask
+import dev.mazewall.build.ConsumerCheckArgumentProvider
+import dev.mazewall.build.StageTestKitMavenRepoTask
 import org.gradle.api.artifacts.VersionCatalogsExtension
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.attributes.Usage

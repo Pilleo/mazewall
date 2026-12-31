@@ -6,8 +6,8 @@ dependencies: []
 component: "demos-scripts-ci"
 target_files:
   - "demos/cli-demo/src/main/kotlin/demo/OwnedProcessRunner.kt"
-  - "demos/agent-sandbox-demo/src/main/kotlin/io/mazewall/demo/agent/OwnedProcessRunner.kt"
-  - "demos/agent-sandbox-demo/src/main/kotlin/io/mazewall/demo/agent/AgentHttp.kt"
+  - "demos/agent-sandbox-demo/src/main/kotlin/dev/mazewall/demo/agent/OwnedProcessRunner.kt"
+  - "demos/agent-sandbox-demo/src/main/kotlin/dev/mazewall/demo/agent/AgentHttp.kt"
   - "scripts/verify-cross-profiler-parity.sh"
   - ".github/workflows/ci.yml"
 target_symbols:

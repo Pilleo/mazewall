@@ -1,3 +1,3 @@
 package consumer
 
-fun probe() = io.mazewall.enforcer.api.ProcessPolicyBuilder.denyList().allowFsRead("/tmp")
+fun probe() = dev.mazewall.enforcer.api.ProcessPolicyBuilder.denyList().allowFsRead("/tmp")

@@ -1,7 +1,7 @@
 package demo.report;
 
-import io.mazewall.enforcer.api.*;
-import io.mazewall.enforcer.api.execution.*;
+import dev.mazewall.enforcer.api.*;
+import dev.mazewall.enforcer.api.execution.*;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
@@ -95,26 +95,26 @@ public final class ReportStartupOwnershipProbe {
     }
 
     private static void postAcquisition(Path root, boolean refreshFailure, boolean cleanupFatal, boolean reentrantUnclaimed, boolean suppressionDisabled) throws Exception {
-        var linuxType = Class.forName("io.mazewall.platform.engine.LinuxNative");
+        var linuxType = Class.forName("dev.mazewall.platform.engine.LinuxNative");
         var linux = linuxType.getField("INSTANCE").get(null);
         linuxType.getMethod("resetToDefault").invoke(linux);
         var real = linuxType.getMethod("snapshot").invoke(linux);
-        var engineType = Class.forName("io.mazewall.platform.engine.NativeEngine");
-        var rawType = Class.forName("io.mazewall.platform.engine.RawSyscallOperations");
-        var processType = Class.forName("io.mazewall.platform.engine.NativeProcess");
-        var fsType = Class.forName("io.mazewall.platform.engine.NativeFileSystem");
-        var success = Class.forName("io.mazewall.platform.engine.LinuxNative$SyscallResult$Success")
+        var engineType = Class.forName("dev.mazewall.platform.engine.NativeEngine");
+        var rawType = Class.forName("dev.mazewall.platform.engine.RawSyscallOperations");
+        var processType = Class.forName("dev.mazewall.platform.engine.NativeProcess");
+        var fsType = Class.forName("dev.mazewall.platform.engine.NativeFileSystem");
+        var success = Class.forName("dev.mazewall.platform.engine.LinuxNative$SyscallResult$Success")
                 .getConstructor(Object.class, List.class, int.class);
-        var error = Class.forName("io.mazewall.platform.engine.LinuxNative$SyscallResult$Error")
+        var error = Class.forName("dev.mazewall.platform.engine.LinuxNative$SyscallResult$Error")
                 .getConstructor(int.class, long.class);
         var realRaw = engineType.getMethod("getRaw").invoke(real);
         var realProcess = engineType.getMethod("getProcess").invoke(real);
         var realFs = engineType.getMethod("getFileSystem").invoke(real);
-        var archType = Class.forName("io.mazewall.platform.syscall.Arch");
+        var archType = Class.forName("dev.mazewall.platform.syscall.Arch");
         var companion = archType.getField("Companion").get(null);
         var arch = companion.getClass().getMethod("current", String.class).invoke(companion, System.getProperty("os.arch"));
         long seccomp = ((Number) archType.getMethod("getSeccompSyscallNumber").invoke(arch)).longValue();
-        var constants = Class.forName("io.mazewall.ffi.NativeConstants");
+        var constants = Class.forName("dev.mazewall.ffi.NativeConstants");
         long restrict = ((Number) constants.getField("LANDLOCK_RESTRICT_SELF_NR").get(null)).longValue();
         var closeEntered = new CountDownLatch(1);
         var closeRelease = new CountDownLatch(1);
@@ -191,8 +191,8 @@ public final class ReportStartupOwnershipProbe {
                     case "getFileSystem" -> fs;
                     default -> invoke(real, method, args);
                 });
-        var providerType = Class.forName("io.mazewall.enforcer.api.PlatformProvider");
-        var realProviderType = Class.forName("io.mazewall.enforcer.internal.ffi.RealPlatformProvider");
+        var providerType = Class.forName("dev.mazewall.enforcer.api.PlatformProvider");
+        var realProviderType = Class.forName("dev.mazewall.enforcer.internal.ffi.RealPlatformProvider");
         var realProvider = realProviderType.getField("INSTANCE").get(null);
         var capability = realProviderType.getMethod("getLandlockCapability").invoke(realProvider);
         check(capability.getClass().getName().endsWith("KernelCapability$Available"), "real Landlock unavailable");
@@ -206,7 +206,7 @@ public final class ReportStartupOwnershipProbe {
                     default -> invoke(realProvider, method, args);
                 });
         linuxType.getMethod("setEngine", engineType).invoke(linux, engine);
-        var platform = Class.forName("io.mazewall.enforcer.api.Platform");
+        var platform = Class.forName("dev.mazewall.enforcer.api.Platform");
         platform.getMethod("setProvider", providerType).invoke(null, provider);
         try {
             var policy = WorkerPolicyBuilder.denyList().allowFsRead(root.resolve("application.jar"), root.resolve("templates/approved.txt")).build();

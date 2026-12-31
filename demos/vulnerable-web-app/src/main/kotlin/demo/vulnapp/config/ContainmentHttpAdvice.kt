@@ -1,8 +1,8 @@
 package demo.vulnapp.config
 
-import io.mazewall.enforcer.api.ContainmentViolationEvidence
-import io.mazewall.enforcer.api.ContainmentViolationException
-import io.mazewall.platform.syscall.ErrnoMapping
+import dev.mazewall.enforcer.api.ContainmentViolationEvidence
+import dev.mazewall.enforcer.api.ContainmentViolationException
+import dev.mazewall.platform.syscall.ErrnoMapping
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.ExceptionHandler

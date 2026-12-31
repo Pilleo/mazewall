@@ -1,4 +1,4 @@
-import io.mazewall.build.BuildPolicy
+import dev.mazewall.build.BuildPolicy
 
 plugins {
     id("mazewall.java-conventions")
@@ -14,7 +14,7 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach 
         jvmTarget.convention(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_25)
         freeCompilerArgs.addAll(jvmTarget.map { listOf("-Xjdk-release=${it.target}") })
         if (project.path != ":detekt-rules" && !project.path.startsWith(":sbob:")) {
-            freeCompilerArgs.add("-opt-in=io.mazewall.platform.lifecycle.MazewallInternal")
+            freeCompilerArgs.add("-opt-in=dev.mazewall.platform.lifecycle.MazewallInternal")
         }
         if (name == "compileKotlin") {
             allWarningsAsErrors.set(true)

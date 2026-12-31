@@ -1,6 +1,6 @@
 package demo.boot;
 
-import io.mazewall.spring.MazewallOperation;
+import dev.mazewall.spring.MazewallOperation;
 import java.nio.file.Path;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;

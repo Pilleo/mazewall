@@ -122,8 +122,8 @@ bool compare_java_observation_v2(JNIEnv* env, jobjectArray input, const Manifest
         }
         std::string expected_module;
         if (in_modulepath) {
-            if (artifact.role_name == "helper") expected_module = "io.mazewall.platform";
-            else if (artifact.role_name == "enforcer") expected_module = "io.mazewall.enforcer";
+            if (artifact.role_name == "helper") expected_module = "dev.mazewall.platform";
+            else if (artifact.role_name == "enforcer") expected_module = "dev.mazewall.enforcer";
             else return false;
         } else {
             expected_module = "unnamed";

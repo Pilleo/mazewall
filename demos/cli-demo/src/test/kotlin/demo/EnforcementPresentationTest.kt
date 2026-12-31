@@ -1,13 +1,13 @@
 package demo
 
-import io.mazewall.enforcer.api.ContainmentViolationException
-import io.mazewall.enforcer.api.IsolatedProcessTester
-import io.mazewall.enforcer.api.Platform
-import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.api.ProcessPolicyBuilder
-import io.mazewall.enforcer.api.WorkerPolicyBuilder
-import io.mazewall.enforcer.api.execution.DomainLimits
-import io.mazewall.enforcer.api.execution.ExecutionEnd
+import dev.mazewall.enforcer.api.ContainmentViolationException
+import dev.mazewall.enforcer.api.IsolatedProcessTester
+import dev.mazewall.enforcer.api.Platform
+import dev.mazewall.enforcer.api.Policy
+import dev.mazewall.enforcer.api.ProcessPolicyBuilder
+import dev.mazewall.enforcer.api.WorkerPolicyBuilder
+import dev.mazewall.enforcer.api.execution.DomainLimits
+import dev.mazewall.enforcer.api.execution.ExecutionEnd
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.MethodOrderer
 import org.junit.jupiter.api.Order
@@ -104,7 +104,7 @@ class EnforcementPresentationTest {
                 assertIs<ContainmentViolationException>(failure.cause)
                 assertIs<ExecutionEnd.Finished>(denied.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS))
                 println("RESULT: calculation = 42; connecting to the reachable destination fails under NO_NETWORK")
-                println("EVIDENCE: ${io.mazewall.enforcer.api.ContainmentViolationDetector.diagnose(failure)?.evidence}")
+                println("EVIDENCE: ${dev.mazewall.enforcer.api.ContainmentViolationDetector.diagnose(failure)?.evidence}")
             }
         }
         assertTrue(OwnedDemoRuntime.drainRetained().isEmpty())

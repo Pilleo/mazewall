@@ -1,10 +1,10 @@
 package demo.report;
 
-import io.mazewall.enforcer.api.execution.ManagedRuntime;
-import io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionOwner;
-import io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionStatus;
-import io.mazewall.enforcer.api.execution.PreparedOperationResources;
-import io.mazewall.spring.DomainLifecycle;
+import dev.mazewall.enforcer.api.execution.ManagedRuntime;
+import dev.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionOwner;
+import dev.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionStatus;
+import dev.mazewall.enforcer.api.execution.PreparedOperationResources;
+import dev.mazewall.spring.DomainLifecycle;
 import java.time.Duration;
 import java.util.Optional;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -342,9 +342,9 @@ public final class ReportApplication {
 
     private static void measure(java.nio.file.Path root, StartupHandle handle) {
         var resources = resolve(root, handle);
-        var document = new io.mazewall.enforcer.api.OperationPolicyDocument(
+        var document = new dev.mazewall.enforcer.api.OperationPolicyDocument(
                 ReportBootstrap.binding(resources.getImplementationSha256(), resources.getResourceGeneration()),
-                io.mazewall.enforcer.api.CanonicalPolicyArtifact.worker(
+                dev.mazewall.enforcer.api.CanonicalPolicyArtifact.worker(
                         ReportBootstrap.policy(root)), java.util.Set.of(), java.util.Map.of());
         System.out.println(document.toJson());
     }
@@ -417,8 +417,8 @@ public final class ReportApplication {
         var external = loadReviewProperties(root.resolve("trusted-review.properties"), handle);
         String document = loadReviewDocument(root.resolve("candidate.json"), handle);
         var expected = ReportBootstrap.binding(external.getProperty("jarSha256"), external.getProperty("resourceGeneration"));
-        var artifact = io.mazewall.enforcer.api.ReviewedOperationArtifact.load(document,
-                new io.mazewall.enforcer.api.TrustedPolicyReview(external.getProperty("reviewer"),
+        var artifact = dev.mazewall.enforcer.api.ReviewedOperationArtifact.load(document,
+                new dev.mazewall.enforcer.api.TrustedPolicyReview(external.getProperty("reviewer"),
                         external.getProperty("documentSha256"), java.util.Set.of()), expected);
         var resources = resolve(root, handle);
         if (!resources.getImplementationSha256().equals(expected.getImplementationSha256())

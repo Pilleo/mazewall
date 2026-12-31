@@ -1,4 +1,4 @@
-import io.mazewall.build.BuildPolicy
+import dev.mazewall.build.BuildPolicy
 import org.gradle.api.plugins.JavaPluginExtension
 import org.gradle.api.publish.PublishingExtension
 import org.gradle.api.publish.maven.MavenPublication

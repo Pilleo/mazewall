@@ -1,6 +1,6 @@
 package test.isolate;
 
-import io.mazewall.portal.PortalTypeAdapter;
+import dev.mazewall.portal.PortalTypeAdapter;
 
 public final class TokenTypeAdapter implements PortalTypeAdapter<TokenValue, TokenWire> {
     public TokenTypeAdapter() {}

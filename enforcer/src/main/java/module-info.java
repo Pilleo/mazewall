@@ -1,22 +1,22 @@
-module io.mazewall.enforcer {
+module dev.mazewall.enforcer {
     requires transitive kotlin.stdlib;
-    requires transitive io.mazewall.platform;
+    requires transitive dev.mazewall.platform;
     requires static kotlinx.coroutines.core;
     requires static org.jetbrains.annotations;
     requires java.logging;
     requires java.management;
 
-    exports io.mazewall.enforcer.api;
-    exports io.mazewall.enforcer.api.execution;
-    exports io.mazewall.enforcer.diagnostics;
+    exports dev.mazewall.enforcer.api;
+    exports dev.mazewall.enforcer.api.execution;
+    exports dev.mazewall.enforcer.diagnostics;
 
-    exports io.mazewall.enforcer.internal.seccomp to io.mazewall.profiler;
-    exports io.mazewall.enforcer.subprocess to io.mazewall.profiler;
-    exports io.mazewall.ffi.enforcer.networking to io.mazewall.profiler;
-    exports io.mazewall.landlock to io.mazewall.profiler;
-    exports io.mazewall.seccomp to
-        io.mazewall.profiler,
-        io.mazewall.testing;
+    exports dev.mazewall.enforcer.internal.seccomp to dev.mazewall.profiler;
+    exports dev.mazewall.enforcer.subprocess to dev.mazewall.profiler;
+    exports dev.mazewall.ffi.enforcer.networking to dev.mazewall.profiler;
+    exports dev.mazewall.landlock to dev.mazewall.profiler;
+    exports dev.mazewall.seccomp to
+        dev.mazewall.profiler,
+        dev.mazewall.testing;
 
-    uses io.mazewall.enforcer.api.ViolationMatcher;
+    uses dev.mazewall.enforcer.api.ViolationMatcher;
 }

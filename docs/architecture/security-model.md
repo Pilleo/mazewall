@@ -1,6 +1,6 @@
 ---
 status: active
-owner_packages: ["io.mazewall.enforcer.api", "io.mazewall.enforcer.engine", "io.mazewall.portal"]
+owner_packages: ["dev.mazewall.enforcer.api", "dev.mazewall.enforcer.engine", "dev.mazewall.portal"]
 last_verified: 2026-12-21
 ---
 
@@ -48,7 +48,7 @@ Under `ProcessLockdown.Preset.MAZEWALL` and default hard lockdown, zero process-
 
 ### Opt-In Pre-Lockdown Catalog Spawning (`SealedProcessSpawner`)
 
-Workloads that must retain Tier 1 `ProcessLockdown.Preset.MAZEWALL` on the host JVM while spawning a fixed set of `MazewallProcess` commands can explicitly configure and open an experimental [SealedProcessSpawner](../../enforcer/src/main/kotlin/io/mazewall/enforcer/api/SealedProcessSpawner.kt) **before** calling `ProcessLockdown.install(...)`. This launches one pre-lockdown `-Xint` pure-JVM helper over an `AF_UNIX` `SOCK_SEQPACKET` channel with `PR_SET_DUMPABLE = 0`, dual parent-death detection (`SOCK_SEQPACKET` EOF + `pidfd_open`), immutable binary/classpath verification, pre-exec Layer 1 Landlock, Layer 1 `TSYNC` Seccomp (denying `personality(READ_IMPLIES_EXEC)` and dangerous kernel surfaces), typed `ArgSlot` validation (`openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS)`), and Layer 2 child confinement protecting both host and helper PIDs/PGIDs. Concurrent or subsequent `ProcessLockdown.install(...)` records `spawnerChannelOpen = true` on `ProcessLockdown.Receipt`; because host ACE can invoke the open socket FD directly, the effective blast radius is the union of all sealed catalog entries (see [proposal-sealed-process-spawner.md](proposal-sealed-process-spawner.md)).
+Workloads that must retain Tier 1 `ProcessLockdown.Preset.MAZEWALL` on the host JVM while spawning a fixed set of `MazewallProcess` commands can explicitly configure and open an experimental [SealedProcessSpawner](../../enforcer/src/main/kotlin/dev/mazewall/enforcer/api/SealedProcessSpawner.kt) **before** calling `ProcessLockdown.install(...)`. This launches one pre-lockdown `-Xint` pure-JVM helper over an `AF_UNIX` `SOCK_SEQPACKET` channel with `PR_SET_DUMPABLE = 0`, dual parent-death detection (`SOCK_SEQPACKET` EOF + `pidfd_open`), immutable binary/classpath verification, pre-exec Layer 1 Landlock, Layer 1 `TSYNC` Seccomp (denying `personality(READ_IMPLIES_EXEC)` and dangerous kernel surfaces), typed `ArgSlot` validation (`openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS)`), and Layer 2 child confinement protecting both host and helper PIDs/PGIDs. Concurrent or subsequent `ProcessLockdown.install(...)` records `spawnerChannelOpen = true` on `ProcessLockdown.Receipt`; because host ACE can invoke the open socket FD directly, the effective blast radius is the union of all sealed catalog entries (see [proposal-sealed-process-spawner.md](proposal-sealed-process-spawner.md)).
 
 ### Rejection of `EXECVE` / `EXECVEAT` Stacktrace Scoping
 
@@ -78,7 +78,7 @@ On JDK 25 (with `SecurityManager` / `AccessControlException` permanently removed
 
 ### Recommended Catch & Blocking Pattern
 
-1. **Inside managed execution** (`ManagedRuntime` / `InProcessDomain`, Spring AOP): catch `io.mazewall.enforcer.api.ContainmentViolationException` (subclass of `io.mazewall.platform.MazewallException`). It preserves `evidence` and, when available, structured `errno`, `errnoName`, `syscallNr`, `syscall`, and `arch`. (`ContainedExecutors` preserves underlying exceptions without synthesizing `KERNEL_OBSERVED` evidence.)
+1. **Inside managed execution** (`ManagedRuntime` / `InProcessDomain`, Spring AOP): catch `dev.mazewall.enforcer.api.ContainmentViolationException` (subclass of `dev.mazewall.platform.MazewallException`). It preserves `evidence` and, when available, structured `errno`, `errnoName`, `syscallNr`, `syscall`, and `arch`. (`ContainedExecutors` preserves underlying exceptions without synthesizing `KERNEL_OBSERVED` evidence.)
 2. **Outside managed wrappers** (e.g., `installOnProcess` or global HTTP `@RestControllerAdvice` / servlet filters where raw JDK `IOException`s bubble out): catch `ContainmentViolationException` first, then pass fallback `IOException` / `Exception` instances to `ContainmentViolationDetector.diagnose(throwable)`, which walks the full cause and suppressed chain. `ContainmentViolationDetector.isViolation(throwable)` returns `true` for any diagnosed violation (`diagnose(throwable) != null`), while `isKernelObservedViolation(throwable)` requires `KERNEL_OBSERVED`.
 3. **Auto-block vs. alert:**
    - **`KERNEL_OBSERVED`** (structured `ContainmentViolationException` recorded at a Mazewall kernel-facing boundary): high-confidence containment breach signal — safe to trigger automated session/IP blocking, WAF rules, and alerting.

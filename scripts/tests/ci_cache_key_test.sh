@@ -22,7 +22,7 @@ set -e
 [[ "$bad_arg_status" -eq 2 ]] || fail "Expected exit 2 for bogus argument, got: $bad_arg_status"
 
 # 2. Parity check between scripts/ci_cache_key.sh KERNEL_FILES and KernelEnvironmentFingerprint.java
-python3 - "$REPO_ROOT/build-logic/src/main/java/io/mazewall/build/KernelEnvironmentFingerprint.java" "$REPO_ROOT/scripts/ci_cache_key.sh" <<'PY'
+python3 - "$REPO_ROOT/build-logic/src/main/java/dev/mazewall/build/KernelEnvironmentFingerprint.java" "$REPO_ROOT/scripts/ci_cache_key.sh" <<'PY'
 import re
 import sys
 from pathlib import Path

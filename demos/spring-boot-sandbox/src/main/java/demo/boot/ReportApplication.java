@@ -1,8 +1,8 @@
 package demo.boot;
 
-import io.mazewall.enforcer.api.execution.DrainReport;
-import io.mazewall.enforcer.api.execution.ExecutionDiagnosticState;
-import io.mazewall.spring.SpringTransactionEffects;
+import dev.mazewall.enforcer.api.execution.DrainReport;
+import dev.mazewall.enforcer.api.execution.ExecutionDiagnosticState;
+import dev.mazewall.spring.SpringTransactionEffects;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;

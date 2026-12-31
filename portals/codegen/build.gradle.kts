@@ -1,4 +1,4 @@
-import io.mazewall.build.StageTestKitMavenRepoTask
+import dev.mazewall.build.StageTestKitMavenRepoTask
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.attributes.LibraryElements
@@ -17,7 +17,7 @@ kotlin {
     abiValidation {
         filters {
             exclude {
-                annotatedWith.add("io.mazewall.platform.lifecycle.MazewallInternal")
+                annotatedWith.add("dev.mazewall.platform.lifecycle.MazewallInternal")
             }
         }
     }
@@ -25,7 +25,7 @@ kotlin {
 
 tasks.named<Jar>("jar") {
     manifest {
-        attributes("Automatic-Module-Name" to "io.mazewall.portal.codegen")
+        attributes("Automatic-Module-Name" to "dev.mazewall.portal.codegen")
     }
 }
 
@@ -49,8 +49,8 @@ dependencies {
 gradlePlugin {
     plugins {
         create("portalCodegen") {
-            id = "io.mazewall.portal.codegen"
-            implementationClass = "io.mazewall.portal.codegen.PortalCodegenPlugin"
+            id = "dev.mazewall.portal.codegen"
+            implementationClass = "dev.mazewall.portal.codegen.PortalCodegenPlugin"
         }
     }
 }
@@ -118,7 +118,7 @@ tasks.test {
     }
     include("**/*Test.class", "**/*Tests.class")
     exclude("**/*\$*.class")
-    jvmArgumentProviders.add(io.mazewall.build.TestKitCacheArguments(gradle.gradleUserHomeDir))
+    jvmArgumentProviders.add(dev.mazewall.build.TestKitCacheArguments(gradle.gradleUserHomeDir))
     systemProperty("portal.codegen.kotlinVersion", kotlinVersion)
 }
 
@@ -140,7 +140,7 @@ tasks.register<Test>("functionalTest") {
             providers.environmentVariable("GITHUB_ACTIONS").orNull.equals("true", ignoreCase = true)
     val cpus = Runtime.getRuntime().availableProcessors()
     val totalMemGiB =
-        io.mazewall.build.BuildPolicy
+        dev.mazewall.build.BuildPolicy
             .hostMemoryGiB()
     maxParallelForks =
         if (isCi) {
@@ -148,14 +148,14 @@ tasks.register<Test>("functionalTest") {
         } else {
             minOf(
                 2,
-                io.mazewall.build.BuildPolicy
+                dev.mazewall.build.BuildPolicy
                     .adaptiveFreshJvmForks(false, cpus, totalMemGiB),
             )
         }
     extensions.findByType<org.gradle.testing.jacoco.plugins.JacocoTaskExtension>()?.isEnabled = false
-    jvmArgumentProviders.add(io.mazewall.build.TestKitCacheArguments(gradle.gradleUserHomeDir))
+    jvmArgumentProviders.add(dev.mazewall.build.TestKitCacheArguments(gradle.gradleUserHomeDir))
     val fixtureArgs =
-        objects.newInstance(io.mazewall.build.PortalCodegenFixtureArguments::class.java).apply {
+        objects.newInstance(dev.mazewall.build.PortalCodegenFixtureArguments::class.java).apply {
             portalJar.from(runtimeProjectJar(":portals:runtime"))
             platformJar.from(runtimeProjectJar(":platform"))
             enforcerJar.from(runtimeProjectJar(":enforcer"))

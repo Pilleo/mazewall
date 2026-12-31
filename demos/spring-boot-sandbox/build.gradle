@@ -7,13 +7,13 @@ java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
 repositories {
     maven {
         url = uri(providers.gradleProperty('consumerRepository').get())
-        content { includeGroup 'io.mazewall' }
+        content { includeGroup 'dev.mazewall' }
     }
-    mavenCentral { content { excludeGroup 'io.mazewall' } }
+    mavenCentral { content { excludeGroup 'dev.mazewall' } }
 }
 dependencies {
     implementation platform('org.springframework.boot:spring-boot-dependencies:4.2.1')
-    implementation "io.mazewall:mazewall-spring-boot-starter:${providers.gradleProperty('consumerVersion').get()}"
+    implementation "dev.mazewall:mazewall-spring-boot-starter:${providers.gradleProperty('consumerVersion').get()}"
     implementation 'com.h2database:h2'
     testImplementation platform('org.junit:junit-bom:6.1.3')
     testImplementation 'org.junit.jupiter:junit-jupiter'

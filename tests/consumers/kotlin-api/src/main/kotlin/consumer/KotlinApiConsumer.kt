@@ -1,19 +1,19 @@
 package consumer
 
-import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.api.PolicyScope
-import io.mazewall.enforcer.api.PolicyState
-import io.mazewall.enforcer.api.MazewallExperimental
-import io.mazewall.enforcer.api.MazewallProcess
-import io.mazewall.enforcer.api.ProcAccess
-import io.mazewall.enforcer.api.ProcessDegradedPolicy
-import io.mazewall.enforcer.api.ProcessNetworkPolicy
-import io.mazewall.enforcer.api.ProcessPolicyBuilder
-import io.mazewall.enforcer.api.ProcessSandboxSpec
-import io.mazewall.enforcer.api.execution.ManagedRuntime
-import io.mazewall.enforcer.api.execution.InProcessDomain
-import io.mazewall.enforcer.api.WorkerPolicyBuilder
-import io.mazewall.platform.syscall.Syscall
+import dev.mazewall.enforcer.api.Policy
+import dev.mazewall.enforcer.api.PolicyScope
+import dev.mazewall.enforcer.api.PolicyState
+import dev.mazewall.enforcer.api.MazewallExperimental
+import dev.mazewall.enforcer.api.MazewallProcess
+import dev.mazewall.enforcer.api.ProcAccess
+import dev.mazewall.enforcer.api.ProcessDegradedPolicy
+import dev.mazewall.enforcer.api.ProcessNetworkPolicy
+import dev.mazewall.enforcer.api.ProcessPolicyBuilder
+import dev.mazewall.enforcer.api.ProcessSandboxSpec
+import dev.mazewall.enforcer.api.execution.ManagedRuntime
+import dev.mazewall.enforcer.api.execution.InProcessDomain
+import dev.mazewall.enforcer.api.WorkerPolicyBuilder
+import dev.mazewall.platform.syscall.Syscall
 import java.nio.file.Path
 import java.util.concurrent.Callable
 
@@ -22,12 +22,12 @@ fun callableExample(runtime: ManagedRuntime, domain: InProcessDomain): String =
 
 fun contextAndCustomPreparation(runtime: ManagedRuntime): String {
     val policy = WorkerPolicyBuilder.denyList().build()
-    val scoping = object : io.mazewall.enforcer.api.StacktraceScopingPolicy {
-        override val handlers = emptyMap<Syscall, io.mazewall.enforcer.api.ScopingHandler>()
+    val scoping = object : dev.mazewall.enforcer.api.StacktraceScopingPolicy {
+        override val handlers = emptyMap<Syscall, dev.mazewall.enforcer.api.ScopingHandler>()
     }
-    val domain = runtime.prepare(policy, io.mazewall.enforcer.api.execution.DomainLimits(1, 1), scoping)
-    val contexts = io.mazewall.enforcer.api.execution.InvocationContextBridge {
-        io.mazewall.enforcer.api.execution.InvocationContextSnapshot(mapOf("request" to "kotlin")) { AutoCloseable {} }
+    val domain = runtime.prepare(policy, dev.mazewall.enforcer.api.execution.DomainLimits(1, 1), scoping)
+    val contexts = dev.mazewall.enforcer.api.execution.InvocationContextBridge {
+        dev.mazewall.enforcer.api.execution.InvocationContextSnapshot(mapOf("request" to "kotlin")) { AutoCloseable {} }
     }
     return domain.call(runtime.captureInvocation(domain, contexts, Callable { "declared" }))
 }
@@ -44,7 +44,7 @@ fun buildSubprocessSpecExample(): ProcessSandboxSpec =
 @OptIn(MazewallExperimental::class)
 fun main() {
     val baseline: Policy<PolicyScope.ProcessWideSafe, PolicyState.Uncompiled> =
-        io.mazewall.enforcer.api.ProcessPolicyBuilder.denyList().build()
+        dev.mazewall.enforcer.api.ProcessPolicyBuilder.denyList().build()
     check(baseline.allowMmapExec)
     val policy: Policy<PolicyScope.ThreadLocalOnly, PolicyState.Uncompiled> = WorkerPolicyBuilder.denyList().apply {
         base(ProcessPolicyBuilder.denyList().blockProcessCreation().build())

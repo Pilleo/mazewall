@@ -4,7 +4,7 @@
 
 - Treat `Syscall.kt` and `Arch.kt` as global locks. Add a syscall for every supported architecture with tests; do not make drive-by edits.
 - Match `sock_filter` exactly: `code`/`jt`/`jf`/`k` use 16/8/8/32 bits. Do not widen `k` or a C `int` to `JAVA_LONG`; keep layouts aligned with the x86_64 and aarch64 ABIs in `Layouts.kt`.
-- Keep raw FFM (`MemorySegment`, layouts, downcalls) behind `NativeEngine` and `io.mazewall.ffi`; preserve the ArchUnit isolation boundary.
+- Keep raw FFM (`MemorySegment`, layouts, downcalls) behind `NativeEngine` and `dev.mazewall.ffi`; preserve the ArchUnit isolation boundary.
 - Use confined arenas with `Arena.ofConfined().use { }`. Capture `errno` immediately after a native call and never share confined segments across threads.
 - Do not block JVM coordination syscalls. See `enforcer/AGENTS.md` for the complete invariant list.
 - Before changing layouts or downcalls, read `docs/architecture/enforcer-bpf.md` and `docs/architecture/enforcer-landlock-workers.md`.

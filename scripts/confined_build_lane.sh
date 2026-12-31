@@ -90,7 +90,7 @@ build_runner_image() (
   cp -- "$root/infra/dev/Containerfile" "$context/Containerfile"
   # With Docker, an external Buildx selection can bypass the pinned daemon.
   BUILDX_BUILDER=default "$@" build "${options[@]}" \
-    --label "io.mazewall.containerfile.sha256=$containerfile_sha" \
+    --label "dev.mazewall.containerfile.sha256=$containerfile_sha" \
     -t mazewall-test-runner -f "$context/Containerfile" "$context"
 )
 
@@ -214,7 +214,7 @@ run_confined_build_lane() {
   local -a docker_cmd=(docker --host "unix://$docker_sock")
   canonical_root=$(cd "$1" && pwd -P)
   containerfile_sha=$(sha256sum "$canonical_root/infra/dev/Containerfile" | cut -d' ' -f1)
-  image_sha=$("${docker_cmd[@]}" image inspect mazewall-test-runner --format '{{index .Config.Labels "io.mazewall.containerfile.sha256"}}' 2>/dev/null || true)
+  image_sha=$("${docker_cmd[@]}" image inspect mazewall-test-runner --format '{{index .Config.Labels "dev.mazewall.containerfile.sha256"}}' 2>/dev/null || true)
   if [[ "$image_sha" != "$containerfile_sha" ]]; then
     echo "==> Building mazewall-test-runner image for CONFINED kernel lane..."
     build_runner_image "$canonical_root" "$containerfile_sha" docker "${docker_cmd[@]}"

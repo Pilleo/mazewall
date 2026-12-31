@@ -1,15 +1,15 @@
 package fixture;
 
-import io.mazewall.portal.PortalCallException;
-import io.mazewall.portal.PortalGrantRoot;
-import io.mazewall.portal.PortalGrantRootId;
-import io.mazewall.portal.PortalGrantRoots;
-import io.mazewall.portal.PortalInvocationEvidence;
-import io.mazewall.portal.PortalRemoteCallException;
-import io.mazewall.portal.PortalRuntime;
-import io.mazewall.portal.PortalRuntimeConfig;
-import io.mazewall.portal.PortalRuntimeLimits;
-import io.mazewall.portal.PortalServiceId;
+import dev.mazewall.portal.PortalCallException;
+import dev.mazewall.portal.PortalGrantRoot;
+import dev.mazewall.portal.PortalGrantRootId;
+import dev.mazewall.portal.PortalGrantRoots;
+import dev.mazewall.portal.PortalInvocationEvidence;
+import dev.mazewall.portal.PortalRemoteCallException;
+import dev.mazewall.portal.PortalRuntime;
+import dev.mazewall.portal.PortalRuntimeConfig;
+import dev.mazewall.portal.PortalRuntimeLimits;
+import dev.mazewall.portal.PortalServiceId;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
@@ -106,7 +106,7 @@ public final class JavaDigestConsumer {
         );
     }
 
-    static io.mazewall.portal.Capability.ReadFd grant(PortalRuntime runtime) {
+    static dev.mazewall.portal.Capability.ReadFd grant(PortalRuntime runtime) {
         return runtime.openReadOnly(DIGEST_ID, INPUTS, "input");
     }
 

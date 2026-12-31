@@ -1,3 +1,3 @@
 package consumer
 
-fun probe() = io.mazewall.enforcer.api.ContainedExecutors.newCachedThreadPool(io.mazewall.enforcer.api.ProcessPolicyBuilder.denyList().blockProcessCreation().build())
+fun probe() = dev.mazewall.enforcer.api.ContainedExecutors.newCachedThreadPool(dev.mazewall.enforcer.api.ProcessPolicyBuilder.denyList().blockProcessCreation().build())

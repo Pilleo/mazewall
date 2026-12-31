@@ -35,7 +35,7 @@ kotlin {
 
 tasks.withType<Jar>().configureEach {
     manifest {
-        attributes("Automatic-Module-Name" to "io.mazewall.sbob.graalvm")
+        attributes("Automatic-Module-Name" to "dev.mazewall.sbob.graalvm")
     }
 }
 

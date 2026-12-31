@@ -1,6 +1,6 @@
 ---
 status: proposal
-owner_packages: ["io.mazewall.sbob.schema", "io.mazewall.sbob.core", "io.mazewall.sbob.cli", "io.mazewall.sbob.gradle"]
+owner_packages: ["dev.mazewall.sbob.schema", "dev.mazewall.sbob.core", "dev.mazewall.sbob.cli", "dev.mazewall.sbob.gradle"]
 last_verified: 2026-12-25
 ---
 
@@ -81,7 +81,7 @@ Instead of auto-ranking thousands of unannotated methods with fragile heuristics
 
 ### 5.1 Waiver Contract (`:sbob:schema` — *engineering call*)
 
-Extend `io.mazewall.sbob.schema.EscapeKind`:
+Extend `dev.mazewall.sbob.schema.EscapeKind`:
 - `SCOPE_ASYNC_ESCAPE`
 - `SCOPE_LIVE_HANDLE_OR_POOL`
 
@@ -112,7 +112,7 @@ Given target method `m`, its `LocalSlice(m)`, and post-startup process baseline 
 
 1. **`SCOPE_ASYNC_ESCAPE` (Tier 1 Error):**
    - **Signature:** Return type (checked via `hierarchy.supertypesPlusSelf` + `jdkIndex`) is assignable to `java/util/concurrent/Future`, `java/util/concurrent/CompletionStage`, `java/util/concurrent/Flow$Publisher`, or `org/reactivestreams/Publisher`; OR last parameter descriptor is `Lkotlin/coroutines/Continuation;` (Kotlin `suspend`).
-   - **Subgraph handoff:** Any callsite in `LocalSlice(m)` (outside `io/mazewall/sbob/**`) invokes:
+   - **Subgraph handoff:** Any callsite in `LocalSlice(m)` (outside `dev/mazewall/sbob/**`) invokes:
      - `java/lang/Thread#start`, `java/lang/Thread#startVirtualThread`, `java/lang/Thread$Builder#start`, `java/lang/Thread$Builder$OfPlatform#start`, `java/lang/Thread$Builder$OfVirtual#start`
      - `java/util/concurrent/Executor#execute`, `ExecutorService#submit`/`invokeAll`/`invokeAny`, `ScheduledExecutorService#schedule*`, `ForkJoinPool#execute`/`submit`/`invoke`/`externalPush`, `ForkJoinTask#fork`
      - `java/util/concurrent/CompletableFuture#runAsync`/`supplyAsync` or instance `*Async` continuation methods.
@@ -166,7 +166,7 @@ Given target method `m`, its `LocalSlice(m)`, and post-startup process baseline 
 
 ## 6. What Is Left to the Builder
 
-- Internal class decomposition under `io.mazewall.sbob.core.internal` (satisfying Detekt method-length, cyclomatic-complexity, and return-count thresholds).
+- Internal class decomposition under `dev.mazewall.sbob.core.internal` (satisfying Detekt method-length, cyclomatic-complexity, and return-count thresholds).
 - Iterative bitset or Lengauer-Tarjan dominator algorithm over `LocalSlice` (`V_slice`, `E_slice`) for single-call cleanup attribution.
 - Exact plain-English phrasing table mapping each `JvmEffect` (e.g., `JVM_EFFECT_FS_READ` -> `"reading files from disk"`, `JVM_EFFECT_NET_CONNECT_TCP` -> `"outbound TCP network connections"`, `JVM_EFFECT_FS_WRITE_MUTATE` -> `"writing or modifying files on disk"`, `JVM_EFFECT_PROCESS_EXEC` -> `"spawning child OS processes"`).
 - Comprehensive unit, CLI, and Gradle plugin tests covering clean parsers, 1-call logger blockers, Jackson-style internal `ThreadLocal` caches vs. caller-only `SecurityContext` `ThreadLocal`s, `CompletableFuture` / `Publisher` / `Executor` escapes, `DataSource` / `InputStream` vs. `Path` / `ByteArrayInputStream`, `jar:<glob>`, interface targets, and `SCOPE_*` waivers.

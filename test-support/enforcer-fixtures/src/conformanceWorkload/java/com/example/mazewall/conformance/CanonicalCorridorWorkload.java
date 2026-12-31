@@ -45,7 +45,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Pure-JDK 25 canonical corridor workload shared across Mazewall conformance suites.
- * Contains zero {@code io.mazewall.*} dependencies.
+ * Contains zero {@code dev.mazewall.*} dependencies.
  */
 public final class CanonicalCorridorWorkload {
     private static final int AT_FDCWD = -100;

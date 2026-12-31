@@ -1,6 +1,6 @@
 package consumer.portal;
 
-import io.mazewall.portal.processor.PortalContract;
+import dev.mazewall.portal.processor.PortalContract;
 import java.nio.file.Path;
 
 @PortalContract

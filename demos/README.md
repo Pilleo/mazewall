@@ -46,7 +46,7 @@ an owned fresh JVM; teaching order does not create test dependencies.
 | 01 | [EnforcementPresentationTest](cli-demo/src/test/kotlin/demo/EnforcementPresentationTest.kt) | What can unrestricted input do, and how do syscall/path contracts narrow it? |
 | 02 | [ProfilePresentationTest](cli-demo/src/test/kotlin/demo/ProfilePresentationTest.kt) | How do I discover a candidate, and when must I refuse to enforce it? |
 | 03 | [OwnedRuntimePresentationTest](cli-demo/src/test/kotlin/demo/OwnedRuntimePresentationTest.kt) | How do virtual callers, context, admission, cancellation and physical cleanup fit? |
-| 04 | [AgentPresentationTest](agent-sandbox-demo/src/test/kotlin/io/mazewall/demo/agent/AgentPresentationTest.kt) | How can an approved analysis tool use a capability while another tool is denied? |
+| 04 | [AgentPresentationTest](agent-sandbox-demo/src/test/kotlin/dev/mazewall/demo/agent/AgentPresentationTest.kt) | How can an approved analysis tool use a capability while another tool is denied? |
 | 05 | [BootPresentationTest](spring-boot-sandbox/src/test/java/demo/boot/BootPresentationTest.java) | How does a finished Boot singleton retain review, real JDBC and lifecycle semantics? |
 | 06 | [ReportHttpTest](spring-report-api/src/test/java/demo/report/ReportHttpTest.java) | How does a reviewed HTTP API combine Security, H2 transactions, and Process Portal workers? |
 | 07 | [SpringSecurityPresentationTest](../tests/consumers/spring-jdbc/src/test/java/consumer/spring/SpringSecurityPresentationTest.java) | How do principal restoration and post-authorization SQL rollback work? |

@@ -25,7 +25,7 @@ public final class VerifyProcessorRejection {
                         err,
                         "-proc:only",
                         "-processor",
-                        "io.mazewall.portal.processor.PortalContractProcessor",
+                        "dev.mazewall.portal.processor.PortalContractProcessor",
                         "-classpath",
                         args[0],
                         "-processorpath",

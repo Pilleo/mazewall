@@ -1131,7 +1131,7 @@ bool vm_init(JNIEnv* env, jvmtiEnv* jvmti) noexcept {
     if (published_helper.load()) return refuse("duplicate helper initialization");
     if (guard.state != GuardState::Inactive || guard.prepared || guard.attempt || guard.acknowledgment || guard.method)
         return refuse("incompatible probe preparation guard");
-    const auto helper = env->FindClass("io/mazewall/ffi/internal/LiveStackBootstrap");
+    const auto helper = env->FindClass("dev/mazewall/ffi/internal/LiveStackBootstrap");
     if (helper == nullptr || env->ExceptionCheck()) return refuse("missing helper");
     const auto loader_class = env->FindClass("java/lang/ClassLoader");
     if (loader_class == nullptr || env->ExceptionCheck()) return refuse("loader class unavailable");
@@ -1145,7 +1145,7 @@ bool vm_init(JNIEnv* env, jvmtiEnv* jvmti) noexcept {
     const auto module = env->GetModule(helper);
     if (module == nullptr || env->ExceptionCheck()) return refuse("wrong helper module");
     const bool has_startup = mazewall::profiler::integrity::startup_snapshot() != nullptr;
-    const bool matches_platform = is_boot_named_module(env, module, "io.mazewall.platform");
+    const bool matches_platform = is_boot_named_module(env, module, "dev.mazewall.platform");
     if (has_startup) {
         if (!matches_platform) return refuse("wrong helper module");
     } else if (!matches_platform) {
@@ -1167,7 +1167,7 @@ bool vm_init(JNIEnv* env, jvmtiEnv* jvmti) noexcept {
             probe_body
 #endif
         )},
-        {const_cast<char*>("checkDeployment0"), const_cast<char*>("(Lio/mazewall/ffi/internal/LiveStackBootstrap$LiveDeploymentIdentity;)[J"), reinterpret_cast<void*>(deployment)},
+        {const_cast<char*>("checkDeployment0"), const_cast<char*>("(Ldev/mazewall/ffi/internal/LiveStackBootstrap$LiveDeploymentIdentity;)[J"), reinterpret_cast<void*>(deployment)},
         {const_cast<char*>("enroll0"), const_cast<char*>("(J[Ljava/lang/Class;[Ljava/lang/reflect/Executable;)[J"), reinterpret_cast<void*>(enroll)},
         {const_cast<char*>("prepareWorker0"), const_cast<char*>("()V"), reinterpret_cast<void*>(worker)},
         {const_cast<char*>("checkSeal0"), const_cast<char*>("(JJ)V"), reinterpret_cast<void*>(seal)},
@@ -1208,9 +1208,9 @@ bool vm_init(JNIEnv* env, jvmtiEnv* jvmti) noexcept {
     if (helper_module == nullptr || env->ExceptionCheck()) return refuse("module pin failed");
     if (env->RegisterNatives(helper_class, methods, 6) != JNI_OK || env->ExceptionCheck()) return refuse("RegisterNatives failed");
     helper_methods = identities;
-    managed_identity = env->GetStaticMethodID(helper_class, "managedIdentity", "(Lio/mazewall/ffi/internal/LiveStackBootstrap$LiveDeploymentIdentity;)Z");
+    managed_identity = env->GetStaticMethodID(helper_class, "managedIdentity", "(Ldev/mazewall/ffi/internal/LiveStackBootstrap$LiveDeploymentIdentity;)Z");
     if (!managed_identity || env->ExceptionCheck()) return refuse("deployment identity kind signature mismatch");
-    managed_deployment_inputs_v2 = env->GetStaticMethodID(helper_class, "managedDeploymentInputsV2", "(Lio/mazewall/ffi/internal/LiveStackBootstrap$LiveDeploymentIdentity;I[Ljava/lang/String;)[Ljava/lang/String;");
+    managed_deployment_inputs_v2 = env->GetStaticMethodID(helper_class, "managedDeploymentInputsV2", "(Ldev/mazewall/ffi/internal/LiveStackBootstrap$LiveDeploymentIdentity;I[Ljava/lang/String;)[Ljava/lang/String;");
     if (!managed_deployment_inputs_v2 || env->ExceptionCheck()) return refuse("managed v2 observation signature mismatch");
     const auto object_class = env->FindClass("java/lang/Object");
     if (!object_class || env->ExceptionCheck()) return refuse("identity equality unavailable");
@@ -1222,7 +1222,7 @@ bool vm_init(JNIEnv* env, jvmtiEnv* jvmti) noexcept {
     executable_class = static_cast<jclass>(env->NewGlobalRef(executable));
     if (!executable_class || env->ExceptionCheck()) return refuse("executable class pin failed");
 #ifdef MAZEWALL_LIVE_JNI_TEST
-    const auto workload = env->FindClass("io/mazewall/ffi/internal/LiveStackContextWorkload");
+    const auto workload = env->FindClass("dev/mazewall/ffi/internal/LiveStackContextWorkload");
     JNINativeMethod controls[] = {{const_cast<char*>("control0"), const_cast<char*>("(IJLjava/lang/Object;)J"), reinterpret_cast<void*>(test_control)}};
     if (!workload || env->RegisterNatives(workload, controls, 1) || env->ExceptionCheck()) return refuse("test-only control registration");
 #endif

@@ -1,4 +1,4 @@
-import io.mazewall.build.registerKernelSourceSet
+import dev.mazewall.build.registerKernelSourceSet
 import org.gradle.api.artifacts.Configuration
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.RegularFileProperty
@@ -45,7 +45,7 @@ registerKernelSourceSet("integrationTest")
 
 tasks.named<Jar>("jar") {
     manifest {
-        attributes("Automatic-Module-Name" to "io.mazewall.sbob.spring")
+        attributes("Automatic-Module-Name" to "dev.mazewall.sbob.spring")
     }
 }
 
@@ -144,11 +144,11 @@ tasks.register<Test>("integrationTest") {
             providers.environmentVariable("GITHUB_ACTIONS").orNull.equals("true", ignoreCase = true)
     forkEvery = 0
     maxParallelForks =
-        io.mazewall.build.BuildPolicy.resolveFreshJvmForks(
+        dev.mazewall.build.BuildPolicy.resolveFreshJvmForks(
             providers.gradleProperty("mazewall.freshJvm.maxParallelForks").orNull,
             isCi,
             Runtime.getRuntime().availableProcessors(),
-            io.mazewall.build.BuildPolicy
+            dev.mazewall.build.BuildPolicy
                 .hostMemoryGiB(),
         )
     maxHeapSize = "1536m"

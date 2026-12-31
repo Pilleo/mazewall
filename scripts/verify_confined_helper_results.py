@@ -10,11 +10,11 @@ import sys
 import xml.etree.ElementTree as ET
 
 CLASSES = frozenset({
-    "io.mazewall.enforcer.api.execution.ConfinedHelperReadinessIntegrationTest",
-    "io.mazewall.enforcer.api.execution.LiveCorridorConfinedIntegrationTest",
-    "io.mazewall.ffi.networking.ConfinedHelperProcessIntegrationTest",
-    "io.mazewall.ffi.networking.ConfinedHelperProcessWireFaultIntegrationTest",
-    "io.mazewall.landlock.OwnedProcFdReopenKernelTest",
+    "dev.mazewall.enforcer.api.execution.ConfinedHelperReadinessIntegrationTest",
+    "dev.mazewall.enforcer.api.execution.LiveCorridorConfinedIntegrationTest",
+    "dev.mazewall.ffi.networking.ConfinedHelperProcessIntegrationTest",
+    "dev.mazewall.ffi.networking.ConfinedHelperProcessWireFaultIntegrationTest",
+    "dev.mazewall.landlock.OwnedProcFdReopenKernelTest",
 })
 MAX_XML = 16 * 1024 * 1024
 

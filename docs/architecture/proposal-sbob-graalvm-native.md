@@ -1,6 +1,6 @@
 ---
 status: proposal
-owner_packages: ["io.mazewall.sbob.core", "io.mazewall.sbob.graalvm", "io.mazewall.sbob.runtime", "io.mazewall.sbob.spring", "io.mazewall.platform"]
+owner_packages: ["dev.mazewall.sbob.core", "dev.mazewall.sbob.graalvm", "dev.mazewall.sbob.runtime", "dev.mazewall.sbob.spring", "dev.mazewall.platform"]
 last_verified: 2026-12-21
 ---
 
@@ -76,7 +76,7 @@ Native executables ignore `-javaagent`. Stage K0 kernel enforcement (`ADR-001` o
 
 GraalVM 25 supports JDK FFM on Linux `x86_64` and `aarch64` (enabled by default), though it cannot dynamically synthesize ABI downcall stubs at runtime. `:platform` centralizes all `FunctionDescriptor` + `Linker.Option.captureCallState("errno")` descriptors in `PlatformDowncallCatalog`, and `:sbob:graalvm-feature` ships **`MazewallForeignAccessFeature`** (`Feature.duringSetup`):
 - Calls `RuntimeForeignAccess.registerForDowncall(descriptor, options...)` for every `:platform` downcall (`seccomp`, `prctl`, `landlock_create_ruleset`, `landlock_add_rule`, `landlock_restrict_self`, `statfs`, `io_uring_register`, `socket*`, `openat*`, etc.).
-- Emits corresponding declarative `"foreign"` `reachability-metadata.json` and requires `--enable-native-access=io.mazewall.platform` (or `ALL-UNNAMED`) at image build time.
+- Emits corresponding declarative `"foreign"` `reachability-metadata.json` and requires `--enable-native-access=dev.mazewall.platform` (or `ALL-UNNAMED`) at image build time.
 
 ### 4.4 Account for SubstrateVM Monitoring & GC in Write Profiles
 

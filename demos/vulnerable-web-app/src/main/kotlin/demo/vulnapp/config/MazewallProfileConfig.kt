@@ -12,9 +12,9 @@ import demo.vulnapp.service.FileService
 import demo.vulnapp.service.ProxyService
 import demo.vulnapp.service.XmlImportService
 import demo.vulnapp.service.YamlImportService
-import io.mazewall.enforcer.api.ProcessPolicyBuilder
-import io.mazewall.enforcer.api.WorkerPolicyBuilder
-import io.mazewall.profiler.api.MazewallProfiler
+import dev.mazewall.enforcer.api.ProcessPolicyBuilder
+import dev.mazewall.enforcer.api.WorkerPolicyBuilder
+import dev.mazewall.profiler.api.MazewallProfiler
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration

@@ -117,7 +117,7 @@ tasks.register<Jar>("fatJar") {
     isReproducibleFileOrder = true
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     manifest {
-        attributes("Main-Class" to "io.mazewall.ci.CiMainKt")
+        attributes("Main-Class" to "dev.mazewall.ci.CiMainKt")
     }
     from(sourceSets.main.get().output)
     val runtimeCp = configurations.runtimeClasspath

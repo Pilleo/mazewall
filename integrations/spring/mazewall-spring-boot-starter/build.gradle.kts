@@ -23,6 +23,6 @@ publishing {
 
 tasks.named<Jar>("jar") {
     manifest {
-        attributes("Automatic-Module-Name" to "io.mazewall.spring.boot.starter")
+        attributes("Automatic-Module-Name" to "dev.mazewall.spring.boot.starter")
     }
 }

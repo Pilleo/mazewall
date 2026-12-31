@@ -401,7 +401,7 @@ bool valid_add_modules_arg(std::string_view arg) {
             if (!ok) return false;
         }
         if (seen.size() >= 16 || !seen.insert(token).second) return false;
-        if (token == "io.mazewall.enforcer") has_enforcer = true;
+        if (token == "dev.mazewall.enforcer") has_enforcer = true;
         if (comma == std::string_view::npos) break;
         pos = comma + 1;
     }
@@ -439,14 +439,14 @@ bool supported_launch_v2(const Manifest& manifest, std::string_view live_dir, bo
         "-XX:-EnableDynamicAgentLoading",
         "-Xshare:off",
         "-XX:-EnableJVMCI",
-        "--enable-native-access=io.mazewall.platform",
+        "--enable-native-access=dev.mazewall.platform",
         "--illegal-native-access=deny",
         "--sun-misc-unsafe-memory-access=deny",
         "--module-path=" + expected_modulepath,
         expected_agent};
     static constexpr std::array<std::string_view, 17> allowed_exact_optionals{
         "-XX:+UnlockExperimentalVMOptions",
-        "--add-opens=java.base/sun.nio.fs=io.mazewall.enforcer",
+        "--add-opens=java.base/sun.nio.fs=dev.mazewall.enforcer",
         "-XX:-CreateCoredumpOnCrash",
         "-XX:+UseG1GC",
         "-XX:+UseZGC",

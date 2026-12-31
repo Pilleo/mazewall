@@ -1,9 +1,9 @@
 package demo
 
-import io.mazewall.enforcer.api.ContainmentViolationDetector
-import io.mazewall.enforcer.api.ContainmentViolationEvidence
-import io.mazewall.enforcer.api.ContainmentViolationException
-import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
+import dev.mazewall.enforcer.api.ContainmentViolationDetector
+import dev.mazewall.enforcer.api.ContainmentViolationEvidence
+import dev.mazewall.enforcer.api.ContainmentViolationException
+import dev.mazewall.enforcer.api.EnabledIfLinuxAndSupported
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -32,7 +32,7 @@ class DemoAppTest {
     @Test
     @EnabledIfLinuxAndSupported
     fun `network control reaches loopback uncontained and is blocked with NO_NETWORK`() {
-        io.mazewall.enforcer.api.IsolatedProcessTester.runIsolatedMethod(javaClass.name, "networkBody")
+        dev.mazewall.enforcer.api.IsolatedProcessTester.runIsolatedMethod(javaClass.name, "networkBody")
     }
 
     fun networkBody() {
@@ -51,7 +51,7 @@ class DemoAppTest {
     @Test
     @EnabledIfLinuxAndSupported
     fun `unsafe succeeds and controlled safe refusal passes with explicit inferred evidence`() {
-        io.mazewall.enforcer.api.IsolatedProcessTester.runIsolatedMethod(javaClass.name, "unsafeAndSafeBody")
+        dev.mazewall.enforcer.api.IsolatedProcessTester.runIsolatedMethod(javaClass.name, "unsafeAndSafeBody")
     }
 
     fun unsafeAndSafeBody() {
@@ -64,7 +64,7 @@ class DemoAppTest {
     @Test
     @EnabledIfLinuxAndSupported
     fun `SafeRunner handles malformed payload`() {
-        io.mazewall.enforcer.api.IsolatedProcessTester.runIsolatedMethod(javaClass.name, "malformedBody")
+        dev.mazewall.enforcer.api.IsolatedProcessTester.runIsolatedMethod(javaClass.name, "malformedBody")
     }
 
     fun malformedBody() {
@@ -75,7 +75,7 @@ class DemoAppTest {
     @Test
     @EnabledIfLinuxAndSupported
     fun `SafeRunner blocks execution in JNDI`() {
-        io.mazewall.enforcer.api.IsolatedProcessTester.runIsolatedMethod(javaClass.name, "blockedBody")
+        dev.mazewall.enforcer.api.IsolatedProcessTester.runIsolatedMethod(javaClass.name, "blockedBody")
     }
 
     fun blockedBody() {

@@ -32,7 +32,7 @@ static std::vector<std::string> observation_v2(const Manifest& m) {
         bool in_mp = false;
         for (const auto mp_idx : m.modulepath_indices) if (mp_idx == w.artifact_index) { in_mp = true; break; }
         const std::string mod = in_mp
-            ? (a.role_name == "helper" ? "io.mazewall.platform" : "io.mazewall.enforcer")
+            ? (a.role_name == "helper" ? "dev.mazewall.platform" : "dev.mazewall.enforcer")
             : "unnamed";
         v.push_back(std::to_string(i)); v.push_back(w.name);
         v.push_back("system"); v.push_back(mod); v.push_back(a.path);

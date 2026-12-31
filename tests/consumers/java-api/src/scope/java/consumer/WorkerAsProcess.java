@@ -1,9 +1,9 @@
 package consumer;
 
-import io.mazewall.enforcer.api.Policy;
-import io.mazewall.enforcer.api.PolicyScope;
-import io.mazewall.enforcer.api.PolicyState;
-import io.mazewall.enforcer.api.WorkerPolicyBuilder;
+import dev.mazewall.enforcer.api.Policy;
+import dev.mazewall.enforcer.api.PolicyScope;
+import dev.mazewall.enforcer.api.PolicyState;
+import dev.mazewall.enforcer.api.WorkerPolicyBuilder;
 
 public final class WorkerAsProcess {
     public static Policy<PolicyScope.ProcessWideSafe, PolicyState.Uncompiled> configure() {

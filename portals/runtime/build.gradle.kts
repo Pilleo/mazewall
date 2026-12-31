@@ -1,6 +1,6 @@
-import io.mazewall.build.FocusedTestTasks
-import io.mazewall.build.configureJpmsModule
-import io.mazewall.build.registerKernelSourceSet
+import dev.mazewall.build.FocusedTestTasks
+import dev.mazewall.build.configureJpmsModule
+import dev.mazewall.build.registerKernelSourceSet
 import org.gradle.api.attributes.LibraryElements
 import org.gradle.api.attributes.Usage
 import org.gradle.api.specs.Specs
@@ -27,7 +27,7 @@ publishing {
     }
 }
 
-configureJpmsModule("io.mazewall.portal.runtime")
+configureJpmsModule("dev.mazewall.portal.runtime")
 
 kotlin {
     explicitApi()
@@ -36,7 +36,7 @@ kotlin {
     abiValidation {
         filters {
             exclude {
-                annotatedWith.add("io.mazewall.platform.lifecycle.MazewallInternal")
+                annotatedWith.add("dev.mazewall.platform.lifecycle.MazewallInternal")
             }
         }
     }
@@ -64,7 +64,7 @@ val portalWorkerClasspath =
 val portalWorkerCpFiles: FileCollection = portalWorkerClasspath
 
 val portalWorkerCpArgProvider =
-    objects.newInstance(io.mazewall.build.PortalWorkerClasspathArgProvider::class.java).apply {
+    objects.newInstance(dev.mazewall.build.PortalWorkerClasspathArgProvider::class.java).apply {
         workerCp.from(portalWorkerCpFiles)
     }
 
@@ -90,7 +90,7 @@ fun Test.configurePortalIntegrationSuite() {
     classpath = sourceSets["integrationTest"].runtimeClasspath
     useJUnitPlatform()
     filter {
-        excludeTestsMatching("io.mazewall.portal.PortalIsolatedLauncherQualificationTest")
+        excludeTestsMatching("dev.mazewall.portal.PortalIsolatedLauncherQualificationTest")
     }
     jvmArgs(
         "--enable-native-access=ALL-UNNAMED",
@@ -105,11 +105,11 @@ fun Test.configurePortalIntegrationSuite() {
         if (requiresFreshPortalQualification) {
             1
         } else {
-            io.mazewall.build.BuildPolicy.resolveFreshJvmForks(
+            dev.mazewall.build.BuildPolicy.resolveFreshJvmForks(
                 providers.gradleProperty("mazewall.freshJvm.maxParallelForks").orNull,
                 isCi,
                 Runtime.getRuntime().availableProcessors(),
-                io.mazewall.build.BuildPolicy
+                dev.mazewall.build.BuildPolicy
                     .hostMemoryGiB(),
             )
         }
@@ -144,7 +144,7 @@ tasks.register<Test>("isolatedLauncherQualification") {
     classpath = sourceSets["integrationTest"].runtimeClasspath
     useJUnitPlatform()
     filter {
-        includeTestsMatching("io.mazewall.portal.PortalIsolatedLauncherQualificationTest")
+        includeTestsMatching("dev.mazewall.portal.PortalIsolatedLauncherQualificationTest")
     }
     jvmArgs(
         "--enable-native-access=ALL-UNNAMED",
@@ -186,36 +186,36 @@ dependencies {
 pitest {
     targetClasses.set(
         setOf(
-            "io.mazewall.portal.spi.PortalFrame*",
-            "io.mazewall.portal.spi.PortalKind*",
-            "io.mazewall.portal.wire.PortalMethod*",
-            "io.mazewall.portal.wire.PortalCodec*",
-            "io.mazewall.portal.internal.PortalBrokerCallMachine*",
-            "io.mazewall.portal.internal.PortalIsolatedLauncherSessionMachine*",
-            "io.mazewall.portal.spi.ProcessBrokerLifecycle*",
-            "io.mazewall.portal.spi.PortalGrantTransfer*",
-            "io.mazewall.portal.PortalGrantRoots*",
-            "io.mazewall.portal.wire.PortalReplyBudget*",
-            "io.mazewall.portal.internal.PortalRequestByteBudget*",
-            "io.mazewall.portal.internal.RestartBudgetWindow*",
-            "io.mazewall.portal.internal.PortalCallAdmission*",
-            "io.mazewall.portal.internal.PortalStatefulInvocationGate*",
-            "io.mazewall.portal.spi.PosixPathTrust*",
-            "io.mazewall.portal.spi.WorkerBundleIntegrity*",
-            "io.mazewall.portal.spi.RawPortalClasspathValidation*",
-            "io.mazewall.portal.spi.PortalParentAuthorization*",
+            "dev.mazewall.portal.spi.PortalFrame*",
+            "dev.mazewall.portal.spi.PortalKind*",
+            "dev.mazewall.portal.wire.PortalMethod*",
+            "dev.mazewall.portal.wire.PortalCodec*",
+            "dev.mazewall.portal.internal.PortalBrokerCallMachine*",
+            "dev.mazewall.portal.internal.PortalIsolatedLauncherSessionMachine*",
+            "dev.mazewall.portal.spi.ProcessBrokerLifecycle*",
+            "dev.mazewall.portal.spi.PortalGrantTransfer*",
+            "dev.mazewall.portal.PortalGrantRoots*",
+            "dev.mazewall.portal.wire.PortalReplyBudget*",
+            "dev.mazewall.portal.internal.PortalRequestByteBudget*",
+            "dev.mazewall.portal.internal.RestartBudgetWindow*",
+            "dev.mazewall.portal.internal.PortalCallAdmission*",
+            "dev.mazewall.portal.internal.PortalStatefulInvocationGate*",
+            "dev.mazewall.portal.spi.PosixPathTrust*",
+            "dev.mazewall.portal.spi.WorkerBundleIntegrity*",
+            "dev.mazewall.portal.spi.RawPortalClasspathValidation*",
+            "dev.mazewall.portal.spi.PortalParentAuthorization*",
         ),
     )
     targetTests.set(
         setOf(
-            "io.mazewall.portal.*",
+            "dev.mazewall.portal.*",
         ),
     )
     excludedTestClasses.set(
         setOf(
-            "io.mazewall.portal.fuzz.*",
-            // Reads -Dio.mazewall.portal.worker.classpath supplied only by tasks.test via CommandLineArgumentProvider.
-            "io.mazewall.portal.PortalPreExecLauncherTest",
+            "dev.mazewall.portal.fuzz.*",
+            // Reads -Ddev.mazewall.portal.worker.classpath supplied only by tasks.test via CommandLineArgumentProvider.
+            "dev.mazewall.portal.PortalPreExecLauncherTest",
         ),
     )
     timeoutConstInMillis.set(2000)

@@ -1,4 +1,4 @@
-package io.mazewall.ffi.internal;
+package dev.mazewall.ffi.internal;
 
 import java.lang.instrument.Instrumentation;
 import java.time.Duration;
@@ -40,7 +40,7 @@ public final class LiveRetransformAgent {
     public static ControllerHandle startRetransformController(Class<?> target) {
         Objects.requireNonNull(target, "target");
         String name = target.getName();
-        if (name.equals("io.mazewall.ffi.internal.LiveStackBootstrap")
+        if (name.equals("dev.mazewall.ffi.internal.LiveStackBootstrap")
                 || name.equals("sun.nio.fs.UnixNativeDispatcher")) {
             throw new IllegalArgumentException("Refusing protected target class: " + name);
         }

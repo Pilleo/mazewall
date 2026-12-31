@@ -1,11 +1,11 @@
-module io.mazewall.portal.worker {
+module dev.mazewall.portal.worker {
     requires transitive kotlin.stdlib;
-    requires transitive io.mazewall.portal.runtime;
-    requires io.mazewall.platform;
-    requires io.mazewall.enforcer;
+    requires transitive dev.mazewall.portal.runtime;
+    requires dev.mazewall.platform;
+    requires dev.mazewall.enforcer;
     requires static java.logging;
 
-    uses io.mazewall.portal.worker.NativeIsolateExecutor;
+    uses dev.mazewall.portal.worker.NativeIsolateExecutor;
 
-    exports io.mazewall.portal.worker;
+    exports dev.mazewall.portal.worker;
 }

@@ -1,30 +1,30 @@
 package consumer;
 
-import io.mazewall.enforcer.api.ArgSlot;
-import io.mazewall.enforcer.api.ContainmentViolationDetector;
-import io.mazewall.enforcer.api.ContainmentViolationEvidence;
-import io.mazewall.enforcer.api.ContainmentViolationException;
-import io.mazewall.enforcer.api.MazewallProcess;
-import io.mazewall.enforcer.api.Policy;
-import io.mazewall.enforcer.api.PolicyScope;
-import io.mazewall.enforcer.api.PolicyState;
-import io.mazewall.enforcer.api.ProcAccess;
-import io.mazewall.enforcer.api.ProcessDegradedPolicy;
-import io.mazewall.enforcer.api.ProcessLockdown;
-import io.mazewall.enforcer.api.ProcessNetworkPolicy;
-import io.mazewall.enforcer.api.ProcessPolicyBuilder;
-import io.mazewall.enforcer.api.ProcessSandboxSpec;
-import io.mazewall.enforcer.api.SandboxedProcess;
-import io.mazewall.enforcer.api.SealedCommandTemplate;
-import io.mazewall.enforcer.api.SubprocessChannel;
-import io.mazewall.enforcer.api.WorkerPolicyBuilder;
-import io.mazewall.enforcer.api.execution.DomainLimits;
-import io.mazewall.enforcer.api.execution.InProcessDomain;
-import io.mazewall.enforcer.api.execution.InvocationContextBridge;
-import io.mazewall.enforcer.api.execution.InvocationContextSnapshot;
-import io.mazewall.enforcer.api.execution.InvocationEvidence;
-import io.mazewall.enforcer.api.execution.ManagedRuntime;
-import io.mazewall.platform.syscall.Syscall;
+import dev.mazewall.enforcer.api.ArgSlot;
+import dev.mazewall.enforcer.api.ContainmentViolationDetector;
+import dev.mazewall.enforcer.api.ContainmentViolationEvidence;
+import dev.mazewall.enforcer.api.ContainmentViolationException;
+import dev.mazewall.enforcer.api.MazewallProcess;
+import dev.mazewall.enforcer.api.Policy;
+import dev.mazewall.enforcer.api.PolicyScope;
+import dev.mazewall.enforcer.api.PolicyState;
+import dev.mazewall.enforcer.api.ProcAccess;
+import dev.mazewall.enforcer.api.ProcessDegradedPolicy;
+import dev.mazewall.enforcer.api.ProcessLockdown;
+import dev.mazewall.enforcer.api.ProcessNetworkPolicy;
+import dev.mazewall.enforcer.api.ProcessPolicyBuilder;
+import dev.mazewall.enforcer.api.ProcessSandboxSpec;
+import dev.mazewall.enforcer.api.SandboxedProcess;
+import dev.mazewall.enforcer.api.SealedCommandTemplate;
+import dev.mazewall.enforcer.api.SubprocessChannel;
+import dev.mazewall.enforcer.api.WorkerPolicyBuilder;
+import dev.mazewall.enforcer.api.execution.DomainLimits;
+import dev.mazewall.enforcer.api.execution.InProcessDomain;
+import dev.mazewall.enforcer.api.execution.InvocationContextBridge;
+import dev.mazewall.enforcer.api.execution.InvocationContextSnapshot;
+import dev.mazewall.enforcer.api.execution.InvocationEvidence;
+import dev.mazewall.enforcer.api.execution.ManagedRuntime;
+import dev.mazewall.platform.syscall.Syscall;
 import java.io.IOException;
 import java.lang.classfile.Attributes;
 import java.lang.classfile.ClassFile;
@@ -160,7 +160,7 @@ public final class JavaApiConsumer {
             classModel.findAttribute(Attributes.runtimeVisibleAnnotations())
                 .ifPresent(attr -> attr.annotations().forEach(a -> annotations.add(a.className().stringValue())));
             if (!annotations.contains("Lorg/jetbrains/annotations/ApiStatus$Experimental;")
-                    || !annotations.contains("Lio/mazewall/enforcer/api/MazewallExperimental;")) {
+                    || !annotations.contains("Ldev/mazewall/enforcer/api/MazewallExperimental;")) {
                 throw new AssertionError("Missing experimental bytecode annotations on " + resourceName + ": " + annotations);
             }
         }

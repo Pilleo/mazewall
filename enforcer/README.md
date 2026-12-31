@@ -28,7 +28,7 @@ including when its return value is ignored:
 
 <!-- consumer: enforcer-policy -->
 ```kotlin
-import io.mazewall.enforcer.api.WorkerPolicyBuilder
+import dev.mazewall.enforcer.api.WorkerPolicyBuilder
 
 fun operationPolicy() = run {
     val worker = WorkerPolicyBuilder.denyList()
@@ -50,8 +50,8 @@ Worker filesystem intent can also be assigned explicitly:
 
 <!-- consumer: enforcer-deny-all -->
 ```kotlin
-import io.mazewall.enforcer.api.FileSystemPolicy
-import io.mazewall.enforcer.api.WorkerPolicyBuilder
+import dev.mazewall.enforcer.api.FileSystemPolicy
+import dev.mazewall.enforcer.api.WorkerPolicyBuilder
 
 fun denyAllFilesystem() = WorkerPolicyBuilder.denyList()
     .filesystem(FileSystemPolicy.DenyAll)
@@ -82,9 +82,9 @@ For architectural details and BPF invariants, see [docs/architecture/enforcer-bp
 
 ## Source tree
 
-Public entry points live in [the Enforcer API package](src/main/kotlin/io/mazewall/enforcer/api).
-Use `ProcessLockdown.install` / `ProcessLockdown.builder` for a process startup baseline and `ManagedRuntime` with `InProcessDomain.call` for owned synchronous operations. For external subprocesses, use `MazewallProcess` (`AutoCloseable` `SandboxedProcess`) or pre-lockdown `SealedProcessSpawner` (`ArgSlot.bind`). For classifying blocked operations, use `ContainmentViolationDetector`. Advanced manual installation uses `ContainedExecutors`. The [engine](src/main/kotlin/io/mazewall/enforcer/engine),
-[Seccomp](src/main/kotlin/io/mazewall/seccomp), and [Landlock](src/main/kotlin/io/mazewall/landlock)
+Public entry points live in [the Enforcer API package](src/main/kotlin/dev/mazewall/enforcer/api).
+Use `ProcessLockdown.install` / `ProcessLockdown.builder` for a process startup baseline and `ManagedRuntime` with `InProcessDomain.call` for owned synchronous operations. For external subprocesses, use `MazewallProcess` (`AutoCloseable` `SandboxedProcess`) or pre-lockdown `SealedProcessSpawner` (`ArgSlot.bind`). For classifying blocked operations, use `ContainmentViolationDetector`. Advanced manual installation uses `ContainedExecutors`. The [engine](src/main/kotlin/dev/mazewall/enforcer/engine),
+[Seccomp](src/main/kotlin/dev/mazewall/seccomp), and [Landlock](src/main/kotlin/dev/mazewall/landlock)
 packages implement policy planning and enforcement. Native layouts, downcalls,
 and syscall metadata live in [Platform](../platform).
 
@@ -104,7 +104,7 @@ For the Enforcer preview on Linux x86-64 with HotSpot JDK 25, call
 Enable native access with `--enable-native-access=ALL-UNNAMED` for classpath use.
 
 ```java
-import io.mazewall.enforcer.api.ProcessLockdown;
+import dev.mazewall.enforcer.api.ProcessLockdown;
 
 var receipt = ProcessLockdown.install(ProcessLockdown.Preset.MAZEWALL);
 System.out.println(receipt.getFilterDepth());
@@ -233,11 +233,11 @@ installation before readiness. Worker count and logical admission are finite.
 
 <!-- consumer: enforcer-owned -->
 ```kotlin
-import io.mazewall.enforcer.api.ProcessLockdown
-import io.mazewall.enforcer.api.WorkerPolicyBuilder
-import io.mazewall.enforcer.api.execution.DomainLimits
-import io.mazewall.enforcer.api.execution.InProcessDomain
-import io.mazewall.enforcer.api.execution.ManagedRuntime
+import dev.mazewall.enforcer.api.ProcessLockdown
+import dev.mazewall.enforcer.api.WorkerPolicyBuilder
+import dev.mazewall.enforcer.api.execution.DomainLimits
+import dev.mazewall.enforcer.api.execution.InProcessDomain
+import dev.mazewall.enforcer.api.execution.ManagedRuntime
 import java.time.Duration
 import java.util.concurrent.Callable
 
@@ -273,9 +273,9 @@ For explicit caller waiting and retirement, keep the actual invocation handle:
 
 <!-- consumer: enforcer-invocation -->
 ```kotlin
-import io.mazewall.enforcer.api.execution.DrainReport
-import io.mazewall.enforcer.api.execution.InProcessDomain
-import io.mazewall.enforcer.api.execution.ManagedRuntime
+import dev.mazewall.enforcer.api.execution.DrainReport
+import dev.mazewall.enforcer.api.execution.InProcessDomain
+import dev.mazewall.enforcer.api.execution.ManagedRuntime
 import java.time.Duration
 import java.util.concurrent.Callable
 import java.util.concurrent.TimeUnit

@@ -250,11 +250,11 @@ bool parse_manifest_v2(const std::vector<std::vector<std::string>>& rows, std::s
     }
     if (cp_count < 1) return false;
     constexpr std::array<std::pair<std::string_view, std::string_view>, 5> core_witnesses{{
-        {"io.mazewall.ffi.internal.LiveStackBootstrap", "helper"},
-        {"io.mazewall.ffi.internal.ProductionDeploymentVerifier", "helper"},
-        {"io.mazewall.ffi.internal.RealNativeStackContexts", "helper"},
-        {"io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap", "enforcer"},
-        {"io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrapKt", "enforcer"}}};
+        {"dev.mazewall.ffi.internal.LiveStackBootstrap", "helper"},
+        {"dev.mazewall.ffi.internal.ProductionDeploymentVerifier", "helper"},
+        {"dev.mazewall.ffi.internal.RealNativeStackContexts", "helper"},
+        {"dev.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap", "enforcer"},
+        {"dev.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrapKt", "enforcer"}}};
     std::map<std::string, std::string> seen_witnesses;
     std::size_t witness_count = 0;
     while (pos < rows.size() && rows[pos][0] == "WITNESS") {

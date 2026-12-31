@@ -1,27 +1,27 @@
-import io.mazewall.build.configureJpmsModule
+import dev.mazewall.build.configureJpmsModule
 
 plugins {
     id("mazewall.quality-conventions")
     id("mazewall.publishing-conventions")
 }
 
-// Distinct internal Gradle group prevents (group, project.name) collision with root :testing ("io.mazewall:testing")
-// while MavenPublication pins published coordinates to io.mazewall:portals-testing.
-group = "io.mazewall.portal"
+// Distinct internal Gradle group prevents (group, project.name) collision with root :testing ("dev.mazewall:testing")
+// while MavenPublication pins published coordinates to dev.mazewall:portals-testing.
+group = "dev.mazewall.portal"
 
 description = "Test-only in-memory loopback harness for Mazewall Portal contracts (never bundled in production runtimes)"
 
 publishing {
     publications {
         create<MavenPublication>("mavenJava") {
-            groupId = "io.mazewall"
+            groupId = "dev.mazewall"
             artifactId = "portals-${project.name}"
             from(components["java"])
         }
     }
 }
 
-configureJpmsModule("io.mazewall.portal.testing")
+configureJpmsModule("dev.mazewall.portal.testing")
 
 kotlin {
     explicitApi()
@@ -30,7 +30,7 @@ kotlin {
     abiValidation {
         filters {
             exclude {
-                annotatedWith.add("io.mazewall.platform.lifecycle.MazewallInternal")
+                annotatedWith.add("dev.mazewall.platform.lifecycle.MazewallInternal")
             }
         }
     }

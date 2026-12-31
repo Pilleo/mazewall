@@ -1,13 +1,13 @@
 ---
 status: proposal
-owner_packages: ["io.mazewall.enforcer.api", "io.mazewall.platform"]
+owner_packages: ["dev.mazewall.enforcer.api", "dev.mazewall.platform"]
 last_verified: 2026-12-18
 ---
 
 # Design Document: Opt-In Sealed Binary-Catalog Spawner (`SealedProcessSpawner`)
 
 * **Status:** Implemented Experimental (Track 2C Architecture; Zone 0 Hostile Review Applied)
-* **Target Modules:** `:platform` (internal `SOCK_SEQPACKET` + multi-FD `SCM_RIGHTS`, `PR_{GET,SET}_DUMPABLE`, `FdEpoch.withLiveDescriptors`), `:enforcer` (`io.mazewall.enforcer.api` experimental public API + `io.mazewall.enforcer.subprocess` pure-JVM helper and host proxy)
+* **Target Modules:** `:platform` (internal `SOCK_SEQPACKET` + multi-FD `SCM_RIGHTS`, `PR_{GET,SET}_DUMPABLE`, `FdEpoch.withLiveDescriptors`), `:enforcer` (`dev.mazewall.enforcer.api` experimental public API + `dev.mazewall.enforcer.subprocess` pure-JVM helper and host proxy)
 * **Target Runtime:** Linux 5.13+ (`x86_64`, `aarch64`), JDK 25+ (`--release 25`), zero breaking changes to `ProcessLockdown` or `MazewallProcess`
 
 ---
@@ -26,7 +26,7 @@ By default, Tier 1 `ProcessLockdown.install(...)` leaves **zero process-creation
 ## 2. Locked Zone 0 Architectural Decisions (ADRs)
 
 ### ADR-1: Pure-JVM Helper (`-Xint`) Over Private `AF_UNIX` `SOCK_SEQPACKET` (FD 3)
-- **v1 Runtime Choice:** Spawn one pure-JVM child helper (`SealedSpawnerMain` inside `io.mazewall.enforcer.subprocess`) via `:platform`'s `SubprocessSpawnHelper` (`posix_spawn` + `Dup2Binding` to FD `3` + `ChildCloseStrategy.CloseFrom(4)` / `CloseRangeUnshare(4)`, never `BEST_EFFORT_LINUX` `/proc/self/fd`), keeping the binary `SOCK_SEQPACKET` wire protocol internal so a static native binary can replace the helper later without breaking public API.
+- **v1 Runtime Choice:** Spawn one pure-JVM child helper (`SealedSpawnerMain` inside `dev.mazewall.enforcer.subprocess`) via `:platform`'s `SubprocessSpawnHelper` (`posix_spawn` + `Dup2Binding` to FD `3` + `ChildCloseStrategy.CloseFrom(4)` / `CloseRangeUnshare(4)`, never `BEST_EFFORT_LINUX` `/proc/self/fd`), keeping the binary `SOCK_SEQPACKET` wire protocol internal so a static native binary can replace the helper later without breaking public API.
 - **Helper JVM Hardening:** Launch with `-Xint` (interpreted mode: eliminates C1/C2 JIT threads, shrinks RSS, and enables `allowMmapExec = false` W^X in the helper's own Seccomp ceiling), `-XX:+UseSerialGC`, `-Xms8m`, `-Xmx32m`, `-XX:ActiveProcessorCount=1`, `-XX:+ExitOnOutOfMemoryError`, `-XX:+DisableAttachMechanism`, `-XX:-EnableDynamicAgentLoading`, `-XX:-UsePerfData`, `-XX:-UseContainerSupport`, `workingDir = /`, scrubbed `envp` (stripping `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS`, and credentials), stdin/stdout redirected to `/dev/null`, and bounded stderr drain.
 - **Minimal Trusted Classpath Resolution:** Resolve the helper runtime closure from `ProtectionDomain.codeSource.location` anchors (`:enforcer`, `:platform`, `kotlin-stdlib` — zero `kotlinx-serialization` dependency over binary `SOCK_SEQPACKET`, zero full host `java.class.path`), plus an optional `Builder.helperClasspath(List<Path>)` override. Unextracted `jar:nested:...` Spring Boot Fat-JAR layouts without an explicit `helperClasspath` or supported launcher fail closed at `open()`.
 

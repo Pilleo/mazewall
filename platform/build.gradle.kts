@@ -1,5 +1,5 @@
-import io.mazewall.build.configureJpmsModule
-import io.mazewall.build.registerKernelSourceSet
+import dev.mazewall.build.configureJpmsModule
+import dev.mazewall.build.registerKernelSourceSet
 import java.math.BigDecimal
 
 plugins {
@@ -16,7 +16,7 @@ publishing {
     }
 }
 
-configureJpmsModule("io.mazewall.platform")
+configureJpmsModule("dev.mazewall.platform")
 
 kotlin {
     jvmToolchain(25)
@@ -25,14 +25,14 @@ kotlin {
     abiValidation {
         filters {
             exclude {
-                annotatedWith.add("io.mazewall.platform.lifecycle.MazewallInternal")
+                annotatedWith.add("dev.mazewall.platform.lifecycle.MazewallInternal")
                 byNames.addAll(
-                    "io.mazewall.ffi.**",
-                    "io.mazewall.platform.engine.**",
-                    "io.mazewall.platform.socket.**",
-                    "io.mazewall.platform.daemon.**",
-                    "io.mazewall.platform.seccomp.**",
-                    "io.mazewall.platform.subprocess.**",
+                    "dev.mazewall.ffi.**",
+                    "dev.mazewall.platform.engine.**",
+                    "dev.mazewall.platform.socket.**",
+                    "dev.mazewall.platform.daemon.**",
+                    "dev.mazewall.platform.seccomp.**",
+                    "dev.mazewall.platform.subprocess.**",
                 )
             }
         }
@@ -63,7 +63,7 @@ val compileCAbiOracle =
         inputs.file(includeDir.file("live_stack_match_abi.h"))
         inputs.property(
             "preprocessedHostAbiFingerprint",
-            providers.of(io.mazewall.build.CAbiOracleFingerprint::class.java) {
+            providers.of(dev.mazewall.build.CAbiOracleFingerprint::class.java) {
                 parameters.sourceFile.set(sourceFile)
                 parameters.includeDirectory.set(includeDir)
             },
@@ -128,20 +128,20 @@ dependencies {
 pitest {
     targetClasses.set(
         setOf(
-            "io.mazewall.platform.daemon.UnixListenDaemonMachine*",
-            "io.mazewall.ffi.networking.SeccompConnectionMachine*",
-            "io.mazewall.platform.fd.ResourceRetirement*",
-            "io.mazewall.platform.seccomp.BpfSimulator*",
-            "io.mazewall.platform.seccomp.UserNotifValidation*",
-            "io.mazewall.platform.seccomp.UserNotifReply*",
-            "io.mazewall.platform.socket.BoundedWireReader*",
-            "io.mazewall.platform.socket.BoundedWireWriter*",
-            "io.mazewall.platform.socket.StrictUtf8*",
-            "io.mazewall.platform.lifecycle.PathNormalizer*",
-            "io.mazewall.platform.lifecycle.SandboxedPath*",
-            "io.mazewall.platform.subprocess.ElfInterpreterParser*",
-            "io.mazewall.platform.subprocess.SubprocessFileActionsPlan*",
-            "io.mazewall.ffi.internal.LiveStackProtocolCodec*",
+            "dev.mazewall.platform.daemon.UnixListenDaemonMachine*",
+            "dev.mazewall.ffi.networking.SeccompConnectionMachine*",
+            "dev.mazewall.platform.fd.ResourceRetirement*",
+            "dev.mazewall.platform.seccomp.BpfSimulator*",
+            "dev.mazewall.platform.seccomp.UserNotifValidation*",
+            "dev.mazewall.platform.seccomp.UserNotifReply*",
+            "dev.mazewall.platform.socket.BoundedWireReader*",
+            "dev.mazewall.platform.socket.BoundedWireWriter*",
+            "dev.mazewall.platform.socket.StrictUtf8*",
+            "dev.mazewall.platform.lifecycle.PathNormalizer*",
+            "dev.mazewall.platform.lifecycle.SandboxedPath*",
+            "dev.mazewall.platform.subprocess.ElfInterpreterParser*",
+            "dev.mazewall.platform.subprocess.SubprocessFileActionsPlan*",
+            "dev.mazewall.ffi.internal.LiveStackProtocolCodec*",
         ),
     )
     // Kotlin inserts this non-null check for AtomicReference.get(); stateRef's
@@ -150,7 +150,7 @@ pitest {
     // Unit-returning cleanup/rollback lambdas discard their return value, so
     // PIT's "replace return value with null" mutant is observationally equivalent.
     excludedMethods.addAll(
-        "apply\\${'$'}io_mazewall_platform",
+        "apply\\${'$'}dev_mazewall_platform",
         "*applyOrClose*lambda*1",
         "*applyOrRetire*lambda*1",
         "*runWithRollback*lambda*0",
@@ -159,20 +159,20 @@ pitest {
     )
     targetTests.set(
         setOf(
-            "io.mazewall.platform.daemon.UnixListenDaemonMachineTest",
-            "io.mazewall.ffi.networking.SeccompConnectionMachineTest",
-            "io.mazewall.platform.fd.ResourceRetirementTest",
-            "io.mazewall.platform.seccomp.BpfSimulatorTest",
-            "io.mazewall.platform.seccomp.UserNotifValidationTest",
-            "io.mazewall.platform.seccomp.UserNotifSharedTest",
-            "io.mazewall.platform.socket.BoundedWireCodecTest",
-            "io.mazewall.platform.lifecycle.PathNormalizerSymlinkTest",
-            "io.mazewall.platform.lifecycle.PathNormalizerToctouTest",
-            "io.mazewall.platform.lifecycle.SandboxedPathContainmentTest",
-            "io.mazewall.platform.subprocess.ElfInterpreterParserTest",
-            "io.mazewall.platform.subprocess.SubprocessFdPlanTest",
-            "io.mazewall.ffi.internal.LiveStackProtocolCodecTest",
-            "io.mazewall.ffi.internal.LiveStackProtocolCodecPitestTest",
+            "dev.mazewall.platform.daemon.UnixListenDaemonMachineTest",
+            "dev.mazewall.ffi.networking.SeccompConnectionMachineTest",
+            "dev.mazewall.platform.fd.ResourceRetirementTest",
+            "dev.mazewall.platform.seccomp.BpfSimulatorTest",
+            "dev.mazewall.platform.seccomp.UserNotifValidationTest",
+            "dev.mazewall.platform.seccomp.UserNotifSharedTest",
+            "dev.mazewall.platform.socket.BoundedWireCodecTest",
+            "dev.mazewall.platform.lifecycle.PathNormalizerSymlinkTest",
+            "dev.mazewall.platform.lifecycle.PathNormalizerToctouTest",
+            "dev.mazewall.platform.lifecycle.SandboxedPathContainmentTest",
+            "dev.mazewall.platform.subprocess.ElfInterpreterParserTest",
+            "dev.mazewall.platform.subprocess.SubprocessFdPlanTest",
+            "dev.mazewall.ffi.internal.LiveStackProtocolCodecTest",
+            "dev.mazewall.ffi.internal.LiveStackProtocolCodecPitestTest",
         ),
     )
     timeoutConstInMillis.set(2000)

@@ -1,9 +1,9 @@
 package consumer
 
-import io.mazewall.profiler.api.BillOfBehavior
-import io.mazewall.profiler.api.IncompleteProfileException
-import io.mazewall.profiler.api.ProfileDocument
-import io.mazewall.profiler.api.ProfilingResult
+import dev.mazewall.profiler.api.BillOfBehavior
+import dev.mazewall.profiler.api.IncompleteProfileException
+import dev.mazewall.profiler.api.ProfileDocument
+import dev.mazewall.profiler.api.ProfilingResult
 import recipes.convertProfile
 
 fun main() {

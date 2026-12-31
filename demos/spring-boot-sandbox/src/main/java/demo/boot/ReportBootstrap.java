@@ -1,8 +1,8 @@
 package demo.boot;
 
-import io.mazewall.enforcer.api.*;
-import io.mazewall.enforcer.api.execution.*;
-import io.mazewall.spring.*;
+import dev.mazewall.enforcer.api.*;
+import dev.mazewall.enforcer.api.execution.*;
+import dev.mazewall.spring.*;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;

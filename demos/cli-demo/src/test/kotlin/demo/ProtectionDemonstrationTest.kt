@@ -1,18 +1,18 @@
 package demo
-import io.mazewall.enforcer.api.ContainmentViolationDetector
-import io.mazewall.enforcer.api.ContainmentViolationEvidence
-import io.mazewall.enforcer.api.ContainmentViolationException
-import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.api.ProcessPolicyBuilder
-import io.mazewall.enforcer.api.WorkerPolicyBuilder
-import io.mazewall.enforcer.api.execution.DomainLimits
-import io.mazewall.ffi.NativeConstants
-import io.mazewall.ffi.memory.ConfinedSegment
-import io.mazewall.platform.engine.LinuxNative
-import io.mazewall.platform.lifecycle.MazewallInternal
-import io.mazewall.platform.syscall.Arch
-import io.mazewall.platform.syscall.NativeArg
-import io.mazewall.platform.syscall.Syscall
+import dev.mazewall.enforcer.api.ContainmentViolationDetector
+import dev.mazewall.enforcer.api.ContainmentViolationEvidence
+import dev.mazewall.enforcer.api.ContainmentViolationException
+import dev.mazewall.enforcer.api.Policy
+import dev.mazewall.enforcer.api.ProcessPolicyBuilder
+import dev.mazewall.enforcer.api.WorkerPolicyBuilder
+import dev.mazewall.enforcer.api.execution.DomainLimits
+import dev.mazewall.ffi.NativeConstants
+import dev.mazewall.ffi.memory.ConfinedSegment
+import dev.mazewall.platform.engine.LinuxNative
+import dev.mazewall.platform.lifecycle.MazewallInternal
+import dev.mazewall.platform.syscall.Arch
+import dev.mazewall.platform.syscall.NativeArg
+import dev.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Test
 import java.io.File
 import java.lang.foreign.Arena
@@ -42,13 +42,13 @@ class ProtectionDemonstrationTest {
     fun `Attack 1 - Classic Shell Execution Protected`() {
         val osName = System.getProperty("os.name")
         if (!osName.equals("Linux", ignoreCase = true)) return
-        if (!io.mazewall.enforcer.api.Platform
+        if (!dev.mazewall.enforcer.api.Platform
             .isSupported()
         ) {
                 return
             }
 
-        io.mazewall.enforcer.api.IsolatedProcessTester
+        dev.mazewall.enforcer.api.IsolatedProcessTester
             .runIsolatedMethod(javaClass.name, "protectedShellBody")
     }
 
@@ -72,13 +72,13 @@ class ProtectionDemonstrationTest {
     fun `Attack 2 - Fileless Payload Creation Protected`() {
         val osName = System.getProperty("os.name")
         if (!osName.equals("Linux", ignoreCase = true)) return
-        if (!io.mazewall.enforcer.api.Platform
+        if (!dev.mazewall.enforcer.api.Platform
             .isSupported()
         ) {
                 return
             }
 
-        io.mazewall.enforcer.api.IsolatedProcessTester
+        dev.mazewall.enforcer.api.IsolatedProcessTester
             .runIsolatedMethod(javaClass.name, "protectedMemfdBody")
     }
 
@@ -95,9 +95,9 @@ class ProtectionDemonstrationTest {
                         val res =
                         LinuxNative.raw.syscall(
                             arch[Syscall.MEMFD_CREATE].toLong(),
-                            io.mazewall.platform.syscall.NativeArg
+                            dev.mazewall.platform.syscall.NativeArg
                                 .MemoryArg(ConfinedSegment(name)),
-                            io.mazewall.platform.syscall.NativeArg.NullArg,
+                            dev.mazewall.platform.syscall.NativeArg.NullArg,
                         )
 
                         assertTrue(res is LinuxNative.SyscallResult.Error, "memfd_create should be blocked by NO_EXEC")
@@ -113,13 +113,13 @@ class ProtectionDemonstrationTest {
     fun `Attack 3 - Shellcode and Memory Pivoting Protected`() {
         val osName = System.getProperty("os.name")
         if (!osName.equals("Linux", ignoreCase = true)) return
-        if (!io.mazewall.enforcer.api.Platform
+        if (!dev.mazewall.enforcer.api.Platform
             .isSupported()
         ) {
                 return
             }
 
-        io.mazewall.enforcer.api.IsolatedProcessTester
+        dev.mazewall.enforcer.api.IsolatedProcessTester
             .runIsolatedMethod(javaClass.name, "protectedMappingBody")
     }
 
@@ -135,13 +135,13 @@ class ProtectionDemonstrationTest {
     fun `Attack 4 - Path Traversal Protected`() {
         val osName = System.getProperty("os.name")
         if (!osName.equals("Linux", ignoreCase = true)) return
-        if (!io.mazewall.enforcer.api.Platform
+        if (!dev.mazewall.enforcer.api.Platform
             .isSupported()
         ) {
                 return
             }
 
-        io.mazewall.enforcer.api.IsolatedProcessTester
+        dev.mazewall.enforcer.api.IsolatedProcessTester
             .runIsolatedMethod(javaClass.name, "protectedTraversalBody")
     }
 
@@ -169,13 +169,13 @@ class ProtectionDemonstrationTest {
     fun `Attack 5 - synchronous native open protected`() {
         val osName = System.getProperty("os.name")
         if (!osName.equals("Linux", ignoreCase = true)) return
-        if (!io.mazewall.enforcer.api.Platform
+        if (!dev.mazewall.enforcer.api.Platform
             .isSupported()
         ) {
                 return
             }
 
-        io.mazewall.enforcer.api.IsolatedProcessTester
+        dev.mazewall.enforcer.api.IsolatedProcessTester
             .runIsolatedMethod(javaClass.name, "protectedNativeOpenBody")
     }
 
@@ -192,7 +192,7 @@ class ProtectionDemonstrationTest {
                         val openResult =
                         LinuxNative.fileSystem.open(
                             ConfinedSegment(arena.allocateFrom("/etc/hosts")),
-                            io.mazewall.platform.lifecycle
+                            dev.mazewall.platform.lifecycle
                                 .OpenFlags(0), // O_RDONLY
                         )
 

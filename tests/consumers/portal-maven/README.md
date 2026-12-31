@@ -1,6 +1,6 @@
 # Standalone Maven Portal Consumer Smoke Test
 
-This fixture exercises zero-plugin `Portals.isolate` + `PortalBlob` and the build-agnostic JSR-269 `:portals:processor` (`@PortalContract` / `PortalContractProcessor`) using only published Maven artifacts (`io.mazewall:portals-runtime`, `io.mazewall:portals-worker`, `io.mazewall:portals-processor`).
+This fixture exercises zero-plugin `Portals.isolate` + `PortalBlob` and the build-agnostic JSR-269 `:portals:processor` (`@PortalContract` / `PortalContractProcessor`) using only published Maven artifacts (`dev.mazewall:portals-runtime`, `dev.mazewall:portals-worker`, `dev.mazewall:portals-processor`).
 
 ## Offline CI verification (`consumerCheck`)
 
@@ -17,4 +17,4 @@ With a staged local repository (`-Dmazewall.version=<version>`), compile the con
 mvn -f tests/consumers/portal-maven/pom.xml -Dmazewall.version=0.1.0-ci compile
 ```
 
-`PortalClasspath` automatically resolves the 5 trusted Mazewall worker runtime modules from `io.mazewall:portals-worker` (`runtime` scope) and snapshots/pins the contract code source without any `-D*.workerClasspath` plumbing.
+`PortalClasspath` automatically resolves the 5 trusted Mazewall worker runtime modules from `dev.mazewall:portals-worker` (`runtime` scope) and snapshots/pins the contract code source without any `-D*.workerClasspath` plumbing.
