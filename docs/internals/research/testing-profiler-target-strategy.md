@@ -1,6 +1,6 @@
 # `TestProfiler` Target Strategy & Blind-Spot Routing
 
-Status: research note (`last_verified: 2026-12-29`).
+Status: research note (`last_verified: 2026-12-31`).
 
 This note records where kernel-level `seccomp_unotify` testing (`TestProfiler`) provides unique evidence over bytecode agents, where it hits real kernel observability ceilings, and which peer tools should be recommended instead.
 
@@ -58,7 +58,9 @@ Measured on Linux `7.3.8-x64v3-xanmod1` (`x86_64`, Landlock ABI `11`), glibc `2.
 
 ## Tier 1 & Tier 2 External OSS Bug-Hunting Targets & Recipes
 
-The targets below are **unmeasured, high-probability test recipes** motivated by Wave 5 capabilities (no new benchmark or bug-reproduction claims are made here beyond the verified evidence above). Existing observability ceilings remain unchanged: futex waits omit stacks, `io_uring` SQE/CQE and post-`mmap` page faults remain unobservable, and zero-syscall in-memory races belong in `Lincheck` / `JCStress`.
+> **Executed results (`last_verified: 2026-12-31`):** Tier 1 and Tier 2 recipes below were run live against unmodified Maven Central artifacts on Linux `6.18.65 x86_64` (OpenJDK `25.0.5.1`). See [OSS bug-hunt findings (Tier 1 & Tier 2) & Tier 3 plan](oss-bug-hunt-findings-tier1-tier2.md) for the full bug table (7 reproduced bugs across `modelcontextprotocol/java-sdk`, `redis/lettuce`, and `google/conscrypt`), JFR blind spots (`duckdb_jdbc`, `aws-crt`, `conscrypt`), `:sbob:core` X-Ray matrix, severity triage, zero-Mazewall reproduction matrix, and ranked **Tier 3** next-batch test plan (Top 8 + `httpclient5:5.7` bonus). The recipe tables below remain as the reusable target-class catalog.
+
+Existing observability ceilings remain unchanged: futex waits omit stacks, `io_uring` SQE/CQE and post-`mmap` page faults remain unobservable, and zero-syscall in-memory races belong in `Lincheck` / `JCStress`.
 
 ### Tier 1 — Highest Probability OS-Boundary Bug Classes
 
