@@ -741,12 +741,14 @@ class PortalTwoDomainBoundaryUnitTest {
         val listenCtx = stubContext(3L, Syscall.LISTEN, longArrayOf(0L, 16L, 0L, 0L, 0L, 0L))
         val execCtx = stubContext(4L, Syscall.EXECVE, longArrayOf(0L, 0L, 0L, 0L, 0L, 0L))
         val openCtx = stubContext(5L, Syscall.OPENAT, longArrayOf(0L, 0L, 0L, 0L, 0L, 0L))
+        val externalChildCtx = stubContext(6L, Syscall.BIND, longArrayOf(0L, 0L, 0L, 0L, 0L, 0L), tid = Int.MAX_VALUE)
 
         assertTrue(inspectOrphanFdsForRouting(mmapCtx, classifier).isNotEmpty())
         assertTrue(inspectOrphanFdsForRouting(bindCtx, classifier).isNotEmpty())
         assertTrue(inspectOrphanFdsForRouting(listenCtx, classifier).isNotEmpty())
         assertTrue(inspectOrphanFdsForRouting(execCtx, classifier).isEmpty())
         assertTrue(inspectOrphanFdsForRouting(openCtx, classifier).isEmpty())
+        assertTrue(inspectOrphanFdsForRouting(externalChildCtx, classifier).isEmpty())
     }
 
     private fun diskObs(
@@ -769,11 +771,12 @@ class PortalTwoDomainBoundaryUnitTest {
         notifId: Long,
         syscall: Syscall = Syscall.OPENAT,
         args: LongArray = LongArray(6),
+        tid: Int = ProcessHandle.current().pid().toInt(),
     ): InspectedNotifContext {
         val native = LinuxNative.snapshot()
         return InspectedNotifContext(
             notifId = notifId,
-            tid = 10,
+            tid = tid,
             syscall = syscall,
             syscallNumber = 257,
             args = args,

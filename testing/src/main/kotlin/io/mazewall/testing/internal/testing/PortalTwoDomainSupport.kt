@@ -705,6 +705,7 @@ internal fun inspectOrphanFdsForRouting(
     classifierConfig: FdClassifierConfig,
 ): List<ObservedFdMetadata> =
     when {
+        IoBoundaryEffectRules.isExternalChildProcess(ctx.tid) -> emptyList()
         ctx.syscall in ZeroCopySyscallInspector.PROCESS_EXEC_SYSCALLS -> emptyList()
         ZeroCopySyscallInspector.isZeroCopySyscall(ctx.syscall) ->
             ZeroCopySyscallInspector
