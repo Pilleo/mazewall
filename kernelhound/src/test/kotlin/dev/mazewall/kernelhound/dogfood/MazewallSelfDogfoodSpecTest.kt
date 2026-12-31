@@ -223,7 +223,7 @@ class MazewallSelfDogfoodSpecTest {
     private fun resolveModuleSource(relativeToTestingModule: String): Path {
         val direct = Path.of(relativeToTestingModule)
         if (Files.isRegularFile(direct)) return direct
-        val fromRepoRoot = Path.of("testing").resolve(relativeToTestingModule)
+        val fromRepoRoot = Path.of("kernelhound").resolve(relativeToTestingModule)
         assertTrue(Files.isRegularFile(fromRepoRoot), "Could not locate source file '$relativeToTestingModule'")
         return fromRepoRoot
     }
