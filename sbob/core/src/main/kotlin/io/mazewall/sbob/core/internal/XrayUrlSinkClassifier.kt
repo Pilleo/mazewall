@@ -321,12 +321,14 @@ internal object XrayUrlSinkClassifier {
         hierarchy: HierarchyIndex,
         sliceContext: SliceUrlContext? = null,
         isCondy: Boolean = false,
+        sliceContextProvider: (() -> SliceUrlContext)? = null,
     ): FilterResult {
         if (sinkCallee !in ambiguousUrlReadSinks || JvmEffect.JVM_EFFECT_NET_CONNECT_TCP !in rawEffects) {
             return FilterResult(rawEffects, UrlSinkVerdict.KEEP_NET_CONNECT)
         }
+        val resolvedContext = sliceContext ?: sliceContextProvider?.invoke()
         val verdict =
-            sliceContext?.classifyCaller(caller, isCondy)
+            resolvedContext?.classifyCaller(caller, isCondy)
                 ?: classifyStandalone(caller, hierarchy, isCondy)
         val effects =
             if (verdict == UrlSinkVerdict.KEEP_NET_CONNECT) {

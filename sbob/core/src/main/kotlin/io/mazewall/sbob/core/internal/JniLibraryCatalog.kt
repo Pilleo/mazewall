@@ -384,7 +384,7 @@ internal object JniLibraryCatalog {
     ): Set<JvmEffect> {
         val out = LinkedHashSet<JvmEffect>()
         for (handler in nettySteadyStateHandlers) {
-            if (handler in reachableClasses && hierarchy.modelOf(handler) != null) {
+            if (handler in reachableClasses && hierarchy.hasClass(handler)) {
                 val model = findBuiltinForClass(handler, appClasses, classToLibraryJar)
                 val isVerifiedNio =
                     handler == "io/netty/channel/nio/NioIoHandler" &&

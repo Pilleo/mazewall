@@ -202,8 +202,8 @@ internal object ScopeTargetResolver {
         appIndex: ScopeAppIndex,
     ): Boolean {
         if (sig in passAMethods) return true
-        val methodFlags = hierarchy.findMethod(sig)?.flags()?.flagsMask() ?: 0
-        val ownerFlags = hierarchy.modelOf(sig.owner)?.flags()?.flagsMask() ?: 0
+        val methodFlags = hierarchy.methodFlagsOf(sig) ?: 0
+        val ownerFlags = hierarchy.classFlagsOf(sig.owner) ?: 0
         val isAbstractOrInterface =
             (methodFlags and ClassFile.ACC_ABSTRACT) != 0 || (ownerFlags and ClassFile.ACC_INTERFACE) != 0
         return isAbstractOrInterface &&

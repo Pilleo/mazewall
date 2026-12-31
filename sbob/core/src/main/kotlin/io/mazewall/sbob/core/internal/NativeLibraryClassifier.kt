@@ -99,6 +99,8 @@ internal object NativeLibraryClassifier {
     private val linuxTokenPresentRegex = Regex("""(?:^|[_.-])(?:$LINUX_OS)(?:$|[_.-])""", RegexOption.IGNORE_CASE)
     private val otherOsTokenPresentRegex = Regex("""(?:^|[_.-])(?:$OTHER_OS)(?:$|[_.-])""", RegexOption.IGNORE_CASE)
 
+    internal const val HEADER_PROBE_BYTES = 64 * 1024
+
     /**
      * Returns true if [entryPath] should be classified as a bundled native library by Dependency X-Ray:
      * rejects directories and `.dSYM` bundle paths, then matches cross-platform library filenames OR
@@ -108,9 +110,19 @@ internal object NativeLibraryClassifier {
     fun isXrayNativeLibraryEntry(
         entryPath: String,
         bytes: ByteArray,
+    ): Boolean = isXrayNativeLibraryHeader(entryPath, bytes, bytes.size.toLong())
+
+    /**
+     * Streaming variant of [isXrayNativeLibraryEntry] inspecting up to [headerBytes] against full
+     * entry length [totalSize] so large shared libraries do not require full-entry heap buffering.
+     */
+    fun isXrayNativeLibraryHeader(
+        entryPath: String,
+        headerBytes: ByteArray,
+        totalSize: Long? = headerBytes.size.toLong(),
     ): Boolean =
         !isRejectedPath(entryPath) &&
-            (matchesCrossPlatformName(entryPath.substringAfterLast('/')) || hasSharedLibraryBinaryMagic(entryPath, bytes))
+            (matchesCrossPlatformName(entryPath.substringAfterLast('/')) || hasSharedLibraryBinaryMagic(entryPath, headerBytes, totalSize))
 
     /**
      * Returns true for cross-platform native shared library filenames (`.so`, `.so.<ver>`, `.dll`,
@@ -128,13 +140,18 @@ internal object NativeLibraryClassifier {
     /**
      * Inspects raw header bytes (overflow-safe, zero heap allocations) for ELF32/64 LE+BE `ET_DYN`,
      * PE `IMAGE_FILE_DLL`, Mach-O 32/64 LE+BE `MH_DYLIB`/`MH_BUNDLE`, or Fat Mach-O 32/64 slices.
+     * When [totalSize] is `null` (sequential stream with unknown entry length), upper-bound length
+     * checks are deferred to the probed [bytes] window so Fat Mach-O slices extending past the probe
+     * remain detectable without misclassifying Java `.class` files.
      */
     internal fun hasSharedLibraryBinaryMagic(
         entryPath: String,
         bytes: ByteArray,
+        totalSize: Long? = bytes.size.toLong(),
     ): Boolean =
         bytes.size >= MACHO32_HEADER_SIZE &&
-            (isElfSharedObject(bytes) || isPeDll(bytes) || isMachOSharedLibrary(bytes, entryPath))
+            (totalSize == null || totalSize >= MACHO32_HEADER_SIZE.toLong()) &&
+            (isElfSharedObject(bytes, totalSize) || isPeDll(bytes, totalSize) || isMachOSharedLibrary(bytes, totalSize, entryPath))
 
     private fun isRejectedPath(path: String): Boolean = path.isEmpty() || path.endsWith('/') || isDsymBundlePath(path)
 
@@ -155,12 +172,17 @@ internal object NativeLibraryClassifier {
         return linuxTokenPresentRegex.containsMatchIn(tail) && !otherOsTokenPresentRegex.containsMatchIn(tail)
     }
 
-    private fun isElfSharedObject(bytes: ByteArray): Boolean {
-        if (bytes.size < ELF32_HEADER_SIZE || !hasElfMagic(bytes)) return false
+    private fun isElfSharedObject(
+        bytes: ByteArray,
+        totalSize: Long?,
+    ): Boolean {
+        val fits32 = totalSize == null || totalSize >= ELF32_HEADER_SIZE.toLong()
+        if (bytes.size < ELF32_HEADER_SIZE || !fits32 || !hasElfMagic(bytes)) return false
         val elfClass = bytes[ELF_CLASS_OFFSET].toInt() and BYTE_MASK
         val elfData = bytes[ELF_DATA_OFFSET].toInt() and BYTE_MASK
         val elfVersion = bytes[ELF_VERSION_OFFSET].toInt() and BYTE_MASK
-        val validClass = elfClass == ELFCLASS32 || (elfClass == ELFCLASS64 && bytes.size >= ELF64_HEADER_SIZE)
+        val fits64 = totalSize == null || totalSize >= ELF64_HEADER_SIZE.toLong()
+        val validClass = elfClass == ELFCLASS32 || (elfClass == ELFCLASS64 && bytes.size >= ELF64_HEADER_SIZE && fits64)
         val validData = elfData == ELFDATA2LSB || elfData == ELFDATA2MSB
         val validHeader = validClass && validData && elfVersion == EV_CURRENT
         return validHeader && readElfType(bytes, elfData) == ET_DYN
@@ -177,12 +199,16 @@ internal object NativeLibraryClassifier {
         elfData: Int,
     ): Int = if (elfData == ELFDATA2LSB) readU16Le(bytes, ELF_E_TYPE_OFFSET) else readU16Be(bytes, ELF_E_TYPE_OFFSET)
 
-    private fun isPeDll(bytes: ByteArray): Boolean {
+    private fun isPeDll(
+        bytes: ByteArray,
+        totalSize: Long?,
+    ): Boolean {
         if (bytes.size < PE_DOS_HEADER_MIN_SIZE || bytes[0] != PE_MZ_0 || bytes[1] != PE_MZ_1) return false
         val peOffset = readU32Le(bytes, PE_E_LFANEW_OFFSET)
+        val effectiveLimit = if (totalSize != null) minOf(totalSize, bytes.size.toLong()) else bytes.size.toLong()
         val inBounds =
             peOffset >= PE_DOS_HEADER_MIN_SIZE.toLong() &&
-                peOffset <= bytes.size.toLong() - PE_COFF_HEADER_SIZE.toLong()
+                peOffset <= effectiveLimit - PE_COFF_HEADER_SIZE.toLong()
         if (!inBounds) return false
         val off = peOffset.toInt()
         val hasPeSig =
@@ -195,21 +221,28 @@ internal object NativeLibraryClassifier {
 
     private fun isMachOSharedLibrary(
         bytes: ByteArray,
+        totalSize: Long?,
         entryPath: String,
-    ): Boolean = isSingleArchMachO(bytes, 0, bytes.size) || isFatMachO(bytes, entryPath)
+    ): Boolean = isSingleArchMachO(bytes, 0, totalSize) || isFatMachO(bytes, totalSize, entryPath)
 
     private fun isSingleArchMachO(
         bytes: ByteArray,
         offset: Int,
-        limit: Int,
+        sliceLen: Long?,
     ): Boolean {
-        val sliceLen = limit - offset
-        if (sliceLen < MACHO32_HEADER_SIZE) return false
+        val available = bytes.size - offset
+        if (available < MACHO32_HEADER_SIZE || (sliceLen != null && sliceLen < MACHO32_HEADER_SIZE.toLong())) return false
         return when (readU32Be(bytes, offset)) {
             MH_MAGIC_BE -> isMachOFiletype(bytes, offset, bigEndian = true)
             MH_CIGAM_LE -> isMachOFiletype(bytes, offset, bigEndian = false)
-            MH_MAGIC_64_BE -> sliceLen >= MACHO64_HEADER_SIZE && isMachOFiletype(bytes, offset, bigEndian = true)
-            MH_CIGAM_64_LE -> sliceLen >= MACHO64_HEADER_SIZE && isMachOFiletype(bytes, offset, bigEndian = false)
+            MH_MAGIC_64_BE ->
+                available >= MACHO64_HEADER_SIZE &&
+                    (sliceLen == null || sliceLen >= MACHO64_HEADER_SIZE.toLong()) &&
+                    isMachOFiletype(bytes, offset, bigEndian = true)
+            MH_CIGAM_64_LE ->
+                available >= MACHO64_HEADER_SIZE &&
+                    (sliceLen == null || sliceLen >= MACHO64_HEADER_SIZE.toLong()) &&
+                    isMachOFiletype(bytes, offset, bigEndian = false)
             else -> false
         }
     }
@@ -226,6 +259,7 @@ internal object NativeLibraryClassifier {
 
     private fun isFatMachO(
         bytes: ByteArray,
+        totalSize: Long?,
         entryPath: String,
     ): Boolean {
         if (entryPath.endsWith(".class", ignoreCase = true)) return false
@@ -236,17 +270,19 @@ internal object NativeLibraryClassifier {
         val isFat64 = magic == FAT_MAGIC_64
         val entrySize = if (isFat64) FAT64_ARCH_SIZE else FAT32_ARCH_SIZE
         val headerEnd = FAT_HEADER_SIZE.toLong() + nfatArch * entrySize.toLong()
-        return headerEnd <= bytes.size.toLong() && hasMatchingFatSlice(bytes, nfatArch.toInt(), entrySize, headerEnd, isFat64)
+        return headerEnd <= bytes.size.toLong() &&
+            (totalSize == null || headerEnd <= totalSize) &&
+            hasMatchingFatSlice(bytes, totalSize, nfatArch.toInt(), entrySize, headerEnd, isFat64)
     }
 
     private fun hasMatchingFatSlice(
         bytes: ByteArray,
+        totalSize: Long?,
         archCount: Int,
         entrySize: Int,
         headerEnd: Long,
         isFat64: Boolean,
     ): Boolean {
-        val totalSize = bytes.size.toLong()
         for (i in 0 until archCount) {
             val entryOff = FAT_HEADER_SIZE + i * entrySize
             val sliceOffset =
@@ -254,7 +290,8 @@ internal object NativeLibraryClassifier {
             val sliceSize =
                 if (isFat64) readI64Be(bytes, entryOff + FAT64_ARCH_SIZE_FIELD) else readU32Be(bytes, entryOff + FAT32_ARCH_SIZE_FIELD)
             if (isValidSliceRange(sliceOffset, sliceSize, headerEnd, totalSize) &&
-                isSingleArchMachO(bytes, sliceOffset.toInt(), (sliceOffset + sliceSize).toInt())
+                sliceOffset <= bytes.size.toLong() - MACHO32_HEADER_SIZE.toLong() &&
+                isSingleArchMachO(bytes, sliceOffset.toInt(), sliceSize)
             ) {
                 return true
             }
@@ -266,12 +303,11 @@ internal object NativeLibraryClassifier {
         sliceOffset: Long,
         sliceSize: Long,
         headerEnd: Long,
-        totalSize: Long,
+        totalSize: Long?,
     ): Boolean =
         sliceOffset >= headerEnd &&
             sliceSize >= MACHO32_HEADER_SIZE.toLong() &&
-            sliceOffset <= totalSize &&
-            sliceSize <= totalSize - sliceOffset
+            (totalSize == null || (sliceOffset <= totalSize && sliceSize <= totalSize - sliceOffset))
 
     private fun readU16Le(
         bytes: ByteArray,

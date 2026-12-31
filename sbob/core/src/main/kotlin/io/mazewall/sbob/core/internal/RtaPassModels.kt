@@ -84,7 +84,7 @@ internal fun seedVirtualRoot(
     dispatch: (String, MethodSignature, MethodSignature?) -> Unit,
 ) {
     val resolved = hierarchy.resolveMethodHierarchy(root.owner, root.name, root.descriptor)
-    val flags = hierarchy.findMethod(resolved ?: root)?.flags()?.flagsMask() ?: 0
+    val flags = hierarchy.methodFlagsOf(resolved ?: root) ?: 0
     enqueue(resolved ?: root, null)
     if (resolved != null && resolved != root && recordGraphDetails) {
         callEdges.computeIfAbsent(root) { LinkedHashSet() }.add(resolved)
@@ -260,7 +260,7 @@ internal object RtaPassHelpers {
         enqueue: (String) -> Unit,
     ) {
         for (name in names) {
-            if (hierarchy.modelOf(name) != null) enqueue(name)
+            if (hierarchy.hasClass(name)) enqueue(name)
         }
     }
 
@@ -298,8 +298,7 @@ internal object RtaPassHelpers {
         var cur: String? = startClass
         val seen = HashSet<String>()
         while (cur != null && cur in excluded && seen.add(cur)) {
-            val sup = hierarchy.modelOf(cur)?.superclass()
-            cur = sup?.orElse(null)?.asInternalName()
+            cur = hierarchy.superNameOf(cur)
         }
         return cur?.takeIf { it != "java/lang/Object" && it != rootOwner && it !in excluded }
     }
@@ -419,7 +418,7 @@ internal object RtaPassHelpers {
         enqueue: (MethodSignature) -> Unit,
     ) {
         for (target in targets) {
-            if (hierarchy.modelOf(target) == null) continue
+            if (!hierarchy.hasClass(target)) continue
             enqueuePerClassSerializationHooks(target, hierarchy, enqueue)
             for ((name, desc) in virtualSerializationHooks) {
                 hierarchy.resolveMethodHierarchy(target, name, desc)?.let(enqueue)
@@ -435,12 +434,12 @@ internal object RtaPassHelpers {
         var cur: String? = target
         val seen = HashSet<String>()
         while (cur != null && seen.add(cur)) {
-            val model = hierarchy.modelOf(cur) ?: break
+            if (!hierarchy.hasClass(cur)) break
             for ((name, desc) in perClassSerializationHooks) {
                 val sig = MethodSignature(cur, name, desc)
-                if (hierarchy.findMethod(sig) != null) enqueue(sig)
+                if (hierarchy.methodFlagsOf(sig) != null) enqueue(sig)
             }
-            cur = model.superclass().map { it.asInternalName() }.orElse(null)
+            cur = hierarchy.superNameOf(cur)
         }
     }
 

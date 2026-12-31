@@ -172,10 +172,7 @@ internal class RtaInvocationDispatcher(
         caller: MethodSignature?,
         excludedSubtypes: Set<String> = emptySet(),
     ) {
-        val directFlags = runner.hierarchy
-            .findMethod(callee)
-            ?.flags()
-            ?.flagsMask() ?: 0
+        val directFlags = runner.hierarchy.methodFlagsOf(callee) ?: 0
         if ((directFlags and ClassFile.ACC_PRIVATE) != 0) {
             // JEP 181 / JVMS §5.4.3.3: invokevirtual on a private method binds directly to callee.
             runner.enqueueMethod(callee, caller)
@@ -209,17 +206,12 @@ internal class RtaInvocationDispatcher(
             if (runner.recordGraphDetails) runner.callEdges.recordDispatchEdge(declared, resolved)
             runner.enqueueMethod(resolved, waitCaller)
         }
-        val resolvedModel = resolved?.let { runner.hierarchy.modelOf(it.owner) }
-        val resolvedFlags = resolved?.let {
-            runner.hierarchy
-            .findMethod(it)
-            ?.flags()
-            ?.flagsMask()
-        } ?: 0
+        val resolvedClassFlags = resolved?.let { runner.hierarchy.classFlagsOf(it.owner) } ?: 0
+        val resolvedFlags = resolved?.let { runner.hierarchy.methodFlagsOf(it) } ?: 0
         val isConcreteClassOverride =
             resolved != null &&
                 (resolvedFlags and ClassFile.ACC_ABSTRACT) == 0 &&
-                ((resolvedModel?.flags()?.flagsMask() ?: 0) and ClassFile.ACC_INTERFACE) == 0
+                (resolvedClassFlags and ClassFile.ACC_INTERFACE) == 0
         val subtypeSig = MethodSignature(cls, declared.name, declared.descriptor)
         val declaredEffects = inheritedSinkEffects(declared)
         val fx =

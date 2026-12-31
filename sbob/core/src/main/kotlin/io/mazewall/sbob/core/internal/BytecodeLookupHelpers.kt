@@ -220,7 +220,7 @@ internal object BytecodeLookupHelpers {
         hierarchy: HierarchyIndex? = null,
         requirePresentTarget: Boolean = false,
     ): Boolean {
-        val absentTarget = requirePresentTarget && hierarchy != null && hierarchy.modelOf(callee.owner) == null
+        val absentTarget = requirePresentTarget && hierarchy != null && !hierarchy.hasClass(callee.owner)
         if (callee.name !in unsafeJacksonMethods || absentTarget) return false
         val candidates = hierarchy?.supertypesPlusSelf(callee.owner) ?: setOf(callee.owner)
         return candidates.any { owner ->
@@ -702,7 +702,7 @@ internal object BytecodeLookupHelpers {
         return when {
             constantTarget != null -> {
                 val internalName = constantTarget.replace('.', '/')
-                if (!isPresenceCheck || hierarchy.modelOf(internalName) != null) {
+                if (!isPresenceCheck || hierarchy.hasClass(internalName)) {
                     EscapeCallOutcome.InstantiateTarget(internalName)
                 } else {
                     null

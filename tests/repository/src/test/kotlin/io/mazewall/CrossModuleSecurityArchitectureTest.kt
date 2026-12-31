@@ -103,6 +103,8 @@ class CrossModuleSecurityArchitectureTest {
                 "io.mazewall.portal.internal.DirectWorkerResources",
                 // Internal startup-attempt holder whose endpoint is retired by StartupRetirement.
                 "io.mazewall.portal.internal.StartupAttempt",
+                // Scoped callback view over the FileChannel owned and closed by DiskZipHygieneStreamer.streamVerifiedEntries.
+                "io.mazewall.sbob.core.internal.DiskZipHygieneStreamer\$VerifiedZipEntry",
             )
         val violations = mutableListOf<String>()
         for (javaClass in allClasses) {

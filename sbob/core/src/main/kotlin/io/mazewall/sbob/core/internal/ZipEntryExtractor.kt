@@ -10,23 +10,23 @@ import java.util.zip.Inflater
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
 internal object ZipEntryExtractor {
-    private const val LFH_SIG = 0x04034b50
-    private const val DATA_DESCRIPTOR_SIG = 0x08074b50
-    private const val DATA_DESCRIPTOR_SIG_BYTES = 16L
-    private const val DATA_DESCRIPTOR_RAW_BYTES = 12L
-    private const val DATA_DESC_OFFSET_CRC = 4
+    internal const val LFH_SIG = 0x04034b50
+    internal const val DATA_DESCRIPTOR_SIG = 0x08074b50
+    internal const val DATA_DESCRIPTOR_SIG_BYTES = 16L
+    internal const val DATA_DESCRIPTOR_RAW_BYTES = 12L
+    internal const val DATA_DESC_OFFSET_CRC = 4
     private const val DATA_DESC_OFFSET_CSIZE = 8
     private const val DATA_DESC_OFFSET_USIZE = 12
-    private const val LFH_FIXED_HEADER_BYTES = 30
-    private const val LFH_OFFSET_FLAGS = 6
-    private const val LFH_OFFSET_METHOD = 8
-    private const val LFH_OFFSET_CRC32 = 14
-    private const val LFH_OFFSET_COMPRESSED_SIZE = 18
-    private const val LFH_OFFSET_UNCOMPRESSED_SIZE = 22
-    private const val LFH_OFFSET_NAME_LEN = 26
-    private const val LFH_OFFSET_EXTRA_LEN = 28
+    internal const val LFH_FIXED_HEADER_BYTES = 30
+    internal const val LFH_OFFSET_FLAGS = 6
+    internal const val LFH_OFFSET_METHOD = 8
+    internal const val LFH_OFFSET_CRC32 = 14
+    internal const val LFH_OFFSET_COMPRESSED_SIZE = 18
+    internal const val LFH_OFFSET_UNCOMPRESSED_SIZE = 22
+    internal const val LFH_OFFSET_NAME_LEN = 26
+    internal const val LFH_OFFSET_EXTRA_LEN = 28
     private const val INFLATE_CHUNK_BYTES = 8192
-    private const val MAX_UNCOMPRESSED_ENTRY_BYTES: Long = 512L * 1024L * 1024L
+    internal const val MAX_UNCOMPRESSED_ENTRY_BYTES: Long = 512L * 1024L * 1024L
     private const val EXTRA_HEADER_BYTES = 4
     private const val EXTRA_LENGTH_OFFSET = 2
     private const val ZIP64_EXTRA_TAG = 0x0001
@@ -63,6 +63,20 @@ internal object ZipEntryExtractor {
         return content to nextOffset
     }
 
+    internal fun verifyLocalHeaderMetadata(
+        buf: ByteBuffer,
+        lfh: Int,
+        entry: ZipHygieneScanner.CentralDirectoryEntry,
+        sourceLabel: String,
+    ) {
+        val lfhCrc = buf.getInt(lfh + LFH_OFFSET_CRC32).toLong() and ZipHygieneScanner.UINT32_MASK
+        val lfhCsize = buf.getInt(lfh + LFH_OFFSET_COMPRESSED_SIZE).toLong() and ZipHygieneScanner.UINT32_MASK
+        val lfhUsize = buf.getInt(lfh + LFH_OFFSET_UNCOMPRESSED_SIZE).toLong() and ZipHygieneScanner.UINT32_MASK
+        if (lfhCrc != entry.crc32 || lfhCsize != entry.compressedSize || lfhUsize != entry.uncompressedSize) {
+            ZipHygieneScanner.failIntegrity("ZIP local/central header metadata mismatch for '${entry.name}' in $sourceLabel")
+        }
+    }
+
     private fun verifySizesAndDataDescriptor(
         buf: ByteBuffer,
         entry: ZipHygieneScanner.CentralDirectoryEntry,
@@ -72,12 +86,7 @@ internal object ZipEntryExtractor {
         sourceLabel: String,
     ): Long {
         if ((entry.flags and ZipHygieneScanner.FLAG_DATA_DESCRIPTOR) == 0) {
-            val lfhCrc = buf.getInt(lfh + LFH_OFFSET_CRC32).toLong() and ZipHygieneScanner.UINT32_MASK
-            val lfhCsize = buf.getInt(lfh + LFH_OFFSET_COMPRESSED_SIZE).toLong() and ZipHygieneScanner.UINT32_MASK
-            val lfhUsize = buf.getInt(lfh + LFH_OFFSET_UNCOMPRESSED_SIZE).toLong() and ZipHygieneScanner.UINT32_MASK
-            if (lfhCrc != entry.crc32 || lfhCsize != entry.compressedSize || lfhUsize != entry.uncompressedSize) {
-                ZipHygieneScanner.failIntegrity("ZIP local/central header metadata mismatch for '${entry.name}' in $sourceLabel")
-            }
+            verifyLocalHeaderMetadata(buf, lfh, entry, sourceLabel)
             return dataEnd
         }
         val descStart = dataEnd.toInt()
@@ -93,7 +102,7 @@ internal object ZipEntryExtractor {
         ZipHygieneScanner.failIntegrity("Missing or mismatched ZIP data descriptor for '${entry.name}' in $sourceLabel")
     }
 
-    private fun dataDescriptorMatches(
+    internal fun dataDescriptorMatches(
         buf: ByteBuffer,
         base: Int,
         entry: ZipHygieneScanner.CentralDirectoryEntry,
@@ -112,7 +121,7 @@ internal object ZipEntryExtractor {
         sourceLabel: String,
     ): ByteArray {
         if (entry.uncompressedSize > MAX_UNCOMPRESSED_ENTRY_BYTES || entry.uncompressedSize > remainingBudget) {
-            ZipHygieneScanner.failIntegrity("ZIP entry '${entry.name}' exceeds max uncompressed size in $sourceLabel")
+            ZipHygieneScanner.failBudget("ZIP entry '${entry.name}' exceeds max uncompressed size in $sourceLabel")
         }
         val expectedSize = entry.uncompressedSize.toInt()
         return when (entry.compressionMethod) {
@@ -222,7 +231,7 @@ internal object ZipEntryExtractor {
      * `0x0001` ZIP64 block in the LFH containing `(uncompressedSize, compressedSize)` even when
      * both values fit in 32 bits; allow it strictly when its 64-bit values match the verified CD entry.
      */
-    private fun validateLocalExtraField(
+    internal fun validateLocalExtraField(
         buf: ByteBuffer,
         start: Int,
         length: Int,

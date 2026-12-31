@@ -1,9 +1,12 @@
 package io.mazewall.sbob.core.internal
 
 import io.mazewall.sbob.schema.SbobFailureException
+import io.mazewall.sbob.schema.Sha256
+import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.lang.classfile.Attributes
 import java.lang.classfile.ClassFile
 import java.lang.classfile.ClassModel
@@ -12,6 +15,10 @@ import java.lang.classfile.instruction.ConstantInstruction
 import java.lang.classfile.instruction.FieldInstruction
 import java.lang.classfile.instruction.InvokeDynamicInstruction
 import java.lang.classfile.instruction.InvokeInstruction
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.DigestInputStream
+import java.security.MessageDigest
 import java.util.TreeMap
 import java.util.jar.Manifest
 import java.util.zip.ZipException
@@ -164,6 +171,128 @@ internal object XrayZipFallbackReader {
             null
         }
 
+    fun streamBoundedZipFallback(
+        path: Path,
+        location: String,
+        budgets: XrayArtifactLoader.LoaderBudgets,
+        maxRemainingAggregateBytes: Long = budgets.maxTotalUnpackedBytes,
+        onArchiveSha256: ((String) -> Unit)? = null,
+        onEntry: (safeName: String, stream: InputStream, maxBytes: Long) -> Long?,
+    ): Boolean =
+        try {
+            val digest = if (onArchiveSha256 != null) MessageDigest.getInstance("SHA-256") else null
+            Files.newInputStream(path).use { fileStream ->
+                if (digest != null) {
+                    DigestInputStream(fileStream, digest).use { trackedStream ->
+                        readFallbackWithOptionalDigest(trackedStream, digest, location, budgets, maxRemainingAggregateBytes, onArchiveSha256, onEntry)
+                    }
+                } else {
+                    readFallbackWithOptionalDigest(fileStream, null, location, budgets, maxRemainingAggregateBytes, null, onEntry)
+                }
+            }
+        } catch (_: ZipException) {
+            false
+        } catch (_: IOException) {
+            false
+        } catch (_: IllegalArgumentException) {
+            false
+        } catch (_: SbobFailureException) {
+            false
+        }
+
+    private fun readFallbackWithOptionalDigest(
+        trackedStream: InputStream,
+        digest: MessageDigest?,
+        location: String,
+        budgets: XrayArtifactLoader.LoaderBudgets,
+        maxRemainingAggregateBytes: Long,
+        onArchiveSha256: ((String) -> Unit)?,
+        onEntry: (safeName: String, stream: InputStream, maxBytes: Long) -> Long?,
+    ): Boolean =
+        ZipInputStream(BufferedInputStream(trackedStream)).use { zis ->
+            val ok = streamFallbackEntries(zis, location, budgets, maxRemainingAggregateBytes, onEntry)
+            if (ok && digest != null) {
+                drainRemainingDigest(trackedStream)
+                onArchiveSha256?.invoke(Sha256.encodeHex(digest.digest()))
+            }
+            ok
+        }
+
+    private fun drainRemainingDigest(stream: InputStream) {
+        val buf = ByteArray(STREAM_BUFFER_BYTES)
+        while (stream.read(buf) >= 0) {
+            // Drain unread tail bytes (e.g. trailing polyglot data past EOCD) through DigestInputStream.
+        }
+    }
+
+    private fun streamFallbackEntries(
+        zis: ZipInputStream,
+        location: String,
+        budgets: XrayArtifactLoader.LoaderBudgets,
+        maxRemainingAggregateBytes: Long,
+        onEntry: (safeName: String, stream: InputStream, maxBytes: Long) -> Long?,
+    ): Boolean {
+        val seen = HashSet<String>()
+        var sawEntry = false
+        var entryCount = 0
+        var totalBytes = 0L
+        var ok = true
+        var entry = zis.nextEntry
+        while (entry != null && ok) {
+            sawEntry = true
+            entryCount++
+            val readBytes =
+                if (isDisallowedFallbackEntry(entry.name, entryCount, budgets.maxFallbackEntries)) {
+                    null
+                } else {
+                    processStreamFallbackEntry(zis, entry, location, budgets, maxRemainingAggregateBytes, totalBytes, seen, onEntry)
+                }
+            if (readBytes == null) {
+                ok = false
+            } else {
+                totalBytes += readBytes
+                zis.closeEntry()
+                entry = zis.nextEntry
+            }
+        }
+        return ok && sawEntry
+    }
+
+    private fun processStreamFallbackEntry(
+        zis: ZipInputStream,
+        entry: java.util.zip.ZipEntry,
+        location: String,
+        budgets: XrayArtifactLoader.LoaderBudgets,
+        maxRemainingAggregateBytes: Long,
+        totalBytes: Long,
+        seen: MutableSet<String>,
+        onEntry: (safeName: String, stream: InputStream, maxBytes: Long) -> Long?,
+    ): Long? {
+        if (entry.isDirectory) return 0L
+        val safeName = PosixTarReader.normalizeVirtualPath(entry.name, location)
+        val duplicate = safeName.isNotEmpty() && !seen.add(safeName)
+        val remaining = minOf(budgets.maxEntryBytes, budgets.maxFallbackArchiveBytes - totalBytes, maxRemainingAggregateBytes - totalBytes)
+        return when {
+            duplicate || remaining < 0L -> null
+            safeName.isEmpty() -> drainBoundedOnly(zis, remaining)
+            else -> BoundedNonClosingStream(zis, remaining).use { stream -> onEntry(safeName, stream, remaining) }
+        }
+    }
+
+    private fun drainBoundedOnly(
+        zis: ZipInputStream,
+        maxBytes: Long,
+    ): Long? {
+        val buf = ByteArray(STREAM_BUFFER_BYTES)
+        var total = 0L
+        while (true) {
+            val n = zis.read(buf)
+            if (n < 0) return total
+            total += n
+            if (total > maxBytes) return null
+        }
+    }
+
     private fun readFallbackEntries(
         zis: ZipInputStream,
         location: String,
@@ -242,5 +371,39 @@ internal object XrayZipFallbackReader {
             baos.write(buf, 0, n)
         }
         return baos.toByteArray()
+    }
+
+    private class BoundedNonClosingStream(
+        private val delegate: InputStream,
+        private val maxBytes: Long,
+    ) : InputStream() {
+        private var bytesRead = 0L
+        private val singleByte = ByteArray(1)
+
+        override fun read(): Int {
+            val n = read(singleByte, 0, 1)
+            return if (n < 0) -1 else singleByte[0].toInt() and BYTE_MASK
+        }
+
+        override fun read(
+            b: ByteArray,
+            off: Int,
+            len: Int,
+        ): Int {
+            val n = delegate.read(b, off, len)
+            if (n > 0) {
+                bytesRead += n
+                if (bytesRead > maxBytes) {
+                    throw IOException("ZIP fallback entry exceeded budget ($maxBytes bytes)")
+                }
+            }
+            return n
+        }
+
+        override fun close() = Unit
+
+        private companion object {
+            const val BYTE_MASK = 0xFF
+        }
     }
 }
