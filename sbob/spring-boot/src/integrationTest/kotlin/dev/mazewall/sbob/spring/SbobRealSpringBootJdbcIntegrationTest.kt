@@ -5,7 +5,9 @@ import dev.mazewall.sbob.schema.ExitCode
 import dev.mazewall.sbob.schema.PackagingLayout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.nio.charset.StandardCharsets
@@ -15,12 +17,30 @@ import java.util.concurrent.TimeUnit
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class SbobRealSpringBootJdbcIntegrationTest {
-    @Test
-    fun `runs real Spring Boot 4_2 AOT Tomcat and sqlite-jdbc under live Seccomp with Stage K1, enclave, and poison enforcement`(
-        @TempDir tmp: Path,
+    private var sharedUnsealedJar: Path? = null
+
+    @BeforeAll
+    fun buildSharedUnsealedJar(
+        @TempDir sharedTmp: Path,
     ) {
-        verifyRealSpringBootApp(tmp = tmp, requireLandlock = false)
+        RealSpringBootAotHarness.assumeKernelReady(requireLandlock = true)
+        val aotDb = sharedTmp.resolve("aot-placeholder.db")
+        sharedUnsealedJar =
+            RealSpringBootAotHarness.buildUnsealedFatJar(
+                tmp = sharedTmp,
+                appLibs = RealSpringBootAotHarness.resolveAppLibraries("sbob.spring.realAppClasspath"),
+                javaSources = jdbcSources(),
+                mainClass = "com.acme.orders.RealOrdersApplication",
+                appName = "real-orders-app",
+                aotArgs =
+                    listOf(
+                        "--spring.datasource.url=jdbc:sqlite:$aotDb",
+                        "--spring.datasource.driver-class-name=org.sqlite.JDBC",
+                        "--app.db.path=$aotDb",
+                    ),
+            )
     }
 
     @Test
@@ -34,23 +54,13 @@ class SbobRealSpringBootJdbcIntegrationTest {
     fun `runs real Spring Boot 4_2 AOT EXTRACTED_LAUNCHER via jarmode tools under live Seccomp and rejects writable mount by default`(
         @TempDir tmp: Path,
     ) {
-        val caps = RealSpringBootAotHarness.assumeKernelReady(requireLandlock = false)
+        val caps = RealSpringBootAotHarness.assumeKernelReady(requireLandlock = true)
         assertTrue(caps.seccompTsyncSupported)
         val agentJar = RealSpringBootAotHarness.requireAgentJar()
-        val aotDb = tmp.resolve("aot-placeholder.db")
         val built =
-            RealSpringBootAotHarness.buildAndSealFatJar(
-                tmp = tmp,
-                appLibs = RealSpringBootAotHarness.resolveAppLibraries("sbob.spring.realAppClasspath"),
-                javaSources = jdbcSources(),
-                mainClass = "com.acme.orders.RealOrdersApplication",
-                appName = "real-orders-app",
-                aotArgs =
-                    listOf(
-                        "--spring.datasource.url=jdbc:sqlite:$aotDb",
-                        "--spring.datasource.driver-class-name=org.sqlite.JDBC",
-                        "--app.db.path=$aotDb",
-                    ),
+            RealSpringBootAotHarness.sealUnsealedFatJar(
+                unsealedJar = checkNotNull(sharedUnsealedJar) { "Shared unsealed JDBC AOT JAR was not built" },
+                sealedJar = tmp.resolve("real-orders-extracted-sealed.jar"),
                 options =
                     RealSpringBootAotHarness.fixtureGeneratorOptions(
                         layout = PackagingLayout.EXTRACTED_LAUNCHER,
@@ -61,7 +71,6 @@ class SbobRealSpringBootJdbcIntegrationTest {
                                 RealSpringBootAotHarness.sqliteJniWaivers(),
                             ),
                     ),
-                sealedJarName = "real-orders-extracted-sealed.jar",
             )
         val extractedDir = extractWithSpringBootTools(built.sealedJar, tmp.resolve("extracted-app"))
         val verified = SealVerifier.loadVerifiedExtractedLauncher(extractedDir, requireReadOnlyMount = false)
@@ -88,20 +97,10 @@ class SbobRealSpringBootJdbcIntegrationTest {
     ) {
         RealSpringBootAotHarness.assumeKernelReady(requireLandlock)
         val agentJar = RealSpringBootAotHarness.requireAgentJar()
-        val aotDb = tmp.resolve("aot-placeholder.db")
         val built =
-            RealSpringBootAotHarness.buildAndSealFatJar(
-                tmp = tmp,
-                appLibs = RealSpringBootAotHarness.resolveAppLibraries("sbob.spring.realAppClasspath"),
-                javaSources = jdbcSources(),
-                mainClass = "com.acme.orders.RealOrdersApplication",
-                appName = "real-orders-app",
-                aotArgs =
-                    listOf(
-                        "--spring.datasource.url=jdbc:sqlite:$aotDb",
-                        "--spring.datasource.driver-class-name=org.sqlite.JDBC",
-                        "--app.db.path=$aotDb",
-                    ),
+            RealSpringBootAotHarness.sealUnsealedFatJar(
+                unsealedJar = checkNotNull(sharedUnsealedJar) { "Shared unsealed JDBC AOT JAR was not built" },
+                sealedJar = tmp.resolve("real-orders-sealed.jar"),
                 options =
                     RealSpringBootAotHarness.fixtureGeneratorOptions(
                         layout = PackagingLayout.FAT_JAR,
@@ -112,7 +111,6 @@ class SbobRealSpringBootJdbcIntegrationTest {
                                 RealSpringBootAotHarness.sqliteJniWaivers(),
                             ),
                     ),
-                sealedJarName = "real-orders-sealed.jar",
             )
         verifyJdbcProfile(built.verified, built.reachableClasses)
 

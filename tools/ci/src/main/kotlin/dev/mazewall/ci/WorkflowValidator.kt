@@ -272,6 +272,19 @@ internal object WorkflowValidator {
         if ("'**/gradle.lockfile'" !in baselineDepsHash) {
             violations.add("ci.yml: baseline-kernel DEPS_HASH must include '**/gradle.lockfile'")
         }
+        val baselineKernelExpr = "\${{ steps.container_cache_key.outputs.kernel }}"
+        val restoreBaselineOutputs = asStringMap(baselineSteps["Restore Container Gradle Task Outputs"]?.get("with"))
+        val saveBaselineOutputs = asStringMap(baselineSteps["Save Container Gradle Task Outputs"]?.get("with"))
+        val restoreBaselineOutputsKey = restoreBaselineOutputs?.get("key") as? String ?: ""
+        val saveBaselineOutputsKey = saveBaselineOutputs?.get("key") as? String ?: ""
+        if (!restoreBaselineOutputsKey.startsWith("container-gradle-build-cache-v3-") ||
+            baselineKernelExpr in restoreBaselineOutputsKey ||
+            restoreBaselineOutputsKey != saveBaselineOutputsKey
+        ) {
+            violations.add(
+                "ci.yml: baseline-kernel Restore/Save Container Gradle Task Outputs keys must match container-gradle-build-cache-v3-* without host kernel partitioning",
+            )
+        }
 
         val confinedSteps = stepsByName(ciJobs["confined-helper-kernel"])
         val confinedDepInputs = asStringMap(confinedSteps["Identify Confined Gradle Inputs"]?.get("env"))?.get("DEPENDENCY_INPUTS") as? String ?: ""
@@ -295,16 +308,13 @@ internal object WorkflowValidator {
         val saveConfinedOutputs = asStringMap(confinedSteps["Save Confined Gradle Task Outputs"]?.get("with"))
         val restoreConfinedOutputsKey = restoreConfinedOutputs?.get("key") as? String ?: ""
         val saveConfinedOutputsKey = saveConfinedOutputs?.get("key") as? String ?: ""
-        val imageIdx = restoreConfinedOutputsKey.indexOf(imageExpr)
-        val kernelIdx = restoreConfinedOutputsKey.indexOf(kernelExpr)
-        if (!restoreConfinedOutputsKey.startsWith("confined-task-outputs-v3-") ||
-            imageIdx < 0 ||
-            kernelIdx < 0 ||
-            imageIdx >= kernelIdx ||
+        if (!restoreConfinedOutputsKey.startsWith("confined-task-outputs-v4-") ||
+            imageExpr !in restoreConfinedOutputsKey ||
+            kernelExpr in restoreConfinedOutputsKey ||
             restoreConfinedOutputsKey != saveConfinedOutputsKey
         ) {
             violations.add(
-                "ci.yml: confined-helper-kernel Restore/Save Confined Gradle Task Outputs keys must match confined-task-outputs-v3-* with image ID before host kernel ID",
+                "ci.yml: confined-helper-kernel Restore/Save Confined Gradle Task Outputs keys must match confined-task-outputs-v4-* with image ID and without host kernel partitioning",
             )
         }
         val confinedOutputsRestoreLines =
@@ -313,12 +323,12 @@ internal object WorkflowValidator {
                 .map(String::trim)
                 .filter(String::isNotEmpty)
         val expectedConfinedFallback =
-            "confined-task-outputs-v3-\${{ runner.os }}-\${{ runner.arch }}-$imageExpr-"
+            "confined-task-outputs-v4-\${{ runner.os }}-\${{ runner.arch }}-$imageExpr-"
         if (expectedConfinedFallback !in confinedOutputsRestoreLines ||
-            confinedOutputsRestoreLines.any { imageExpr !in it }
+            confinedOutputsRestoreLines.any { imageExpr !in it || kernelExpr in it }
         ) {
             violations.add(
-                "ci.yml: confined-helper-kernel Restore Confined Gradle Task Outputs must keep image-scoped fallback '$expectedConfinedFallback' without cross-image fallback",
+                "ci.yml: confined-helper-kernel Restore Confined Gradle Task Outputs must keep image-scoped fallback '$expectedConfinedFallback' without cross-image fallback or host kernel partitioning",
             )
         }
         if ("Restore Confined Configuration Cache" in confinedSteps || "Save Confined Configuration Cache" in confinedSteps) {

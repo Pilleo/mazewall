@@ -241,7 +241,7 @@ thread via `ContainedThreadEnclaveExecutor`.
 ## Verified Spring Boot 4.2 AOT Stacks & Hibernate ORM 7+ Setup
 
 The live kernel-confined integration suites (`SbobRealSpringBootJdbcIntegrationTest`
-and `SbobRealSpringBootStacksIntegrationTest`) verify these real Spring Boot 4.2 AOT
+`SbobRealSpringBootSecurityIntegrationTest`, `SbobRealSpringBootWebFluxIntegrationTest`, and `SbobRealSpringBootJpaIntegrationTest`) verify these real Spring Boot 4.2 AOT
 stacks under `-javaagent` Stage K0 and Spring Stage K1 lockdown:
 
 - **Spring Web + JDBC (`sqlite-jdbc`)** — both `FAT_JAR` and `EXTRACTED_LAUNCHER`,

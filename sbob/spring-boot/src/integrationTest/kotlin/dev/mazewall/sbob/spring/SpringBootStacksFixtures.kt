@@ -1,11 +1,6 @@
 package dev.mazewall.sbob.spring
 
-import dev.mazewall.sbob.schema.JvmEffect
-import dev.mazewall.sbob.schema.PackagingLayout
-import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.io.TempDir
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -14,232 +9,8 @@ import java.util.zip.ZipFile
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
-class SbobRealSpringBootStacksIntegrationTest {
-    @Test
-    fun `runs real Spring Boot 4_2 AOT Spring Security 7_2 and sqlite-jdbc under live kernel confinement`(
-        @TempDir tmp: Path,
-    ) {
-        val caps = RealSpringBootAotHarness.assumeKernelReady(requireLandlock = false)
-        val requireLandlock = caps.landlockSupported
-        val agentJar = RealSpringBootAotHarness.requireAgentJar()
-        val aotDb = tmp.resolve("aot-security.db")
-        val built =
-            RealSpringBootAotHarness.buildAndSealFatJar(
-                tmp = tmp,
-                appLibs = RealSpringBootAotHarness.resolveAppLibraries("sbob.spring.realSecurityAppClasspath"),
-                javaSources = securitySources(),
-                mainClass = "com.acme.orders.SecurityOrdersApplication",
-                appName = "real-security-orders",
-                aotArgs =
-                    listOf(
-                        "--spring.datasource.url=jdbc:sqlite:$aotDb",
-                        "--spring.datasource.driver-class-name=org.sqlite.JDBC",
-                    ),
-                options =
-                    RealSpringBootAotHarness.fixtureGeneratorOptions(
-                        layout = PackagingLayout.FAT_JAR,
-                        profileName = "real-security-orders",
-                        waivers =
-                            RealSpringBootAotHarness.withProbeExecWaiver(
-                                "com/acme/orders/SecurityItemController",
-                                RealSpringBootAotHarness.sqliteJniWaivers(),
-                            ),
-                    ),
-            )
-        RealSpringBootAotHarness.verifyCommonProfileInvariants(built.verified, built.reachableClasses)
-        val paths = RealSpringBootAotHarness.createFixturePaths(tmp)
-        RealSpringBootAotHarness
-            .startConfinedServer(
-                agentJar = agentJar,
-                agentExtraArgs = "",
-                appJvmArgs =
-                    listOf(
-                        "-Dorg.sqlite.tmpdir=${paths.allowedTmpDir}",
-                        "-Dspring.datasource.url=jdbc:sqlite:${paths.dbFile}",
-                        "-Dspring.datasource.driver-class-name=org.sqlite.JDBC",
-                    ),
-                launchArgs = listOf("-jar", built.sealedJar.toString()),
-                paths = paths,
-            ).use { server ->
-                assertEquals("OK", RealSpringBootAotHarness.httpGet(server.http, "${server.baseUrl}/health"))
-                assertEquals(401, RealSpringBootAotHarness.httpGetResponse(server.http, "${server.baseUrl}/api/items").statusCode())
-
-                val userCreds = "user" to "userpass"
-                val adminCreds = "admin" to "adminpass"
-                assertEquals(200, RealSpringBootAotHarness.httpGetResponse(server.http, "${server.baseUrl}/api/items", userCreds).statusCode())
-                val forbiddenRes =
-                    RealSpringBootAotHarness
-                        .httpPostJson(server.http, "${server.baseUrl}/api/admin/items", """{"name":"blocked"}""", userCreds)
-                assertEquals(
-                    403,
-                    forbiddenRes.statusCode(),
-                    "Expected 403 for USER calling admin endpoint, body=${forbiddenRes.body()}\n${server.logs()}",
-                )
-                val adminRes =
-                    RealSpringBootAotHarness.httpPostJson(
-                        server.http,
-                        "${server.baseUrl}/api/admin/items",
-                        """{"name":"secured-item"}""",
-                        adminCreds,
-                    )
-                assertEquals(200, adminRes.statusCode(), "Expected admin POST 200: ${adminRes.body()}")
-                assertTrue(adminRes.body().contains("\"secured-item\""), "Unexpected admin response: ${adminRes.body()}")
-                val itemsBody = RealSpringBootAotHarness.httpGet(server.http, "${server.baseUrl}/api/items", userCreds)
-                assertTrue(itemsBody.contains("\"secured-item\""), "Expected persisted item for user GET: $itemsBody")
-
-                RealSpringBootAotHarness.verifySecurityProbes(server.http, server.baseUrl, paths, requireLandlock)
-            }
-    }
-
-    @Test
-    fun `runs real Spring Boot 4_2 AOT WebFlux and Reactor Netty 4_2 without Tomcat under live kernel confinement`(
-        @TempDir tmp: Path,
-    ) {
-        val caps = RealSpringBootAotHarness.assumeKernelReady(requireLandlock = false)
-        val requireLandlock = caps.landlockSupported
-        val agentJar = RealSpringBootAotHarness.requireAgentJar()
-        val built =
-            RealSpringBootAotHarness.buildAndSealFatJar(
-                tmp = tmp,
-                appLibs = RealSpringBootAotHarness.resolveAppLibraries("sbob.spring.realWebFluxAppClasspath"),
-                javaSources = webFluxSources(),
-                mainClass = "com.acme.orders.WebFluxOrdersApplication",
-                appName = "real-webflux-orders",
-                aotArgs = emptyList(),
-                options =
-                    RealSpringBootAotHarness.fixtureGeneratorOptions(
-                        layout = PackagingLayout.FAT_JAR,
-                        profileName = "real-webflux-orders",
-                        waivers = RealSpringBootAotHarness.withProbeExecWaiver("com/acme/orders/WebFluxItemController"),
-                    ),
-            )
-        RealSpringBootAotHarness.verifyCommonProfileInvariants(built.verified, built.reachableClasses)
-        val absent = built.verified.jvmProfile.processEffects.absentAndDenied
-        assertTrue(
-            JvmEffect.JVM_EFFECT_PROCESS_EXEC in absent,
-            "Expected JVM_EFFECT_PROCESS_EXEC in absentAndDenied, got $absent",
-        )
-        assertTrue(
-            JvmEffect.JVM_EFFECT_IO_URING in absent,
-            "Expected JVM_EFFECT_IO_URING in absentAndDenied, got $absent",
-        )
-        assertTrue(
-            JvmEffect.JVM_EFFECT_FFI_DOWNCALL in absent,
-            "Expected JVM_EFFECT_FFI_DOWNCALL in absentAndDenied, got $absent",
-        )
-        val drops = built.verified.jvmProfile.processEffects.steadyStatePostStartupDrop
-        assertTrue(
-            JvmEffect.JVM_EFFECT_NET_BIND_LISTEN in drops,
-            "Expected JVM_EFFECT_NET_BIND_LISTEN in steadyStatePostStartupDrop, got $drops",
-        )
-        assertTrue(
-            JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD in drops,
-            "Expected JVM_EFFECT_NATIVE_LIB_LOAD in steadyStatePostStartupDrop, got $drops",
-        )
-        val summaries = built.verified.jvmProfile.audit.appliedLibrarySummaries
-        val nettyCommon = summaries.firstOrNull { it.id == "builtin:io.netty:netty-common" }
-        assertTrue(nettyCommon != null, "Expected builtin:io.netty:netty-common in appliedLibrarySummaries: ${summaries.map { it.id }}")
-        assertTrue(
-            JvmEffect.JVM_EFFECT_PROCESS_EXEC in checkNotNull(nettyCommon).cappedEffects,
-            "Expected JVM_EFFECT_PROCESS_EXEC in netty-common cappedEffects: ${nettyCommon.cappedEffects}",
-        )
-        assertTrue(
-            summaries.any { it.id == "builtin:io.netty:netty-transport" },
-            "Expected builtin:io.netty:netty-transport in appliedLibrarySummaries: ${summaries.map { it.id }}",
-        )
-        assertTrue(
-            built.verified.jvmProfile.nativeLibraries.bundledLoadAllowed
-                .any { it.entryPath.contains("libnetty_transport_native_epoll") },
-            "Expected bundled Netty Epoll native library in bundledLoadAllowed",
-        )
-        assertNoTomcatClassesInFatJar(built.sealedJar)
-        val paths = RealSpringBootAotHarness.createFixturePaths(tmp)
-        RealSpringBootAotHarness
-            .startConfinedServer(
-                agentJar = agentJar,
-                agentExtraArgs = "",
-                appJvmArgs = emptyList(),
-                launchArgs = listOf("-jar", built.sealedJar.toString()),
-                paths = paths,
-            ).use { server ->
-                assertEquals("OK", RealSpringBootAotHarness.httpGet(server.http, "${server.baseUrl}/health"))
-                val created =
-                    RealSpringBootAotHarness.httpPostJson(server.http, "${server.baseUrl}/api/items", """{"name":"reactive"}""")
-                assertEquals(200, created.statusCode(), "Unexpected WebFlux POST status: ${created.body()}")
-                assertTrue(created.body().contains("\"reactive\""), "Unexpected WebFlux DTO: ${created.body()}")
-
-                val listJson = RealSpringBootAotHarness.httpGet(server.http, "${server.baseUrl}/api/items")
-                assertTrue(listJson.contains("\"reactive\""), "Expected reactive item in GET /api/items: $listJson")
-
-                val badReq =
-                    RealSpringBootAotHarness.httpPostJson(server.http, "${server.baseUrl}/api/items", """{"name":" "}""")
-                assertEquals(400, badReq.statusCode(), "Expected HTTP 400 ProblemDetail: ${badReq.body()}")
-                val ctype = badReq.headers().firstValue("content-type").orElse("")
-                assertTrue(ctype.contains("application/problem+json"), "Expected problem+json Content-Type, got '$ctype'")
-
-                RealSpringBootAotHarness.verifySecurityProbes(server.http, server.baseUrl, paths, requireLandlock)
-            }
-    }
-
-    @Test
-    fun `runs real Spring Boot 4_2 AOT Spring Data JPA Hibernate ORM 7 and H2 under live kernel confinement`(
-        @TempDir tmp: Path,
-    ) {
-        val caps = RealSpringBootAotHarness.assumeKernelReady(requireLandlock = false)
-        val requireLandlock = caps.landlockSupported
-        val agentJar = RealSpringBootAotHarness.requireAgentJar()
-        val metadataRepo = stageHibernateMetadataRepo(tmp.resolve("metadata-repo"))
-        val jpaArgs =
-            listOf(
-                "--spring.datasource.url=jdbc:h2:mem:orders;DB_CLOSE_DELAY=-1",
-                "--spring.datasource.driver-class-name=org.h2.Driver",
-                "--spring.jpa.hibernate.ddl-auto=create-drop",
-                "--spring.jpa.open-in-view=false",
-            )
-        val built =
-            RealSpringBootAotHarness.buildAndSealFatJar(
-                tmp = tmp,
-                appLibs = RealSpringBootAotHarness.resolveAppLibraries("sbob.spring.realJpaAppClasspath"),
-                javaSources = jpaSources(),
-                mainClass = "com.acme.orders.JpaOrdersApplication",
-                appName = "real-jpa-orders",
-                aotArgs = jpaArgs,
-                options =
-                    RealSpringBootAotHarness.fixtureGeneratorOptions(
-                        layout = PackagingLayout.FAT_JAR,
-                        profileName = "real-jpa-orders",
-                        waivers = RealSpringBootAotHarness.withProbeExecWaiver("com/acme/orders/JpaItemController"),
-                        metadataRepos = listOf(metadataRepo),
-                    ),
-                extraResources =
-                    mapOf(
-                        "META-INF/services/org.hibernate.service.spi.ServiceContributor" to
-                            "com.acme.orders.NoOpBytecodeServiceContributor\n",
-                    ),
-            )
-        RealSpringBootAotHarness.verifyCommonProfileInvariants(built.verified, built.reachableClasses)
-        val paths = RealSpringBootAotHarness.createFixturePaths(tmp)
-        RealSpringBootAotHarness
-            .startConfinedServer(
-                agentJar = agentJar,
-                agentExtraArgs = "",
-                appJvmArgs = jpaArgs.map { "-D${it.removePrefix("--")}" },
-                launchArgs = listOf("-jar", built.sealedJar.toString()),
-                paths = paths,
-            ).use { server ->
-                assertEquals("OK", RealSpringBootAotHarness.httpGet(server.http, "${server.baseUrl}/health"))
-                val created =
-                    RealSpringBootAotHarness.httpPostJson(server.http, "${server.baseUrl}/api/items", """{"name":"jpa-item"}""")
-                assertEquals(200, created.statusCode(), "Unexpected JPA POST status: ${created.body()}")
-                assertTrue(created.body().contains("\"jpa-item\""), "Unexpected JPA DTO: ${created.body()}")
-                val listJson = RealSpringBootAotHarness.httpGet(server.http, "${server.baseUrl}/api/items")
-                assertTrue(listJson.contains("\"jpa-item\""), "Expected jpa-item in GET /api/items: $listJson")
-
-                RealSpringBootAotHarness.verifySecurityProbes(server.http, server.baseUrl, paths, requireLandlock)
-            }
-    }
-
-    private fun stageHibernateMetadataRepo(repoRoot: Path): Path {
+internal object SpringBootStacksFixtures {
+    fun stageHibernateMetadataRepo(repoRoot: Path): Path {
         val metadataDir = repoRoot.resolve("metadata")
         val hibernateDir = metadataDir.resolve("org.hibernate.orm/hibernate-core")
         val versionDir = hibernateDir.resolve("7.x")
@@ -272,7 +43,7 @@ class SbobRealSpringBootStacksIntegrationTest {
         return repoRoot
     }
 
-    private fun assertNoTomcatClassesInFatJar(sealedJar: Path) {
+    fun assertNoTomcatClassesInFatJar(sealedJar: Path) {
         val offending = mutableListOf<String>()
         ZipFile(sealedJar.toFile()).use { zip ->
             val entries = zip.entries()
@@ -316,7 +87,7 @@ class SbobRealSpringBootStacksIntegrationTest {
             "com/acme/orders/DeadRceGadget.java" to RealSpringBootAotHarness.commonDeadRceGadgetJava(),
         )
 
-    private fun securitySources(): Map<String, String> =
+    fun securitySources(): Map<String, String> =
         commonSources() +
             mapOf(
                 "com/acme/orders/SecurityOrdersApplication.java" to securityAppJava(),
@@ -324,14 +95,14 @@ class SbobRealSpringBootStacksIntegrationTest {
                 "com/acme/orders/SecurityItemController.java" to securityItemControllerJava(),
             )
 
-    private fun webFluxSources(): Map<String, String> =
+    fun webFluxSources(): Map<String, String> =
         commonSources() +
             mapOf(
                 "com/acme/orders/WebFluxOrdersApplication.java" to webFluxAppJava(),
                 "com/acme/orders/WebFluxItemController.java" to webFluxControllerJava(),
             )
 
-    private fun jpaSources(): Map<String, String> =
+    fun jpaSources(): Map<String, String> =
         commonSources() +
             mapOf(
                 "com/acme/orders/JpaOrdersApplication.java" to jpaAppJava(),

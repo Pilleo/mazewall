@@ -7,7 +7,7 @@ beforeSettings {
         snapshotWrappers.setRemoveUnusedEntriesAfterDays(3)
         downloadedResources.setRemoveUnusedEntriesAfterDays(14)
         createdResources.setRemoveUnusedEntriesAfterDays(1)
-        buildCache.setRemoveUnusedEntriesAfterDays(1)
+        buildCache.setRemoveUnusedEntriesAfterDays(3)
         daemonLogs.setRemoveUnusedEntriesAfterDays(1)
     }
 }

@@ -103,9 +103,9 @@ internal object MasterCachePruner {
         )
 
     private val CONTAINER_BUILD_CACHE_RE =
-        Regex("""^container-gradle-build-cache-v2-([^-]+)-([^-]+)-([0-9a-f]{16})-[0-9a-f]+-[0-9a-f]+-[0-9a-f]{40}$""")
+        Regex("""^container-gradle-build-cache-v3-([^-]+)-([^-]+)-[0-9a-f]+-[0-9a-f]+-[0-9a-f]{40}$""")
     private val CONFINED_TASK_OUTPUTS_RE =
-        Regex("""^confined-task-outputs-v3-([^-]+)-([^-]+)-(sha256:[0-9a-f]{64})-([0-9a-f]{16})-[0-9a-f]+-[0-9a-f]{40}$""")
+        Regex("""^confined-task-outputs-v4-([^-]+)-([^-]+)-(sha256:[0-9a-f]{64})-[0-9a-f]+-[0-9a-f]{40}$""")
     private val GRADLE_HOME_RE =
         Regex("""^gradle-home-v2\|([^|]+)\|([^\[]+)\[[0-9a-f]+]-[0-9a-f]{40}$""")
     private val CODEQL_TRAP_RE =
@@ -131,6 +131,8 @@ internal object MasterCachePruner {
         "confined-dependencies-v4-",
         "confined-cc-v1-",
         "setup-go-",
+        "container-gradle-build-cache-v2-",
+        "confined-task-outputs-v3-",
         "go-agentless-deps-v1-",
         "go-build-cache-v3-",
         "go-jvm-enricher-build-cache-v1-",
@@ -153,8 +155,8 @@ internal object MasterCachePruner {
     internal fun isKnownMasterCachePrefix(prefix: String): Boolean {
         val sample = "${prefix}0000000000000000000000000000000000000000"
         return SINGLE_ACTIVE_PREFIXES.any { prefix.startsWith(it) } ||
-            prefix.startsWith("container-gradle-build-cache-v2-") ||
-            prefix.startsWith("confined-task-outputs-v3-") ||
+            prefix.startsWith("container-gradle-build-cache-v3-") ||
+            prefix.startsWith("confined-task-outputs-v4-") ||
             prefix.startsWith("gradle-home-v2|") ||
             prefix.startsWith("codeql-trap-") ||
             classifyMasterCacheKey(sample) !is CacheFamily.Unclassified
@@ -180,22 +182,22 @@ internal object MasterCachePruner {
 
     fun classifyMasterCacheKey(key: String): CacheFamily {
         CONTAINER_BUILD_CACHE_RE.matchEntire(key)?.let { m ->
-            val (os, arch, kernel) = m.destructured
+            val (os, arch) = m.destructured
             return CacheFamily.Partitioned(
-                familyName = "container-gradle-build-cache-v2",
-                bucketKey = "$os-$arch-$kernel",
+                familyName = "container-gradle-build-cache-v3",
+                bucketKey = "$os-$arch",
                 keepPerBucket = 1,
                 maxBuckets = 2,
                 deadBucketDays = 7L,
             )
         }
         CONFINED_TASK_OUTPUTS_RE.matchEntire(key)?.let { m ->
-            val (os, arch, imageId, kernel) = m.destructured
+            val (os, arch, imageId) = m.destructured
             return CacheFamily.Partitioned(
-                familyName = "confined-task-outputs-v3",
-                bucketKey = "$os-$arch-$imageId-$kernel",
+                familyName = "confined-task-outputs-v4",
+                bucketKey = "$os-$arch-$imageId",
                 keepPerBucket = 1,
-                maxBuckets = 2,
+                maxBuckets = 1,
                 deadBucketDays = 7L,
             )
         }
