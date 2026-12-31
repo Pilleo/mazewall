@@ -13,67 +13,114 @@ import java.lang.classfile.MethodModel
 
 /**
  * Indexes all application, library, and synthetic classes in [ClasspathUniverse] along with subtype
- * edges and declared methods for Stage 3 RTA resolution.
+ * edges and declared method metadata for Stage 3 RTA resolution, retaining compact headers and a
+ * bounded LRU cache of parsed [ClassModel] instances so large JARs do not pin all bytecode in heap.
  */
 internal class HierarchyIndex(
     private val universe: ClasspathUniverse,
     private val jdkIndex: JdkRuntimeIndex,
     val sinkCatalog: SinkCatalogTable = SinkCatalog.DEFAULT,
 ) {
-    private val parsedModels = HashMap<String, ClassModel>()
+    private class IndexedClassHeader(
+        val superName: String?,
+        val interfaces: List<String>,
+        val sourceFile: String?,
+        val methodFlagsByKey: Map<String, Int>,
+        val fieldKeys: Set<String>,
+    )
+
+    private val classFile = ClassFile.of()
+    private val headers = HashMap<String, IndexedClassHeader>()
+    private val modelCache: MutableMap<String, ClassModel> =
+        object : LinkedHashMap<String, ClassModel>(MODEL_CACHE_INITIAL_CAPACITY, MODEL_CACHE_LOAD_FACTOR, true) {
+            override fun removeEldestEntry(eldest: Map.Entry<String, ClassModel>): Boolean = size > MAX_MODEL_CACHE_ENTRIES
+        }
     private val subtypesMap = HashMap<String, MutableSet<String>>()
-    private val methodsByClass = HashMap<String, MutableMap<String, MethodModel>>()
     private val jdkExpanded = HashSet<String>()
     private val subtypesCache = HashMap<String, Set<String>>()
     private val supertypesCache = HashMap<String, Set<String>>()
     private val methodResolutionCache = HashMap<MethodSignature, MethodSignature?>()
     private val methodSignaturesCache = HashMap<String, Set<MethodSignature>>()
-    private val sourceFileCache = HashMap<String, String?>()
     private val sinkSubtypesCache: Set<String> by lazy(LazyThreadSafetyMode.NONE) {
         sinkCatalog.knownSinkOwners
             .flatMapTo(HashSet()) { owner -> subtypesOf(owner) }
-            .filterTo(HashSet()) { it in parsedModels }
+            .filterTo(HashSet()) { it in headers }
     }
 
     init {
-        val cf = ClassFile.of()
         for (cls in universe.allClassNames) {
             val bytes = universe.findClassBytes(cls) ?: continue
-            val model =
-                try {
-                    cf.parse(bytes)
-                } catch (ex: IllegalArgumentException) {
-                    throw SbobFailureException(ExitCode.ERR_INVALID_INPUT, "Corrupt classfile '$cls': ${ex.message.orEmpty()}", cause = ex)
-                }
-            parsedModels[cls] = model
+            val model = parseModel(cls, bytes)
             indexModel(cls, model)
+            modelCache[cls] = model
         }
     }
+
+    private fun parseModel(
+        cls: String,
+        bytes: ByteArray,
+    ): ClassModel =
+        try {
+            classFile.parse(bytes)
+        } catch (ex: IllegalArgumentException) {
+            throw SbobFailureException(ExitCode.ERR_INVALID_INPUT, "Corrupt classfile '$cls': ${ex.message.orEmpty()}", cause = ex)
+        }
 
     private fun indexModel(
         cls: String,
         model: ClassModel,
     ) {
-        model.superclass().ifPresent { sup ->
-            val supName = sup.asInternalName()
-            subtypesMap.computeIfAbsent(supName) { HashSet() }.add(cls)
-            expandJdkSuperBridge(supName)
+        val superName = model.superclass().map { it.asInternalName() }.orElse(null)
+        if (superName != null) {
+            subtypesMap.computeIfAbsent(superName) { HashSet() }.add(cls)
+            expandJdkSuperBridge(superName)
         }
-        for (iface in model.interfaces()) {
-            val ifaceName = iface.asInternalName()
-            subtypesMap.computeIfAbsent(ifaceName) { HashSet() }.add(cls)
-            expandJdkSuperBridge(ifaceName)
+        val ifaceRefs = model.interfaces()
+        val interfaces =
+            if (ifaceRefs.isEmpty()) {
+                emptyList()
+            } else {
+                ifaceRefs.map { iface ->
+                    val ifaceName = iface.asInternalName()
+                    subtypesMap.computeIfAbsent(ifaceName) { HashSet() }.add(cls)
+                    expandJdkSuperBridge(ifaceName)
+                    ifaceName
+                }
+            }
+        val sourceFile =
+            model
+                .findAttribute(Attributes.sourceFile())
+                .map { it.sourceFile().stringValue() }
+                .orElse(null)
+                ?.takeIf(XrayReportRenderer::isSafeSourceFileName)
+        val methodFlags = extractMethodFlags(model)
+        val fieldKeys = extractFieldKeys(model)
+        headers[cls] = IndexedClassHeader(superName, interfaces, sourceFile, methodFlags, fieldKeys)
+    }
+
+    private fun extractMethodFlags(model: ClassModel): Map<String, Int> {
+        val methods = model.methods()
+        if (methods.isEmpty()) return emptyMap()
+        val map = LinkedHashMap<String, Int>(methods.size)
+        for (m in methods) {
+            map["${m.methodName().stringValue()}${m.methodTypeSymbol().descriptorString()}"] = m.flags().flagsMask()
         }
-        val methodMap = linkedMapOf<String, MethodModel>()
-        for (m in model.methods()) {
-            methodMap["${m.methodName().stringValue()}${m.methodTypeSymbol().descriptorString()}"] = m
+        return map
+    }
+
+    private fun extractFieldKeys(model: ClassModel): Set<String> {
+        val fields = model.fields()
+        if (fields.isEmpty()) return emptySet()
+        val set = HashSet<String>(fields.size)
+        for (f in fields) {
+            set.add("${f.fieldName().stringValue()}\u0000${f.fieldTypeSymbol().descriptorString()}")
         }
-        methodsByClass[cls] = methodMap
+        return set
     }
 
     private fun expandJdkSuperBridge(startClass: String) {
         val queue = ArrayDeque<String>()
-        if (startClass !in parsedModels && jdkExpanded.add(startClass)) {
+        if (startClass !in headers && jdkExpanded.add(startClass)) {
             queue.add(startClass)
         }
         while (queue.isNotEmpty()) {
@@ -81,78 +128,76 @@ internal class HierarchyIndex(
             val hdr = jdkIndex.headerOf(cur) ?: continue
             hdr.superName?.let { sup ->
                 subtypesMap.computeIfAbsent(sup) { HashSet() }.add(cur)
-                if (sup !in parsedModels && jdkExpanded.add(sup)) {
+                if (sup !in headers && jdkExpanded.add(sup)) {
                     queue.add(sup)
                 }
             }
             for (iface in hdr.interfaces) {
                 subtypesMap.computeIfAbsent(iface) { HashSet() }.add(cur)
-                if (iface !in parsedModels && jdkExpanded.add(iface)) {
+                if (iface !in headers && jdkExpanded.add(iface)) {
                     queue.add(iface)
                 }
             }
         }
     }
 
-    fun modelOf(cls: String): ClassModel? = parsedModels[cls]
+    fun modelOf(cls: String): ClassModel? {
+        if (cls !in headers) return null
+        return modelCache[cls]
+            ?: universe.findClassBytes(cls)?.let { bytes ->
+                parseModel(cls, bytes).also { modelCache[cls] = it }
+            }
+    }
 
     /**
      * Returns the validated `SourceFile` basename attribute for [internalName], or `null` if absent
      * or unsafe (blank, path separators, `..`, `.`, control chars, or BiDi controls).
      */
-    fun sourceFileOf(internalName: String): String? {
-        if (sourceFileCache.containsKey(internalName)) {
-            return sourceFileCache[internalName]
-        }
-        val raw =
-            parsedModels[internalName]
-                ?.findAttribute(Attributes.sourceFile())
-                ?.map { it.sourceFile().stringValue() }
-                ?.orElse(null)
-        val validated = raw?.takeIf(XrayReportRenderer::isSafeSourceFileName)
-        sourceFileCache[internalName] = validated
-        return validated
-    }
+    fun sourceFileOf(internalName: String): String? = headers[internalName]?.sourceFile
 
-    fun findMethod(sig: MethodSignature): MethodModel? = methodsByClass[sig.owner]?.get("${sig.name}${sig.descriptor}")
+    fun findMethod(sig: MethodSignature): MethodModel? {
+        val header = headers[sig.owner] ?: return null
+        val key = "${sig.name}${sig.descriptor}"
+        return if (key !in header.methodFlagsByKey) {
+            null
+        } else {
+            modelOf(sig.owner)?.methods()?.lastOrNull { method ->
+                method.methodName().stringValue() == sig.name &&
+                    method.methodTypeSymbol().descriptorString() == sig.descriptor
+            }
+        }
+    }
 
     fun resolveDeclaringFieldOwner(
         owner: String,
         fieldName: String,
         fieldDesc: String,
-    ): String = findFieldOwnerDfs(owner, fieldName, fieldDesc, HashSet()) ?: owner
+    ): String = findFieldOwnerDfs(owner, "$fieldName\u0000$fieldDesc", HashSet()) ?: owner
 
     private fun findFieldOwnerDfs(
         cur: String,
-        fieldName: String,
-        fieldDesc: String,
+        fieldKey: String,
         visited: MutableSet<String>,
     ): String? {
-        val model = if (visited.add(cur)) parsedModels[cur] else null
-        if (model == null) {
+        val header = if (visited.add(cur)) headers[cur] else null
+        if (header == null) {
             return null
         }
-        val declaresField =
-            model.fields().any {
-                it.fieldName().stringValue() == fieldName && it.fieldTypeSymbol().descriptorString() == fieldDesc
-            }
-        var found: String? = if (declaresField) cur else null
-        val ifaceIter = model.interfaces().iterator()
+        var found: String? = if (fieldKey in header.fieldKeys) cur else null
+        val ifaceIter = header.interfaces.iterator()
         while (found == null && ifaceIter.hasNext()) {
-            found = findFieldOwnerDfs(ifaceIter.next().asInternalName(), fieldName, fieldDesc, visited)
+            found = findFieldOwnerDfs(ifaceIter.next(), fieldKey, visited)
         }
-        if (found == null) {
-            val supName = model.superclass().map { it.asInternalName() }.orElse(null)
-            if (supName != null) {
-                found = findFieldOwnerDfs(supName, fieldName, fieldDesc, visited)
-            }
+        if (found == null && header.superName != null) {
+            found = findFieldOwnerDfs(header.superName, fieldKey, visited)
         }
         return found
     }
 
     fun methodSignaturesForClass(cls: String): Set<MethodSignature> =
         methodSignaturesCache.getOrPut(cls) {
-            methodsByClass[cls]
+            headers[cls]
+                ?.methodFlagsByKey
                 ?.keys
                 ?.map { key ->
                     val paren = key.indexOf('(')
@@ -184,10 +229,18 @@ internal class HierarchyIndex(
         val needle = "L$nonJdkInternalName;"
         return sinkSubtypesCache.any { sub ->
             if (constructorsOnly) {
-                methodsByClass[sub].orEmpty().keys.any { key -> key.startsWith("<init>(") && needle in key }
+                headers[sub]
+                    ?.methodFlagsByKey
+                    ?.keys
+                    .orEmpty()
+                    .any { key -> key.startsWith("<init>(") && needle in key }
             } else {
                 supertypesPlusSelf(sub).any { owner ->
-                    methodsByClass[owner].orEmpty().keys.any { key -> needle in key }
+                    headers[owner]
+                        ?.methodFlagsByKey
+                        ?.keys
+                        .orEmpty()
+                        .any { key -> needle in key }
                 }
             }
         }
@@ -212,11 +265,11 @@ internal class HierarchyIndex(
         }
 
     fun directSupertypes(cls: String): List<String> {
-        val model = parsedModels[cls]
-        if (model != null) {
-            val out = ArrayList<String>(model.interfaces().size + 1)
-            model.superclass().ifPresent { out.add(it.asInternalName()) }
-            model.interfaces().forEach { out.add(it.asInternalName()) }
+        val header = headers[cls]
+        if (header != null) {
+            val out = ArrayList<String>(header.interfaces.size + 1)
+            header.superName?.let(out::add)
+            out.addAll(header.interfaces)
             return out
         }
         val hdr = jdkIndex.headerOf(cls) ?: return emptyList()
@@ -226,21 +279,9 @@ internal class HierarchyIndex(
         return out
     }
 
-    private fun directSuperclass(cls: String): String? {
-        val model = parsedModels[cls]
-        if (model != null) {
-            return model.superclass().map { it.asInternalName() }.orElse(null)
-        }
-        return jdkIndex.headerOf(cls)?.superName
-    }
+    private fun directSuperclass(cls: String): String? = headers[cls]?.superName ?: jdkIndex.headerOf(cls)?.superName
 
-    private fun directInterfaces(cls: String): List<String> {
-        val model = parsedModels[cls]
-        if (model != null) {
-            return model.interfaces().map { it.asInternalName() }
-        }
-        return jdkIndex.headerOf(cls)?.interfaces.orEmpty()
-    }
+    private fun directInterfaces(cls: String): List<String> = headers[cls]?.interfaces ?: jdkIndex.headerOf(cls)?.interfaces.orEmpty()
 
     private fun superclassChain(startOwner: String): List<String> {
         val chain = ArrayList<String>()
@@ -308,8 +349,7 @@ internal class HierarchyIndex(
     ): MethodSignature? {
         var abstractFallback: MethodSignature? = null
         for (cls in chain) {
-            val model = methodsByClass[cls]?.get(key) ?: continue
-            val flags = model.flags().flagsMask()
+            val flags = headers[cls]?.methodFlagsByKey?.get(key) ?: continue
             if (cls != startOwner && (flags and ClassFile.ACC_PRIVATE) != 0) {
                 continue
             }
@@ -332,8 +372,7 @@ internal class HierarchyIndex(
         val concrete = linkedSetOf<String>()
         val abstractOnly = linkedSetOf<String>()
         for (iface in superinterfacesOfChain(chain)) {
-            val model = methodsByClass[iface]?.get(key) ?: continue
-            val flags = model.flags().flagsMask()
+            val flags = headers[iface]?.methodFlagsByKey?.get(key) ?: continue
             if ((flags and (ClassFile.ACC_PRIVATE or ClassFile.ACC_STATIC)) != 0) {
                 continue
             }
@@ -384,12 +423,12 @@ internal class HierarchyIndex(
         abstractCandidates: MutableMap<String, MethodSignature>,
         out: MutableList<MethodSignature>,
     ) {
-        val classMethods = methodsByClass[cls] ?: return
-        for (model in classMethods.values) {
-            val mName = model.methodName().stringValue()
-            val mDesc = model.methodTypeSymbol().descriptorString()
+        val classMethods = headers[cls]?.methodFlagsByKey ?: return
+        for ((key, flags) in classMethods) {
+            val paren = key.indexOf('(')
+            val mName = key.substring(0, paren)
+            val mDesc = key.substring(paren)
             val descMatches = parameterPrefix == null || mDesc.startsWith(parameterPrefix)
-            val flags = model.flags().flagsMask()
             val visible = isStartOwner || (flags and ClassFile.ACC_PRIVATE) == 0
             if (mName != name || !descMatches || !visible || mDesc in matchedConcrete) {
                 continue
@@ -413,10 +452,10 @@ internal class HierarchyIndex(
     ) {
         val concreteByDesc = LinkedHashMap<String, MutableSet<String>>()
         for (iface in superinterfacesOfChain(chain)) {
-            for (model in methodsByClass[iface]?.values.orEmpty()) {
-                val mName = model.methodName().stringValue()
-                val mDesc = model.methodTypeSymbol().descriptorString()
-                val flags = model.flags().flagsMask()
+            for ((key, flags) in headers[iface]?.methodFlagsByKey.orEmpty()) {
+                val paren = key.indexOf('(')
+                val mName = key.substring(0, paren)
+                val mDesc = key.substring(paren)
                 val descMatches = parameterPrefix == null || mDesc.startsWith(parameterPrefix)
                 val inheritable = (flags and (ClassFile.ACC_PRIVATE or ClassFile.ACC_STATIC)) == 0
                 if (mName != name || !descMatches || !inheritable || mDesc in matchedConcrete) {
@@ -442,12 +481,11 @@ internal class HierarchyIndex(
         val matchedConcrete = HashSet<String>()
         val abstractCandidates = LinkedHashMap<String, MethodSignature>()
         for (cls in chain) {
-            for (model in methodsByClass[cls]?.values.orEmpty()) {
-                val mName = model.methodName().stringValue()
-                val mDesc = model.methodTypeSymbol().descriptorString()
-                val flags = model.flags().flagsMask()
+            for ((sigKey, flags) in headers[cls]?.methodFlagsByKey.orEmpty()) {
+                val paren = sigKey.indexOf('(')
+                val mName = sigKey.substring(0, paren)
+                val mDesc = sigKey.substring(paren)
                 val isPublic = (flags and ClassFile.ACC_PUBLIC) != 0
-                val sigKey = "$mName$mDesc"
                 if (!isPublic || mName == "<init>" || mName == "<clinit>" || sigKey in matchedConcrete) {
                     continue
                 }
@@ -477,13 +515,12 @@ internal class HierarchyIndex(
         val concreteBySig = LinkedHashMap<String, MutableSet<String>>()
         val sigParts = HashMap<String, Pair<String, String>>()
         for (iface in superinterfacesOfChain(chain)) {
-            for (model in methodsByClass[iface]?.values.orEmpty()) {
-                val mName = model.methodName().stringValue()
-                val mDesc = model.methodTypeSymbol().descriptorString()
-                val flags = model.flags().flagsMask()
+            for ((sigKey, flags) in headers[iface]?.methodFlagsByKey.orEmpty()) {
+                val paren = sigKey.indexOf('(')
+                val mName = sigKey.substring(0, paren)
+                val mDesc = sigKey.substring(paren)
                 val isPublic = (flags and ClassFile.ACC_PUBLIC) != 0
                 val isStatic = (flags and ClassFile.ACC_STATIC) != 0
-                val sigKey = "$mName$mDesc"
                 if (!isPublic || isStatic || mName == "<init>" || mName == "<clinit>" || sigKey in matchedConcrete) {
                     continue
                 }
@@ -505,12 +542,19 @@ internal class HierarchyIndex(
 
     fun resolveAllDeclaredMethods(owner: String): List<MethodSignature> {
         val out = ArrayList<MethodSignature>()
-        for (model in methodsByClass[owner]?.values.orEmpty()) {
-            val mName = model.methodName().stringValue()
+        for (key in headers[owner]?.methodFlagsByKey?.keys.orEmpty()) {
+            val paren = key.indexOf('(')
+            val mName = key.substring(0, paren)
             if (mName != "<init>" && mName != "<clinit>") {
-                out.add(MethodSignature(owner, mName, model.methodTypeSymbol().descriptorString()))
+                out.add(MethodSignature(owner, mName, key.substring(paren)))
             }
         }
         return out
+    }
+
+    companion object {
+        internal const val MAX_MODEL_CACHE_ENTRIES = 2_048
+        private const val MODEL_CACHE_INITIAL_CAPACITY = 256
+        private const val MODEL_CACHE_LOAD_FACTOR = 0.75f
     }
 }

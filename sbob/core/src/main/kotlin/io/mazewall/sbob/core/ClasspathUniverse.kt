@@ -1,5 +1,6 @@
 package io.mazewall.sbob.core
 
+import io.mazewall.sbob.core.internal.DiskBackedClassByteMap
 import io.mazewall.sbob.core.internal.UniverseScanner
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.PackagingLayout
@@ -99,7 +100,8 @@ internal data class UniverseIndex(
         if (versionedClassBytes.isEmpty()) {
             return this
         }
-        val bytes = LinkedHashMap(classBytesByName)
+        val useLazyOverlay = classBytesByName is DiskBackedClassByteMap
+        val bytes = if (useLazyOverlay) LinkedHashMap<String, ByteArray>() else LinkedHashMap(classBytesByName)
         val apps = appClassNames.toSortedSet()
         val libs = libraryClassNames.toSortedSet()
         val classJars = LinkedHashMap(classToLibraryJar)
@@ -115,16 +117,52 @@ internal data class UniverseIndex(
                 versionedClassJar[internal]?.let { jar -> classJars[internal] = jar }
             }
         }
+        val resolvedBytes: Map<String, ByteArray> =
+            if (useLazyOverlay) OverlayClassByteMap(classBytesByName, bytes) else bytes
         return copy(
             appClassNames = apps,
             libraryClassNames = libs,
-            classBytesByName = bytes,
+            classBytesByName = resolvedBytes,
             versionedClassBytes = emptyMap(),
             classToLibraryJar = classJars,
             versionedClassJar = emptyMap(),
             versionedAppClasses = emptySet(),
         )
     }
+}
+
+private class OverlayClassByteMap(
+    private val base: Map<String, ByteArray>,
+    private val overrides: Map<String, ByteArray>,
+) : AbstractMap<String, ByteArray>() {
+    override val keys: Set<String> by lazy(LazyThreadSafetyMode.NONE) {
+        java.util.Collections.unmodifiableSet(
+            LinkedHashSet<String>(base.keys.size + overrides.keys.size).apply {
+                addAll(base.keys)
+                addAll(overrides.keys)
+            },
+        )
+    }
+
+    override val size: Int
+        get() = keys.size
+
+    override fun containsKey(key: String): Boolean = overrides.containsKey(key) || base.containsKey(key)
+
+    override fun get(key: String): ByteArray? = overrides[key] ?: base[key]
+
+    override val entries: Set<Map.Entry<String, ByteArray>>
+        get() =
+            object : AbstractSet<Map.Entry<String, ByteArray>>() {
+                override val size: Int
+                    get() = this@OverlayClassByteMap.size
+
+                override fun iterator(): Iterator<Map.Entry<String, ByteArray>> =
+                    keys
+                        .asSequence()
+                        .mapNotNull { key -> get(key)?.let { java.util.AbstractMap.SimpleImmutableEntry(key, it) } }
+                        .iterator()
+            }
 }
 
 /**

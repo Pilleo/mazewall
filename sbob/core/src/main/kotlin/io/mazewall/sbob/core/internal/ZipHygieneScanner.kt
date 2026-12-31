@@ -18,29 +18,29 @@ import java.util.TreeMap
  */
 internal object ZipHygieneScanner {
     internal const val DEFAULT_MAX_TOTAL_UNCOMPRESSED_BYTES: Long = 512L * 1024L * 1024L
-    private const val END_OF_CD_SIG = 0x06054b50
-    private const val ZIP64_LOCSIG = 0x07064b50
-    private const val ZIP64_LOCATOR_SIZE = 20
-    private const val CD_FILE_HEADER_SIG = 0x02014b50
-    private const val EOCD_MIN_SIZE = 22
-    private const val EOCD_OFFSET_DISK = 4
-    private const val EOCD_OFFSET_CD_DISK = 6
-    private const val EOCD_OFFSET_DISK_ENTRIES = 8
-    private const val EOCD_OFFSET_ENTRIES = 10
-    private const val EOCD_OFFSET_CD_SIZE = 12
-    private const val EOCD_OFFSET_CD_OFFSET = 16
-    private const val EOCD_OFFSET_COMMENT_LEN = 20
-    private const val CD_FIXED_HEADER_BYTES = 46
-    private const val CD_OFFSET_FLAGS = 8
-    private const val CD_OFFSET_METHOD = 10
-    private const val CD_OFFSET_CRC32 = 16
-    private const val CD_OFFSET_COMPRESSED_SIZE = 20
-    private const val CD_OFFSET_UNCOMPRESSED_SIZE = 24
-    private const val CD_OFFSET_NAME_LEN = 28
-    private const val CD_OFFSET_EXTRA_LEN = 30
-    private const val CD_OFFSET_COMMENT_LEN = 32
-    private const val CD_OFFSET_EXTERNAL_ATTR = 38
-    private const val CD_OFFSET_LOCAL_HEADER = 42
+    internal const val END_OF_CD_SIG = 0x06054b50
+    internal const val ZIP64_LOCSIG = 0x07064b50
+    internal const val ZIP64_LOCATOR_SIZE = 20
+    internal const val CD_FILE_HEADER_SIG = 0x02014b50
+    internal const val EOCD_MIN_SIZE = 22
+    internal const val EOCD_OFFSET_DISK = 4
+    internal const val EOCD_OFFSET_CD_DISK = 6
+    internal const val EOCD_OFFSET_DISK_ENTRIES = 8
+    internal const val EOCD_OFFSET_ENTRIES = 10
+    internal const val EOCD_OFFSET_CD_SIZE = 12
+    internal const val EOCD_OFFSET_CD_OFFSET = 16
+    internal const val EOCD_OFFSET_COMMENT_LEN = 20
+    internal const val CD_FIXED_HEADER_BYTES = 46
+    internal const val CD_OFFSET_FLAGS = 8
+    internal const val CD_OFFSET_METHOD = 10
+    internal const val CD_OFFSET_CRC32 = 16
+    internal const val CD_OFFSET_COMPRESSED_SIZE = 20
+    internal const val CD_OFFSET_UNCOMPRESSED_SIZE = 24
+    internal const val CD_OFFSET_NAME_LEN = 28
+    internal const val CD_OFFSET_EXTRA_LEN = 30
+    internal const val CD_OFFSET_COMMENT_LEN = 32
+    internal const val CD_OFFSET_EXTERNAL_ATTR = 38
+    internal const val CD_OFFSET_LOCAL_HEADER = 42
     private const val UNIX_MODE_SHIFT = 16
     private const val UNIX_FILE_TYPE_MASK = 0xF000
     private const val UNIX_SYMLINK_MODE = 0xA000
@@ -53,7 +53,7 @@ internal object ZipHygieneScanner {
     private const val UTF8_EFS_FLAG = 0x0800
     internal const val UINT16_MASK = 0xFFFF
     internal const val UINT32_MASK = 0xFFFFFFFFL
-    private const val MAX_ZIP_COMMENT = 65_535
+    internal const val MAX_ZIP_COMMENT = 65_535
     private const val META_INF_PREFIX = "META-INF/"
     private const val EOCD_SIG_B0 = 0x50.toByte()
     private const val EOCD_SIG_B1 = 0x4b.toByte()
@@ -91,7 +91,7 @@ internal object ZipHygieneScanner {
         requireZeroComment: Boolean = false,
     ): Pair<CentralDirectoryScan, TreeMap<String, ByteArray>> {
         if (maxTotalUncompressedBytes < 0L) {
-            failIntegrity("Invalid negative maxTotalUncompressedBytes ($maxTotalUncompressedBytes) for $sourceLabel")
+            failBudget("Invalid negative maxTotalUncompressedBytes ($maxTotalUncompressedBytes) for $sourceLabel")
         }
         val scan = scanBytes(bytes, sourceLabel, allowDuplicateDirectories, requireZeroComment)
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
@@ -108,7 +108,7 @@ internal object ZipHygieneScanner {
             }
             val remainingBudget = maxTotalUncompressedBytes - totalUncompressed
             if (entry.uncompressedSize > remainingBudget) {
-                failIntegrity(
+                failBudget(
                     "Aggregate uncompressed ZIP size exceeds limit ($maxTotalUncompressedBytes bytes) " +
                         "at '${entry.name}' in $sourceLabel",
                 )
@@ -222,7 +222,7 @@ internal object ZipHygieneScanner {
         }
     }
 
-    private fun validateNoFileDirCollision(
+    internal fun validateNoFileDirCollision(
         name: String,
         seenFiles: MutableSet<String>,
         seenDirs: MutableSet<String>,
@@ -313,7 +313,7 @@ internal object ZipHygieneScanner {
         return entry to nextCursor
     }
 
-    private fun decodeEntryName(
+    internal fun decodeEntryName(
         bytes: ByteArray,
         nameStart: Int,
         nameLen: Int,
@@ -338,7 +338,7 @@ internal object ZipHygieneScanner {
         return name
     }
 
-    private fun validateCdEntryPolicy(
+    internal fun validateCdEntryPolicy(
         name: String,
         flags: Int,
         method: Int,
@@ -367,7 +367,7 @@ internal object ZipHygieneScanner {
         }
     }
 
-    private fun validateEocdFields(
+    internal fun validateEocdFields(
         diskNumber: Int,
         cdStartDisk: Int,
         diskEntries: Int,
@@ -390,9 +390,24 @@ internal object ZipHygieneScanner {
         }
     }
 
+    internal class ArchiveBudgetExceededException(
+        message: String,
+        val isMetadataLimit: Boolean = false,
+    ) : RuntimeException(message)
+
     internal fun failIntegrity(message: String): Nothing = throw SbobFailureException(ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED, message)
 
-    private fun findEocdOffset(
+    internal fun failBudget(
+        message: String,
+        isMetadataLimit: Boolean = false,
+    ): Nothing =
+        throw SbobFailureException(
+            ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
+            message,
+            cause = ArchiveBudgetExceededException(message, isMetadataLimit),
+        )
+
+    internal fun findEocdOffset(
         bytes: ByteArray,
         requireZeroComment: Boolean,
         sourceLabel: String,

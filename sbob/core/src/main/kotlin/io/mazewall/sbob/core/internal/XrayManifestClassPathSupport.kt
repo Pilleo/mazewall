@@ -51,7 +51,7 @@ internal object XrayManifestClassPathSupport {
         jarDir: Path,
         ctx: XrayArtifactLoader.LoadContext,
         depth: Int,
-        loadArchive: (ByteArray, String, Int) -> Unit,
+        loadArchive: (Path, String, Int) -> Unit,
     ) {
         val tokens =
             header
@@ -99,16 +99,14 @@ internal object XrayManifestClassPathSupport {
         realJarDir: Path,
         ctx: XrayArtifactLoader.LoadContext,
         depth: Int,
-        loadArchive: (ByteArray, String, Int) -> Unit,
+        loadArchive: (Path, String, Int) -> Unit,
     ) {
         val (relLabel, realFile) = resolveConfinedClassPathEntry(token, jarDir, realJarDir, ctx) ?: return
         if (!ctx.visitedClassPathFiles.add(realFile)) return
         if (!XrayArtifactDiscovery.hasArchiveExtension(relLabel)) {
             ctx.globalGaps.add(XrayArtifactLoader.unanalyzedArtifactGap(token, "Manifest Class-Path entry is not a .jar or .war archive"))
         } else {
-            XrayArtifactLoader.readRegularFileBounded(realFile, relLabel, ctx)?.let { bytes ->
-                loadArchive(bytes, relLabel, depth)
-            }
+            loadArchive(realFile, relLabel, depth)
         }
     }
 
