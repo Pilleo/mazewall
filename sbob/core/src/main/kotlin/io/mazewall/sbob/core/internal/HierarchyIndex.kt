@@ -24,6 +24,7 @@ internal class HierarchyIndex(
     private class IndexedClassHeader(
         val superName: String?,
         val interfaces: List<String>,
+        val classFlags: Int,
         val sourceFile: String?,
         val methodFlagsByKey: Map<String, Int>,
         val fieldKeys: Set<String>,
@@ -32,15 +33,17 @@ internal class HierarchyIndex(
     private val classFile = ClassFile.of()
     private val headers = HashMap<String, IndexedClassHeader>()
     private val modelCache: MutableMap<String, ClassModel> =
-        object : LinkedHashMap<String, ClassModel>(MODEL_CACHE_INITIAL_CAPACITY, MODEL_CACHE_LOAD_FACTOR, true) {
+        object : LinkedHashMap<String, ClassModel>(MODEL_CACHE_INITIAL_CAPACITY, CACHE_LOAD_FACTOR, true) {
             override fun removeEldestEntry(eldest: Map.Entry<String, ClassModel>): Boolean = size > MAX_MODEL_CACHE_ENTRIES
         }
     private val subtypesMap = HashMap<String, MutableSet<String>>()
     private val jdkExpanded = HashSet<String>()
     private val subtypesCache = HashMap<String, Set<String>>()
     private val supertypesCache = HashMap<String, Set<String>>()
-    private val methodResolutionCache = HashMap<MethodSignature, MethodSignature?>()
-    private val methodSignaturesCache = HashMap<String, Set<MethodSignature>>()
+    private val methodResolutionCache: MutableMap<MethodSignature, MethodSignature?> =
+        object : LinkedHashMap<MethodSignature, MethodSignature?>(METHOD_RESOLUTION_CACHE_INITIAL_CAPACITY, CACHE_LOAD_FACTOR, true) {
+            override fun removeEldestEntry(eldest: Map.Entry<MethodSignature, MethodSignature?>): Boolean = size > MAX_METHOD_RESOLUTION_CACHE_ENTRIES
+        }
     private val sinkSubtypesCache: Set<String> by lazy(LazyThreadSafetyMode.NONE) {
         sinkCatalog.knownSinkOwners
             .flatMapTo(HashSet()) { owner -> subtypesOf(owner) }
@@ -95,27 +98,7 @@ internal class HierarchyIndex(
                 ?.takeIf(XrayReportRenderer::isSafeSourceFileName)
         val methodFlags = extractMethodFlags(model)
         val fieldKeys = extractFieldKeys(model)
-        headers[cls] = IndexedClassHeader(superName, interfaces, sourceFile, methodFlags, fieldKeys)
-    }
-
-    private fun extractMethodFlags(model: ClassModel): Map<String, Int> {
-        val methods = model.methods()
-        if (methods.isEmpty()) return emptyMap()
-        val map = LinkedHashMap<String, Int>(methods.size)
-        for (m in methods) {
-            map["${m.methodName().stringValue()}${m.methodTypeSymbol().descriptorString()}"] = m.flags().flagsMask()
-        }
-        return map
-    }
-
-    private fun extractFieldKeys(model: ClassModel): Set<String> {
-        val fields = model.fields()
-        if (fields.isEmpty()) return emptySet()
-        val set = HashSet<String>(fields.size)
-        for (f in fields) {
-            set.add("${f.fieldName().stringValue()}\u0000${f.fieldTypeSymbol().descriptorString()}")
-        }
-        return set
+        headers[cls] = IndexedClassHeader(superName, interfaces, model.flags().flagsMask(), sourceFile, methodFlags, fieldKeys)
     }
 
     private fun expandJdkSuperBridge(startClass: String) {
@@ -140,6 +123,14 @@ internal class HierarchyIndex(
             }
         }
     }
+
+    fun hasClass(cls: String): Boolean = cls in headers
+
+    fun superNameOf(cls: String): String? = headers[cls]?.superName
+
+    fun classFlagsOf(cls: String): Int? = headers[cls]?.classFlags
+
+    fun methodFlagsOf(sig: MethodSignature): Int? = headers[sig.owner]?.methodFlagsByKey?.get("${sig.name}${sig.descriptor}")
 
     fun modelOf(cls: String): ClassModel? {
         if (cls !in headers) return null
@@ -195,16 +186,13 @@ internal class HierarchyIndex(
     }
 
     fun methodSignaturesForClass(cls: String): Set<MethodSignature> =
-        methodSignaturesCache.getOrPut(cls) {
-            headers[cls]
-                ?.methodFlagsByKey
-                ?.keys
-                ?.map { key ->
-                    val paren = key.indexOf('(')
-                    MethodSignature(cls, key.substring(0, paren), key.substring(paren))
-                }?.toSet()
-                .orEmpty()
-        }
+        headers[cls]
+            ?.methodFlagsByKey
+            ?.keys
+            ?.mapTo(LinkedHashSet()) { key ->
+                val paren = key.indexOf('(')
+                MethodSignature(cls, key.substring(0, paren), key.substring(paren))
+            }.orEmpty()
 
     fun subtypesOf(base: String): Set<String> =
         subtypesCache.getOrPut(base) {
@@ -279,17 +267,13 @@ internal class HierarchyIndex(
         return out
     }
 
-    private fun directSuperclass(cls: String): String? = headers[cls]?.superName ?: jdkIndex.headerOf(cls)?.superName
-
-    private fun directInterfaces(cls: String): List<String> = headers[cls]?.interfaces ?: jdkIndex.headerOf(cls)?.interfaces.orEmpty()
-
     private fun superclassChain(startOwner: String): List<String> {
         val chain = ArrayList<String>()
         val visited = HashSet<String>()
         var cur: String? = startOwner
         while (cur != null && visited.add(cur)) {
             chain.add(cur)
-            cur = directSuperclass(cur)
+            cur = headers[cur]?.superName ?: jdkIndex.headerOf(cur)?.superName
         }
         return chain
     }
@@ -299,7 +283,7 @@ internal class HierarchyIndex(
         val out = ArrayList<String>()
         val queue = ArrayDeque<String>()
         for (cls in classChain) {
-            for (iface in directInterfaces(cls)) {
+            for (iface in headers[cls]?.interfaces ?: jdkIndex.headerOf(cls)?.interfaces.orEmpty()) {
                 if (visited.add(iface)) {
                     queue.add(iface)
                 }
@@ -308,7 +292,7 @@ internal class HierarchyIndex(
         while (queue.isNotEmpty()) {
             val iface = queue.removeFirst()
             out.add(iface)
-            for (parent in directInterfaces(iface)) {
+            for (parent in headers[iface]?.interfaces ?: jdkIndex.headerOf(iface)?.interfaces.orEmpty()) {
                 if (visited.add(parent)) {
                     queue.add(parent)
                 }
@@ -553,8 +537,30 @@ internal class HierarchyIndex(
     }
 
     companion object {
-        internal const val MAX_MODEL_CACHE_ENTRIES = 2_048
+        internal const val MAX_MODEL_CACHE_ENTRIES = 512
+        internal const val MAX_METHOD_RESOLUTION_CACHE_ENTRIES = 16_384
         private const val MODEL_CACHE_INITIAL_CAPACITY = 256
-        private const val MODEL_CACHE_LOAD_FACTOR = 0.75f
+        private const val METHOD_RESOLUTION_CACHE_INITIAL_CAPACITY = 1_024
+        private const val CACHE_LOAD_FACTOR = 0.75f
     }
+}
+
+private fun extractMethodFlags(model: ClassModel): Map<String, Int> {
+    val methods = model.methods()
+    if (methods.isEmpty()) return emptyMap()
+    val map = LinkedHashMap<String, Int>(methods.size)
+    for (m in methods) {
+        map["${m.methodName().stringValue()}${m.methodTypeSymbol().descriptorString()}"] = m.flags().flagsMask()
+    }
+    return map
+}
+
+private fun extractFieldKeys(model: ClassModel): Set<String> {
+    val fields = model.fields()
+    if (fields.isEmpty()) return emptySet()
+    val set = HashSet<String>(fields.size)
+    for (f in fields) {
+        set.add("${f.fieldName().stringValue()}\u0000${f.fieldTypeSymbol().descriptorString()}")
+    }
+    return set
 }

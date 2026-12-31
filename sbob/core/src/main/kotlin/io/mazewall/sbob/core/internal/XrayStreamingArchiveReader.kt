@@ -385,7 +385,12 @@ internal object XrayStreamingArchiveReader {
             } else {
                 null
             }
-        state.mainClass = if (state.hasNestedJars && state.outerClassPrefix == null) null else discoveredMainClass
+        state.mainClass =
+            if (state.hasNestedJars && state.outerClassPrefix == null && state.skippedLoaderCount == 0) {
+                null
+            } else {
+                discoveredMainClass
+            }
     }
 
     private fun shouldSkipSpringLoader(

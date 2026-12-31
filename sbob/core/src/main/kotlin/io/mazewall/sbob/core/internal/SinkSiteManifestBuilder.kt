@@ -192,6 +192,7 @@ internal object SinkSiteManifestBuilder {
         val sitesByRootId: MutableMap<String, MutableSet<String>>,
         val witnessesByRootId: MutableMap<String, MutableMap<String, List<String>>>,
         val witnessParentsByRootId: Map<String, Map<MethodSignature, MethodSignature?>>,
+        val visitedMethodsByRootId: Map<String, Set<MethodSignature>>,
     )
 
     private data class BoundaryBuildRequest(
@@ -251,6 +252,7 @@ internal object SinkSiteManifestBuilder {
         val sitesByRootId = LinkedHashMap<String, MutableSet<String>>()
         val witnessesByRootId = LinkedHashMap<String, MutableMap<String, List<String>>>()
         val witnessParentsByRootId = LinkedHashMap<String, Map<MethodSignature, MethodSignature?>>()
+        val visitedMethodsByRootId = LinkedHashMap<String, Set<MethodSignature>>()
 
         for (spec in rootSpecs) {
             val slice =
@@ -278,9 +280,10 @@ internal object SinkSiteManifestBuilder {
                         ),
                 )
             witnessParentsByRootId[spec.id] = slice.witnessParents
+            visitedMethodsByRootId[spec.id] = slice.visitedMethods
             val siteSet = sitesByRootId.computeIfAbsent(spec.id) { sortedSetOf() }
             val witnessMap = witnessesByRootId.computeIfAbsent(spec.id) { linkedMapOf() }
-            for (method in slice.witnessParents.keys) {
+            for (method in slice.visitedMethods) {
                 if (method.owner in appClasses) {
                     rootsByAppCaller.computeIfAbsent(method) { sortedSetOf() }.add(spec.id)
                 }
@@ -295,7 +298,7 @@ internal object SinkSiteManifestBuilder {
                 witnessMap.putIfAbsent(id, reconstructChain(raw.caller, slice.witnessParents))
             }
         }
-        return RootComputation(rootsByRawKey, rootsByAppCaller, sitesByRootId, witnessesByRootId, witnessParentsByRootId)
+        return RootComputation(rootsByRawKey, rootsByAppCaller, sitesByRootId, witnessesByRootId, witnessParentsByRootId, visitedMethodsByRootId)
     }
 
     private fun recordBoundaryRoots(
@@ -312,8 +315,9 @@ internal object SinkSiteManifestBuilder {
             for (rootId in boundary.reachableFromRoots) {
                 computed.sitesByRootId.computeIfAbsent(rootId) { sortedSetOf() }.add(boundary.id)
                 val parents = computed.witnessParentsByRootId[rootId].orEmpty()
+                val visited = computed.visitedMethodsByRootId[rootId].orEmpty()
                 val chain =
-                    if (edge.appCaller in parents) {
+                    if (edge.appCaller in visited) {
                         reconstructChain(edge.appCaller, parents) + edge.libraryCallee.toString()
                     } else {
                         boundary.witnessChain

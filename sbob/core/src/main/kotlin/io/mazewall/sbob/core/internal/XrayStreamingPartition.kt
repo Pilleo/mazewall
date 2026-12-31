@@ -230,8 +230,8 @@ internal object XrayStreamingPartition {
             partition.resources.computeIfAbsent(rawName) { mutableListOf() }.add(header)
             return header.size.toLong()
         }
-        val baos = ByteArrayOutputStream(header.size)
-        baos.write(header)
+        var baos: ByteArrayOutputStream? = ByteArrayOutputStream(header.size)
+        baos?.write(header)
         val buf = ByteArray(DiskZipHygieneStreamer.STREAM_BUFFER_BYTES)
         var total = header.size.toLong()
         var dropped = false
@@ -240,12 +240,14 @@ internal object XrayStreamingPartition {
             if (read < 0) break
             total += read
             if (!dropped && total <= MAX_METADATA_RESOURCE_BYTES) {
-                baos.write(buf, 0, read)
-            } else {
+                baos?.write(buf, 0, read)
+            } else if (!dropped) {
                 dropped = true
+                baos?.reset()
+                baos = null
             }
         }
-        if (dropped) {
+        if (dropped || baos == null) {
             recordOversizedMetadata(rawName, partition)
         } else {
             partition.resources.computeIfAbsent(rawName) { mutableListOf() }.add(baos.toByteArray())

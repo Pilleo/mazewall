@@ -116,12 +116,12 @@ internal object RtaCallGraphEngine {
         val snapshot = universe as? SnapshotUniverse
         val hierarchy = HierarchyIndex(universe, jdkIndex)
         val syntheticReflectiveEdges = UniversalEntrypointExtractor.buildSyntheticReflectionMap(appGraph, waivers)
-        val jniUpcallTypes = reachability.jniTypes.filter { hierarchy.modelOf(it) != null }.toSortedSet()
+        val jniUpcallTypes = reachability.jniTypes.filter { hierarchy.hasClass(it) }.toSortedSet()
         val seeds =
             RtaPassSeeds(
                 instantiated =
                     (appGraph.serviceProviderClasses + jniUpcallTypes + logging.referencedClassesInternal)
-                        .filter { hierarchy.modelOf(it) != null }
+                        .filter { hierarchy.hasClass(it) }
                         .toSortedSet(),
                 rootClasses = jniUpcallTypes,
             )
@@ -155,12 +155,12 @@ internal object RtaCallGraphEngine {
         val phase0SplitClasses =
             JniLibraryCatalog
                 .collectPhase0PreInitClasses(passA.reachableClasses, passA.nativeMethods, waivers, splitOnly = true, appClasses, classToLibraryJar)
-                .filter { hierarchy.modelOf(it) != null }
+                .filter { hierarchy.hasClass(it) }
                 .toSet()
         val phase0ClinitSkipClasses =
             JniLibraryCatalog
                 .collectPhase0ClinitPreInitClasses(passA.reachableClasses, appClasses, classToLibraryJar)
-                .filter { hierarchy.modelOf(it) != null }
+                .filter { hierarchy.hasClass(it) }
                 .toSet()
         val phaseBRoots = UniversalEntrypointExtractor.collectPhaseBRoots(appGraph, phaseARoots)
         val passB =
@@ -192,7 +192,7 @@ internal object RtaCallGraphEngine {
         val preInit =
             JniLibraryCatalog
                 .collectPhase0PreInitClasses(passA.reachableClasses, nativeMethods, waivers, splitOnly = false, appClasses, classToLibraryJar)
-                .filter { hierarchy.modelOf(it) != null }
+                .filter { hierarchy.hasClass(it) }
                 .toSortedSet()
         val view = buildRtaCallGraphView(passA, passB, nativeMethods, preInit, appGraph, hierarchy)
         return AnalysisOutcome(
@@ -342,6 +342,8 @@ internal object RtaCallGraphEngine {
         roots: Set<MethodSignature>? = null,
         initialInstantiated: Set<String> = universe.allClassNames,
         hierarchy: HierarchyIndex = HierarchyIndex(universe, jdkIndex, sinkCatalog),
+        recordGraphDetails: Boolean = true,
+        sortVisitedMethods: Boolean = true,
     ): AnalysisOutcome {
         val ctx =
             RtaPassContext(
@@ -356,21 +358,20 @@ internal object RtaCallGraphEngine {
                 disableBuiltinSuppressions = true,
                 sinkCatalog = sinkCatalog,
             )
-        val effectiveRoots =
-            roots
-                ?: sortedSetOf<MethodSignature>().also { allRoots ->
-                    for (cls in universe.allClassNames) {
-                        allRoots.addAll(hierarchy.methodSignaturesForClass(cls))
-                    }
-                }
-        val passOutput =
+        val runner =
             RtaPassRunner(
                 ctx = ctx,
                 initialInstantiated = initialInstantiated,
                 steadyStateNativeOnly = false,
                 recordWitnessParents = true,
-                recordGraphDetails = true,
-            ).run(effectiveRoots)
+                recordGraphDetails = recordGraphDetails,
+            )
+        val passOutput =
+            if (roots != null) {
+                runner.run(roots)
+            } else {
+                runner.runClasses(universe.allClassNames, sortVisitedMethods = sortVisitedMethods)
+            }
         val view =
             RtaCallGraphView(
                 reachableClasses = passOutput.reachableClasses,
@@ -408,6 +409,7 @@ internal object RtaCallGraphEngine {
         hierarchy: HierarchyIndex,
         universe: ClasspathUniverse,
         jdkIndex: JdkRuntimeIndex,
+        recordGraphDetails: Boolean = true,
     ): RtaPassOutput? {
         val clinitRoots = sortedSetOf<MethodSignature>()
         for (cls in universe.allClassNames) {
@@ -434,7 +436,7 @@ internal object RtaCallGraphEngine {
             initialInstantiated = emptySet(),
             steadyStateNativeOnly = false,
             recordWitnessParents = true,
-            recordGraphDetails = true,
+            recordGraphDetails = recordGraphDetails,
         ).run(clinitRoots)
     }
 }

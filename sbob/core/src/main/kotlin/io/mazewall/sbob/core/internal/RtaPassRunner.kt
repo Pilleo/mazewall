@@ -47,7 +47,7 @@ internal class RtaPassRunner(
     internal val disableBuiltinSuppressions = ctx.disableBuiltinSuppressions
     internal val classToLibraryJar = ctx.classToLibraryJar
     private val libraryOriginsByJar = ctx.libraryOriginsByJar
-    private val visited = HashSet<MethodSignature>()
+    private val visited = LinkedHashSet<MethodSignature>()
     private val queue = ArrayDeque<MethodSignature>()
     private val closure = RtaPassHelpers.ClassClosureQueues()
     private val witnessParents = LinkedHashMap<MethodSignature, MethodSignature?>()
@@ -81,7 +81,35 @@ internal class RtaPassRunner(
             recordDynamicEscape = { caller, detail -> escapeFindings.add(RtaPassHelpers.dynamicLookupFinding(caller, detail, appClasses)) },
         )
 
-    fun run(roots: Set<MethodSignature>): RtaPassOutput {
+    fun run(roots: Set<MethodSignature>): RtaPassOutput =
+        runInternal(sortVisitedMethods = true) {
+            for (root in roots) {
+                if (dispatchRootVirtually) {
+                    seedVirtualRoot(root, hierarchy, recordGraphDetails, callEdges, ::enqueueMethod) { owner, sig, caller ->
+                        dispatchVirtual(owner, sig, caller, excludeRootDispatchOwners)
+                    }
+                } else {
+                    enqueueMethod(root, null)
+                }
+            }
+        }
+
+    fun runClasses(
+        classes: Iterable<String>,
+        sortVisitedMethods: Boolean = true,
+    ): RtaPassOutput =
+        runInternal(sortVisitedMethods = sortVisitedMethods) {
+            for (cls in classes) {
+                for (sig in hierarchy.methodSignaturesForClass(cls)) {
+                    enqueueMethod(sig, null)
+                }
+            }
+        }
+
+    private fun runInternal(
+        sortVisitedMethods: Boolean,
+        seedRoots: () -> Unit,
+    ): RtaPassOutput {
         if (!steadyStateNativeOnly && seeds.seedUnconditionalReflection) {
             reachability.unconditionalProxies.forEach { tuple -> tuple.forEach { allowClass(it, null) } }
             seedReflectionTargets(
@@ -95,15 +123,7 @@ internal class RtaPassRunner(
             seeds.instantiated.forEach { instantiateClass(it, null) }
             seeds.rootClasses.forEach { cls -> hierarchy.methodSignaturesForClass(cls).forEach { enqueueMethod(it, null) } }
         }
-        for (root in roots) {
-            if (dispatchRootVirtually) {
-                seedVirtualRoot(root, hierarchy, recordGraphDetails, callEdges, ::enqueueMethod) { owner, sig, caller ->
-                    dispatchVirtual(owner, sig, caller, excludeRootDispatchOwners)
-                }
-            } else {
-                enqueueMethod(root, null)
-            }
-        }
+        seedRoots()
         drainClassWorklists()
         while (queue.isNotEmpty()) {
             analyzeMethod(queue.removeFirst())
@@ -112,7 +132,7 @@ internal class RtaPassRunner(
         return RtaPassOutput(
             nativeMethods = nativeMethods,
             reachableClasses = reachableClasses,
-            visitedMethods = visited.toSortedSet(),
+            visitedMethods = if (sortVisitedMethods) visited.toSortedSet() else visited,
             instantiatedTypes = instantiatedTypes.toSortedSet(),
             callEdges = if (recordGraphDetails) callEdges.mapValues { it.value.toSet() } else emptyMap(),
             proxyTuples = proxyTuples,
@@ -136,10 +156,10 @@ internal class RtaPassRunner(
             callEdges.computeIfAbsent(caller) { LinkedHashSet() }.add(sig)
         }
         if (visited.add(sig)) {
-            if (recordWitnessParents && !witnessParents.containsKey(sig)) {
+            if (recordWitnessParents && caller != null && !witnessParents.containsKey(sig)) {
                 witnessParents[sig] = caller
                 witnessParentLines[sig] =
-                    if (!replayingWaitlist && caller != null && caller == currentMethod) {
+                    if (!replayingWaitlist && caller == currentMethod) {
                         currentCursor.lineNumber?.takeIf { it > 0 }
                     } else {
                         null
@@ -153,6 +173,11 @@ internal class RtaPassRunner(
         rawName: String,
         caller: MethodSignature?,
     ) {
+        val canSkip =
+            !rawName.startsWith('[') &&
+                (steadyStateNativeOnly || !seeds.seedUnconditionalReflection) &&
+                (rawName in reachableClasses || jdkIndex.classExists(rawName))
+        if (canSkip) return
         closure.enqueueAllow(rawName, caller)
         drainClassWorklists()
     }
@@ -161,6 +186,11 @@ internal class RtaPassRunner(
         rawName: String,
         caller: MethodSignature?,
     ) {
+        val canSkip =
+            !rawName.startsWith('[') &&
+                (steadyStateNativeOnly || !seeds.seedUnconditionalReflection) &&
+                (rawName in clinitDone || jdkIndex.classExists(rawName))
+        if (canSkip) return
         closure.enqueueInit(rawName, caller)
         drainClassWorklists()
     }
@@ -169,6 +199,7 @@ internal class RtaPassRunner(
         rawName: String,
         caller: MethodSignature?,
     ) {
+        if (!rawName.startsWith('[') && rawName in instantiatedTypes && rawName in clinitDone) return
         closure.enqueueInstantiate(rawName, caller)
         drainClassWorklists()
     }
@@ -234,7 +265,7 @@ internal class RtaPassRunner(
         if (!steadyStateNativeOnly && !isIsolatedClass(internalName)) {
             RtaPassHelpers.inspectInitLinks(internalName, model, caller, hierarchy, closure, ::enqueueMethod)
         }
-        model?.superclass()?.ifPresent { closure.enqueueInit(it.asInternalName(), caller) }
+        hierarchy.superNameOf(internalName)?.let { closure.enqueueInit(it, caller) }
         BytecodeLookupHelpers.findSuperinterfacesWithCode(internalName, hierarchy).forEach { closure.enqueueInit(it, caller) }
         hierarchy
             .resolveMethodHierarchy(internalName, "<clinit>", "()V")
@@ -294,7 +325,7 @@ internal class RtaPassRunner(
             )
         }
         reachability.conditionalJniByTrigger[internalName]?.forEach { jniTarget ->
-            if (hierarchy.modelOf(jniTarget) != null) {
+            if (hierarchy.hasClass(jniTarget)) {
                 instantiateClass(jniTarget, caller)
                 hierarchy.methodSignaturesForClass(jniTarget).forEach { enqueueMethod(it, caller) }
             }
@@ -324,7 +355,7 @@ internal class RtaPassRunner(
             } else {
                 initializeClass(target, caller)
             }
-            if (hierarchy.modelOf(target) == null) continue
+            if (!hierarchy.hasClass(target)) continue
             val spec = methodsByTarget[target] ?: continue
             for (ref in spec.explicit) {
                 hierarchy
@@ -345,7 +376,7 @@ internal class RtaPassRunner(
         caller: MethodSignature?,
     ) {
         enqueueMethod(sig, caller)
-        val flags = hierarchy.findMethod(sig)?.flags()?.flagsMask() ?: 0
+        val flags = hierarchy.methodFlagsOf(sig) ?: 0
         if ((flags and (ClassFile.ACC_STATIC or ClassFile.ACC_PRIVATE or ClassFile.ACC_FINAL)) == 0) {
             dispatchVirtual(sig.owner, sig, caller)
         }
@@ -359,7 +390,7 @@ internal class RtaPassRunner(
         val refs = ArrayList<String>()
         ClassStructureTypeExtractor.extractDescriptorTypes(descriptor, refs)
         for (ref in refs) {
-            if (hierarchy.modelOf(ref) != null) allowClass(ref, caller)
+            if (hierarchy.hasClass(ref)) allowClass(ref, caller)
         }
     }
 
@@ -430,7 +461,7 @@ internal class RtaPassRunner(
         if (!steadyStateNativeOnly && jniModel.jniUpcallTargets.isNotEmpty() && jniUpcallsSeeded.add(jniModel.catalogId)) {
             for (rawTarget in jniModel.jniUpcallTargets) {
                 val target = rawTarget.replace('.', '/')
-                if (hierarchy.modelOf(target) != null) {
+                if (hierarchy.hasClass(target)) {
                     instantiateClass(target, sig)
                     hierarchy.methodSignaturesForClass(target).forEach { enqueueMethod(it, sig) }
                 }

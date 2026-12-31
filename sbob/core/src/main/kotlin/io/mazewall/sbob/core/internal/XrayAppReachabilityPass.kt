@@ -291,7 +291,7 @@ internal object XrayAppReachabilityPass {
     ): Set<MethodSignature> {
         val roots = sortedSetOf<MethodSignature>()
         if (normalizedEntry != null) {
-            if (hierarchy.modelOf(normalizedEntry) == null) {
+            if (!hierarchy.hasClass(normalizedEntry)) {
                 throw SbobFailureException(
                     ExitCode.ERR_INVALID_INPUT,
                     "Entry class '$normalizedEntry' not found in scanned artifacts",
@@ -339,8 +339,8 @@ internal object XrayAppReachabilityPass {
         hierarchy: HierarchyIndex,
         sig: MethodSignature,
     ): Boolean {
-        val model = hierarchy.findMethod(sig) ?: return false
-        return (model.flags().flagsMask() and ClassFile.ACC_ABSTRACT) == 0
+        val flags = hierarchy.methodFlagsOf(sig) ?: return false
+        return (flags and ClassFile.ACC_ABSTRACT) == 0
     }
 
     private fun collectInitialInstantiated(
@@ -349,8 +349,8 @@ internal object XrayAppReachabilityPass {
     ): Set<String> {
         val instantiated = TreeSet<String>()
         for (root in roots) {
-            val methodFlags = hierarchy.findMethod(root)?.flags()?.flagsMask()
-            val classFlags = hierarchy.modelOf(root.owner)?.flags()?.flagsMask()
+            val methodFlags = hierarchy.methodFlagsOf(root)
+            val classFlags = hierarchy.classFlagsOf(root.owner)
             val isConcreteInstanceOwner =
                 methodFlags != null &&
                     (methodFlags and ClassFile.ACC_STATIC) == 0 &&

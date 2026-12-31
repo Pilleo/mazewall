@@ -5,10 +5,13 @@ import io.mazewall.sbob.core.internal.DiskZipHygieneStreamer
 import io.mazewall.sbob.core.internal.HierarchyIndex
 import io.mazewall.sbob.core.internal.JdkRuntimeIndex
 import io.mazewall.sbob.core.internal.NativeLibraryClassifier
+import io.mazewall.sbob.core.internal.RtaCallGraphEngine
 import io.mazewall.sbob.core.internal.XrayArtifactLoader
 import io.mazewall.sbob.core.internal.XrayStreamingPartition
+import io.mazewall.sbob.core.internal.XrayUrlSinkClassifier
 import io.mazewall.sbob.core.internal.ZipHygieneScanner
 import io.mazewall.sbob.schema.ExitCode
+import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.PackagingLayout
 import io.mazewall.sbob.schema.RuntimeKind
 import io.mazewall.sbob.schema.SbobFailureException
@@ -376,7 +379,7 @@ class DependencyXrayStreamingReviewTest {
     }
 
     @Test
-    fun `HierarchyIndex preserves duplicate-method lastOrNull interface-first field DFS safe SourceFile and 2048 LRU bound`() {
+    fun `HierarchyIndex preserves duplicate-method lastOrNull interface-first field DFS safe SourceFile header queries and 512 LRU bound`() {
         val classBytes = linkedMapOf<String, ByteArray>()
         classBytes["test/Iface"] = buildFieldClass("test/Iface", isInterface = true, fieldName = "SHARED", flags = ClassFile.ACC_PUBLIC or ClassFile.ACC_INTERFACE or ClassFile.ACC_ABSTRACT)
         classBytes["test/Super"] = buildFieldClass("test/Super", isInterface = false, fieldName = "SHARED", flags = ClassFile.ACC_PUBLIC)
@@ -397,28 +400,145 @@ class DependencyXrayStreamingReviewTest {
             assertTrue((dupMethod!!.flags().flagsMask() and ClassFile.ACC_SYNTHETIC) != 0)
         }
 
-        // Exact 2_048 cache hit vs 2_049 eviction boundary.
-        val exact2048 = linkedMapOf<String, ByteArray>()
-        repeat(2_048) { i ->
+        // Exact MAX_MODEL_CACHE_ENTRIES hit vs MAX_MODEL_CACHE_ENTRIES + 1 eviction boundary, plus zero-churn header queries.
+        val limit = HierarchyIndex.MAX_MODEL_CACHE_ENTRIES
+        assertEquals(512, limit)
+        val exactLimit = linkedMapOf<String, ByteArray>()
+        repeat(limit) { i ->
             val name = "p/C%04d".format(i)
-            exact2048[name] = buildEmptyClass(name)
+            exactLimit[name] = buildEmptyClass(name)
         }
-        val u2048 = CountingUniverse(exact2048)
+        val uExact = CountingUniverse(exactLimit)
         JdkRuntimeIndex.open(null).use { jdk ->
-            val h = HierarchyIndex(u2048, jdk)
-            u2048.reads.clear()
+            val h = HierarchyIndex(uExact, jdk)
+            uExact.reads.clear()
             assertNotNull(h.modelOf("p/C0000"))
-            assertEquals(0, u2048.reads["p/C0000"] ?: 0)
+            assertEquals(0, uExact.reads["p/C0000"] ?: 0)
         }
 
-        val over2049 = LinkedHashMap(exact2048).apply { put("p/C2048", buildEmptyClass("p/C2048")) }
-        val u2049 = CountingUniverse(over2049)
+        val overLimit = LinkedHashMap(exactLimit).apply { put("p/C%04d".format(limit), buildSubClass("p/C%04d".format(limit), "p/C0000", emptyList())) }
+        val uOver = CountingUniverse(overLimit)
         JdkRuntimeIndex.open(null).use { jdk ->
-            val h = HierarchyIndex(u2049, jdk)
-            u2049.reads.clear()
+            val h = HierarchyIndex(uOver, jdk)
+            uOver.reads.clear()
+            assertTrue(h.hasClass("p/C0000"))
+            assertFalse(h.hasClass("p/Missing"))
+            assertEquals("p/C0000", h.superNameOf("p/C%04d".format(limit)))
+            assertNull(h.superNameOf("p/Missing"))
+            assertEquals(ClassFile.ACC_PUBLIC, h.classFlagsOf("p/C0000"))
+            assertNull(h.classFlagsOf("p/Missing"))
+            assertEquals(ClassFile.ACC_PUBLIC, h.methodFlagsOf(MethodSignature("p/C0000", "<init>", "()V")))
+            assertNull(h.methodFlagsOf(MethodSignature("p/C0000", "missing", "()V")))
+            assertNull(h.methodFlagsOf(MethodSignature("p/Missing", "<init>", "()V")))
+            assertEquals(0, uOver.reads.values.sum())
             assertNotNull(h.modelOf("p/C0000"))
-            assertEquals(1, u2049.reads["p/C0000"] ?: 0)
+            assertEquals(1, uOver.reads["p/C0000"] ?: 0)
         }
+    }
+
+    @Test
+    fun `nested JAR with manifest over 4 MiB fails closed without emitting units`() {
+        val host = Runtime.version().feature()
+        val bigManifest = ("Manifest-Version: 1.0\nX-Pad: " + "M".repeat(4 * 1024 * 1024 + 32) + "\n").toByteArray(StandardCharsets.UTF_8)
+        val nestedBadJar =
+            buildZip(
+                listOf(
+                    ZipSpec("META-INF/MANIFEST.MF", bigManifest, 8),
+                    ZipSpec("com/nested/App.class", buildEmptyClass("com/nested/App"), 8),
+                ),
+            ) + "TRAIL".toByteArray(StandardCharsets.UTF_8)
+        val outerFatJar = tempDir.resolve("outer-nested-big-manifest.jar")
+        Files.write(outerFatJar, buildZip(listOf(ZipSpec("BOOT-INF/lib/bad.jar", nestedBadJar, 8))))
+
+        val loaded = XrayArtifactLoader.loadFromJar(outerFatJar, host)
+        assertTrue(loaded.units.isEmpty())
+        val gap = loaded.globalGaps.single { it.code == XrayGuaranteeGapCode.UNANALYZED_ARTIFACT }
+        assertTrue(gap.subject.endsWith("!/BOOT-INF/lib/bad.jar"))
+        assertTrue(gap.why.contains("META-INF/MANIFEST.MF exceeds metadata limit"))
+    }
+
+    @Test
+    fun `fallback fat JAR with only custom module-info preserves loader main class in springLoaderGap`() {
+        val host = Runtime.version().feature()
+        val loaderClass = "org.springframework.boot.loader.launch.JarLauncher"
+        val depJar = buildZip(listOf(ZipSpec("com/fb/Dep.class", buildEmptyClass("com/fb/Dep"), 8)))
+        val fatJar = tempDir.resolve("fallback-modinfo-only.jar")
+        val raw =
+            buildZip(
+                listOf(
+                    ZipSpec("mylib/dep.jar", depJar, 0),
+                    ZipSpec("org/springframework/boot/loader/launch/JarLauncher.class", byteArrayOf(1, 2, 3, 4), 0),
+                    ZipSpec("custom/module-info.class", buildModuleInfo("com.custom.onlymod", "1.0.0"), 8),
+                    ZipSpec(
+                        "META-INF/MANIFEST.MF",
+                        (
+                            "Manifest-Version: 1.0\n" +
+                                "Main-Class: $loaderClass\n" +
+                                "Spring-Boot-Lib: mylib/\n" +
+                                "Spring-Boot-Classes: custom/\n"
+                        ).toByteArray(StandardCharsets.UTF_8),
+                        0,
+                    ),
+                ),
+            ) + "TRAILING".toByteArray(StandardCharsets.UTF_8)
+        Files.write(fatJar, raw)
+
+        val loaded = XrayArtifactLoader.loadFromJar(fatJar, host)
+        val gap = loaded.globalGaps.single { it.code == XrayGuaranteeGapCode.NON_JVM_IMAGE_CONTENT_UNSCANNED }
+        assertTrue(gap.why.contains("'$loaderClass'"), "Expected loader class name in: ${gap.why}")
+    }
+
+    @Test
+    fun `lazy XrayUrlSinkClassifier skips call-graph rebuild without ambiguous URL sinks and preserves all verdicts with them`() {
+        val cleanBytes = mapOf("com/clean/App" to buildEmptyClass("com/clean/App"))
+        val cleanJar = tempDir.resolve("clean-no-url.jar")
+        Files.write(cleanJar, buildZip(listOf(ZipSpec("com/clean/App.class", cleanBytes.getValue("com/clean/App"), 8))))
+        JdkRuntimeIndex.open(null).use { jdk ->
+            val hierarchy = HierarchyIndex(CountingUniverse(cleanBytes), jdk)
+            val noGraphOutcome = RtaCallGraphEngine.analyzeSinglePassRaw(CountingUniverse(cleanBytes), jdk, hierarchy = hierarchy, recordGraphDetails = false, sortVisitedMethods = false)
+            assertTrue(noGraphOutcome.callGraph.callEdges.isEmpty())
+            var providerCalls = 0
+            val passthrough =
+                XrayUrlSinkClassifier.filterXrayEffects(
+                    caller = MethodSignature("com/clean/App", "<init>", "()V"),
+                    sinkCallee = MethodSignature("java/io/FileInputStream", "<init>", "(Ljava/lang/String;)V"),
+                    rawEffects = setOf(JvmEffect.JVM_EFFECT_FS_READ),
+                    hierarchy = hierarchy,
+                    sliceContextProvider = {
+                        providerCalls++
+                        error("Should not materialize SliceUrlContext for non-URL sink")
+                    },
+                )
+            assertEquals(0, providerCalls)
+            assertEquals(setOf(JvmEffect.JVM_EFFECT_FS_READ), passthrough.effects)
+        }
+        val cleanReport = DependencyXrayScanner.scanJar(cleanJar)
+        assertEquals(XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS, cleanReport.completeness)
+        assertTrue(
+            cleanReport.artifacts
+                .single()
+                .effects
+                .isEmpty(),
+        )
+
+        val urlJar = tempDir.resolve("ambiguous-url-verdicts.jar")
+        Files.write(urlJar, buildZip(listOf(ZipSpec("com/url/Demo.class", buildUrlVerdictsClass(), 8))))
+        val urlReport = DependencyXrayScanner.scanJar(urlJar)
+        val urlArtifact = urlReport.artifacts.single()
+        assertTrue(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP in urlArtifact.effects)
+        assertTrue(urlReport.guaranteeGaps.any { it.code == XrayGuaranteeGapCode.ISOLATED_PER_JAR_ANALYSIS && it.sampleWitnesses.any { w -> "readExternal" in w } })
+
+        val localOnlyJar = tempDir.resolve("local-url-only.jar")
+        Files.write(localOnlyJar, buildZip(listOf(ZipSpec("com/url/Local.class", buildLocalUrlOnlyClass(), 8))))
+        val localReport = DependencyXrayScanner.scanJar(localOnlyJar)
+        assertFalse(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP in localReport.artifacts.single().effects)
+        assertTrue(localReport.guaranteeGaps.none { it.code == XrayGuaranteeGapCode.ISOLATED_PER_JAR_ANALYSIS })
+
+        val externalOnlyJar = tempDir.resolve("external-url-only.jar")
+        Files.write(externalOnlyJar, buildZip(listOf(ZipSpec("com/url/Ext.class", buildExternalUrlOnlyClass(), 8))))
+        val extReport = DependencyXrayScanner.scanJar(externalOnlyJar)
+        assertFalse(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP in extReport.artifacts.single().effects)
+        assertTrue(extReport.guaranteeGaps.any { it.code == XrayGuaranteeGapCode.ISOLATED_PER_JAR_ANALYSIS && it.sampleWitnesses.any { w -> "readExternal" in w } })
     }
 
     private class CountingUniverse(
@@ -463,6 +583,65 @@ class DependencyXrayStreamingReviewTest {
         le.putInt(64, 0xFEED_FACF.toInt())
         le.putInt(76, 6)
         return out
+    }
+
+    private fun buildUrlVerdictsClass(): ByteArray {
+        val urlCd = ClassDesc.of("java.net.URL")
+        val strCd = ConstantDescs.CD_String
+        val inCd = ClassDesc.of("java.io.InputStream")
+        val selfCd = ClassDesc.ofInternalName("com/url/Demo")
+        return ClassFile.of().build(selfCd) { cb ->
+            cb.withFlags(ClassFile.ACC_PUBLIC)
+            cb.withMethodBody("httpProvider", MethodTypeDesc.of(urlCd), ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC) { code ->
+                code.new_(urlCd)
+                code.dup()
+                code.ldc(code.constantPool().stringEntry("https://example.invalid/data"))
+                code.invokespecial(urlCd, "<init>", MethodTypeDesc.of(ConstantDescs.CD_void, strCd))
+                code.areturn()
+            }
+            cb.withMethodBody("readForwarded", MethodTypeDesc.of(inCd), ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC) { code ->
+                code.invokestatic(selfCd, "httpProvider", MethodTypeDesc.of(urlCd))
+                code.invokevirtual(urlCd, "openStream", MethodTypeDesc.of(inCd))
+                code.areturn()
+            }
+            cb.withMethodBody("readExternal", MethodTypeDesc.of(inCd, urlCd), ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC) { code ->
+                code.aload(0)
+                code.invokevirtual(urlCd, "openStream", MethodTypeDesc.of(inCd))
+                code.areturn()
+            }
+        }
+    }
+
+    private fun buildLocalUrlOnlyClass(): ByteArray {
+        val urlCd = ClassDesc.of("java.net.URL")
+        val clsCd = ClassDesc.of("java.lang.Class")
+        val strCd = ConstantDescs.CD_String
+        val inCd = ClassDesc.of("java.io.InputStream")
+        val selfCd = ClassDesc.ofInternalName("com/url/Local")
+        return ClassFile.of().build(selfCd) { cb ->
+            cb.withFlags(ClassFile.ACC_PUBLIC)
+            cb.withMethodBody("readLocal", MethodTypeDesc.of(inCd), ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC) { code ->
+                code.ldc(selfCd)
+                code.ldc(code.constantPool().stringEntry("/res.txt"))
+                code.invokevirtual(clsCd, "getResource", MethodTypeDesc.of(urlCd, strCd))
+                code.invokevirtual(urlCd, "openStream", MethodTypeDesc.of(inCd))
+                code.areturn()
+            }
+        }
+    }
+
+    private fun buildExternalUrlOnlyClass(): ByteArray {
+        val urlCd = ClassDesc.of("java.net.URL")
+        val inCd = ClassDesc.of("java.io.InputStream")
+        val selfCd = ClassDesc.ofInternalName("com/url/Ext")
+        return ClassFile.of().build(selfCd) { cb ->
+            cb.withFlags(ClassFile.ACC_PUBLIC)
+            cb.withMethodBody("readExternal", MethodTypeDesc.of(inCd, urlCd), ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC) { code ->
+                code.aload(0)
+                code.invokevirtual(urlCd, "openStream", MethodTypeDesc.of(inCd))
+                code.areturn()
+            }
+        }
     }
 
     private fun buildEmptyClass(

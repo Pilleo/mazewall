@@ -26,7 +26,7 @@ internal class DiskBackedClassByteMap(
 
     override fun get(key: String): ByteArray? =
         slices[key]?.let { slice ->
-            DiskZipHygieneStreamer.readVerifiedSliceBytes(archivePath, slice, sourceLabel)
+            DiskZipHygieneStreamer.readVerifiedSliceBytes(archivePath, slice, sourceLabel, chunkSize = SINGLE_CLASS_CHUNK_BYTES)
         }
 
     override val entries: Set<Map.Entry<String, ByteArray>>
@@ -45,7 +45,13 @@ internal class DiskBackedClassByteMap(
                                 throw NoSuchElementException("No more verified slices in $sourceLabel")
                             }
                             val entry = delegate.next()
-                            val bytes = DiskZipHygieneStreamer.readVerifiedSliceBytes(archivePath, entry.value, sourceLabel)
+                            val bytes =
+                                DiskZipHygieneStreamer.readVerifiedSliceBytes(
+                                    archivePath,
+                                    entry.value,
+                                    sourceLabel,
+                                    chunkSize = SINGLE_CLASS_CHUNK_BYTES,
+                                )
                             return java.util.AbstractMap.SimpleImmutableEntry(entry.key, bytes)
                         }
                     }
@@ -54,5 +60,6 @@ internal class DiskBackedClassByteMap(
 
     companion object {
         internal const val INLINE_CLASS_BYTES_THRESHOLD: Long = 32L * 1024L * 1024L
+        internal const val SINGLE_CLASS_CHUNK_BYTES: Int = 8 * 1024
     }
 }

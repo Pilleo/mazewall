@@ -24,6 +24,7 @@ import java.util.zip.Inflater
  */
 internal object DiskZipHygieneStreamer {
     internal const val STREAM_BUFFER_BYTES = 64 * 1024
+    internal const val DEFAULT_STREAM_CHUNK_BYTES = STREAM_BUFFER_BYTES
 
     internal data class VerifiedZipSlice(
         val dataStart: Long,
@@ -104,6 +105,7 @@ internal object DiskZipHygieneStreamer {
         archivePath: Path,
         slice: VerifiedZipSlice,
         sourceLabel: String,
+        chunkSize: Int = DEFAULT_STREAM_CHUNK_BYTES,
     ): ByteArray =
         try {
             FileChannel.open(archivePath, StandardOpenOption.READ).use { channel ->
@@ -114,7 +116,7 @@ internal object DiskZipHygieneStreamer {
                 if (slice.uncompressedSize < 0L || slice.uncompressedSize > Int.MAX_VALUE.toLong()) {
                     ZipHygieneScanner.failIntegrity("ZIP slice '${slice.entryName}' has invalid uncompressed size in $sourceLabel")
                 }
-                readSliceIntoArray(channel, slice, sourceLabel)
+                readSliceIntoArray(channel, slice, sourceLabel, chunkSize)
             }
         } catch (ex: IOException) {
             throw SbobFailureException(
@@ -481,9 +483,10 @@ internal object DiskZipHygieneStreamer {
         channel: FileChannel,
         slice: VerifiedZipSlice,
         sourceLabel: String,
+        chunkSize: Int = DEFAULT_STREAM_CHUNK_BYTES,
     ): ByteArray {
         val out = ByteArray(slice.uncompressedSize.toInt())
-        openVerifiedSliceStream(channel, slice, sourceLabel) {}.use { stream ->
+        openVerifiedSliceStream(channel, slice, sourceLabel, chunkSize) {}.use { stream ->
             var offset = 0
             while (offset < out.size) {
                 val read = stream.read(out, offset, out.size - offset)
@@ -501,11 +504,12 @@ internal object DiskZipHygieneStreamer {
         channel: FileChannel,
         slice: VerifiedZipSlice,
         sourceLabel: String,
+        chunkSize: Int = DEFAULT_STREAM_CHUNK_BYTES,
         onVerified: () -> Unit,
     ): InputStream =
         when (slice.compressionMethod) {
             ZipHygieneScanner.METHOD_STORED -> StoredVerifiedInputStream(channel, slice, sourceLabel, onVerified)
-            ZipHygieneScanner.METHOD_DEFLATED -> DeflatedVerifiedInputStream(channel, slice, sourceLabel, onVerified)
+            ZipHygieneScanner.METHOD_DEFLATED -> DeflatedVerifiedInputStream(channel, slice, sourceLabel, onVerified, chunkSize)
             else ->
                 ZipHygieneScanner.failIntegrity(
                     "Unsupported ZIP compression method ${slice.compressionMethod} for '${slice.entryName}' in $sourceLabel",
@@ -596,10 +600,11 @@ private class DeflatedVerifiedInputStream(
     private val slice: DiskZipHygieneStreamer.VerifiedZipSlice,
     private val sourceLabel: String,
     private val onVerified: () -> Unit,
+    chunkSize: Int = DiskZipHygieneStreamer.DEFAULT_STREAM_CHUNK_BYTES,
 ) : InputStream() {
     private val inflater = Inflater(true)
     private val crc = CRC32()
-    private val compressedBuf = ByteArray(DiskZipHygieneStreamer.STREAM_BUFFER_BYTES)
+    private val compressedBuf = ByteArray(chunkSize)
     private val singleByte = ByteArray(1)
     private val overflowScratch = ByteArray(OVERFLOW_SCRATCH_BYTES)
     private var position = slice.dataStart

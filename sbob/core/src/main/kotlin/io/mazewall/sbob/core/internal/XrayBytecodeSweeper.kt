@@ -34,6 +34,7 @@ internal object XrayBytecodeSweeper {
         val sliceUrlContext: XrayUrlSinkClassifier.SliceUrlContext? = null,
         val sinkCatalog: SinkCatalogTable = hierarchy.sinkCatalog,
         var currentLine: Int? = null,
+        val sliceUrlContextProvider: (() -> XrayUrlSinkClassifier.SliceUrlContext)? = null,
     )
 
     fun sweepBytecodeSignals(
@@ -44,8 +45,20 @@ internal object XrayBytecodeSweeper {
         acc: XrayArtifactAnalyzer.ArtifactAccumulator,
         sliceUrlContext: XrayUrlSinkClassifier.SliceUrlContext? = null,
         sinkCatalog: SinkCatalogTable = outcome.classHierarchy.sinkCatalog,
+        sliceUrlContextProvider: (() -> XrayUrlSinkClassifier.SliceUrlContext)? = null,
     ) {
-        val ctx = SweepContext(ownedClasses, jdkIndex, outcome.classHierarchy, prefix, outcome, acc, sliceUrlContext, sinkCatalog)
+        val ctx =
+            SweepContext(
+                ownedClasses,
+                jdkIndex,
+                outcome.classHierarchy,
+                prefix,
+                outcome,
+                acc,
+                sliceUrlContext,
+                sinkCatalog,
+                sliceUrlContextProvider = sliceUrlContextProvider,
+            )
         for (caller in outcome.callGraph.phaseAMethods) {
             ctx.currentLine = null
             val elements = ctx.hierarchy
@@ -226,6 +239,7 @@ internal object XrayBytecodeSweeper {
                 hierarchy = ctx.hierarchy,
                 sliceContext = ctx.sliceUrlContext,
                 isCondy = true,
+                sliceContextProvider = ctx.sliceUrlContextProvider,
             )
         if (filterResult.verdict == XrayUrlSinkClassifier.UrlSinkVerdict.SUPPRESS_EXTERNAL_URL_PARAM) {
             ctx.acc.ambiguousExternalUrlWitnesses.add("$caller -> $sig")
@@ -320,7 +334,7 @@ internal object XrayBytecodeSweeper {
                         BytecodeLookupHelpers.findImmediateConstantString(elements, index)
                     }
                 val target = rawTarget?.replace('.', '/')
-                if (target != null && ctx.hierarchy.modelOf(target) == null) {
+                if (target != null && !ctx.hierarchy.hasClass(target)) {
                     ctx.acc.reflectionWitnesses.add("CLASS_FOR_NAME_EXTERNAL: $caller -> $target")
                 } else if (target == null && owner == "java/lang/ClassLoader") {
                     ctx.acc.reflectionWitnesses.add("DYNAMIC_CLASS_LOAD: $caller -> $owner#$name")

@@ -291,20 +291,29 @@ internal object XrayArtifactLoader {
             return
         }
         val unpacked = unpackArchive(rawBytes, location, ctx) ?: return
-        val sha256 = Sha256.hex(rawBytes)
-        val manifestAttrs = XrayClassfileValidator.parseManifestAttrs(unpacked.entries["META-INF/MANIFEST.MF"])
-        val customLibPrefix = XrayManifestClassPathSupport.normalizeManifestDirPrefix(manifestAttrs[XrayStreamingArchiveReader.SPRING_BOOT_LIB_HEADER])
-        val customClassesPrefix = XrayManifestClassPathSupport.normalizeManifestDirPrefix(manifestAttrs[XrayStreamingArchiveReader.SPRING_BOOT_CLASSES_HEADER])
-        val nestedJars =
-            unpacked.entries.entries
-                .filter { (name, _) -> isDirectNestedJar(name, customLibPrefix) }
-                .sortedBy { it.key }
-        if (nestedJars.isNotEmpty()) {
-            decomposeNestedBytes(nestedJars, unpacked, manifestAttrs, location, sha256, customLibPrefix, customClassesPrefix, ctx, depth)
+        val manifestBytes = unpacked.entries[XrayStreamingPartition.MANIFEST_PATH]
+        if (manifestBytes != null && manifestBytes.size.toLong() > XrayStreamingPartition.MAX_METADATA_RESOURCE_BYTES) {
+            ctx.globalGaps.add(
+                unanalyzedArtifactGap(
+                    location,
+                    "META-INF/MANIFEST.MF exceeds metadata limit (${XrayStreamingPartition.MAX_METADATA_RESOURCE_BYTES} bytes)",
+                ),
+            )
         } else {
-            if (!recordUnpackedBudget(unpacked.entries, location, ctx)) return
-            val partition = partitionEntries(unpacked.entries, manifestAttrs, outerClassPrefixes, ctx)
-            buildUnitFromPartition(partition, manifestAttrs, location, sha256, isLaunchJar, unpacked.fallbackWarning, ctx, archivePath = null)
+            val sha256 = Sha256.hex(rawBytes)
+            val manifestAttrs = XrayClassfileValidator.parseManifestAttrs(manifestBytes)
+            val customLibPrefix = XrayManifestClassPathSupport.normalizeManifestDirPrefix(manifestAttrs[XrayStreamingArchiveReader.SPRING_BOOT_LIB_HEADER])
+            val customClassesPrefix = XrayManifestClassPathSupport.normalizeManifestDirPrefix(manifestAttrs[XrayStreamingArchiveReader.SPRING_BOOT_CLASSES_HEADER])
+            val nestedJars =
+                unpacked.entries.entries
+                    .filter { (name, _) -> isDirectNestedJar(name, customLibPrefix) }
+                    .sortedBy { it.key }
+            if (nestedJars.isNotEmpty()) {
+                decomposeNestedBytes(nestedJars, unpacked, manifestAttrs, location, sha256, customLibPrefix, customClassesPrefix, ctx, depth)
+            } else if (recordUnpackedBudget(unpacked.entries, location, ctx)) {
+                val partition = partitionEntries(unpacked.entries, manifestAttrs, outerClassPrefixes, ctx)
+                buildUnitFromPartition(partition, manifestAttrs, location, sha256, isLaunchJar, unpacked.fallbackWarning, ctx, archivePath = null)
+            }
         }
     }
 
