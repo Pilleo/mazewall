@@ -67,6 +67,8 @@ internal object ViolationDiagnostics {
                 "Await and terminate all spawned child and grandchild processes before returning from the scope (e.g. destroyForcibly and waitFor).",
             ViolationRule.FD_LEAK_DETECTED to
                 "Close every opened socket, file, or channel in a try-with-resources or Kotlin use { } block before scope exit.",
+            ViolationRule.UNCLOSED_PORTAL_HANDLE to
+                "Close every returned @PortalHandle in a try-with-resources or Kotlin use { } block before scope exit.",
         )
 
     private val EFFECT_PARITY_HINTS: Map<ViolationRule, String> =
@@ -123,6 +125,7 @@ internal object ViolationDiagnostics {
             ViolationRule.ORPHANED_ASYNC_IO,
             ViolationRule.ORPHANED_SUBPROCESS,
             ViolationRule.FD_LEAK_DETECTED,
+            ViolationRule.UNCLOSED_PORTAL_HANDLE,
             -> CORE_IO_HINTS.getValue(rule)
             ViolationRule.FORBID_DISK_WRITE,
             ViolationRule.FORBID_PROCESS_EXEC,

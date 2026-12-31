@@ -31,7 +31,7 @@ class ViolationDiagnosticsTest {
     @Test
     fun `every ViolationRule entry has a concrete non-blank pure-ASCII remediation hint`() {
         val hints = ViolationRule.entries.map { rule -> rule to ViolationDiagnostics.remediationHint(rule) }
-        assertEquals(27, hints.size)
+        assertEquals(28, hints.size)
         for ((rule, hint) in hints) {
             assertTrue(hint.isNotBlank(), "Remediation hint for $rule must not be blank")
             assertTrue(hint.all { it.code in 0x20..0x7E }, "Hint for $rule must be pure ASCII: $hint")

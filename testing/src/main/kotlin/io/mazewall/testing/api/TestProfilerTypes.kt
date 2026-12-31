@@ -54,6 +54,7 @@ public enum class ViolationRule {
     FORBID_NETWORK_ACCEPT,
     FORBID_DATAGRAM_SOCKET,
     FORBID_NATIVE_LIBRARY_LOAD,
+    UNCLOSED_PORTAL_HANDLE,
 }
 
 /** Classified descriptor kinds derived from kernel `fstat`, socket options, and `/proc/self/fd`. */

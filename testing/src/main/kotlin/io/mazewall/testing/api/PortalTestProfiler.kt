@@ -7,10 +7,12 @@ package io.mazewall.testing.api
 
 import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.function.ThrowingRunnable
 import io.mazewall.portal.Capability
 import io.mazewall.portal.testing.PortalLoopbackHarness
 import io.mazewall.testing.internal.testing.GrantedDescriptorSupport
 import io.mazewall.testing.internal.testing.InternalSnapshotGuard
+import io.mazewall.testing.internal.testing.PortalTwoDomainSupport
 import org.jetbrains.annotations.ApiStatus
 import java.nio.file.Path
 import java.util.concurrent.Callable
@@ -124,5 +126,86 @@ public object PortalTestProfiler {
                 configure = configure,
             )
         return TestProfiler.assertIoBoundaryValue(spec, block)
+    }
+
+    /**
+     * Wraps a `@PortalCallback` implementation in a dynamic proxy that tracks per-`logicalThreadId`
+     * callback depth across normal returns, `RuntimeException`s, checked exceptions, and `Error`s.
+     *
+     * Use when `captureStackTraces` is disabled on both domains or to annotate explicit host
+     * callback boundaries. `equals`, `hashCode`, and `toString` are forwarded directly to [impl]
+     * without entering callback depth. Rejects non-interface [callbackInterface] classes.
+     */
+    @JvmStatic
+    public fun <C : Any> wrapCallback(
+        callbackInterface: Class<C>,
+        impl: C,
+    ): C = PortalTwoDomainSupport.wrapCallback(callbackInterface, impl)
+
+    /**
+     * Executes [block] against [harness] with separate [IoBoundarySpec] enforcement for guest
+     * worker code ([workerBoundarySpec] customized by [workerConfigure]) and host `@PortalCallback`
+     * invocations ([hostCallbackSpec]).
+     *
+     * When [forbidUnclosedPortalHandles] is `true`, asserts on normal completion of [block] that
+     * `harness.activeHandleCount` did not increase, failing with [ViolationRule.UNCLOSED_PORTAL_HANDLE]
+     * without masking exceptions thrown by [block]. Returns `null` only if skipped via
+     * [OnUnsupportedPlatform].
+     */
+    @JvmStatic
+    @JvmOverloads
+    @Throws(Exception::class)
+    public fun <T> assertTwoDomainIoBoundary(
+        harness: PortalLoopbackHarness<*>,
+        hostCallbackSpec: IoBoundarySpec,
+        grantedCapabilities: Collection<Capability.ReadFd> = emptyList(),
+        allowScratchDir: Path? = null,
+        forbidUnclosedPortalHandles: Boolean = true,
+        workerConfigure: Consumer<IoBoundarySpec.Builder> = Consumer {},
+        block: Callable<T>,
+    ): T? {
+        val workerSpec =
+            workerBoundarySpec(
+                grantedCapabilities = grantedCapabilities,
+                allowScratchDir = allowScratchDir,
+                configure = workerConfigure,
+            )
+        return PortalTwoDomainSupport.execute(
+            workerSpec = workerSpec,
+            hostCallbackSpec = hostCallbackSpec,
+            activeHandleCount = { harness.activeHandleCount },
+            forbidUnclosedPortalHandles = forbidUnclosedPortalHandles,
+            block = { block.call() },
+        )
+    }
+
+    /**
+     * Void counterpart to [assertTwoDomainIoBoundary] for blocks that do not return a value.
+     */
+    @JvmStatic
+    @JvmOverloads
+    @Throws(Exception::class)
+    public fun assertTwoDomainIoBoundaryVoid(
+        harness: PortalLoopbackHarness<*>,
+        hostCallbackSpec: IoBoundarySpec,
+        grantedCapabilities: Collection<Capability.ReadFd> = emptyList(),
+        allowScratchDir: Path? = null,
+        forbidUnclosedPortalHandles: Boolean = true,
+        workerConfigure: Consumer<IoBoundarySpec.Builder> = Consumer {},
+        block: ThrowingRunnable,
+    ) {
+        val _ =
+            assertTwoDomainIoBoundary(
+                harness = harness,
+                hostCallbackSpec = hostCallbackSpec,
+                grantedCapabilities = grantedCapabilities,
+                allowScratchDir = allowScratchDir,
+                forbidUnclosedPortalHandles = forbidUnclosedPortalHandles,
+                workerConfigure = workerConfigure,
+                block = {
+                    block.run()
+                    Unit
+                },
+            )
     }
 }
