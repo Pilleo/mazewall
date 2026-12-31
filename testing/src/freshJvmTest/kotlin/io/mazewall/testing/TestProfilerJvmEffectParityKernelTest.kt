@@ -63,6 +63,11 @@ class TestProfilerJvmEffectParityKernelTest : BaseIntegrationTest() {
         runParityIsolated("networkAndNativeLibBody")
     }
 
+    @Test
+    fun `negative 32-bit sockfd EBADF probe passes while DatagramChannel open still fails`() {
+        runParityIsolated("negativeSockFdProbeBody")
+    }
+
     private fun runParityIsolated(
         methodName: String,
         extraJvmArgs: List<String> = emptyList(),
@@ -436,6 +441,66 @@ class TestProfilerJvmEffectParityKernelTest : BaseIntegrationTest() {
             native.raw.syscall(arch[io.mazewall.platform.syscall.Syscall.CLOSE].toLong(), NativeArg.LongArg(realRpath.toLong()))
             val missingRpath = openatRawReadOnly(native, arch, "$javaHome/bin/../lib/libnonexistent-rpath.so.2")
             assertTrue(missingRpath < 0, "Expected ENOENT on missing RPATH probe, got fd=$missingRpath")
+        }
+    }
+
+    fun negativeSockFdProbeBody() {
+        val native = LinuxNative.snapshot()
+        val arch = Arch.current()
+        val spec =
+            IoBoundarySpec
+                .builder()
+                .scopeName("kernel-negative-sockfd-probe")
+                .forbidDatagramSockets(true)
+                .forbidUnixDomainSockets(true)
+                .forbidExternalNetwork(true)
+                .forbidBindListen(true)
+                .orphanWindow(Duration.ZERO)
+                .build()
+        try {
+            TestProfiler.assertIoBoundary(spec) {
+                val signExtendedRes =
+                    native.raw.syscall(
+                        arch[io.mazewall.platform.syscall.Syscall.SENDMMSG].toLong(),
+                        NativeArg.LongArg(-1L),
+                        NativeArg.LongArg(0L),
+                        NativeArg.LongArg(0L),
+                        NativeArg.LongArg(0L),
+                    )
+                assertTrue(
+                    signExtendedRes is LinuxNative.SyscallResult.Error &&
+                        signExtendedRes.errno == NativeConstants.EBADF &&
+                        signExtendedRes.rawValue == -1L,
+                    "Expected -1 / EBADF from sendmmsg(-1, NULL, 0, 0), got: $signExtendedRes",
+                )
+                val zeroExtendedRes =
+                    native.raw.syscall(
+                        arch[io.mazewall.platform.syscall.Syscall.SENDMMSG].toLong(),
+                        NativeArg.LongArg(0x0000_0000_FFFF_FFFFL),
+                        NativeArg.LongArg(0L),
+                        NativeArg.LongArg(0L),
+                        NativeArg.LongArg(0L),
+                    )
+                assertTrue(
+                    zeroExtendedRes is LinuxNative.SyscallResult.Error &&
+                        zeroExtendedRes.errno == NativeConstants.EBADF &&
+                        zeroExtendedRes.rawValue == -1L,
+                    "Expected -1 / EBADF from sendmmsg(0xFFFFFFFF, NULL, 0, 0), got: $zeroExtendedRes",
+                )
+            }
+
+            val dgramErr =
+                assertThrows<MazewallAssertionError> {
+                    TestProfiler.assertIoBoundary(spec) {
+                        DatagramChannel.open().use { }
+                    }
+                }
+            assertTrue(
+                dgramErr.violations.any { it.rule == ViolationRule.FORBID_DATAGRAM_SOCKET },
+                dgramErr.message,
+            )
+        } finally {
+            TestProfiler.shutdown()
         }
     }
 
