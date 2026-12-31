@@ -740,6 +740,7 @@ internal class TestSupervisorDaemonMode(
                 Syscall.RMDIR,
                 Syscall.TRUNCATE,
                 Syscall.SOCKET,
+                Syscall.CONNECT,
                 Syscall.FSYNC,
                 Syscall.FDATASYNC,
             )

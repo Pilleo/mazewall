@@ -276,6 +276,35 @@ class FdDescriptorTableTest {
         }
     }
 
+    @Test
+    fun `classifies live PortalBlob anonymous memfd as OTHER while keeping untrusted memfd and path operands REGULAR_FILE_APP`() {
+        val fs = MockNativeFileSystem()
+        val engine = MockNativeEngine(fileSystem = fs)
+        fs.onFstat = { _, buf ->
+            buf.writeLong(Layouts.STAT_DEV_OFFSET, 1L)
+            buf.writeLong(Layouts.STAT_INO_OFFSET, 900L)
+            buf.writeInt(Layouts.STAT_MODE_OFFSET, NativeConstants.S_IFREG or 0x180)
+            LinuxNative.SyscallResult.Success(0L)
+        }
+        engine.onFcntl = { _, cmd, _ ->
+            if (cmd == NativeConstants.F_GETFL) LinuxNative.SyscallResult.Success(0L) else LinuxNative.SyscallResult.Success(0L)
+        }
+        val table = FdDescriptorTable(engine)
+        val config = FdClassifierConfig()
+        val portalBlobTarget = "/memfd:mazewall-portal-blob (deleted)"
+        val untrustedTarget = "/memfd:untrusted (deleted)"
+
+        val portalMeta = table.inspectBorrowedUnCached(40, 41, portalBlobTarget, config, connectTarget = null)
+        val untrustedMeta = table.inspectBorrowedUnCached(42, 43, untrustedTarget, config, connectTarget = null)
+
+        assertNotNull(portalMeta)
+        assertNotNull(untrustedMeta)
+        assertEquals(FdKind.OTHER, portalMeta!!.kind)
+        assertEquals(FdKind.REGULAR_FILE_APP, untrustedMeta!!.kind)
+        assertEquals(FdKind.REGULAR_FILE_APP, FdDescriptorTable.classifyFilePath(portalBlobTarget))
+        assertEquals(FdKind.REGULAR_FILE_APP, FdDescriptorTable.classifyFilePath(untrustedTarget))
+    }
+
     private fun writeIpv4Sockaddr(
         addr: ManagedSegment,
         ip: ByteArray,

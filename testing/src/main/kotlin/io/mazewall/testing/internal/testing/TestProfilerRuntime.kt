@@ -337,6 +337,8 @@ internal object TestProfilerRuntime {
 
     internal fun hasLiveSession(): Boolean = sessionRef.get() != null
 
+    internal fun daemonPidOrNull(): Int? = sessionRef.get()?.daemonPidOrNull()
+
     internal fun shutdownIfStarted(): Boolean =
         when (val attempt = sessionStarter.beginShutdownIfStarted()) {
             SingleFlightSessionStarter.ShutdownAttempt.NotStarted -> false

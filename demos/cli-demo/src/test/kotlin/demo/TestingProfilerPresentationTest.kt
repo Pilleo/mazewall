@@ -37,6 +37,13 @@ class TestingProfilerPresentationTest {
         IsolatedProcessTester.runIsolatedMethod(javaClass.name, "showcaseSbobAndPortalBody")
     }
 
+    @Test
+    @DisplayName("09.4 — Catch mid-syscall cancel FD leaks, escaped/orphaned descendants, and Portals v5 two-domain/handle violations")
+    fun crossModuleSynergyTestingShowcase() {
+        check(Platform.isSupported()) { "Linux seccomp_unotify support is required for this presentation case" }
+        IsolatedProcessTester.runIsolatedMethod(javaClass.name, "showcaseCrossModuleSynergyBody")
+    }
+
     fun showcaseBody() {
         val outcome = runConcurrencyRaceDemo()
         assertEquals(outcome.barrierRuns, outcome.barrierLostUpdateHits)
@@ -111,5 +118,40 @@ class TestingProfilerPresentationTest {
                 "hostsRules=${outcome.portalHostsViolationRules} siblingRules=${outcome.portalSiblingViolationRules}",
         )
         println("CLEANUP: TestProfiler daemon transitioned to pass-through; temp fixtures removed")
+    }
+
+    fun showcaseCrossModuleSynergyBody() {
+        val outcome =
+            try {
+                runCrossModuleSynergyDemo()
+            } finally {
+                TestProfiler.shutdown()
+            }
+        check(outcome != null) { "Linux seccomp_unotify support is required for Stage 09.4" }
+        assertTrue(outcome.connectLeakCaught)
+        assertTrue(outcome.connectCleanPassed)
+        assertTrue(outcome.writeLeakCaught)
+        assertTrue(outcome.writeCleanPassed)
+        assertEquals("workspace-allowed", outcome.descendantCleanOutput)
+        assertTrue(outcome.descendantDiskViolationHasFrame)
+        assertTrue(outcome.orphanSubprocessCaught)
+        assertTrue(outcome.orphanHasDescendantFrame)
+        assertEquals("granted-payload|catalog-entry", outcome.portalCleanPayload)
+        assertTrue(outcome.portalHostTraversalCaught)
+        assertTrue(outcome.portalHostTraversalHasNoWorkerFp)
+        assertTrue(outcome.portalUnclosedHandleCaught)
+        println(
+            "RESULT: cancel connectLeak=${outcome.connectLeakCaught} connectClean=${outcome.connectCleanPassed} " +
+                "writeLeak=${outcome.writeLeakCaught} writeClean=${outcome.writeCleanPassed}",
+        )
+        println(
+            "RESULT: descendant clean='${outcome.descendantCleanOutput}' frame=${outcome.descendantDiskViolationHasFrame} " +
+                "orphan=${outcome.orphanSubprocessCaught} orphanFrame=${outcome.orphanHasDescendantFrame}",
+        )
+        println(
+            "RESULT: portal clean='${outcome.portalCleanPayload}' hostTraversal=${outcome.portalHostTraversalCaught} " +
+                "noWorkerFp=${outcome.portalHostTraversalHasNoWorkerFp} unclosedHandle=${outcome.portalUnclosedHandleCaught}",
+        )
+        println("CLEANUP: TestProfiler daemon transitioned to pass-through; child PIDs, handles, and temp fixtures cleaned up")
     }
 }

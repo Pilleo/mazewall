@@ -459,6 +459,29 @@ PortalLoopbackHarness.open(DocumentParserContract::class.java, DocumentParserWor
 }
 ```
 
+For Portals v5 `@PortalCallback` and `@PortalHandle` contracts, use `PortalTestProfiler.assertTwoDomainIoBoundary` (or `assertTwoDomainIoBoundaryVoid`) plus optional `wrapCallback` to enforce separate guest-worker and host-callback specs, tagging violations `[portal-worker]` or `[portal-host-callback]` and asserting `harness.activeHandleCount` does not leak (`ViolationRule.UNCLOSED_PORTAL_HANDLE`):
+
+```kotlin
+val wrappedCallback = PortalTestProfiler.wrapCallback(CatalogCallback::class.java, catalogImpl)
+PortalTestProfiler.assertTwoDomainIoBoundary(
+    harness = harness,
+    hostCallbackSpec = hostCatalogSpec,
+    grantedCapabilities = listOf(grant),
+    forbidUnclosedPortalHandles = true,
+) {
+    harness.service.processWithCatalog(grant, "item.txt", wrappedCallback)
+}
+```
+
+**Caveats:** If `maxDbBytesTransferred` is enabled on both domains, `dbPorts` must be non-empty and disjoint (they share one Layer 1 `ScopeHandle`). When both specs enable `forbidOrphanedSubprocesses`, the worker domain owns unaffiliated descendants unless originating inside a callback frame.
+
+### Wave 5 Recipes: Descendant Subprocesses, `BarrierControl` & `MazewallProcess`
+
+- **Descendant subprocess inspection & orphan detection:** Call `.inspectDescendantProcesses(enabled = true, ignoreSystemRuntimeReads = true)` and/or `.forbidOrphanedSubprocesses(true)` (which auto-enables descendant inspection) on `IoBoundarySpec.builder()`. Live affiliated processes are pinned by `(tgid, startTimeTicks)` against PID recycling, zombies (`Z`/`X`/`x`) are ignored, read-only standard Linux runtime paths (`/etc/ld.so.cache`, `/lib/`, `/lib64/`, `/usr/lib/`, `/usr/lib64/`, `/usr/share/locale/`, `/usr/share/zoneinfo/`) stay exempt when `ignoreSystemRuntimeReads = true`, and violations prepend a `<descendant>` frame before the Java spawner stack. **Limitation:** if a direct child exits before its forked grandchild hits a trapped syscall, Linux reparents the grandchild to PID 1/subreaper and lazy `PPid:` lookup may miss it.
+- **Mid-syscall freeze & cancellation (`BarrierControl` + `connectFromStack` / `connectToPort`):** Use `TestProfiler.withBarrierControl` / `withBarrierControlVoid` with `SyscallMatchers.connectFromStack(...)` or `connectToPort(...)` to hold threads inside `connect(2)` or `socketWriteFromStack(...)`, cancel futures while held, and call `control.release()` in `finally`. If the barrier watchdog timeout elapses while already in `ArrivedHeld`, held notifications are released cleanly (transitioning to `Released`, not `BarrierTimeoutException`) so tracees never stay permanently frozen.
+- **Nesting `MazewallProcess` under `TestProfiler`:** Keep `.denyChildProcessFork(false)` (already the default on `ProcessSandboxBuilder`; do **not** enable `denyChildProcessFork(true)`) so it does not attempt a nested `NEW_LISTENER` (`EBUSY`). Note that `ProcessNetworkPolicy.PreConnectedProxy.SocketPair` intentionally inherits FD `3` (`socket`) across `execve` because `posix_spawn_file_actions_adddup2(..., 3)` clears `FD_CLOEXEC` on FD `3` (opened with `SOCK_CLOEXEC`), which `forbidLeakedExecFds(true)` reports as `LEAKED_NON_CLOEXEC_FD_AT_EXEC`.
+
+
 ## Handling `ProfilerAssertionError` Exhaustively
 
 All assertion failures from Layer 1, Layer 2, and `SbobTestProfiler` extend `sealed class ProfilerAssertionError : AssertionError` with five closed subclasses (`NoElseOnSealedWhen` / zero `default:` branch):
@@ -533,9 +556,10 @@ Run directly from a Mazewall checkout on Linux 5.13+ `x86_64` + JDK 25:
 ./gradlew :demos:cli-demo:runConcurrencyRaceExample --console=plain
 ./gradlew :demos:cli-demo:runTrickyKernelTestingExample --console=plain
 ./gradlew :demos:cli-demo:runSbobAndPortalKernelTestingExample --console=plain
+./gradlew :demos:cli-demo:runCrossModuleSynergyTestingExample --console=plain
 ./gradlew :demos:vulnerable-web-app:test --tests '*JdbcTestProfilerExampleTest' --console=plain
 ./gradlew :demos:vulnerable-web-app:test --tests '*ScopedTransactionGuardIntegrationTest' --console=plain
 ./gradlew :demos:cli-demo:presentationTest --tests '*TestingProfilerPresentationTest' --console=plain
 ```
 
-Sources: [ConcurrencyRaceExample.kt](../../demos/cli-demo/src/main/kotlin/demo/ConcurrencyRaceExample.kt), [TrickyKernelTestingExample.kt](../../demos/cli-demo/src/main/kotlin/demo/TrickyKernelTestingExample.kt), [SbobAndPortalKernelTestingExample.kt](../../demos/cli-demo/src/main/kotlin/demo/SbobAndPortalKernelTestingExample.kt), [JdbcTestProfilerExampleTest.kt](../../demos/vulnerable-web-app/src/test/kotlin/demo/vulnapp/JdbcTestProfilerExampleTest.kt), [ScopedTransactionGuardIntegrationTest.kt](../../demos/vulnerable-web-app/src/test/kotlin/demo/vulnapp/ScopedTransactionGuardIntegrationTest.kt), and [TestingProfilerPresentationTest.kt](../../demos/cli-demo/src/test/kotlin/demo/TestingProfilerPresentationTest.kt).
+Sources: [ConcurrencyRaceExample.kt](../../demos/cli-demo/src/main/kotlin/demo/ConcurrencyRaceExample.kt), [TrickyKernelTestingExample.kt](../../demos/cli-demo/src/main/kotlin/demo/TrickyKernelTestingExample.kt), [SbobAndPortalKernelTestingExample.kt](../../demos/cli-demo/src/main/kotlin/demo/SbobAndPortalKernelTestingExample.kt), [CrossModuleSynergyTestingExample.kt](../../demos/cli-demo/src/main/kotlin/demo/CrossModuleSynergyTestingExample.kt), [JdbcTestProfilerExampleTest.kt](../../demos/vulnerable-web-app/src/test/kotlin/demo/vulnapp/JdbcTestProfilerExampleTest.kt), [ScopedTransactionGuardIntegrationTest.kt](../../demos/vulnerable-web-app/src/test/kotlin/demo/vulnapp/ScopedTransactionGuardIntegrationTest.kt), and [TestingProfilerPresentationTest.kt](../../demos/cli-demo/src/test/kotlin/demo/TestingProfilerPresentationTest.kt).

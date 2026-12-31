@@ -81,3 +81,13 @@ tasks.register<JavaExec>("runSbobAndPortalKernelTestingExample") {
     mainClass.set("demo.SbobAndPortalKernelTestingExample")
     jvmArgs("--enable-native-access=ALL-UNNAMED")
 }
+
+tasks.register<JavaExec>("runCrossModuleSynergyTestingExample") {
+    group = "application"
+    description = "Demonstrate Wave 5 synergies: BarrierControl mid-syscall cancellation, descendant subprocess inspection/orphan detection, and Portals v5 two-domain checks."
+    dependsOn(tasks.jar)
+    javaLauncher.set(javaToolchains.launcherFor(java.toolchain))
+    classpath = files(tasks.named<Jar>("jar").flatMap { it.archiveFile }, configurations.named("runtimeClasspath"))
+    mainClass.set("demo.CrossModuleSynergyTestingExample")
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+}

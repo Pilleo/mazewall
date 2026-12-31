@@ -114,6 +114,7 @@ internal object IoBoundaryEffectRules {
         val fdResult: FdDescriptorTable.ObservedFdMetadataResult?,
         val fdMeta: ObservedFdMetadata?,
         val captureObservations: Boolean = false,
+        val descendantProcess: DescendantProcessRecord? = null,
     )
 
     fun shouldInspectFd(syscall: Syscall): Boolean = syscall == Syscall.BIND || syscall == Syscall.LISTEN
@@ -138,12 +139,12 @@ internal object IoBoundaryEffectRules {
         val execFdLeaks =
             when {
                 !scanExecFds -> emptyList()
-                input.externalChildExec -> ExecFdLeakScanner.scanChildExecFds(ctx.tid)
+                input.externalChildExec || input.descendantProcess != null -> ExecFdLeakScanner.scanChildExecFds(ctx.tid)
                 else -> ExecFdLeakScanner.scanSelfExecFds(ctx.native)
             }
         val (openFlags, openFlagsUnreadable) = readOpenFlagsIfNeeded(ctx, input.spec, input.captureObservations)
         val procSelfFdReopenIdentity =
-            probeProcSelfFdIdentityIfNeeded(ctx, input.spec, path, pathWriteIntent, openFlags, openFlagsUnreadable)
+            probeProcSelfFdIdentityIfNeeded(input, ctx, path, pathWriteIntent, openFlags, openFlagsUnreadable)
         val hasAtEmptyPathFlag = GrantedDescriptorSupport.isEmptyPathStatSyscall(ctx.syscall, ctx.args)
         val effectMeta =
             IoEffectMeta(
@@ -157,6 +158,7 @@ internal object IoBoundaryEffectRules {
                 openFlagsUnreadable = openFlagsUnreadable,
                 procSelfFdReopenIdentity = procSelfFdReopenIdentity,
                 hasAtEmptyPathFlag = hasAtEmptyPathFlag,
+                hasUnreadableRemoteFd = input.fdResult?.unreadableRemoteFd == true,
             )
         return IoSyscallObservation(
             syscall = ctx.syscall,
@@ -178,6 +180,7 @@ internal object IoBoundaryEffectRules {
                     secondaryPathOperand = secondaryPath,
                     zeroCopyFds = input.zeroCopyFds,
                     effectMeta = effectMeta,
+                    descendantProcess = input.descendantProcess,
                 ),
         )
     }
@@ -204,25 +207,27 @@ internal object IoBoundaryEffectRules {
         }
 
     private fun probeProcSelfFdIdentityIfNeeded(
+        input: ObservationBuildContext,
         ctx: InspectedNotifContext,
-        spec: IoBoundarySpec,
         path: String?,
         pathWriteIntent: Boolean,
         openFlags: Long?,
         openFlagsUnreadable: Boolean,
-    ): io.mazewall.testing.api.GrantedDescriptorIdentity? =
-        if (
-            spec.allowedGrantedDescriptors.isNotEmpty() &&
-            ctx.syscall in NATIVE_LIB_OPEN_SYSCALLS &&
-            !pathWriteIntent &&
-            openFlags != null &&
-            !openFlagsUnreadable &&
-            path != null
-        ) {
+    ): io.mazewall.testing.api.GrantedDescriptorIdentity? {
+        val isHostProcess = input.descendantProcess == null && !input.externalChildExec
+        val isReadableOpen =
+            input.spec.allowedGrantedDescriptors.isNotEmpty() &&
+                ctx.syscall in NATIVE_LIB_OPEN_SYSCALLS &&
+                !pathWriteIntent &&
+                openFlags != null &&
+                !openFlagsUnreadable &&
+                path != null
+        return if (isHostProcess && isReadableOpen) {
             GrantedDescriptorSupport.probeProcSelfFdIdentityOrNull(ctx.native, path)
         } else {
             null
         }
+    }
 
     private fun readOpenFlagsIfNeeded(
         ctx: InspectedNotifContext,
@@ -371,10 +376,17 @@ internal object IoBoundaryEffectRules {
     ): EffectViolation? =
         roles
             .firstOrNull { role ->
-                val path = role.meta.path ?: if (roles.size == 1) obs.pathOperand else null
                 role.isWriteRole &&
-                    isDiskFileKind(ZeroCopySyscallInspector.classifyDiskFdKind(obs.syscall, role.meta)) &&
-                    !IoBoundaryDiskFilter.isAllowedReadWritePath(path, allowedReadWritePrefixes)
+                    (
+                        role.isUnreadableRemoteFd ||
+                            (
+                                isDiskFileKind(ZeroCopySyscallInspector.classifyDiskFdKind(obs.syscall, role.meta)) &&
+                                    !IoBoundaryDiskFilter.isAllowedReadWritePath(
+                                        role.meta.path ?: if (roles.size == 1) obs.pathOperand else null,
+                                        allowedReadWritePrefixes,
+                                    )
+                            )
+                    )
             }?.let {
                 val path = it.meta.path ?: obs.pathOperand ?: "<unreadable-path>"
                 EffectViolation(ViolationRule.FORBID_DISK_WRITE, "Disk write via ${obs.syscall.linuxName} on $path", it.meta)

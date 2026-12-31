@@ -192,3 +192,42 @@ internal fun probeContentionAndWrappers(
         wrappedRunnable !== pinnedRunnable &&
         wrappedCallable !== pinnedCallable
 }
+
+@OptIn(MazewallExperimental::class)
+internal fun probeWave5TestingApis(): Boolean {
+    val descSpec =
+        IoBoundarySpec
+            .builder()
+            .scopeName("consumer-wave5")
+            .inspectDescendantProcesses(enabled = true, ignoreSystemRuntimeReads = true)
+            .forbidOrphanedSubprocesses(true)
+            .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
+            .build()
+    val connectBarrier =
+        SyscallBarrier
+            .builder()
+            .parties(1)
+            .timeout(Duration.ofSeconds(1))
+            .matcher(SyscallMatchers.connectFromStack("consumer.KotlinProfilerApi", "probeWave5TestingApis", 5432))
+            .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
+            .build()
+    val portMatcher = SyscallMatchers.connectToPort(5432)
+    val controlRes: String? =
+        TestProfiler.withBarrierControl(connectBarrier) { control ->
+            val waited = control.awaitParties(Duration.ofMillis(100))
+            "${waited.size}:${control.arrivedCount}:${control.isReleased}:${control.release().size}"
+        }
+    var voidControlOk = false
+    TestProfiler.withBarrierControlVoid(connectBarrier) { control ->
+        val waited = control.awaitParties()
+        val released = control.release()
+        voidControlOk = control.isReleased && waited.size == released.size
+    }
+    val orphanRule = io.mazewall.testing.api.ViolationRule.ORPHANED_SUBPROCESS
+    val handleRule = io.mazewall.testing.api.ViolationRule.UNCLOSED_PORTAL_HANDLE
+    return descSpec.forbidOrphanedSubprocesses &&
+        portMatcher != connectBarrier.matcher &&
+        controlRes != null &&
+        voidControlOk &&
+        orphanRule != handleRule
+}

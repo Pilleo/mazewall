@@ -34,6 +34,13 @@ internal class LaunchedTestSupervisor(
 ) : Retireable {
     private val process: Process get() = launchResult.process
 
+    fun daemonPidOrNull(): Int? =
+        try {
+            process.pid().toInt().takeIf { it > 0 }
+        } catch (_: UnsupportedOperationException) {
+            null
+        }
+
     fun awaitStdoutStopped(timeoutMs: Long = STDOUT_STOP_TIMEOUT_MS) {
         try {
             stdoutPump.thread.join(timeoutMs)

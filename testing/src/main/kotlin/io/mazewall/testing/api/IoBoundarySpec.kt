@@ -34,6 +34,9 @@ internal data class IoBoundaryRules(
     val forbidFdLeaks: Boolean,
     val allowIoUring: Boolean = false,
     val allowFileBackedMmap: Boolean = false,
+    val inspectDescendantProcesses: Boolean = false,
+    val ignoreDescendantSystemRuntimeReads: Boolean = true,
+    val forbidOrphanedSubprocesses: Boolean = false,
 )
 
 internal data class IoBoundaryEffectRules(
@@ -68,6 +71,12 @@ public class IoBoundarySpec private constructor(
     pathAllowlist: IoBoundaryPathAllowlist,
     private val effectRules: IoBoundaryEffectRules,
 ) {
+    init {
+        require(!rules.forbidOrphanedSubprocesses || rules.inspectDescendantProcesses) {
+            "forbidOrphanedSubprocesses requires inspectDescendantProcesses to be enabled"
+        }
+    }
+
     /** Defensive immutable copy of configured database TCP ports. */
     public val dbPorts: Set<Int> = java.util.Set.copyOf(dbPorts)
 
@@ -92,6 +101,9 @@ public class IoBoundarySpec private constructor(
     public val forbidFdLeaks: Boolean get() = rules.forbidFdLeaks
     public val allowIoUring: Boolean get() = rules.allowIoUring
     public val allowFileBackedMmap: Boolean get() = rules.allowFileBackedMmap
+    public val inspectDescendantProcesses: Boolean get() = rules.inspectDescendantProcesses
+    public val ignoreDescendantSystemRuntimeReads: Boolean get() = rules.ignoreDescendantSystemRuntimeReads
+    public val forbidOrphanedSubprocesses: Boolean get() = rules.forbidOrphanedSubprocesses
     public val forbidDiskWritesOnly: Boolean get() = effectRules.forbidDiskWritesOnly
     public val forbidProcessExec: Boolean get() = effectRules.forbidProcessExec
     public val forbidLeakedExecFds: Boolean get() = effectRules.forbidLeakedExecFds
@@ -124,6 +136,9 @@ public class IoBoundarySpec private constructor(
         private var forbidFdLeaks: Boolean = false
         private var allowIoUring: Boolean = false
         private var allowFileBackedMmap: Boolean = false
+        private var inspectDescendantProcesses: Boolean = false
+        private var ignoreDescendantSystemRuntimeReads: Boolean = true
+        private var forbidOrphanedSubprocesses: Boolean = false
         private var forbidDiskWritesOnly: Boolean = false
         private var forbidProcessExec: Boolean = false
         private var forbidLeakedExecFds: Boolean = false
@@ -272,6 +287,36 @@ public class IoBoundarySpec private constructor(
         @JvmOverloads
         public fun forbidOrphanedAsyncIo(enabled: Boolean = true): Builder = apply { this.forbidOrphanedAsyncIo = enabled }
 
+        /**
+         * Enables `seccomp_unotify` inspection of descendant child and grandchild processes spawned
+         * during this scope. When [ignoreSystemRuntimeReads] is `true` (default), read-only accesses
+         * to standard Linux dynamic-linker/runtime directories remain exempt.
+         */
+        @JvmOverloads
+        public fun inspectDescendantProcesses(
+            enabled: Boolean = true,
+            ignoreSystemRuntimeReads: Boolean = true,
+        ): Builder =
+            apply {
+                this.inspectDescendantProcesses = enabled
+                this.ignoreDescendantSystemRuntimeReads = ignoreSystemRuntimeReads
+            }
+
+        /**
+         * Fails scope close with [ViolationRule.ORPHANED_SUBPROCESS] if any affiliated child or
+         * grandchild process remains alive (non-zombie, matching `starttime` ticks). Setting
+         * [enabled] to `true` automatically enables [inspectDescendantProcesses] without resetting
+         * a previously configured `ignoreSystemRuntimeReads` preference.
+         */
+        @JvmOverloads
+        public fun forbidOrphanedSubprocesses(enabled: Boolean = true): Builder =
+            apply {
+                this.forbidOrphanedSubprocesses = enabled
+                if (enabled) {
+                    this.inspectDescendantProcesses = true
+                }
+            }
+
         @JvmOverloads
         public fun forbidFdLeaks(enabled: Boolean = true): Builder = apply { this.forbidFdLeaks = enabled }
 
@@ -389,6 +434,9 @@ public class IoBoundarySpec private constructor(
                         forbidFdLeaks = forbidFdLeaks,
                         allowIoUring = allowIoUring,
                         allowFileBackedMmap = allowFileBackedMmap,
+                        inspectDescendantProcesses = inspectDescendantProcesses,
+                        ignoreDescendantSystemRuntimeReads = ignoreDescendantSystemRuntimeReads,
+                        forbidOrphanedSubprocesses = forbidOrphanedSubprocesses,
                     ),
                 budgets = IoBoundaryBudgets(maxDbRoundtrips, maxDbBytesTransferred, maxActiveDbSockets),
                 captureStackTraces = captureStackTraces,

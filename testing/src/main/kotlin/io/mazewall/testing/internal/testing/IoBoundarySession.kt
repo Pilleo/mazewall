@@ -36,9 +36,13 @@ internal object IoBoundarySession {
             bindCleanup { ActiveTaskRegistry.removeScope(scopeId) }
             bindCleanup { scopeRegistration.close() }
             val evaluator =
-                IoBoundaryEvaluator(spec) { ownerId ->
-                    ActiveTaskRegistry.isLogicalThreadActiveInScope(scopeId, ownerId)
-                }
+                IoBoundaryEvaluator(
+                    spec = spec,
+                    isOwnerTaskActive = { ownerId ->
+                        ActiveTaskRegistry.isLogicalThreadActiveInScope(scopeId, ownerId)
+                    },
+                    descendantInspector = IoBoundaryCompanionInspection.createDescendantInspectorIfNeeded(spec),
+                )
             val classifierConfig = FdClassifierConfig(spec.dbPorts, spec.dbUnixPrefixes)
             val timing = ScopeTiming()
             val handler =

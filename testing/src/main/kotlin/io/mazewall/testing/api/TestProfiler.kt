@@ -409,6 +409,43 @@ public object TestProfiler {
     }
 
     /**
+     * Executes [block] under a manual-release `seccomp_unotify` [barrier] so callers can await
+     * committed arrivals via [BarrierControl.awaitParties], perform mid-syscall cancellation or
+     * cleanup while target threads remain frozen in the kernel, and then call
+     * [BarrierControl.release]. Returns `null` only if skipped via [OnUnsupportedPlatform].
+     */
+    @JvmStatic
+    @MazewallExperimental
+    @ApiStatus.Experimental
+    @Throws(Exception::class)
+    public fun <T> withBarrierControl(
+        barrier: SyscallBarrier,
+        block: BarrierControlCallable<T>,
+    ): T? =
+        if (!TestProfilerRuntime.checkPlatformGate(barrier.onUnsupportedPlatform)) {
+            null
+        } else {
+            SyscallBarrierCoordinator.executeWithControl(barrier, manualRelease = true) { control ->
+                block.call(control)
+            }
+        }
+
+    /** Void counterpart to [withBarrierControl]. */
+    @JvmStatic
+    @MazewallExperimental
+    @ApiStatus.Experimental
+    @Throws(Exception::class)
+    public fun withBarrierControlVoid(
+        barrier: SyscallBarrier,
+        block: BarrierControlAction,
+    ) {
+        if (!TestProfilerRuntime.checkPlatformGate(barrier.onUnsupportedPlatform)) return
+        SyscallBarrierCoordinator.executeWithControl(barrier, manualRelease = true) { control ->
+            block.run(control)
+        }
+    }
+
+    /**
      * Executes [block] under selective negative-`errno` `seccomp_unotify` syscall fault injection (Feature 6);
      * returns `null` only if skipped via [OnUnsupportedPlatform].
      */

@@ -2,31 +2,27 @@
 
 package io.mazewall.testing.internal.testing
 
-import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.EpollEventSegment
-import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.TraceeMemoryReader
-import io.mazewall.ffi.memory.writeInt
 import io.mazewall.ffi.memory.writeLong
 import io.mazewall.ffi.networking.SocketFdInspector
 import io.mazewall.platform.engine.NativeEngine
-import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
-import io.mazewall.platform.fd.close
-import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Arch
-import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.NetworkEndpoint
 import io.mazewall.profiler.internal.decoder.ConnectResolution
 import io.mazewall.profiler.internal.decoder.OpenHowFlagDecoder
 import io.mazewall.profiler.internal.decoder.SockaddrDecoder
 import io.mazewall.testing.api.BarrierArrival
+import io.mazewall.testing.api.BarrierControl
+import io.mazewall.testing.api.BarrierControlAction
+import io.mazewall.testing.api.BarrierControlCallable
 import io.mazewall.testing.api.BarrierTimeoutDiagnostics
 import io.mazewall.testing.api.BarrierTimeoutException
 import io.mazewall.testing.api.FaultInjectionArrival
@@ -34,11 +30,9 @@ import io.mazewall.testing.api.FaultInjectionResult
 import io.mazewall.testing.api.FaultNotTriggeredException
 import io.mazewall.testing.api.FdKind
 import io.mazewall.testing.api.GrantedDescriptorIdentity
-import io.mazewall.testing.api.IoBoundarySpec
 import io.mazewall.testing.api.KernelFaultErrno
 import io.mazewall.testing.api.KernelViolation
 import io.mazewall.testing.api.MazewallAssertionError
-import io.mazewall.testing.api.NonBlockingSpec
 import io.mazewall.testing.api.ObservedFdMetadata
 import io.mazewall.testing.api.ProfilerAssertionError
 import io.mazewall.testing.api.SyscallFault
@@ -51,46 +45,26 @@ import java.io.File
 import java.io.IOException
 import java.net.URISyntaxException
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
+import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 import java.util.jar.JarFile
 
 // @ref: docs/architecture/proposal-testing-profiler.md
 
 private const val TLS_PREWARM_BYTES = 5
-private const val PREWARM_PATH_BYTES = 32L
-private const val PREWARM_TIMESPEC_BYTES = 16L
-private const val PREWARM_SOCKADDR_BYTES = 16
-private const val PREWARM_SOCKADDR6_BYTES = 28
-private const val SIN_PORT_HI_OFFSET = 2
-private const val SIN_PORT_LO_OFFSET = 3
-private const val SIN_ADDR_FIRST_OFFSET = 4
-private const val SIN_ADDR_LAST_OFFSET = 7
-private const val SIN6_ADDR_LAST_OFFSET = 23
-private const val SIN6_SCOPE_OFFSET = 24
-private const val LOOPBACK_PORT_HI: Byte = 0x15
-private const val LOOPBACK_PORT_LO: Byte = 0x38
-private const val LOOPBACK_OCTET_127: Byte = 127
-private const val LOOPBACK_OCTET_1: Byte = 1
-private const val PREWARM_DB_PORT = 5432
-private const val PREWARM_HTTPS_PORT = 443
-private const val PREWARM_DNS_PORT = 53
 private const val PREWARM_EPOLL_EVENT_CAPACITY = 4
 private const val PREWARM_ALIGN_8 = 8L
 private const val PREWARM_MMAP_SHARED = 0x1
 private const val PREWARM_MMAP_WRITE = 0x2
-private const val PREWARM_MMAP_READ = 0x1
 private const val ERRNO_EBUSY = 16
 private const val PREWARM_FAULT_ERRNO = 5
 private const val PREWARM_EXPIRY_TID = 2
 private const val PREWARM_EXPIRY_NR = 3
-private const val PREWARM_PAGE_BYTES = 4096L
-private const val PREWARM_ORPHAN_NOTIF_ID = 10L
-private const val PREWARM_DB_UNIX_PREFIX = "/tmp/prewarm-db"
+private const val PREWARM_BARRIER_TIMEOUT_MS = 250L
+private const val PREWARM_DESC_TGID = 10
+private const val PREWARM_DESC_START_TICKS = 100L
 
 private val PRELOAD_PACKAGE_PREFIXES =
     listOf(
@@ -131,6 +105,7 @@ internal fun prewarmInspectorRuntime(
         prewarmIoEvaluatorPaths(native, arch, fdTable, payloadReader, selfTid)
         prewarmNonBlockingEvaluatorPaths(native, arch, fdTable, payloadReader, selfTid)
         prewarmFaultCoordinatorPaths()
+        prewarmWave5Paths()
         io.mazewall.testing.internal.sbob.TestObservationRecorder
             .prewarmSample()
     } finally {
@@ -296,145 +271,6 @@ private fun prewarmProtocolPaths() {
     val _ = buildInspectionTimeoutAssertion("prewarm", 1, "notif=1, tid=2, syscall=connect, nr=3")
 }
 
-private fun prewarmNonBlockingEvaluatorPaths(
-    native: NativeEngine,
-    arch: Arch,
-    fdTable: FdDescriptorTable,
-    payloadReader: PayloadMemoryReader,
-    selfTid: Int,
-) {
-    val spec =
-        NonBlockingSpec
-            .builder()
-            .threadNameRegex(Regex(".*"))
-            .excludedThreadNameRegex(Regex("^$"))
-            .includeUnboundMatchingThreads(true)
-            .forbidContendedFutex(true)
-            .allowBlockingCallsInside(TestInspectorBridge::class.java, "prewarmNonBlockingEvaluatorPaths")
-            .build()
-    val evaluator = NonBlockingPurityEvaluator(spec)
-    val config = FdClassifierConfig()
-    val startNanos = AtomicLong(System.nanoTime())
-    for (syscall in PREWARM_NONBLOCKING_SYSCALLS) {
-        val args =
-            if (syscall == Syscall.POLL) {
-                longArrayOf(0L, 0L, 1L, 0L, 0L, 0L)
-            } else {
-                LongArray(TestSupervisorProtocol.SYSCALL_ARGS_COUNT)
-            }
-        val ctx =
-            InspectedNotifContext(
-                notifId = 1L,
-                tid = selfTid,
-                syscall = syscall,
-                syscallNumber = syscall.numberFor(arch),
-                args = args,
-                native = native,
-                fdTable = fdTable,
-                payloadReader = payloadReader,
-            )
-        NonBlockingPurityEvaluator.inspectAndEvaluate(ctx, config, evaluator, spec, startNanos)
-    }
-    evaluator.onCommit(1L, valid = true)
-}
-
-private fun prewarmSocketAndMemoryPaths(
-    native: NativeEngine,
-    arch: Arch,
-    fdTable: FdDescriptorTable,
-    payloadReader: PayloadMemoryReader,
-    selfTid: Int,
-) {
-    val classifierConfig = FdClassifierConfig(setOf(PREWARM_DB_PORT), setOf(PREWARM_DB_UNIX_PREFIX))
-    val warmSock =
-        native.raw
-            .syscall(
-                arch[Syscall.SOCKET].toLong(),
-                NativeArg.LongArg(NativeConstants.AF_UNIX.toLong()),
-                NativeArg.LongArg((NativeConstants.SOCK_DGRAM or NativeConstants.SOCK_CLOEXEC).toLong()),
-                NativeArg.LongArg(0L),
-            ).getFdOrThrow("prewarm inspector socket", FileDescriptorRole.UnixSocket)
-    try {
-        val _ = fdTable.inspectMetadata(warmSock.value, classifierConfig, NetworkEndpoint("127.0.0.1", PREWARM_DB_PORT))
-        val _ = fdTable.inspectMetadata(warmSock.value, classifierConfig, NetworkEndpoint("93.184.216.34", PREWARM_HTTPS_PORT))
-        val _ = fdTable.inspectMetadata(warmSock.value, classifierConfig, NetworkEndpoint("127.0.0.1", PREWARM_DNS_PORT))
-        val _ = fdTable.inspectMetadata(warmSock.value, classifierConfig, NetworkEndpoint("unix:$PREWARM_DB_UNIX_PREFIX.sock", null))
-        val flRes = native.raw.fcntl(warmSock, NativeConstants.F_GETFL, 0L)
-        if (flRes is io.mazewall.platform.engine.LinuxNative.SyscallResult.Success) {
-            val _ = native.raw.fcntl(warmSock, NativeConstants.F_SETFL, flRes.value xor NativeConstants.O_NONBLOCK)
-        }
-        // Call with explicit target first so canReuse is true and refreshSocketNonBlocking hits its cache-update branch.
-        val _ = fdTable.inspectMetadata(warmSock.value, classifierConfig, NetworkEndpoint("127.0.0.1", PREWARM_DB_PORT))
-        val _ = fdTable.inspectMetadata(warmSock.value, classifierConfig, connectTarget = null)
-    } finally {
-        warmSock.close(native.fileSystem)
-        fdTable.clear()
-    }
-    val loopbackSockaddr = buildLoopbackSockaddr()
-    NativeArena.ofConfined().use { arena ->
-        val pathSeg = arena.allocate(PREWARM_PATH_BYTES)
-        val pathBytes = "/dev/null\u0000".toByteArray(StandardCharsets.UTF_8)
-        ManagedSegment.copy(pathBytes, 0, pathSeg, 0L, pathBytes.size)
-        val sockaddrSeg = arena.allocate(PREWARM_SOCKADDR_BYTES.toLong())
-        ManagedSegment.copy(loopbackSockaddr, 0, sockaddrSeg, 0L, loopbackSockaddr.size)
-        val _ = with(arena) { payloadReader.readPathOperand(Tid(selfTid), Syscall.OPEN, longArrayOf(pathSeg.address())) }
-        val _ =
-            with(arena) {
-                payloadReader.readSecondaryPathOperand(
-                    Tid(selfTid),
-                    Syscall.RENAMEAT2,
-                    longArrayOf(0L, pathSeg.address(), 0L, pathSeg.address(), 0L, 0L),
-                )
-            }
-        val _ =
-            with(arena) {
-                payloadReader.readSocketTarget(
-                    Tid(selfTid),
-                    Syscall.CONNECT,
-                    longArrayOf(0L, sockaddrSeg.address(), PREWARM_SOCKADDR_BYTES.toLong(), 0L, 0L, 0L),
-                )
-            }
-        val tsSeg = arena.allocate(PREWARM_TIMESPEC_BYTES)
-        tsSeg.writeInt(0L, 0)
-        val _ = with(arena) { payloadReader.readTimespecNonZero(Tid(selfTid), tsSeg.address()) }
-        val pollSeg = arena.allocate(Layouts.POLLFD_SIZE, PREWARM_ALIGN_8)
-        pollSeg.writeInt(Layouts.POLLFD_FD_OFFSET, -1)
-        val _ = with(arena) { payloadReader.readPollFds(Tid(selfTid), pollSeg.address(), 1L) }
-        val _ = with(arena) { payloadReader.hasPathWriteIntent(Tid(selfTid), Syscall.OPENAT, longArrayOf(0L, 0L, 0L), arch) }
-        val _ =
-            with(arena) {
-                payloadReader.hasFailClosedPathWriteIntent(Tid(selfTid), Syscall.OPENAT2, longArrayOf(0L, 0L, 0L, 0L), arch)
-            }
-    }
-    val _ = SockaddrDecoder.decode(loopbackSockaddr)
-    val loopbackSockaddr6 = ByteArray(PREWARM_SOCKADDR6_BYTES)
-    ByteBuffer.wrap(loopbackSockaddr6).order(ByteOrder.nativeOrder()).putShort(0, NativeConstants.AF_INET6.toShort())
-    loopbackSockaddr6[SIN_PORT_HI_OFFSET] = LOOPBACK_PORT_HI
-    loopbackSockaddr6[SIN_PORT_LO_OFFSET] = LOOPBACK_PORT_LO
-    loopbackSockaddr6[SIN6_ADDR_LAST_OFFSET] = LOOPBACK_OCTET_1
-    val _ = SockaddrDecoder.decode(loopbackSockaddr6)
-    loopbackSockaddr6[SIN6_SCOPE_OFFSET] = LOOPBACK_OCTET_1
-    val _ = SockaddrDecoder.decode(loopbackSockaddr6)
-    val unixPath = "/tmp/p\u0000".toByteArray(StandardCharsets.UTF_8)
-    val unixSockaddr = ByteArray(Short.SIZE_BYTES + unixPath.size)
-    ByteBuffer.wrap(unixSockaddr).order(ByteOrder.nativeOrder()).putShort(0, NativeConstants.AF_UNIX.toShort())
-    unixPath.copyInto(unixSockaddr, destinationOffset = Short.SIZE_BYTES)
-    val _ = SockaddrDecoder.decode(unixSockaddr)
-    val abstractUnixSockaddr = byteArrayOf(0, 0, 0, 'p'.code.toByte())
-    ByteBuffer.wrap(abstractUnixSockaddr).order(ByteOrder.nativeOrder()).putShort(0, NativeConstants.AF_UNIX.toShort())
-    val _ = SockaddrDecoder.decode(abstractUnixSockaddr)
-}
-
-private fun buildLoopbackSockaddr(): ByteArray {
-    val loopbackSockaddr = ByteArray(PREWARM_SOCKADDR_BYTES)
-    loopbackSockaddr[0] = NativeConstants.AF_INET.toByte()
-    loopbackSockaddr[SIN_PORT_HI_OFFSET] = LOOPBACK_PORT_HI
-    loopbackSockaddr[SIN_PORT_LO_OFFSET] = LOOPBACK_PORT_LO
-    loopbackSockaddr[SIN_ADDR_FIRST_OFFSET] = LOOPBACK_OCTET_127
-    loopbackSockaddr[SIN_ADDR_LAST_OFFSET] = LOOPBACK_OCTET_1
-    return loopbackSockaddr
-}
-
 private fun prewarmBlindSpotRules() {
     val emptyArgs = LongArray(TestSupervisorProtocol.SYSCALL_ARGS_COUNT)
     val submitArgs = longArrayOf(0L, 1L, 0L, 0L, 0L, 0L)
@@ -447,217 +283,6 @@ private fun prewarmBlindSpotRules() {
     val _ = BlindSpotRules.isExemptMmap("/dev/null", 0, 0)
     val _ = BlindSpotRules.isExemptMmap("${System.getProperty("java.home")}/lib/modules", 0, PREWARM_MMAP_READ)
     val _ = BlindSpotRules.isExemptMmap("/tmp/prewarm.dat", PREWARM_MMAP_SHARED, PREWARM_MMAP_WRITE)
-}
-
-private fun prewarmIoEvaluatorPaths(
-    native: NativeEngine,
-    arch: Arch,
-    fdTable: FdDescriptorTable,
-    payloadReader: PayloadMemoryReader,
-    selfTid: Int,
-) {
-    val roPrefixes = listOf("/opt/prewarm-ro")
-    val spec =
-        IoBoundarySpec
-            .builder()
-            .dbPorts(PREWARM_DB_PORT)
-            .forbidExternalNetwork(true)
-            .forbidDnsLookups(true)
-            .forbidDiskIo(true)
-            .forbidConcurrentFdSharing(true)
-            .forbidOrphanedAsyncIo(true)
-            .captureStackTraces(true)
-            .allowReadOnlyPathPrefixes(roPrefixes)
-            .build()
-    val evaluator = IoBoundaryEvaluator(spec)
-    val corr = TaskCorrelation(0L, -1L, "prewarm", false, false, emptyList(), "prewarm")
-    val dbMeta =
-        ObservedFdMetadata(
-            fd = 0,
-            kind = FdKind.DB_SOCKET,
-            nonBlocking = true,
-            path = null,
-            peer = NetworkEndpoint("127.0.0.1", PREWARM_DB_PORT),
-            soCookie = 1L,
-            device = 1L,
-            inode = 1L,
-        )
-    val obs =
-        IoSyscallObservation(
-            syscall = Syscall.WRITE,
-            syscallNumber = 0,
-            fdMeta = dbMeta,
-            pathOperand = null,
-            correlation = corr,
-            offsetMillis = 0.0,
-            afterScopeClose = false,
-            isScopeAffiliated = true,
-            eventMeta = IoEventMeta(tid = 0, notifId = 1L),
-        )
-    evaluator.evaluateSyscall(obs)
-    evaluator.onCommit(1L, valid = true)
-    // Exercise evaluateOrphan + formatFdTarget + ORPHANED_ASYNC_IO recording regardless of stdin FD type.
-    val orphanObs =
-        IoSyscallObservation(
-            syscall = Syscall.WRITE,
-            syscallNumber = arch[Syscall.WRITE],
-            fdMeta = dbMeta,
-            pathOperand = null,
-            correlation = corr,
-            offsetMillis = 0.0,
-            afterScopeClose = true,
-            isScopeAffiliated = true,
-            eventMeta = IoEventMeta(tid = 0, notifId = PREWARM_ORPHAN_NOTIF_ID),
-        )
-    evaluator.evaluateSyscall(orphanObs)
-    val _ = evaluator.totalDbRoundtrips()
-    prewarmIoDiskAndEffectRules(spec, corr, roPrefixes)
-    prewarmIoSocketRotation()
-    try {
-        if (TestSupervisorLauncher.isLinuxOs()) {
-            ActiveTaskRegistry.runInScope { scopeId ->
-                val effectiveTid = ActiveTaskRegistry.currentPlatformTidOrNull() ?: selfTid
-                prewarmIoHandlerSyscalls(scopeId, spec, native, arch, fdTable, payloadReader, effectiveTid)
-            }
-        } else {
-            prewarmIoHandlerSyscalls(0L, spec, native, arch, fdTable, payloadReader, selfTid)
-        }
-    } finally {
-        fdTable.clear()
-    }
-}
-
-private fun prewarmIoDiskAndEffectRules(
-    spec: IoBoundarySpec,
-    corr: TaskCorrelation,
-    roPrefixes: List<String>,
-) {
-    val roObs =
-        IoSyscallObservation(
-            syscall = Syscall.OPENAT,
-            syscallNumber = 0,
-            fdMeta = null,
-            pathOperand = "/opt/prewarm-ro/file",
-            correlation = corr,
-            offsetMillis = 0.0,
-            afterScopeClose = false,
-            isScopeAffiliated = true,
-        )
-    val _ = FdDescriptorTable.isUnderDirectoryRoot("/opt/prewarm-ro/file", roPrefixes)
-    val _ = IoBoundaryDiskFilter.findForbiddenPath(roObs, writeLike = false, spec = spec, allowedReadOnlyPrefixes = roPrefixes)
-    val _ = IoBoundaryDiskFilter.findOffendingRole(roObs, emptyList(), spec, roPrefixes)
-    val _ = IoBoundaryDiskFilter.isAllowedReadOnlyMmap("/opt/prewarm-ro/file", 0, PREWARM_MMAP_READ, roPrefixes)
-    val _ = IoBoundaryDiskFilter.isAllowedReadWriteMmap("/opt/prewarm-rw/file", listOf("/opt/prewarm-rw"))
-    val _ = IoBoundaryDiskFilter.isAllowedGrantedRead(null, isWriteLike = false, allowedGrantedDescriptors = emptySet())
-    val _ = IoBoundaryDiskFilter.isAllowedGrantedMmap(null, PREWARM_MMAP_READ, emptySet())
-    val _ = IoBoundaryDiskFilter.isAllowedGrantedEmptyPathStat(roObs, writeLike = false, allowedGrantedDescriptors = emptySet())
-    val _ = IoBoundaryDiskFilter.isAllowedProcSelfFdReopen(roObs, writeLike = false, allowedGrantedDescriptors = emptySet())
-    val _ = IoBoundaryDiskFilter.isAllowedMmap(roObs, "/opt/prewarm-rw/file", roPrefixes, listOf("/opt/prewarm-rw"), emptySet())
-    val _ = IoBoundaryDiskFilter.findDiskIoViolation(roObs, emptyList(), writeLike = false, spec, roPrefixes, listOf("/opt/prewarm-rw"))
-    val _ = GrantedDescriptorSupport.isEmptyPathStatSyscall(Syscall.FSTATAT, LongArray(TestSupervisorProtocol.SYSCALL_ARGS_COUNT))
-    val _ = GrantedDescriptorSupport.parseProcSelfFdTarget("/proc/self/fd/0")
-    val _ = GrantedDescriptorSupport.isNonZeroIdentity(GrantedDescriptorIdentity(0L, 0L))
-    val allRulesSpec =
-        IoBoundarySpec
-            .builder()
-            .forbidDiskWritesOnly(true)
-            .forbidProcessExec(true)
-            .forbidLeakedExecFds(true)
-            .forbidUnixDomainSockets(true)
-            .forbidBindListen(true)
-            .forbidAccept(true)
-            .forbidDatagramSockets(true)
-            .forbidNativeLibraryLoads(true)
-            .build()
-    val _ = IoBoundaryEffectRules.shouldInspectFd(Syscall.BIND)
-    val _ = IoBoundaryEffectRules.needsSockaddrFamily(Syscall.BIND, allRulesSpec)
-    val _ = IoBoundaryEffectRules.isExternalChildProcess(0)
-    val _ = IoBoundaryEffectRules.isSharedLibraryPath("/tmp/libprewarm.so.1.2.3")
-    val _ = IoBoundaryEffectRules.isSharedWriteDiskMmap("/tmp/prewarm.dat", PREWARM_MMAP_SHARED, PREWARM_MMAP_WRITE)
-    val _ = IoBoundaryEffectRules.evaluate(roObs, emptyList(), writeLike = false, spec = allRulesSpec)
-    val _ = IoBoundaryEffectRules.inferDomainFromPeer(NetworkEndpoint("127.0.0.1", PREWARM_DB_PORT))
-    val _ = IoBoundaryEffectRules.ExecFdLeak(0, "prewarm")
-    val _ = ExecFdLeakScanner.parseFdinfoFlagsOctal("flags:\t02100000\n")
-    val _ = IoEffectMeta()
-    val _ = FdFlagProbe.Flags(0)
-    val _ = FdFlagProbe.Error(0)
-    val _ = ViolationDiagnostics.remediationHint(ViolationRule.FORBID_DISK_WRITE)
-}
-
-private fun prewarmIoHandlerSyscalls(
-    scopeId: Long,
-    spec: IoBoundarySpec,
-    native: NativeEngine,
-    arch: Arch,
-    fdTable: FdDescriptorTable,
-    payloadReader: PayloadMemoryReader,
-    effectiveTid: Int,
-) {
-    val handlerEvaluator = IoBoundaryEvaluator(spec)
-    val startNanos = AtomicLong(System.nanoTime())
-    val afterClose = AtomicBoolean(false)
-    val handler =
-        IoBoundaryEvaluator.createHandler(
-            scopeId = scopeId,
-            classifierConfig = FdClassifierConfig(setOf(PREWARM_DB_PORT), setOf(PREWARM_DB_UNIX_PREFIX)),
-            evaluator = handlerEvaluator,
-            spec = spec,
-            startNanos = startNanos,
-            afterClose = afterClose,
-        )
-    val loopbackSockaddr = buildLoopbackSockaddr()
-    NativeArena.ofConfined().use { arena ->
-        val sockaddrSeg = arena.allocate(PREWARM_SOCKADDR_BYTES.toLong())
-        ManagedSegment.copy(loopbackSockaddr, 0, sockaddrSeg, 0L, loopbackSockaddr.size)
-        val pathSeg = arena.allocate(PREWARM_PATH_BYTES)
-        val pathBytes = "/tmp/prewarm-disk.dat\u0000".toByteArray(StandardCharsets.UTF_8)
-        ManagedSegment.copy(pathBytes, 0, pathSeg, 0L, pathBytes.size)
-        val calls =
-            listOf(
-                Syscall.CONNECT to longArrayOf(0L, sockaddrSeg.address(), PREWARM_SOCKADDR_BYTES.toLong(), 0L, 0L, 0L),
-                Syscall.OPENAT to longArrayOf(0L, pathSeg.address(), 0L, 0L, 0L, 0L),
-                Syscall.RENAMEAT2 to longArrayOf(0L, pathSeg.address(), 0L, pathSeg.address(), 0L, 0L),
-                Syscall.SENDFILE to longArrayOf(0L, 1L, 0L, 0L, 0L, 0L),
-                Syscall.MMAP to longArrayOf(0L, PREWARM_PAGE_BYTES, PREWARM_MMAP_WRITE.toLong(), PREWARM_MMAP_SHARED.toLong(), 0L, 0L),
-            )
-        for ((idx, pair) in calls.withIndex()) {
-            val (syscall, args) = pair
-            val ctx = InspectedNotifContext(1L + idx, effectiveTid, syscall, arch[syscall], args, native, fdTable, payloadReader)
-            val _ = handler.handle(ctx)
-        }
-        afterClose.set(true)
-        val orphanArgs = longArrayOf(0L, 0L, 0L, 0L, 0L, 0L)
-        val _ =
-            handler.handle(
-                InspectedNotifContext(
-                    PREWARM_ORPHAN_NOTIF_ID,
-                    effectiveTid,
-                    Syscall.WRITE,
-                    arch[Syscall.WRITE],
-                    orphanArgs,
-                    native,
-                    fdTable,
-                    payloadReader,
-                ),
-            )
-        handler.onCommit(1L, valid = true, abortedByFault = false)
-        handler.onInspectionExpired(1L, effectiveTid, arch[Syscall.CONNECT], "connect")
-    }
-}
-
-private fun prewarmIoSocketRotation() {
-    val state = IoSocketState()
-    val _ = state.enterInFlightAndCheckSharing(1L, "t1", 1, checkSharing = true, trackInFlight = true) { false }
-    state.decrementInFlight()
-    state.commitAccess(1L, "t1", isWriteLike = true, isReadLike = false) { false }
-    val _ = state.enterInFlightAndCheckSharing(1L, "t1", 1, checkSharing = true, trackInFlight = true) { false }
-    state.decrementInFlight()
-    state.commitAccess(1L, "t1", isWriteLike = false, isReadLike = true) { false }
-    val _ = state.enterInFlightAndCheckSharing(2L, "t2", 1, checkSharing = true, trackInFlight = true) { false }
-    state.decrementInFlight()
-    state.commitAccess(2L, "t2", isWriteLike = true, isReadLike = false) { false }
-    val _ = state.snapshotRoundtrips()
-    val _ = PendingDbCommit(1L, 1L, "t1", isWriteLike = true, isReadLike = false, trackedInFlight = true)
 }
 
 private fun prewarmFaultCoordinatorPaths() {
@@ -674,18 +299,32 @@ private fun prewarmFaultCoordinatorPaths() {
     val _ = FaultNotTriggeredException(0, 0, "prewarm")
 }
 
-private val PREWARM_NONBLOCKING_SYSCALLS: List<Syscall> =
-    listOf(
-        Syscall.PREAD64,
-        Syscall.READ,
-        Syscall.WRITE,
-        Syscall.OPENAT,
-        Syscall.CONNECT,
-        Syscall.POLL,
-        Syscall.NANOSLEEP,
-        Syscall.FUTEX,
-        Syscall.MMAP,
-    )
+private fun prewarmWave5Paths() {
+    val record = DescendantProcessRecord(PREWARM_DESC_TGID, 1, PREWARM_DESC_START_TICKS, "/bin/sh", "sh", emptyList())
+    val _ = DescendantProcessInspector.parseProcStatus("Tgid:\t$PREWARM_DESC_TGID\nPPid:\t1\n")
+    val _ = DescendantProcessInspector.parseProcStat("$PREWARM_DESC_TGID (sh) S 1 10 10 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 100 0 0")
+    val _ = DescendantProcessInspector.syntheticFrame(record)
+    val orphanViolation = DescendantProcessInspector.buildOrphanedViolation(record, "prewarm")
+    val connectFromStack = SyscallMatchers.connectFromStack("prewarm", "call", PREWARM_DB_PORT)
+    val connectToPort = SyscallMatchers.connectToPort(PREWARM_DB_PORT)
+    val connectCtx = SyscallMatchContext("connect", false, null, null, "", false) { emptyList() }
+    val _ = connectFromStack.matches(connectCtx)
+    val _ = connectToPort.matches(connectCtx)
+    val _ = SyscallBarrierInspection.ruleMaskFor(connectFromStack)
+    val _ = SyscallBarrierInspection.ruleMaskFor(connectToPort)
+    val _ = SyscallBarrierInspection.shouldInspectSyscall(connectFromStack, Syscall.CONNECT)
+    val _ = SyscallBarrierInspection.shouldInspectSyscall(connectToPort, Syscall.CONNECT)
+    val _ = SyscallBarrierInspection.isTlsCandidateForMatcher(connectFromStack, null)
+    val _ = SyscallBarrierInspection.computeTimeoutConfig(Duration.ofMillis(PREWARM_BARRIER_TIMEOUT_MS))
+    val _ = SyscallBarrierInspection.durationToSaturatingNanos(Duration.ofMillis(PREWARM_BARRIER_TIMEOUT_MS))
+    val hostFrame = StackTraceElement(PortalTwoDomainSupport.CALLBACK_SCOPE_CLASS, PortalTwoDomainSupport.CALLBACK_SCOPE_HOST_METHOD, null, -1)
+    val _ = PortalTwoDomainSupport.findBoundaryDomainInFrames(listOf(hostFrame))
+    val _ = PortalTwoDomainSupport.classifyDomain(hasExplicitCallbackDepth = false, checkFramesWhenExplicitDepth = true) { emptyList() }
+    val _ = PortalTwoDomainSupport.checkHandleDelta(forbidUnclosedPortalHandles = true, beforeHandles = 0, afterHandles = 1)
+    val _ = PortalTwoDomainSupport.tagViolation(orphanViolation, PortalExecutionDomain.HOST_CALLBACK)
+    val _ = ViolationDiagnostics.remediationHint(ViolationRule.ORPHANED_SUBPROCESS)
+    val _ = ViolationDiagnostics.remediationHint(ViolationRule.UNCLOSED_PORTAL_HANDLE)
+}
 
 private val PREWARM_CLASSES: List<Class<*>> =
     listOf(
@@ -696,7 +335,7 @@ private val PREWARM_CLASSES: List<Class<*>> =
         SocketFdInspector::class.java,
         TraceeMemoryReader::class.java,
         ObservedFdMetadata::class.java,
-        io.mazewall.testing.api.GrantedDescriptorIdentity::class.java,
+        GrantedDescriptorIdentity::class.java,
         GrantedDescriptorSupport::class.java,
         FdKind::class.java,
         NetworkEndpoint::class.java,
@@ -718,8 +357,16 @@ private val PREWARM_CLASSES: List<Class<*>> =
         ProfilerAssertionError::class.java,
         MazewallAssertionError::class.java,
         BarrierArrival::class.java,
+        BarrierControl::class.java,
+        BarrierControlCallable::class.java,
+        BarrierControlAction::class.java,
         BarrierTimeoutDiagnostics::class.java,
         BarrierTimeoutException::class.java,
+        SyscallBarrierInspection::class.java,
+        DescendantProcessInspector::class.java,
+        DescendantProcessRecord::class.java,
+        PortalTwoDomainSupport::class.java,
+        PortalExecutionDomain::class.java,
         KernelFaultErrno::class.java,
         SyscallFault::class.java,
         FaultInjectionArrival::class.java,

@@ -35,6 +35,7 @@ public enum class ViolationRule {
     MAX_ACTIVE_DB_SOCKETS_EXCEEDED,
     CONCURRENT_FD_SHARING,
     ORPHANED_ASYNC_IO,
+    ORPHANED_SUBPROCESS,
     FD_LEAK_DETECTED,
     BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD,
     BLOCKING_SOCKET_ON_NONBLOCKING_THREAD,
@@ -53,6 +54,7 @@ public enum class ViolationRule {
     FORBID_NETWORK_ACCEPT,
     FORBID_DATAGRAM_SOCKET,
     FORBID_NATIVE_LIBRARY_LOAD,
+    UNCLOSED_PORTAL_HANDLE,
 }
 
 /** Classified descriptor kinds derived from kernel `fstat`, socket options, and `/proc/self/fd`. */

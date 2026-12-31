@@ -11,6 +11,7 @@
 - Keep `jdk.jfr`, `kotlinx-coroutines-core`, `org.jetbrains.annotations`, `org.junit.platform.launcher`, `io.mazewall.portal.runtime`, and `io.mazewall.portal.testing` optional (`compileOnly` / `requires static`); never force them as runtime dependencies or declare `provides` clauses in `module-info.java`.
 - Never import `io.mazewall.profiler.internal.engine.*` or other non-exported `:profiler` packages; share only `io.mazewall.profiler.api` and `io.mazewall.profiler.internal.decoder`.
 - Keep `SbobTestProfiler` fail-closed (`allowIoUring(false)` by default, conservative `forbidDnsLookups(true)` when `JVM_EFFECT_NET_CONNECT_TCP` is absent) and reject symlinked or bare-`/` scratch dirs in `PortalTestProfiler`.
+- Preserve Wave 5 boundaries: pin descendants by `(tgid, startTimeTicks)` and inspect remote FDs uncached; keep `BarrierControl` watchdog releasing `ArrivedHeld` notifications cleanly so tracees never stall; keep zero `io.mazewall.portal.*` imports in `PortalTwoDomainSupport` and `TestInspectorPrewarm*` (and enforce disjoint `dbPorts` when both domains set `maxDbBytesTransferred`).
 
 ## Verification
 

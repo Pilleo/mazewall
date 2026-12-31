@@ -76,6 +76,8 @@ internal class RuntimeSession(
 
     fun isStopped(): Boolean = stopped.get() || inspector.isStopped()
 
+    internal fun daemonPidOrNull(): Int? = supervisor.daemonPidOrNull()
+
     fun enqueueCommand(cmd: SupervisorCommand) {
         inspector.enqueueCommand(cmd)
     }

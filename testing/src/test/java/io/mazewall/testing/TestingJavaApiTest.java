@@ -328,4 +328,90 @@ class TestingJavaApiTest {
         assertTrue(spec.getForbidDatagramSockets());
         assertTrue(spec.getForbidNativeLibraryLoads());
     }
+
+    @Test
+    void wave5DescendantConnectMatchersAndViolationRulesWorkFromJava() {
+        IoBoundarySpec descSpec = IoBoundarySpec.builder()
+                .scopeName("java-wave5-descendants")
+                .inspectDescendantProcesses(true, false)
+                .forbidOrphanedSubprocesses(true)
+                .build();
+        assertTrue(descSpec.getInspectDescendantProcesses());
+        assertFalse(descSpec.getIgnoreDescendantSystemRuntimeReads());
+        assertTrue(descSpec.getForbidOrphanedSubprocesses());
+
+        IoBoundarySpec defaultDescSpec = IoBoundarySpec.builder()
+                .scopeName("java-wave5-descendants-default")
+                .inspectDescendantProcesses()
+                .forbidOrphanedSubprocesses()
+                .build();
+        assertTrue(defaultDescSpec.getInspectDescendantProcesses());
+        assertTrue(defaultDescSpec.getIgnoreDescendantSystemRuntimeReads());
+        assertTrue(defaultDescSpec.getForbidOrphanedSubprocesses());
+
+        SyscallMatcher connectClassOnly = SyscallMatchers.connectFromStack("com.acme.");
+        SyscallMatcher connectMethod = SyscallMatchers.connectFromStack("com.acme.", "open");
+        SyscallMatcher connectPort = SyscallMatchers.connectFromStack("com.acme.", "open", 5432);
+        SyscallMatcher portOnly = SyscallMatchers.connectToPort(5432);
+        assertNotNull(connectClassOnly);
+        assertNotNull(connectMethod);
+        assertNotNull(connectPort);
+        assertNotNull(portOnly);
+        assertThrows(IllegalArgumentException.class, () -> SyscallMatchers.connectFromStack("   "));
+        assertThrows(IllegalArgumentException.class, () -> SyscallMatchers.connectToPort(0));
+
+        assertEquals(ViolationRule.ORPHANED_SUBPROCESS, ViolationRule.valueOf("ORPHANED_SUBPROCESS"));
+        assertEquals(ViolationRule.UNCLOSED_PORTAL_HANDLE, ViolationRule.valueOf("UNCLOSED_PORTAL_HANDLE"));
+    }
+
+    @FunctionalInterface
+    interface JavaTestCallback {
+        String lookup(String key);
+    }
+
+    interface JavaTestPortalContract {
+        String invoke(JavaTestCallback callback);
+    }
+
+    @SuppressWarnings("unused")
+    private String verifyWave5BarrierControlAndPortalTwoDomainCompile(
+            SyscallBarrier barrier,
+            io.mazewall.portal.testing.PortalLoopbackHarness<JavaTestPortalContract> harness,
+            IoBoundarySpec hostSpec
+    ) throws Exception {
+        String controlValue = TestProfiler.withBarrierControl(barrier, control -> {
+            int arrived = control.getArrivedCount();
+            boolean released = control.isReleased();
+            List<BarrierArrival> waitAll = control.awaitParties();
+            List<BarrierArrival> waitTimed = control.awaitParties(Duration.ofSeconds(1));
+            List<BarrierArrival> releasedArrivals = control.release();
+            return arrived + ":" + released + ":" + waitAll.size() + ":" + waitTimed.size() + ":" + releasedArrivals.size();
+        });
+        TestProfiler.withBarrierControlVoid(barrier, control -> {
+            control.awaitParties(Duration.ofMillis(500));
+            control.release();
+        });
+        JavaTestCallback wrapped = PortalTestProfiler.wrapCallback(JavaTestCallback.class, key -> "v:" + key);
+        String twoDomainValue = PortalTestProfiler.assertTwoDomainIoBoundary(
+                harness,
+                hostSpec,
+                List.of(),
+                null,
+                true,
+                builder -> builder.orphanWindow(Duration.ZERO),
+                () -> harness.getService().invoke(wrapped));
+        PortalTestProfiler.assertTwoDomainIoBoundaryVoid(
+                harness,
+                hostSpec,
+                List.of(),
+                null,
+                true,
+                builder -> builder.orphanWindow(Duration.ZERO),
+                () -> {
+                    if (Boolean.FALSE) {
+                        throw new java.io.IOException("checked portal two-domain void");
+                    }
+                });
+        return controlValue + "|" + twoDomainValue;
+    }
 }

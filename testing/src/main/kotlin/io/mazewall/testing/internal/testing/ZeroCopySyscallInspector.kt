@@ -27,11 +27,14 @@ internal data class ResolvedFdRole(
     val meta: ObservedFdMetadata,
     val isReadRole: Boolean,
     val isWriteRole: Boolean,
+    val isUnreadableRemoteFd: Boolean = false,
 )
 
 internal class ZeroCopyFdMetadata(
     val inFdMeta: ObservedFdMetadata?,
     val outFdMeta: ObservedFdMetadata?,
+    val inUnreadable: Boolean = false,
+    val outUnreadable: Boolean = false,
 ) {
     /**
      * Returns resolved metadata entries with read/write roles, deduplicating when `inFd` and `outFd`
@@ -42,13 +45,13 @@ internal class ZeroCopyFdMetadata(
         val outMeta = outFdMeta
         return when {
             inMeta == null && outMeta == null -> emptyList()
-            inMeta == null -> listOf(ResolvedFdRole(checkNotNull(outMeta), isReadRole = false, isWriteRole = true))
-            outMeta == null -> listOf(ResolvedFdRole(inMeta, isReadRole = true, isWriteRole = false))
-            inMeta.fd == outMeta.fd -> listOf(ResolvedFdRole(outMeta, isReadRole = true, isWriteRole = true))
+            inMeta == null -> listOf(ResolvedFdRole(checkNotNull(outMeta), isReadRole = false, isWriteRole = true, isUnreadableRemoteFd = outUnreadable))
+            outMeta == null -> listOf(ResolvedFdRole(inMeta, isReadRole = true, isWriteRole = false, isUnreadableRemoteFd = inUnreadable))
+            inMeta.fd == outMeta.fd -> listOf(ResolvedFdRole(outMeta, isReadRole = true, isWriteRole = true, isUnreadableRemoteFd = inUnreadable || outUnreadable))
             else ->
                 listOf(
-                    ResolvedFdRole(inMeta, isReadRole = true, isWriteRole = false),
-                    ResolvedFdRole(outMeta, isReadRole = false, isWriteRole = true),
+                    ResolvedFdRole(inMeta, isReadRole = true, isWriteRole = false, isUnreadableRemoteFd = inUnreadable),
+                    ResolvedFdRole(outMeta, isReadRole = false, isWriteRole = true, isUnreadableRemoteFd = outUnreadable),
                 )
         }
     }

@@ -39,11 +39,15 @@ internal object IoBoundaryDiskFilter {
         allowedGrantedDescriptors: Set<GrantedDescriptorIdentity> = emptySet(),
     ): ResolvedFdRole? =
         roles.firstOrNull { role ->
-            val path = role.meta.path ?: if (roles.size == 1) obs.pathOperand else null
-            isForbiddenDiskKind(ZeroCopySyscallInspector.classifyDiskFdKind(obs.syscall, role.meta), role.isWriteRole, spec) &&
-                !isAllowedReadWritePath(path, allowedReadWritePrefixes) &&
-                !isAllowedReadOnlyPath(path, role.isWriteRole, allowedReadOnlyPrefixes) &&
-                !isAllowedGrantedRead(role.meta, role.isWriteRole, allowedGrantedDescriptors)
+            if (role.isUnreadableRemoteFd) {
+                true
+            } else {
+                val path = role.meta.path ?: if (roles.size == 1) obs.pathOperand else null
+                isForbiddenDiskKind(ZeroCopySyscallInspector.classifyDiskFdKind(obs.syscall, role.meta), role.isWriteRole, spec) &&
+                    !isAllowedReadWritePath(path, allowedReadWritePrefixes) &&
+                    !isAllowedReadOnlyPath(path, role.isWriteRole, allowedReadOnlyPrefixes) &&
+                    !isAllowedGrantedRead(role.meta, role.isWriteRole, allowedGrantedDescriptors)
+            }
         }
 
     fun isAllowedReadWritePath(
@@ -120,14 +124,19 @@ internal object IoBoundaryDiskFilter {
         allowedReadWritePrefixes: List<String>,
     ): Pair<String, ObservedFdMetadata?>? =
         if (obs.syscall in ZeroCopySyscallInspector.PATH_DISK_SYSCALLS) {
+            val isEmptyPathStat =
+                (obs.syscall == Syscall.FSTATAT || obs.syscall == Syscall.STATX) &&
+                    obs.eventMeta.effectMeta.hasAtEmptyPathFlag &&
+                    obs.pathOperand == ""
             val exempt =
                 isAllowedGrantedEmptyPathStat(obs, writeLike, spec.allowedGrantedDescriptors) ||
                     isAllowedProcSelfFdReopen(obs, writeLike, spec.allowedGrantedDescriptors)
-            if (exempt) {
-                null
-            } else {
-                findForbiddenPath(obs, writeLike, spec, allowedReadOnlyPrefixes, allowedReadWritePrefixes)
-                    ?.let { "Disk I/O on $it" to obs.fdMeta }
+            when {
+                exempt -> null
+                isEmptyPathStat -> evaluateEmptyPathStat(obs, writeLike, spec, allowedReadOnlyPrefixes, allowedReadWritePrefixes)
+                else ->
+                    findForbiddenPath(obs, writeLike, spec, allowedReadOnlyPrefixes, allowedReadWritePrefixes)
+                        ?.let { "Disk I/O on $it" to obs.fdMeta }
             }
         } else if (obs.syscall in ZeroCopySyscallInspector.FD_DISK_SYSCALLS) {
             findOffendingRole(obs, roles, spec, allowedReadOnlyPrefixes, allowedReadWritePrefixes, spec.allowedGrantedDescriptors)
@@ -135,6 +144,25 @@ internal object IoBoundaryDiskFilter {
         } else {
             null
         }
+
+    private fun evaluateEmptyPathStat(
+        obs: IoSyscallObservation,
+        writeLike: Boolean,
+        spec: IoBoundarySpec,
+        allowedReadOnlyPrefixes: List<String>,
+        allowedReadWritePrefixes: List<String>,
+    ): Pair<String, ObservedFdMetadata?>? {
+        val meta = obs.fdMeta
+        if (obs.eventMeta.effectMeta.hasUnreadableRemoteFd || meta == null) {
+            return "Disk I/O on ${meta?.path ?: "<unreadable-path>"}" to meta
+        }
+        val allowed =
+            !isForbiddenDiskKind(meta.kind, writeLike, spec) ||
+                isAllowedReadWritePath(meta.path, allowedReadWritePrefixes) ||
+                isAllowedReadOnlyPath(meta.path, writeLike, allowedReadOnlyPrefixes) ||
+                isAllowedGrantedRead(meta, writeLike, spec.allowedGrantedDescriptors)
+        return if (allowed) null else "Disk I/O on ${meta.path ?: "<unreadable-path>"}" to meta
+    }
 
     fun isAllowedProcSelfFdReopen(
         obs: IoSyscallObservation,
@@ -207,6 +235,7 @@ internal data class IoEffectMeta(
     val openFlagsUnreadable: Boolean = false,
     val procSelfFdReopenIdentity: GrantedDescriptorIdentity? = null,
     val hasAtEmptyPathFlag: Boolean = false,
+    val hasUnreadableRemoteFd: Boolean = false,
 )
 
 internal class IoEventMeta(
@@ -219,6 +248,7 @@ internal class IoEventMeta(
     val secondaryPathOperand: String? = null,
     val zeroCopyFds: ZeroCopyFdMetadata? = null,
     val effectMeta: IoEffectMeta = IoEffectMeta(),
+    val descendantProcess: DescendantProcessRecord? = null,
 ) {
     val sockDomain: Int get() = effectMeta.sockDomain
     val sockType: Int get() = effectMeta.sockType
