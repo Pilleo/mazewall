@@ -33,6 +33,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
+import java.nio.channels.DatagramChannel
 import java.nio.channels.ServerSocketChannel
 import java.nio.channels.SocketChannel
 import java.nio.charset.StandardCharsets
@@ -342,38 +343,7 @@ class TestProfilerJvmEffectParityKernelTest : BaseIntegrationTest() {
                 assertTrue(acceptErr.violations.any { it.rule == ViolationRule.FORBID_NETWORK_ACCEPT }, acceptErr.message)
             }
 
-            val dgramSpec =
-                IoBoundarySpec
-                    .builder()
-                    .scopeName("kernel-dgram")
-                    .forbidDatagramSockets(true)
-                    .orphanWindow(Duration.ZERO)
-                    .build()
-            val dgramErr =
-                assertThrows<MazewallAssertionError> {
-                    TestProfiler.assertIoBoundary(dgramSpec) {
-                        DatagramSocket(0, InetAddress.getLoopbackAddress()).use { ds ->
-                            val payload = byteArrayOf(1, 2, 3)
-                            ds.send(DatagramPacket(payload, payload.size, InetAddress.getLoopbackAddress(), 9999))
-                        }
-                    }
-                }
-            assertTrue(dgramErr.violations.any { it.rule == ViolationRule.FORBID_DATAGRAM_SOCKET }, dgramErr.message)
-
-            val libSpec =
-                IoBoundarySpec
-                    .builder()
-                    .scopeName("kernel-native-lib")
-                    .forbidNativeLibraryLoads(true)
-                    .orphanWindow(Duration.ZERO)
-                    .build()
-            val libErr =
-                assertThrows<MazewallAssertionError> {
-                    TestProfiler.assertIoBoundary(libSpec) {
-                        Files.readString(fakeSo)
-                    }
-                }
-            assertTrue(libErr.violations.any { it.rule == ViolationRule.FORBID_NATIVE_LIBRARY_LOAD }, libErr.message)
+            verifyDatagramAndNativeLibRules(fakeSo)
 
             // Confirm Unix client connect outside dbUnixPrefixes also triggers.
             val unixClientErr =
@@ -397,6 +367,78 @@ class TestProfilerJvmEffectParityKernelTest : BaseIntegrationTest() {
         }
     }
 
+    private fun verifyDatagramAndNativeLibRules(fakeSo: java.nio.file.Path) {
+        val dgramSpec =
+            IoBoundarySpec
+                .builder()
+                .scopeName("kernel-dgram")
+                .forbidDatagramSockets(true)
+                .orphanWindow(Duration.ZERO)
+                .build()
+        val dgramErr =
+            assertThrows<MazewallAssertionError> {
+                TestProfiler.assertIoBoundary(dgramSpec) {
+                    DatagramSocket(0, InetAddress.getLoopbackAddress()).use { ds ->
+                        val payload = byteArrayOf(1, 2, 3)
+                        ds.send(DatagramPacket(payload, payload.size, InetAddress.getLoopbackAddress(), 9999))
+                    }
+                }
+            }
+        assertTrue(dgramErr.violations.any { it.rule == ViolationRule.FORBID_DATAGRAM_SOCKET }, dgramErr.message)
+
+        val idleDgramErr =
+            assertThrows<MazewallAssertionError> {
+                TestProfiler.assertIoBoundary(dgramSpec) {
+                    DatagramChannel.open().use { }
+                }
+            }
+        assertTrue(
+            idleDgramErr.violations.any { it.rule == ViolationRule.FORBID_DATAGRAM_SOCKET && it.syscallName == "socket" },
+            idleDgramErr.message,
+        )
+
+        val boundOnlyDgramErr =
+            assertThrows<MazewallAssertionError> {
+                TestProfiler.assertIoBoundary(dgramSpec) {
+                    DatagramSocket(0, InetAddress.getLoopbackAddress()).use { }
+                }
+            }
+        assertTrue(
+            boundOnlyDgramErr.violations.any { it.rule == ViolationRule.FORBID_DATAGRAM_SOCKET },
+            boundOnlyDgramErr.message,
+        )
+
+        TestProfiler.assertIoBoundary(dgramSpec) {
+            SocketChannel.open().use { }
+        }
+
+        val libSpec =
+            IoBoundarySpec
+                .builder()
+                .scopeName("kernel-native-lib")
+                .forbidNativeLibraryLoads(true)
+                .orphanWindow(Duration.ZERO)
+                .build()
+        val libErr =
+            assertThrows<MazewallAssertionError> {
+                TestProfiler.assertIoBoundary(libSpec) {
+                    Files.readString(fakeSo)
+                }
+            }
+        assertTrue(libErr.violations.any { it.rule == ViolationRule.FORBID_NATIVE_LIBRARY_LOAD }, libErr.message)
+
+        val javaHome = System.getProperty("java.home").trimEnd('/')
+        val native = LinuxNative.snapshot()
+        val arch = Arch.current()
+        TestProfiler.assertIoBoundary(libSpec) {
+            val realRpath = openatRawReadOnly(native, arch, "$javaHome/bin/../lib/libnio.so")
+            assertTrue(realRpath >= 0, "Expected openat($javaHome/bin/../lib/libnio.so) to succeed, got $realRpath")
+            native.raw.syscall(arch[io.mazewall.platform.syscall.Syscall.CLOSE].toLong(), NativeArg.LongArg(realRpath.toLong()))
+            val missingRpath = openatRawReadOnly(native, arch, "$javaHome/bin/../lib/libnonexistent-rpath.so.2")
+            assertTrue(missingRpath < 0, "Expected ENOENT on missing RPATH probe, got fd=$missingRpath")
+        }
+    }
+
     private fun invokeMissingExecve() {
         val native = LinuxNative.snapshot()
         val arch = Arch.current()
@@ -413,6 +455,29 @@ class TestProfilerJvmEffectParityKernelTest : BaseIntegrationTest() {
             assertTrue(res is LinuxNative.SyscallResult.Error)
         }
     }
+
+    private fun openatRawReadOnly(
+        native: io.mazewall.platform.engine.NativeEngine,
+        arch: Arch,
+        path: String,
+    ): Int =
+        NativeArena.ofConfined().use { arena ->
+            val pathBytes = "$path\u0000".toByteArray(StandardCharsets.UTF_8)
+            val pathSeg = arena.allocate(pathBytes.size.toLong()).also { ManagedSegment.copy(pathBytes, 0, it, 0L, pathBytes.size) }
+            when (
+                val res =
+                    native.raw.syscall(
+                        arch[io.mazewall.platform.syscall.Syscall.OPENAT].toLong(),
+                        NativeArg.LongArg(-100L),
+                        NativeArg.LongArg(pathSeg.address()),
+                        NativeArg.LongArg((NativeConstants.O_RDONLY or NativeConstants.O_CLOEXEC).toLong()),
+                        NativeArg.LongArg(0L),
+                    )
+            ) {
+                is LinuxNative.SyscallResult.Success -> res.value.toInt()
+                is LinuxNative.SyscallResult.Error -> -res.errno
+            }
+        }
 
     private fun openWithoutCloexec(
         native: io.mazewall.platform.engine.NativeEngine,

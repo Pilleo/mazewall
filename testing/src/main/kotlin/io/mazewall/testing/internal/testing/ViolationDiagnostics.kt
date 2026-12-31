@@ -88,7 +88,7 @@ internal object ViolationDiagnostics {
             ViolationRule.FORBID_DATAGRAM_SOCKET to
                 "Use TCP (SOCK_STREAM) instead of UDP/SOCK_DGRAM sockets, or pass forbidDatagramSockets(false).",
             ViolationRule.FORBID_NATIVE_LIBRARY_LOAD to
-                "Remove external native library loads outside java.home, and avoid relative or '..' paths when opening files.",
+                "Remove external native library loads outside java.home, and avoid relative or unsafe '..' paths outside java.home when opening files.",
         )
 
     private val PURITY_AND_RUNTIME_HINTS: Map<ViolationRule, String> =

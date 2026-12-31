@@ -151,6 +151,18 @@ internal object LiveStackCorrelator {
         val stackTrace: List<StackTraceElement>,
     )
 
+    internal sealed interface UnregisteredThreadResolution {
+        data class Unique(
+            val resolved: ResolvedUnregisteredThread,
+        ) : UnregisteredThreadResolution
+
+        data class AmbiguousPool(
+            val candidates: List<ResolvedUnregisteredThread>,
+        ) : UnregisteredThreadResolution
+
+        data object Unresolved : UnregisteredThreadResolution
+    }
+
     /**
      * Resolves a unique live platform [Thread] whose name equals [osThreadName] without triggering a
      * stop-the-world safepoint (`Thread.getAllStackTraces`). Returns `null` if [osThreadName] is blank,
@@ -188,7 +200,7 @@ internal object LiveStackCorrelator {
      * For non-truncated names (`< 15` chars), requires an exact unique name match.
      * For Linux 15-char truncated `comm` values (`== 15` chars, e.g. `reactor-http-ep`), matches alive
      * unbound platform threads whose name starts with [osThreadName]; when multiple pool workers share the
-     * prefix, samples their stacks and disambiguates using [trappedSyscall], thread state, and native frames.
+     * prefix, samples their stacks and disambiguates using [trappedSyscall], thread state, and native/FFM frames.
      */
     internal fun resolveUnregisteredPlatformThread(
         osThreadName: String?,
@@ -196,24 +208,13 @@ internal object LiveStackCorrelator {
         captureStack: Boolean = true,
         trappedSyscall: Syscall? = null,
         excludedThreadNames: Set<String> = emptySet(),
-    ): ResolvedUnregisteredThread? {
-        if (osThreadName.isNullOrBlank()) return null
-        return if (osThreadName.length < LINUX_COMM_MAX_LEN) {
-            val thread =
-                findUniqueUnregisteredPlatformThread(
-                    osThreadName = osThreadName,
-                    excludedThreads = excludedThreads,
-                    trappedSyscall = trappedSyscall,
-                    excludedThreadNames = excludedThreadNames,
-                ) ?: return null
-            val stack = if (captureStack) captureStackTrace(thread) else emptyList()
-            ResolvedUnregisteredThread(thread, stack)
-        } else if (osThreadName.length == LINUX_COMM_MAX_LEN) {
-            resolveTruncatedCommPlatformThread(osThreadName, excludedThreads, excludedThreadNames, captureStack, trappedSyscall)
-        } else {
-            null
+    ): ResolvedUnregisteredThread? =
+        when (val outcome = resolveUnregisteredPlatformThreadOutcome(osThreadName, excludedThreads, captureStack, trappedSyscall, excludedThreadNames)) {
+            is UnregisteredThreadResolution.Unique -> outcome.resolved
+            is UnregisteredThreadResolution.AmbiguousPool,
+            UnregisteredThreadResolution.Unresolved,
+            -> null
         }
-    }
 
     /**
      * Checks without stack sampling whether any alive unbound platform thread whose name starts with
@@ -279,22 +280,43 @@ internal object LiveStackCorrelator {
     internal fun selectUniqueActiveCandidate(
         candidates: List<ResolvedUnregisteredThread>,
         trappedSyscall: Syscall? = null,
-    ): ResolvedUnregisteredThread? {
+    ): ResolvedUnregisteredThread? =
+        when (val outcome = selectActiveCandidateOutcome(candidates, trappedSyscall, allowAmbiguousPool = false)) {
+            is UnregisteredThreadResolution.Unique -> outcome.resolved
+            is UnregisteredThreadResolution.AmbiguousPool,
+            UnregisteredThreadResolution.Unresolved,
+            -> null
+        }
+
+    internal fun selectActiveCandidateOutcome(
+        candidates: List<ResolvedUnregisteredThread>,
+        trappedSyscall: Syscall? = null,
+        allowAmbiguousPool: Boolean = true,
+    ): UnregisteredThreadResolution {
         val nonIdle =
             candidates.filter { cand ->
-                val top = cand.stackTrace.firstOrNull()
-                top != null && !isIdlePlatformWaitFrame(top, trappedSyscall)
+                val effectiveTop = LiveStackFrameClassifier.effectiveSyscallEntryFrame(cand.stackTrace)
+                effectiveTop != null && !isIdlePlatformWaitFrame(effectiveTop, trappedSyscall)
             }
         val familyMatches = nonIdle.filter { LiveStackFrameClassifier.matchesSyscallNativeFamily(it.stackTrace[0], trappedSyscall) }
         val compatibleNonIdle = nonIdle.filterNot { LiveStackFrameClassifier.isIncompatibleSyscallNativeFrame(it.stackTrace[0], trappedSyscall) }
-        val nativeMatches = compatibleNonIdle.filter { it.stackTrace[0].isNativeMethod }
+        val nativeMatches =
+            compatibleNonIdle.filter {
+                it.stackTrace[0].isNativeMethod || LiveStackFrameClassifier.isInFfmDowncall(it.stackTrace)
+            }
+        val unique =
+            when {
+                familyMatches.size == 1 -> familyMatches[0]
+                familyMatches.size > 1 -> null
+                nativeMatches.size == 1 -> nativeMatches[0]
+                nativeMatches.size > 1 -> null
+                compatibleNonIdle.size == 1 -> compatibleNonIdle[0]
+                else -> null
+            }
         return when {
-            familyMatches.size == 1 -> familyMatches[0]
-            familyMatches.size > 1 -> null
-            nativeMatches.size == 1 -> nativeMatches[0]
-            nativeMatches.size > 1 -> null
-            compatibleNonIdle.size == 1 -> compatibleNonIdle[0]
-            else -> null
+            unique != null -> UnregisteredThreadResolution.Unique(unique)
+            allowAmbiguousPool && compatibleNonIdle.size >= 2 -> UnregisteredThreadResolution.AmbiguousPool(compatibleNonIdle)
+            else -> UnregisteredThreadResolution.Unresolved
         }
     }
 
@@ -641,14 +663,39 @@ private fun findUniquePlatformThreadByExactName(
     return if (duplicate) null else matched
 }
 
-private fun resolveTruncatedCommPlatformThread(
+internal fun resolveUnregisteredPlatformThreadOutcome(
+    osThreadName: String?,
+    excludedThreads: Set<Thread> = emptySet(),
+    captureStack: Boolean = true,
+    trappedSyscall: Syscall? = null,
+    excludedThreadNames: Set<String> = emptySet(),
+): LiveStackCorrelator.UnregisteredThreadResolution {
+    if (osThreadName.isNullOrBlank()) return LiveStackCorrelator.UnregisteredThreadResolution.Unresolved
+    return if (osThreadName.length < LiveStackCorrelator.LINUX_COMM_MAX_LEN) {
+        val thread =
+            LiveStackCorrelator.findUniqueUnregisteredPlatformThread(
+                osThreadName = osThreadName,
+                excludedThreads = excludedThreads,
+                trappedSyscall = trappedSyscall,
+                excludedThreadNames = excludedThreadNames,
+            ) ?: return LiveStackCorrelator.UnregisteredThreadResolution.Unresolved
+        val stack = if (captureStack) LiveStackCorrelator.captureStackTrace(thread) else emptyList()
+        LiveStackCorrelator.UnregisteredThreadResolution.Unique(LiveStackCorrelator.ResolvedUnregisteredThread(thread, stack))
+    } else if (osThreadName.length == LiveStackCorrelator.LINUX_COMM_MAX_LEN) {
+        resolveTruncatedCommPlatformThreadOutcome(osThreadName, excludedThreads, excludedThreadNames, captureStack, trappedSyscall)
+    } else {
+        LiveStackCorrelator.UnregisteredThreadResolution.Unresolved
+    }
+}
+
+private fun resolveTruncatedCommPlatformThreadOutcome(
     osThreadName: String,
     excludedThreads: Set<Thread>,
     excludedThreadNames: Set<String>,
     captureStack: Boolean,
     trappedSyscall: Syscall?,
-): LiveStackCorrelator.ResolvedUnregisteredThread? {
-    val root = rootThreadGroup() ?: return null
+): LiveStackCorrelator.UnregisteredThreadResolution {
+    val root = rootThreadGroup() ?: return LiveStackCorrelator.UnregisteredThreadResolution.Unresolved
     val threads = snapshotPlatformThreads(root)
     val candidates = ArrayList<Thread>()
     for (candidate in threads) {
@@ -661,31 +708,34 @@ private fun resolveTruncatedCommPlatformThread(
         }
     }
     return when {
-        candidates.isEmpty() -> null
+        candidates.isEmpty() -> LiveStackCorrelator.UnregisteredThreadResolution.Unresolved
         candidates.size == 1 -> {
             val single = candidates[0]
             val stack = if (captureStack) LiveStackCorrelator.captureStackTrace(single) else emptyList()
-            LiveStackCorrelator.ResolvedUnregisteredThread(single, stack)
+            LiveStackCorrelator.UnregisteredThreadResolution.Unique(LiveStackCorrelator.ResolvedUnregisteredThread(single, stack))
         }
-        !captureStack -> null
-        else -> disambiguateActivePlatformThread(candidates, trappedSyscall)
+        !captureStack -> LiveStackCorrelator.UnregisteredThreadResolution.Unresolved
+        else -> disambiguateActivePlatformThreadOutcome(candidates, trappedSyscall)
     }
 }
 
-private fun disambiguateActivePlatformThread(
+internal fun disambiguateActivePlatformThreadOutcome(
     candidates: List<Thread>,
     trappedSyscall: Syscall?,
-): LiveStackCorrelator.ResolvedUnregisteredThread? {
+    stackSampler: (Thread) -> List<StackTraceElement> = LiveStackCorrelator::captureStackTrace,
+): LiveStackCorrelator.UnregisteredThreadResolution {
     val eligible = ArrayList<LiveStackCorrelator.ResolvedUnregisteredThread>()
     for (candidate in candidates) {
         if (!LiveStackFrameClassifier.checkThreadStateEligible(candidate.state, trappedSyscall)) continue
-        val stack = LiveStackCorrelator.captureStackTrace(candidate)
-        val top = stack.firstOrNull()
-        if (top != null && !LiveStackFrameClassifier.checkIdlePlatformWaitFrame(top, trappedSyscall)) {
+        val stack = stackSampler(candidate)
+        // Pigeonhole soundness: if any eligible candidate failed stack capture, never claim AmbiguousPool or Unique over the remainder.
+        if (stack.isEmpty()) return LiveStackCorrelator.UnregisteredThreadResolution.Unresolved
+        val effectiveTop = LiveStackFrameClassifier.effectiveSyscallEntryFrame(stack)
+        if (effectiveTop != null && !LiveStackFrameClassifier.checkIdlePlatformWaitFrame(effectiveTop, trappedSyscall)) {
             eligible += LiveStackCorrelator.ResolvedUnregisteredThread(candidate, stack)
         }
     }
-    return LiveStackCorrelator.selectUniqueActiveCandidate(eligible, trappedSyscall)
+    return LiveStackCorrelator.selectActiveCandidateOutcome(eligible, trappedSyscall, allowAmbiguousPool = true)
 }
 
 private fun matchesExactNameCandidate(

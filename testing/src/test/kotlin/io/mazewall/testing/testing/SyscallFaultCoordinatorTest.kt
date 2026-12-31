@@ -765,4 +765,101 @@ class SyscallFaultCoordinatorTest {
             const val ENOTCONN = 107
         }
     }
+
+    @Test
+    fun `unanimous AmbiguousPool injects with matchedFrame while mixed pool and short-circuit miss fail closed`() {
+        val matchingStack = listOf(StackTraceElement("com.acme.FfmWriter", "writePipe", "FfmWriter.java", 42))
+        val nonMatchingStack = listOf(StackTraceElement("com.other.Reader", "readPipe", "Reader.java", 19))
+        val c1 = io.mazewall.testing.internal.testing.LiveStackCorrelator
+            .ResolvedUnregisteredThread(Thread.ofPlatform().name("ffm-pipe-queue-0").unstarted {}, matchingStack)
+        val c2 = io.mazewall.testing.internal.testing.LiveStackCorrelator
+            .ResolvedUnregisteredThread(Thread.ofPlatform().name("ffm-pipe-queue-1").unstarted {}, matchingStack)
+        val cOther = io.mazewall.testing.internal.testing.LiveStackCorrelator
+            .ResolvedUnregisteredThread(Thread.ofPlatform().name("ffm-pipe-queue-2").unstarted {}, nonMatchingStack)
+
+        val pipeMeta = ObservedFdMetadata(9, FdKind.OTHER, false, "pipe:[123]", null, 0L, 1L, 123L)
+        val stdioMeta = ObservedFdMetadata(1, FdKind.OTHER, false, "pipe:[124]", null, 0L, 1L, 124L)
+        val fault =
+            SyscallFault
+                .builder()
+                .matcher(SyscallMatchers.nonStdioWriteFromStack("com.acme.FfmWriter"))
+                .errno(KernelFaultErrno.EPIPE)
+                .includeUnboundThreads(true)
+                .build()
+        val fds = FaultTestFdHarness()
+        val payloadReader = PayloadMemoryReader(TraceeMemoryReader.captured(LinuxNative.snapshot()))
+        val ctx = makeCtx(99L, 42, Syscall.WRITE, longArrayOf(9L, 0L, 0L), fds.table, payloadReader)
+        val initialCorr =
+            io.mazewall.testing.internal.testing
+                .TaskCorrelation(1L, -1L, "ffm-pipe-queue-", false, false, emptyList(), "ffm-pipe-queue-")
+
+        // 1. Unanimous match injects EPIPE, extracts matchedFrame from candidate, and formats pool label.
+        val unanimousCorr =
+            io.mazewall.testing.internal.testing.TaskCorrelation(
+                1L,
+                -1L,
+                "ffm-pipe-queue-",
+                false,
+                false,
+                emptyList(),
+                "ffm-pipe-queue-",
+                ambiguousPoolCandidates = listOf(c1, c2),
+            )
+        val coordOk = SyscallFaultCoordinator(fault)
+        var cached: io.mazewall.testing.internal.testing.TaskCorrelation? = null
+        val matchCtxOk =
+            io.mazewall.testing.api.SyscallMatchContext("write", true, pipeMeta, null, "", false) {
+                cached = unanimousCorr
+                unanimousCorr.stackTrace
+            }
+        val decisionOk =
+            SyscallFaultCoordinator.evaluateMatchForTest(ctx, fault, coordOk, initialCorr, pipeMeta, null, null, matchCtxOk, { cached }) {
+                cached ?: initialCorr
+            }
+        assertFailErrno(KernelFaultErrno.EPIPE.errno, decisionOk)
+        coordOk.onCommit(99L, valid = true, abortedByFault = true)
+        val injected = coordOk.resultOrThrow(Unit).injected.single()
+        assertEquals("ffm-pipe-queue-* (pool=2)", injected.threadName)
+        assertEquals("com.acme.FfmWriter.writePipe(FfmWriter.java:42)", injected.matchedFrame)
+
+        // 2. Mixed pool fails closed with ContinueUnstaged.
+        val mixedCorr =
+            io.mazewall.testing.internal.testing.TaskCorrelation(
+                1L,
+                -1L,
+                "ffm-pipe-queue-",
+                false,
+                false,
+                emptyList(),
+                "ffm-pipe-queue-",
+                ambiguousPoolCandidates = listOf(c1, cOther),
+            )
+        val coordMixed = SyscallFaultCoordinator(fault)
+        var cachedMixed: io.mazewall.testing.internal.testing.TaskCorrelation? = null
+        val matchCtxMixed =
+            io.mazewall.testing.api.SyscallMatchContext("write", true, pipeMeta, null, "", false) {
+                cachedMixed = mixedCorr
+                mixedCorr.stackTrace
+            }
+        val decisionMixed =
+            SyscallFaultCoordinator.evaluateMatchForTest(ctx, fault, coordMixed, initialCorr, pipeMeta, null, null, matchCtxMixed, { cachedMixed }) {
+                cachedMixed ?: initialCorr
+            }
+        assertEquals(NotifDecision.ContinueUnstaged, decisionMixed)
+
+        // 3. Non-stack predicate short-circuits (fd=1) without invoking stack capture or unanimous pool fallback.
+        val coordShort = SyscallFaultCoordinator(fault)
+        var stackRequested = false
+        val matchCtxShort =
+            io.mazewall.testing.api.SyscallMatchContext("write", true, stdioMeta, null, "", false) {
+                stackRequested = true
+                unanimousCorr.stackTrace
+            }
+        val decisionShort =
+            SyscallFaultCoordinator.evaluateMatchForTest(ctx, fault, coordShort, initialCorr, stdioMeta, null, null, matchCtxShort, { null }) {
+                initialCorr
+            }
+        assertEquals(NotifDecision.ContinueUnstaged, decisionShort)
+        assertFalse(stackRequested)
+    }
 }

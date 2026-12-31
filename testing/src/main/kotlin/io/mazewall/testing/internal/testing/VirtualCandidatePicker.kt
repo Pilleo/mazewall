@@ -114,3 +114,19 @@ internal object VirtualCandidatePicker {
             carrierName.length > osName.length &&
             carrierName.startsWith(osName)
 }
+
+internal fun <S> hasLiveAncestor(
+    scopes: Map<Long, S>,
+    startParentId: Long,
+    isClosed: (S) -> Boolean,
+    parentOf: (S) -> Long,
+): Boolean {
+    var cur = startParentId
+    while (cur != 0L) {
+        val ancestor = scopes[cur] ?: return false
+        if (!isClosed(ancestor)) return true
+        val next = parentOf(ancestor)
+        cur = if (next == cur) 0L else next
+    }
+    return false
+}

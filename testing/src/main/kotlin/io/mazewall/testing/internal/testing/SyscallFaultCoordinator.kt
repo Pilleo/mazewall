@@ -29,6 +29,11 @@ internal class PendingFaultCandidate(
     val matchedFrame: String?,
 )
 
+internal class UnanimousPoolMatch(
+    val matchedFrame: String?,
+    val threadLabel: String,
+)
+
 /**
  * Coordinates atomic injection budgets, TOCTOU rollbacks, and pure-ASCII miss diagnostics
  * for negative-`errno` syscall fault injection (`TestProfiler.withFault`).
@@ -454,6 +459,66 @@ internal class SyscallFaultCoordinator(
             }
         }
 
+        internal fun tryMatchAmbiguousPool(
+            matcher: SyscallMatcher,
+            baseCtx: SyscallMatchContext,
+            corr: TaskCorrelation,
+        ): UnanimousPoolMatch? {
+            val candidates = corr.ambiguousPoolCandidates
+            if (corr.stackTrace.isNotEmpty() || candidates.isEmpty()) return null
+            for (cand in candidates) {
+                val candCtx =
+                    SyscallMatchContext(
+                        syscallName = baseCtx.syscallName,
+                        isWriteLike = baseCtx.isWriteLike,
+                        fdMetadata = baseCtx.fdMetadata,
+                        pathOperand = baseCtx.pathOperand,
+                        payloadPreview = baseCtx.payloadPreview,
+                        looksLikeTlsAppData = baseCtx.looksLikeTlsAppData,
+                        stackProvider = { cand.stackTrace },
+                    )
+                if (!matcher.matches(candCtx)) return null
+            }
+            val matchedFrame =
+                if (matcher is StackAwareSyscallMatcher) {
+                    candidates.firstNotNullOfOrNull { cand ->
+                        matcher.findMatchingFrame(cand.stackTrace)?.let(StackTraceFormatter::formatFrame)
+                    }
+                } else {
+                    null
+                }
+            val baseName = corr.osThreadName ?: corr.threadName
+            return UnanimousPoolMatch(
+                matchedFrame = matchedFrame,
+                threadLabel = "$baseName* (pool=${candidates.size})",
+            )
+        }
+
+        internal fun evaluateMatchForTest(
+            ctx: InspectedNotifContext,
+            fault: SyscallFault,
+            coordinator: SyscallFaultCoordinator,
+            initialCorr: TaskCorrelation,
+            fdMeta: ObservedFdMetadata?,
+            path: String?,
+            payload: PayloadSample?,
+            matchCtx: SyscallMatchContext,
+            cachedCorrelationOrNull: () -> TaskCorrelation?,
+            matchedCorrelation: () -> TaskCorrelation,
+        ): NotifDecision =
+            evaluateMatch(
+                ctx,
+                fault,
+                coordinator,
+                initialCorr,
+                fdMeta,
+                path,
+                payload,
+                matchCtx,
+                cachedCorrelationOrNull,
+                matchedCorrelation,
+            )
+
         private fun evaluateMatch(
             ctx: InspectedNotifContext,
             fault: SyscallFault,
@@ -467,32 +532,31 @@ internal class SyscallFaultCoordinator(
             matchedCorrelation: () -> TaskCorrelation,
         ): NotifDecision {
             val matcher = fault.matcher
-            if (!matcher.matches(matchCtx)) {
-                val preview =
-                    payload?.previewBytes?.takeIf { it.isNotEmpty() }?.let(ViolationDiagnostics::formatNearMissPreview)
-                        ?: path?.let { "path=$it" }
-                        ?: fdMeta?.let { ViolationDiagnostics.formatFdTarget(it, null) }
-                // Only extract origin when matcher.matches actually walked the stack (short-circuited syscalls stay zero-cost).
-                val origin =
-                    if (matcher is StackAwareSyscallMatcher) {
-                        cachedCorrelationOrNull()?.stackTrace?.let(StackTraceFormatter::firstUserFrame)?.let(StackTraceFormatter::formatFrame)
-                    } else {
-                        null
-                    }
-                coordinator.recordNearMiss(preview, origin)
+            val directMatch = matcher.matches(matchCtx)
+            // Short-circuit safety: only inspect ambiguous pool when matcher actually requested stack capture.
+            val cachedCorr = cachedCorrelationOrNull()
+            val poolMatch =
+                if (!directMatch && cachedCorr != null) {
+                    tryMatchAmbiguousPool(matcher, matchCtx, cachedCorr)
+                } else {
+                    null
+                }
+            if (!directMatch && poolMatch == null) {
+                recordEvaluateNearMiss(matcher, coordinator, fdMeta, path, payload, cachedCorr)
                 return NotifDecision.ContinueUnstaged
             }
             val matchedFrame =
-                if (matcher is StackAwareSyscallMatcher) {
-                    matcher.findMatchingFrame(matchCtx.stackTrace)?.let(StackTraceFormatter::formatFrame)
-                } else {
-                    null
+                when {
+                    poolMatch != null -> poolMatch.matchedFrame
+                    matcher is StackAwareSyscallMatcher ->
+                        matcher.findMatchingFrame(matchCtx.stackTrace)?.let(StackTraceFormatter::formatFrame)
+                    else -> null
                 }
             val matchedCorr = if (matcher is StackAwareSyscallMatcher) matchedCorrelation() else initialCorr
             val candidate =
                 PendingFaultCandidate(
                     tid = ctx.tid,
-                    threadName = matchedCorr.threadName,
+                    threadName = poolMatch?.threadLabel ?: matchedCorr.threadName,
                     isVirtualThread = matchedCorr.isVirtual,
                     syscallName = ctx.syscall.linuxName,
                     target = ViolationDiagnostics.formatFdTarget(fdMeta, path),
@@ -503,6 +567,27 @@ internal class SyscallFaultCoordinator(
             } else {
                 NotifDecision.ContinueUnstaged
             }
+        }
+
+        private fun recordEvaluateNearMiss(
+            matcher: SyscallMatcher,
+            coordinator: SyscallFaultCoordinator,
+            fdMeta: ObservedFdMetadata?,
+            path: String?,
+            payload: PayloadSample?,
+            cachedCorr: TaskCorrelation?,
+        ) {
+            val preview =
+                payload?.previewBytes?.takeIf { it.isNotEmpty() }?.let(ViolationDiagnostics::formatNearMissPreview)
+                    ?: path?.let { "path=$it" }
+                    ?: fdMeta?.let { ViolationDiagnostics.formatFdTarget(it, null) }
+            val origin =
+                if (matcher is StackAwareSyscallMatcher) {
+                    cachedCorr?.stackTrace?.let(StackTraceFormatter::firstUserFrame)?.let(StackTraceFormatter::formatFrame)
+                } else {
+                    null
+                }
+            coordinator.recordNearMiss(preview, origin)
         }
 
         private fun inspectFdMetadata(

@@ -32,6 +32,26 @@ internal object LiveStackFrameClassifier {
     internal val SLEEP_SYSCALLS: Set<Syscall> = setOf(Syscall.NANOSLEEP, Syscall.CLOCK_NANOSLEEP)
     internal val POLL_SYSCALLS: Set<Syscall> = setOf(Syscall.POLL, Syscall.PPOLL, Syscall.SELECT, Syscall.PSELECT6)
     internal val FUTEX_SYSCALLS: Set<Syscall> = setOf(Syscall.FUTEX, Syscall.FUTEX_WAITV)
+    internal val EPOLL_SYSCALLS: Set<Syscall> = setOf(Syscall.EPOLL_WAIT, Syscall.EPOLL_PWAIT, Syscall.EPOLL_PWAIT2)
+
+    private const val MAX_FFM_TRAMPOLINE_DEPTH = 16
+    private const val LAMBDA_FORM_PREFIX = "java.lang.invoke.LambdaForm$"
+    private const val METHOD_HANDLE_PREFIX = "java.lang.invoke.MethodHandle"
+    private const val FFM_DOWNCALL_STUB_PREFIX = "jdk.internal.foreign.abi.DowncallStub"
+    private const val FFM_ABI_PREFIX = "jdk.internal.foreign.abi."
+
+    internal val IDLE_EPOLL_METHOD_NAMES: Set<String> =
+        setOf(
+            "epoll_wait",
+            "epoll_pwait",
+            "epollWait",
+            "epollWait0",
+            "epollWaitNow",
+            "epollBusyWait0",
+            "kevent",
+            "kevent64",
+            "keventWait",
+        )
 
     internal val ALWAYS_IDLE_SELECTOR_FRAMES: Set<Pair<String, String>> =
         setOf(
@@ -231,6 +251,31 @@ internal object LiveStackFrameClassifier {
     internal val FAMILY_BY_FRAME: Map<Pair<String, String>, NativeSyscallFamily> = buildFamilyByFrame(FRAMES_BY_FAMILY)
     private val SYSCALL_FAMILY_BY_SYSCALL: Map<Syscall, NativeSyscallFamily> = buildSyscallFamilyIndex(SYSCALLS_BY_FAMILY)
 
+    internal fun isInFfmDowncall(stack: List<StackTraceElement>): Boolean = scanFfmTrampolinePrefix(stack).first
+
+    internal fun effectiveSyscallEntryFrame(stack: List<StackTraceElement>): StackTraceElement? {
+        if (stack.isEmpty()) return null
+        val (sawDowncallStub, idx) = scanFfmTrampolinePrefix(stack)
+        return if (sawDowncallStub && idx < stack.size) stack[idx] else stack[0]
+    }
+
+    private fun scanFfmTrampolinePrefix(stack: List<StackTraceElement>): Pair<Boolean, Int> {
+        val limit = stack.size.coerceAtMost(MAX_FFM_TRAMPOLINE_DEPTH)
+        var sawDowncallStub = false
+        var idx = 0
+        while (idx < limit) {
+            val cls = stack[idx].className
+            if (!cls.startsWith(LAMBDA_FORM_PREFIX) && !cls.startsWith(FFM_ABI_PREFIX) && !cls.startsWith(METHOD_HANDLE_PREFIX)) {
+                break
+            }
+            if (cls.startsWith(FFM_DOWNCALL_STUB_PREFIX)) {
+                sawDowncallStub = true
+            }
+            idx++
+        }
+        return sawDowncallStub to idx
+    }
+
     internal fun checkThreadStateEligible(
         state: Thread.State,
         trappedSyscall: Syscall?,
@@ -249,6 +294,7 @@ internal object LiveStackFrameClassifier {
         val frameKey = top.className to top.methodName
         return when {
             frameKey in ALWAYS_IDLE_SELECTOR_FRAMES -> true
+            trappedSyscall != null && trappedSyscall !in EPOLL_SYSCALLS && top.methodName in IDLE_EPOLL_METHOD_NAMES -> true
             frameKey in IDLE_FUTEX_WAIT_FRAMES -> trappedSyscall !in FUTEX_SYSCALLS
             frameKey in IDLE_THREAD_SLEEP_FRAMES -> trappedSyscall !in SLEEP_SYSCALLS
             frameKey in IDLE_NET_POLL_FRAMES -> trappedSyscall !in POLL_SYSCALLS

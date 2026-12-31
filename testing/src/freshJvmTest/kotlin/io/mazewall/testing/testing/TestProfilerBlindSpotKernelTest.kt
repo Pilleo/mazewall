@@ -4,6 +4,7 @@ package io.mazewall.testing.testing
 
 import io.mazewall.enforcer.api.BaseIntegrationTest
 import io.mazewall.enforcer.api.IsolatedProcessTester
+import io.mazewall.enforcer.api.IsolatedTestRunner
 import io.mazewall.enforcer.api.NeedsFreshJvm
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.engine.LinuxNative
@@ -13,6 +14,7 @@ import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.testing.api.IoBoundarySpec
 import io.mazewall.testing.api.MazewallAssertionError
+import io.mazewall.testing.api.NonBlockingSpec
 import io.mazewall.testing.api.TestProfiler
 import io.mazewall.testing.api.ViolationRule
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -24,17 +26,165 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 @NeedsFreshJvm
 class TestProfilerBlindSpotKernelTest : BaseIntegrationTest() {
     @Test
     fun `detects file-backed mmap by default, exempts runtime mappings, and honors allowFileBackedMmap`() {
-        IsolatedProcessTester.runIsolatedMethod(javaClass.name, "mmapBlindSpotBody")
+        runIsolated("mmapBlindSpotBody")
     }
 
     @Test
     fun `detects io_uring_setup by default and honors allowIoUring`() {
-        IsolatedProcessTester.runIsolatedMethod(javaClass.name, "ioUringBlindSpotBody")
+        runIsolated("ioUringBlindSpotBody")
+    }
+
+    @Test
+    fun `assertIoBoundary and assertNonBlockingThreads have allowFileBackedMmap parity on monitored virtual and platform threads`() {
+        runIsolated("mmapParityBody")
+    }
+
+    private fun runIsolated(methodName: String) {
+        val args =
+            if (System.getProperty("mazewall.testing.allowBpfOnlyDaemonWithoutLandlock") == "true") {
+                listOf("-Dmazewall.testing.allowBpfOnlyDaemonWithoutLandlock=true")
+            } else {
+                emptyList()
+            }
+        IsolatedProcessTester.runIsolatedTestWithJvmArgs(
+            IsolatedTestRunner::class.java.name,
+            args,
+            javaClass.name,
+            methodName,
+        )
+    }
+
+    fun mmapParityBody() {
+        val tempFile = Files.createTempFile("mazewall-mmap-parity-", ".bin")
+        try {
+            Files.write(tempFile, ByteArray(4096) { 0x5A })
+            FileChannel.open(tempFile, StandardOpenOption.READ).use { ch ->
+                val mapOnce: () -> Unit = {
+                    val buf = ch.map(FileChannel.MapMode.READ_ONLY, 0L, 4096L)
+                    assertEquals(0x5A.toByte(), buf.get(0))
+                }
+                verifyIoBoundaryMmapParity(mapOnce)
+                verifyNonBlockingVtMmapParity(mapOnce)
+                verifyNonBlockingPlatformMmapParity(mapOnce)
+            }
+        } finally {
+            TestProfiler.shutdown()
+            Files.deleteIfExists(tempFile)
+        }
+    }
+
+    private fun verifyIoBoundaryMmapParity(mapOnce: () -> Unit) {
+        val ioDenied =
+            IoBoundarySpec
+                .builder()
+                .scopeName("parity-io-denied")
+                .orphanWindow(Duration.ZERO)
+                .build()
+        val ioErr =
+            assertThrows<MazewallAssertionError> {
+                TestProfiler.assertIoBoundary(ioDenied) { mapOnce() }
+            }
+        assertTrue(ioErr.violations.any { it.rule == ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP }, ioErr.message)
+        val ioAllowed =
+            IoBoundarySpec
+                .builder()
+                .scopeName("parity-io-allowed")
+                .allowFileBackedMmap(true)
+                .orphanWindow(Duration.ZERO)
+                .build()
+        TestProfiler.assertIoBoundary(ioAllowed) { mapOnce() }
+    }
+
+    private fun verifyNonBlockingVtMmapParity(mapOnce: () -> Unit) {
+        val nbVtDenied =
+            NonBlockingSpec
+                .builder()
+                .scopeName("parity-nb-vt-denied")
+                .threadNameRegex(".*")
+                .excludedThreadNameRegex("^$")
+                .allowFileBackedMmap(false)
+                .build()
+        val nbVtErr =
+            assertThrows<MazewallAssertionError> {
+                TestProfiler.assertNonBlockingThreads(nbVtDenied) { runWrappedVirtual(mapOnce) }
+            }
+        assertTrue(nbVtErr.violations.any { it.rule == ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP }, nbVtErr.message)
+        val nbVtAllowed =
+            NonBlockingSpec
+                .builder()
+                .scopeName("parity-nb-vt-allowed")
+                .threadNameRegex(".*")
+                .excludedThreadNameRegex("^$")
+                .allowFileBackedMmap(true)
+                .build()
+        TestProfiler.assertNonBlockingThreads(nbVtAllowed) { runWrappedVirtual(mapOnce) }
+    }
+
+    private fun verifyNonBlockingPlatformMmapParity(mapOnce: () -> Unit) {
+        val nbPlatDenied =
+            NonBlockingSpec
+                .builder()
+                .scopeName("parity-nb-plat-denied")
+                .threadNameRegex("mmap-parity-p")
+                .excludedThreadNameRegex("^$")
+                .includeUnboundMatchingThreads(true)
+                .allowFileBackedMmap(false)
+                .build()
+        val nbPlatErr =
+            assertThrows<MazewallAssertionError> {
+                TestProfiler.assertNonBlockingThreads(nbPlatDenied) { runNamedPlatform(mapOnce) }
+            }
+        assertTrue(nbPlatErr.violations.any { it.rule == ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP }, nbPlatErr.message)
+        val nbPlatAllowed =
+            NonBlockingSpec
+                .builder()
+                .scopeName("parity-nb-plat-allowed")
+                .threadNameRegex("mmap-parity-p")
+                .excludedThreadNameRegex("^$")
+                .includeUnboundMatchingThreads(true)
+                .allowFileBackedMmap(true)
+                .build()
+        TestProfiler.assertNonBlockingThreads(nbPlatAllowed) { runNamedPlatform(mapOnce) }
+    }
+
+    private fun runWrappedVirtual(task: () -> Unit) {
+        val failure = AtomicReference<Throwable?>(null)
+        val vt =
+            Thread.ofVirtual().name("mmap-parity-vt").start(
+                TestProfiler.wrapRunnable {
+                    try {
+                        task()
+                    } catch (t: Throwable) {
+                        failure.set(t)
+                    }
+                },
+            )
+        vt.join(5_000L)
+        failure.get()?.let { throw it }
+    }
+
+    private fun runNamedPlatform(task: () -> Unit) {
+        val done = CountDownLatch(1)
+        val failure = AtomicReference<Throwable?>(null)
+        Thread.ofPlatform().name("mmap-parity-p").start {
+            try {
+                task()
+            } catch (t: Throwable) {
+                failure.set(t)
+            } finally {
+                done.countDown()
+            }
+        }
+        assertTrue(done.await(5L, TimeUnit.SECONDS))
+        failure.get()?.let { throw it }
     }
 
     fun mmapBlindSpotBody() {
