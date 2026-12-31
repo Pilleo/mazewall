@@ -138,6 +138,22 @@ class TestProfilerBpfOnlyDaemonKernelTest : BaseIntegrationTest() {
 
             val daemonPid = TestProfilerRuntime.daemonPidOrNull()
             assertNotNull(daemonPid, "Expected live TestProfiler daemon PID")
+            val cmdlineArgs =
+                Files
+                    .readString(Path.of("/proc/$daemonPid/cmdline"))
+                    .split('\u0000')
+                    .filter { it.isNotEmpty() }
+            if (hasLandlock) {
+                assertFalse(
+                    cmdlineArgs.contains(TestSupervisorDaemonMain.BPF_ONLY_NO_LANDLOCK_FLAG),
+                    "Daemon must prefer PRE_EXEC_LANDLOCK when Landlock ABI v1+ is present, cmdline=$cmdlineArgs",
+                )
+            } else {
+                assertTrue(
+                    cmdlineArgs.contains(TestSupervisorDaemonMain.BPF_ONLY_NO_LANDLOCK_FLAG),
+                    "Daemon must pass ${TestSupervisorDaemonMain.BPF_ONLY_NO_LANDLOCK_FLAG} when Landlock is absent, cmdline=$cmdlineArgs",
+                )
+            }
             val status = Files.readString(Path.of("/proc/$daemonPid/status"))
             assertEquals(1, parseStatusInt(status, "NoNewPrivs"), "Daemon NoNewPrivs must be 1:\n$status")
             assertEquals(2, parseStatusInt(status, "Seccomp"), "Daemon Seccomp mode must be 2:\n$status")

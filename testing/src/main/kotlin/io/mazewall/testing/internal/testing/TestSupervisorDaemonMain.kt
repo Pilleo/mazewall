@@ -35,7 +35,9 @@ import io.mazewall.seccomp.UserNotifDaemonRole
 
 /**
  * Out-of-process `seccomp_unotify` daemon entrypoint for Layer 2 `TestProfiler`.
- * Expects inherited FD 3 under pre-exec read-only Landlock strictly prior to `PR_SET_DUMPABLE=0`.
+ * Expects inherited FD 3 under pre-exec read-only Landlock strictly prior to `PR_SET_DUMPABLE=0`,
+ * or explicit `--bpf-only-no-landlock` opt-in mode confined with `UserNotifDaemonRole.ProfilerDaemonBpfReadOnly`
+ * and verified via `verifyBpfReadOnlyOpen` before emitting `MAZEWALL_DAEMON_READY`.
  */
 internal object TestSupervisorDaemonMain {
     internal const val FD3_FLAG: String = "--fd3"

@@ -66,10 +66,12 @@ internal class LaunchedTestSupervisor(
         }
 
     fun awaitStdoutStopped(timeoutMs: Long = STDOUT_STOP_TIMEOUT_MS) {
-        joinQuietly(stdoutPump.thread, timeoutMs)
-        if (childHandle is SupervisorChildHandle.BpfOnlyNativeChild) {
-            childHandle.stderrPumpThread?.let { joinQuietly(it, timeoutMs) }
-        }
+        val stderrThread = (childHandle as? SupervisorChildHandle.BpfOnlyNativeChild)?.stderrPumpThread
+        TestSupervisorLauncher.joinPumpThreadsWithDeferredInterrupt(
+            stdoutThread = stdoutPump.thread,
+            stderrThread = stderrThread,
+            timeoutMs = timeoutMs,
+        )
     }
 
     fun detachAfterPassThrough() {
@@ -81,17 +83,26 @@ internal class LaunchedTestSupervisor(
 
     override fun retire() {
         if (!retired.compareAndSet(false, true)) return
-        val retirement = ResourceRetirement()
-        retirement.attempt { TestSupervisorLauncher.detachShutdownHook(shutdownHook) }
-        retirement.attempt {
-            if (parentSock.isLiveForIo()) {
-                parentSock.close(native.fileSystem)
+        TestSupervisorLauncher.runWithDeferredInterrupt { runInterruptible ->
+            val retirement = ResourceRetirement()
+            retirement.attempt { TestSupervisorLauncher.detachShutdownHook(shutdownHook) }
+            retirement.attempt {
+                if (parentSock.isLiveForIo()) {
+                    parentSock.close(native.fileSystem)
+                }
             }
+            retirement.attempt { destroyAndWaitChild(childHandle, runInterruptible) }
+            val stderrThread = (childHandle as? SupervisorChildHandle.BpfOnlyNativeChild)?.stderrPumpThread
+            TestSupervisorLauncher.joinPumpThreads(
+                retirement = retirement,
+                stdoutThread = stdoutPump.thread,
+                stderrThread = stderrThread,
+                runInterruptible = runInterruptible,
+                timeoutMs = STDOUT_STOP_TIMEOUT_MS,
+            )
+            retirement.attempt { detachAfterPassThrough() }
+            retirement.finish()
         }
-        retirement.attempt { destroyAndWaitChild(childHandle) }
-        retirement.attempt { awaitStdoutStopped() }
-        retirement.attempt { detachAfterPassThrough() }
-        retirement.finish()
     }
 
     private companion object {
@@ -108,36 +119,24 @@ internal class LaunchedTestSupervisor(
             retirement.finish()
         }
 
-        fun destroyAndWaitChild(childHandle: SupervisorChildHandle) {
+        fun destroyAndWaitChild(
+            childHandle: SupervisorChildHandle,
+            runInterruptible: (() -> Unit) -> Unit,
+        ) {
             when (childHandle) {
                 is SupervisorChildHandle.PreExecLandlockChild -> {
                     val process = childHandle.launchResult.process
                     process.destroyForcibly()
-                    try {
-                        process.waitFor(CHILD_EXIT_WAIT_MS, TimeUnit.MILLISECONDS)
-                    } catch (_: InterruptedException) {
-                        Thread.currentThread().interrupt()
+                    runInterruptible {
+                        val _ = process.waitFor(CHILD_EXIT_WAIT_MS, TimeUnit.MILLISECONDS)
                     }
                 }
                 is SupervisorChildHandle.BpfOnlyNativeChild -> {
                     childHandle.handle.signalKill()
-                    try {
+                    runInterruptible {
                         val _ = childHandle.handle.awaitExit(CHILD_EXIT_WAIT_MS)
-                    } catch (_: InterruptedException) {
-                        Thread.currentThread().interrupt()
                     }
                 }
-            }
-        }
-
-        fun joinQuietly(
-            thread: Thread,
-            timeoutMs: Long,
-        ) {
-            try {
-                thread.join(timeoutMs)
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
             }
         }
     }
@@ -150,6 +149,7 @@ internal object TestSupervisorLauncher {
     private const val SANITIZED_LANG_ENV = "C.UTF-8"
     private const val USE_CONTAINER_SUPPORT_OFF = "-XX:-UseContainerSupport"
     private const val EXIT_WAIT_TIMEOUT_MS = 2_000L
+    private const val STDERR_EXIT_DRAIN_TIMEOUT_MS = 250L
 
     fun buildLaunchRequest(
         command: List<String>,
@@ -208,8 +208,62 @@ internal object TestSupervisorLauncher {
             TestSupervisorDaemonMain.DaemonConfinementMode.SECCOMP_BPF_ONLY -> launchBpfOnly(native)
         }
 
-    // SUPPRESSION-RATIONALE: [resource-rollback] Clean up child process, shutdown hook, and sockets on any startup failure before rethrowing.
-    @Suppress("TooGenericExceptionCaught")
+    internal fun <T> runLaunchWithRollback(
+        action: () -> T,
+        cleanup: () -> Unit,
+    ): T = ResourceRetirement.runWithRollback(action = action, rollback = cleanup)
+
+    internal fun <T> runWithDeferredInterrupt(block: (runInterruptible: (() -> Unit) -> Unit) -> T): T {
+        var interrupted = Thread.interrupted()
+        val runInterruptible: (() -> Unit) -> Unit = { step ->
+            try {
+                step()
+            } catch (_: InterruptedException) {
+                interrupted = true
+            }
+        }
+        try {
+            return block(runInterruptible)
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt()
+            }
+        }
+    }
+
+    internal fun joinPumpThreads(
+        retirement: ResourceRetirement,
+        stdoutThread: Thread?,
+        stderrThread: Thread?,
+        runInterruptible: (() -> Unit) -> Unit,
+        timeoutMs: Long = EXIT_WAIT_TIMEOUT_MS,
+    ) {
+        stdoutThread?.let { thread ->
+            retirement.attempt { runInterruptible { thread.join(timeoutMs) } }
+        }
+        stderrThread?.let { thread ->
+            retirement.attempt { runInterruptible { thread.join(timeoutMs) } }
+        }
+    }
+
+    internal fun joinPumpThreadsWithDeferredInterrupt(
+        stdoutThread: Thread?,
+        stderrThread: Thread?,
+        timeoutMs: Long = EXIT_WAIT_TIMEOUT_MS,
+    ) {
+        runWithDeferredInterrupt { runInterruptible ->
+            val retirement = ResourceRetirement()
+            joinPumpThreads(
+                retirement = retirement,
+                stdoutThread = stdoutThread,
+                stderrThread = stderrThread,
+                runInterruptible = runInterruptible,
+                timeoutMs = timeoutMs,
+            )
+            retirement.finish()
+        }
+    }
+
     private fun launchPreExecLandlock(native: NativeEngine): LaunchedTestSupervisor {
         val (parentSock, childSock) =
             io.mazewall.ffi.networking.SeqpacketSocket
@@ -220,37 +274,37 @@ internal object TestSupervisorLauncher {
         val diagLines = ArrayDeque<String>()
         val diagLock = Any()
         val shutdownHook = createPreExecShutdownHook(native, parentSock, retired) { launchResult?.process }
-        try {
-            val spec = buildChildSpec(listOf(TestSupervisorDaemonMain.FD3_FLAG))
-            val request = buildLaunchRequest(JvmChildProcess.commandLine(spec), childSock)
-            childTransferred = true
-            val result = PreExecLandlockLauncher.start(request)
-            launchResult = result
-            val pump = startStdoutPump(result.process, diagLock, diagLines)
-            registerShutdownHook(shutdownHook)
-            awaitReadyOrThrow(
-                isAlive = { result.process.isAlive },
-                exitCode = { result.process.exitValue() },
-                pump = pump,
-                diagLock = diagLock,
-                diagLines = diagLines,
-            )
-            return LaunchedTestSupervisor(
-                native = native,
-                childHandle = SupervisorChildHandle.PreExecLandlockChild(result),
-                parentSock = parentSock,
-                stdoutPump = pump,
-                shutdownHook = shutdownHook,
-                retired = retired,
-            )
-        } catch (t: Throwable) {
-            cleanupFailedPreExecLaunch(native, shutdownHook, retired, launchResult, childSock, parentSock, childTransferred)
-            throw t
-        }
+        return runLaunchWithRollback(
+            action = {
+                val spec = buildChildSpec(listOf(TestSupervisorDaemonMain.FD3_FLAG))
+                val request = buildLaunchRequest(JvmChildProcess.commandLine(spec), childSock)
+                childTransferred = true
+                val result = PreExecLandlockLauncher.start(request)
+                launchResult = result
+                val pump = startStdoutPump(result.process, diagLock, diagLines)
+                registerShutdownHook(shutdownHook)
+                awaitReadyOrThrow(
+                    isAlive = { result.process.isAlive },
+                    exitCode = { result.process.exitValue() },
+                    pump = pump,
+                    diagLock = diagLock,
+                    diagLines = diagLines,
+                )
+                LaunchedTestSupervisor(
+                    native = native,
+                    childHandle = SupervisorChildHandle.PreExecLandlockChild(result),
+                    parentSock = parentSock,
+                    stdoutPump = pump,
+                    shutdownHook = shutdownHook,
+                    retired = retired,
+                )
+            },
+            cleanup = {
+                cleanupFailedPreExecLaunch(native, shutdownHook, retired, launchResult, childSock, parentSock, childTransferred)
+            },
+        )
     }
 
-    // SUPPRESSION-RATIONALE: [resource-rollback] Clean up child process, shutdown hook, streams, and sockets on any startup failure before rethrowing.
-    @Suppress("TooGenericExceptionCaught")
     private fun launchBpfOnly(native: NativeEngine): LaunchedTestSupervisor {
         val mainArgs =
             listOf(
@@ -275,30 +329,33 @@ internal object TestSupervisorLauncher {
         var stdoutPump: ChildStdoutPump? = null
         var stderrThread: Thread? = null
         val shutdownHook = createBpfOnlyShutdownHook(native, handle, retired)
-        try {
-            val pump = startInputStreamPump(requireNotNull(handle.stdoutStream), diagLock, diagLines)
-            stdoutPump = pump
-            stderrThread = handle.stderrStream?.let { startStderrPump(it, diagLock, diagLines) }
-            registerShutdownHook(shutdownHook)
-            awaitReadyOrThrow(
-                isAlive = { handle.isAlive() },
-                exitCode = { handle.exitValue() },
-                pump = pump,
-                diagLock = diagLock,
-                diagLines = diagLines,
-            )
-            return LaunchedTestSupervisor(
-                native = native,
-                childHandle = SupervisorChildHandle.BpfOnlyNativeChild(handle, stderrThread),
-                parentSock = handle.controlSocket,
-                stdoutPump = pump,
-                shutdownHook = shutdownHook,
-                retired = retired,
-            )
-        } catch (t: Throwable) {
-            cleanupFailedBpfOnlyLaunch(shutdownHook, retired, handle, stdoutPump, stderrThread)
-            throw t
-        }
+        return runLaunchWithRollback(
+            action = {
+                val pump = startInputStreamPump(requireNotNull(handle.stdoutStream), diagLock, diagLines)
+                stdoutPump = pump
+                stderrThread = handle.stderrStream?.let { startStderrPump(it, diagLock, diagLines) }
+                registerShutdownHook(shutdownHook)
+                awaitReadyOrThrow(
+                    isAlive = { handle.isAlive() },
+                    exitCode = { handle.exitValue() },
+                    pump = pump,
+                    diagLock = diagLock,
+                    diagLines = diagLines,
+                    stderrThread = stderrThread,
+                )
+                LaunchedTestSupervisor(
+                    native = native,
+                    childHandle = SupervisorChildHandle.BpfOnlyNativeChild(handle, stderrThread),
+                    parentSock = handle.controlSocket,
+                    stdoutPump = pump,
+                    shutdownHook = shutdownHook,
+                    retired = retired,
+                )
+            },
+            cleanup = {
+                cleanupFailedBpfOnlyLaunch(shutdownHook, retired, handle, stdoutPump, stderrThread)
+            },
+        )
     }
 
     private fun buildChildSpec(mainArgs: List<String>): JvmChildSpec =
@@ -428,9 +485,17 @@ internal object TestSupervisorLauncher {
         pump: ChildStdoutPump,
         diagLock: Any,
         diagLines: ArrayDeque<String>,
+        stderrThread: Thread? = null,
     ) {
         val signaled = pump.ready.await(STARTUP_READY_TIMEOUT_SEC, TimeUnit.SECONDS)
         if (!signaled || !pump.readinessObserved.get()) {
+            if (stderrThread != null) {
+                try {
+                    stderrThread.join(STDERR_EXIT_DRAIN_TIMEOUT_MS)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                }
+            }
             val tail = synchronized(diagLock) { diagLines.joinToString("\n") }
             val exit = if (isAlive()) "still alive" else "exitCode=${exitCode()}"
             error(
@@ -450,33 +515,33 @@ internal object TestSupervisorLauncher {
         childTransferred: Boolean,
     ) {
         if (!retired.compareAndSet(false, true)) return
-        val retirement = ResourceRetirement()
-        retirement.attempt { detachShutdownHook(shutdownHook) }
-        val process = launchResult?.process
-        if (process != null) {
-            retirement.attempt { process.destroyForcibly() }
-            retirement.attempt {
-                try {
-                    process.waitFor(EXIT_WAIT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
+        runWithDeferredInterrupt { runInterruptible ->
+            val retirement = ResourceRetirement()
+            retirement.attempt { detachShutdownHook(shutdownHook) }
+            val process = launchResult?.process
+            if (process != null) {
+                retirement.attempt { process.destroyForcibly() }
+                retirement.attempt {
+                    runInterruptible {
+                        val _ = process.waitFor(EXIT_WAIT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                    }
                 }
             }
-        }
-        if (launchResult != null) {
-            retirement.attempt { launchResult.detachMonitoringAndCloseStreams() }
-        }
-        retirement.attempt {
-            if (!childTransferred && childSock.isLiveForIo()) {
-                childSock.close(native.fileSystem)
+            if (launchResult != null) {
+                retirement.attempt { launchResult.detachMonitoringAndCloseStreams() }
             }
-        }
-        retirement.attempt {
-            if (parentSock.isLiveForIo()) {
-                parentSock.close(native.fileSystem)
+            retirement.attempt {
+                if (!childTransferred && childSock.isLiveForIo()) {
+                    childSock.close(native.fileSystem)
+                }
             }
+            retirement.attempt {
+                if (parentSock.isLiveForIo()) {
+                    parentSock.close(native.fileSystem)
+                }
+            }
+            retirement.finish()
         }
-        retirement.finish()
     }
 
     private fun cleanupFailedBpfOnlyLaunch(
@@ -487,28 +552,25 @@ internal object TestSupervisorLauncher {
         stderrThread: Thread?,
     ) {
         if (!retired.compareAndSet(false, true)) return
-        val retirement = ResourceRetirement()
-        retirement.attempt { detachShutdownHook(shutdownHook) }
-        retirement.attempt { handle.signalKill() }
-        retirement.attempt {
-            try {
-                val _ = handle.awaitExit(EXIT_WAIT_TIMEOUT_MS)
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
+        runWithDeferredInterrupt { runInterruptible ->
+            val retirement = ResourceRetirement()
+            retirement.attempt { detachShutdownHook(shutdownHook) }
+            retirement.attempt { handle.signalKill() }
+            retirement.attempt {
+                runInterruptible {
+                    val _ = handle.awaitExit(EXIT_WAIT_TIMEOUT_MS)
+                }
             }
-        }
-        retirement.attempt { handle.reaper.detach() }
-        retirement.attempt { handle.closeAllStreams() }
-        stdoutPump?.let { pump -> retirement.attempt { joinPumpQuietly(pump.thread) } }
-        stderrThread?.let { thread -> retirement.attempt { joinPumpQuietly(thread) } }
-        retirement.finish()
-    }
-
-    private fun joinPumpQuietly(thread: Thread) {
-        try {
-            thread.join(EXIT_WAIT_TIMEOUT_MS)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
+            // Join pump threads before closing pipe streams so close(fd) never races an in-flight read(fd).
+            joinPumpThreads(
+                retirement = retirement,
+                stdoutThread = stdoutPump?.thread,
+                stderrThread = stderrThread,
+                runInterruptible = runInterruptible,
+            )
+            retirement.attempt { handle.reaper.detach() }
+            retirement.attempt { handle.closeAllStreams() }
+            retirement.finish()
         }
     }
 }

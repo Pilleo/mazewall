@@ -170,11 +170,10 @@ internal object TestProfilerRuntime {
         return if (listenerFailure != null) {
             evaluateFeatureGate(policy, isLinux, supported = false, featureMessage = listenerFailure)
         } else {
-            val probe = probeCurrentSupport()
-            if (probe is SupportProbeResult.Supported) {
-                tryStartSessionForGate(policy)
-            } else {
-                evaluateFeatureGate(policy, isLinux, supported = false, featureMessage = (probe as SupportProbeResult.Unsupported).featureMessage)
+            when (val probe = probeCurrentSupport()) {
+                is SupportProbeResult.Supported -> tryStartSessionForGate(policy)
+                is SupportProbeResult.Unsupported ->
+                    evaluateFeatureGate(policy, isLinux, supported = false, featureMessage = probe.featureMessage)
             }
         }
     }
@@ -418,12 +417,14 @@ internal object TestProfilerRuntime {
 
     private fun startRuntimeSession(): RuntimeSession {
         lifecycleGate.ensureUsable()
-        val probe = probeCurrentSupport()
-        if (probe !is SupportProbeResult.Supported) {
-            throw UnsupportedKernelFeatureException(
-                "Linux kernel/environment lacks ${(probe as SupportProbeResult.Unsupported).featureMessage} required by TestProfiler.",
-            )
-        }
+        val confinementMode =
+            when (val probe = probeCurrentSupport()) {
+                is SupportProbeResult.Supported -> probe.confinementMode
+                is SupportProbeResult.Unsupported ->
+                    throw UnsupportedKernelFeatureException(
+                        "Linux kernel/environment lacks ${probe.featureMessage} required by TestProfiler.",
+                    )
+            }
         prewarmLoomPoller()
         val native = LinuxNative.snapshot()
         val arch = Arch.current()
@@ -434,7 +435,7 @@ internal object TestProfilerRuntime {
             val samplerTid = LiveStackCorrelator.ensureSamplerStarted()
             samplerStarted = true
             lifecycleGate.ensureUsable()
-            val supervisor = TestSupervisorLauncher.launch(native, probe.confinementMode)
+            val supervisor = TestSupervisorLauncher.launch(native, confinementMode)
             val inspector = TestInspectorBridge(native, arch)
             val discoveredJimage = JimageFdDiscovery.discover(native)
             val jimageFd = discoveredJimage?.fd ?: -1
