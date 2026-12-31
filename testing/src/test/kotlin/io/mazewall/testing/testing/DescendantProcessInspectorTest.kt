@@ -17,15 +17,22 @@ import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.NetworkEndpoint
 import io.mazewall.testing.api.FdKind
 import io.mazewall.testing.api.IoBoundarySpec
+import io.mazewall.testing.api.ObservedFdMetadata
 import io.mazewall.testing.api.ViolationRule
 import io.mazewall.testing.internal.testing.ActiveTaskRegistry
 import io.mazewall.testing.internal.testing.DescendantProcessInspector
+import io.mazewall.testing.internal.testing.DescendantProcessRecord
 import io.mazewall.testing.internal.testing.FdClassifierConfig
 import io.mazewall.testing.internal.testing.FdDescriptorTable
 import io.mazewall.testing.internal.testing.InspectedNotifContext
 import io.mazewall.testing.internal.testing.IoBoundaryCompanionInspection
+import io.mazewall.testing.internal.testing.IoBoundaryDiskFilter
 import io.mazewall.testing.internal.testing.IoBoundaryEvaluator
+import io.mazewall.testing.internal.testing.IoEffectMeta
+import io.mazewall.testing.internal.testing.IoEventMeta
+import io.mazewall.testing.internal.testing.IoSyscallObservation
 import io.mazewall.testing.internal.testing.PayloadMemoryReader
+import io.mazewall.testing.internal.testing.TaskCorrelation
 import io.mazewall.testing.internal.testing.ViolationDiagnostics
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -707,6 +714,46 @@ class DescendantProcessInspectorTest {
         assertFalse(inspector.isExemptHostChildStatRead(Syscall.OPENAT, "/proc/893/stat", isWriteLike = true))
         assertFalse(inspector.isExemptHostChildStatRead(Syscall.OPENAT, "/proc/893/environ", isWriteLike = false))
         assertFalse(inspector.isExemptHostChildStatRead(Syscall.OPENAT, "/proc/0/stat", isWriteLike = false))
+    }
+
+    @Test
+    fun `exempts uutils coreutils locales and evaluates AT_EMPTY_PATH statx against resolved fdMeta`() {
+        val inspector = DescendantProcessInspector(LinuxNative.snapshot(), FdDescriptorTable(LinuxNative.snapshot()), hostPid = 100)
+        val localeFile = "/usr/share/coreutils/locales/uucore/en-US.ftl"
+        assertTrue(inspector.isExemptSystemRuntimeRead(Syscall.OPENAT, localeFile, isWriteLike = false, descendantTgid = 893))
+        assertTrue(inspector.isExemptSystemRuntimeRead(Syscall.STATX, "/usr/share/coreutils/locales/cat", isWriteLike = false, descendantTgid = 893))
+        assertFalse(inspector.isExemptSystemRuntimeRead(Syscall.OPENAT, localeFile, isWriteLike = true, descendantTgid = 893))
+        val rec = DescendantProcessRecord(tgid = 893, parentPid = 100, startTimeTicks = 1L, executablePath = "/bin/cat", comm = "cat", spawnerStack = emptyList())
+        val allowedList = listOf("/tmp/allowed")
+        val spec =
+            IoBoundarySpec
+                .builder()
+                .forbidDiskIo(true)
+                .allowReadOnlyPathPrefixes("/tmp/allowed")
+                .inspectDescendantProcesses(true)
+                .build()
+        val corr = TaskCorrelation(1L, 1L, "t", false, true, emptyList(), "t")
+        val obsOf: (ObservedFdMetadata?, Boolean) -> IoSyscallObservation = { meta, unreadable ->
+            val fx = IoEffectMeta(hasAtEmptyPathFlag = true, hasUnreadableRemoteFd = unreadable)
+            val ev = IoEventMeta(tid = 893, effectMeta = fx, descendantProcess = rec)
+            IoSyscallObservation(Syscall.STATX, 332, meta, "", corr, 0.0, false, eventMeta = ev)
+        }
+        val localeMeta = ObservedFdMetadata(3, FdKind.REGULAR_FILE_APP, false, localeFile, null, 0L, 1L, 1L)
+        val secretMeta = ObservedFdMetadata(3, FdKind.REGULAR_FILE_TEMP, false, "/tmp/secret.txt", null, 0L, 1L, 2L)
+        val allowedMeta = ObservedFdMetadata(3, FdKind.REGULAR_FILE_TEMP, false, "/tmp/allowed/ok.txt", null, 0L, 1L, 3L)
+        val pipeMeta = ObservedFdMetadata(1, FdKind.EVENT_LOOP_SELECTOR, false, "pipe:[1]", null, 0L, 1L, 4L)
+        val hitOf: (ObservedFdMetadata?, Boolean) -> String? = { meta, unreadable ->
+            IoBoundaryDiskFilter.findDiskIoViolation(obsOf(meta, unreadable), emptyList(), false, spec, allowedList, emptyList())?.first
+        }
+        assertTrue(IoBoundaryCompanionInspection.isExemptDescendantRuntimeRead(spec, inspector, obsOf(localeMeta, false), emptyList(), writeLike = false))
+        assertFalse(IoBoundaryCompanionInspection.isExemptDescendantRuntimeRead(spec, inspector, obsOf(secretMeta, false), emptyList(), writeLike = false))
+        assertFalse(IoBoundaryCompanionInspection.isExemptDescendantRuntimeRead(spec, inspector, obsOf(null, false), emptyList(), writeLike = false))
+        assertFalse(IoBoundaryCompanionInspection.isExemptDescendantRuntimeRead(spec, inspector, obsOf(localeMeta, true), emptyList(), writeLike = false))
+        assertNull(hitOf(allowedMeta, false))
+        assertNull(hitOf(pipeMeta, false))
+        assertEquals("Disk I/O on /tmp/secret.txt", hitOf(secretMeta, false))
+        assertEquals("Disk I/O on <unreadable-path>", hitOf(null, false))
+        assertEquals("Disk I/O on $localeFile", hitOf(localeMeta, true))
     }
 
     private fun statusText(

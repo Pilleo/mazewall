@@ -327,6 +327,7 @@ internal class DescendantProcessInspector(
                 "/usr/lib/",
                 "/usr/lib64/",
                 "/usr/share/locale/",
+                "/usr/share/coreutils/locales/",
                 "/usr/share/zoneinfo/",
             )
 

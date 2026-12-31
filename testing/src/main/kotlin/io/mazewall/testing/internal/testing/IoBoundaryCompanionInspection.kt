@@ -292,7 +292,7 @@ internal object IoBoundaryCompanionInspection {
     ): Boolean =
         when (obs.syscall) {
             in ZeroCopySyscallInspector.PATH_DISK_SYSCALLS ->
-                descendantInspector.isExemptSystemRuntimeRead(obs.syscall, obs.pathOperand, writeLike, descendantTgid)
+                descendantInspector.isExemptSystemRuntimeRead(obs.syscall, resolveEffectivePathForExemption(obs), writeLike, descendantTgid)
             in ZeroCopySyscallInspector.FD_DISK_SYSCALLS ->
                 roles.isNotEmpty() &&
                     roles.all { role ->
@@ -306,6 +306,13 @@ internal object IoBoundaryCompanionInspection {
             }
             else -> false
         }
+
+    private fun resolveEffectivePathForExemption(obs: IoSyscallObservation): String? {
+        if (!obs.eventMeta.effectMeta.hasAtEmptyPathFlag || obs.pathOperand != "") {
+            return obs.pathOperand
+        }
+        return if (obs.eventMeta.effectMeta.hasUnreadableRemoteFd) null else obs.fdMeta?.path
+    }
 
     private fun isExemptHostChildStatObs(
         descendantInspector: DescendantProcessInspector,
@@ -488,11 +495,18 @@ internal object IoBoundaryCompanionInspection {
         remoteInspector: DescendantProcessInspector?,
     ): FdDescriptorTable.ObservedFdMetadataResult? =
         when {
-            spec.allowedGrantedDescriptors.isNotEmpty() && GrantedDescriptorSupport.isEmptyPathStatSyscall(ctx.syscall, ctx.args) ->
+            shouldInspectEmptyPathStat(spec) && GrantedDescriptorSupport.isEmptyPathStatSyscall(ctx.syscall, ctx.args) ->
                 inspectEmptyPathStat(ctx, classifierConfig, descendant, remoteInspector)
             !needsSingleFdInspection(ctx.syscall) -> null
             else -> inspectSingleFdOperand(ctx, classifierConfig, descendant, remoteInspector)
         }
+
+    private fun shouldInspectEmptyPathStat(spec: IoBoundarySpec): Boolean =
+        spec.forbidDiskIo ||
+            spec.allowedGrantedDescriptors.isNotEmpty() ||
+            spec.allowedReadOnlyPathPrefixes.isNotEmpty() ||
+            spec.allowedReadWritePathPrefixes.isNotEmpty() ||
+            spec.inspectDescendantProcesses
 
     internal fun needsSingleFdInspection(syscall: Syscall): Boolean = syscall == Syscall.MMAP || syscall in FD_ARG_SYSCALLS || IoBoundaryEffectRules.shouldInspectFd(syscall)
 
