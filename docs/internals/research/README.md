@@ -16,3 +16,4 @@ status and evidence limits.
 | [Kernel-drift watch](kernel-drift-watch.md) | Kernel compatibility research |
 | [TestProfiler target strategy & blind-spot routing](testing-profiler-target-strategy.md) | Verified external bug classes, `io_uring`/`mmap`/futex observability ceilings, and peer tool routing |
 | [OSS bug-hunt findings (Tier 1 & Tier 2) & Tier 3 plan](oss-bug-hunt-findings-tier1-tier2.md) | Live-reproduced Tier 1/Tier 2 OSS bugs, JFR blind spots, `:sbob:core` X-Ray matrix, severity triage, with-vs-without Mazewall proof, and ranked Tier 3 test plan |
+| [OSS bug-hunt findings (Tier 3: Targets 1–8 & X-Ray)](oss-bug-hunt-findings-tier3.md) | Live-reproduced Tier 3 OSS bugs across Targets 1–8, clean passes, 14-JAR `:sbob:core` X-Ray matrix (incl. `kafka-clients` coordinate hijack), severity triage, and `2/2` zero-Mazewall comparison |
