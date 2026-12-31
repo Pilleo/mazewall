@@ -1,16 +1,16 @@
 ---
-status: experimental
-owner_packages: ["dev.mazewall.platform", "dev.mazewall.testing.api", "dev.mazewall.testing.internal.scoped"]
+status: active
+owner_packages: ["dev.mazewall.platform", "dev.mazewall.kernelhound.api", "dev.mazewall.kernelhound.internal.scoped"]
 last_verified: 2026-12-30
 ---
 
 # Scoped SBoB Profiling & Transaction I/O Verification
 
-`ScopedProfiler` and `ScopedBillOfBehavior` (`dev.mazewall.testing.api`) provide low-overhead, multi-window Layer 1 OS-boundary verification inside `:platform` and `:testing` (`dev.mazewall:testing`) — with zero *new* runtime third-party dependencies, no `-javaagent`, and no native `.so` / JVMTI binaries.
+`ScopedProfiler` and `ScopedBillOfBehavior` (`dev.mazewall.kernelhound.api`) provide low-overhead, multi-window Layer 1 OS-boundary verification inside `:platform` and `:kernelhound` (`dev.mazewall:kernelhound`) — with zero *new* runtime third-party dependencies, no `-javaagent`, and no native `.so` / JVMTI binaries.
 
 Database `ROLLBACK` only undoes SQL changes on one connection. Scoped SBoB lets tests verify what TCP activity crossed the Linux OS boundary inside a transaction or pure-compute block so leaked HTTP/gRPC calls, synchronous broker/cache dual-writes, and second HikariCP socket checkouts fail CI.
 
-> **Scope note:** This document describes **Layer 1 (`ScopedProfiler`)**. Experimental **Layer 2 (`TestProfiler`)** adds persistent multiplexed `seccomp_unotify` inspection for disk/DNS/external-network hygiene, cross-thread FD sharing & orphaned async I/O, native-aware non-blocking carrier purity, deterministic `SyscallBarrier` race stretching, and BPF-filtered `futex` contention budgets — see [proposal-testing-profiler.md](proposal-testing-profiler.md).
+> **Scope note:** This document describes **Layer 1 (`ScopedProfiler`)**. **Layer 2 (`KernelHound`)** adds persistent multiplexed `seccomp_unotify` inspection for disk/DNS/external-network hygiene, cross-thread FD sharing & orphaned async I/O, native-aware non-blocking carrier purity, deterministic `SyscallBarrier` race stretching, and BPF-filtered `futex` contention budgets — see [proposal-testing-profiler.md](proposal-testing-profiler.md).
 
 ## Architecture & Fail-Closed Invariants
 
@@ -46,10 +46,10 @@ Key invariants:
 | Transaction TCP atomicity, warm keep-alive HTTP/gRPC leaks, 2nd DB socket checkouts | `ScopedProfiler.capture` (`ScopeOptions.defaults()`) |
 | Disambiguating idle pool evictions from dirty closed sockets | `ScopeOptions.builder().vanishedSocketPolicy(JFR_DISAMBIGUATED).build()` |
 | Short-lived intra-scope `connect -> write -> close` detection | `ScopeOptions.builder().detectEphemeralViaJfr(true).build()` |
-| Disk/DNS/external-network leaks, DB roundtrips, cross-thread FD sharing, orphaned async I/O, FD leaks | `TestProfiler.assertIoBoundary` ([proposal-testing-profiler.md](proposal-testing-profiler.md)) |
-| Native-aware non-blocking carrier purity (`usleep`, blocking sockets/files/polls, optional `futex`) | `TestProfiler.assertNonBlockingThreads` ([proposal-testing-profiler.md](proposal-testing-profiler.md)) |
-| Deterministic I/O race-window stretching (`writev`/`sendmsg` payload & stack matching, timeout diagnostics) | `TestProfiler.withBarrier` ([proposal-testing-profiler.md](proposal-testing-profiler.md)) |
-| Warmed `futex` lock contention budgets across worker bursts | `TestProfiler.assertContentionBudget` ([proposal-testing-profiler.md](proposal-testing-profiler.md)) |
+| Disk/DNS/external-network leaks, DB roundtrips, cross-thread FD sharing, orphaned async I/O, FD leaks | `KernelHound.assertIoBoundary` ([proposal-testing-profiler.md](proposal-testing-profiler.md)) |
+| Native-aware non-blocking carrier purity (`usleep`, blocking sockets/files/polls, optional `futex`) | `KernelHound.assertNonBlockingThreads` ([proposal-testing-profiler.md](proposal-testing-profiler.md)) |
+| Deterministic I/O race-window stretching (`writev`/`sendmsg` payload & stack matching, timeout diagnostics) | `KernelHound.withBarrier` ([proposal-testing-profiler.md](proposal-testing-profiler.md)) |
+| Warmed `futex` lock contention budgets across worker bursts | `KernelHound.assertContentionBudget` ([proposal-testing-profiler.md](proposal-testing-profiler.md)) |
 | Full process/exec SBoB discovery & `EPERM` recovery tests | `MazewallProfiler.profile` / `profileProcess` & `:enforcer` |
 
 ## Recipes

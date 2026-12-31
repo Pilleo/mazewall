@@ -1,17 +1,17 @@
 # Testing with Mazewall
 
-This guide covers dev/test-only cooperative OS-boundary verification with `:testing` (`dev.mazewall:testing`, annotated `@MazewallExperimental` and `@ApiStatus.Experimental`) on **Linux `x86_64`** and **JDK 25+**. Artifacts are currently built and staged locally (see [local snapshot installation](../../GETTING_STARTED.md#installation); Maven Central is not yet published), Linux `aarch64` is not yet CI-qualified, and `--enable-native-access` is currently explicit.
+This guide covers dev/test-only cooperative OS-boundary verification with `:kernelhound` (`dev.mazewall:kernelhound`; core Layer 1/2 APIs are graduated with no `@OptIn`, while optional `SbobKernelHound` and `PortalKernelHound` bridges carry `@MazewallExperimental` and `@ApiStatus.Experimental`) on **Linux `x86_64`** and **JDK 25+**. Artifacts are currently built and staged locally (see [local snapshot installation](../../GETTING_STARTED.md#installation); Maven Central is not yet published), Linux `aarch64` is not yet CI-qualified, and `--enable-native-access` is currently explicit.
 
 For design specs, liveness proofs, and runnable tour sources, see [proposal-testing-profiler.md](../architecture/proposal-testing-profiler.md), [scoped-sbob-profiling.md](../architecture/scoped-sbob-profiling.md), and [demos/README.md](../../demos/README.md).
 
-> **Cooperative test sensor — not an ACE boundary:** `ScopedProfiler` and `TestProfiler` verify cooperative code paths in tests and CI. They are **not** a production arbitrary-code-execution boundary; use `:enforcer` (`ProcessLockdown` / Landlock) or `:portals` for runtime containment ([security-model.md](../architecture/security-model.md)).
+> **Cooperative test sensor — not an ACE boundary:** `ScopedProfiler` and `KernelHound` verify cooperative code paths in tests and CI. They are **not** a production arbitrary-code-execution boundary; use `:enforcer` (`ProcessLockdown` / Landlock) or `:portals` for runtime containment ([security-model.md](../architecture/security-model.md)).
 
-## Choosing Layer 1 (`ScopedProfiler`) vs Layer 2 (`TestProfiler`)
+## Choosing Layer 1 (`ScopedProfiler`) vs Layer 2 (`KernelHound`)
 
-| Dimension | Layer 1: `ScopedProfiler` | Layer 2: `TestProfiler` |
+| Dimension | Layer 1: `ScopedProfiler` | Layer 2: `KernelHound` |
 | --- | --- | --- |
 | **Mechanism** | `/proc/self/fd` + `SO_COOKIE` + 216-byte `TCP_INFO` byte conservation (optional `jdk.jfr` on transfer) | Install-once Two-Step `TSYNC` `seccomp_unotify` + out-of-process `TestSupervisorDaemonMain --fd3` daemon (pre-exec read-only Landlock ABI v1+ over inherited FD 3) |
-| **Docker/K8s `RuntimeDefault`** | **Compatible** (zero `seccomp(2)` / `ptrace(2)` / `process_vm_readv`) | **Typically blocked in unprivileged containers** (modern Docker `moby`, `containerd >= 1.6`, and CRI-O/Podman defaults allow `seccomp(2)`, `landlock_*`, and `close_range`; separately, `TestProfiler` in unprivileged containers can be blocked by `CAP_SYS_PTRACE`-gated `process_vm_readv`, outer `USER_NOTIF` `EBUSY` on `NEW_LISTENER`, or hardened K8s profiles) |
+| **Docker/K8s `RuntimeDefault`** | **Compatible** (zero `seccomp(2)` / `ptrace(2)` / `process_vm_readv`) | **Typically blocked in unprivileged containers** (modern Docker `moby`, `containerd >= 1.6`, and CRI-O/Podman defaults allow `seccomp(2)`, `landlock_*`, and `close_range`; separately, `KernelHound` in unprivileged containers can be blocked by `CAP_SYS_PTRACE`-gated `process_vm_readv`, outer `USER_NOTIF` `EBUSY` on `NEW_LISTENER`, or hardened K8s profiles) |
 | **Overhead** | Microseconds per window; zero JFR temp dumps on clean zero-delta scopes | One-time daemon + filter install per JVM fork; idle notifications fast-path `CONTINUE` |
 | **Bug classes caught** | Mid-TX HTTP/gRPC leaks, cache-miss TCP regressions, `REQUIRES_NEW` 2nd-socket checkouts, pre-existing `io_uring` FDs | External network/DNS/disk leaks, DB roundtrip/byte/socket budgets, FD leaks, cross-thread FD sharing, orphaned async I/O, JNI/FFM carrier/event-loop blocking, deterministic I/O races, native `futex` contention, deterministic syscall fault injection |
 | **Non-Linux behavior** | Guard with `ScopedProfiler.isSupported()` | Configurable via `OnUnsupportedPlatform` (default `SKIP_NON_LINUX_FAIL_LINUX`) |
@@ -23,7 +23,7 @@ Mazewall inspects Linux syscalls and kernel socket state, complementing pure-JVM
 | Tool | Mechanism | Where It Wins | Blind Spots / Limits |
 | --- | --- | --- | --- |
 | **Mazewall Layer 1 (`ScopedProfiler`)** | Kernel `TCP_INFO` + `SO_COOKIE` | Container-safe (`RuntimeDefault`) TCP egress & 2nd-socket proofs across JDK and JNI/FFM clients | Linux only; no UDP, `AF_UNIX`, disk, or post-scope async |
-| **Mazewall Layer 2 (`TestProfiler`)** | `seccomp_unotify` + BPF `futex` filter | Catches JNI/FFM disk/sleep/socket blocking, C/C++ `std::mutex` futex storms, live I/O races, FD sharing/leaks | Linux 5.13+ `x86_64` + JDK 25+; requires `SECCOMP_RET_USER_NOTIF`, `SECCOMP_FILTER_FLAG_TSYNC`, Landlock ABI v1+, and glibc `addchdir_np` |
+| **Mazewall Layer 2 (`KernelHound`)** | `seccomp_unotify` + BPF `futex` filter | Catches JNI/FFM disk/sleep/socket blocking, C/C++ `std::mutex` futex storms, live I/O races, FD sharing/leaks | Linux 5.13+ `x86_64` + JDK 25+; requires `SECCOMP_RET_USER_NOTIF`, `SECCOMP_FILTER_FLAG_TSYNC`, Landlock ABI v1+, and glibc `addchdir_np` |
 | **BlockHound** | Bytecode hooks on JDK blocking APIs | Cross-platform (macOS/Windows/Linux); fast pure-Java non-blocking unit checks | Blind to native JNI/FFM syscalls (`RocksDB`, `sqlite-jdbc`, `usleep`) and C/C++ mutex waits |
 | **Lincheck** | JVM concurrency model checker | Cross-platform; exhaustive in-memory interleaving search and linearizability proofs | Targets in-memory shared-state structures, not live kernel socket/DB I/O race windows |
 | **datasource-proxy** | JDBC `DataSource` wrapper | Cross-platform; full SQL text, bind parameters, and JDBC API telemetry | Blind to non-JDBC sockets, HTTP/DNS/disk egress, native libraries, and FD leaks |
@@ -31,10 +31,10 @@ Mazewall inspects Linux syscalls and kernel socket state, complementing pure-JVM
 
 ## Setup, JVM Flags & Lifecycle
 
-Publish local `0.1.0-SNAPSHOT` artifacts to `~/.m2/repository` from a Mazewall checkout first (Maven Central is not yet published; `:testing` depends on `:profiler` and `:sbob:core`, which expose `:sbob:annotations` and `:sbob:schema` transitively; `:portals:testing` is optional):
+Publish local `0.1.0-SNAPSHOT` artifacts to `~/.m2/repository` from a Mazewall checkout first (Maven Central is not yet published; `:kernelhound` depends on `:profiler`, while `:sbob:core`, `:sbob:schema`, and `:portals:testing` are optional `compileOnly` / `requires static` dependencies — add `dev.mazewall:sbob-core` when using `SbobKernelHound` and `dev.mazewall:portals-testing` when using `PortalKernelHound`):
 
 ```bash
-./gradlew :platform:publishToMavenLocal :enforcer:publishToMavenLocal :sbob:annotations:publishToMavenLocal :sbob:schema:publishToMavenLocal :sbob:core:publishToMavenLocal :profiler:publishToMavenLocal :testing:publishToMavenLocal
+./gradlew :platform:publishToMavenLocal :enforcer:publishToMavenLocal :sbob:annotations:publishToMavenLocal :sbob:schema:publishToMavenLocal :sbob:core:publishToMavenLocal :profiler:publishToMavenLocal :kernelhound:publishToMavenLocal
 ```
 
 Pass `--enable-native-access=ALL-UNNAMED` on the classpath or `--enable-native-access=dev.mazewall.platform` on `--module-path` (see [GETTING_STARTED.md#installation](../../GETTING_STARTED.md#installation) for Linux/JDK prerequisites).
@@ -43,7 +43,11 @@ Pass `--enable-native-access=ALL-UNNAMED` on the classpath or `--enable-native-a
 
 ```kotlin
 dependencies {
-    testImplementation("dev.mazewall:testing:0.1.0-SNAPSHOT")
+    testImplementation("dev.mazewall:kernelhound:0.1.0-SNAPSHOT")
+    // Optional: add when calling SbobKernelHound
+    testImplementation("dev.mazewall:sbob-core:0.1.0-SNAPSHOT")
+    // Optional: add when calling PortalKernelHound
+    testImplementation("dev.mazewall:portals-testing:0.1.0-SNAPSHOT")
 }
 
 tasks.named<Test>("test") {
@@ -56,11 +60,11 @@ tasks.register<Test>("kernelVerifyTest") {
     classpath = testSourceSet.map { it.runtimeClasspath }.get()
     useJUnitPlatform { includeTags("mazewall-kernel") }
     jvmArgs("--enable-native-access=ALL-UNNAMED") // or dev.mazewall.platform on --module-path
-    forkEvery = 0 // or 1 for full per-class JVM isolation; call TestProfiler.resetToIdle() between classes when reusing a fork
+    forkEvery = 0 // or 1 for full per-class JVM isolation; call KernelHound.resetToIdle() between classes when reusing a fork
 }
 ```
 
-Kotlin test projects can opt in globally via `tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile> { compilerOptions.freeCompilerArgs.add("-opt-in=dev.mazewall.enforcer.api.MazewallExperimental") }` (or annotate individual tests with `@OptIn(MazewallExperimental::class)`).
+Core Layer 1 (`ScopedProfiler`) and Layer 2 (`KernelHound`) APIs require no `@OptIn`. Kotlin test projects calling the optional experimental bridges (`SbobKernelHound` or `PortalKernelHound`) can opt in with `@OptIn(MazewallExperimental::class)` (or `-opt-in=dev.mazewall.enforcer.api.MazewallExperimental`).
 
 ### Maven Surefire
 
@@ -85,7 +89,7 @@ Projects compiling `src/main` at Java 17 (such as Spring Boot apps) can compile 
   <configuration>
     <argLine>--enable-native-access=ALL-UNNAMED</argLine> <!-- append @{argLine} if using JaCoCo -->
     <forkCount>1</forkCount>
-    <reuseForks>true</reuseForks> <!-- call TestProfiler.resetToIdle() between classes; or set false for per-class isolation -->
+    <reuseForks>true</reuseForks> <!-- call KernelHound.resetToIdle() between classes; or set false for per-class isolation -->
   </configuration>
 </plugin>
 ```
@@ -93,9 +97,9 @@ Projects compiling `src/main` at Java 17 (such as Spring Boot apps) can compile 
 ### Lifecycle & Isolation Rules
 
 - **Serialize concurrent tests:** Annotate profiler test classes with JUnit `@ResourceLock("mazewall-profiler")` (Layer 1 `/proc/self/fd` is JVM-wide; Layer 2 serializes active rules within a fork).
-- **Install once, multiplex across `@Test` methods and classes:** `TestProfiler` installs its `seccomp_unotify` filter and daemon once per JVM fork and multiplexes rules across all `@Test` methods (and across multiple test classes when calling `TestProfiler.resetToIdle()` between classes, e.g., in `@AfterAll`, leaving the daemon reusable).
-- **Automatic teardown (`TestProfilerTestPlanCleanupListener` & shutdown-hook fallback):** On classpath runners (Gradle, Maven, `IsolatedProcessTester`), `TestProfilerTestPlanCleanupListener` is auto-discovered via `META-INF/services/org.junit.platform.launcher.TestExecutionListener` to invoke shutdown at `testPlanExecutionFinished` before suite leak listeners run; on `--module-path` named modules (no JPMS `provides` declaration) and non-JUnit runners, it is not auto-discovered and falls back to the JVM shutdown hook (or an optional single explicit `TestProfiler.shutdown()`). Once a session is installed and shut down, subsequent `TestProfiler` calls in that JVM fail fast via `RuntimeLifecycleGate` with `IllegalStateException`.
-- **Keep separate from `ProcessLockdown.install(...)`:** Run `TestProfiler` tests in a separate Gradle `Test` task or Maven fork from `:enforcer` `ProcessLockdown` tests so process-wide seccomp filters do not collide.
+- **Install once, multiplex across `@Test` methods and classes:** `KernelHound` installs its `seccomp_unotify` filter and daemon once per JVM fork and multiplexes rules across all `@Test` methods (and across multiple test classes when calling `KernelHound.resetToIdle()` between classes, e.g., in `@AfterAll`, leaving the daemon reusable).
+- **Automatic teardown (`TestProfilerTestPlanCleanupListener` & shutdown-hook fallback):** On classpath runners (Gradle, Maven, `IsolatedProcessTester`), `TestProfilerTestPlanCleanupListener` is auto-discovered via `META-INF/services/org.junit.platform.launcher.TestExecutionListener` to invoke shutdown at `testPlanExecutionFinished` before suite leak listeners run; on `--module-path` named modules (no JPMS `provides` declaration) and non-JUnit runners, it is not auto-discovered and falls back to the JVM shutdown hook (or an optional single explicit `KernelHound.shutdown()`). Once a session is installed and shut down, subsequent `KernelHound` calls in that JVM fail fast via `RuntimeLifecycleGate` with `IllegalStateException`.
+- **Keep separate from `ProcessLockdown.install(...)`:** Run `KernelHound` tests in a separate Gradle `Test` task or Maven fork from `:enforcer` `ProcessLockdown` tests so process-wide seccomp filters do not collide.
 
 ## Layer 1 (`ScopedProfiler`): Container-Safe Transaction TCP Verification
 
@@ -151,7 +155,7 @@ public final class MazewallTxGuard implements TransactionExecutionListener {
 - **`detectEphemeralViaJfr(true)`:** Opt-in JFR check for short-lived intra-scope `connect -> write -> close` TCP sockets; writes and deletes a temp `.jfr` file in `java.io.tmpdir` even on zero-delta scopes.
 - **Explicit Layer 1 blind spots:** Layer 1 does **not** observe UDP (`DatagramSocket`/`DatagramChannel` — OpenJDK 25 has no `jdk.DatagramChannelWrite` event), `AF_UNIX` sockets, filesystem I/O, `execve`, ephemeral FFM/JNI or `AsynchronousSocketChannel` sockets, or async/buffered writes flushing after `end()` (pre-existing `anon_inode:[io_uring]` FDs fail closed as `SbobEffect.IoUringActivity`).
 
-## Layer 2 (`TestProfiler`): Six Kernel-Level Testing Capabilities
+## Layer 2 (`KernelHound`): Six Kernel-Level Testing Capabilities
 
 ### Capability 1 — Transaction & I/O Boundary Hygiene (`assertIoBoundary`)
 
@@ -170,7 +174,7 @@ IoBoundarySpec spec = IoBoundarySpec.builder()
         .forbidFdLeaks()
         .build();
 
-TestProfiler.assertIoBoundary(spec, () ->
+KernelHound.assertIoBoundary(spec, () ->
         txTemplate.executeWithoutResult(st -> jdbc.update("INSERT INTO orders(id, item) VALUES (?, ?)", 1, "book")));
 ```
 
@@ -179,7 +183,7 @@ TestProfiler.assertIoBoundary(spec, () ->
 - **Zero-copy & filesystem mutation coverage:** Monitors zero-copy transfers (`sendfile`, `copy_file_range`, `splice`, `vmsplice`) plus filesystem mutations and directory scans (`rename`, `renameat`, `renameat2`, `mkdir`, `mkdirat`, `rmdir`, `truncate`, `ftruncate`, `fallocate`, `getdents64`) under `forbidDiskIo` / `forbidExternalNetwork` (inspecting both `inFd`/`outFd` and `rename*` destination paths).
 - **Fail-closed blind-spot defaults & `Tooling:` routing hints:** `IoBoundarySpec` defaults to `allowIoUring(false)` (`UNOBSERVABLE_IO_URING_BYPASS`, including a scope-entry `/proc/self/fd` scan for pre-existing `anon_inode:[io_uring]` / `SQPOLL` descriptors) and `allowFileBackedMmap(false)` (`UNOBSERVABLE_FILE_BACKED_MMAP`; exempts `/tmp/hsperfdata_*` and non-shared-write `${java.home}/**`, `/etc/ld.so.cache`, `*.so`/`*.so.*`, `/usr/lib/locale/**`, and `/usr/share/zoneinfo/**`). Opt in explicitly via `.allowIoUring(true)` / `.allowFileBackedMmap(true)` when testing `io_uring` or mmap-backed engines. Violations for `UNOBSERVABLE_IO_URING_BYPASS` and `UNOBSERVABLE_FILE_BACKED_MMAP` include a `Tooling:` line routing to eBPF tracepoints / Layer 1 `ScopedProfiler` / `epoll` or `perf`/eBPF page-fault tracing.
 - **Extra read-only path exemptions (`allowReadOnlyPathPrefixes`):** `IoBoundarySpec.builder().allowReadOnlyPathPrefixes(String...)` (and `Collection<String>`) exempts validated absolute directory/file prefixes (rejecting blanks, NUL bytes, relative paths, `.`/`..` segments, and bare `/`) strictly from read-only disk I/O and non-`MAP_SHARED|PROT_WRITE` file-backed `mmap(2)` checks. **Caveat:** path-based syscalls match against the raw path operand prior to kernel symlink resolution; subsequent FD syscalls inspect `/proc/self/fd/<fd>` after resolution.
-- **Non-lexical scopes (`beginIoBoundary` / `IoBoundaryHandle`):** For JUnit `@BeforeEach` / `@AfterEach` or Spring `TransactionExecutionListener` lifecycles, `TestProfiler.beginIoBoundary(spec)` (or `beginIoBoundary(Consumer<IoBoundarySpec.Builder>)`) returns an `IoBoundaryHandle` (`AutoCloseable`). Close on the opener thread in strict LIFO order via `end()` (waits `orphanWindow`, finalizes checks, throws `MazewallAssertionError` on violations) or `abort()` / `close()` (`try-with-resources` / `.use {}`; rolls back without throwing `MazewallAssertionError` and skips restore IPC if the session is already stopped). **Caveat:** when nested inside a lexical `assertIoBoundary`, `wrapThreadFactory` prefers the inherited lexical `ScopedValue` over the thread-local stack, while `wrap`, `wrapRunnable`, `wrapCallable`, `currentScopeId`, and `coroutineContext` read the thread-local stack first.
+- **Non-lexical scopes (`beginIoBoundary` / `IoBoundaryHandle`):** For JUnit `@BeforeEach` / `@AfterEach` or Spring `TransactionExecutionListener` lifecycles, `KernelHound.beginIoBoundary(spec)` (or `beginIoBoundary(Consumer<IoBoundarySpec.Builder>)`) returns an `IoBoundaryHandle` (`AutoCloseable`). Close on the opener thread in strict LIFO order via `end()` (waits `orphanWindow`, finalizes checks, throws `MazewallAssertionError` on violations) or `abort()` / `close()` (`try-with-resources` / `.use {}`; rolls back without throwing `MazewallAssertionError` and skips restore IPC if the session is already stopped). **Caveat:** when nested inside a lexical `assertIoBoundary`, `wrapThreadFactory` prefers the inherited lexical `ScopedValue` over the thread-local stack, while `wrap`, `wrapRunnable`, `wrapCallable`, `currentScopeId`, and `coroutineContext` read the thread-local stack first.
 
 ```java
 public final class MazewallBoundaryTxGuard implements TransactionExecutionListener {
@@ -189,7 +193,7 @@ public final class MazewallBoundaryTxGuard implements TransactionExecutionListen
     public MazewallBoundaryTxGuard(IoBoundarySpec spec) { this.spec = spec; }
 
     @Override public void beforeBegin(TransactionExecution tx) {
-        if (tx.isNewTransaction()) handles.get().push(TestProfiler.beginIoBoundary(spec));
+        if (tx.isNewTransaction()) handles.get().push(KernelHound.beginIoBoundary(spec));
     }
     @Override public void afterBegin(TransactionExecution tx, Throwable err) {
         if (tx.isNewTransaction() && err != null) {
@@ -227,32 +231,30 @@ public final class MazewallBoundaryTxGuard implements TransactionExecutionListen
 
 Enable `.forbidConcurrentFdSharing()` to flag simultaneous or multi-thread sharing of one `DB_SOCKET` (without false positives on sequential Virtual Thread carrier switches) and `.forbidOrphanedAsyncIo()` + `.orphanWindow(Duration.ofMillis(200))` (default `50ms`) to catch child tasks writing after scope return.
 
-- **Sequential pool-reuse preconditions (`forbidConcurrentFdSharing`):** Sequential handoff of a pooled `DB_SOCKET` across logical threads is allowed only when all three hold: `phase == READ_PHASE`, `observedInFlight <= 1` (`inFlightCount == 0` at commit-time rotation; rollback-safe on stale commits), and the previous owner logical thread is no longer active in `ActiveTaskRegistry`. **Scope-opener caveat:** the thread that enters `assertIoBoundary` stays active for the entire scope window, so dispatch sequential pooled queries from wrapped worker tasks (e.g., `TestProfiler.wrap(pool)`), not from the scope-opening thread.
-- **`orphanWindow` `io_uring` checks:** During `orphanWindow`, `TestProfiler` also inspects `io_uring` submissions — emitting `UNOBSERVABLE_IO_URING_BYPASS` when `allowIoUring` is `false`, or `ORPHANED_ASYNC_IO` when `allowIoUring && forbidOrphanedAsyncIo` (both with `afterScopeClose = true`).
+- **Sequential pool-reuse preconditions (`forbidConcurrentFdSharing`):** Sequential handoff of a pooled `DB_SOCKET` across logical threads is allowed only when all three hold: `phase == READ_PHASE`, `observedInFlight <= 1` (`inFlightCount == 0` at commit-time rotation; rollback-safe on stale commits), and the previous owner logical thread is no longer active in `ActiveTaskRegistry`. **Scope-opener caveat:** the thread that enters `assertIoBoundary` stays active for the entire scope window, so dispatch sequential pooled queries from wrapped worker tasks (e.g., `KernelHound.wrap(pool)`), not from the scope-opening thread.
+- **`orphanWindow` `io_uring` checks:** During `orphanWindow`, `KernelHound` also inspects `io_uring` submissions — emitting `UNOBSERVABLE_IO_URING_BYPASS` when `allowIoUring` is `false`, or `ORPHANED_ASYNC_IO` when `allowIoUring && forbidOrphanedAsyncIo` (both with `afterScopeClose = true`).
 
 Propagate scope attribution across async hops with three built-in JDK 25 adapters:
 
-1. **Dynamic once-per-suite executor wrapping (`Executor` / `ExecutorService`):** `TestProfiler.wrap(executor)` resolves the caller's active `ScopedValue` per submission (falling back to wrap-time scope only while that scope remains open) — wrap a Spring `TaskExecutor` or test pool once in `@BeforeAll` (or pin via `wrap(pool, scopeId)` with `scopeId > 0L`).
-2. **Virtual threads & JDK 25 `StructuredTaskScope` (`ThreadFactory`):** `TestProfiler.wrapThreadFactory(Thread.ofVirtual().factory())` inherits JDK 25 `ScopedValue` bindings inside `StructuredTaskScope` (preview in JDK 25 — pass `--enable-preview` to your test compiler and JVM args when using `StructuredTaskScope`; Mazewall itself requires zero `--enable-preview`):
+1. **Dynamic once-per-suite executor wrapping (`Executor` / `ExecutorService`):** `KernelHound.wrap(executor)` resolves the caller's active `ScopedValue` per submission (falling back to wrap-time scope only while that scope remains open) — wrap a Spring `TaskExecutor` or test pool once in `@BeforeAll` (or pin via `wrap(pool, scopeId)` with `scopeId > 0L`).
+2. **Virtual threads & JDK 25 `StructuredTaskScope` (`ThreadFactory`):** `KernelHound.wrapThreadFactory(Thread.ofVirtual().factory())` inherits JDK 25 `ScopedValue` bindings inside `StructuredTaskScope` (preview in JDK 25 — pass `--enable-preview` to your test compiler and JVM args when using `StructuredTaskScope`; Mazewall itself requires zero `--enable-preview`):
    ```java
    try (var scope = StructuredTaskScope.open(
            StructuredTaskScope.Joiner.awaitAllSuccessfulOrThrow(),
-           cfg -> cfg.withThreadFactory(TestProfiler.wrapThreadFactory(Thread.ofVirtual().factory())))) {
+           cfg -> cfg.withThreadFactory(KernelHound.wrapThreadFactory(Thread.ofVirtual().factory())))) {
        scope.fork(() -> runAsyncStep());
        scope.join();
    }
    ```
    Use `wrapThreadFactory(ThreadFactory)` for thread-per-task factories (`Thread.ofVirtual().factory()`, `StructuredTaskScope`), `wrap(ExecutorService)` / `wrap(Executor)` for pooled executors whose threads are reused across tasks, and `wrapRunnable(Runnable)` / `wrapCallable(Callable)` for individual tasks (all 2-arg pinned overloads require `scopeId > 0L`).
-3. **Kotlin Coroutines (`TestProfiler.coroutineContext()`):** `dev.mazewall.testing.api.coroutineContext` uses a soft `compileOnly` (`requires static kotlinx.coroutines.core`) `CopyableThreadContextElement` adapter adding zero runtime dependency to `:testing`. It captures the launching scope for child coroutines across suspension boundaries and cleanly attaches/restores `ActiveTaskRegistry` across `Dispatchers.Default` and `Dispatchers.IO` hops:
+3. **Kotlin Coroutines (`KernelHound.coroutineContext()`):** `dev.mazewall.kernelhound.api.coroutineContext` uses a soft `compileOnly` (`requires static kotlinx.coroutines.core`) `CopyableThreadContextElement` adapter adding zero runtime dependency to `:kernelhound`. It captures the launching scope for child coroutines across suspension boundaries and cleanly attaches/restores `ActiveTaskRegistry` across `Dispatchers.Default` and `Dispatchers.IO` hops:
    ```kotlin
-   import dev.mazewall.enforcer.api.MazewallExperimental
-   import dev.mazewall.testing.api.TestProfiler
-   import dev.mazewall.testing.api.coroutineContext
+   import dev.mazewall.kernelhound.api.KernelHound
+   import dev.mazewall.kernelhound.api.coroutineContext
 
-   @OptIn(MazewallExperimental::class)
    fun verifiesCoroutineIo() {
-       TestProfiler.assertIoBoundary(spec) {
-           runBlocking(TestProfiler.coroutineContext()) {
+       KernelHound.assertIoBoundary(spec) {
+           runBlocking(KernelHound.coroutineContext()) {
                withContext(Dispatchers.IO) { repository.save(entity) }
            }
        }
@@ -270,8 +272,8 @@ NonBlockingSpec spec = NonBlockingSpec.builder()
         .forbidContendedFutex()          // applies to wrap*()/enterTask()-bound threads
         .build();
 
-TestProfiler.assertNonBlockingThreads(spec, () -> {
-    Thread vt = TestProfiler.wrapThreadFactory(Thread.ofVirtual().factory()).newThread(() -> callNativeJniOrFfm());
+KernelHound.assertNonBlockingThreads(spec, () -> {
+    Thread vt = KernelHound.wrapThreadFactory(Thread.ofVirtual().factory()).newThread(() -> callNativeJniOrFfm());
     vt.start();
     vt.join(); // catches JNI pread64/fdatasync or FFM usleep on VT carrier
     httpClient.send(reactorNettyReq, HttpResponse.BodyHandlers.ofString()); // catches unbound Netty loop blocking
@@ -289,7 +291,7 @@ Use `.allowBlockingCallsInside(className, methodName)` (or the `Class<?>` overlo
 - **Unbound virtual threads fail closed:** When `includeUnboundMatchingThreads()` observes a virtual thread without `enterTask()`/`wrap()`, only the `ForkJoinPool` carrier stack is visible (ending at `Continuation.run`), so `.allowBlockingCallsInside(...)` fails closed and still reports the violation. Bind virtual threads via `wrapThreadFactory(...)` / `enterTask()` when using allowlists.
 - When `captureStackTraces(false)` is combined with `.allowBlockingCallsInside(...)`, stacks are captured transiently only on candidate violations to evaluate the allowlist and stripped before reporting.
 
-**BlockHound & JFR coexistence:** `BlockHound` and `TestProfiler` run together in the same JVM without conflict (install `BlockHound` before arming `TestProfiler`; the `TestSupervisorDaemonMain --fd3` daemon runs with no Java agents and internal `mazewall-*` threads are plain platform threads). For pure-Java `LockSupport.park` pinning inside FFM upcalls, compose JDK Flight Recorder (`jdk.VirtualThreadPinned`) around `TestProfiler.assertNonBlockingThreads`.
+**BlockHound & JFR coexistence:** `BlockHound` and `KernelHound` run together in the same JVM without conflict (install `BlockHound` before arming `KernelHound`; the `TestSupervisorDaemonMain --fd3` daemon runs with no Java agents and internal `mazewall-*` threads are plain platform threads). For pure-Java `LockSupport.park` pinning inside FFM upcalls, compose JDK Flight Recorder (`jdk.VirtualThreadPinned`) around `KernelHound.assertNonBlockingThreads`.
 
 ### Capability 4 — Deterministic I/O Race-Window Stretching (`withBarrier` / `SyscallBarrier`)
 
@@ -306,8 +308,8 @@ SyscallBarrier barrier = SyscallBarrier.builder()
         .releaseOrder(BarrierReleaseOrder.SIMULTANEOUS) // or FIFO_STAGGERED + .staggerDelay(Duration.ofMillis(10))
         .build();
 
-try (ExecutorService pool = TestProfiler.wrap(Executors.newFixedThreadPool(2))) {
-    TestProfiler.withBarrierVoid(barrier, () -> {
+try (ExecutorService pool = KernelHound.wrap(Executors.newFixedThreadPool(2))) {
+    KernelHound.withBarrierVoid(barrier, () -> {
         Future<?> f1 = pool.submit(() -> updateOwner(1L, "555-0100"));
         Future<?> f2 = pool.submit(() -> updateOwner(1L, "555-0199"));
         f1.get(5, TimeUnit.SECONDS);
@@ -346,7 +348,7 @@ ContentionBudgetSpec spec = ContentionBudgetSpec.builder()
         .maxFutexWaits(100L)
         .build();
 
-ContentionBudgetResult result = TestProfiler.assertContentionBudget(spec, workerIdx -> readBurst(workerIdx));
+ContentionBudgetResult result = KernelHound.assertContentionBudget(spec, workerIdx -> readBurst(workerIdx));
 // Inspect result.getFutexWaitCount(), result.getEstimatedOffCpuNanos(), result.getPerWorkerFutexWaits()
 ```
 
@@ -384,8 +386,8 @@ SyscallFault fault = SyscallFault.builder()
         .requireMatched(true)
         .build();
 
-TestProfiler.assertIoBoundary(ioSpec, () -> {
-    FaultInjectionResult<Boolean> result = TestProfiler.withFault(fault, () -> {
+KernelHound.assertIoBoundary(ioSpec, () -> {
+    FaultInjectionResult<Boolean> result = KernelHound.withFault(fault, () -> {
         try {
             return walletService.withdraw(1L, 80); // Attempt 1 fails with RuntimeException / DataAccessException
         } catch (RuntimeException firstFailure) {
@@ -416,7 +418,7 @@ val fault = SyscallFault.builder()
 // Open the FD outside writeAndSync so ENOSPC hits write/pwrite64/fdatasync instead of openat.
 FileChannel.open(tmpPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)
     .use { channel ->
-        val arrivals = TestProfiler.withFaultVoid(fault) {
+        val arrivals = KernelHound.withFaultVoid(fault) {
             assertThrows<IOException> { AtomicWriter.writeAndSync(channel, payload) }
         }
         assertEquals(1, arrivals?.size)
@@ -425,14 +427,14 @@ Files.deleteIfExists(tmpPath)
 assertArrayEquals(previousBytes, Files.readAllBytes(targetPath))
 ```
 
-### `SbobTestProfiler`: Static Ceiling & Live Reconciliation Recipe
+### `SbobKernelHound`: Static Ceiling & Live Reconciliation Recipe
 
 Compile fail-closed `IoBoundarySpec` ceilings directly from static SBoB effect sets (`specFromAllowedEffects`), library manifests (`specFromLibraryManifest`), or Dependency X-Ray readiness (`specFromXrayReadiness`) — or run live tests against a `SinkSiteManifest` to fail on unmodeled FFM/native escapes or low primary sink coverage (`allowIoUring(false)` is enforced by default, and `forbidDnsLookups(true)` is enabled conservatively whenever `JVM_EFFECT_NET_CONNECT_TCP` is absent):
 
 ```kotlin
-val execution = SbobTestProfiler.captureAndReconcile(
+val execution = SbobKernelHound.captureAndReconcile(
     manifest = sinkSiteManifest,
-    spec = SbobTestProfiler.specFromAllowedEffects(setOf(JvmEffect.JVM_EFFECT_FS_READ)),
+    spec = SbobKernelHound.specFromAllowedEffects(setOf(JvmEffect.JVM_EFFECT_FS_READ)),
     failOnOutOfModelEscape = true,
     minPrimaryCoveragePercent = 100.0,
 ) {
@@ -441,14 +443,14 @@ val execution = SbobTestProfiler.captureAndReconcile(
 println("Primary coverage: ${execution.reconciliationReport?.primaryObservedCoveragePercent}%")
 ```
 
-### `PortalTestProfiler`: Loopback Capability Pre-Flight Recipe
+### `PortalKernelHound`: Loopback Capability Pre-Flight Recipe
 
 When `:portals:testing` (`dev.mazewall:portals-testing`, optional `requires static`) is on your test classpath, verify that guest worker implementations only read granted `Capability.ReadFd` `(st_dev, st_ino)` descriptors (and optional non-symlink `allowScratchDir` prefixes) — even if the worker catches and swallows `IOException`:
 
 ```kotlin
 PortalLoopbackHarness.open(DocumentParserContract::class.java, DocumentParserWorker()).use { harness ->
     harness.openReadOnly(inputFile).use { grant ->
-        val parsed = PortalTestProfiler.assertWorkerIoBoundary(
+        val parsed = PortalKernelHound.assertWorkerIoBoundary(
             harness = harness,
             grantedCapabilities = listOf(grant),
         ) {
@@ -459,11 +461,11 @@ PortalLoopbackHarness.open(DocumentParserContract::class.java, DocumentParserWor
 }
 ```
 
-For Portals v5 `@PortalCallback` and `@PortalHandle` contracts, use `PortalTestProfiler.assertTwoDomainIoBoundary` (or `assertTwoDomainIoBoundaryVoid`) plus optional `wrapCallback` to enforce separate guest-worker and host-callback specs, tagging violations `[portal-worker]` or `[portal-host-callback]` and asserting `harness.activeHandleCount` does not leak (`ViolationRule.UNCLOSED_PORTAL_HANDLE`):
+For Portals v5 `@PortalCallback` and `@PortalHandle` contracts, use `PortalKernelHound.assertTwoDomainIoBoundary` (or `assertTwoDomainIoBoundaryVoid`) plus optional `wrapCallback` to enforce separate guest-worker and host-callback specs, tagging violations `[portal-worker]` or `[portal-host-callback]` and asserting `harness.activeHandleCount` does not leak (`ViolationRule.UNCLOSED_PORTAL_HANDLE`):
 
 ```kotlin
-val wrappedCallback = PortalTestProfiler.wrapCallback(CatalogCallback::class.java, catalogImpl)
-PortalTestProfiler.assertTwoDomainIoBoundary(
+val wrappedCallback = PortalKernelHound.wrapCallback(CatalogCallback::class.java, catalogImpl)
+PortalKernelHound.assertTwoDomainIoBoundary(
     harness = harness,
     hostCallbackSpec = hostCatalogSpec,
     grantedCapabilities = listOf(grant),
@@ -478,25 +480,23 @@ PortalTestProfiler.assertTwoDomainIoBoundary(
 ### Wave 5 Recipes: Descendant Subprocesses, `BarrierControl` & `MazewallProcess`
 
 - **Descendant subprocess inspection & orphan detection:** Call `.inspectDescendantProcesses(enabled = true, ignoreSystemRuntimeReads = true)` and/or `.forbidOrphanedSubprocesses(true)` (which auto-enables descendant inspection) on `IoBoundarySpec.builder()`. Live affiliated processes are pinned by `(tgid, startTimeTicks)` against PID recycling, zombies (`Z`/`X`/`x`) are ignored, read-only standard Linux runtime paths (`/etc/ld.so.cache`, `/lib/`, `/lib64/`, `/usr/lib/`, `/usr/lib64/`, `/usr/share/locale/`, `/usr/share/zoneinfo/`) stay exempt when `ignoreSystemRuntimeReads = true`, and violations prepend a `<descendant>` frame before the Java spawner stack. **Limitation:** if a direct child exits before its forked grandchild hits a trapped syscall, Linux reparents the grandchild to PID 1/subreaper and lazy `PPid:` lookup may miss it.
-- **Mid-syscall freeze & cancellation (`BarrierControl` + `connectFromStack` / `connectToPort`):** Use `TestProfiler.withBarrierControl` / `withBarrierControlVoid` with `SyscallMatchers.connectFromStack(...)` or `connectToPort(...)` to hold threads inside `connect(2)` or `socketWriteFromStack(...)`, cancel futures while held, and call `control.release()` in `finally`. If the barrier watchdog timeout elapses while already in `ArrivedHeld`, held notifications are released cleanly (transitioning to `Released`, not `BarrierTimeoutException`) so tracees never stay permanently frozen.
-- **Nesting `MazewallProcess` under `TestProfiler`:** Keep `.denyChildProcessFork(false)` (already the default on `ProcessSandboxBuilder`; do **not** enable `denyChildProcessFork(true)`) so it does not attempt a nested `NEW_LISTENER` (`EBUSY`). Note that `ProcessNetworkPolicy.PreConnectedProxy.SocketPair` intentionally inherits FD `3` (`socket`) across `execve` because `posix_spawn_file_actions_adddup2(..., 3)` clears `FD_CLOEXEC` on FD `3` (opened with `SOCK_CLOEXEC`), which `forbidLeakedExecFds(true)` reports as `LEAKED_NON_CLOEXEC_FD_AT_EXEC`.
+- **Mid-syscall freeze & cancellation (`BarrierControl` + `connectFromStack` / `connectToPort`):** Use `KernelHound.withBarrierControl` / `withBarrierControlVoid` with `SyscallMatchers.connectFromStack(...)` or `connectToPort(...)` to hold threads inside `connect(2)` or `socketWriteFromStack(...)`, cancel futures while held, and call `control.release()` in `finally`. If the barrier watchdog timeout elapses while already in `ArrivedHeld`, held notifications are released cleanly (transitioning to `Released`, not `BarrierTimeoutException`) so tracees never stay permanently frozen.
+- **Nesting `MazewallProcess` under `KernelHound`:** Keep `.denyChildProcessFork(false)` (already the default on `ProcessSandboxBuilder`; do **not** enable `denyChildProcessFork(true)`) so it does not attempt a nested `NEW_LISTENER` (`EBUSY`). Note that `ProcessNetworkPolicy.PreConnectedProxy.SocketPair` intentionally inherits FD `3` (`socket`) across `execve` because `posix_spawn_file_actions_adddup2(..., 3)` clears `FD_CLOEXEC` on FD `3` (opened with `SOCK_CLOEXEC`), which `forbidLeakedExecFds(true)` reports as `LEAKED_NON_CLOEXEC_FD_AT_EXEC`.
 - **`forbidLeakedExecFds(true)` with `ProcessBuilder`:** On JDK `POSIX_SPAWN`, child `execve(2)` calls targeting the exact resolved `${java.home}/lib/jspawnhelper` binary (normalized or realpath; never `execveat(2)`, relative paths, or `..` traversal) skip the Hop-1 FD scan because `jspawnhelper` closes all FDs `> 2` before Hop-2 `execve(target)`. Hop-2 `execve(target)`, host in-place execs, direct native `execve`/`posix_spawn`, descendant-to-grandchild FD leaks, and `forbidProcessExec(true)` remain strictly enforced.
 
 
 ## Handling `ProfilerAssertionError` Exhaustively
 
-All assertion failures from Layer 1, Layer 2, and `SbobTestProfiler` extend `sealed class ProfilerAssertionError : AssertionError` with five closed subclasses (`NoElseOnSealedWhen` / zero `default:` branch):
+All core assertion failures from Layer 1 and Layer 2 extend `sealed class ProfilerAssertionError : AssertionError` with four closed subclasses (`NoElseOnSealedWhen` / zero `default:` branch). Optional `SbobEscapeAssertionError` (raised by `SbobKernelHound.captureAndReconcile`) extends `AssertionError` directly so consumers without `:sbob:core` never load `SinkSiteReconciliationReport`:
 
 - `SbobAssertionError` — Layer 1 `ScopedProfiler` assertions
-- `SbobEscapeAssertionError` — `SbobTestProfiler.captureAndReconcile` out-of-model escapes or coverage shortfalls
-- `MazewallAssertionError` — Layer 2 `assertIoBoundary`, `assertNonBlockingThreads`, `assertContentionBudget`, `PortalTestProfiler.assertWorkerIoBoundary`, and fail-closed `INSPECTION_TIMEOUT`
+- `MazewallAssertionError` — Layer 2 `assertIoBoundary`, `assertNonBlockingThreads`, `assertContentionBudget`, `PortalKernelHound.assertWorkerIoBoundary`, and fail-closed `INSPECTION_TIMEOUT`
 - `BarrierTimeoutException` — `withBarrier` / `withBarrierVoid` timeout or early block return
 - `FaultNotTriggeredException` — `withFault` / `withFaultVoid` when `requireMatched = true` and zero faults commit
 
 ```kotlin
 fun describeFailure(err: ProfilerAssertionError): String = when (err) {
     is SbobAssertionError -> "Layer 1 TCP violation: ${err.message}"
-    is SbobEscapeAssertionError -> "SBoB escape/coverage failure: ${err.report.outOfModelEscapes.size} escape(s)"
     is MazewallAssertionError -> "Layer 2 boundary violation: ${err.primaryViolation?.rule}"
     is BarrierTimeoutException -> "Barrier timed out: ${err.arrivedParties}/${err.expectedParties}"
     is FaultNotTriggeredException -> "Fault missed (skipped=${err.skippedOccurrences}, stale=${err.staleDrops})"
@@ -506,7 +506,6 @@ fun describeFailure(err: ProfilerAssertionError): String = when (err) {
 ```java
 String summary = switch (err) {
     case SbobAssertionError e -> "Layer 1 TCP violation: " + e.getMessage();
-    case SbobEscapeAssertionError e -> "SBoB escape/coverage failure: " + e.getReport().getOutOfModelEscapes().size();
     case MazewallAssertionError e -> {
         KernelViolation primary = e.getPrimaryViolation();
         yield "Layer 2 boundary violation: " + (primary != null ? primary.getRule() : e.getMessage());
@@ -531,10 +530,10 @@ Verified on Linux `6.18.65 x86_64` with OpenJDK `25.0.5.1` against unmodified up
 
 ### CI & Local Environment Matrix
 
-| Environment | Layer 1 (`ScopedProfiler`) | Layer 2 (`TestProfiler`) | Notes |
+| Environment | Layer 1 (`ScopedProfiler`) | Layer 2 (`KernelHound`) | Notes |
 | --- | --- | --- | --- |
 | **Linux `x86_64` host / GHA `ubuntu-latest` (+ Testcontainers)** | Supported | Supported | Works with zero `--privileged` when `process_vm_readv` is allowed |
-| **Docker / K8s `RuntimeDefault` seccomp container** | Supported | Often blocked (unprivileged) | Modern Docker `moby`, `containerd >= 1.6`, and CRI-O/Podman default seccomp profiles permit `seccomp(2)`, `landlock_*`, and `close_range`; separately, `TestProfiler` in unprivileged containers can be blocked by `process_vm_readv` (`CAP_SYS_PTRACE`-gated), outer `USER_NOTIF` `EBUSY` on `NEW_LISTENER`, or hardened K8s profiles — use Layer 1 or grant required privileges |
+| **Docker / K8s `RuntimeDefault` seccomp container** | Supported | Often blocked (unprivileged) | Modern Docker `moby`, `containerd >= 1.6`, and CRI-O/Podman default seccomp profiles permit `seccomp(2)`, `landlock_*`, and `close_range`; separately, `KernelHound` in unprivileged containers can be blocked by `process_vm_readv` (`CAP_SYS_PTRACE`-gated), outer `USER_NOTIF` `EBUSY` on `NEW_LISTENER`, or hardened K8s profiles — use Layer 1 or grant required privileges |
 | **Custom seccomp / privileged Linux `x86_64` container** | Supported | Supported | Requires Linux 5.13+ (`x86_64` + JDK 25+; Landlock ABI v1+, `SECCOMP_RET_USER_NOTIF`, and glibc `addchdir_np`) |
 | **macOS / Windows developer machines** | Auto-skip via `assumeTrue(isSupported())` | Auto-skip (default) | Default `OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX` throws `TestAbortedException` (or returns `null` from `assertContentionBudget` / `withBarrier` / `withFault` / `withFaultVoid` / `*Value` if `org.opentest4j` is absent) |
 | **Linux `aarch64`** | Not yet CI-qualified | Not yet CI-qualified | Qualified envelope is currently Linux `x86_64` + JDK 25+ |
@@ -544,11 +543,11 @@ Verified on Linux `6.18.65 x86_64` with OpenJDK `25.0.5.1` against unmodified up
 - **Barrier pool starvation (`1 of 2 parties`):** Ensure JDBC (`HikariCP maximumPoolSize`) and worker/carrier pool capacity are `>= parties` so the second party does not block in user space waiting for a connection.
 - **TLS ciphertext or binary DB wire bytes:** `socketWriteContaining` sees ciphertext under TLS 1.3 or UTF-16BE on H2; switch to protocol-agnostic `SyscallMatchers.socketWriteFromStack(port, classNamePrefix, methodName)`.
 - **H2 loopback TCP in Spring Boot tests:** Switching to `jdbc:h2:tcp://127.0.0.1:<port>/mem:...` requires `-ifNotExists` on `Server.createTcpServer("-tcp", "-tcpPort", "0", "-ifNotExists")` and `spring.sql.init.mode=always`.
-- **`IllegalStateException` after `TestProfiler.shutdown()`:** Use `TestProfiler.resetToIdle()` between test classes in a shared JVM fork and let `TestProfilerTestPlanCleanupListener` (classpath) or the JVM shutdown hook tear down once at the end; never call `TestProfiler.shutdown()` per `@Test` method.
-- **Mixing `TestProfiler` and `ProcessLockdown.install(...)`:** Isolate them in separate JVM forks so process-wide seccomp filters do not collide.
+- **`IllegalStateException` after `KernelHound.shutdown()`:** Use `KernelHound.resetToIdle()` between test classes in a shared JVM fork and let `TestProfilerTestPlanCleanupListener` (classpath) or the JVM shutdown hook tear down once at the end; never call `KernelHound.shutdown()` per `@Test` method.
+- **Mixing `KernelHound` and `ProcessLockdown.install(...)`:** Isolate them in separate JVM forks so process-wide seccomp filters do not collide.
 - **Spring MVC `MockServletContext` disk probes:** `forbidDiskIo(true, true)` exempts read-only classpath JARs and exploded `java.class.path` roots (`0` violations on service/repository/REST calls), while full MockMvc Thymeleaf renders still emit relative `src/main/webapp/*` `stat` probes outside `java.class.path`.
 - **`INSPECTION_TIMEOUT` and peer-tool routing:** `INSPECTION_TIMEOUT` fires fail-closed only when a non-futex notification exceeds the 5 s daemon deadline (futex liveness keeps a 25 ms non-failing valve). See [testing-profiler-target-strategy.md](../internals/research/testing-profiler-target-strategy.md) for peer tool routing when `Tooling:` hints fire.
-- **Linux kernels without `CONFIG_SECURITY_LANDLOCK` (cloud VMs / DevBox / WSL2):** `TestProfiler` fails closed by default when Landlock ABI v1+ is absent. If the kernel supports `SECCOMP_RET_USER_NOTIF` + `SECCOMP_FILTER_FLAG_TSYNC` + glibc `addchdir_np`, you may explicitly opt into Seccomp-BPF-only daemon confinement with `-Dmazewall.testing.allowBpfOnlyDaemonWithoutLandlock=true` (when Landlock ABI v1+ is present, Mazewall always uses pre-exec read-only Landlock even if this property is set).
+- **Linux kernels without `CONFIG_SECURITY_LANDLOCK` (cloud VMs / DevBox / WSL2):** `KernelHound` fails closed by default when Landlock ABI v1+ is absent. If the kernel supports `SECCOMP_RET_USER_NOTIF` + `SECCOMP_FILTER_FLAG_TSYNC` + glibc `addchdir_np`, you may explicitly opt into Seccomp-BPF-only daemon confinement with `-Dmazewall.testing.allowBpfOnlyDaemonWithoutLandlock=true` (when Landlock ABI v1+ is present, Mazewall always uses pre-exec read-only Landlock even if this property is set).
 
 ### Runnable Repository Demos
 

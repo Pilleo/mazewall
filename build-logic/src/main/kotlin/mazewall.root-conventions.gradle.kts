@@ -281,7 +281,7 @@ tasks.register<ShrinkTestReflectionRatchet>("shrinkTestReflectionRatchet") {
 }
 
 val discoveredJpmsModulePaths = JpmsModuleDiscoveryPolicy.discoverJpmsModulePaths(layout.projectDirectory.asFile.toPath())
-val rootClasspathJpmsModulePaths = setOf(":platform", ":sbob:schema", ":enforcer", ":profiler", ":testing", ":portals:runtime", ":portals:worker", ":portals:processor", ":portals:testing")
+val rootClasspathJpmsModulePaths = setOf(":platform", ":sbob:schema", ":enforcer", ":profiler", ":kernelhound", ":portals:runtime", ":portals:worker", ":portals:processor", ":portals:testing")
 val coreJpmsModulePaths = discoveredJpmsModulePaths.filterTo(linkedSetOf()) { it in rootClasspathJpmsModulePaths }
 val sbobJpmsModulePaths = discoveredJpmsModulePaths.filterTo(linkedSetOf()) { it !in rootClasspathJpmsModulePaths }
 val sbobJpmsModules =
@@ -355,7 +355,7 @@ val verifyJpmsModules =
                     setOf(
                         "dev.mazewall.profiler.api",
                     ),
-                "dev.mazewall.testing" to setOf("dev.mazewall.testing.api"),
+                "dev.mazewall.kernelhound" to setOf("dev.mazewall.kernelhound.api"),
                 "dev.mazewall.portal.runtime" to setOf("dev.mazewall.portal", "dev.mazewall.portal.wire"),
                 "dev.mazewall.portal.worker" to setOf("dev.mazewall.portal.worker"),
                 "dev.mazewall.portal.processor" to setOf("dev.mazewall.portal.processor"),
@@ -453,7 +453,7 @@ val verifyAgentRouting =
         )
         linkedMarkdownFiles.from(
             fileTree(layout.projectDirectory) {
-                include("*.md", "docs/**/*.md", "enforcer/README.md", "platform/README.md", "profiler/README.md", "testing/README.md", "portals/**/README.md", "sbob/**/README.md")
+                include("*.md", "docs/**/*.md", "enforcer/README.md", "platform/README.md", "profiler/README.md", "kernelhound/README.md", "portals/**/README.md", "sbob/**/README.md")
                 exclude("**/build/**", "**/.gradle/**", "**/.git/**", "**/vendor/**", "**/node_modules/**")
             },
         )

@@ -3,18 +3,18 @@
 package demo
 
 import dev.mazewall.enforcer.api.MazewallExperimental
-import dev.mazewall.testing.api.BarrierTimeoutException
-import dev.mazewall.testing.api.FaultNotTriggeredException
-import dev.mazewall.testing.api.IoBoundarySpec
-import dev.mazewall.testing.api.KernelFaultErrno
-import dev.mazewall.testing.api.MazewallAssertionError
-import dev.mazewall.testing.api.NonBlockingSpec
-import dev.mazewall.testing.api.OnUnsupportedPlatform
-import dev.mazewall.testing.api.ProfilerAssertionError
-import dev.mazewall.testing.api.SbobAssertionError
-import dev.mazewall.testing.api.SbobEscapeAssertionError
-import dev.mazewall.testing.api.SyscallFault
-import dev.mazewall.testing.api.SyscallMatchers
+import dev.mazewall.kernelhound.api.BarrierTimeoutException
+import dev.mazewall.kernelhound.api.FaultNotTriggeredException
+import dev.mazewall.kernelhound.api.IoBoundarySpec
+import dev.mazewall.kernelhound.api.KernelFaultErrno
+import dev.mazewall.kernelhound.api.MazewallAssertionError
+import dev.mazewall.kernelhound.api.NonBlockingSpec
+import dev.mazewall.kernelhound.api.OnUnsupportedPlatform
+import dev.mazewall.kernelhound.api.ProfilerAssertionError
+import dev.mazewall.kernelhound.api.SbobAssertionError
+import dev.mazewall.kernelhound.api.SbobEscapeAssertionError
+import dev.mazewall.kernelhound.api.SyscallFault
+import dev.mazewall.kernelhound.api.SyscallMatchers
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -78,10 +78,11 @@ class TrickyKernelTestingExampleTest {
     }
 
     @Test
-    fun `ProfilerAssertionError hierarchy supports exhaustive when across all five subclasses`() {
+    fun `ProfilerAssertionError hierarchy supports exhaustive when across all four core subclasses`() {
         assertEquals("sbob", classifyProfilerError(SbobAssertionError("sbob-failure")))
         assertTrue(ProfilerAssertionError::class.java.isAssignableFrom(SbobAssertionError::class.java))
-        assertTrue(ProfilerAssertionError::class.java.isAssignableFrom(SbobEscapeAssertionError::class.java))
+        assertTrue(AssertionError::class.java.isAssignableFrom(SbobEscapeAssertionError::class.java))
+        assertTrue(!ProfilerAssertionError::class.java.isAssignableFrom(SbobEscapeAssertionError::class.java))
         assertTrue(ProfilerAssertionError::class.java.isAssignableFrom(MazewallAssertionError::class.java))
         assertTrue(ProfilerAssertionError::class.java.isAssignableFrom(BarrierTimeoutException::class.java))
         assertTrue(ProfilerAssertionError::class.java.isAssignableFrom(FaultNotTriggeredException::class.java))
@@ -90,7 +91,6 @@ class TrickyKernelTestingExampleTest {
     private fun classifyProfilerError(error: ProfilerAssertionError): String =
         when (error) {
             is SbobAssertionError -> "sbob"
-            is SbobEscapeAssertionError -> "sbob-escape"
             is MazewallAssertionError -> "mazewall"
             is BarrierTimeoutException -> "barrier-timeout"
             is FaultNotTriggeredException -> "fault-not-triggered"

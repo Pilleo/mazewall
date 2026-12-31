@@ -55,18 +55,44 @@ class PackageCycleArchitectureTest {
             .resideInAPackage("dev.mazewall.profiler..")
             .should()
             .dependOnClassesThat()
-            .resideInAPackage("dev.mazewall.testing..")
+            .resideInAPackage("dev.mazewall.kernelhound..")
             .check(allClasses)
 
         noClasses()
             .that()
-            .resideInAPackage("dev.mazewall.testing..")
+            .resideInAPackage("dev.mazewall.kernelhound..")
             // Sole intentional compileOnly / requires static bridge into :portals:runtime and :portals:testing.
             .and()
-            .doNotHaveFullyQualifiedName("dev.mazewall.testing.api.PortalTestProfiler")
+            .doNotHaveFullyQualifiedName("dev.mazewall.kernelhound.api.PortalKernelHound")
             .should()
             .dependOnClassesThat()
             .resideInAPackage("dev.mazewall.portal..")
+            .check(allClasses)
+
+        val sbobBridgeRoots =
+            setOf(
+                "dev.mazewall.kernelhound.api.SbobKernelHound",
+                "dev.mazewall.kernelhound.api.SbobCapturedExecution",
+                "dev.mazewall.kernelhound.api.SbobEscapeAssertionError",
+                "dev.mazewall.kernelhound.internal.sbob.SbobReconciliationEnforcer",
+            )
+        val isSbobBridgeClass =
+            object : com.tngtech.archunit.base.DescribedPredicate<com.tngtech.archunit.core.domain.JavaClass>("an optional SBoB bridge class") {
+                override fun test(input: com.tngtech.archunit.core.domain.JavaClass): Boolean =
+                    sbobBridgeRoots.any { root ->
+                        input.name == root || input.name.startsWith("$root$")
+                    }
+            }
+        noClasses()
+            .that()
+            .resideInAPackage("dev.mazewall.kernelhound..")
+            .and(
+                com.tngtech.archunit.base.DescribedPredicate
+                .not(isSbobBridgeClass),
+            ).should()
+            .dependOnClassesThat()
+            .resideInAPackage("dev.mazewall.sbob..")
+            .because(":sbob:core and :sbob:schema are optional (compileOnly / requires static) in :kernelhound.")
             .check(allClasses)
 
         noClasses()
@@ -74,7 +100,7 @@ class PackageCycleArchitectureTest {
             .resideInAPackage("dev.mazewall.portal..")
             .should()
             .dependOnClassesThat()
-            .resideInAPackage("dev.mazewall.testing..")
+            .resideInAPackage("dev.mazewall.kernelhound..")
             .check(allClasses)
 
         noClasses()
@@ -87,7 +113,7 @@ class PackageCycleArchitectureTest {
                 "dev.mazewall.ffi.enforcer..",
             ).should()
             .dependOnClassesThat()
-            .resideInAnyPackage("dev.mazewall.profiler..", "dev.mazewall.testing..", "dev.mazewall.portal..")
+            .resideInAnyPackage("dev.mazewall.profiler..", "dev.mazewall.kernelhound..", "dev.mazewall.portal..")
             .check(allClasses)
     }
 

@@ -32,7 +32,7 @@ internal object ConsumerFixture {
                 "platform",
                 "enforcer",
                 "profiler",
-                "testing",
+                "kernelhound",
                 "portals/runtime",
                 "portals/worker",
                 "portals/codegen",

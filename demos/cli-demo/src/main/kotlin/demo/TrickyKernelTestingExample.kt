@@ -4,16 +4,16 @@
 package demo
 
 import dev.mazewall.enforcer.api.MazewallExperimental
-import dev.mazewall.testing.api.ContentionBudgetSpec
-import dev.mazewall.testing.api.FaultInjectionResult
-import dev.mazewall.testing.api.IoBoundarySpec
-import dev.mazewall.testing.api.KernelFaultErrno
-import dev.mazewall.testing.api.MazewallAssertionError
-import dev.mazewall.testing.api.NonBlockingSpec
-import dev.mazewall.testing.api.SyscallFault
-import dev.mazewall.testing.api.SyscallMatchers
-import dev.mazewall.testing.api.TestProfiler
-import dev.mazewall.testing.api.ViolationRule
+import dev.mazewall.kernelhound.api.ContentionBudgetSpec
+import dev.mazewall.kernelhound.api.FaultInjectionResult
+import dev.mazewall.kernelhound.api.IoBoundarySpec
+import dev.mazewall.kernelhound.api.KernelFaultErrno
+import dev.mazewall.kernelhound.api.MazewallAssertionError
+import dev.mazewall.kernelhound.api.NonBlockingSpec
+import dev.mazewall.kernelhound.api.SyscallFault
+import dev.mazewall.kernelhound.api.SyscallMatchers
+import dev.mazewall.kernelhound.api.KernelHound
+import dev.mazewall.kernelhound.api.ViolationRule
 import jdk.jfr.Recording
 import jdk.jfr.consumer.RecordingFile
 import java.io.IOException
@@ -289,7 +289,7 @@ private fun runUnboundEventLoopDemo(): UnboundDemoResult {
                 .build()
         val err =
             expectAssertionError("unbound event-loop file read") {
-                TestProfiler.assertNonBlockingThreads(blockedSpec) {
+                KernelHound.assertNonBlockingThreads(blockedSpec) {
                     runOnUnboundEventLoopThread(tempFile)
                 }
             }
@@ -317,7 +317,7 @@ private fun runUnboundEventLoopDemo(): UnboundDemoResult {
                 .includeUnboundMatchingThreads(true)
                 .allowBlockingCallsInside(LegacyConfigReader::class.java, "readDiskConfig")
                 .build()
-        TestProfiler.assertNonBlockingThreads(allowlistedSpec) {
+        KernelHound.assertNonBlockingThreads(allowlistedSpec) {
             runOnUnboundEventLoopThread(tempFile)
         }
         return UnboundDemoResult(
@@ -415,7 +415,7 @@ private fun runNativeMutexContentionDemo(): ContentionDemoResult =
                     .maxFutexWaits(CONTENTION_MAX_FUTEX_WAITS)
                     .build()
             val cleanResult =
-                TestProfiler.assertContentionBudget(cleanSpec) { workerIndex ->
+                KernelHound.assertContentionBudget(cleanSpec) { workerIndex ->
                     holdMutexAndSpin(workerMutexes[workerIndex], UNCONTENDED_HOLD_NANOS)
                 } ?: error("Expected live Linux seccomp_unotify support")
             check(cleanResult.futexWaitCount <= CONTENTION_MAX_FUTEX_WAITS) {
@@ -459,7 +459,7 @@ private fun captureContendedMutexWithJfr(
     val run: () -> MazewallAssertionError = {
         expectAssertionError("contended pthread_mutex_lock") {
             val _ =
-                TestProfiler.assertContentionBudget(spec) { _ ->
+                KernelHound.assertContentionBudget(spec) { _ ->
                     holdMutexAndSpin(sharedMutex, CONTENDED_HOLD_NANOS)
                 }
         }
@@ -555,7 +555,7 @@ private fun runSendfileAssertion(
         SocketChannel.open().use { sock ->
             sock.connect(InetSocketAddress(loopback, port))
             expectAssertionError("FileChannel.transferTo(socket)") {
-                TestProfiler.assertIoBoundary(spec) {
+                KernelHound.assertIoBoundary(spec) {
                     val _ = inChannel.transferTo(0L, payloadSize, sock)
                 }
             }
@@ -568,7 +568,7 @@ private fun runMmapAssertion(
     payloadSize: Long,
 ): MazewallAssertionError =
     expectAssertionError("file-backed mmap(2)") {
-        TestProfiler.assertIoBoundary(spec) {
+        KernelHound.assertIoBoundary(spec) {
             FileChannel.open(sourceFile, StandardOpenOption.READ).use { channel ->
                 val _ = channel.map(FileChannel.MapMode.READ_ONLY, 0L, payloadSize)
             }
@@ -637,7 +637,7 @@ private fun runBuggyAtomicWriter(
     try {
         val err =
             expectAssertionError("buggy atomic writer FD_LEAK_DETECTED") {
-                TestProfiler.assertIoBoundary(ioSpec) {
+                KernelHound.assertIoBoundary(ioSpec) {
                     val channel = FileChannel.open(buggyTmp, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
                     leakedChannel = channel
                     val _ = invokeWriteWithExpectedEnospc(channel, fault)
@@ -658,7 +658,7 @@ private fun runCrashSafeAtomicWriter(
 ): Pair<String, Int> {
     var injectedSyscall = ""
     var injectedErrno = 0
-    TestProfiler.assertIoBoundary(ioSpec) {
+    KernelHound.assertIoBoundary(ioSpec) {
         try {
             FileChannel.open(safeTmp, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { channel ->
                 val result = invokeWriteWithExpectedEnospc(channel, fault)
@@ -687,7 +687,7 @@ private fun invokeWriteWithExpectedEnospc(
     fault: SyscallFault,
 ): FaultInjectionResult<Boolean> {
     val result =
-        TestProfiler.withFault(fault) {
+        KernelHound.withFault(fault) {
             try {
                 TempWriter.writeAndSync(channel, CANDIDATE_PAYLOAD.toByteArray(StandardCharsets.UTF_8))
                 false
@@ -706,7 +706,7 @@ private fun invokeWriteWithExpectedEnospc(
 }
 
 /**
- * CLI outreach showcase demonstrating [TestProfiler] on four tricky OS-boundary scenarios:
+ * CLI outreach showcase demonstrating [KernelHound] on four tricky OS-boundary scenarios:
  * unbound 15-char event-loop stalls, native FFM mutex contention, sendfile/mmap blind spots,
  * and atomic temp-file crash consistency under injected `-ENOSPC`.
  */
@@ -715,7 +715,7 @@ public fun main() {
         try {
             runTrickyKernelTestingDemo()
         } finally {
-            TestProfiler.shutdown()
+            KernelHound.shutdown()
         }
     println(
         "1. UNBOUND 15-CHAR EVENT LOOP: caught ${outcome.unboundRuleCaught} on ${outcome.unboundThreadName} " +
@@ -737,5 +737,5 @@ public fun main() {
             "(syscall=${outcome.safeFaultSyscall}, errno=${outcome.safeFaultErrno}, " +
             "tmpDeleted=${outcome.safeTmpDeleted}, targetIntact=${outcome.safeTargetIntact})",
     )
-    println("CLEANUP: TestProfiler transitioned to pass-through; temp fixtures, drain server, and mutexes removed")
+    println("CLEANUP: KernelHound transitioned to pass-through; temp fixtures, drain server, and mutexes removed")
 }

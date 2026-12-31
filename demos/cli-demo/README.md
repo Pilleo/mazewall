@@ -80,9 +80,9 @@ three kernel boundaries against a real child binary under `@OptIn(MazewallExperi
 For executable JUnit assertions, run
 [SubprocessWedgeExampleTest](src/test/kotlin/demo/SubprocessWedgeExampleTest.kt).
 
-## Experimental: kernel-level testing profiler (`TestProfiler`)
+## Kernel-level testing profiler (`KernelHound`)
 
-Run the standalone `TestProfiler` CLI demos in fresh JVMs (requires Linux 5.13+
+Run the standalone `KernelHound` CLI demos in fresh JVMs (requires Linux 5.13+
 `x86_64` with `SECCOMP_RET_USER_NOTIF`, `SECCOMP_FILTER_FLAG_TSYNC`, Landlock ABI v1+,
 and `process_vm_readv` permitted; see [Testing with Mazewall](../../docs/guides/testing-with-mazewall.md)):
 
@@ -105,9 +105,9 @@ and `process_vm_readv` permitted; see [Testing with Mazewall](../../docs/guides/
   file-backed `mmap` blind-spot guard (`Tooling:` hint), and atomic `.tmp` writer crash
   consistency under injected `KernelFaultErrno.ENOSPC`.
 - **[SbobAndPortalKernelTestingExample.kt](src/main/kotlin/demo/SbobAndPortalKernelTestingExample.kt)**
-  (`runSbobAndPortalKernelTestingExample`): demonstrates `SbobTestProfiler.captureAndReconcile`
+  (`runSbobAndPortalKernelTestingExample`): demonstrates `SbobKernelHound.captureAndReconcile`
   catching an unwaived FFM `openat` blind spot (frozen Java stack + `primaryObservedCoveragePercent`)
-  and `PortalTestProfiler.assertWorkerIoBoundary` catching swallowed-`IOException` `/etc/hosts`
+  and `PortalKernelHound.assertWorkerIoBoundary` catching swallowed-`IOException` `/etc/hosts`
   and ambient sibling escapes inside `PortalLoopbackHarness`.
 - **[CrossModuleSynergyTestingExample.kt](src/main/kotlin/demo/CrossModuleSynergyTestingExample.kt)**
   (`runCrossModuleSynergyTestingExample`): demonstrates three Wave 5 synergies —

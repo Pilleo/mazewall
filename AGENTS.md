@@ -30,7 +30,7 @@ Follow **Consult → Build → Update** on every non-trivial change: read the ma
 | `SeccompNotifLoop`, `ADDFD`, `ID_VALID` TOCTOU, supervisor `connect()` | [docs/architecture/usernotif-liveness.md](docs/architecture/usernotif-liveness.md) |
 | Tier S `Profiler`, `BillOfBehavior`, Yama/ptrace, agentless overlays | [docs/architecture/profiler-usernotif.md](docs/architecture/profiler-usernotif.md) |
 | `ScopedProfiler` & transaction TCP I/O verification | [docs/architecture/scoped-sbob-profiling.md](docs/architecture/scoped-sbob-profiling.md) |
-| `TestProfiler` (`TestSupervisorDaemonMain`, `IoBoundary`, `beginIoBoundary`, `NonBlocking`, `SyscallBarrier`, `SbobTestProfiler`, `PortalTestProfiler`, blind spots) | [docs/architecture/proposal-testing-profiler.md](docs/architecture/proposal-testing-profiler.md) & [docs/guides/testing-with-mazewall.md](docs/guides/testing-with-mazewall.md) |
+| `KernelHound` (`TestSupervisorDaemonMain`, `IoBoundary`, `beginIoBoundary`, `NonBlocking`, `SyscallBarrier`, `SbobKernelHound`, `PortalKernelHound`, blind spots) | [docs/architecture/proposal-testing-profiler.md](docs/architecture/proposal-testing-profiler.md) & [docs/guides/testing-with-mazewall.md](docs/guides/testing-with-mazewall.md) |
 | `MazewallProcess` / `SealedProcessSpawner` external subprocess confinement | [enforcer/README.md](enforcer/README.md#confining-external-subprocesses-mazewallprocess-experimental) |
 | `:sbob:*` static generator, dependency X-Ray, and Spring Boot sealing | [docs/guides/sbob-xray.md](docs/guides/sbob-xray.md), [docs/guides/sbob-spring-boot.md](docs/guides/sbob-spring-boot.md), [proposal-sbob-static-generator.md](docs/architecture/proposal-sbob-static-generator.md), [proposal-sbob-dependency-xray.md](docs/architecture/proposal-sbob-dependency-xray.md), [proposal-sbob-xray-diff.md](docs/architecture/proposal-sbob-xray-diff.md) |
 | `:portals:*` broker/worker IPC, `Capability.ReadFd`, cgroups, reply caps | [docs/architecture/portals.md](docs/architecture/portals.md) |
@@ -45,7 +45,7 @@ Read the nearest module instructions before changing code:
 - [platform/AGENTS.md](platform/AGENTS.md): FFM layouts, syscall metadata, native-engine isolation.
 - [enforcer/AGENTS.md](enforcer/AGENTS.md): containment, JVM floor, Loom, Landlock, and native safety.
 - [profiler/AGENTS.md](profiler/AGENTS.md): USER_NOTIF, ptrace/Yama, and profiler protocol.
-- [testing/AGENTS.md](testing/AGENTS.md): Layer 1 `ScopedProfiler`, Layer 2 `TestProfiler`, and pre-exec Landlock test supervisor.
+- [kernelhound/AGENTS.md](kernelhound/AGENTS.md): Layer 1 `ScopedProfiler`, Layer 2 `KernelHound`, and pre-exec Landlock test supervisor.
 - [portals/runtime/AGENTS.md](portals/runtime/AGENTS.md), [portals/codegen/AGENTS.md](portals/codegen/AGENTS.md), [portals/worker/AGENTS.md](portals/worker/AGENTS.md), [portals/processor/AGENTS.md](portals/processor/AGENTS.md), and [portals/testing/AGENTS.md](portals/testing/AGENTS.md): broker/worker process isolation.
 - [sbob/AGENTS.md](sbob/AGENTS.md): static SBoB analysis, X-Ray scanning, AOT/GraalVM sealing, and runtime agent enforcement.
 

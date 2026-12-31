@@ -15,7 +15,7 @@ Auto-generated L1 boundary atlas (structural topology only). Regenerate with `./
 | Published modules | 21 | Listed in the module table below |
 | Production `main()` entrypoints | 14 | Listed in the entrypoint table below |
 | Seccomp BPF composers | 2 | `BpfFilter.kt`, `BpfRuleCompiler.kt` |
-| Landlock appliers | 8 | `ProcessLockdown.kt`, `ConfinedHelperConfinement.kt`, `SocketHelperMain.kt`, `SupervisorDaemon.kt`, `Landlock.kt`, `DaemonSecurityAttestation.kt`, `ProfilerPreparationMain.kt`, `TestSupervisorDaemonMain.kt` |
+| Landlock appliers | 8 | `ProcessLockdown.kt`, `ConfinedHelperConfinement.kt`, `SocketHelperMain.kt`, `SupervisorDaemon.kt`, `Landlock.kt`, `DaemonSecurityAttestation.kt`, `TestSupervisorDaemonMain.kt`, `ProfilerPreparationMain.kt` |
 | `*Machine.kt` state machines | 9 | `ConfinedHelperMachine.kt`, `SupervisorSessionMachine.kt`, `SeccompConnectionMachine.kt`, `UnixListenDaemonMachine.kt`, `PortalBrokerCallMachine.kt`, `PortalIsolatedLauncherSessionMachine.kt`, `PortalWorkerMachine.kt`, `TraceListenerMachine.kt`, `ProfilerSessionMachine.kt` |
 
 ## Module JPMS Exports & Dependencies
@@ -25,7 +25,7 @@ Auto-generated L1 boundary atlas (structural topology only). Regenerate with `./
 | `:platform` | 5 public, 12 qualified | — |
 | `:enforcer` | 3 public, 5 qualified | `:platform` |
 | `:profiler` | 1 public, 1 qualified | `:enforcer`, `:platform`, `:sbob:schema` |
-| `:testing` | 1 public | `:enforcer`, `:platform`, `:profiler`, `:sbob:core` |
+| `:kernelhound` | 1 public | `:enforcer`, `:platform`, `:profiler` |
 | `:portals:runtime` | 2 public, 2 qualified | `:enforcer`, `:platform` |
 | `:portals:codegen` | automatic | `:platform`, `:portals:processor`, `:portals:runtime`, `:portals:worker` |
 | `:portals:worker` | 1 public | `:enforcer`, `:platform`, `:portals:runtime` |
@@ -51,7 +51,7 @@ flowchart LR
     platform[":platform"]
     enforcer[":enforcer"]
     profiler[":profiler"]
-    testing[":testing"]
+    kernelhound[":kernelhound"]
     portals_runtime[":portals:runtime"]
     portals_codegen[":portals:codegen"]
     portals_worker[":portals:worker"]
@@ -73,10 +73,9 @@ flowchart LR
     profiler --> enforcer
     profiler --> platform
     profiler --> sbob_schema
-    testing --> enforcer
-    testing --> platform
-    testing --> profiler
-    testing --> sbob_core
+    kernelhound --> enforcer
+    kernelhound --> platform
+    kernelhound --> profiler
     portals_runtime --> enforcer
     portals_runtime --> platform
     portals_codegen --> platform
@@ -124,6 +123,7 @@ flowchart LR
 | `:enforcer` | `SocketHelperMain` | `enforcer/src/main/kotlin/dev/mazewall/enforcer/internal/supervisor/SocketHelperMain.kt` |
 | `:enforcer` | `SupervisorDaemon` | `enforcer/src/main/kotlin/dev/mazewall/enforcer/internal/supervisor/SupervisorDaemon.kt` |
 | `:enforcer` | `SealedSpawnerMain` | `enforcer/src/main/kotlin/dev/mazewall/enforcer/subprocess/SealedSpawnerMain.kt` |
+| `:kernelhound` | `TestSupervisorDaemonMain` | `kernelhound/src/main/kotlin/dev/mazewall/kernelhound/internal/testing/TestSupervisorDaemonMain.kt` |
 | `:portals:runtime` | `PortalIsolatedLauncherService` | `portals/runtime/src/main/kotlin/dev/mazewall/portal/internal/PortalIsolatedLauncherService.kt` |
 | `:portals:worker` | `PortalNativeWorkerMain` | `portals/worker/src/main/kotlin/dev/mazewall/portal/worker/PortalNativeWorkerMain.kt` |
 | `:portals:worker` | `PortalSealedSpawnerMain` | `portals/worker/src/main/kotlin/dev/mazewall/portal/worker/PortalSealedSpawnerMain.kt` |
@@ -133,4 +133,3 @@ flowchart LR
 | `:profiler` | `ProfilerPreparationMain` | `profiler/src/main/kotlin/dev/mazewall/profiler/internal/engine/ProfilerPreparationMain.kt` |
 | `:sbob:cli` | `SbobCli` | `sbob/cli/src/main/kotlin/dev/mazewall/sbob/cli/SbobCli.kt` |
 | `:sbob:core` | `JdkSinkCatalogDeriver` | `sbob/core/src/main/kotlin/dev/mazewall/sbob/core/internal/JdkSinkCatalogDeriver.kt` |
-| `:testing` | `TestSupervisorDaemonMain` | `testing/src/main/kotlin/dev/mazewall/testing/internal/testing/TestSupervisorDaemonMain.kt` |

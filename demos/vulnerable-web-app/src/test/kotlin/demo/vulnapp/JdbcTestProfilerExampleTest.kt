@@ -7,16 +7,16 @@ import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import com.zaxxer.hikari.SQLExceptionOverride
 import dev.mazewall.enforcer.api.IsolatedProcessTester
-import dev.mazewall.testing.api.BarrierReleaseOrder
-import dev.mazewall.testing.api.BarrierTimeoutException
-import dev.mazewall.testing.api.IoBoundarySpec
-import dev.mazewall.testing.api.KernelFaultErrno
-import dev.mazewall.testing.api.MazewallAssertionError
-import dev.mazewall.testing.api.SyscallBarrier
-import dev.mazewall.testing.api.SyscallFault
-import dev.mazewall.testing.api.SyscallMatchers
-import dev.mazewall.testing.api.TestProfiler
-import dev.mazewall.testing.api.ViolationRule
+import dev.mazewall.kernelhound.api.BarrierReleaseOrder
+import dev.mazewall.kernelhound.api.BarrierTimeoutException
+import dev.mazewall.kernelhound.api.IoBoundarySpec
+import dev.mazewall.kernelhound.api.KernelFaultErrno
+import dev.mazewall.kernelhound.api.KernelHound
+import dev.mazewall.kernelhound.api.MazewallAssertionError
+import dev.mazewall.kernelhound.api.SyscallBarrier
+import dev.mazewall.kernelhound.api.SyscallFault
+import dev.mazewall.kernelhound.api.SyscallMatchers
+import dev.mazewall.kernelhound.api.ViolationRule
 import org.h2.tools.Server
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
@@ -50,10 +50,10 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * Real JDBC + HikariCP + Spring [TransactionTemplate] + H2 TCP server showcase for [TestProfiler].
+ * Real JDBC + HikariCP + Spring [TransactionTemplate] + H2 TCP server showcase for [KernelHound].
  *
  * Copy-pasteable guide covering:
- * - Once-per-suite [TestProfiler.wrap] and [TestProfiler.wrapThreadFactory] scope propagation (no manual `enterTask`).
+ * - Once-per-suite [KernelHound.wrap] and [KernelHound.wrapThreadFactory] scope propagation (no manual `enterTask`).
  * - Clean and dirty Spring transactions (mid-TX HTTP + post-commit orphaned disk write).
  * - Unsafe cross-thread sharing of a single checked-out JDBC `Connection` on a virtual thread.
  * - Hidden `PROPAGATION_REQUIRES_NEW` 2nd-socket checkout caught by [IoBoundarySpec.Builder.maxActiveDbSockets].
@@ -69,7 +69,7 @@ import kotlin.test.assertTrue
 class JdbcTestProfilerExampleTest {
     @Test
     fun `real JDBC Spring transactions verify IoBoundary shared Connection lost updates and pool starvation`() {
-        assumeTrue(TestProfiler.isUserNotifSupported(), "Requires Linux SECCOMP_RET_USER_NOTIF support")
+        assumeTrue(KernelHound.isUserNotifSupported(), "Requires Linux SECCOMP_RET_USER_NOTIF support")
         IsolatedProcessTester.runIsolatedMethod(javaClass.name, "jdbcShowcaseBody")
     }
 
@@ -85,9 +85,9 @@ class JdbcTestProfilerExampleTest {
         val hikari = createPool(jdbcUrl, maxPoolSize = 4, minIdle = 2)
         val singleConnPool = createPool(jdbcUrl, maxPoolSize = 1, minIdle = 1)
         // Wrap reusable executors and virtual-thread factories once per suite for automatic dynamic scope propagation.
-        val asyncPool = TestProfiler.wrap(Executors.newFixedThreadPool(2))
-        val sequentialPool = TestProfiler.wrap(Executors.newVirtualThreadPerTaskExecutor())
-        val virtualThreadFactory = TestProfiler.wrapThreadFactory(Thread.ofVirtual().factory())
+        val asyncPool = KernelHound.wrap(Executors.newFixedThreadPool(2))
+        val sequentialPool = KernelHound.wrap(Executors.newVirtualThreadPerTaskExecutor())
+        val virtualThreadFactory = KernelHound.wrapThreadFactory(Thread.ofVirtual().factory())
         val racePool = Executors.newFixedThreadPool(2)
         val orphanFile = Files.createTempFile("mazewall-jdbc-orphan-", ".tmp")
 
@@ -135,7 +135,7 @@ class JdbcTestProfilerExampleTest {
             closeIgnoringException { h2Server.stop() }
             closeIgnoringException { Files.deleteIfExists(orphanFile) }
             // IsolatedTestRunner exits via System.exit(0) without a JUnit LauncherSession/TestPlan,
-            // so omitting manual TestProfiler.shutdown() here exercises the JVM shutdown-hook fallback.
+            // so omitting manual KernelHound.shutdown() here exercises the JVM shutdown-hook fallback.
             // Automatic TestProfilerTestPlanCleanupListener teardown is covered by TestProfilerMultiClassReuseKernelTest.
         }
     }
@@ -157,7 +157,7 @@ class JdbcTestProfilerExampleTest {
                 .forbidOrphanedAsyncIo(true)
                 .maxDbRoundtrips(12)
                 .build()
-        TestProfiler.assertIoBoundary(cleanSpec) {
+        KernelHound.assertIoBoundary(cleanSpec) {
             txRequired.executeWithoutResult {
                 jdbc.update("INSERT INTO orders(id, item) VALUES (?, ?)", 1, "clean-order")
             }
@@ -187,7 +187,7 @@ class JdbcTestProfilerExampleTest {
         val orphanDone = CompletableFuture<Void>()
         val err =
             assertFailsWith<MazewallAssertionError> {
-                TestProfiler.assertIoBoundary(dirtySpec) {
+                KernelHound.assertIoBoundary(dirtySpec) {
                     try {
                         executeDirtyTxWithOrphan(txRequired, jdbc, httpClient, httpUri, asyncPool, txReturned, orphanFile, orphanDone)
                     } finally {
@@ -225,7 +225,7 @@ class JdbcTestProfilerExampleTest {
                 .build()
         val err =
             assertFailsWith<MazewallAssertionError> {
-                TestProfiler.assertIoBoundary(sharingSpec) {
+                KernelHound.assertIoBoundary(sharingSpec) {
                     hikari.connection.use { sharedConn ->
                         sharedConn.createStatement().use { stmt ->
                             stmt.executeQuery("SELECT 1").use { rs -> assertTrue(rs.next()) }
@@ -270,7 +270,7 @@ class JdbcTestProfilerExampleTest {
                 .build()
         val err =
             assertFailsWith<MazewallAssertionError> {
-                TestProfiler.assertIoBoundary(singleSocketSpec) {
+                KernelHound.assertIoBoundary(singleSocketSpec) {
                     txRequired.executeWithoutResult {
                         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM wallets", Int::class.java))
                         txRequiresNew.executeWithoutResult {
@@ -302,7 +302,7 @@ class JdbcTestProfilerExampleTest {
                 .dbPorts(setOf(dbPort))
                 .forbidConcurrentFdSharing(true)
                 .build()
-        TestProfiler.assertIoBoundary(reuseSpec) {
+        KernelHound.assertIoBoundary(reuseSpec) {
             val firstThreadId =
                 sequentialPool
                     .submit<Long> {
@@ -350,7 +350,7 @@ class JdbcTestProfilerExampleTest {
                     .staggerDelay(Duration.ofMillis(10L))
                     .build()
             val results =
-                TestProfiler.withBarrier(barrier) {
+                KernelHound.withBarrier(barrier) {
                     val f1 = racePool.submit<Boolean> { withdrawWallet(txRequired, jdbc, amount = 80) }
                     val f2 = racePool.submit<Boolean> { withdrawWallet(txRequired, jdbc, amount = 80) }
                     listOf(f1.get(5L, TimeUnit.SECONDS), f2.get(5L, TimeUnit.SECONDS))
@@ -379,7 +379,7 @@ class JdbcTestProfilerExampleTest {
                 .build()
         val timeout =
             assertFailsWith<BarrierTimeoutException> {
-                TestProfiler.withBarrier(barrier) {
+                KernelHound.withBarrier(barrier) {
                     val f1 = racePool.submit<Boolean> { withdrawWallet(singleTxTemplate, singleJdbc, amount = 80) }
                     val f2 = racePool.submit<Boolean> { withdrawWallet(singleTxTemplate, singleJdbc, amount = 80) }
                     listOf(f1.get(5L, TimeUnit.SECONDS), f2.get(5L, TimeUnit.SECONDS))
@@ -423,12 +423,12 @@ class JdbcTestProfilerExampleTest {
                 .errno(KernelFaultErrno.ECONNRESET)
                 .maxInjections(1)
                 .build()
-        TestProfiler.assertIoBoundary(ioSpec) {
+        KernelHound.assertIoBoundary(ioSpec) {
             // Confirm pooled connection is warm so -ECONNRESET faults writeWalletBalance's CommandRemote write
             // (SESSION_PREPARE_READ_PARAMS2 / COMMAND_EXECUTE_UPDATE), not TCP connect/handshake.
             assertEquals(100, jdbc.queryForObject("SELECT balance FROM wallets WHERE id = 1", Int::class.java))
             val faultResult =
-                TestProfiler.withFault(fault) {
+                KernelHound.withFault(fault) {
                     executeWithdrawWithSingleRetry(txRequired, jdbc, amount = 30)
                 } ?: error("Expected live Linux seccomp_unotify support")
             assertTrue(faultResult.value, "Expected retry attempt to succeed after transient ECONNRESET")

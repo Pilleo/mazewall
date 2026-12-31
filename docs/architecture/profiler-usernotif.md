@@ -44,8 +44,8 @@ last_verified: 2026-12-29
 
 ## Scoped SBoB Profiling (`ScopedProfiler` / `ScopedBillOfBehavior`)
 
-- Experimental `@MazewallExperimental` + `@ApiStatus.Experimental` multi-window Layer 1 verification lives inside `:profiler` (`dev.mazewall.profiler.api`).
-- Uses fail-closed `TCP_INFO` 216-byte `<linux/tcp.h>` prefix conservation keyed by `(SO_COOKIE, st_ino)` with double-`fstat` `(st_dev, st_ino)` stability checks, `VanishedSocketPolicy.FAIL_CLOSED` by default, and optional slow-path `jdk.jfr` attribution fenced by `dev.mazewall.ScopeFence`. Experimental Layer 2 (`TestProfiler`, `seccomp_unotify` test assertions) is documented in [proposal-testing-profiler.md](proposal-testing-profiler.md) and [Testing with Mazewall](../guides/testing-with-mazewall.md). See [scoped-sbob-profiling.md](scoped-sbob-profiling.md).
+- Graduated multi-window Layer 1 verification lives in `:kernelhound` (`dev.mazewall.kernelhound.api`, no `@MazewallExperimental` opt-in).
+- Uses fail-closed `TCP_INFO` 216-byte `<linux/tcp.h>` prefix conservation keyed by `(SO_COOKIE, st_ino)` with double-`fstat` `(st_dev, st_ino)` stability checks, `VanishedSocketPolicy.FAIL_CLOSED` by default, and optional slow-path `jdk.jfr` attribution fenced by `dev.mazewall.ScopeFence`. Layer 2 (`KernelHound`, `seccomp_unotify` test assertions) is documented in [proposal-testing-profiler.md](proposal-testing-profiler.md) and [Testing with Mazewall](../guides/testing-with-mazewall.md). See [scoped-sbob-profiling.md](scoped-sbob-profiling.md).
 
 ## Upstream Status
 

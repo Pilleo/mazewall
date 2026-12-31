@@ -88,10 +88,10 @@ object SupportedApiSurfacePolicy {
                     "dev/mazewall/ffi/",
                     "dev/mazewall/seccomp/",
                 ),
-            "testing/api/testing.api" to
+            "kernelhound/api/kernelhound.api" to
                 listOf(
-                    "dev/mazewall/testing/internal/",
-                    "dev/mazewall/testing/ffi/",
+                    "dev/mazewall/kernelhound/internal/",
+                    "dev/mazewall/kernelhound/ffi/",
                     "dev/mazewall/profiler/internal/",
                     "dev/mazewall/profiler/ffi/",
                     "dev/mazewall/portal/internal/",

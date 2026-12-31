@@ -95,9 +95,9 @@ The profiler handles all of this by observing the actual execution.
 
 ---
 
-## Layer 1 (`ScopedProfiler`) & Layer 2 (`TestProfiler`)
+## Layer 1 (`ScopedProfiler`) & Layer 2 (`KernelHound`)
 
-OS-boundary test verification APIs (`ScopedProfiler` and `TestProfiler`, including `TestSupervisorDaemonMain --fd3`) live in the `:testing` module (`dev.mazewall:testing`). See [testing/README.md](../testing/README.md) and [Testing with Mazewall](../docs/guides/testing-with-mazewall.md).
+OS-boundary test verification APIs (`ScopedProfiler` and `KernelHound`, including `TestSupervisorDaemonMain --fd3`) live in the `:kernelhound` module (`dev.mazewall:kernelhound`). See [kernelhound/README.md](../kernelhound/README.md) and [Testing with Mazewall](../docs/guides/testing-with-mazewall.md).
 
 ---
 
@@ -185,7 +185,7 @@ For detailed design and lifecycle rules, see [docs/architecture/profiler-usernot
 - **`DescendantStrace` / `StraceCollector`**: Internal child-JVM `strace -f` tooling (`src/tooling`) for floor dumps (traces `file,network,io_uring_setup,io_uring_enter,io_uring_register` with streaming parsing). Not part of the runtime JAR or operator API.
 - **`BobCompiler` / `BillOfBehavior`**: Deduplicates raw high-frequency syscall streams and compiles the structured behavioral contract.
 
-Layer 1 `ScopedProfiler` and Layer 2 `TestProfiler` live in `:testing` ([testing/README.md](../testing/README.md)). For the critical ACK loop architecture and deadlock prevention rules, see [docs/architecture/usernotif-liveness.md](../docs/architecture/usernotif-liveness.md) and [docs/architecture/overview.md](../docs/architecture/overview.md).
+Layer 1 `ScopedProfiler` and Layer 2 `KernelHound` live in `:kernelhound` ([kernelhound/README.md](../kernelhound/README.md)). For the critical ACK loop architecture and deadlock prevention rules, see [docs/architecture/usernotif-liveness.md](../docs/architecture/usernotif-liveness.md) and [docs/architecture/overview.md](../docs/architecture/overview.md).
 
 ---
 

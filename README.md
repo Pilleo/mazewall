@@ -17,8 +17,8 @@ See the [preview scope and compatibility policy](STABILITY.md).
 | A document-processing plugin needs a separate address space and OS identity to keep host credentials out of reach. | Use a process Portal: direct `PortalRuntime.builder(...)` or codegen-free `RawPortal.builder(...)` with `PortalClasspath` runs on **Linux 5.13+** (Landlock ABI v1+). For dedicated OS UID/GID + namespace isolation, use the optional **Linux 7.0+ / ABI v8** root daemon ([dedicated-identity deployment](docs/guides/portal-service-isolation.md#dedicated-identity-launcher-preview)). |
 | You need to learn which files or syscalls a trusted workload uses before writing a policy. | Profile representative runs in a disposable test JVM. Review coverage and warnings, then independently review and test the policy before enforcement. See the [Profiler quickstart](#quickstart-profile-a-workload-in-tests). |
 | A Spring Boot 4.2+ AOT application needs an offline, sealed static capability ceiling with `-javaagent` Stage K0 + Stage K1 ratchet and explicit scoped enclaves. | Use the `dev.mazewall.sbob` Gradle plugin, `:sbob:agent`, and `:sbob:spring-boot`. See the [SBoB for Spring Boot guide](docs/guides/sbob-spring-boot.md). |
-| You want CI tests to catch leaked HTTP/gRPC calls, synchronous dual-writes, or 2nd HikariCP sockets inside DB transactions. | Use [`ScopedProfiler`](#quickstart-verify-transaction-tcp-io-scopedbillofbehavior-experimental) (`ScopedProfiler.capture`, `@MazewallExperimental`). Zero `-javaagent`; works under container `RuntimeDefault` seccomp. |
-| You want CI tests to catch external I/O, DNS/disk leaks, native carrier stalls (FFM/JNI), orphaned async writes, check-then-act races, or hidden C++/lock `futex` contention. | Use [`TestProfiler`](docs/guides/testing-with-mazewall.md) (`@MazewallExperimental`, Layer 2 `seccomp_unotify`). See the [Testing with Mazewall guide](docs/guides/testing-with-mazewall.md). |
+| You want CI tests to catch leaked HTTP/gRPC calls, synchronous dual-writes, or 2nd HikariCP sockets inside DB transactions. | Use [`ScopedProfiler`](#quickstart-verify-transaction-tcp-io-scopedbillofbehavior) (`ScopedProfiler.capture`, graduated core; `@MazewallExperimental` applies only to optional `SbobKernelHound`/`PortalKernelHound`). Zero `-javaagent`; works under container `RuntimeDefault` seccomp. |
+| You want CI tests to catch external I/O, DNS/disk leaks, native carrier stalls (FFM/JNI), orphaned async writes, check-then-act races, or hidden C++/lock `futex` contention. | Use [`KernelHound`](docs/guides/testing-with-mazewall.md) (Layer 2 `seccomp_unotify`). See the [Testing with Mazewall guide](docs/guides/testing-with-mazewall.md). |
 | You want to inspect what OS capabilities JARs, class directories, rootfs trees, or OCI/Docker images can invoke — compare candidate libraries side by side, or block capability escalations in CI PRs — completely offline on any OS. | Use the [SBoB X-Ray guide](docs/guides/sbob-xray.md) and [60-second X-Ray quickstart](#quickstart-audit-a-jar-image-or-maven-library-in-60-seconds-sbob-xray) (`sbob xray app.jar`, `--sarif-out`, `--gav` comparison, `sbob xray-diff`, Gradle `xraySbob` / `xrayDiffSbob` / `xrayCompareSbob` / `xrayAggregate`, Maven `sbob-maven-plugin`, and turnkey [`.github/actions/sbob-xray/action.yml`](.github/actions/sbob-xray/action.yml)). |
 
 Owned workers share the host heap and the process descriptor table. Landlock
@@ -184,16 +184,17 @@ fun profileInTests(workload: () -> Unit) {
 Review coverage and warnings before using the report to design a policy.
 See the [Profiler guide](profiler/README.md#quick-start).
 
-## Quickstart: Verify transaction TCP I/O (`ScopedBillOfBehavior`, experimental)
+## Quickstart: Verify transaction TCP I/O (`ScopedBillOfBehavior`)
 
 Database `ROLLBACK` only undoes SQL changes on one connection. `ScopedProfiler`
 verifies what TCP traffic crossed the Linux OS boundary during a test block using
 `TCP_INFO` byte conservation (works under Docker/K8s/GHA `RuntimeDefault` seccomp
 without `seccomp(2)` or `ptrace(2)`).
 
-Requires `--enable-native-access=dev.mazewall.platform` on modular JDK 25+ runs, and
-`@OptIn(MazewallExperimental::class)` from Kotlin. Observations are JVM-wide across
-`/proc/self/fd`; serialize parallel tests with `@ResourceLock`.
+Requires `--enable-native-access=dev.mazewall.platform` on modular JDK 25+ runs. Core
+`ScopedProfiler` and `KernelHound` APIs require no `@OptIn`; `@MazewallExperimental`
+applies only to optional `SbobKernelHound` and `PortalKernelHound` bridges. Observations
+are JVM-wide across `/proc/self/fd`; serialize parallel tests with `@ResourceLock`.
 
 ```java
 @Test
@@ -225,8 +226,8 @@ For Layer 2 kernel-level test assertions beyond Layer 1 TCP (DNS/disk hygiene, o
 
 Mazewall dogfoods `ScopedProfiler` inside its own verification suites:
 
-- [ScopedBillOfBehaviorTcpOnlyKernelTest.kt](testing/src/freshJvmTest/kotlin/dev/mazewall/testing/ScopedBillOfBehaviorTcpOnlyKernelTest.kt) — verifies warm keep-alive transfers, raw FFM `write(2)` (`NativeOrUnmatched`), 2nd-socket detection, vanished sockets (`FAIL_CLOSED` vs `JFR_DISAMBIGUATED`), opt-in ephemeral JFR detection, and zero JFR temp dumps on clean scopes.
-- [ScopedFdHygieneFreshJvmTest.kt](testing/src/freshJvmTest/kotlin/dev/mazewall/testing/ScopedFdHygieneFreshJvmTest.kt) — asserts zero leaked `/proc/self/fd` `(st_dev, st_ino)` descriptors across aborted scopes, JFR dumps, and `MazewallProcess` completions, timeouts, and spawn failures.
+- [ScopedBillOfBehaviorTcpOnlyKernelTest.kt](kernelhound/src/freshJvmTest/kotlin/dev/mazewall/kernelhound/ScopedBillOfBehaviorTcpOnlyKernelTest.kt) — verifies warm keep-alive transfers, raw FFM `write(2)` (`NativeOrUnmatched`), 2nd-socket detection, vanished sockets (`FAIL_CLOSED` vs `JFR_DISAMBIGUATED`), opt-in ephemeral JFR detection, and zero JFR temp dumps on clean scopes.
+- [ScopedFdHygieneFreshJvmTest.kt](kernelhound/src/freshJvmTest/kotlin/dev/mazewall/kernelhound/ScopedFdHygieneFreshJvmTest.kt) — asserts zero leaked `/proc/self/fd` `(st_dev, st_ino)` descriptors across aborted scopes, JFR dumps, and `MazewallProcess` completions, timeouts, and spawn failures.
 - [ScopedTransactionGuardIntegrationTest.kt](demos/vulnerable-web-app/src/test/kotlin/demo/vulnapp/ScopedTransactionGuardIntegrationTest.kt) — real HikariCP + TCP H2 + Spring `TransactionExecutionListener` catching warm mid-TX HTTP leaks, dirty rollback leaks, and `REQUIRES_NEW` 2nd-socket checkouts.
 
 ## Experimental containment and integrations
@@ -537,7 +538,7 @@ and regression checks.
 | `:platform` | Linux UAPI FFM layouts, native downcalls, owned `FileDescriptor` lifecycle, and socket/daemon transport | Internal ABI boundary (`dev.mazewall.platform`) |
 | `:enforcer` | Process lockdown, worker containment, Landlock, `MazewallProcess`, and `USER_NOTIF` supervision | Process lockdown & SBOB projection in preview; worker/`MazewallProcess` experimental |
 | `:profiler` | Developer tool — profiles workloads via `USER_NOTIF` and exports SBOB v0.4.0 YAML / policy DSL | Synchronous profiling in preview; generated policies require validation |
-| `:testing` | Experimental OS-boundary test assertions — `ScopedProfiler`, `TestProfiler`, `SbobTestProfiler`, and optional `PortalTestProfiler` (`requires static dev.mazewall.portal.testing`) | Experimental (`@MazewallExperimental`) |
+| `:kernelhound` | OS-boundary test assertions — `ScopedProfiler`, `KernelHound`, optional `SbobKernelHound` (`requires static dev.mazewall.sbob.core`, `dev.mazewall.sbob.schema`), and optional `PortalKernelHound` (`requires static dev.mazewall.portal.testing`) | Graduated core / Experimental optional bridges (`SbobKernelHound`, `PortalKernelHound`) |
 | `:portals:runtime`, `:portals:worker`, `:portals:codegen`, `:portals:testing` | Out-of-process worker isolation over framed `AF_UNIX` RPC, `SCM_RIGHTS` read FDs, Gradle/KotlinPoet stubs, and in-memory `PortalLoopbackHarness` | Experimental OS-process isolation (**Linux 5.13+** direct Portals / `RawPortal`; optional **Linux 7.0+ / ABI v8** root daemon) |
 | `:sbob:annotations`, `:sbob:schema`, `:sbob:core`, `:sbob:adapters`, `:sbob:graalvm-feature`, `:sbob:cli`, `:sbob:gradle-plugin`, `:sbob:maven-plugin`, `:sbob:runtime`, `:sbob:agent`, `:sbob:spring-boot`, `:sbob:micronaut` | Offline static AOT / GraalVM SBoB analysis & sealing, cross-platform `sbob xray` / `sbob xray-compare` / `sbob xray-diff` / `sbob xray-aggregate` (`:sbob:cli`), Gradle `xraySbob` / `xrayDiffSbob` / `xrayCompareSbob` / `xrayAggregate` (`:sbob:gradle-plugin`), JDK 17+ Maven `sbob:xray` / `sbob:xray-diff` / `sbob:xray-compare` / `sbob:xray-aggregate` (`:sbob:maven-plugin`), `-javaagent` Stage K0 guard, and Stage K1 ratchet + explicit enclaves | Preview (`sbob xray` / `sbob xray-compare` / `sbob xray-diff` / `sbob xray-aggregate` / Gradle & Maven X-Ray plugins cross-platform offline; `W2` path-scoped Stage K1 locked to Linux 7.0+ ABI v8+ `TSYNC`) |
 | `:demos:sbob-demo` | 5-act end-to-end SBoB showcase | 🚫 Demo only |

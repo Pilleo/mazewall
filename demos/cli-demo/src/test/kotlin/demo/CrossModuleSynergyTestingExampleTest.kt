@@ -4,9 +4,9 @@ package demo
 
 import dev.mazewall.enforcer.api.MazewallExperimental
 import dev.mazewall.portal.testing.PortalLoopbackHarness
-import dev.mazewall.testing.api.PortalTestProfiler
-import dev.mazewall.testing.api.SyscallMatchers
-import dev.mazewall.testing.api.ViolationRule
+import dev.mazewall.kernelhound.api.PortalKernelHound
+import dev.mazewall.kernelhound.api.SyscallMatchers
+import dev.mazewall.kernelhound.api.ViolationRule
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.charset.StandardCharsets
@@ -61,19 +61,19 @@ class CrossModuleSynergyTestingExampleTest {
     }
 
     @Test
-    fun `PortalTestProfiler wrapCallback and loopback fixture work without installing seccomp`(
+    fun `PortalKernelHound wrapCallback and loopback fixture work without installing seccomp`(
         @TempDir tempDir: Path,
     ) {
         val granted = tempDir.resolve("granted.txt")
         Files.writeString(granted, "unit-grant", StandardCharsets.UTF_8)
         val wrapped =
-            PortalTestProfiler.wrapCallback(
+            PortalKernelHound.wrapCallback(
                 SynergyCatalogCallback::class.java,
                 SynergyCatalogCallback { rel -> "entry:$rel" },
             )
         assertEquals("entry:item.txt", wrapped.readEntry("item.txt"))
         assertFailsWith<IllegalArgumentException> {
-            PortalTestProfiler.wrapCallback(String::class.java, "not-an-interface")
+            PortalKernelHound.wrapCallback(String::class.java, "not-an-interface")
         }
         PortalLoopbackHarness.open(SynergyPortalContract::class.java, SynergyPortalWorker()).use { harness ->
             harness.openReadOnly(granted).use { grant ->

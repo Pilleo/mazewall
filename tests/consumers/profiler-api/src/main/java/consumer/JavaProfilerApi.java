@@ -8,30 +8,30 @@ import dev.mazewall.profiler.api.MazewallProfiler;
 import dev.mazewall.profiler.api.ProfiledExecutor;
 import dev.mazewall.profiler.api.ProfilingResult;
 import dev.mazewall.sbob.schema.JvmEffect;
-import dev.mazewall.testing.api.BarrierTimeoutException;
-import dev.mazewall.testing.api.ContentionBudgetResult;
-import dev.mazewall.testing.api.ContentionBudgetSpec;
-import dev.mazewall.testing.api.FaultInjectionArrival;
-import dev.mazewall.testing.api.FaultInjectionResult;
-import dev.mazewall.testing.api.FaultNotTriggeredException;
-import dev.mazewall.testing.api.IoBoundaryHandle;
-import dev.mazewall.testing.api.IoBoundarySpec;
-import dev.mazewall.testing.api.KernelFaultErrno;
-import dev.mazewall.testing.api.MazewallAssertionError;
-import dev.mazewall.testing.api.NonBlockingSpec;
-import dev.mazewall.testing.api.OnUnsupportedPlatform;
-import dev.mazewall.testing.api.ProfilerAssertionError;
-import dev.mazewall.testing.api.SbobAssertionError;
-import dev.mazewall.testing.api.SbobEscapeAssertionError;
-import dev.mazewall.testing.api.SbobTestProfiler;
-import dev.mazewall.testing.api.ScopedBillOfBehavior;
-import dev.mazewall.testing.api.ScopedCaptureResult;
-import dev.mazewall.testing.api.ScopedProfiler;
-import dev.mazewall.testing.api.SyscallBarrier;
-import dev.mazewall.testing.api.SyscallFault;
-import dev.mazewall.testing.api.SyscallMatcher;
-import dev.mazewall.testing.api.SyscallMatchers;
-import dev.mazewall.testing.api.TestProfiler;
+import dev.mazewall.kernelhound.api.BarrierTimeoutException;
+import dev.mazewall.kernelhound.api.ContentionBudgetResult;
+import dev.mazewall.kernelhound.api.ContentionBudgetSpec;
+import dev.mazewall.kernelhound.api.FaultInjectionArrival;
+import dev.mazewall.kernelhound.api.FaultInjectionResult;
+import dev.mazewall.kernelhound.api.FaultNotTriggeredException;
+import dev.mazewall.kernelhound.api.IoBoundaryHandle;
+import dev.mazewall.kernelhound.api.IoBoundarySpec;
+import dev.mazewall.kernelhound.api.KernelFaultErrno;
+import dev.mazewall.kernelhound.api.MazewallAssertionError;
+import dev.mazewall.kernelhound.api.NonBlockingSpec;
+import dev.mazewall.kernelhound.api.OnUnsupportedPlatform;
+import dev.mazewall.kernelhound.api.ProfilerAssertionError;
+import dev.mazewall.kernelhound.api.SbobAssertionError;
+import dev.mazewall.kernelhound.api.SbobEscapeAssertionError;
+import dev.mazewall.kernelhound.api.SbobKernelHound;
+import dev.mazewall.kernelhound.api.ScopedBillOfBehavior;
+import dev.mazewall.kernelhound.api.ScopedCaptureResult;
+import dev.mazewall.kernelhound.api.ScopedProfiler;
+import dev.mazewall.kernelhound.api.SyscallBarrier;
+import dev.mazewall.kernelhound.api.SyscallFault;
+import dev.mazewall.kernelhound.api.SyscallMatcher;
+import dev.mazewall.kernelhound.api.SyscallMatchers;
+import dev.mazewall.kernelhound.api.KernelHound;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.List;
@@ -91,16 +91,18 @@ final class JavaProfilerApi {
     static String classifyAssertionError(ProfilerAssertionError error) {
         return switch (error) {
             case SbobAssertionError ignored -> "sbob";
-            case SbobEscapeAssertionError escape ->
-                "sbob-escape:" + escape.getReport().getOutOfModelEscapes().size();
             case MazewallAssertionError ignored -> "mazewall";
             case BarrierTimeoutException ignored -> "barrier-timeout";
             case FaultNotTriggeredException ignored -> "fault-not-triggered";
         };
     }
 
+    static String describeSbobEscape(SbobEscapeAssertionError escape) {
+        return "sbob-escape:" + escape.getReport().getOutOfModelEscapes().size();
+    }
+
     static IoBoundarySpec probeSbobSpec() {
-        return SbobTestProfiler.specFromAllowedEffects(
+        return SbobKernelHound.specFromAllowedEffects(
                 Set.of(JvmEffect.JVM_EFFECT_FS_READ),
                 builder -> builder
                         .scopeName("consumer-sbob")
@@ -116,26 +118,26 @@ final class JavaProfilerApi {
                 .allowReadOnlyPathPrefixes(List.of("/opt/config"))
                 .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
                 .build();
-        TestProfiler.assertIoBoundary(spec, () -> {
+        KernelHound.assertIoBoundary(spec, () -> {
             if (Boolean.FALSE) {
                 throw new IOException("checked");
             }
         });
-        try (IoBoundaryHandle handle = TestProfiler.beginIoBoundary(spec)) {
+        try (IoBoundaryHandle handle = KernelHound.beginIoBoundary(spec)) {
             if (handle.getScopeId() > 0L && !handle.isSkipped()) {
                 handle.end();
             } else {
                 handle.abort();
             }
         }
-        try (IoBoundaryHandle configured = TestProfiler.beginIoBoundary(builder -> builder
+        try (IoBoundaryHandle configured = KernelHound.beginIoBoundary(builder -> builder
                 .scopeName("consumer-io-configured")
                 .allowReadOnlyPathPrefixes("/opt/data")
                 .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS))) {
             configured.abort();
         }
-        TestProfiler.resetToIdle();
-        return TestProfiler.assertIoBoundaryValue(spec, () -> "ok");
+        KernelHound.resetToIdle();
+        return KernelHound.assertIoBoundaryValue(spec, () -> "ok");
     }
 
     static String probeNonBlocking() throws Exception {
@@ -146,12 +148,12 @@ final class JavaProfilerApi {
                 .allowBlockingCallsInside("consumer.JavaProfilerApi", "probeNonBlocking")
                 .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
                 .build();
-        TestProfiler.assertNonBlockingThreads(spec, () -> {
+        KernelHound.assertNonBlockingThreads(spec, () -> {
             if (Boolean.FALSE) {
                 throw new IOException("checked");
             }
         });
-        return TestProfiler.assertNonBlockingThreadsValue(spec, () -> "ok");
+        return KernelHound.assertNonBlockingThreadsValue(spec, () -> "ok");
     }
 
     static boolean probeBarrierAndFault() throws Exception {
@@ -159,8 +161,8 @@ final class JavaProfilerApi {
                 2,
                 Duration.ofSeconds(1),
                 SyscallMatchers.socketWriteFromStack(5432, "consumer.JavaProfilerApi", "probeBarrierAndFault"));
-        String barrierValue = TestProfiler.withBarrier(barrier, () -> "ok");
-        TestProfiler.withBarrierVoid(barrier, () -> {
+        String barrierValue = KernelHound.withBarrier(barrier, () -> "ok");
+        KernelHound.withBarrierVoid(barrier, () -> {
             if (Boolean.FALSE) {
                 throw new IOException("checked");
             }
@@ -191,9 +193,9 @@ final class JavaProfilerApi {
                 true,
                 true,
                 OnUnsupportedPlatform.SKIP_ALWAYS);
-        FaultInjectionResult<String> result = TestProfiler.withFault(fileFault, () -> "ok");
-        List<FaultInjectionArrival> rawArrivals = TestProfiler.withFaultVoid(rawFault, () -> {});
-        List<FaultInjectionArrival> arrivals = TestProfiler.withFaultVoid(openFault, () -> {
+        FaultInjectionResult<String> result = KernelHound.withFault(fileFault, () -> "ok");
+        List<FaultInjectionArrival> rawArrivals = KernelHound.withFaultVoid(rawFault, () -> {});
+        List<FaultInjectionArrival> arrivals = KernelHound.withFaultVoid(openFault, () -> {
             if (Boolean.FALSE) {
                 throw new IOException("checked");
             }
@@ -219,26 +221,26 @@ final class JavaProfilerApi {
                 .maxFutexWaits(2L)
                 .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
                 .build();
-        ContentionBudgetResult r1 = TestProfiler.assertContentionBudget(spec, workerIndex -> {
+        ContentionBudgetResult r1 = KernelHound.assertContentionBudget(spec, workerIndex -> {
             if (workerIndex < 0) {
                 throw new IOException("checked");
             }
         });
-        ContentionBudgetResult r2 = TestProfiler.assertContentionBudget(2, 1, 1, 2L, OnUnsupportedPlatform.SKIP_ALWAYS, workerIndex -> {
+        ContentionBudgetResult r2 = KernelHound.assertContentionBudget(2, 1, 1, 2L, OnUnsupportedPlatform.SKIP_ALWAYS, workerIndex -> {
             if (workerIndex < 0) {
                 throw new IOException("checked");
             }
         });
-        Executor wrappedExec = TestProfiler.wrap(executor);
-        Executor pinnedExec = TestProfiler.wrap(executor, 1L);
-        ExecutorService wrappedSvc = TestProfiler.wrap(executorService);
-        ExecutorService pinnedSvc = TestProfiler.wrap(executorService, 1L);
-        ThreadFactory wrappedFactory = TestProfiler.wrapThreadFactory(threadFactory);
-        ThreadFactory pinnedFactory = TestProfiler.wrapThreadFactory(threadFactory, 1L);
-        Runnable wrappedRunnable = TestProfiler.wrapRunnable(runnable);
-        Runnable pinnedRunnable = TestProfiler.wrapRunnable(runnable, 1L);
-        Callable<String> wrappedCallable = TestProfiler.wrapCallable(callable);
-        Callable<String> pinnedCallable = TestProfiler.wrapCallable(callable, 1L);
+        Executor wrappedExec = KernelHound.wrap(executor);
+        Executor pinnedExec = KernelHound.wrap(executor, 1L);
+        ExecutorService wrappedSvc = KernelHound.wrap(executorService);
+        ExecutorService pinnedSvc = KernelHound.wrap(executorService, 1L);
+        ThreadFactory wrappedFactory = KernelHound.wrapThreadFactory(threadFactory);
+        ThreadFactory pinnedFactory = KernelHound.wrapThreadFactory(threadFactory, 1L);
+        Runnable wrappedRunnable = KernelHound.wrapRunnable(runnable);
+        Runnable pinnedRunnable = KernelHound.wrapRunnable(runnable, 1L);
+        Callable<String> wrappedCallable = KernelHound.wrapCallable(callable);
+        Callable<String> pinnedCallable = KernelHound.wrapCallable(callable, 1L);
         return r1 == r2 && wrappedExec != pinnedExec && wrappedSvc != pinnedSvc
                 && wrappedFactory != pinnedFactory && wrappedRunnable != pinnedRunnable
                 && wrappedCallable != pinnedCallable;
@@ -258,16 +260,16 @@ final class JavaProfilerApi {
                 .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
                 .build();
         SyscallMatcher portMatcher = SyscallMatchers.connectToPort(5432);
-        String controlRes = TestProfiler.withBarrierControl(connectBarrier, control -> {
+        String controlRes = KernelHound.withBarrierControl(connectBarrier, control -> {
             control.awaitParties(Duration.ofMillis(100));
             return control.getArrivedCount() + ":" + control.isReleased() + ":" + control.release().size();
         });
-        TestProfiler.withBarrierControlVoid(connectBarrier, control -> {
+        KernelHound.withBarrierControlVoid(connectBarrier, control -> {
             control.awaitParties();
             control.release();
         });
-        dev.mazewall.testing.api.ViolationRule orphanRule = dev.mazewall.testing.api.ViolationRule.ORPHANED_SUBPROCESS;
-        dev.mazewall.testing.api.ViolationRule handleRule = dev.mazewall.testing.api.ViolationRule.UNCLOSED_PORTAL_HANDLE;
+        dev.mazewall.kernelhound.api.ViolationRule orphanRule = dev.mazewall.kernelhound.api.ViolationRule.ORPHANED_SUBPROCESS;
+        dev.mazewall.kernelhound.api.ViolationRule handleRule = dev.mazewall.kernelhound.api.ViolationRule.UNCLOSED_PORTAL_HANDLE;
         return descSpec.getForbidOrphanedSubprocesses()
                 && portMatcher != null
                 && controlRes != null

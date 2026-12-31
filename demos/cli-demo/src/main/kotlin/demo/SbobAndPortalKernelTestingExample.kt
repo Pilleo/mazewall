@@ -14,14 +14,14 @@ import dev.mazewall.sbob.core.SinkSite
 import dev.mazewall.sbob.core.SinkSiteManifest
 import dev.mazewall.sbob.core.SinkSiteTier
 import dev.mazewall.sbob.schema.JvmEffect
-import dev.mazewall.testing.api.IoBoundarySpec
-import dev.mazewall.testing.api.MazewallAssertionError
-import dev.mazewall.testing.api.OnUnsupportedPlatform
-import dev.mazewall.testing.api.PortalTestProfiler
-import dev.mazewall.testing.api.SbobEscapeAssertionError
-import dev.mazewall.testing.api.SbobTestProfiler
-import dev.mazewall.testing.api.TestProfiler
-import dev.mazewall.testing.api.ViolationRule
+import dev.mazewall.kernelhound.api.IoBoundarySpec
+import dev.mazewall.kernelhound.api.MazewallAssertionError
+import dev.mazewall.kernelhound.api.OnUnsupportedPlatform
+import dev.mazewall.kernelhound.api.PortalKernelHound
+import dev.mazewall.kernelhound.api.SbobEscapeAssertionError
+import dev.mazewall.kernelhound.api.SbobKernelHound
+import dev.mazewall.kernelhound.api.KernelHound
+import dev.mazewall.kernelhound.api.ViolationRule
 import java.io.IOException
 import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
@@ -189,7 +189,7 @@ private data class PortalEscapeResult(
  * returning `null` when live Linux `seccomp_unotify` support is unavailable.
  */
 internal fun runSbobAndPortalKernelTestingDemo(): SbobAndPortalDemoOutcome? {
-    if (!TestProfiler.isUserNotifSupported()) {
+    if (!KernelHound.isUserNotifSupported()) {
         return null
     }
     val sbob = runSbobBlindSpotDemo()
@@ -223,7 +223,7 @@ private fun runSbobBlindSpotDemo(): SbobBlindSpotResult {
                 .build()
 
         val clean =
-            SbobTestProfiler.captureAndReconcile(
+            SbobKernelHound.captureAndReconcile(
                 manifest = manifest,
                 spec = spec,
                 failOnOutOfModelEscape = true,
@@ -239,7 +239,7 @@ private fun runSbobBlindSpotDemo(): SbobBlindSpotResult {
         val escapeErr =
             expectSbobEscape("unwaived FFM openat escape") {
                 val _ =
-                    SbobTestProfiler.captureAndReconcile(
+                    SbobKernelHound.captureAndReconcile(
                         manifest = manifest,
                         spec = spec,
                         failOnOutOfModelEscape = true,
@@ -279,7 +279,7 @@ private fun runPortalWorkerEscapeDemo(): PortalEscapeResult {
         PortalLoopbackHarness.open(DocumentParserContract::class.java, DocumentParserWorker()).use { harness ->
             harness.openReadOnly(grantedFile).use { grant ->
                 val cleanPayload =
-                    PortalTestProfiler.assertWorkerIoBoundary(
+                    PortalKernelHound.assertWorkerIoBoundary(
                         harness = harness,
                         grantedCapabilities = listOf(grant),
                         configure = { val _ = it.orphanWindow(Duration.ZERO) },
@@ -291,7 +291,7 @@ private fun runPortalWorkerEscapeDemo(): PortalEscapeResult {
                 val hostsErr =
                     expectMazewallViolation("Portal worker swallowed /etc/hosts probe") {
                         val _ =
-                            PortalTestProfiler.assertWorkerIoBoundary(
+                            PortalKernelHound.assertWorkerIoBoundary(
                                 harness = harness,
                                 grantedCapabilities = listOf(grant),
                                 configure = { val _ = it.orphanWindow(Duration.ZERO) },
@@ -307,7 +307,7 @@ private fun runPortalWorkerEscapeDemo(): PortalEscapeResult {
                 val siblingErr =
                     expectMazewallViolation("Portal worker swallowed ambient sibling probe") {
                         val _ =
-                            PortalTestProfiler.assertWorkerIoBoundary(
+                            PortalKernelHound.assertWorkerIoBoundary(
                                 harness = harness,
                                 grantedCapabilities = listOf(grant),
                                 configure = { val _ = it.orphanWindow(Duration.ZERO) },
@@ -364,15 +364,15 @@ private fun deleteTree(root: Path) {
 
 /**
  * CLI showcase for Stage `09.3`:
- * - Demo A: [SbobTestProfiler.captureAndReconcile] catching an unwaived FFM `openat` blind spot.
- * - Demo B: [PortalTestProfiler.assertWorkerIoBoundary] catching swallowed-`IOException` escapes.
+ * - Demo A: [SbobKernelHound.captureAndReconcile] catching an unwaived FFM `openat` blind spot.
+ * - Demo B: [PortalKernelHound.assertWorkerIoBoundary] catching swallowed-`IOException` escapes.
  */
 public fun main() {
     val outcome =
         try {
             runSbobAndPortalKernelTestingDemo()
         } finally {
-            TestProfiler.shutdown()
+            KernelHound.shutdown()
         }
     if (outcome == null) {
         println(
@@ -390,5 +390,5 @@ public fun main() {
         "B. PORTAL WORKER ESCAPE PROOF: cleanRead='${outcome.portalCleanPayload}', " +
             "hostsRules=${outcome.portalHostsViolationRules}, siblingRules=${outcome.portalSiblingViolationRules}",
     )
-    println("CLEANUP: TestProfiler transitioned to pass-through; temp fixtures removed")
+    println("CLEANUP: KernelHound transitioned to pass-through; temp fixtures removed")
 }
