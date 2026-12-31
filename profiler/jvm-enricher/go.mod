@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/cilium/ebpf v0.22.0
-	github.com/k8sstormcenter/sbob-go v0.9.1
+	github.com/k8sstormcenter/sbob-go v0.9.3
 	go.opentelemetry.io/ebpf-profiler v0.0.202536
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/sys v0.51.0
