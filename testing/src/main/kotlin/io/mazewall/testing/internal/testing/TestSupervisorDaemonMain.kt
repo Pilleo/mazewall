@@ -39,10 +39,24 @@ import io.mazewall.seccomp.UserNotifDaemonRole
  */
 internal object TestSupervisorDaemonMain {
     internal const val FD3_FLAG: String = "--fd3"
+    internal const val BPF_ONLY_NO_LANDLOCK_FLAG: String = "--bpf-only-no-landlock"
     internal const val DAEMON_READY_SENTINEL: String = "MAZEWALL_DAEMON_READY"
     private const val PROC_SELF_COMM: String = "/proc/self/comm"
     private const val HANDSHAKE_TIMEOUT_MS: Long = 30_000L
     private const val POLL_ALIGN: Long = 8L
+
+    internal enum class DaemonConfinementMode {
+        PRE_EXEC_LANDLOCK,
+        SECCOMP_BPF_ONLY,
+    }
+
+    internal fun parseDaemonConfinementMode(args: Array<String>): DaemonConfinementMode? =
+        when {
+            args.size == 1 && args[0] == FD3_FLAG -> DaemonConfinementMode.PRE_EXEC_LANDLOCK
+            args.size == 2 && args[0] == FD3_FLAG && args[1] == BPF_ONLY_NO_LANDLOCK_FLAG ->
+                DaemonConfinementMode.SECCOMP_BPF_ONLY
+            else -> null
+        }
 
     @JvmStatic
     fun main(args: Array<String>) {
@@ -53,19 +67,20 @@ internal object TestSupervisorDaemonMain {
         args: Array<String>,
         onExit: (Int) -> Unit = { kotlin.system.exitProcess(it) },
     ) {
-        if (args.size != 1 || args[0] != FD3_FLAG) {
-            System.err.println("Usage: TestSupervisorDaemonMain $FD3_FLAG")
+        val mode = parseDaemonConfinementMode(args)
+        if (mode == null) {
+            System.err.println("Usage: TestSupervisorDaemonMain $FD3_FLAG [$BPF_ONLY_NO_LANDLOCK_FLAG]")
             onExit(1)
             return
         }
         SeccompDaemonMainShell.run(
             args = args,
             onExit = onExit,
-            execute = { _, _ -> runTestSupervisor() },
+            execute = { _, _ -> runTestSupervisor(mode) },
         )
     }
 
-    private fun runTestSupervisor() {
+    private fun runTestSupervisor(confinementMode: DaemonConfinementMode) {
         val native = LinuxNative.snapshot()
         val pinnedParent = ParentPidfd.pinCurrentParent(native)
         try {
@@ -77,23 +92,40 @@ internal object TestSupervisorDaemonMain {
                 )
             try {
                 UnixPeerCredentials.verifyPeer(native, clientFd, pinnedParent.pid.toLong())
-                // Verify pre-exec read-only Landlock strictly BEFORE PR_SET_DUMPABLE=0.
-                verifyPreExecReadOnlyLandlock(native)
                 val parentPgid =
                     native.process
                         .getpgid(pinnedParent.pid)
                         .getOrThrow("getpgid(parent=${pinnedParent.pid})")
                         .toInt()
-                DaemonSecurityAttestation.lockAndInstall(
-                    engine = native,
-                    arch = Arch.current(),
-                    role = UserNotifDaemonRole.ProfilerDaemon,
-                    hostTargetPid = pinnedParent.pid,
-                    hostTargetPgid = parentPgid,
-                    installReadOnlyLandlock = false,
-                    lockNonDumpable = true,
-                    verifyProcTaskStatus = true,
-                )
+                when (confinementMode) {
+                    DaemonConfinementMode.PRE_EXEC_LANDLOCK -> {
+                        // Verify pre-exec read-only Landlock strictly BEFORE PR_SET_DUMPABLE=0.
+                        verifyPreExecReadOnlyLandlock(native)
+                        DaemonSecurityAttestation.lockAndInstall(
+                            engine = native,
+                            arch = Arch.current(),
+                            role = UserNotifDaemonRole.ProfilerDaemon,
+                            hostTargetPid = pinnedParent.pid,
+                            hostTargetPgid = parentPgid,
+                            installReadOnlyLandlock = false,
+                            lockNonDumpable = true,
+                            verifyProcTaskStatus = true,
+                        )
+                    }
+                    DaemonConfinementMode.SECCOMP_BPF_ONLY -> {
+                        DaemonSecurityAttestation.lockAndInstall(
+                            engine = native,
+                            arch = Arch.current(),
+                            role = UserNotifDaemonRole.ProfilerDaemonBpfReadOnly,
+                            hostTargetPid = pinnedParent.pid,
+                            hostTargetPgid = parentPgid,
+                            installReadOnlyLandlock = false,
+                            lockNonDumpable = true,
+                            verifyProcTaskStatus = true,
+                        )
+                        verifyBpfReadOnlyOpen(native)
+                    }
+                }
                 println(DAEMON_READY_SENTINEL)
                 System.out.flush()
                 val hello = readTestHello(native, clientFd, pinnedParent.pidfd) ?: return
@@ -204,9 +236,25 @@ internal object TestSupervisorDaemonMain {
      * `PR_GET_NO_NEW_PRIVS == 1` and `open("/proc/self/comm", O_WRONLY | O_CLOEXEC) == EACCES`.
      */
     internal fun verifyPreExecReadOnlyLandlock(native: NativeEngine) {
+        verifyWriteProbeDenied(native, NativeConstants.EACCES, "Pre-exec Landlock attestation")
+    }
+
+    /**
+     * Fails closed unless Seccomp-BPF read-only open confinement is already active on this process:
+     * `PR_GET_NO_NEW_PRIVS == 1` and `open("/proc/self/comm", O_WRONLY | O_CLOEXEC) == EPERM`.
+     */
+    internal fun verifyBpfReadOnlyOpen(native: NativeEngine) {
+        verifyWriteProbeDenied(native, NativeConstants.EPERM, "Seccomp-BPF read-only attestation")
+    }
+
+    private fun verifyWriteProbeDenied(
+        native: NativeEngine,
+        expectedErrno: Int,
+        label: String,
+    ) {
         val nnp = native.process.prctl(PrctlCommand.GetNoNewPrivs)
         check(nnp is LinuxNative.SyscallResult.Success && nnp.value == 1L) {
-            "Pre-exec Landlock attestation failed: PR_GET_NO_NEW_PRIVS is not 1 ($nnp)"
+            "$label failed: PR_GET_NO_NEW_PRIVS is not 1 ($nnp)"
         }
         val result =
             NativeArena.ofConfined().use { arena ->
@@ -219,11 +267,11 @@ internal object TestSupervisorDaemonMain {
         when (result) {
             is LinuxNative.SyscallResult.Success -> {
                 result.getFdOrThrow("proc self comm write_file probe", FileDescriptorRole.Generic).close(native.fileSystem)
-                error("Pre-exec Landlock attestation failed: write probe unexpectedly succeeded on $PROC_SELF_COMM")
+                error("$label failed: write probe unexpectedly succeeded on $PROC_SELF_COMM")
             }
             is LinuxNative.SyscallResult.Error -> {
-                check(result.errno == NativeConstants.EACCES) {
-                    "Pre-exec Landlock attestation failed: expected EACCES on $PROC_SELF_COMM but got errno=${result.errno}"
+                check(result.errno == expectedErrno) {
+                    "$label failed: expected errno=$expectedErrno on $PROC_SELF_COMM but got errno=${result.errno}"
                 }
             }
         }

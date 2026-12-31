@@ -76,6 +76,15 @@ public enum class UserNotifDaemonRole(
         allowUserNotifIoctls = true,
         enforceReadOnlyOpenInBpf = false,
     ),
+    ProfilerDaemonBpfReadOnly(
+        labelPrefix = "prof_daemon_bpf",
+        allowProcessVmReadv = false,
+        allowAccept = true,
+        allowSendMsg = true,
+        allowAddFd = false,
+        allowUserNotifIoctls = true,
+        enforceReadOnlyOpenInBpf = true,
+    ),
 }
 
 /**

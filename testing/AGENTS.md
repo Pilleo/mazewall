@@ -5,7 +5,7 @@
 ## Core invariants
 
 - Never install seccomp from a virtual thread (`!Thread.currentThread().isVirtual` required on all install paths); virtual threads contaminate carrier threads.
-- Keep `TestSupervisorDaemonMain` confined under pre-exec read-only Landlock strictly before `PR_SET_DUMPABLE=0` and `DaemonSecurityAttestation.lockAndInstall(...)` (`installReadOnlyLandlock = false`, `lockNonDumpable = true`, `verifyProcTaskStatus = true`).
+- Keep `TestSupervisorDaemonMain` confined under pre-exec read-only Landlock by default strictly before `PR_SET_DUMPABLE=0` and `DaemonSecurityAttestation.lockAndInstall(...)` (`installReadOnlyLandlock = false`, `lockNonDumpable = true`, `verifyProcTaskStatus = true`); explicit opt-in `--bpf-only-no-landlock` (`-Dmazewall.testing.allowBpfOnlyDaemonWithoutLandlock=true`, used only when Landlock ABI < 1) must use `UserNotifDaemonRole.ProfilerDaemonBpfReadOnly` followed by `verifyBpfReadOnlyOpen` (`PR_GET_NO_NEW_PRIVS == 1` and `O_WRONLY` probe `EPERM`) before emitting `MAZEWALL_DAEMON_READY`.
 - Preserve fail-closed handling: never swallow `EPERM`/`EACCES` or `java.lang.Error`, never use `kotlin.runCatching` in `src/main`, and keep `when`/`switch` over sealed/enum types exhaustive without `else ->`.
 - Treat borrowed file descriptors as non-owning; close only owned descriptors.
 - Keep `jdk.jfr`, `kotlinx-coroutines-core`, `org.jetbrains.annotations`, `org.junit.platform.launcher`, `io.mazewall.portal.runtime`, and `io.mazewall.portal.testing` optional (`compileOnly` / `requires static`); never force them as runtime dependencies or declare `provides` clauses in `module-info.java`.
