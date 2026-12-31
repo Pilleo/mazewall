@@ -46,12 +46,11 @@ internal object XrayArtifactAnalyzer {
             JvmEffect.JVM_EFFECT_JVM_ATTACH_JMX,
         )
     internal val clinitHighImpactEffects = highImpactEffects
-    private val exfilSinkEffects =
+    private val netExfilSinkEffects =
         setOf(
             JvmEffect.JVM_EFFECT_NET_CONNECT_TCP,
             JvmEffect.JVM_EFFECT_NET_DATAGRAM,
             JvmEffect.JVM_EFFECT_NET_UNIX_SOCKET,
-            JvmEffect.JVM_EFFECT_PROCESS_EXEC,
         )
     private val buildAgentRoles =
         setOf(
@@ -462,20 +461,7 @@ internal object XrayArtifactAnalyzer {
     ): Set<XrayRiskFlag> {
         val flags = TreeSet<XrayRiskFlag>()
         if (acc.clinitEffects.isNotEmpty()) flags.add(XrayRiskFlag.CLINIT_OS_SINK)
-        val readsAnyEnv = acc.envVars.isNotEmpty() || acc.readsFullEnv || acc.hasDynamicEnv
-        if (readsAnyEnv && acc.effects.any { it in exfilSinkEffects }) {
-            flags.add(XrayRiskFlag.ENV_AND_NET_EXFIL_PAIR)
-            val envLabel =
-                if (acc.readsFullEnv) {
-                    "full map"
-                } else {
-                    acc.envVars
-                        .take(MAX_ENV_WITNESS_NAMES)
-                        .joinToString(",")
-                        .ifEmpty { "dynamic key" }
-                }
-            acc.addWitness(XrayRiskFlag.ENV_AND_NET_EXFIL_PAIR.name, unit.id, "Reads environment ($envLabel) and reaches ${acc.effects.filter { it in exfilSinkEffects }}", emptyList())
-        }
+        addEnvRiskFlags(unit, acc, flags)
         if (unit.roles.any { it in buildAgentRoles } && (acc.readsFullEnv || acc.effects.any { it in buildAgentEffects })) {
             flags.add(XrayRiskFlag.BUILD_OR_AGENT_OS_HOOK)
             acc.addWitness(
@@ -491,6 +477,38 @@ internal object XrayArtifactAnalyzer {
         }
         if (acc.hasDynamicDefine) flags.add(XrayRiskFlag.DYNAMIC_CLASS_DEFINE)
         return flags
+    }
+
+    private fun addEnvRiskFlags(
+        unit: XrayArtifactLoader.LoadedArtifactUnit,
+        acc: ArtifactAccumulator,
+        flags: MutableSet<XrayRiskFlag>,
+    ) {
+        val readsAnyEnv = acc.envVars.isNotEmpty() || acc.readsFullEnv || acc.hasDynamicEnv
+        if (!readsAnyEnv) return
+        val envLabel =
+            if (acc.readsFullEnv) {
+                "full map"
+            } else {
+                acc.envVars
+                    .take(MAX_ENV_WITNESS_NAMES)
+                    .joinToString(",")
+                    .ifEmpty { "dynamic key" }
+            }
+        val netSinks = acc.effects.filter { it in netExfilSinkEffects }
+        if (netSinks.isNotEmpty()) {
+            flags.add(XrayRiskFlag.ENV_AND_NET_EXFIL_PAIR)
+            acc.addWitness(XrayRiskFlag.ENV_AND_NET_EXFIL_PAIR.name, unit.id, "Reads environment ($envLabel) and reaches $netSinks", emptyList())
+        }
+        if (JvmEffect.JVM_EFFECT_PROCESS_EXEC in acc.effects) {
+            flags.add(XrayRiskFlag.ENV_AND_EXEC_PAIR)
+            acc.addWitness(
+                XrayRiskFlag.ENV_AND_EXEC_PAIR.name,
+                unit.id,
+                "Reads environment ($envLabel) and reaches [${JvmEffect.JVM_EFFECT_PROCESS_EXEC}]",
+                emptyList(),
+            )
+        }
     }
 
     internal fun reconstructChain(
