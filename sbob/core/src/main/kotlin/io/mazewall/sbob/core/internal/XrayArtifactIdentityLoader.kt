@@ -181,6 +181,8 @@ internal object XrayArtifactIdentityLoader {
         return roles
     }
 
+    fun normalizeVersionValue(raw: String?): String? = XrayIdentityHeuristics.normalizeVersionValue(raw)
+
     fun extractFallbackVersion(
         mainAttrs: Map<String, String>,
         moduleVersionFromInfo: String?,
@@ -314,7 +316,6 @@ private object XrayIdentityHeuristics {
     private const val MIN_NON_TLD_ROOT_LEN = 2
     private const val MIN_PACKAGE_SEGMENTS_FOR_ROOT = 2
     private const val MAX_VERSION_LENGTH = 128
-    private const val MIN_PRINTABLE_ASCII = 0x20
 
     private val relocationSegments = setOf("shaded", "shadow", "repackaged", "relocated")
     private val tldSegments =
@@ -345,6 +346,9 @@ private object XrayIdentityHeuristics {
             "shaded",
             "shadow",
         )
+    private val genericStemTokens =
+        genericStopWords +
+            setOf("http", "json", "util", "sql", "data", "codec", "driver", "auth", "service", "tls", "ssl", "xml", "log")
     private val placeholderVersions = setOf("unspecified", "unknown", "none", "n/a", "null")
     private val tokenSplitRegex = Regex("[-._]+")
     private val whitespaceSplitRegex = Regex("\\s+")
@@ -372,7 +376,7 @@ private object XrayIdentityHeuristics {
 
     private fun isRejectedVersion(trimmed: String): Boolean =
         trimmed.isEmpty() ||
-            trimmed.any { it.code < MIN_PRINTABLE_ASCII } ||
+            trimmed.any { it.isISOControl() } ||
             trimmed.contains("\${") ||
             (trimmed.length >= 2 && trimmed.startsWith('@') && trimmed.endsWith('@')) ||
             trimmed.lowercase(Locale.ROOT) in placeholderVersions
@@ -500,8 +504,8 @@ private object XrayIdentityHeuristics {
                 normArtifact.startsWith("$normStem-") ||
                 (alnumStem.isNotEmpty() && alnumStem == alnumArtifact)
         if (directMatch) return true
-        val stemTokens = splitTokens(normStem).filter { it.length >= MIN_STEM_TOKEN_LEN && it !in genericStopWords }.toSet()
-        val coordTokens = (ctx.groupTokens + ctx.artifactTokens).filter { it.length >= MIN_STEM_TOKEN_LEN && it !in genericStopWords }.toSet()
+        val stemTokens = splitTokens(normStem).filter { it.length >= MIN_STEM_TOKEN_LEN && it !in genericStemTokens }.toSet()
+        val coordTokens = (ctx.groupTokens + ctx.artifactTokens).filter { it.length >= MIN_STEM_TOKEN_LEN && it !in genericStemTokens }.toSet()
         return stemTokens.any { it in coordTokens }
     }
 
@@ -515,10 +519,19 @@ private object XrayIdentityHeuristics {
         val alnumMod = alnum(lowerMod)
         val alnumArtifact = alnum(ctx.artifactId)
         val joinedArtifact = splitTokens(ctx.artifactId).joinToString("")
+        val alnumMatches =
+            alnumArtifact.length >= MIN_DISTINCTIVE_TOKEN_LEN &&
+                alnumArtifact !in genericStopWords &&
+                (alnumMod == alnumArtifact || alnumMod.contains(alnumArtifact))
+        val joinedMatches =
+            joinedArtifact.isNotEmpty() &&
+                joinedArtifact !in genericStopWords &&
+                modTokens.joinToString("") == joinedArtifact &&
+                ctx.groupId.isNotEmpty()
         return startsWithSegments(modSegs, ctx.groupSegs) ||
             modTokens.any { it in ctx.distinctiveTokens } ||
-            (alnumArtifact.length >= MIN_DISTINCTIVE_TOKEN_LEN && (alnumMod == alnumArtifact || alnumMod.contains(alnumArtifact))) ||
-            (joinedArtifact.isNotEmpty() && modTokens.joinToString("") == joinedArtifact && ctx.groupId.isNotEmpty())
+            alnumMatches ||
+            joinedMatches
     }
 
     private fun startsWithSegments(

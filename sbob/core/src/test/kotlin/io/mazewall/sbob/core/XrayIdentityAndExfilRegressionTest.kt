@@ -1,5 +1,7 @@
 package io.mazewall.sbob.core
 
+import io.mazewall.sbob.core.internal.XrayArtifactIdentityLoader
+import io.mazewall.sbob.core.internal.XrayArtifactLoader
 import io.mazewall.sbob.core.internal.XrayClassfileValidator
 import io.mazewall.sbob.core.internal.XraySarifSupport
 import io.mazewall.sbob.schema.JvmEffect
@@ -337,6 +339,142 @@ class XrayIdentityAndExfilRegressionTest {
         assertEquals("com.v" to "4.5.6", XrayClassfileValidator.parseModuleInfo(moduleInfo("com.v", "4.5.6")))
         assertEquals("com.nov" to null, XrayClassfileValidator.parseModuleInfo(moduleInfo("com.nov", null)))
         assertEquals(null to null, XrayClassfileValidator.parseModuleInfo(byteArrayOf(0xCA.toByte(), 0xFE.toByte())))
+    }
+
+    @Test
+    fun `bounds MR module-info versions by host and pinned JDK and normalizes before selection`() {
+        val boundedJar = tempDir.resolve("mr-bounded.jar")
+        writeJarOrdered(
+            boundedJar,
+            listOf(
+                "META-INF/MANIFEST.MF" to manifest("Multi-Release: true\n"),
+                "module-info.class" to moduleInfo("com.example.bounded", "1.0.0"),
+                "META-INF/versions/11/module-info.class" to moduleInfo("com.example.bounded", "1.11.0"),
+                "META-INF/versions/17/module-info.class" to moduleInfo("com.example.bounded", "1.17.0"),
+                "META-INF/versions/21/module-info.class" to moduleInfo("com.example.bounded", "1.21.0"),
+                "META-INF/versions/25/module-info.class" to moduleInfo("com.example.bounded", "1.25.0"),
+                "com/example/bounded/A.class" to benignClass("com/example/bounded/A"),
+            ),
+        )
+        val pinnedUnit =
+            XrayArtifactLoader
+                .loadFromJar(boundedJar, hostJdkFeature = 21, pinnedJdkFeature = 17)
+                .units
+                .single()
+        assertEquals("1.17.0", pinnedUnit.version)
+        val hostBoundedUnit =
+            XrayArtifactLoader
+                .loadFromJar(boundedJar, hostJdkFeature = 21, pinnedJdkFeature = null)
+                .units
+                .single()
+        assertEquals("1.21.0", hostBoundedUnit.version)
+
+        val placeholderOverlayJar = tempDir.resolve("mr-placeholder.jar")
+        writeJarOrdered(
+            placeholderOverlayJar,
+            listOf(
+                "META-INF/MANIFEST.MF" to manifest("Multi-Release: true\n"),
+                "module-info.class" to moduleInfo("com.example.ph", "unspecified"),
+                "META-INF/versions/11/module-info.class" to moduleInfo("com.example.ph", "1.1.0"),
+                "META-INF/versions/17/module-info.class" to moduleInfo("com.example.ph", "\${project.version}"),
+                "com/example/ph/A.class" to benignClass("com/example/ph/A"),
+            ),
+        )
+        assertEquals(
+            "1.1.0",
+            DependencyXrayScanner
+                .scanJar(placeholderOverlayJar)
+                .artifacts
+                .single()
+                .version,
+        )
+
+        val blankOverlayJar = tempDir.resolve("mr-blank-overlay.jar")
+        writeJarOrdered(
+            blankOverlayJar,
+            listOf(
+                "META-INF/MANIFEST.MF" to manifest("Multi-Release: true\n"),
+                "module-info.class" to moduleInfo("com.example.rootok", "1.0.0"),
+                "META-INF/versions/17/module-info.class" to moduleInfo("com.example.rootok", "   "),
+                "com/example/rootok/A.class" to benignClass("com/example/rootok/A"),
+            ),
+        )
+        assertEquals(
+            "1.0.0",
+            DependencyXrayScanner
+                .scanJar(blankOverlayJar)
+                .artifacts
+                .single()
+                .version,
+        )
+    }
+
+    @Test
+    fun `rejects DEL C1 and overlong versions and blocks generic token shadow bypasses`() {
+        assertNull(XrayArtifactIdentityLoader.normalizeVersionValue("1.0\u007F0"))
+        assertNull(XrayArtifactIdentityLoader.normalizeVersionValue("1.0\u00850"))
+        val overlong = "1." + "0".repeat(127)
+        assertNull(XrayArtifactIdentityLoader.normalizeVersionValue(overlong))
+        val exactMax = "1." + "0".repeat(126)
+        assertEquals(exactMax, XrayArtifactIdentityLoader.normalizeVersionValue(exactMax))
+
+        val delModJar = tempDir.resolve("del-mod.jar")
+        writeJar(
+            delModJar,
+            mapOf(
+                "module-info.class" to moduleInfo("com.example.del", "1.0\u007F0"),
+                "com/example/del/A.class" to benignClass("com/example/del/A"),
+            ),
+        )
+        assertNull(
+            DependencyXrayScanner
+                .scanJar(delModJar)
+                .artifacts
+                .single()
+                .version,
+        )
+
+        val overlongModJar = tempDir.resolve("overlong-mod.jar")
+        writeJar(
+            overlongModJar,
+            mapOf(
+                "module-info.class" to moduleInfo("com.example.long", overlong),
+                "com/example/long/A.class" to benignClass("com/example/long/A"),
+            ),
+        )
+        assertNull(
+            DependencyXrayScanner
+                .scanJar(overlongModJar)
+                .artifacts
+                .single()
+                .version,
+        )
+
+        val genericStemJar = tempDir.resolve("http-host-1.0.0.jar")
+        writeJar(
+            genericStemJar,
+            mapOf(
+                "META-INF/maven/com.example/http-client/pom.properties" to pom("com.example", "http-client", "1.0.0"),
+                "org/acme/host/Alpha.class" to benignClass("org/acme/host/Alpha"),
+                "org/acme/host/Beta.class" to benignClass("org/acme/host/Beta"),
+            ),
+        )
+        val genericStemReport = DependencyXrayScanner.scanJar(genericStemJar)
+        assertEquals("jar:http-host", genericStemReport.artifacts.single().id)
+        assertTrue(genericStemReport.guaranteeGaps.any { it.code == XrayGuaranteeGapCode.SHADED_OR_UNIDENTIFIED_ARTIFACT })
+
+        val stopWordModJar = tempDir.resolve("host-service-1.0.0.jar")
+        writeJar(
+            stopWordModJar,
+            mapOf(
+                "META-INF/MANIFEST.MF" to manifest("Automatic-Module-Name: org.acme.host.core\n"),
+                "META-INF/maven/com.other/core/pom.properties" to pom("com.other", "core", "1.0.0"),
+                "org/acme/host/Main.class" to benignClass("org/acme/host/Main"),
+            ),
+        )
+        val stopWordReport = DependencyXrayScanner.scanJar(stopWordModJar)
+        assertEquals("module:org.acme.host.core", stopWordReport.artifacts.single().id)
+        assertTrue(stopWordReport.guaranteeGaps.any { it.code == XrayGuaranteeGapCode.SHADED_OR_UNIDENTIFIED_ARTIFACT })
     }
 
     @Test

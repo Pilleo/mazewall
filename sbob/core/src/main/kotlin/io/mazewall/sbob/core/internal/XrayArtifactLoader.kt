@@ -405,11 +405,11 @@ internal object XrayArtifactLoader {
                     ?.value
                     ?.first
         val moduleVersionFromInfo =
-            partition.rootModuleInfo?.second
-                ?: partition.versionedModuleInfos.entries
-                    .lastOrNull { it.value.second != null }
-                    ?.value
-                    ?.second
+            partition.versionedModuleInfos
+                .descendingMap()
+                .values
+                .firstNotNullOfOrNull { XrayArtifactIdentityLoader.normalizeVersionValue(it.second) }
+                ?: XrayArtifactIdentityLoader.normalizeVersionValue(partition.rootModuleInfo?.second)
         val (coords, moduleName) = XrayArtifactIdentityLoader.extractCoordinates(entries, mainAttrs, moduleNameFromInfo)
         val fallbackVersion = XrayArtifactIdentityLoader.extractFallbackVersion(mainAttrs, moduleVersionFromInfo)
         val classNames =
