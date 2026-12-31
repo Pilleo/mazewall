@@ -55,3 +55,23 @@ Measured on Linux `7.3.8-x64v3-xanmod1` (`x86_64`, Landlock ABI `11`), glibc `2.
 - `TestInspectorPrewarm` preloads 426 classes in `io/mazewall/profiler/(internal/testing|api)/*.class` (`89.94 ms` cold / `47.41 ms` warm).
 - `Class.forName("sun.nio.ch.Poller", true, null)` initializes `MasterPoller` and its 10 `anon_inode:[eventpoll]` FDs before `TSYNC` without violating the ArchUnit virtual-thread ban.
 - `JDK-8358890` covers obsoleting JVMTI `-XX:AllowRedefinitionToAddDeleteMethods` (not Loom virtual-thread I/O) and is excluded from `TestProfiler` target claims.
+
+## Tier 1 & Tier 2 External OSS Bug-Hunting Targets & Recipes
+
+The targets below are **unmeasured, high-probability test recipes** motivated by Wave 5 capabilities (no new benchmark or bug-reproduction claims are made here beyond the verified evidence above). Existing observability ceilings remain unchanged: futex waits omit stacks, `io_uring` SQE/CQE and post-`mmap` page faults remain unobservable, and zero-syscall in-memory races belong in `Lincheck` / `JCStress`.
+
+### Tier 1 — Highest Probability OS-Boundary Bug Classes
+
+| Target Family | Candidate Upstream Projects | Recommended `TestProfiler` Recipe | Bug Class Targeted |
+| --- | --- | --- | --- |
+| **JDBC drivers** | `pgjdbc`, `mariadb-connector-j`, `clickhouse-java`, `mysql-connector-j`, `h2database` | `withFault(ECONNRESET / EPIPE / ETIMEDOUT / EMFILE)` + `SyscallMatchers.connectFromStack(...)` / `socketWriteFromStack(...)` + `IoBoundarySpec.forbidFdLeaks(true)` | Dropped sockets without `close()`, incomplete connect-failure cleanup, non-standard SQLState eviction gaps, and FD leaks under transient network faults |
+| **Embedded FFM / C++ analytics** | `duckdb/duckdb-java` | `assertNonBlockingThreads` (JDK 25 FFM / C++ native VT carrier purity) + `assertContentionBudget` (`futex` budgets) + `withFault(ENOSPC / EIO)` + `forbidDiskIo` / `forbidExternalNetwork` | Native carrier stalls, hidden C++ mutex serialization (no JFR `JavaMonitorEnter`), `enable_external_access` bypasses, and partial-write durability bugs |
+| **MCP / AI stdio transports** | `modelcontextprotocol/java-sdk`, Spring AI stdio transport | `inspectDescendantProcesses(true)` + `forbidOrphanedSubprocesses(true)` + `forbidLeakedExecFds(true)` + `withFault(EPIPE)` | Orphaned child/grandchild MCP servers surviving client close, non-`O_CLOEXEC` FD leaks across `execve`, and broken-pipe hang/leak paths |
+| **Embedded storage engines** | `h2-mvstore`, Apache Lucene (`#14334`), MapDB, Chronicle Queue, EclipseStore, RocksDB JNI | `withFault(ENOSPC / EIO)` + `forbidFdLeaks(true)` (plus `allowFileBackedMmap(true)` only when intentionally exercising mmap engines) | Crash-consistency holes on disk-full/I/O errors, leaked segment/WAL FDs, and uncleaned `.tmp` files after failed `write`/`fdatasync` |
+
+### Tier 2 — Cancellation & Native Event-Loop Targets
+
+| Target Family | Candidate Upstream Projects | Recommended `TestProfiler` Recipe | Bug Class Targeted |
+| --- | --- | --- | --- |
+| **Reactive / async pools** | `r2dbc-pool`, `r2dbc-postgresql`, `redis/lettuce`, `spring-data-redis`, `jOOQ` R2DBC | `withBarrierControl` + `SyscallMatchers.connectFromStack(...)` / `socketWriteFromStack(...)` + `forbidFdLeaks(true)` | Mid-syscall cancellation leaving pooled connections dirty, leaked sockets, or unawaited background I/O (note: `BarrierControl` watchdog releases `ArrivedHeld` notifications cleanly rather than freezing tracees) |
+| **Native TLS / crypto / NIO bindings** | `aws-crt-java`, `Conscrypt`, `netty-tcnative` | `assertNonBlockingThreads` (plus `includeUnboundMatchingThreads(true)` for event loops) | Native library blocking syscalls, non-`O_NONBLOCK` sockets, and hidden `futex` waits on Netty/Loom carriers invisible to bytecode agents |

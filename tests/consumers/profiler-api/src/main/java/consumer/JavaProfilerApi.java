@@ -29,6 +29,7 @@ import io.mazewall.testing.api.ScopedCaptureResult;
 import io.mazewall.testing.api.ScopedProfiler;
 import io.mazewall.testing.api.SyscallBarrier;
 import io.mazewall.testing.api.SyscallFault;
+import io.mazewall.testing.api.SyscallMatcher;
 import io.mazewall.testing.api.SyscallMatchers;
 import io.mazewall.testing.api.TestProfiler;
 import java.io.IOException;
@@ -241,5 +242,35 @@ final class JavaProfilerApi {
         return r1 == r2 && wrappedExec != pinnedExec && wrappedSvc != pinnedSvc
                 && wrappedFactory != pinnedFactory && wrappedRunnable != pinnedRunnable
                 && wrappedCallable != pinnedCallable;
+    }
+
+    static boolean probeWave5TestingApis() throws Exception {
+        IoBoundarySpec descSpec = IoBoundarySpec.builder()
+                .scopeName("consumer-wave5")
+                .inspectDescendantProcesses(true, true)
+                .forbidOrphanedSubprocesses(true)
+                .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
+                .build();
+        SyscallBarrier connectBarrier = SyscallBarrier.builder()
+                .parties(1)
+                .timeout(Duration.ofSeconds(1))
+                .matcher(SyscallMatchers.connectFromStack("consumer.JavaProfilerApi", "probeWave5TestingApis", 5432))
+                .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
+                .build();
+        SyscallMatcher portMatcher = SyscallMatchers.connectToPort(5432);
+        String controlRes = TestProfiler.withBarrierControl(connectBarrier, control -> {
+            control.awaitParties(Duration.ofMillis(100));
+            return control.getArrivedCount() + ":" + control.isReleased() + ":" + control.release().size();
+        });
+        TestProfiler.withBarrierControlVoid(connectBarrier, control -> {
+            control.awaitParties();
+            control.release();
+        });
+        io.mazewall.testing.api.ViolationRule orphanRule = io.mazewall.testing.api.ViolationRule.ORPHANED_SUBPROCESS;
+        io.mazewall.testing.api.ViolationRule handleRule = io.mazewall.testing.api.ViolationRule.UNCLOSED_PORTAL_HANDLE;
+        return descSpec.getForbidOrphanedSubprocesses()
+                && portMatcher != null
+                && controlRes != null
+                && orphanRule != handleRule;
     }
 }

@@ -90,6 +90,7 @@ and `process_vm_readv` permitted; see [Testing with Mazewall](../../docs/guides/
 ./gradlew :demos:cli-demo:runConcurrencyRaceExample --console=plain
 ./gradlew :demos:cli-demo:runTrickyKernelTestingExample --console=plain
 ./gradlew :demos:cli-demo:runSbobAndPortalKernelTestingExample --console=plain
+./gradlew :demos:cli-demo:runCrossModuleSynergyTestingExample --console=plain
 ```
 
 - **[ConcurrencyRaceExample.kt](src/main/kotlin/demo/ConcurrencyRaceExample.kt)**
@@ -108,10 +109,17 @@ and `process_vm_readv` permitted; see [Testing with Mazewall](../../docs/guides/
   catching an unwaived FFM `openat` blind spot (frozen Java stack + `primaryObservedCoveragePercent`)
   and `PortalTestProfiler.assertWorkerIoBoundary` catching swallowed-`IOException` `/etc/hosts`
   and ambient sibling escapes inside `PortalLoopbackHarness`.
+- **[CrossModuleSynergyTestingExample.kt](src/main/kotlin/demo/CrossModuleSynergyTestingExample.kt)**
+  (`runCrossModuleSynergyTestingExample`): demonstrates three Wave 5 synergies —
+  `withBarrierControlVoid` + `connectFromStack` / `socketWriteFromStack` catching mid-syscall
+  cancellation socket leaks (`FD_LEAK_DETECTED`) while clean closes pass, descendant subprocess
+  inspection and orphan detection (`inspectDescendantProcesses`, `forbidOrphanedSubprocesses`,
+  `ORPHANED_SUBPROCESS`), and Portals v5 two-domain `@PortalCallback` / `@PortalHandle` checks
+  (`assertTwoDomainIoBoundary`, `wrapCallback`, `UNCLOSED_PORTAL_HANDLE`).
 
 For executable JUnit presentation assertions covering stages `09.1`
-(`ConcurrencyRaceExample`), `09.2` (`TrickyKernelTestingExample`), and `09.3`
-(`SbobAndPortalKernelTestingExample`), run
+(`ConcurrencyRaceExample`), `09.2` (`TrickyKernelTestingExample`), `09.3`
+(`SbobAndPortalKernelTestingExample`), and `09.4` (`CrossModuleSynergyTestingExample`), run
 [TestingProfilerPresentationTest](src/test/kotlin/demo/TestingProfilerPresentationTest.kt):
 
 ```bash
@@ -119,8 +127,9 @@ For executable JUnit presentation assertions covering stages `09.1`
 ```
 
 For host-safe API/matcher verification without installing seccomp, see
-`TrickyKernelTestingExampleTest` (`src/test/kotlin/demo/TrickyKernelTestingExampleTest.kt`)
-and `SbobAndPortalKernelTestingExampleTest` (`src/test/kotlin/demo/SbobAndPortalKernelTestingExampleTest.kt`).
+`TrickyKernelTestingExampleTest` (`src/test/kotlin/demo/TrickyKernelTestingExampleTest.kt`),
+`SbobAndPortalKernelTestingExampleTest` (`src/test/kotlin/demo/SbobAndPortalKernelTestingExampleTest.kt`),
+and `CrossModuleSynergyTestingExampleTest` (`src/test/kotlin/demo/CrossModuleSynergyTestingExampleTest.kt`).
 
 ## Modes
 
