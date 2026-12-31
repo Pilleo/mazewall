@@ -53,7 +53,7 @@ For real-world capability labels generated directly from Maven Central (`jackson
 
 Every report opens with **`WHAT THIS X-RAY CANNOT GUARANTEE`** (expanded by default, even when no JARs are found) paired with a completeness status:
 
-- **`COMPLETE_WITH_STATIC_LIMITATIONS`** — all discovered JVM artifacts and image layers were parsed; static blind spots still apply (reflection/dynamic dispatch, native `.so`/`.dylib`/`.dll` code, unresolved env vars or system properties, and non-JVM container binaries).
+- **`COMPLETE_WITH_STATIC_LIMITATIONS`** — all discovered JVM artifacts and image layers were parsed; static blind spots still apply (reflection/dynamic dispatch, native `.so`/`.so.<ver>`/platform-suffixed `.so_<os>_<arch>`/`.dylib`/`.jnilib`/`.dll` and ELF/Mach-O/PE shared-library code, unresolved env vars or system properties, and non-JVM container binaries).
 - **`PARTIAL_UNVERIFIED`** — one or more artifacts, symlinks, or classfiles could not be analyzed. Outputs are still written so every gap is visible, and the CLI exits **`21`** unless `--allow-partial` is passed.
 
 ### OS Effect Domains & Supply-Chain Risk Flags

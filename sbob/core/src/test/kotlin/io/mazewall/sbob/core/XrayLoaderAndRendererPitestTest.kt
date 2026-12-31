@@ -742,6 +742,78 @@ class XrayLoaderAndRendererPitestTest {
         assertTrue(badErrs.isNotEmpty())
     }
 
+    @Test
+    fun `emits outer unit for suffixed native and extensionless ELF while ignoring non-MR class magic`() {
+        val hostFeature = Runtime.version().feature()
+        val nestedDep =
+            buildJarBytes(
+                mapOf(
+                    "META-INF/maven/com.n/dep/pom.properties" to "groupId=com.n\nartifactId=dep\nversion=1.0\n".toByteArray(),
+                    "com/n/D.class" to buildBenignClass("com/n/D"),
+                ),
+            )
+
+        val duckdbOuter = tempDir.resolve("duckdb-outer.jar")
+        writeJar(
+            duckdbOuter,
+            mapOf(
+                "lib/dep.jar" to nestedDep,
+                "libduckdb_java.so_linux_amd64" to byteArrayOf(1, 2, 3),
+            ),
+        )
+        val duckdbLoaded = XrayArtifactLoader.loadFromJar(duckdbOuter, hostFeature)
+        assertTrue(
+            duckdbLoaded.units.any { unit ->
+                unit.location.endsWith("!/classes") &&
+                    unit.universe.nativeLibraryEntries.map { it.entryPath } == listOf("libduckdb_java.so_linux_amd64")
+            },
+        )
+
+        val elf64 = byteArrayOf(0x7F, 'E'.code.toByte(), 'L'.code.toByte(), 'F'.code.toByte(), 2, 1, 1).copyOf(64)
+        elf64[16] = 3
+        val elfOuter = tempDir.resolve("elf-outer.jar")
+        writeJar(
+            elfOuter,
+            mapOf(
+                "lib/dep.jar" to nestedDep,
+                "payload.bin" to elf64,
+            ),
+        )
+        val elfLoaded = XrayArtifactLoader.loadFromJar(elfOuter, hostFeature)
+        assertTrue(
+            elfLoaded.units.any { unit ->
+                unit.location.endsWith("!/classes") &&
+                    unit.universe.nativeLibraryEntries.map { it.entryPath } == listOf("payload.bin")
+            },
+        )
+
+        val nonMrClassJar = tempDir.resolve("non-mr-versioned.jar")
+        writeJar(
+            nonMrClassJar,
+            mapOf(
+                "com/ex/Base.class" to buildBenignClass("com/ex/Base"),
+                "META-INF/versions/17/com/ex/Foo.class" to buildBenignClass("com/ex/Foo"),
+            ),
+        )
+        val nonMrEntries =
+            XrayArtifactLoader
+                .loadFromJar(nonMrClassJar, hostFeature)
+                .units
+                .single()
+        assertEquals(emptyList<ClasspathUniverse.NativeLibraryEntry>(), nonMrEntries.universe.nativeLibraryEntries)
+        val nonMrOuterJar = tempDir.resolve("non-mr-outer.jar")
+        writeJar(
+            nonMrOuterJar,
+            mapOf(
+                "lib/dep.jar" to nestedDep,
+                "META-INF/versions/17/com/ex/Foo.class" to buildBenignClass("com/ex/Foo"),
+            ),
+        )
+        val nonMrOuterLoaded = XrayArtifactLoader.loadFromJar(nonMrOuterJar, hostFeature)
+        assertEquals(1, nonMrOuterLoaded.units.size)
+        assertFalse(nonMrOuterLoaded.units.any { it.location.endsWith("!/classes") })
+    }
+
     private fun buildRawStoredZip(entries: List<Pair<String, ByteArray>>): ByteArray {
         val out = ByteArrayOutputStream()
         for ((name, data) in entries) {

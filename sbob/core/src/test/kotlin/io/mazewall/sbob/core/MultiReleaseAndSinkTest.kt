@@ -97,8 +97,35 @@ class MultiReleaseAndSinkTest {
         assertTrue(linuxRes.jvmProfile.nativeLibraries.startupScratchUnpack)
         assertTrue(
             linuxRes.jvmProfile.nativeLibraries.bundledLoadAllowed
-            .none { it.toString().contains(".dll") },
+                .none { it.toString().contains(".dll") },
         )
+
+        val duckdbForeignOnly =
+            SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("duckdb-foreign.jar")) {
+                libEntry("duckdb.jar", "libduckdb_java.so_macos_arm64", "MACHO".encodeToByteArray())
+                libEntry("duckdb.jar", "libduckdb_java.so_windows_amd64", "MZ".encodeToByteArray())
+            }
+        val duckdbForeignRes = SbobGenerator.analyze(FatJarUniverse.open(duckdbForeignOnly))
+        assertFalse(duckdbForeignRes.jvmProfile.nativeLibraries.startupScratchUnpack)
+        assertTrue(
+            duckdbForeignRes.jvmProfile.nativeLibraries.bundledLoadAllowed
+                .isEmpty(),
+        )
+
+        val duckdbLinux =
+            SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("duckdb-linux.jar")) {
+                libEntry("duckdb.jar", "libduckdb_java.so_linux_amd64", "ELF".encodeToByteArray())
+                libEntry("duckdb.jar", "libduckdb_java.so_macos_arm64", "MACHO".encodeToByteArray())
+                libEntry("duckdb.jar", "libduckdb_java.so_windows_amd64", "MZ".encodeToByteArray())
+            }
+        val duckdbLinuxRes = SbobGenerator.analyze(FatJarUniverse.open(duckdbLinux))
+        assertTrue(duckdbLinuxRes.jvmProfile.nativeLibraries.startupScratchUnpack)
+        val allowedPaths =
+            duckdbLinuxRes.jvmProfile.nativeLibraries.bundledLoadAllowed
+                .map { it.toString() }
+        assertEquals(1, allowedPaths.size)
+        assertTrue(allowedPaths.single().contains("libduckdb_java.so_linux_amd64"))
+        assertTrue(allowedPaths.none { it.contains("macos") || it.contains("windows") })
     }
 
     @Test
@@ -106,10 +133,17 @@ class MultiReleaseAndSinkTest {
         assertTrue(UniverseScanner.isLinuxSharedLibrary("lib/libx.so"))
         assertTrue(UniverseScanner.isLinuxSharedLibrary("lib/libx.so.1.2"))
         assertTrue(UniverseScanner.isLinuxSharedLibrary("LIB/LIBX.SO"))
+        assertTrue(UniverseScanner.isLinuxSharedLibrary("libduckdb_java.so_linux_amd64"))
+        assertTrue(UniverseScanner.isLinuxSharedLibrary("libduckdb_java.so_linux_arm64"))
         assertFalse(UniverseScanner.isLinuxSharedLibrary("lib/x.dll"))
         assertFalse(UniverseScanner.isLinuxSharedLibrary("lib/libx.dylib"))
+        assertFalse(UniverseScanner.isLinuxSharedLibrary("lib/libx.jnilib"))
         assertFalse(UniverseScanner.isLinuxSharedLibrary("lib/libx.so.bak"))
         assertFalse(UniverseScanner.isLinuxSharedLibrary("lib/libx.sox"))
+        assertFalse(UniverseScanner.isLinuxSharedLibrary("libduckdb_java.so_macos_arm64"))
+        assertFalse(UniverseScanner.isLinuxSharedLibrary("libduckdb_java.so_windows_amd64"))
+        assertFalse(UniverseScanner.isLinuxSharedLibrary("libduckdb_java.so_freebsd_amd64"))
+        assertFalse(UniverseScanner.isLinuxSharedLibrary("libduckdb_java.so_linux_amd64.sha256"))
 
         assertEquals(21 to "com/a/B", UniverseScanner.parseVersionedClassEntry("META-INF/versions/21/com/a/B.class"))
         assertNull(UniverseScanner.parseVersionedClassEntry("META-INF/versions/21/module-info.class"))

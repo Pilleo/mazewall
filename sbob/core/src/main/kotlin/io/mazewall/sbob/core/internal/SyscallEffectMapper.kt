@@ -21,8 +21,6 @@ internal object SyscallEffectMapper {
     internal val conservativeOpenEffects: Set<JvmEffect> =
         setOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE)
 
-    private val sharedObjectPathRegex = Regex("""\.so(?:\.\d+)*$""", RegexOption.IGNORE_CASE)
-
     private val writeOnlyFlagNames = setOf("O_WRONLY")
     private val mutateFlagNames = setOf("O_WRONLY", "O_RDWR", "O_CREAT", "O_TRUNC", "O_APPEND", "O_TMPFILE")
     private val knownOpenFlagNames =
@@ -116,7 +114,7 @@ internal object SyscallEffectMapper {
     private val sendRecvSyscalls =
         setOf("sendto", "sendmsg", "sendmmsg", "recvfrom", "recvmsg", "recvmmsg")
 
-    internal fun isSharedObjectPath(path: String): Boolean = sharedObjectPathRegex.containsMatchIn(path)
+    internal fun isSharedObjectPath(path: String): Boolean = NativeLibraryClassifier.isLinuxSharedLibraryName(path)
 
     fun openEffectsFromBitmask(flags: Long): Set<JvmEffect> {
         if (flags < 0L) {
