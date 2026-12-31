@@ -10,5 +10,5 @@ module dev.mazewall.profiler {
     requires java.management;
 
     exports dev.mazewall.profiler.api;
-    exports dev.mazewall.profiler.internal.decoder to dev.mazewall.testing;
+    exports dev.mazewall.profiler.internal.decoder to dev.mazewall.kernelhound;
 }

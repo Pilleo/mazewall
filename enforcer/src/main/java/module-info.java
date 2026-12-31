@@ -16,7 +16,7 @@ module dev.mazewall.enforcer {
     exports dev.mazewall.landlock to dev.mazewall.profiler;
     exports dev.mazewall.seccomp to
         dev.mazewall.profiler,
-        dev.mazewall.testing;
+        dev.mazewall.kernelhound;
 
     uses dev.mazewall.enforcer.api.ViolationMatcher;
 }

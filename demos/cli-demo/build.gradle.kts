@@ -24,7 +24,7 @@ dependencies {
     testImplementation(project(":platform"))
     implementation(project(":enforcer"))
     implementation(project(":profiler"))
-    implementation(project(":testing"))
+    implementation(project(":kernelhound"))
     implementation(project(":sbob:core"))
     implementation(project(":portals:testing"))
     testImplementation(libs.junit.jupiter)
@@ -54,7 +54,7 @@ tasks.register<JavaExec>("runSubprocessWedgeExample") {
 
 tasks.register<JavaExec>("runConcurrencyRaceExample") {
     group = "application"
-    description = "Demonstrate TestProfiler catching lost updates, native FFM carrier stalls, and orphaned async I/O."
+    description = "Demonstrate KernelHound catching lost updates, native FFM carrier stalls, and orphaned async I/O."
     dependsOn(tasks.jar)
     javaLauncher.set(javaToolchains.launcherFor(java.toolchain))
     classpath = files(tasks.named<Jar>("jar").flatMap { it.archiveFile }, configurations.named("runtimeClasspath"))
@@ -64,7 +64,7 @@ tasks.register<JavaExec>("runConcurrencyRaceExample") {
 
 tasks.register<JavaExec>("runTrickyKernelTestingExample") {
     group = "application"
-    description = "Demonstrate TestProfiler catching unbound event-loop stalls, FFM pthread_mutex contention, sendfile/mmap blind spots, and ENOSPC crash-consistency bugs."
+    description = "Demonstrate KernelHound catching unbound event-loop stalls, FFM pthread_mutex contention, sendfile/mmap blind spots, and ENOSPC crash-consistency bugs."
     dependsOn(tasks.jar)
     javaLauncher.set(javaToolchains.launcherFor(java.toolchain))
     classpath = files(tasks.named<Jar>("jar").flatMap { it.archiveFile }, configurations.named("runtimeClasspath"))
@@ -74,7 +74,7 @@ tasks.register<JavaExec>("runTrickyKernelTestingExample") {
 
 tasks.register<JavaExec>("runSbobAndPortalKernelTestingExample") {
     group = "application"
-    description = "Demonstrate SbobTestProfiler catching unwaived FFM openat blind spots and PortalTestProfiler catching swallowed-IOException worker escapes."
+    description = "Demonstrate SbobKernelHound catching unwaived FFM openat blind spots and PortalKernelHound catching swallowed-IOException worker escapes."
     dependsOn(tasks.jar)
     javaLauncher.set(javaToolchains.launcherFor(java.toolchain))
     classpath = files(tasks.named<Jar>("jar").flatMap { it.archiveFile }, configurations.named("runtimeClasspath"))

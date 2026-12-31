@@ -5,9 +5,9 @@ package demo.vulnapp
 import com.sun.net.httpserver.HttpServer
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
-import dev.mazewall.testing.api.SbobAssertionError
-import dev.mazewall.testing.api.ScopeHandle
-import dev.mazewall.testing.api.ScopedProfiler
+import dev.mazewall.kernelhound.api.SbobAssertionError
+import dev.mazewall.kernelhound.api.ScopeHandle
+import dev.mazewall.kernelhound.api.ScopedProfiler
 import org.h2.tools.Server
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test

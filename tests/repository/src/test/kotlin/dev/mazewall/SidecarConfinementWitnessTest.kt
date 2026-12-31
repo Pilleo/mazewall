@@ -91,9 +91,9 @@ internal class SidecarConfinementWitnessTest {
                         requiredCallOwners = setOf("dev/mazewall/seccomp/DaemonSecurityAttestation"),
                         requiredCallMethods = setOf("lockAndInstall"),
                     ),
-                "dev.mazewall.testing.internal.testing.TestSupervisorDaemonMain" to
+                "dev.mazewall.kernelhound.internal.testing.TestSupervisorDaemonMain" to
                     EntrypointClassification.SelfConfinedSidecar(
-                        witnessOwnerClass = "dev.mazewall.testing.internal.testing.TestSupervisorDaemonMain",
+                        witnessOwnerClass = "dev.mazewall.kernelhound.internal.testing.TestSupervisorDaemonMain",
                         requiredCallOwners = setOf("dev/mazewall/seccomp/DaemonSecurityAttestation"),
                         requiredCallMethods = setOf("lockAndInstall"),
                     ),

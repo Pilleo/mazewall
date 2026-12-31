@@ -20,7 +20,7 @@ internal enum class BaselineKernelTarget(
 ) {
     FULL(":kernelCheck"),
     PROFILER(":profiler:kernelCheck"),
-    TESTING(":testing:kernelCheck"),
+    KERNELHOUND(":kernelhound:kernelCheck"),
     PORTALS_WORKER(":portals:worker:kernelCheck"),
     PORTALS_RUNTIME(":portals:runtime:kernelCheck"),
     SBOB_AGENT(":sbob:agent:kernelCheck"),
@@ -241,7 +241,7 @@ internal object PathRouter {
             listOf(
                 "portals/",
                 "profiler/",
-                "testing/",
+                "kernelhound/",
                 "profiler-jvmti-ebpf/",
                 "test-support/containers/",
                 "sbob/",
@@ -406,7 +406,7 @@ internal object PathRouter {
         ) {
             return IntegrationsFlags(buildLogic = false, springDemos = true, demos = false, consumers = false, tierE = true)
         }
-        if (path.startsWith("testing/")) {
+        if (path.startsWith("kernelhound/")) {
             return IntegrationsFlags(buildLogic = false, springDemos = false, demos = true, consumers = true, tierE = false)
         }
         if (path.startsWith("profiler-jvmti-ebpf/")) {
@@ -458,13 +458,13 @@ internal object PathRouter {
             return listOf(BaselineKernelTarget.FULL)
         }
         if (path.startsWith("sbob/schema/")) {
-            return listOf(BaselineKernelTarget.PROFILER, BaselineKernelTarget.TESTING) + SBOB_KERNEL_TARGETS
+            return listOf(BaselineKernelTarget.PROFILER, BaselineKernelTarget.KERNELHOUND) + SBOB_KERNEL_TARGETS
         }
-        if (path.startsWith("testing/")) {
-            return listOf(BaselineKernelTarget.TESTING)
+        if (path.startsWith("kernelhound/")) {
+            return listOf(BaselineKernelTarget.KERNELHOUND)
         }
         if (isProfilerKernelPath(path)) {
-            return listOf(BaselineKernelTarget.PROFILER, BaselineKernelTarget.TESTING)
+            return listOf(BaselineKernelTarget.PROFILER, BaselineKernelTarget.KERNELHOUND)
         }
         if (isPortalsKernelPath(path)) {
             return listOf(BaselineKernelTarget.PORTALS_WORKER, BaselineKernelTarget.PORTALS_RUNTIME)

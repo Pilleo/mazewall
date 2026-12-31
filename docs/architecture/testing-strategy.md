@@ -1,12 +1,12 @@
 ---
 status: active
-owner_packages: ["dev.mazewall.build", "dev.mazewall.enforcer", "dev.mazewall.profiler", "dev.mazewall.testing", "dev.mazewall.platform"]
+owner_packages: ["dev.mazewall.build", "dev.mazewall.enforcer", "dev.mazewall.profiler", "dev.mazewall.kernelhound", "dev.mazewall.testing", "dev.mazewall.platform"]
 last_verified: 2026-12-30
 ---
 
 # Testing & Verification Strategy
 
-Mazewall separates host-safe unit/tooling verification from privileged Linux kernel containment tests while enforcing strict formatting, static analysis, coverage, and mutation floors. `:testing` (`dev.mazewall:testing`) runs `detektMain`, `detektTest`, `ktlintCheck`, and `unitCheck` in `core-quality`, plus `:testing:integrationTest` and `:testing:freshJvmTest` in `baseline-kernel` alongside `:profiler` (using internal Gradle `group = "dev.mazewall.portal"` on `:portals:testing` so it coexists with root `:testing` while publishing `dev.mazewall:portals-testing`).
+Mazewall separates host-safe unit/tooling verification from privileged Linux kernel containment tests while enforcing strict formatting, static analysis, coverage, and mutation floors. `:kernelhound` (`dev.mazewall:kernelhound`) runs `detektMain`, `detektTest`, `ktlintCheck`, and `unitCheck` in `core-quality`, plus `:kernelhound:integrationTest` and `:kernelhound:freshJvmTest` in `baseline-kernel` alongside `:profiler` (using internal Gradle `group = "dev.mazewall.portal"` on `:portals:testing` so it coexists with root `:kernelhound` while publishing `dev.mazewall:portals-testing`).
 
 ## Local Verification Commands
 

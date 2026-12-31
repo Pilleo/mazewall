@@ -87,7 +87,7 @@ jobs:
                       :sbob:core:publishMavenJavaPublicationToStagingRepository \
                       :enforcer:publishMavenJavaPublicationToStagingRepository \
                       :profiler:publishMavenJavaPublicationToStagingRepository \
-                      :testing:publishMavenJavaPublicationToStagingRepository \
+                      :kernelhound:publishMavenJavaPublicationToStagingRepository \
                       :portals:runtime:publishMavenJavaPublicationToStagingRepository \
                       :portals:worker:publishMavenJavaPublicationToStagingRepository \
                       :portals:processor:publishMavenJavaPublicationToStagingRepository \

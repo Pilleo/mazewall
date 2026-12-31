@@ -185,7 +185,7 @@ complexity:
         ignoreStringsRegex: "$^"
     TooManyFunctions:
         active: true
-        excludes: ["**/test/**", "**/androidTest/**", "**/commonTest/**", "**/jvmTest/**", "**/androidUnitTest/**", "**/androidInstrumentedTest/**", "**/jsTest/**", "**/iosTest/**", "**/PolicyBuilder.kt", "**/WorkerPolicyBuilder.kt", "**/TestProfiler.kt", "**/IoBoundarySpec.kt"]
+        excludes: ["**/test/**", "**/androidTest/**", "**/commonTest/**", "**/jvmTest/**", "**/androidUnitTest/**", "**/androidInstrumentedTest/**", "**/jsTest/**", "**/iosTest/**", "**/PolicyBuilder.kt", "**/WorkerPolicyBuilder.kt", "**/KernelHound.kt", "**/IoBoundarySpec.kt"]
         allowedFunctionsPerFile: 30
         allowedFunctionsPerClass: 30
         allowedFunctionsPerInterface: 30
@@ -652,8 +652,8 @@ standard-library:
             - "dev.mazewall.portal.RawPortal"
             - "dev.mazewall.profiler.api.MazewallProfiler"
             - "dev.mazewall.profiler.api.ProfiledExecutor"
-            - "dev.mazewall.testing.api.IoBoundaryHandle"
-            - "dev.mazewall.testing.api.ScopeHandle"
+            - "dev.mazewall.kernelhound.api.IoBoundaryHandle"
+            - "dev.mazewall.kernelhound.api.ScopeHandle"
             # JDK InputStream/OutputStream/ExecutorService or public SubprocessChannel adapters whose ownership transfers to callers
             - "dev.mazewall.enforcer.internal.ContainedExecutorWrapper"
             - "dev.mazewall.enforcer.subprocess.RealSandboxedProcess"
@@ -662,7 +662,7 @@ standard-library:
             - "dev.mazewall.platform.subprocess.SubprocessPipeInputStream"
             - "dev.mazewall.platform.subprocess.SubprocessPipeOutputStream"
             - "dev.mazewall.profiler.internal.NativeSocketInputStream"
-            - "dev.mazewall.testing.internal.scoped.ScopedBehaviorEngine.ActiveScopeHandle"
+            - "dev.mazewall.kernelhound.internal.scoped.ScopedBehaviorEngine.ActiveScopeHandle"
     MultilineRawStringIndentation:
         active: false
         indentSize: 4

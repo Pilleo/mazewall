@@ -7,14 +7,14 @@ import dev.mazewall.portal.testing.PortalLoopbackHarness
 import dev.mazewall.sbob.core.SinkSiteManifest
 import dev.mazewall.sbob.core.SinkSiteReconciliationReport
 import dev.mazewall.sbob.schema.JvmEffect
-import dev.mazewall.testing.api.BarrierTimeoutException
-import dev.mazewall.testing.api.FaultNotTriggeredException
-import dev.mazewall.testing.api.MazewallAssertionError
-import dev.mazewall.testing.api.PortalTestProfiler
-import dev.mazewall.testing.api.ProfilerAssertionError
-import dev.mazewall.testing.api.SbobAssertionError
-import dev.mazewall.testing.api.SbobEscapeAssertionError
-import dev.mazewall.testing.api.SbobTestProfiler
+import dev.mazewall.kernelhound.api.BarrierTimeoutException
+import dev.mazewall.kernelhound.api.FaultNotTriggeredException
+import dev.mazewall.kernelhound.api.MazewallAssertionError
+import dev.mazewall.kernelhound.api.PortalKernelHound
+import dev.mazewall.kernelhound.api.ProfilerAssertionError
+import dev.mazewall.kernelhound.api.SbobAssertionError
+import dev.mazewall.kernelhound.api.SbobEscapeAssertionError
+import dev.mazewall.kernelhound.api.SbobKernelHound
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.charset.StandardCharsets
@@ -26,13 +26,13 @@ import kotlin.test.assertTrue
 
 class SbobAndPortalKernelTestingExampleTest {
     @Test
-    fun `sample SinkSiteManifest round-trips cleanly and SbobTestProfiler compiles fail-closed spec`() {
+    fun `sample SinkSiteManifest round-trips cleanly and SbobKernelHound compiles fail-closed spec`() {
         val manifest = buildSampleSinkSiteManifest()
         assertEquals(1, manifest.primaryDenominatorSites.size)
         val decoded = SinkSiteManifest.fromJson(manifest.toJson())
         assertEquals(manifest, decoded)
 
-        val spec = SbobTestProfiler.specFromAllowedEffects(setOf(JvmEffect.JVM_EFFECT_FS_READ))
+        val spec = SbobKernelHound.specFromAllowedEffects(setOf(JvmEffect.JVM_EFFECT_FS_READ))
         assertTrue(spec.forbidDiskWritesOnly)
         assertTrue(spec.forbidProcessExec)
         assertTrue(spec.forbidExternalNetwork)
@@ -49,7 +49,7 @@ class SbobAndPortalKernelTestingExampleTest {
         Files.writeString(input, "portal-unit-payload", StandardCharsets.UTF_8)
         PortalLoopbackHarness.open(DocumentParserContract::class.java, DocumentParserWorker()).use { harness ->
             harness.openReadOnly(input).use { grant ->
-                val spec = PortalTestProfiler.workerBoundarySpec(grantedCapabilities = listOf(grant))
+                val spec = PortalKernelHound.workerBoundarySpec(grantedCapabilities = listOf(grant))
                 assertTrue(spec.forbidExternalNetwork)
                 assertTrue(spec.forbidDnsLookups)
                 assertTrue(spec.forbidDiskIo)
@@ -63,7 +63,7 @@ class SbobAndPortalKernelTestingExampleTest {
     }
 
     @Test
-    fun `ProfilerAssertionError supports exhaustive when including SbobEscapeAssertionError`() {
+    fun `ProfilerAssertionError supports exhaustive when and SbobEscapeAssertionError extends AssertionError`() {
         val report =
             SinkSiteReconciliationReport(
                 jarName = "cli-demo-sbob.jar",
@@ -77,14 +77,15 @@ class SbobAndPortalKernelTestingExampleTest {
                 observations = emptyList(),
                 outOfModelEscapes = emptyList(),
             )
-        assertEquals("sbob-escape", classifyError(SbobEscapeAssertionError("escape", report)))
+        val escapeError = SbobEscapeAssertionError("escape", report)
+        assertEquals<Class<*>>(AssertionError::class.java, escapeError.javaClass.superclass)
+        assertEquals(report, escapeError.report)
         assertEquals("sbob", classifyError(SbobAssertionError("sbob")))
     }
 
     private fun classifyError(error: ProfilerAssertionError): String =
         when (error) {
             is SbobAssertionError -> "sbob"
-            is SbobEscapeAssertionError -> "sbob-escape"
             is MazewallAssertionError -> "mazewall"
             is BarrierTimeoutException -> "barrier-timeout"
             is FaultNotTriggeredException -> "fault-not-triggered"

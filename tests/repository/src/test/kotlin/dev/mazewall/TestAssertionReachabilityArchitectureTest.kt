@@ -290,6 +290,7 @@ class TestAssertionReachabilityArchitectureTest {
                 "dev/mazewall/core/StateMachineModelChecker",
                 "dev/mazewall/enforcer/api/IsolatedProcessTester",
                 "dev/mazewall/testing/",
+                "dev/mazewall/kernelhound/",
             )
 
         val CORE_UNIT_TEST_CLASS_DIRS =
@@ -300,8 +301,8 @@ class TestAssertionReachabilityArchitectureTest {
                 "enforcer/build/classes/java/test",
                 "profiler/build/classes/kotlin/test",
                 "profiler/build/classes/java/test",
-                "testing/build/classes/kotlin/test",
-                "testing/build/classes/java/test",
+                "kernelhound/build/classes/kotlin/test",
+                "kernelhound/build/classes/java/test",
                 "portals/runtime/build/classes/kotlin/test",
                 "portals/codegen/build/classes/kotlin/test",
                 "portals/codegen/build/classes/java/test",
@@ -330,9 +331,9 @@ class TestAssertionReachabilityArchitectureTest {
                 "profiler/src/test",
                 "profiler/src/integrationTest",
                 "profiler/src/freshJvmTest",
-                "testing/src/test",
-                "testing/src/integrationTest",
-                "testing/src/freshJvmTest",
+                "kernelhound/src/test",
+                "kernelhound/src/integrationTest",
+                "kernelhound/src/freshJvmTest",
                 "portals/runtime/src/test",
                 "portals/runtime/src/integrationTest",
                 "portals/codegen/src/test",

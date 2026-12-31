@@ -11,38 +11,38 @@ module dev.mazewall.platform {
     exports dev.mazewall.platform.fd to
         dev.mazewall.enforcer,
         dev.mazewall.profiler,
-        dev.mazewall.testing,
+        dev.mazewall.kernelhound,
         dev.mazewall.portal.runtime,
         dev.mazewall.portal.worker;
     exports dev.mazewall.ffi to
         dev.mazewall.enforcer,
         dev.mazewall.profiler,
-        dev.mazewall.testing,
+        dev.mazewall.kernelhound,
         dev.mazewall.portal.runtime,
         dev.mazewall.portal.worker;
     exports dev.mazewall.ffi.memory to
         dev.mazewall.enforcer,
         dev.mazewall.profiler,
-        dev.mazewall.testing,
+        dev.mazewall.kernelhound,
         dev.mazewall.portal.runtime,
         dev.mazewall.portal.worker;
     exports dev.mazewall.platform.engine to
         dev.mazewall.enforcer,
         dev.mazewall.profiler,
-        dev.mazewall.testing,
+        dev.mazewall.kernelhound,
         dev.mazewall.portal.runtime,
         dev.mazewall.portal.worker;
     exports dev.mazewall.platform.socket to
         dev.mazewall.enforcer,
         dev.mazewall.profiler,
-        dev.mazewall.testing,
+        dev.mazewall.kernelhound,
         dev.mazewall.portal.runtime,
         dev.mazewall.portal.worker;
 
     exports dev.mazewall.ffi.networking to
         dev.mazewall.enforcer,
         dev.mazewall.profiler,
-        dev.mazewall.testing,
+        dev.mazewall.kernelhound,
         dev.mazewall.portal.runtime,
         dev.mazewall.portal.worker;
 
@@ -55,11 +55,11 @@ module dev.mazewall.platform {
     exports dev.mazewall.platform.seccomp to
         dev.mazewall.enforcer,
         dev.mazewall.profiler,
-        dev.mazewall.testing;
+        dev.mazewall.kernelhound;
     exports dev.mazewall.platform.seccomp.daemon to
         dev.mazewall.enforcer,
         dev.mazewall.profiler,
-        dev.mazewall.testing;
+        dev.mazewall.kernelhound;
     exports dev.mazewall.platform.cgroup to
         dev.mazewall.portal.runtime,
         dev.mazewall.portal.worker,
@@ -67,7 +67,7 @@ module dev.mazewall.platform {
     exports dev.mazewall.platform.subprocess to
         dev.mazewall.enforcer,
         dev.mazewall.profiler,
-        dev.mazewall.testing,
+        dev.mazewall.kernelhound,
         dev.mazewall.portal.runtime,
         dev.mazewall.portal.worker;
 }

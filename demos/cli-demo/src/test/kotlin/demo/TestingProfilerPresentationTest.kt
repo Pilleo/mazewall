@@ -5,8 +5,8 @@ package demo
 import dev.mazewall.enforcer.api.IsolatedProcessTester
 import dev.mazewall.enforcer.api.MazewallExperimental
 import dev.mazewall.enforcer.api.Platform
-import dev.mazewall.testing.api.TestProfiler
-import dev.mazewall.testing.api.ViolationRule
+import dev.mazewall.kernelhound.api.KernelHound
+import dev.mazewall.kernelhound.api.ViolationRule
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -55,7 +55,7 @@ class TestingProfilerPresentationTest {
         println("RESULT: naive balance=${outcome.naiveFinalBalance}, barrier hits=${outcome.barrierLostUpdateHits}/${outcome.barrierRuns}")
         println("RESULT: caught ${outcome.nativeSleepRuleCaught} (appFrame=${outcome.nativeSleepHasAppFrame})")
         println("RESULT: caught ${outcome.txViolationRules} (appFrame=${outcome.txHasAppFrame})")
-        println("CLEANUP: TestProfiler daemon transitioned to pass-through; temp fixtures removed")
+        println("CLEANUP: KernelHound daemon transitioned to pass-through; temp fixtures removed")
     }
 
     fun showcaseTrickyBody() {
@@ -63,7 +63,7 @@ class TestingProfilerPresentationTest {
             try {
                 runTrickyKernelTestingDemo()
             } finally {
-                TestProfiler.shutdown()
+                KernelHound.shutdown()
             }
         assertEquals(ViolationRule.BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD, outcome.unboundRuleCaught)
         assertTrue(outcome.unboundThreadName == "reactor-http-ep-1" || outcome.unboundHasAppFrame)
@@ -90,7 +90,7 @@ class TestingProfilerPresentationTest {
             "RESULT: ENOSPC buggy=${outcome.buggyWriterRulesCaught} tmpLeft=${outcome.buggyTmpLeftBehind} " +
                 "safePassed=${outcome.safeWriterPassed} syscall=${outcome.safeFaultSyscall}",
         )
-        println("CLEANUP: TestProfiler daemon transitioned to pass-through; temp fixtures and mutexes removed")
+        println("CLEANUP: KernelHound daemon transitioned to pass-through; temp fixtures and mutexes removed")
     }
 
     fun showcaseSbobAndPortalBody() {
@@ -98,7 +98,7 @@ class TestingProfilerPresentationTest {
             try {
                 runSbobAndPortalKernelTestingDemo()
             } finally {
-                TestProfiler.shutdown()
+                KernelHound.shutdown()
             }
         check(outcome != null) { "Linux seccomp_unotify support is required for Stage 09.3" }
         assertEquals(100.0, outcome.sbobCleanCoveragePercent)
@@ -117,7 +117,7 @@ class TestingProfilerPresentationTest {
             "RESULT: Portal cleanRead='${outcome.portalCleanPayload}' " +
                 "hostsRules=${outcome.portalHostsViolationRules} siblingRules=${outcome.portalSiblingViolationRules}",
         )
-        println("CLEANUP: TestProfiler daemon transitioned to pass-through; temp fixtures removed")
+        println("CLEANUP: KernelHound daemon transitioned to pass-through; temp fixtures removed")
     }
 
     fun showcaseCrossModuleSynergyBody() {
@@ -125,7 +125,7 @@ class TestingProfilerPresentationTest {
             try {
                 runCrossModuleSynergyDemo()
             } finally {
-                TestProfiler.shutdown()
+                KernelHound.shutdown()
             }
         check(outcome != null) { "Linux seccomp_unotify support is required for Stage 09.4" }
         assertTrue(outcome.connectLeakCaught)
@@ -152,6 +152,6 @@ class TestingProfilerPresentationTest {
             "RESULT: portal clean='${outcome.portalCleanPayload}' hostTraversal=${outcome.portalHostTraversalCaught} " +
                 "noWorkerFp=${outcome.portalHostTraversalHasNoWorkerFp} unclosedHandle=${outcome.portalUnclosedHandleCaught}",
         )
-        println("CLEANUP: TestProfiler daemon transitioned to pass-through; child PIDs, handles, and temp fixtures cleaned up")
+        println("CLEANUP: KernelHound daemon transitioned to pass-through; child PIDs, handles, and temp fixtures cleaned up")
     }
 }

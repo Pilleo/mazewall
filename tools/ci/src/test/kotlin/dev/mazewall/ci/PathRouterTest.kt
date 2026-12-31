@@ -205,7 +205,7 @@ class PathRouterTest {
         assertEquals(
             listOf(
                 BaselineKernelTarget.PROFILER,
-                BaselineKernelTarget.TESTING,
+                BaselineKernelTarget.KERNELHOUND,
                 BaselineKernelTarget.SBOB_AGENT,
                 BaselineKernelTarget.SBOB_SPRING_BOOT,
                 BaselineKernelTarget.SBOB_ADAPTERS,
@@ -350,8 +350,8 @@ class PathRouterTest {
             safeSkipDecision.githubOutputPairs(RoutingScope.BASELINE_KERNEL),
         )
 
-        val testingOnly = PathRouter.classifyPaths(listOf("testing/src/main/kotlin/dev/mazewall/testing/api/TestProfiler.kt"))
-        assertEquals(listOf(BaselineKernelTarget.TESTING), testingOnly.baselineKernelTasks)
+        val testingOnly = PathRouter.classifyPaths(listOf("kernelhound/src/main/kotlin/dev/mazewall/kernelhound/api/KernelHound.kt"))
+        assertEquals(listOf(BaselineKernelTarget.KERNELHOUND), testingOnly.baselineKernelTasks)
         assertFalse(testingOnly.verifyBaselineResults)
         assertFalse(testingOnly.runConfined)
         assertFalse(testingOnly.runSpringDemos)
@@ -359,22 +359,22 @@ class PathRouterTest {
         assertTrue(testingOnly.runConsumers)
         assertFalse(testingOnly.runTierE)
         assertEquals(
-            listOf("run" to "true", "tasks" to ":testing:kernelCheck", "verify_baseline" to "false"),
+            listOf("run" to "true", "tasks" to ":kernelhound:kernelCheck", "verify_baseline" to "false"),
             testingOnly.githubOutputPairs(RoutingScope.BASELINE_KERNEL),
         )
 
         val profilerOnly = PathRouter.classifyPaths(listOf("profiler/src/main/kotlin/Profiler.kt"))
-        assertEquals(listOf(BaselineKernelTarget.PROFILER, BaselineKernelTarget.TESTING), profilerOnly.baselineKernelTasks)
+        assertEquals(listOf(BaselineKernelTarget.PROFILER, BaselineKernelTarget.KERNELHOUND), profilerOnly.baselineKernelTasks)
         assertFalse(profilerOnly.verifyBaselineResults)
         assertEquals(
-            listOf("run" to "true", "tasks" to ":profiler:kernelCheck :testing:kernelCheck", "verify_baseline" to "false"),
+            listOf("run" to "true", "tasks" to ":profiler:kernelCheck :kernelhound:kernelCheck", "verify_baseline" to "false"),
             profilerOnly.githubOutputPairs(RoutingScope.BASELINE_KERNEL),
         )
 
         val workloadAndContainers = PathRouter.classifyPaths(
             listOf("profiler-jvmti-ebpf/native/tests/TierEAllTargetWorkload.java", "test-support/containers/Container.kt"),
         )
-        assertEquals(listOf(BaselineKernelTarget.PROFILER, BaselineKernelTarget.TESTING), workloadAndContainers.baselineKernelTasks)
+        assertEquals(listOf(BaselineKernelTarget.PROFILER, BaselineKernelTarget.KERNELHOUND), workloadAndContainers.baselineKernelTasks)
         assertFalse(workloadAndContainers.verifyBaselineResults)
 
         val portalsRuntime = PathRouter.classifyPaths(listOf("portals/runtime/src/main/kotlin/Broker.kt"))
@@ -415,7 +415,7 @@ class PathRouterTest {
         assertEquals(
             listOf(
                 BaselineKernelTarget.PROFILER,
-                BaselineKernelTarget.TESTING,
+                BaselineKernelTarget.KERNELHOUND,
                 BaselineKernelTarget.PORTALS_WORKER,
                 BaselineKernelTarget.PORTALS_RUNTIME,
                 BaselineKernelTarget.SBOB_AGENT,

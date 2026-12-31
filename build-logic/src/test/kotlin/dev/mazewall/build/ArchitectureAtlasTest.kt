@@ -189,7 +189,7 @@ class ArchitectureAtlasTest {
                 ":platform",
                 ":enforcer",
                 ":profiler",
-                ":testing",
+                ":kernelhound",
                 ":portals:runtime",
                 ":portals:codegen",
                 ":portals:worker",

@@ -29,7 +29,7 @@ MANAGED_LOCKFILES=(
     "detekt-rules/gradle.lockfile"
     "enforcer/gradle.lockfile"
     "profiler/gradle.lockfile"
-    "testing/gradle.lockfile"
+    "kernelhound/gradle.lockfile"
     "profiler-jvmti-ebpf/gradle.lockfile"
     "portals/gradle.lockfile"
     "portals/runtime/gradle.lockfile"
@@ -65,7 +65,7 @@ RESOLVE_TASKS=(
     :detekt-rules:resolveVerificationArtifacts
     :enforcer:resolveVerificationArtifacts
     :profiler:resolveVerificationArtifacts
-    :testing:resolveVerificationArtifacts
+    :kernelhound:resolveVerificationArtifacts
     :profiler-jvmti-ebpf:resolveVerificationArtifacts
     :portals:resolveVerificationArtifacts
     :portals:runtime:resolveVerificationArtifacts

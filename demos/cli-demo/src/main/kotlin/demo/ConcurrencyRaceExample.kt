@@ -3,13 +3,13 @@
 package demo
 
 import dev.mazewall.enforcer.api.MazewallExperimental
-import dev.mazewall.testing.api.IoBoundarySpec
-import dev.mazewall.testing.api.MazewallAssertionError
-import dev.mazewall.testing.api.NonBlockingSpec
-import dev.mazewall.testing.api.SyscallBarrier
-import dev.mazewall.testing.api.SyscallMatchers
-import dev.mazewall.testing.api.TestProfiler
-import dev.mazewall.testing.api.ViolationRule
+import dev.mazewall.kernelhound.api.IoBoundarySpec
+import dev.mazewall.kernelhound.api.MazewallAssertionError
+import dev.mazewall.kernelhound.api.NonBlockingSpec
+import dev.mazewall.kernelhound.api.SyscallBarrier
+import dev.mazewall.kernelhound.api.SyscallMatchers
+import dev.mazewall.kernelhound.api.KernelHound
+import dev.mazewall.kernelhound.api.ViolationRule
 import java.io.BufferedReader
 import java.io.IOException
 import java.io.InputStreamReader
@@ -68,7 +68,7 @@ internal fun runConcurrencyRaceDemo(): ConcurrencyRaceDemoOutcome {
                     matcher = SyscallMatchers.socketWriteContaining(walletServer.port, "UPDATE wallet SET balance="),
                 )
             val results =
-                TestProfiler.withBarrier(barrier) {
+                KernelHound.withBarrier(barrier) {
                     runTwoWithdrawals(loopback, walletServer.port, amount = 80)
                 }
             if (results == listOf(true, true) && walletServer.currentBalance() == 20) {
@@ -111,7 +111,7 @@ internal fun runConcurrencyRaceDemo(): ConcurrencyRaceDemoOutcome {
             txHasAppFrame = txHasAppFrame,
         )
     } finally {
-        TestProfiler.shutdown()
+        KernelHound.shutdown()
         walletServer.close()
         externalServer.close()
         Files.deleteIfExists(orphanFile)
@@ -162,10 +162,10 @@ private fun captureNativeSleepViolation(): MazewallAssertionError {
             .ignoreClasspathJars(true)
             .build()
     try {
-        TestProfiler.assertNonBlockingThreads(spec) {
+        KernelHound.assertNonBlockingThreads(spec) {
             val vt =
                 Thread.ofVirtual().name("demo-ffm-sleep-vt").start {
-                    TestProfiler.enterTask().use {
+                    KernelHound.enterTask().use {
                         val rc = usleep.invokeExact(10_000) as Int
                         check(rc == 0) { "usleep returned $rc" }
                     }
@@ -196,17 +196,17 @@ private fun captureTxAndOrphanViolations(
             .build()
     val orphanDone = CompletableFuture<Void>()
     try {
-        TestProfiler.assertIoBoundary(spec) {
+        KernelHound.assertIoBoundary(spec) {
             Socket(Proxy.NO_PROXY).use { sock ->
                 sock.connect(InetSocketAddress(loopback, externalPort), 5_000)
                 sock.getOutputStream().write("POST /leak\n".toByteArray(StandardCharsets.UTF_8))
                 sock.getOutputStream().flush()
             }
-            val scopeId = TestProfiler.currentScopeId()
+            val scopeId = KernelHound.currentScopeId()
             Thread.ofVirtual().name("demo-orphan-writer").start {
                 try {
                     Thread.sleep(20L)
-                    TestProfiler.enterTask(scopeId).use {
+                    KernelHound.enterTask(scopeId).use {
                         Files.writeString(orphanFile, "late-orphan-write")
                     }
                     orphanDone.complete(null)
@@ -335,7 +335,7 @@ private class DemoEchoServer(
 }
 
 /**
- * CLI outreach showcase demonstrating [TestProfiler] across race-window stretching,
+ * CLI outreach showcase demonstrating [KernelHound] across race-window stretching,
  * native FFM carrier blocking detection, and transaction/orphan I/O boundary verification.
  */
 internal object ConcurrencyRaceExample {
@@ -348,6 +348,6 @@ internal object ConcurrencyRaceExample {
         println("   WITH SyscallBarrier: ${outcome.barrierLostUpdateHits}/${outcome.barrierRuns} runs deterministically hit lost update (balance=20)")
         println("2. KERNEL BLOCKHOUND: caught ${outcome.nativeSleepRuleCaught} on FFM usleep (app stack frame=${outcome.nativeSleepHasAppFrame})")
         println("3. TX & ORPHAN HYGIENE: caught ${outcome.txViolationRules} (app stack frame=${outcome.txHasAppFrame})")
-        println("CLEANUP: TestProfiler transitioned to pass-through; loopback servers and temp file removed")
+        println("CLEANUP: KernelHound transitioned to pass-through; loopback servers and temp file removed")
     }
 }

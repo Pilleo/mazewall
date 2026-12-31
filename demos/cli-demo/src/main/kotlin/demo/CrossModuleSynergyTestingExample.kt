@@ -8,15 +8,15 @@ import dev.mazewall.portal.Capability
 import dev.mazewall.portal.PortalCallback
 import dev.mazewall.portal.PortalHandle
 import dev.mazewall.portal.testing.PortalLoopbackHarness
-import dev.mazewall.testing.api.IoBoundarySpec
-import dev.mazewall.testing.api.MazewallAssertionError
-import dev.mazewall.testing.api.OnUnsupportedPlatform
-import dev.mazewall.testing.api.PortalTestProfiler
-import dev.mazewall.testing.api.SyscallBarrier
-import dev.mazewall.testing.api.SyscallMatcher
-import dev.mazewall.testing.api.SyscallMatchers
-import dev.mazewall.testing.api.TestProfiler
-import dev.mazewall.testing.api.ViolationRule
+import dev.mazewall.kernelhound.api.IoBoundarySpec
+import dev.mazewall.kernelhound.api.MazewallAssertionError
+import dev.mazewall.kernelhound.api.OnUnsupportedPlatform
+import dev.mazewall.kernelhound.api.PortalKernelHound
+import dev.mazewall.kernelhound.api.SyscallBarrier
+import dev.mazewall.kernelhound.api.SyscallMatcher
+import dev.mazewall.kernelhound.api.SyscallMatchers
+import dev.mazewall.kernelhound.api.KernelHound
+import dev.mazewall.kernelhound.api.ViolationRule
 import java.io.BufferedReader
 import java.io.IOException
 import java.io.InputStreamReader
@@ -164,7 +164,7 @@ internal fun buildSynergyHostCallbackSpec(catalogDir: Path): IoBoundarySpec =
  * `@PortalHandle` checks), returning `null` when live Linux `seccomp_unotify` support is unavailable.
  */
 internal fun runCrossModuleSynergyDemo(): CrossModuleSynergyOutcome? {
-    if (!TestProfiler.isUserNotifSupported()) {
+    if (!KernelHound.isUserNotifSupported()) {
         return null
     }
     val cancel = runMidSyscallCancelAct()
@@ -252,7 +252,7 @@ private fun runCancelCase(
             .build()
     val ioSpec = buildSynergyCancelIoSpec(label)
     val execute: () -> Unit = {
-        TestProfiler.assertIoBoundary(ioSpec) {
+        KernelHound.assertIoBoundary(ioSpec) {
             executeHeldCancel(server, label, leakOnCancel, expectedAccepted, barrier, cancelled, leakedSocket, workerError, workerAction)
         }
     }
@@ -282,9 +282,9 @@ private fun executeHeldCancel(
     workerError: AtomicReference<Throwable?>,
     workerAction: (AtomicBoolean, AtomicReference<Socket?>) -> Unit,
 ) {
-    TestProfiler.withBarrierControlVoid(barrier) { control ->
+    KernelHound.withBarrierControlVoid(barrier) { control ->
         Executors.newSingleThreadExecutor().use { rawPool ->
-            val pool = TestProfiler.wrap(rawPool)
+            val pool = KernelHound.wrap(rawPool)
             val done = CountDownLatch(1)
             val future =
                 pool.submit {
@@ -326,7 +326,7 @@ private fun runDescendantSubprocessAct(): DescendantActResult {
     try {
         val readSpec = buildSynergyDescendantReadSpec(workspaceDir)
         val cleanOutput =
-            TestProfiler.assertIoBoundaryValue(readSpec) {
+            KernelHound.assertIoBoundaryValue(readSpec) {
                 val (text, exitCode) = runDescendantCat(allowedFile)
                 check(exitCode == 0) { "Allowed /bin/cat exited non-zero ($exitCode)" }
                 text
@@ -335,7 +335,7 @@ private fun runDescendantSubprocessAct(): DescendantActResult {
 
         val readErr =
             expectSynergyViolation("descendant read outside workspace") {
-                TestProfiler.assertIoBoundary(readSpec) {
+                KernelHound.assertIoBoundary(readSpec) {
                     val _ = runDescendantCat(secretFile)
                 }
             }
@@ -379,7 +379,7 @@ private fun verifyOrphanedSubprocessDetection(): Pair<Boolean, Boolean> {
     return try {
         val orphanErr =
             expectSynergyViolation("orphaned background child process") {
-                TestProfiler.assertIoBoundary(buildSynergyOrphanSpec()) {
+                KernelHound.assertIoBoundary(buildSynergyOrphanSpec()) {
                     val proc = ProcessBuilder("/bin/sh", "-c", "sleep 30 >/dev/null 2>&1 & pid=\$!; echo \$pid; sleep 0.2").start()
                     rootProcess = proc
                     val sleeperPid =
@@ -456,12 +456,12 @@ private fun runPortalTwoDomainAct(): PortalActResult {
             try {
                 harness.openReadOnly(grantedFile).use { grant ->
                     val catalogCallback =
-                        PortalTestProfiler.wrapCallback(
+                        PortalKernelHound.wrapCallback(
                             SynergyCatalogCallback::class.java,
                             SynergyCatalogCallback { rel -> readCatalogFile(catalogDir, rel) },
                         )
                     val cleanPayload =
-                        PortalTestProfiler.assertTwoDomainIoBoundary(
+                        PortalKernelHound.assertTwoDomainIoBoundary(
                             harness = harness,
                             hostCallbackSpec = hostSpec,
                             grantedCapabilities = listOf(grant),
@@ -475,7 +475,7 @@ private fun runPortalTwoDomainAct(): PortalActResult {
                     val traversalErr =
                         expectSynergyViolation("confused-deputy host callback path traversal") {
                             val _ =
-                                PortalTestProfiler.assertTwoDomainIoBoundary(
+                                PortalKernelHound.assertTwoDomainIoBoundary(
                                     harness = harness,
                                     hostCallbackSpec = hostSpec,
                                     grantedCapabilities = listOf(grant),
@@ -494,7 +494,7 @@ private fun runPortalTwoDomainAct(): PortalActResult {
                         }
                     val handleErr =
                         expectSynergyViolation("unclosed @PortalHandle leak") {
-                            PortalTestProfiler.assertTwoDomainIoBoundaryVoid(
+                            PortalKernelHound.assertTwoDomainIoBoundaryVoid(
                                 harness = harness,
                                 hostCallbackSpec = hostSpec,
                                 forbidUnclosedPortalHandles = true,
@@ -724,14 +724,14 @@ private fun deleteDirectoryTree(root: Path) {
  * CLI showcase for Stage `09.4`:
  * - Act 1: `withBarrierControlVoid` + `connectFromStack` / `socketWriteFromStack` catching mid-syscall cancel FD leaks.
  * - Act 2: `inspectDescendantProcesses` + `forbidOrphanedSubprocesses` catching escaped child reads and live orphans.
- * - Act 3: `PortalTestProfiler.assertTwoDomainIoBoundary` + `wrapCallback` catching confused-deputy traversal and leaked `@PortalHandle`s.
+ * - Act 3: `PortalKernelHound.assertTwoDomainIoBoundary` + `wrapCallback` catching confused-deputy traversal and leaked `@PortalHandle`s.
  */
 public fun main() {
     val outcome =
         try {
             runCrossModuleSynergyDemo()
         } finally {
-            TestProfiler.shutdown()
+            KernelHound.shutdown()
         }
     if (outcome == null) {
         println(
@@ -756,5 +756,5 @@ public fun main() {
             "noWorkerFp=${outcome.portalHostTraversalHasNoWorkerFp}, " +
             "unclosedHandleCaught=${outcome.portalUnclosedHandleCaught}",
     )
-    println("CLEANUP: TestProfiler transitioned to pass-through; child PIDs, handles, and temp fixtures cleaned up")
+    println("CLEANUP: KernelHound transitioned to pass-through; child PIDs, handles, and temp fixtures cleaned up")
 }

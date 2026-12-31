@@ -46,7 +46,7 @@ class CrossModuleSecurityArchitectureTest {
                 "dev.mazewall.landlock..",
                 "dev.mazewall.seccomp..",
                 "dev.mazewall.profiler..",
-                "dev.mazewall.testing..",
+                "dev.mazewall.kernelhound..",
                 "dev.mazewall.portal.worker..",
                 "dev.mazewall.sbob.runtime..",
                 "dev.mazewall.sbob.agent..",
@@ -98,7 +98,7 @@ class CrossModuleSecurityArchitectureTest {
                 // Shared lifecycle token holding an optional borrowed NativeArena reference closed via FileDescriptor.close().
                 "dev.mazewall.platform.fd.FdLifecycle",
                 // Private scratch-buffer holder borrowing the caller's scoped NativeArena.
-                "dev.mazewall.testing.internal.scoped.TcpConservationSensor\$SnapshotBuffers",
+                "dev.mazewall.kernelhound.internal.scoped.TcpConservationSensor\$SnapshotBuffers",
                 // Internal carrier data class whose endpoint/cgroup/audit are retired by StartupRetirement and SlotDestroyer.
                 "dev.mazewall.portal.internal.DirectWorkerResources",
                 // Internal startup-attempt holder whose endpoint is retired by StartupRetirement.

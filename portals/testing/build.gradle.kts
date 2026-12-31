@@ -5,7 +5,7 @@ plugins {
     id("mazewall.publishing-conventions")
 }
 
-// Distinct internal Gradle group prevents (group, project.name) collision with root :testing ("dev.mazewall:testing")
+// Distinct internal Gradle group preserves legacy collision avoidance with former root :testing ("dev.mazewall:testing")
 // while MavenPublication pins published coordinates to dev.mazewall:portals-testing.
 group = "dev.mazewall.portal"
 

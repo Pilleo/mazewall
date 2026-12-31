@@ -3,13 +3,13 @@
 package demo
 
 import dev.mazewall.enforcer.api.MazewallExperimental
-import dev.mazewall.testing.api.BarrierReleaseOrder
-import dev.mazewall.testing.api.ContentionBudgetSpec
-import dev.mazewall.testing.api.IoBoundarySpec
-import dev.mazewall.testing.api.NonBlockingSpec
-import dev.mazewall.testing.api.OnUnsupportedPlatform
-import dev.mazewall.testing.api.SyscallBarrier
-import dev.mazewall.testing.api.SyscallMatchers
+import dev.mazewall.kernelhound.api.BarrierReleaseOrder
+import dev.mazewall.kernelhound.api.ContentionBudgetSpec
+import dev.mazewall.kernelhound.api.IoBoundarySpec
+import dev.mazewall.kernelhound.api.NonBlockingSpec
+import dev.mazewall.kernelhound.api.OnUnsupportedPlatform
+import dev.mazewall.kernelhound.api.SyscallBarrier
+import dev.mazewall.kernelhound.api.SyscallMatchers
 import org.junit.jupiter.api.Test
 import java.time.Duration
 import kotlin.test.assertEquals
@@ -17,7 +17,7 @@ import kotlin.test.assertTrue
 
 class ConcurrencyRaceExampleTest {
     @Test
-    fun `TestProfiler specs and SyscallBarrier builders construct cleanly without installing seccomp`() {
+    fun `KernelHound specs and SyscallBarrier builders construct cleanly without installing seccomp`() {
         val ioSpec =
             IoBoundarySpec
                 .builder()
