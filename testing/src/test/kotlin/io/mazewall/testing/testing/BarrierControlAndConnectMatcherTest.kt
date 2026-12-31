@@ -87,8 +87,10 @@ class BarrierControlAndConnectMatcherTest {
         assertThrows<IllegalArgumentException> { SyscallMatchers.connectFromStack("   ") }
         assertThrows<IllegalArgumentException> { SyscallMatchers.connectFromStack("com.example", "") }
         assertThrows<IllegalArgumentException> { SyscallMatchers.connectFromStack("com.example", " \t ") }
+        assertThrows<IllegalArgumentException> { SyscallMatchers.connectFromStack("com.example", port = -1) }
         assertThrows<IllegalArgumentException> { SyscallMatchers.connectFromStack("com.example", port = 0) }
         assertThrows<IllegalArgumentException> { SyscallMatchers.connectFromStack("com.example", port = 65_536) }
+        assertThrows<IllegalArgumentException> { SyscallMatchers.connectToPort(-1) }
         assertThrows<IllegalArgumentException> { SyscallMatchers.connectToPort(0) }
         assertThrows<IllegalArgumentException> { SyscallMatchers.connectToPort(65_536) }
 
@@ -275,10 +277,35 @@ class BarrierControlAndConnectMatcherTest {
                     withHandler = { it() },
                 ) {
                     assertThrows<IllegalArgumentException> { earlyCoord.control().awaitParties(Duration.ZERO) }
+                    assertThrows<IllegalArgumentException> { earlyCoord.control().awaitParties(Duration.ofMillis(-1)) }
                     assertThrows<BarrierTimeoutException> { earlyCoord.control().awaitParties(Duration.ofMillis(20)) }
                 }
             }
         assertFalse(earlyEx.timedOut)
+
+        // Local awaitParties(timeout) expiry with 1 of 2 parties held throws timedOut=true without releasing partial hold.
+        val partialReleased = CopyOnWriteArrayList<LongArray>()
+        val twoPartyBarrier =
+            SyscallBarrier
+                .builder()
+                .parties(2)
+                .timeout(Duration.ofSeconds(5))
+                .matcher(SyscallMatchers.connectToPort(5432))
+                .build()
+        val partialCoord = SyscallBarrierCoordinator(twoPartyBarrier, recordingSink(partialReleased, CopyOnWriteArrayList()), manualRelease = true)
+        assertTrue(partialCoord.onCandidateMatched(351L, observedTls = false))
+        partialCoord.onCommit(351L, valid = true)
+        val partialWaitEx =
+            assertThrows<BarrierTimeoutException> {
+                partialCoord.control().awaitParties(Duration.ofMillis(20))
+            }
+        assertTrue(partialWaitEx.timedOut)
+        assertEquals(1, partialWaitEx.arrivedParties)
+        assertFalse(partialCoord.control().isReleased)
+        assertTrue(partialReleased.isEmpty(), "Local awaitParties(timeout) must not release partial held notifications")
+        partialCoord.drainAllRemaining()
+        assertTrue(partialCoord.control().isReleased)
+        assertTrue(partialReleased.any { 351L in it })
 
         // Watchdog timeout while in ArrivedHeld releases held notifications and transitions to Released.
         val heldTimeoutCoord = SyscallBarrierCoordinator(barrier, sink, manualRelease = true)
@@ -288,6 +315,8 @@ class BarrierControlAndConnectMatcherTest {
         assertTrue(heldTimeoutCoord.control().isReleased)
         assertNull(heldTimeoutCoord.timeoutExceptionOrNull())
         assertTrue(released.any { 401L in it })
+        // awaitParties() after release() returns immediately with committed arrivals snapshot.
+        assertTrue(heldTimeoutCoord.control().awaitParties().isEmpty())
 
         // Watchdog timeout while Waiting wakes awaitParties with BarrierTimeoutException(timedOut = true).
         val waitTimeoutCoord = SyscallBarrierCoordinator(barrier, sink, manualRelease = true)
@@ -325,15 +354,15 @@ class BarrierControlAndConnectMatcherTest {
         assertFalse(SyscallBarrierInspection.isNearMissCandidate(writeOnly, isWriteIntent = false, fdMeta = peerMeta, path = null, syscall = Syscall.CONNECT))
         assertFalse(SyscallBarrierInspection.isNearMissCandidate(connectPort, isWriteIntent = false, fdMeta = peerMeta, path = null, syscall = Syscall.READ))
 
-        val barrier =
+        val stackBarrier =
             SyscallBarrier
                 .builder()
                 .parties(1)
                 .timeout(Duration.ofSeconds(1))
                 .matcher(connectStack)
                 .build()
-        val coord = SyscallBarrierCoordinator(barrier, recordingSink(CopyOnWriteArrayList(), CopyOnWriteArrayList()), manualRelease = true)
-        val ctx =
+        val stackCoord = SyscallBarrierCoordinator(stackBarrier, recordingSink(CopyOnWriteArrayList(), CopyOnWriteArrayList()), manualRelease = true)
+        val stackCtx =
             matchContext(
                 syscallName = "connect",
                 fdMeta = peerMeta,
@@ -341,20 +370,55 @@ class BarrierControlAndConnectMatcherTest {
             )
         SyscallBarrierInspection.recordNearMissIfApplicable(
             matcher = connectStack,
-            coordinator = coord,
+            coordinator = stackCoord,
             isWriteIntent = false,
             fdMeta = peerMeta,
             path = null,
             payload = null,
-            matchCtx = ctx,
+            matchCtx = stackCtx,
             syscall = Syscall.CONNECT,
         )
-        val ex = coord.timeoutExceptionOrNull()
-        assertNotNull(ex)
-        val msg = ex!!.message.orEmpty()
-        assertTrue(msg.contains("Near misses: 1"), msg)
-        assertTrue(msg.contains("peer=127.0.0.1:9999"), msg)
-        assertTrue(msg.contains("com.example.OtherClient.dial(OtherClient.kt:17)"), msg)
+        val stackEx = stackCoord.timeoutExceptionOrNull()
+        assertNotNull(stackEx)
+        val stackMsg = stackEx!!.message.orEmpty()
+        assertTrue(stackMsg.contains("Near misses: 1"), stackMsg)
+        assertTrue(stackMsg.contains("peer=127.0.0.1:9999"), stackMsg)
+        assertTrue(stackMsg.contains("com.example.OtherClient.dial(OtherClient.kt:17)"), stackMsg)
+
+        val portBarrier =
+            SyscallBarrier
+                .builder()
+                .parties(1)
+                .timeout(Duration.ofSeconds(1))
+                .matcher(connectPort)
+                .build()
+        val portCoord = SyscallBarrierCoordinator(portBarrier, recordingSink(CopyOnWriteArrayList(), CopyOnWriteArrayList()), manualRelease = true)
+        val portCtx =
+            SyscallMatchContext(
+                syscallName = "connect",
+                isWriteLike = false,
+                fdMetadata = peerMeta,
+                pathOperand = null,
+                payloadPreview = "",
+                looksLikeTlsAppData = false,
+                stackProvider = { error("connectToPort near miss must not walk stack") },
+            )
+        SyscallBarrierInspection.recordNearMissIfApplicable(
+            matcher = connectPort,
+            coordinator = portCoord,
+            isWriteIntent = false,
+            fdMeta = peerMeta,
+            path = null,
+            payload = null,
+            matchCtx = portCtx,
+            syscall = Syscall.CONNECT,
+        )
+        val portEx = portCoord.timeoutExceptionOrNull()
+        assertNotNull(portEx)
+        val portMsg = portEx!!.message.orEmpty()
+        assertTrue(portMsg.contains("Near misses: 1"), portMsg)
+        assertTrue(portMsg.contains("peer=127.0.0.1:9999"), portMsg)
+        assertFalse(portMsg.contains("last write origin:"), portMsg)
     }
 
     private fun matchContext(
