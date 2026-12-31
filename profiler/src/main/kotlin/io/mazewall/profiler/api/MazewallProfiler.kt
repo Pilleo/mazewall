@@ -1,5 +1,3 @@
-@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
-
 package io.mazewall.profiler.api
 
 import io.mazewall.enforcer.api.MazewallExperimental
@@ -8,7 +6,6 @@ import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.enforcer.internal.seccomp.BpfFilter
 import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.function.ThrowingRunnable
-import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.profiler.collector.CollectorDrain
@@ -16,8 +13,6 @@ import io.mazewall.profiler.collector.EbpfCollector
 import io.mazewall.profiler.collector.ObservationMerger
 import io.mazewall.profiler.compiler.BobCompiler
 import io.mazewall.profiler.internal.UserNotifRunner
-import io.mazewall.profiler.internal.hotspot.HotSpotSessionFactory
-import io.mazewall.profiler.internal.hotspot.RealHotSpotSessionFactory
 import org.jetbrains.annotations.ApiStatus
 import java.nio.file.Path
 import java.util.concurrent.Callable
@@ -101,12 +96,6 @@ private sealed interface ResolvedMode {
     data object Ebpf : ResolvedMode {
         override val strategy: ProfileStrategy = ProfileStrategy.EBPF
     }
-
-    data class HotSpot(
-        val options: HotSpotOptions?,
-    ) : ResolvedMode {
-        override val strategy: ProfileStrategy = ProfileStrategy.HOTSPOT_AGENTLESS
-    }
 }
 
 public class MazewallProfiler private constructor(
@@ -114,20 +103,16 @@ public class MazewallProfiler private constructor(
     private val environment: ProfileEnvironment,
     private val mode: ResolvedMode,
     private val reason: String,
-    private val hotSpotFactory: HotSpotSessionFactory,
     private val userNotifRunner: UserNotifRunner,
 ) : AutoCloseable {
     private val resolved: ProfileStrategy get() = mode.strategy
     private var closed = false
     private var lastSnapshot: ProfilingResult<Unit>? = null
-    private var hotSpotSession: HotSpotProfilingSession? = null
 
     @JvmSynthetic
     public fun <T> profile(block: () -> T): ProfilingResult<T> {
         check(!closed) { "MazewallProfiler is closed" }
-        return when (val current = mode) {
-            is ResolvedMode.HotSpot ->
-                profile(checkNotNull(current.options) { "HotSpotOptions are required for workload profiling" }, block)
+        return when (mode) {
             ResolvedMode.Ebpf -> profileEbpfOnly(block)
             is ResolvedMode.UserNotif -> attachCoverage(userNotifRunner.profile(options.processWide, options.captureStacks, block))
         }
@@ -152,74 +137,7 @@ public class MazewallProfiler private constructor(
             },
         )
 
-    /** Separate immutable configuration keeps existing ProfileOptions constructor/copy descriptors intact. */
-    @JvmSynthetic
-    @MazewallExperimental
-    @ApiStatus.Experimental
-    public fun <T> profile(
-        hotSpotOptions: HotSpotOptions,
-        block: () -> T,
-    ): ProfilingResult<T> {
-        check(!closed) { "MazewallProfiler is closed" }
-        require(mode is ResolvedMode.HotSpot) { "HotSpotOptions require explicit HOTSPOT_AGENTLESS" }
-        val pid = Pid(ProcessHandle.current().pid().toInt())
-        return try {
-            attach(pid, hotSpotOptions).use { session ->
-                val value = block()
-                val final = session.finish()
-                lastSnapshot = final
-                final.withValue(value)
-            }
-        } finally {
-            hotSpotSession = null
-        }
-    }
-
-    /** Java-friendly overload for profiling a value-returning [Callable] with [hotSpotOptions]. */
-    @MazewallExperimental
-    @ApiStatus.Experimental
-    @Throws(Exception::class)
-    public fun <T> profile(
-        hotSpotOptions: HotSpotOptions,
-        callable: Callable<T>,
-    ): ProfilingResult<T> = profile(hotSpotOptions, block = { callable.call() })
-
-    /**
-     * Java-friendly overload for profiling a void [ThrowingRunnable] with [hotSpotOptions].
-     *
-     * SUPPRESSION-RATIONALE: [java-interop] Java void ThrowingRunnable overload exposes ProfilingResult<Void> rather than kotlin.Unit.
-     */
-    @Suppress("ForbiddenVoid")
-    @MazewallExperimental
-    @ApiStatus.Experimental
-    @Throws(Exception::class)
-    public fun profile(
-        hotSpotOptions: HotSpotOptions,
-        action: ThrowingRunnable,
-    ): ProfilingResult<Void?> =
-        profile(
-            hotSpotOptions,
-            block = {
-                action.run()
-                null
-            },
-        )
-
-    /** Session owns its collector independently; keep target alive through finish and close the returned owner. */
-    @MazewallExperimental
-    @ApiStatus.Experimental
-    @OptIn(ExperimentalStdlibApi::class)
-    @JvmExposeBoxed
-    public fun attach(
-        pid: Pid,
-        hotSpotOptions: HotSpotOptions,
-    ): HotSpotProfilingSession {
-        check(!closed) { "MazewallProfiler is closed" }
-        require(mode is ResolvedMode.HotSpot) { "Attach requires explicit HOTSPOT_AGENTLESS" }
-        return hotSpotFactory.attach(pid, hotSpotOptions).also { hotSpotSession = it }
-    }
-
-    public fun snapshot(): ProfilingResult<Unit> = hotSpotSession?.snapshot() ?: lastSnapshot ?: ProfilingResult(Unit, BillOfBehavior(), emptyMap(), emptyCoverage())
+    public fun snapshot(): ProfilingResult<Unit> = lastSnapshot ?: ProfilingResult(Unit, BillOfBehavior(), emptyMap(), emptyCoverage())
 
     override fun close() {
         closed = true
@@ -349,15 +267,6 @@ public class MazewallProfiler private constructor(
         )
 
     public companion object {
-        /** Observe an ordinary JVM without granting policy eligibility. Keep the target alive through finish. */
-        @MazewallExperimental
-        @ApiStatus.Experimental
-        @JvmStatic
-        public fun observeHotSpot(
-            target: HotSpotObservationTarget,
-            options: HotSpotOptions,
-        ): HotSpotProfilingSession = RealHotSpotSessionFactory.observe(target, options)
-
         /** Wraps [delegate] to install a USER_NOTIF profiling filter on each worker task. */
         @JvmStatic
         public fun wrapExecutor(
@@ -393,52 +302,27 @@ public class MazewallProfiler private constructor(
 
         @JvmStatic
         @JvmOverloads
-        public fun open(options: ProfileOptions = ProfileOptions()): MazewallProfiler {
-            return open(options, null, RealHotSpotSessionFactory)
-        }
-
-        @MazewallExperimental
-        @ApiStatus.Experimental
-        @JvmStatic
-        public fun open(
-            options: ProfileOptions,
-            hotSpotOptions: HotSpotOptions,
-        ): MazewallProfiler {
-            require(options.strategy == ProfileStrategy.HOTSPOT_AGENTLESS) { "HotSpotOptions require explicit HOTSPOT_AGENTLESS" }
-            return open(options, hotSpotOptions, RealHotSpotSessionFactory)
-        }
+        public fun open(options: ProfileOptions = ProfileOptions()): MazewallProfiler = open(options, DefaultUserNotifRunner)
 
         internal fun open(
             options: ProfileOptions,
-            hotSpotOptions: HotSpotOptions?,
-            factory: HotSpotSessionFactory,
             userNotifRunner: UserNotifRunner = DefaultUserNotifRunner,
         ): MazewallProfiler {
-            if (options.strategy == ProfileStrategy.HOTSPOT_AGENTLESS) {
-                require(options.processWide && options.captureStacks && options.ebpfEventLog == null && options.ioUringDisabled == null) {
-                    "HotSpot requires processWide/captureStacks and supports no recorded-log or io_uring override"
-                }
-            }
             val env = ProfileEnvironment(
                 kernelRelease = io.mazewall.profiler.internal
                     .readKernelRelease(),
-                ebpfLoad = if (options.strategy == ProfileStrategy.HOTSPOT_AGENTLESS) {
-                    EbpfLoad.Denied("parent unprobed; the selected collector admits actual authority")
-                } else {
-                    EbpfCapability.probe()
-                },
+                ebpfLoad = EbpfCapability.probe(),
                 ioUringDisabled = options.ioUringDisabled,
             )
             val (resolved, reason) = resolve(options.strategy, env.ebpfLoad)
             val mode = when (resolved) {
-                ProfileStrategy.HOTSPOT_AGENTLESS -> ResolvedMode.HotSpot(hotSpotOptions)
                 ProfileStrategy.EBPF -> ResolvedMode.Ebpf
                 ProfileStrategy.HYBRID_NO_URING -> ResolvedMode.UserNotif(hybridNoUring = true)
                 ProfileStrategy.USER_NOTIF -> ResolvedMode.UserNotif(hybridNoUring = false)
                 ProfileStrategy.AUTO ->
                     error("Unexpected strategy resolved for MazewallProfiler session: $resolved")
             }
-            return MazewallProfiler(options, env, mode, reason, factory, userNotifRunner)
+            return MazewallProfiler(options, env, mode, reason, userNotifRunner)
         }
 
         internal fun resolve(
@@ -446,7 +330,6 @@ public class MazewallProfiler private constructor(
             load: EbpfLoad,
         ): Pair<ProfileStrategy, String> {
             return when (strategy) {
-                ProfileStrategy.HOTSPOT_AGENTLESS -> ProfileStrategy.HOTSPOT_AGENTLESS to "explicit external HotSpot process-wide selected-event collector"
                 ProfileStrategy.USER_NOTIF ->
                     ProfileStrategy.USER_NOTIF to "explicit USER_NOTIF"
                 ProfileStrategy.HYBRID_NO_URING ->

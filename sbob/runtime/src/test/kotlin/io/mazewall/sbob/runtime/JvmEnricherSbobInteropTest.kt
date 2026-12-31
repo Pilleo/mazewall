@@ -15,7 +15,6 @@ import java.nio.file.Path
 class JvmEnricherSbobInteropTest {
     @Test
     fun `jvm-enricher golden SBOB v0_4_0 manifests parse and project cleanly via SbobParser`() {
-        val fixturesDir = locateFixturesDir()
         val subjects =
             listOf(
                 "container" to "golden-runtime-profile-container.sbob040.yaml",
@@ -23,8 +22,11 @@ class JvmEnricherSbobInteropTest {
             )
 
         for ((expectedSubject, fileName) in subjects) {
-            val yamlPath = fixturesDir.resolve(fileName)
-            val yaml = Files.readString(yamlPath, StandardCharsets.UTF_8)
+            val resourcePath = "/sbob-golden/$fileName"
+            val yaml =
+                requireNotNull(javaClass.getResourceAsStream(resourcePath)) {
+                    "Missing test resource $resourcePath"
+                }.use { it.bufferedReader(StandardCharsets.UTF_8).readText() }
             val doc = SbobParser.parseRuntimeProfile(yaml)
             assertEnvelopeAndZeroExtras(doc, expectedSubject)
 
@@ -77,17 +79,6 @@ class JvmEnricherSbobInteropTest {
     private fun realPathOrSelf(raw: String): String {
         val path = Path.of(raw)
         return if (Files.exists(path)) path.toRealPath().toString() else raw
-    }
-
-    private fun locateFixturesDir(): Path {
-        val candidates =
-            listOf(
-                Path.of("../../profiler/jvm-enricher/internal/merge/testdata"),
-                Path.of("../profiler/jvm-enricher/internal/merge/testdata"),
-                Path.of("profiler/jvm-enricher/internal/merge/testdata"),
-            )
-        return candidates.firstOrNull { Files.isDirectory(it) }
-            ?: error("Could not locate jvm-enricher merge testdata from cwd=${Path.of("").toAbsolutePath()}")
     }
 
     private companion object {

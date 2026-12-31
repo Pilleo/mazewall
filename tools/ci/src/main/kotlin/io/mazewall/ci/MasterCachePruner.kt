@@ -123,8 +123,6 @@ internal object MasterCachePruner {
         "native-ccache-v2-",
         "actionlint-v1-",
         "govulncheck-v1-",
-        "go-agentless-deps-v1-",
-        "go-build-cache-v3-",
         "go-jvm-enricher-deps-v1-",
         "go-jvm-enricher-build-cache-v2-",
     )
@@ -133,6 +131,8 @@ internal object MasterCachePruner {
         "confined-dependencies-v4-",
         "confined-cc-v1-",
         "setup-go-",
+        "go-agentless-deps-v1-",
+        "go-build-cache-v3-",
         "go-jvm-enricher-build-cache-v1-",
         "go-ig-enricher-deps-v1-",
         "go-ig-enricher-build-cache-v1-",

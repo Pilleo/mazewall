@@ -408,7 +408,7 @@ Executed across Mazewall's existing Gradle suites (`test`, `integrationTest`, `i
 
 ### 8.1 Why Existing `:profiler` Flavours Do Not Cover `MazewallProcess`
 
-Existing `ProfileStrategy` values (`USER_NOTIF`, `EBPF`, `HYBRID_NO_URING`, `HOTSPOT_AGENTLESS`, and deprecated `STRACE`) target in-JVM threads and lambdas: they rely on Java stack attribution (`StackAttribution`), JVM `PR_SET_PTRACER` daemon authorization, and `BillOfBehavior.toPolicy()`, which compiles into `Policy<PolicyScope.ThreadLocalOnly>`. External binaries launched via `MazewallProcess` cross `execve` into non-JVM processes where Java stack attribution does not apply and where child helper binaries (`extraExecutables`), `/proc` reads (`ProcAccess`), and L4 TCP ports (`ProcessNetworkPolicy`) must be discovered across the entire spawned descendant tree.
+Existing `ProfileStrategy` values (`USER_NOTIF`, `EBPF`, `HYBRID_NO_URING`, and deprecated `STRACE`) target in-JVM threads and lambdas: they rely on Java stack attribution (`StackAttribution`), JVM `PR_SET_PTRACER` daemon authorization, and `BillOfBehavior.toPolicy()`, which compiles into `Policy<PolicyScope.ThreadLocalOnly>`. External binaries launched via `MazewallProcess` cross `execve` into non-JVM processes where Java stack attribution does not apply and where child helper binaries (`extraExecutables`), `/proc` reads (`ProcAccess`), and L4 TCP ports (`ProcessNetworkPolicy`) must be discovered across the entire spawned descendant tree.
 
 ### 8.2 Four Subprocess Profiler Flavours
 

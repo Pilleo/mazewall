@@ -1,9 +1,4 @@
-@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
-
 package io.mazewall.profiler.api
-
-import io.mazewall.enforcer.api.MazewallExperimental
-import org.jetbrains.annotations.ApiStatus
 
 /**
  * The result of a [Profiler.profile] invocation.
@@ -14,7 +9,6 @@ import org.jetbrains.annotations.ApiStatus
  * @param stackProfile Map of events to their captured stack traces.
  * @param coverage Measured coverage metadata for the profiled run.
  * @param observations Recorded observation events associated with the result.
- * @param structuredOwner Optional owner retaining structured profiling evidence.
  *
  * To compile a policy: result.toPolicy() (refuses incomplete coverage)
  * To get DSL:          result.toDsl() (same coverage gate as toPolicy)
@@ -24,45 +18,27 @@ import org.jetbrains.annotations.ApiStatus
  * Do not call [BillOfBehavior.toDsl] without [ProfilingCoverage]; the default is [ProfilingCoverage.absent]
  * which is incomplete.
  */
-public class ProfilingResult<T> private constructor(
+public class ProfilingResult<T> internal constructor(
     public val value: T,
     public val behavior: BillOfBehavior,
     stackProfile: Map<TraceEvent, List<Array<StackTraceElement>>>,
-    coverage: ProfilingCoverage,
-    observations: List<ProfileObservation>,
-    private val structuredOwner: StructuredProfileEvidence?,
+    coverage: ProfilingCoverage = defaultLegacyCoverage(),
+    observations: List<ProfileObservation> = emptyList(),
 ) {
     @JvmOverloads
     public constructor(
         value: T,
         behavior: BillOfBehavior,
         coverage: ProfilingCoverage = defaultLegacyCoverage(),
-    ) : this(value, behavior, emptyMap(), coverage, emptyList(), null)
-
-    internal constructor(
-        value: T,
-        behavior: BillOfBehavior,
-        stackProfile: Map<TraceEvent, List<Array<StackTraceElement>>>,
-        coverage: ProfilingCoverage = defaultLegacyCoverage(),
-        observations: List<ProfileObservation> = emptyList(),
-    ) : this(value, behavior, stackProfile, coverage, observations, null)
+    ) : this(value, behavior, emptyMap(), coverage, emptyList())
 
     public val coverage: ProfilingCoverage =
-        when {
-            structuredOwner != null ->
-                coverage.copy(
-                    strategy = ProfileStrategy.HOTSPOT_AGENTLESS,
-                    integrity = coverage.integrity.copy(complete = false),
-                )
-            coverage.complete && !coverage.matchesBehavior(behavior) ->
-                coverage.invalidateForBehaviorMismatch()
-            else -> coverage
+        if (coverage.complete && !coverage.matchesBehavior(behavior)) {
+            coverage.invalidateForBehaviorMismatch()
+        } else {
+            coverage
         }
 
-    /** Ordered immutable provider evidence; absent for existing profiling mechanisms. */
-    @MazewallExperimental
-    @get:ApiStatus.Experimental
-    public val structuredEvidence: StructuredProfileEvidence? get() = structuredOwner
     private val stackProfileStorage = ImmutableStackProfile.copyOf(stackProfile)
     internal val stackProfile: Map<TraceEvent, List<Array<StackTraceElement>>>
         get() = stackProfileStorage.snapshot()
@@ -95,14 +71,12 @@ public class ProfilingResult<T> private constructor(
             } else {
                 coverage
             }
-        return ProfilingResult(value, behavior, stackProfile, effectiveCoverage, observations, structuredOwner)
+        return ProfilingResult(value, behavior, stackProfile, effectiveCoverage, observations)
     }
 
-    internal fun withStructuredEvidence(evidence: StructuredProfileEvidence): ProfilingResult<T> = ProfilingResult(value, behavior, stackProfile, coverage, observations, evidence)
+    internal fun <R> withValue(value: R): ProfilingResult<R> = ProfilingResult(value, behavior, stackProfile, coverage, observations)
 
-    internal fun <R> withValue(value: R): ProfilingResult<R> = ProfilingResult(value, behavior, stackProfile, coverage, observations, structuredOwner)
-
-    /** Serializes behavior/coverage, never [value] or stacks. Save typed diagnostics via [StructuredProfileEvidence.toJson]. */
+    /** Serializes behavior/coverage, never [value] or stacks. */
     public fun toProfileDocumentJson(): String = ProfileDocument.from(this).toJson()
 
     /** Exports the observed behavior and measured coverage as an SBOB v0.4.0 `RuntimeProfile`. */

@@ -26,9 +26,6 @@ outputs:
     native:
         description: Whether native C++ checks should run
         value: ${{ steps.exec.outputs.native }}
-    go:
-        description: Whether HotSpot agentless Go checks should run
-        value: ${{ steps.exec.outputs.go }}
     jvm_enricher:
         description: Whether JVM enricher Go/eBPF checks should run
         value: ${{ steps.exec.outputs.jvm_enricher }}

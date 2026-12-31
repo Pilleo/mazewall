@@ -1,6 +1,6 @@
 # JVMTI-eBPF Stack Profiler agent
 
-This uses `JvmtiEbpfProfiler` in opt-in module `:profiler-jvmti-ebpf` (`-PincludeJvmtiEbpfProfiler=true`). It is not `HOTSPOT_AGENTLESS`. `AUTO` on core `MazewallProfiler` stays `USER_NOTIF`.
+This uses `JvmtiEbpfProfiler` in opt-in module `:profiler-jvmti-ebpf` (`-PincludeJvmtiEbpfProfiler=true`). `AUTO` on core `MazewallProfiler` stays `USER_NOTIF`.
 
 ```kotlin
 JvmtiEbpfProfiler.open(

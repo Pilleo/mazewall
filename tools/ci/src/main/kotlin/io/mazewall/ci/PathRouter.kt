@@ -30,7 +30,6 @@ internal enum class BaselineKernelTarget(
 
 internal data class RoutingDecision(
     val runNative: Boolean,
-    val runGo: Boolean,
     val runJvmEnricher: Boolean = false,
     val runConfined: Boolean,
     val baselineKernelTasks: List<BaselineKernelTarget>,
@@ -46,7 +45,6 @@ internal data class RoutingDecision(
         when (scope) {
             RoutingScope.NATIVE_GO -> listOf(
                 "native" to runNative.toString(),
-                "go" to runGo.toString(),
                 "jvm_enricher" to runJvmEnricher.toString(),
             )
             RoutingScope.CONFINED -> listOf(
@@ -72,7 +70,6 @@ internal data class RoutingDecision(
                 val baselineNormalized = normalizedBaselineTasks()
                 listOf(
                     "native_run" to runNative.toString(),
-                    "go_run" to runGo.toString(),
                     "jvm_enricher_run" to runJvmEnricher.toString(),
                     "confined_run" to runConfined.toString(),
                     "baseline_run" to baselineNormalized.isNotEmpty().toString(),
@@ -91,7 +88,7 @@ internal data class RoutingDecision(
     fun summaryLine(scope: RoutingScope): String =
         when (scope) {
             RoutingScope.NATIVE_GO ->
-                "Detected native=$runNative, go=$runGo, jvm_enricher=$runJvmEnricher ($reason)"
+                "Detected native=$runNative, jvm_enricher=$runJvmEnricher ($reason)"
             RoutingScope.CONFINED ->
                 "Detected confined helper target state: run=$runConfined ($reason)"
             RoutingScope.BASELINE_KERNEL -> {
@@ -103,7 +100,7 @@ internal data class RoutingDecision(
                 "Detected integration targets: build_logic=$runBuildLogic, spring_demos=$runSpringDemos, demos=$runDemos, consumers=$runConsumers, tier_e=$runTierE ($reason)"
             RoutingScope.ALL -> {
                 val baselineStr = normalizedBaselineTasks().joinToString(" ") { it.taskPath }.ifEmpty { "<none>" }
-                "CI plan ($reason): native=$runNative, go=$runGo, jvm_enricher=$runJvmEnricher, confined=$runConfined, baseline=[$baselineStr], integrations=(build_logic=$runBuildLogic, spring_demos=$runSpringDemos, demos=$runDemos, consumers=$runConsumers, tier_e=$runTierE)"
+                "CI plan ($reason): native=$runNative, jvm_enricher=$runJvmEnricher, confined=$runConfined, baseline=[$baselineStr], integrations=(build_logic=$runBuildLogic, spring_demos=$runSpringDemos, demos=$runDemos, consumers=$runConsumers, tier_e=$runTierE)"
             }
         }
 
@@ -149,12 +146,10 @@ internal object PathRouter {
         "tools/ci/src/main/kotlin/io/mazewall/ci/GhClient.kt",
     )
 
-    private const val GO_TRIGGER_PREFIX = "profiler/hotspot-agentless/"
     private const val ENRICHER_CORE_TRIGGER_PREFIX = "profiler/enricher-core/"
     private const val JVM_ENRICHER_TRIGGER_PREFIX = "profiler/jvm-enricher/"
 
     private val PROFILER_GO_AND_ENRICHER_PREFIXES = listOf(
-        GO_TRIGGER_PREFIX,
         ENRICHER_CORE_TRIGGER_PREFIX,
         JVM_ENRICHER_TRIGGER_PREFIX,
     )
@@ -280,7 +275,6 @@ internal object PathRouter {
         when (diff) {
             is PrDiffResult.FailClosed -> RoutingDecision(
                 runNative = true,
-                runGo = true,
                 runJvmEnricher = true,
                 runConfined = true,
                 baselineKernelTasks = listOf(BaselineKernelTarget.FULL),
@@ -294,7 +288,6 @@ internal object PathRouter {
 
     private fun classifyVerifiedPaths(paths: List<String>): RoutingDecision {
         var runNative = false
-        var runGo = false
         var runJvmEnricher = false
         var runConfined = false
         var runBuildLogic = false
@@ -308,7 +301,6 @@ internal object PathRouter {
             if (GitDiff.isMalformedPath(rawPath)) {
                 return RoutingDecision(
                     runNative = true,
-                    runGo = true,
                     runJvmEnricher = true,
                     runConfined = true,
                     baselineKernelTasks = listOf(BaselineKernelTarget.FULL),
@@ -324,7 +316,6 @@ internal object PathRouter {
 
             if (isCiToolingTrigger(rawPath)) {
                 runNative = true
-                runGo = true
                 runJvmEnricher = true
                 runConfined = true
                 runBuildLogic = true
@@ -342,9 +333,6 @@ internal object PathRouter {
 
             if (rawPath in NATIVE_TRIGGER_EXACT || NATIVE_TRIGGER_PREFIXES.any(rawPath::startsWith)) {
                 runNative = true
-            }
-            if (rawPath.startsWith(GO_TRIGGER_PREFIX)) {
-                runGo = true
             }
             if (rawPath.startsWith(ENRICHER_CORE_TRIGGER_PREFIX)) {
                 runJvmEnricher = true
@@ -375,7 +363,6 @@ internal object PathRouter {
         val reason = "classified ${paths.size} changed path(s)"
         return RoutingDecision(
             runNative = runNative,
-            runGo = runGo,
             runJvmEnricher = runJvmEnricher,
             runConfined = runConfined,
             baselineKernelTasks = orderedBaseline,

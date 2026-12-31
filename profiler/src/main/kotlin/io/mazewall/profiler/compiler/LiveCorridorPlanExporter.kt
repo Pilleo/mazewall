@@ -612,7 +612,6 @@ private fun provenanceFor(collectorKind: ProfileCollectorKind): LiveCorridorProv
             )
         ProfileCollectorKind.STRACE,
         ProfileCollectorKind.HYBRID_NO_URING,
-        ProfileCollectorKind.HOTSPOT_AGENTLESS,
         ProfileCollectorKind.SUBPROCESS_USER_NOTIF,
         ->
             LiveCorridorProvenance(

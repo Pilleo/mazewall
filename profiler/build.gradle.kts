@@ -5,15 +5,11 @@ import io.mazewall.build.FocusedTestTasks
 import io.mazewall.build.StackSlotNativeArgumentProvider
 import io.mazewall.build.configureJpmsModule
 import io.mazewall.build.registerKernelSourceSet
-import org.gradle.api.specs.Specs
-import org.gradle.language.jvm.tasks.ProcessResources
 import org.gradle.process.ExecOperations
 import org.gradle.work.DisableCachingByDefault
-import java.io.File
 import java.io.RandomAccessFile
 import java.math.BigDecimal
 import java.nio.file.Files
-import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.HexFormat
@@ -40,88 +36,6 @@ kotlin {
 }
 
 configureJpmsModule("io.mazewall.profiler")
-
-// Native HotSpot Go asset tasks are opt-in (-PincludeHotSpotGoBuild=true or INCLUDE_HOTSPOT_GO_BUILD=true)
-// and are never prerequisites of JVM builds.
-val includeHotSpotGoBuild =
-    providers.gradleProperty("includeHotSpotGoBuild").orNull == "true" ||
-        providers
-            .environmentVariable("INCLUDE_HOTSPOT_GO_BUILD")
-            .orNull
-            ?.lowercase()
-            .let { it == "true" || it == "1" }
-
-if (includeHotSpotGoBuild) {
-    val hotSpotToolsBinary = layout.projectDirectory.file("hotspot-agentless/build/mw-collector-tools")
-    val buildHotSpotTools =
-        tasks.register<Exec>("buildHotSpotTools") {
-            group = "distribution"
-            description = "Compile the pinned native asset maintenance tool from its declared sources."
-            workingDir(layout.projectDirectory.dir("hotspot-agentless"))
-            inputs.files(fileTree("hotspot-agentless/cmd/mw-collector-tools"), fileTree("hotspot-agentless/internal/tooling"))
-            inputs.files("hotspot-agentless/go.mod", "hotspot-agentless/go.sum", "hotspot-agentless/dependencies.lock.json")
-            inputs.property(
-                "goCompilerVersion",
-                providers
-                    .exec { commandLine("go", "version") }
-                    .standardOutput.asText
-                    .map { it.trim() },
-            )
-            outputs.file(hotSpotToolsBinary)
-            environment("CGO_ENABLED", "0")
-            environment("GOOS", "linux")
-            environment("GOARCH", "amd64")
-            commandLine("go", "build", "-trimpath", "-buildvcs=false", "-o", "build/mw-collector-tools", "./cmd/mw-collector-tools")
-        }
-
-    tasks.register<Exec>("buildHotSpotAssets") {
-        group = "distribution"
-        description = "Build the pinned external HotSpot collector and verified local OCI bundle (requires Go/Docker)."
-        workingDir(layout.projectDirectory.dir("hotspot-agentless"))
-        commandLine("make", "bundle")
-    }
-
-    tasks.register<Exec>("verifyHotSpotAssets") {
-        group = "verification"
-        description = "Verify an existing local HotSpot bundle without constructing native inputs."
-        dependsOn(buildHotSpotTools)
-        workingDir(layout.projectDirectory.dir("hotspot-agentless"))
-        commandLine(hotSpotToolsBinary.asFile.absolutePath, "verify", "--bundle", "build/assets")
-        mustRunAfter("buildHotSpotAssets")
-    }
-
-    tasks.register<Exec>("distHotSpotAssets") {
-        group = "distribution"
-        description = "Package verified local HotSpot assets, selected dependency notices and corresponding native source."
-        dependsOn("verifyHotSpotAssets")
-        workingDir(layout.projectDirectory.dir("hotspot-agentless"))
-        commandLine(
-            hotSpotToolsBinary.asFile.absolutePath,
-            "release",
-            "--bundle",
-            "build/assets",
-            "--output",
-            "build/distributions/mazewall-hotspot-${project.version}-linux-amd64.tar.gz",
-            "--library-version",
-            project.version.toString(),
-        )
-    }
-
-    tasks.register<Exec>("installHotSpotAssets") {
-        group = "distribution"
-        description = "Verify/install an existing bundle into a new explicit -PhotSpotAssetsDirectory path."
-        workingDir(layout.projectDirectory.dir("hotspot-agentless"))
-        dependsOn(buildHotSpotTools)
-        mustRunAfter("buildHotSpotAssets", "verifyHotSpotAssets")
-        val destination = providers.gradleProperty("hotSpotAssetsDirectory")
-        executable = hotSpotToolsBinary.asFile.absolutePath
-        argumentProviders.add(
-            CommandLineArgumentProvider {
-                listOf("install", "--bundle", "build/assets", "--output", destination.get())
-            },
-        )
-    }
-}
 
 // Standalone failure-triage entrypoint: keeps :runTriage free of :platform/:enforcer/BTF compilation.
 val triageSourceSet = sourceSets.create("triage")
@@ -206,44 +120,9 @@ fun Test.configureProfilerSuite(suiteName: String) {
     environment("TIER_E_TEST_BOUNDARY_DIAGNOSTICS", "")
 }
 
-fun Test.configureHotSpotNativeAcceptanceEnvironment() {
-    val nativeAcceptance =
-        providers.environmentVariable("MW_HOTSPOT_NATIVE_ACCEPTANCE").orElse("").get() == "true"
-    val observedAcceptance =
-        providers.environmentVariable("MW_HOTSPOT_OBSERVED_ACCEPTANCE").orElse("").get() == "true"
-    val assetTestDir = providers.environmentVariable("MW_HOTSPOT_ASSET_TEST_DIR").orElse("").get()
-    val straceAvailable =
-        providers
-            .environmentVariable("PATH")
-            .map { pathEnv ->
-                pathEnv.split(File.pathSeparator).any { entry ->
-                    entry.isNotEmpty() && Files.isExecutable(Path.of(entry, "strace"))
-                }
-            }.orElse(false)
-    val hotSpotAcceptanceEnabled = nativeAcceptance || observedAcceptance
-    inputs.property("nativeHotSpotAcceptance", nativeAcceptance)
-    inputs.property("observedHotSpotAcceptance", observedAcceptance)
-    inputs.property("hotSpotAssetTestDir", assetTestDir)
-    inputs.property("straceAvailable", straceAvailable)
-    environment(
-        "MW_HOTSPOT_NATIVE_ACCEPTANCE",
-        providers.environmentVariable("MW_HOTSPOT_NATIVE_ACCEPTANCE").orElse("").get(),
-    )
-    environment(
-        "MW_HOTSPOT_OBSERVED_ACCEPTANCE",
-        providers.environmentVariable("MW_HOTSPOT_OBSERVED_ACCEPTANCE").orElse("").get(),
-    )
-    environment("MW_HOTSPOT_ASSET_TEST_DIR", assetTestDir)
-    if (hotSpotAcceptanceEnabled) {
-        outputs.upToDateWhen(Specs.SATISFIES_NONE)
-        outputs.doNotCacheIf("Live HotSpot acceptance requires fresh execution", Specs.SATISFIES_ALL)
-    }
-}
-
 fun Test.configureProfilerBaselineLane() {
     configureProfilerSuite("integrationTest")
     description = "Kernel tests that do not install on the JUnit worker JVM"
-    configureHotSpotNativeAcceptanceEnvironment()
     forkEvery = 0
     maxParallelForks = 1
 }
@@ -470,22 +349,6 @@ if (FocusedTestTasks.requested(gradle.startParameter)) {
 
 tasks.check {
     dependsOn(integrationTest, freshJvmTest)
-}
-
-fun Test.configureHotSpotObservedEnvironment() {
-    val observedHotSpotAcceptance = providers.environmentVariable("MW_HOTSPOT_OBSERVED_ACCEPTANCE").orElse("").get() == "true"
-    inputs.property("observedHotSpotAcceptance", observedHotSpotAcceptance)
-    if (observedHotSpotAcceptance) {
-        outputs.upToDateWhen(org.gradle.api.specs.Specs.SATISFIES_NONE)
-        outputs.doNotCacheIf("Observed HotSpot acceptance requires fresh execution", org.gradle.api.specs.Specs.SATISFIES_ALL)
-    }
-    for (name in listOf("MW_HOTSPOT_OBSERVED_ACCEPTANCE", "MW_HOTSPOT_OBSERVED_JAVA", "MW_HOTSPOT_ASSET_TEST_DIR")) {
-        environment(name, providers.environmentVariable(name).orElse("").get())
-    }
-}
-
-tasks.test {
-    configureHotSpotObservedEnvironment()
 }
 
 dependencies {

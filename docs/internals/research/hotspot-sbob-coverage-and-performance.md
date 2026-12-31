@@ -3,10 +3,6 @@ title: "HotSpot SBOB coverage and performance opportunities"
 scope: "profiler"
 date: "2026-10-26"
 status: "analysis-only"
-target_files:
-  - "profiler/hotspot-agentless/gadgets/openat-stack/program.bpf.c"
-  - "profiler/hotspot-agentless/internal/capture/collector.go"
-  - "profiler/hotspot-agentless/dependencies.lock.json"
 keywords: ["SBOB", "HotSpot", "OpenTelemetry", "coverage", "attribution", "performance"]
 ---
 
@@ -21,14 +17,14 @@ existing plans, collection limits and qualification claims remain unchanged.
 
 The comparison uses our pinned OTel/Gadget source, not a survey of latest upstream:
 Gadget `7097db144ccd8dab15373f27ec98d2c3d22e4588` and its OTel profiler replacement
-`ef6cf29492c8a980f889052903fa2dd0c0765cc0`. See the
-[dependency lock](../../../profiler/hotspot-agentless/dependencies.lock.json) and
-[local overlay inventory](../../../profiler/hotspot-agentless/patches/README.md).
+`ef6cf29492c8a980f889052903fa2dd0c0765cc0`. See the historical
+`profiler/hotspot-agentless/dependencies.lock.json` and `patches/README.md`
+(preserved in Git history under the retired collector).
 Current-documentation lookup was quota-blocked. No comparative performance benchmark
 was run; projected gains below are hypotheses.
 
-Unlike periodic CPU sampling, our existing
-[capture probe](../../../profiler/hotspot-agentless/gadgets/openat-stack/program.bpf.c)
+Unlike periodic CPU sampling, our historical capture probe
+(`profiler/hotspot-agentless/gadgets/openat-stack/program.bpf.c` in Git history)
 already triggers stack capture at `__x64_sys_openat` entry, selecting PID and
 process birth. CPU sampling is disabled in the pinned configuration. This is the
 right foundation for rare behavior that CPU samples might miss; it is not a new
@@ -76,7 +72,7 @@ future execution of an arbitrary application.
 ### 1. Investigate early discovery and readiness
 
 Determine why the first 20 marked operations lack useful attribution. The
-[collector's readiness path](../../../profiler/hotspot-agentless/internal/capture/collector.go)
+historical collector's readiness path (`profiler/hotspot-agentless/internal/capture/collector.go` in Git history)
 checks attachment/lifecycle and identity; readiness need not mean every mapping or
 unwind dependency is prepared. Earlier process discovery and metadata preparation
 could improve coverage and move work out of the first operations.

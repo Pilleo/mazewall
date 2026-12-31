@@ -69,7 +69,7 @@ class ProfileDocumentTest {
             complete.replace("\"drainComplete\": true", "\"drainComplete\": false"),
             complete.replace("\"pathResolution\": \"NONE\"", "\"pathResolution\": \"TRUNCATED\""),
             complete.replace("\"ioUring\": \"UNSEEN\"", "\"ioUring\": \"BLIND\""),
-            complete.replace("\"strategy\": \"USER_NOTIF\"", "\"strategy\": \"HOTSPOT_AGENTLESS\""),
+            complete.replace("\"strategy\": \"USER_NOTIF\"", "\"strategy\": \"EBPF\""),
         )
         for (document in inconsistent) {
             assertFalse(document == complete, "Fixture must change a persisted fact")
