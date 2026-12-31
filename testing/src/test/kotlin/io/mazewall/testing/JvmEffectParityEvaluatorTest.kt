@@ -12,6 +12,7 @@ import io.mazewall.ffi.memory.writeLong
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.NetworkEndpoint
 import io.mazewall.testing.api.FdKind
@@ -19,6 +20,7 @@ import io.mazewall.testing.api.IoBoundarySpec
 import io.mazewall.testing.api.ObservedFdMetadata
 import io.mazewall.testing.api.ViolationRule
 import io.mazewall.testing.internal.testing.ActiveTaskRegistry
+import io.mazewall.testing.internal.testing.DescendantProcessRecord
 import io.mazewall.testing.internal.testing.FdClassifierConfig
 import io.mazewall.testing.internal.testing.FdDescriptorTable
 import io.mazewall.testing.internal.testing.FdFlagProbe
@@ -743,6 +745,168 @@ class JvmEffectParityEvaluatorTest {
         assertEquals(bindTarget, afterBind?.peer)
         val afterSubsequent = table.inspect(15, cfg, connectTarget = null)
         assertNull(afterSubsequent?.peer, "BIND must not pollute FdDescriptorTable.lastObservedTarget")
+    }
+
+    @Test
+    fun `isJdkSpawnHelperExec matches only exact trusted EXECVE paths and rejects spoofing, traversal, relative, EXECVEAT, and null`() {
+        val tempDir = Files.createTempDirectory("mazewall-jspawn-test-")
+        val realLibDir = Files.createDirectory(tempDir.resolve("real-jdk-lib"))
+        val realHelper = Files.writeString(realLibDir.resolve("jspawnhelper"), "")
+        val linkDir = Files.createSymbolicLink(tempDir.resolve("jdk-link"), realLibDir)
+        val normalizedLinkHelper =
+            linkDir
+                .resolve("jspawnhelper")
+                .toAbsolutePath()
+                .normalize()
+                .toString()
+        val realHelperPath = realHelper.toRealPath().toString()
+        val trusted = setOf(normalizedLinkHelper, realHelperPath)
+        try {
+            assertTrue(IoBoundaryEffectRules.isJdkSpawnHelperExec(Syscall.EXECVE, normalizedLinkHelper, trusted))
+            assertTrue(IoBoundaryEffectRules.isJdkSpawnHelperExec(Syscall.EXECVE, realHelperPath, trusted))
+            assertFalse(IoBoundaryEffectRules.isJdkSpawnHelperExec(Syscall.EXECVE, "/tmp/evil/lib/jspawnhelper", trusted))
+            assertFalse(IoBoundaryEffectRules.isJdkSpawnHelperExec(Syscall.EXECVE, "$javaHome-evil/lib/jspawnhelper", trusted))
+            assertFalse(IoBoundaryEffectRules.isJdkSpawnHelperExec(Syscall.EXECVE, "$realLibDir/../real-jdk-lib/jspawnhelper", trusted))
+            assertFalse(IoBoundaryEffectRules.isJdkSpawnHelperExec(Syscall.EXECVE, "$realLibDir/./jspawnhelper", trusted))
+            assertFalse(IoBoundaryEffectRules.isJdkSpawnHelperExec(Syscall.EXECVE, "./jspawnhelper", trusted))
+            assertFalse(IoBoundaryEffectRules.isJdkSpawnHelperExec(Syscall.EXECVEAT, normalizedLinkHelper, trusted))
+            assertFalse(IoBoundaryEffectRules.isJdkSpawnHelperExec(Syscall.EXECVE, null, trusted))
+        } finally {
+            Files.deleteIfExists(linkDir)
+            Files.deleteIfExists(realHelper)
+            Files.deleteIfExists(realLibDir)
+            Files.deleteIfExists(tempDir)
+        }
+    }
+
+    @Test
+    fun `buildObservation reads execPath for forbidLeakedExecFds and skips scan only for child EXECVE of trusted jspawnhelper`() {
+        val native = LinuxNative.snapshot()
+        val arch = Arch.current()
+        val selfTid = native.process.gettid().value
+        val reader = PayloadMemoryReader(TraceeMemoryReader.captured(native))
+        val fdTable = FdDescriptorTable(native)
+        val failingSelfNative =
+            MockNativeEngine().apply {
+                onFcntl = { _, _, _ -> LinuxNative.SyscallResult.Error(NativeConstants.EACCES, -1L) }
+            }
+        val helperPath =
+            Path
+                .of(javaHome, "lib", "jspawnhelper")
+                .toAbsolutePath()
+                .normalize()
+                .toString()
+        val leakedOnlySpec =
+            IoBoundarySpec
+                .builder()
+                .forbidLeakedExecFds(true)
+                .build()
+        val execAndLeakSpec =
+            IoBoundarySpec
+                .builder()
+                .forbidProcessExec(true)
+                .forbidLeakedExecFds(true)
+                .build()
+        val corr = correlation()
+        val dummyDesc = DescendantProcessRecord(selfTid, 1, 100L, helperPath, "jspawnhelper", emptyList())
+        val probeFile = Files.createTempFile("mazewall-obs-non-cloexec-", ".tmp")
+        val nonCloexecFd =
+            NativeArena.ofConfined().use { arena ->
+                val pBytes = "$probeFile\u0000".toByteArray(StandardCharsets.UTF_8)
+                val pSeg = arena.allocate(pBytes.size.toLong()).also { ManagedSegment.copy(pBytes, 0, it, 0L, pBytes.size) }
+                val res =
+                    native.raw.syscall(
+                        arch[Syscall.OPENAT].toLong(),
+                        NativeArg.LongArg(-100L),
+                        NativeArg.LongArg(pSeg.address()),
+                        NativeArg.LongArg(NativeConstants.O_RDONLY.toLong()),
+                        NativeArg.LongArg(0L),
+                    )
+                check(res is LinuxNative.SyscallResult.Success) { "openat failed: $res" }
+                res.value.toInt()
+            }
+
+        fun buildExecObs(
+            execPath: String,
+            syscall: Syscall = Syscall.EXECVE,
+            spec: IoBoundarySpec = leakedOnlySpec,
+            externalChildExec: Boolean,
+            descendant: DescendantProcessRecord? = null,
+            useFailingSelfNative: Boolean = false,
+        ): IoSyscallObservation =
+            NativeArena.ofConfined().use { arena ->
+                val bytes = "$execPath\u0000".toByteArray(StandardCharsets.UTF_8)
+                val seg = arena.allocate(bytes.size.toLong()).also { ManagedSegment.copy(bytes, 0, it, 0L, bytes.size) }
+                val args =
+                    if (syscall == Syscall.EXECVEAT) {
+                        longArrayOf(-100L, seg.address(), 0L, 0L, 0L, 0L)
+                    } else {
+                        longArrayOf(seg.address(), 0L, 0L, 0L, 0L, 0L)
+                    }
+                val ctx =
+                    InspectedNotifContext(
+                        notifId = 1L,
+                        tid = selfTid,
+                        syscall = syscall,
+                        syscallNumber = syscall.numberFor(arch),
+                        args = args,
+                        native = if (useFailingSelfNative) failingSelfNative else native,
+                        fdTable = fdTable,
+                        payloadReader = reader,
+                    )
+                IoBoundaryEffectRules.buildObservation(
+                    IoBoundaryEffectRules.ObservationBuildContext(
+                        ctx = ctx,
+                        spec = spec,
+                        initialCorr = corr,
+                        offsetMillis = 0.0,
+                        afterClose = false,
+                        isAffiliated = true,
+                        externalChildExec = externalChildExec,
+                        isExec = true,
+                        zeroCopyFds = null,
+                        fdResult = null,
+                        fdMeta = null,
+                        captureObservations = false,
+                        descendantProcess = descendant,
+                    ),
+                ) { emptyList() }
+            }
+
+        try {
+            // Child EXECVE of trusted jspawnhelper reads path and skips Hop-1 FD scan.
+            val skippedExt = buildExecObs(helperPath, externalChildExec = true)
+            assertEquals(helperPath, skippedExt.pathOperand)
+            assertTrue(skippedExt.eventMeta.execFdLeaks.isEmpty(), "Expected jspawnhelper Hop-1 scan skipped, got ${skippedExt.eventMeta.execFdLeaks}")
+            val skippedDesc = buildExecObs(helperPath, externalChildExec = false, descendant = dummyDesc)
+            assertEquals(helperPath, skippedDesc.pathOperand)
+            assertTrue(skippedDesc.eventMeta.execFdLeaks.isEmpty())
+
+            // forbidProcessExec(true) is NEVER exempted for jspawnhelper.
+            val forbiddenExecObs = buildExecObs(helperPath, spec = execAndLeakSpec, externalChildExec = true)
+            assertTrue(forbiddenExecObs.eventMeta.execFdLeaks.isEmpty())
+            val execViolations = IoBoundaryEffectRules.evaluate(forbiddenExecObs, emptyList(), writeLike = false, spec = execAndLeakSpec)
+            assertEquals(listOf(ViolationRule.FORBID_PROCESS_EXEC), execViolations.map { it.rule })
+
+            // Child EXECVE of /bin/true and child EXECVEAT of jspawnhelper still scan and catch nonCloexecFd.
+            val childTrue = buildExecObs("/bin/true", externalChildExec = true)
+            assertEquals("/bin/true", childTrue.pathOperand)
+            assertTrue(childTrue.eventMeta.execFdLeaks.any { it.fd == nonCloexecFd }, "Expected /bin/true child EXECVE scanned")
+            val childExecveat = buildExecObs(helperPath, syscall = Syscall.EXECVEAT, externalChildExec = true)
+            assertEquals(helperPath, childExecveat.pathOperand)
+            assertTrue(childExecveat.eventMeta.execFdLeaks.any { it.fd == nonCloexecFd }, "Expected jspawnhelper EXECVEAT scanned")
+
+            // Host in-place EXECVE of jspawnhelper still scans self FDs (fail closed when fcntl returns EACCES).
+            val selfExec = buildExecObs(helperPath, externalChildExec = false, useFailingSelfNative = true)
+            assertEquals(helperPath, selfExec.pathOperand)
+            assertTrue(selfExec.eventMeta.execFdLeaks.isNotEmpty(), "Expected host in-place EXECVE of jspawnhelper still scanned")
+        } finally {
+            native.raw.syscall(
+                arch[Syscall.CLOSE].toLong(),
+                NativeArg.LongArg(nonCloexecFd.toLong()),
+            )
+            Files.deleteIfExists(probeFile)
+        }
     }
 
     private fun correlation(): TaskCorrelation =

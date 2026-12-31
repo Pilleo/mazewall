@@ -4,6 +4,7 @@ package io.mazewall.testing
 
 import io.mazewall.enforcer.api.BaseIntegrationTest
 import io.mazewall.enforcer.api.IsolatedProcessTester
+import io.mazewall.enforcer.api.IsolatedTestRunner
 import io.mazewall.enforcer.api.NeedsFreshJvm
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
@@ -43,17 +44,41 @@ import java.time.Duration
 class TestProfilerJvmEffectParityKernelTest : BaseIntegrationTest() {
     @Test
     fun `forbidDiskWritesOnly allows reads and catches write, chmod, symlink, and link`() {
-        IsolatedProcessTester.runIsolatedMethod(javaClass.name, "diskWritesOnlyBody")
+        runParityIsolated("diskWritesOnlyBody")
     }
 
     @Test
     fun `forbidProcessExec and forbidLeakedExecFds catch execve and non-CLOEXEC fd`() {
-        IsolatedProcessTester.runIsolatedMethod(javaClass.name, "processExecAndLeakedFdBody")
+        runParityIsolated("processExecAndLeakedFdBody")
+    }
+
+    @Test
+    fun `ProcessBuilder POSIX_SPAWN jspawnhelper passes forbidLeakedExecFds while grandchild leak and forbidProcessExec still fail`() {
+        runParityIsolated("processBuilderJspawnhelperBody", listOf("-Djdk.lang.Process.launchMechanism=POSIX_SPAWN"))
     }
 
     @Test
     fun `forbidUnixDomainSockets, forbidBindListen, forbidAccept, forbidDatagramSockets, and forbidNativeLibraryLoads enforce kernel boundaries`() {
-        IsolatedProcessTester.runIsolatedMethod(javaClass.name, "networkAndNativeLibBody")
+        runParityIsolated("networkAndNativeLibBody")
+    }
+
+    private fun runParityIsolated(
+        methodName: String,
+        extraJvmArgs: List<String> = emptyList(),
+    ) {
+        val mergedArgs =
+            buildList {
+                addAll(extraJvmArgs)
+                if (System.getProperty("mazewall.testing.allowBpfOnlyDaemonWithoutLandlock") == "true") {
+                    add("-Dmazewall.testing.allowBpfOnlyDaemonWithoutLandlock=true")
+                }
+            }
+        IsolatedProcessTester.runIsolatedTestWithJvmArgs(
+            IsolatedTestRunner::class.java.name,
+            mergedArgs,
+            javaClass.name,
+            methodName,
+        )
     }
 
     fun diskWritesOnlyBody() {
@@ -176,6 +201,71 @@ class TestProfilerJvmEffectParityKernelTest : BaseIntegrationTest() {
                 Files.deleteIfExists(tempFile)
             }
         } finally {
+            TestProfiler.shutdown()
+        }
+    }
+
+    fun processBuilderJspawnhelperBody() {
+        assertEquals("POSIX_SPAWN", System.getProperty("jdk.lang.Process.launchMechanism"))
+        val native = LinuxNative.snapshot()
+        val arch = Arch.current()
+        val tempFile = Files.createTempFile("mazewall-jspawn-non-cloexec-", ".tmp")
+        val openedFd = openWithoutCloexec(native, arch, tempFile.toString())
+        val tempPath = tempFile.toString()
+        try {
+            for (inspectDescendants in listOf(false, true)) {
+                val leakedSpec =
+                    IoBoundarySpec
+                        .builder()
+                        .scopeName("kernel-jspawn-leaked-$inspectDescendants")
+                        .forbidLeakedExecFds(true)
+                        .inspectDescendantProcesses(enabled = inspectDescendants)
+                        .orphanWindow(Duration.ZERO)
+                        .build()
+
+                // (a) ProcessBuilder("/bin/true") passes even with a host non-CLOEXEC FD open.
+                TestProfiler.assertIoBoundary(leakedSpec) {
+                    val proc = ProcessBuilder("/bin/true").start()
+                    assertEquals(0, proc.waitFor())
+                }
+
+                // (b) Child spawning grandchild with inherited non-CLOEXEC fd=9 still fails.
+                val grandchildErr =
+                    assertThrows<MazewallAssertionError> {
+                        TestProfiler.assertIoBoundary(leakedSpec) {
+                            val proc = ProcessBuilder("/bin/sh", "-c", "exec 9<\"\$1\"; /bin/true", "_", tempPath).start()
+                            assertEquals(0, proc.waitFor())
+                        }
+                    }
+                assertTrue(
+                    grandchildErr.violations.any {
+                        it.rule == ViolationRule.LEAKED_NON_CLOEXEC_FD_AT_EXEC && it.detail.contains("fd=9")
+                    },
+                    "Expected fd=9 leak (inspectDescendants=$inspectDescendants), got: ${grandchildErr.message}",
+                )
+            }
+
+            // (c) forbidProcessExec(true) still flags ProcessBuilder("/bin/true").
+            val execSpec =
+                IoBoundarySpec
+                    .builder()
+                    .scopeName("kernel-jspawn-forbid-exec")
+                    .forbidProcessExec(true)
+                    .orphanWindow(Duration.ZERO)
+                    .build()
+            val execErr =
+                assertThrows<MazewallAssertionError> {
+                    TestProfiler.assertIoBoundary(execSpec) {
+                        val proc = ProcessBuilder("/bin/true").start()
+                        assertEquals(0, proc.waitFor())
+                    }
+                }
+            assertTrue(execErr.violations.any { it.rule == ViolationRule.FORBID_PROCESS_EXEC }, execErr.message)
+        } finally {
+            if (openedFd.isLiveForIo()) {
+                openedFd.close(native.fileSystem)
+            }
+            Files.deleteIfExists(tempFile)
             TestProfiler.shutdown()
         }
     }

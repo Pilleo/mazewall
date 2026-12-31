@@ -266,6 +266,38 @@ public object SyscallMatchers {
         }
     }
 
+    /**
+     * Protocol-agnostic write-only matcher holding any non-stdio (`fd > 2`) socket or file write-like
+     * syscall (`write`, `writev`, `sendto`, `sendmsg`, `pwrite64`, `pwritev`, `pwritev2`) whose live
+     * Java stack trace contains a frame matching [classNamePrefix] (and optionally [methodName]).
+     *
+     * Fails closed when `fdMetadata` is `null` or `fd <= 2`, preventing stdin/stdout/stderr logging
+     * (such as SLF4J writes to `fd=2`) from triggering barriers or fault injections meant for sockets,
+     * pipes, or regular files. Use [writeFromStack] when targeting `fd=1` stdout or `fd=2` stderr.
+     */
+    @MazewallExperimental
+    @ApiStatus.Experimental
+    @JvmStatic
+    @JvmOverloads
+    public fun nonStdioWriteFromStack(
+        classNamePrefix: String,
+        methodName: String? = null,
+    ): SyscallMatcher {
+        validateStackFilter(classNamePrefix, methodName)
+        return object : WriteOnlySyscallMatcher, StackAwareSyscallMatcher {
+            override val targetPort: Int? = null
+
+            override fun findMatchingFrame(stack: List<StackTraceElement>): StackTraceElement? = findStackFrame(stack, classNamePrefix, methodName)
+
+            override fun matches(context: SyscallMatchContext): Boolean {
+                val fd = context.fdMetadata?.fd ?: return false
+                return context.isWriteLike && fd > STDERR_FD && findMatchingFrame(context.stackTrace) != null
+            }
+
+            override fun describeForDiagnostics(): String = formatStackMatcher("nonStdioWriteFromStack", classNamePrefix, methodName)
+        }
+    }
+
     /** Matches file open-for-write/create/unlink/write syscalls whose path contains [pathSubstring]. */
     @JvmStatic
     public fun fileWritePathContaining(pathSubstring: String): SyscallMatcher {
@@ -479,6 +511,7 @@ public object SyscallMatchers {
         )
 
     private const val CONNECT_SYSCALL_NAME = "connect"
+    private const val STDERR_FD = 2
     private const val MIN_PORT = 1
     private const val MAX_PORT = 65_535
 }

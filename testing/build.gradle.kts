@@ -46,6 +46,9 @@ fun Test.configureTestingFreshJvmLane() {
     providers.systemProperty("mazewall.vtStressIterations").orNull?.let {
         systemProperty("mazewall.vtStressIterations", it)
     }
+    providers.systemProperty("mazewall.testing.allowBpfOnlyDaemonWithoutLandlock").orNull?.let {
+        systemProperty("mazewall.testing.allowBpfOnlyDaemonWithoutLandlock", it)
+    }
 }
 
 val integrationTest =
