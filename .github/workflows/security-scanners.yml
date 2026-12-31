@@ -47,23 +47,28 @@ jobs:
               run: |
                   set -euo pipefail
                   ./gradlew \
-                      :platform:compileKotlin :platform:compileJava \
-                      :enforcer:compileKotlin :enforcer:compileJava \
-                      :profiler:compileKotlin :profiler:compileJava \
-                      :kernelhound:compileKotlin :kernelhound:compileJava \
-                      :portals:runtime:compileKotlin :portals:runtime:compileJava \
-                      :portals:codegen:compileKotlin \
-                      :portals:worker:compileKotlin :portals:worker:compileJava \
-                      :sbob:schema:compileKotlin \
-                      :sbob:annotations:compileJava \
-                      :sbob:core:compileKotlin \
-                      :sbob:runtime:compileKotlin \
-                      :sbob:agent:compileKotlin :sbob:agent:compileJava \
-                      :sbob:graalvm-feature:compileJava \
-                      :sbob:spring-boot:compileJava \
-                      :sbob:adapters:compileKotlin \
-                      :sbob:micronaut:compileJava \
-                      :sbob:maven-plugin:compileJava \
+                      :platform:classes \
+                      :enforcer:classes \
+                      :profiler:classes \
+                      :kernelhound:classes \
+                      :portals:runtime:classes \
+                      :portals:codegen:classes \
+                      :portals:worker:classes \
+                      :portals:processor:classes \
+                      :portals:testing:classes \
+                      :sbob:annotations:classes \
+                      :sbob:schema:classes \
+                      :sbob:core:classes \
+                      :sbob:runtime:classes \
+                      :sbob:agent:classes \
+                      :sbob:graalvm-feature:classes \
+                      :sbob:cli:classes \
+                      :sbob:gradle-plugin:classes \
+                      :sbob:spring-boot:classes \
+                      :sbob:adapters:classes \
+                      :sbob:micronaut:classes \
+                      :sbob:maven-plugin:classes \
+                      :detekt-rules:classes \
                       --no-daemon --no-build-cache --no-configuration-cache --console=plain
                   ./gradlew -p tools/ci compileKotlin --no-daemon --no-build-cache --no-configuration-cache --console=plain
                   ./gradlew -PincludeJvmtiEbpfProfiler=true \

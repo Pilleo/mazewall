@@ -492,58 +492,122 @@ class WorkflowValidatorTest {
     }
 
     @Test
-    fun `nightly-snapshot policy enforces schedule-only triggers, cache-free publishing, and least privilege`(
+    fun `security-scanners policy enforces CodeQL JVM module parity against settings gradle`(
         @TempDir tempDir: Path,
     ) {
         Files.createDirectories(tempDir.resolve(".github/workflows"))
+        Files.createDirectories(tempDir.resolve("mod-a/src/main/kotlin"))
+        Files.createDirectories(tempDir.resolve("mod-b/src/main/java"))
+        Files.createDirectories(tempDir.resolve("demos/sample/src/main/kotlin"))
         Files.writeString(
-            tempDir.resolve(".github/workflows/nightly-snapshot.yml"),
+            tempDir.resolve("settings.gradle.kts"),
             """
-            name: Bad Nightly Snapshot
+            include(":mod-a")
+            include(":mod-b")
+            include(":demos:sample")
+            """.trimIndent(),
+        )
+        Files.writeString(
+            tempDir.resolve(".github/workflows/security-scanners.yml"),
+            """
+            name: Security Scanners
             on:
-              push: {}
-            permissions:
-              contents: write
+              schedule:
+                - cron: '0 5 * * *'
+            permissions: {}
             jobs:
-              publish-snapshot:
+              codeql:
                 runs-on: ubuntu-26.04
                 permissions:
                   contents: read
+                  security-events: write
                 steps:
                   - name: Setup JDK 25 & Gradle
                     uses: ./.github/actions/setup-jdk-gradle
                     with:
                       cache-read-only: "true"
-                  - name: Check Published Module Changes
-                    run: |
-                      set -euo pipefail
-                      changed="$(git log --since='25 hours ago' --name-only --pretty=format:)"
-                      if printf '%s\n' "${'$'}changed" | grep -Eq '^(platform/)'; then
-                        echo run=true
-                      fi
-                  - name: Publish to GitHub Packages
-                    run: ./gradlew :platform:publish
+                  - name: Build JVM Modules for CodeQL
+                    run: ./gradlew :mod-a:classes --no-daemon
+            """.trimIndent(),
+        )
+        val violations = mutableListOf<String>()
+        WorkflowValidator.validateSecurityScannersWorkflow(tempDir, violations)
+        assertTrue(violations.any { "missing :mod-b:classes" in it }, "Expected missing :mod-b, got: $violations")
+        assertTrue(violations.none { ":mod-a" in it || ":demos:sample" in it }, "Unexpected violation: $violations")
+    }
+
+    @Test
+    fun `nightly-fuzz policy enforces target parity, read-only cache, schedule-only trigger, and least privilege`(
+        @TempDir tempDir: Path,
+    ) {
+        Files.createDirectories(tempDir.resolve(".github/workflows"))
+        val fuzzDir = tempDir.resolve("enforcer/src/test/kotlin/dev/mazewall/fuzz")
+        Files.createDirectories(fuzzDir)
+        Files.writeString(
+            fuzzDir.resolve("SampleFuzzTest.kt"),
+            """
+            package dev.mazewall.fuzz
+
+            class SampleFuzzTest {
+                @FuzzTest(maxDuration = "5s")
+                fun fuzzAlpha(data: ByteArray) {}
+
+                @FuzzTest
+                fun fuzzBeta(data: ByteArray) {}
+            }
+            """.trimIndent(),
+        )
+        Files.writeString(
+            tempDir.resolve(".github/workflows/nightly-fuzz.yml"),
+            """
+            name: Bad Nightly Fuzz
+            on:
+              pull_request: {}
+            permissions:
+              contents: write
+            jobs:
+              fuzz:
+                runs-on: ubuntu-26.04
+                strategy:
+                  matrix:
+                    include:
+                      - module: ':enforcer'
+                        short_name: 'dup'
+                        target: 'dev.mazewall.fuzz.SampleFuzzTest.fuzzAlpha'
+                        artifact_dir: 'wrong'
+                      - module: ':enforcer'
+                        short_name: 'dup'
+                        target: 'dev.mazewall.fuzz.SampleFuzzTest.fuzzStale'
+                        artifact_dir: 'enforcer'
+                steps:
+                  - name: Setup JDK 25 & Gradle
+                    uses: ./.github/actions/setup-jdk-gradle
+                    with:
+                      cache-read-only: "false"
+                  - name: Run Jazzer Target
+                    run: echo ${'$'}{{ inputs.max_duration }}
               report-status:
                 needs: [other]
                 runs-on: ubuntu-26.04
                 permissions:
-                  packages: write
+                  contents: write
                 steps:
                   - run: echo hi
             """.trimIndent(),
         )
         val violations = mutableListOf<String>()
-        WorkflowValidator.validateNightlySnapshotWorkflow(tempDir, violations)
+        WorkflowValidator.validateNightlyFuzzWorkflow(tempDir, violations)
         assertTrue(violations.any { "top-level permissions" in it })
         assertTrue(violations.any { "schedule trigger" in it })
         assertTrue(violations.any { "must not trigger on pull_request or push" in it })
-        assertTrue(violations.any { "packages: write" in it })
-        assertTrue(violations.any { "must not use setup-jdk-gradle" in it })
-        assertTrue(violations.any { "--no-build-cache and --no-configuration-cache" in it })
-        assertTrue(violations.any { "must not pipe into grep -q/-Eq under pipefail" in it })
-        assertTrue(violations.any { "must pass --first-parent and -m to git log" in it })
-        assertTrue(violations.any { "needs: [publish-snapshot]" in it })
-        assertTrue(violations.any { "issues: write without contents or packages permissions" in it })
+        assertTrue(violations.any { "cache-read-only: true" in it })
+        assertTrue(violations.any { "inputs.*" in it })
+        assertTrue(violations.any { "duplicate or blank short_name 'dup'" in it })
+        assertTrue(violations.any { "artifact_dir 'wrong' must equal 'enforcer'" in it })
+        assertTrue(violations.any { "missing @FuzzTest target :enforcer:dev.mazewall.fuzz.SampleFuzzTest.fuzzBeta" in it })
+        assertTrue(violations.any { "stale matrix target :enforcer:dev.mazewall.fuzz.SampleFuzzTest.fuzzStale" in it })
+        assertTrue(violations.any { "needs: [fuzz]" in it })
+        assertTrue(violations.any { "issues: write without contents permissions" in it })
     }
 
     @Test

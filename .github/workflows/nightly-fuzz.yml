@@ -37,12 +37,40 @@ jobs:
                       target: 'dev.mazewall.fuzz.NestedZipTableFuzzTest.fuzzValidateMutatedZip'
                       artifact_dir: 'enforcer'
                     - module: ':enforcer'
-                      short_name: 'SealedSpawnerProtocol'
+                      short_name: 'SealedSpawnerProtocol-frames'
                       target: 'dev.mazewall.fuzz.SealedSpawnerProtocolFuzzTest.fuzzDecodeRequestAndResponse'
                       artifact_dir: 'enforcer'
                     - module: ':enforcer'
-                      short_name: 'TraceeAuthorityProtocol'
+                      short_name: 'SealedSpawnerProtocol-stateful'
+                      target: 'dev.mazewall.fuzz.SealedSpawnerProtocolFuzzTest.fuzzStatefulCommandSequence'
+                      artifact_dir: 'enforcer'
+                    - module: ':enforcer'
+                      short_name: 'ConfinedHelperProtocol'
+                      target: 'dev.mazewall.fuzz.ConfinedAndLiveProtocolFuzzTest.fuzzConfinedHelperProtocol'
+                      artifact_dir: 'enforcer'
+                    - module: ':enforcer'
+                      short_name: 'LiveObservationProtocol'
+                      target: 'dev.mazewall.fuzz.ConfinedAndLiveProtocolFuzzTest.fuzzLiveObservationProtocol'
+                      artifact_dir: 'enforcer'
+                    - module: ':enforcer'
+                      short_name: 'LiveObservation-stateful'
+                      target: 'dev.mazewall.fuzz.ConfinedAndLiveProtocolFuzzTest.fuzzStatefulLiveSequence'
+                      artifact_dir: 'enforcer'
+                    - module: ':enforcer'
+                      short_name: 'StrictArtifactJson-parse'
+                      target: 'dev.mazewall.fuzz.StrictArtifactJsonFuzzTest.fuzzStrictArtifactJsonParseAndRoundTrip'
+                      artifact_dir: 'enforcer'
+                    - module: ':enforcer'
+                      short_name: 'StrictArtifactJson-policy'
+                      target: 'dev.mazewall.fuzz.StrictArtifactJsonFuzzTest.fuzzCanonicalPolicyArtifactDecode'
+                      artifact_dir: 'enforcer'
+                    - module: ':enforcer'
+                      short_name: 'TraceeAuthorityProtocol-frames'
                       target: 'dev.mazewall.fuzz.TraceeAuthorityProtocolFuzzTest.fuzzReadFrames'
+                      artifact_dir: 'enforcer'
+                    - module: ':enforcer'
+                      short_name: 'TraceeAuthorityProtocol-stateful'
+                      target: 'dev.mazewall.fuzz.TraceeAuthorityProtocolFuzzTest.fuzzStatefulAuthorityExchange'
                       artifact_dir: 'enforcer'
                     - module: ':sbob:core'
                       short_name: 'Elf64Support'
@@ -69,7 +97,12 @@ jobs:
                   MAX_DURATION: ${{ inputs.max_duration }}
               run: |
                   set -euo pipefail
-                  export JAZZER_MAX_DURATION="${MAX_DURATION:-60s}"
+                  duration="${MAX_DURATION:-60s}"
+                  if [[ ! "$duration" =~ ^[1-9][0-9]*[smh]$ ]]; then
+                      echo "ERROR: Invalid max_duration value: $duration" >&2
+                      exit 1
+                  fi
+                  export JAZZER_MAX_DURATION="$duration"
                   ./gradlew "${MODULE}:test" \
                       --tests "$TARGET" \
                       -Pmazewall.coverage=false \
@@ -80,7 +113,7 @@ jobs:
                       --console=plain
             - name: Upload Fuzz Crash Artifacts
               if: failure()
-              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4.6.2
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   name: jazzer-crash-${{ matrix.short_name }}
                   if-no-files-found: ignore
@@ -93,3 +126,74 @@ jobs:
                       ${{ matrix.artifact_dir }}/src/test/resources/**/crash-*
                       ${{ matrix.artifact_dir }}/src/test/resources/**/timeout-*
                       ${{ matrix.artifact_dir }}/src/test/resources/**/oom-*
+
+    report-status:
+        name: Update Fuzz Status Issue
+        needs: [fuzz]
+        if: always() && github.event_name == 'schedule'
+        runs-on: ubuntu-26.04
+        timeout-minutes: 5
+        permissions:
+            issues: write
+        steps:
+            - name: Sync Fuzz Alert Issue
+              uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+              env:
+                  FUZZ_RESULT: ${{ needs.fuzz.result }}
+                  WORKFLOW_REF: ${{ github.ref }}
+                  WORKFLOW_SHA: ${{ github.sha }}
+              with:
+                  script: |
+                      const TITLE = "[nightly-fuzz] Jazzer fuzzing failure";
+                      const result = process.env.FUZZ_RESULT || "unknown";
+                      const ref = process.env.WORKFLOW_REF || "unknown";
+                      const sha = process.env.WORKFLOW_SHA || "unknown";
+                      const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+
+                      const { data: issues } = await github.rest.issues.listForRepo({
+                          owner: context.repo.owner,
+                          repo: context.repo.repo,
+                          state: "open",
+                          per_page: 100,
+                      });
+                      const existing = issues.find((i) => !i.pull_request && i.title === TITLE);
+
+                      if (result !== "success") {
+                          const body = [
+                              `Nightly Jazzer fuzzing finished with result \`${result}\`.`,
+                              "",
+                              `- Ref: \`${ref}\``,
+                              `- Commit: \`${sha}\``,
+                              `- Run: ${runUrl}`,
+                          ].join("\n");
+                          if (existing) {
+                              await github.rest.issues.createComment({
+                                  owner: context.repo.owner,
+                                  repo: context.repo.repo,
+                                  issue_number: existing.number,
+                                  body,
+                              });
+                          } else {
+                              await github.rest.issues.create({
+                                  owner: context.repo.owner,
+                                  repo: context.repo.repo,
+                                  title: TITLE,
+                                  body,
+                                  labels: ["security", "fuzz"],
+                              });
+                          }
+                      } else if (existing) {
+                          await github.rest.issues.createComment({
+                              owner: context.repo.owner,
+                              repo: context.repo.repo,
+                              issue_number: existing.number,
+                              body: `Nightly Jazzer fuzzing recovered on \`${ref}\` (\`${sha}\`).\n\nRun: ${runUrl}`,
+                          });
+                          await github.rest.issues.update({
+                              owner: context.repo.owner,
+                              repo: context.repo.repo,
+                              issue_number: existing.number,
+                              state: "closed",
+                              state_reason: "completed",
+                          });
+                      }

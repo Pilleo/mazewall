@@ -148,10 +148,10 @@ internal object WorkflowValidator {
         validatePublishWiring(ciJobs, publishDoc, violations)
         validateCacheSaveAndCleanup(repoRoot, ciJobs, violations)
         validatePerfReportWorkflow(repoRoot, violations)
+        validateNightlyFuzzWorkflow(repoRoot, violations)
         validateNightlyMutationWorkflow(repoRoot, violations)
         validateSecurityScannersWorkflow(repoRoot, violations)
         validateNightlyEcosystemWorkflow(repoRoot, violations)
-        validateNightlySnapshotWorkflow(repoRoot, violations)
         validateDependabotPolicy(dependabotDoc, violations)
         validateSetupJdkGradleAction(setupActionDoc, violations)
         validateRunCiToolActionOutputs(ciJobs, runCiToolDoc, violations)
@@ -411,7 +411,7 @@ internal object WorkflowValidator {
         violations: MutableList<String>,
     ) {
         if ("publish" in ciJobs) {
-            violations.add("ci.yml: snapshot publishing must run in nightly-snapshot.yml, not ci.yml")
+            violations.add("ci.yml: snapshot publishing is disabled and must not run in ci.yml")
         }
 
         val previewCaller = asStringMap(ciJobs["publish-preview"])
@@ -999,6 +999,34 @@ internal object WorkflowValidator {
             if (setupWith?.get("cache-read-only") != "true" && setupWith?.get("cache-read-only") != true) {
                 violations.add("security-scanners.yml: Setup JDK 25 & Gradle must set cache-read-only: true")
             }
+            val buildRun = steps["Build JVM Modules for CodeQL"]?.get("run") as? String ?: ""
+            validateCodeqlJvmModuleParity(repoRoot, buildRun, violations)
+        }
+    }
+
+    private fun validateCodeqlJvmModuleParity(
+        repoRoot: Path,
+        buildRun: String,
+        violations: MutableList<String>,
+    ) {
+        val settingsFile = repoRoot.resolve("settings.gradle.kts")
+        if (!Files.isRegularFile(settingsFile)) return
+        val includeRe = Regex("""^include\("(:[^"]+)"\)""")
+        val taskTokens = Regex("""\S+""").findAll(buildRun).map { it.value }.toSet()
+        for (line in Files.readAllLines(settingsFile)) {
+            val module = includeRe.matchEntire(line)?.groupValues?.get(1) ?: continue
+            if (module.startsWith(":demos:") || module.startsWith(":test-support:")) continue
+            val moduleDir = repoRoot.resolve(module.removePrefix(":").replace(':', '/'))
+            val hasKotlin = Files.isDirectory(moduleDir.resolve("src/main/kotlin"))
+            val hasJava = Files.isDirectory(moduleDir.resolve("src/main/java"))
+            if (!hasKotlin && !hasJava) continue
+            val coveredByClasses = "$module:classes" in taskTokens
+            val coveredByCompile =
+                (!hasKotlin || "$module:compileKotlin" in taskTokens) &&
+                    (!hasJava || "$module:compileJava" in taskTokens)
+            if (!coveredByClasses && !coveredByCompile) {
+                violations.add("security-scanners.yml: Build JVM Modules for CodeQL missing $module:classes")
+            }
         }
     }
 
@@ -1074,68 +1102,133 @@ internal object WorkflowValidator {
         }
     }
 
-    internal fun validateNightlySnapshotWorkflow(
+    private data class FuzzTarget(
+        val module: String,
+        val target: String,
+    )
+
+    internal fun validateNightlyFuzzWorkflow(
         repoRoot: Path,
         violations: MutableList<String>,
     ) {
-        val workflowPath = repoRoot.resolve(".github/workflows/nightly-snapshot.yml")
-        val doc = loadSingleYamlMapping(workflowPath, ".github/workflows/nightly-snapshot.yml")
+        val workflowPath = repoRoot.resolve(".github/workflows/nightly-fuzz.yml")
+        val doc = loadSingleYamlMapping(workflowPath, ".github/workflows/nightly-fuzz.yml")
             .getOrElse {
-                violations.add(it.message ?: "missing nightly-snapshot.yml")
+                violations.add(it.message ?: "missing nightly-fuzz.yml")
                 return
             }
         val topPerms = asStringMap(doc["permissions"])
         if (topPerms == null || topPerms.isNotEmpty()) {
-            violations.add("nightly-snapshot.yml: must declare empty top-level permissions: {}")
+            violations.add("nightly-fuzz.yml: must declare empty top-level permissions: {}")
         }
         val onBlock = asStringMap(doc["on"])
         if (asListOfMaps(onBlock?.get("schedule")).isEmpty()) {
-            violations.add("nightly-snapshot.yml: must declare schedule trigger")
+            violations.add("nightly-fuzz.yml: must declare schedule trigger")
         }
         if (onBlock?.containsKey("pull_request") == true || onBlock?.containsKey("push") == true) {
-            violations.add("nightly-snapshot.yml: must not trigger on pull_request or push")
+            violations.add("nightly-fuzz.yml: must not trigger on pull_request or push")
         }
         val jobs = asStringMap(doc["jobs"]) ?: emptyMap()
-        val pubJob = asStringMap(jobs["publish-snapshot"])
-        if (pubJob == null) {
-            violations.add("nightly-snapshot.yml: missing publish-snapshot job")
+        val fuzzJob = asStringMap(jobs["fuzz"])
+        if (fuzzJob == null) {
+            violations.add("nightly-fuzz.yml: missing fuzz job")
         } else {
-            val perms = asStringMap(pubJob["permissions"]) ?: emptyMap()
-            if (perms["packages"] != "write" || perms["contents"] != "read") {
-                violations.add("nightly-snapshot.yml: publish-snapshot permissions must include contents: read and packages: write")
-            }
-            val steps = stepsByName(pubJob)
-            if (steps.values.any {
-                    val uses = it["uses"] as? String ?: ""
-                    uses.startsWith("./.github/actions/setup-jdk-gradle") || uses.startsWith("gradle/actions/setup-gradle@")
-                }
+            val steps = stepsByName(fuzzJob)
+            val setupWith = asStringMap(steps["Setup JDK 25 & Gradle"]?.get("with"))
+            val setupUses = steps["Setup JDK 25 & Gradle"]?.get("uses") as? String ?: ""
+            if (setupUses != "./.github/actions/setup-jdk-gradle" ||
+                (setupWith?.get("cache-read-only") != "true" && setupWith?.get("cache-read-only") != true)
             ) {
-                violations.add("nightly-snapshot.yml: publish-snapshot must not use setup-jdk-gradle or setup-gradle (hermetic publish)")
+                violations.add("nightly-fuzz.yml: fuzz must use ./.github/actions/setup-jdk-gradle with cache-read-only: true")
             }
-            val publishRun = steps["Publish to GitHub Packages"]?.get("run") as? String ?: ""
-            if ("--no-build-cache" !in publishRun || "--no-configuration-cache" !in publishRun) {
-                violations.add("nightly-snapshot.yml: Publish to GitHub Packages must pass --no-build-cache and --no-configuration-cache")
+            for (step in asListOfMaps(fuzzJob["steps"])) {
+                val run = step["run"] as? String ?: continue
+                if (INPUTS_EXPR_RE.containsMatchIn(run)) {
+                    violations.add("nightly-fuzz.yml: must not interpolate inputs.* directly in run:")
+                }
             }
-            val gateRun = steps["Check Published Module Changes"]?.get("run") as? String ?: ""
-            if (gateRun.contains("| grep -Eq") || gateRun.contains("| grep -q")) {
-                violations.add("nightly-snapshot.yml: Check Published Module Changes must not pipe into grep -q/-Eq under pipefail (use a here-string to avoid SIGPIPE false-skip)")
-            }
-            if (!gateRun.contains("--first-parent") || !Regex("""\bgit log\b[^\n]*\s-m\b""").containsMatchIn(gateRun)) {
-                violations.add("nightly-snapshot.yml: Check Published Module Changes must pass --first-parent and -m to git log")
-            }
+            validateFuzzTargetParity(repoRoot, fuzzJob, violations)
         }
         val reportJob = asStringMap(jobs["report-status"])
         if (reportJob == null) {
-            violations.add("nightly-snapshot.yml: missing report-status job")
+            violations.add("nightly-fuzz.yml: missing report-status job")
         } else {
-            if (asStringList(reportJob["needs"]) != listOf("publish-snapshot")) {
-                violations.add("nightly-snapshot.yml: report-status must declare needs: [publish-snapshot]")
+            if (asStringList(reportJob["needs"]) != listOf("fuzz")) {
+                violations.add("nightly-fuzz.yml: report-status must declare needs: [fuzz]")
             }
             val reportPerms = asStringMap(reportJob["permissions"]) ?: emptyMap()
-            if (reportPerms["issues"] != "write" || "contents" in reportPerms || "packages" in reportPerms) {
-                violations.add("nightly-snapshot.yml: report-status permissions must include issues: write without contents or packages permissions")
+            if (reportPerms["issues"] != "write" || "contents" in reportPerms) {
+                violations.add("nightly-fuzz.yml: report-status permissions must include issues: write without contents permissions")
             }
         }
+    }
+
+    private fun validateFuzzTargetParity(
+        repoRoot: Path,
+        fuzzJob: Map<String, Any?>,
+        violations: MutableList<String>,
+    ) {
+        val include = asListOfMaps(asStringMap(asStringMap(fuzzJob["strategy"])?.get("matrix"))?.get("include"))
+        val seenShortNames = mutableSetOf<String>()
+        val matrixTargets = mutableSetOf<FuzzTarget>()
+        for (entry in include) {
+            val module = entry["module"] as? String ?: ""
+            val shortName = entry["short_name"] as? String ?: ""
+            val target = entry["target"] as? String ?: ""
+            val artifactDir = entry["artifact_dir"] as? String ?: ""
+            if (shortName.isBlank() || !seenShortNames.add(shortName)) {
+                violations.add("nightly-fuzz.yml: duplicate or blank short_name '$shortName'")
+            }
+            val expectedArtifactDir = module.removePrefix(":").replace(':', '/')
+            if (artifactDir != expectedArtifactDir) {
+                violations.add("nightly-fuzz.yml: matrix entry '$shortName' artifact_dir '$artifactDir' must equal '$expectedArtifactDir'")
+            }
+            val fuzzTarget = FuzzTarget(module, target)
+            if (!matrixTargets.add(fuzzTarget)) {
+                violations.add("nightly-fuzz.yml: duplicate matrix target '$module:$target'")
+            }
+        }
+        val discovered = discoverFuzzTargets(repoRoot)
+        for (missing in (discovered - matrixTargets).sortedBy { "${it.module}:${it.target}" }) {
+            violations.add("nightly-fuzz.yml: missing @FuzzTest target ${missing.module}:${missing.target}")
+        }
+        for (stale in (matrixTargets - discovered).sortedBy { "${it.module}:${it.target}" }) {
+            violations.add("nightly-fuzz.yml: stale matrix target ${stale.module}:${stale.target} has no matching @FuzzTest")
+        }
+    }
+
+    private fun discoverFuzzTargets(repoRoot: Path): Set<FuzzTarget> {
+        val skippedTopDirs = setOf(".git", ".gradle", "build", "demos", "tests", "docs")
+        val packageRe = Regex("""^\s*package\s+([A-Za-z0-9_.]+)""", RegexOption.MULTILINE)
+        val classRe = Regex("""^\s*(?:public\s+|internal\s+|final\s+)*class\s+([A-Za-z0-9_]+)""", RegexOption.MULTILINE)
+        val ktFuzzRe = Regex("""@FuzzTest(?:\([^)]*\))?\s+fun\s+([A-Za-z0-9_]+)\s*\(""")
+        val javaFuzzRe = Regex("""@FuzzTest(?:\([^)]*\))?\s+(?:(?:public|protected|static|final)\s+)*[A-Za-z0-9_<>,\[\]]+\s+([A-Za-z0-9_]+)\s*\(""")
+        val targets = mutableSetOf<FuzzTarget>()
+        val stream = Files.walk(repoRoot)
+        stream.use { paths ->
+            for (path in paths) {
+                if (!Files.isRegularFile(path)) continue
+                val rel = repoRoot.relativize(path).toString().replace('\\', '/')
+                if (rel.startsWith("tools/ci/")) continue
+                val topDir = rel.substringBefore('/')
+                if (topDir in skippedTopDirs || "/build/" in rel || "/.gradle/" in rel) continue
+                val srcTestIdx = rel.indexOf("/src/test/")
+                if (srcTestIdx <= 0) continue
+                val isKt = rel.endsWith(".kt")
+                val isJava = rel.endsWith(".java")
+                if (!isKt && !isJava) continue
+                val text = Files.readString(path)
+                if ("@FuzzTest" !in text) continue
+                val pkg = packageRe.find(text)?.groupValues?.get(1) ?: continue
+                val cls = classRe.find(text)?.groupValues?.get(1) ?: continue
+                val module = ":" + rel.substring(0, srcTestIdx).replace('/', ':')
+                val methodRe = if (isKt) ktFuzzRe else javaFuzzRe
+                for (match in methodRe.findAll(text)) {
+                    targets.add(FuzzTarget(module, "$pkg.$cls.${match.groupValues[1]}"))
+                }
+            }
+        }
+        return targets
     }
 
     private fun collectUsesViolations(
