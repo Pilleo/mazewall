@@ -94,7 +94,8 @@ internal object XrayArtifactLoader {
         val nativeLibs = mutableListOf<ClasspathUniverse.NativeLibraryEntry>()
         val mrVersions = TreeSet<Int>()
         val badClassWitnesses = mutableListOf<String>()
-        var moduleNameFromInfo: String? = null
+        var rootModuleInfo: Pair<String?, String?>? = null
+        val versionedModuleInfos = TreeMap<Int, Pair<String?, String?>>()
     }
 
     fun loadFromJar(
@@ -397,10 +398,28 @@ internal object XrayArtifactLoader {
         val isMultiRelease = mainAttrs["Multi-Release"]?.equals("true", ignoreCase = true) == true
         val partition = EntryPartition()
         entries.forEach { (rawName, bytes) -> classifyEntry(rawName, bytes, isMultiRelease, effectiveOuterPrefixes, ctx, partition) }
-        val (coords, moduleName) = XrayArtifactIdentityLoader.extractCoordinates(entries, mainAttrs, partition.moduleNameFromInfo)
+        val moduleNameFromInfo =
+            partition.rootModuleInfo?.first
+                ?: partition.versionedModuleInfos.entries
+                    .firstOrNull { it.value.first != null }
+                    ?.value
+                    ?.first
+        val moduleVersionFromInfo =
+            partition.rootModuleInfo?.second
+                ?: partition.versionedModuleInfos.entries
+                    .lastOrNull { it.value.second != null }
+                    ?.value
+                    ?.second
+        val (coords, moduleName) = XrayArtifactIdentityLoader.extractCoordinates(entries, mainAttrs, moduleNameFromInfo)
+        val fallbackVersion = XrayArtifactIdentityLoader.extractFallbackVersion(mainAttrs, moduleVersionFromInfo)
+        val classNames =
+            (partition.classBytes.keys + partition.versionedClasses.keys)
+                .filterNot { it == "package-info" || it.endsWith("/package-info") }
+                .toSet()
         val roles = XrayArtifactIdentityLoader.detectRoles(entries, mainAttrs, coords, effectiveIsAppOverride)
         val unitGaps = mutableListOf<XrayGuaranteeGap>()
-        val (id, version, embedded) = XrayArtifactIdentityLoader.resolveIdentity(location, coords, moduleName, roles, unitGaps)
+        val (id, version, embedded) =
+            XrayArtifactIdentityLoader.resolveIdentity(location, coords, moduleName, roles, unitGaps, classNames, fallbackVersion)
         appendUnitWarnings(id, fallbackWarning, partition.badClassWitnesses, unitGaps)
         val index =
             UniverseIndex(
@@ -442,7 +461,10 @@ internal object XrayArtifactLoader {
         val isRootMod = rawName == "module-info.class" || effectiveOuterPrefixes.any { rawName.equals("${it}module-info.class", ignoreCase = true) }
         val isClass = rawName.endsWith(".class", ignoreCase = true)
         when {
-            isRootMod -> partition.moduleNameFromInfo = partition.moduleNameFromInfo ?: XrayClassfileValidator.parseModuleInfoName(bytes)
+            isRootMod ->
+                if (partition.rootModuleInfo == null) {
+                    partition.rootModuleInfo = XrayClassfileValidator.parseModuleInfo(bytes)
+                }
             isMultiRelease && rawName.startsWith("META-INF/versions/") && isClass ->
                 handleVersionedClass(rawName, bytes, effectiveOuterPrefixes, ctx, partition)
             isClass && !rawName.startsWith("META-INF/") -> {
@@ -497,8 +519,8 @@ internal object XrayArtifactLoader {
         when {
             ver == null || (pinned != null && ver > pinned) -> Unit
             relPath == "module-info.class" -> {
-                if (partition.moduleNameFromInfo == null && ver <= ctx.hostJdkFeature) {
-                    partition.moduleNameFromInfo = XrayClassfileValidator.parseModuleInfoName(bytes)
+                if (ver <= ctx.hostJdkFeature) {
+                    partition.versionedModuleInfos[ver] = XrayClassfileValidator.parseModuleInfo(bytes)
                 }
             }
             ver > ctx.hostJdkFeature -> partition.badClassWitnesses.add("$rawName (MR v$ver > host JDK ${ctx.hostJdkFeature})")

@@ -41,10 +41,15 @@ public enum class XrayArtifactRole {
 /** Deterministic high-signal supply-chain risk flags emitted for an artifact. */
 public enum class XrayRiskFlag {
     CLINIT_OS_SINK,
+
+    /** Artifact reads environment variables and reaches an outbound network sink (`NET_CONNECT_TCP`, `NET_DATAGRAM`, or `NET_UNIX_SOCKET`). */
     ENV_AND_NET_EXFIL_PAIR,
     BUILD_OR_AGENT_OS_HOOK,
     NATIVE_OR_FFI_CODE,
     DYNAMIC_CLASS_DEFINE,
+
+    /** Artifact reads environment variables and reaches a local process execution sink (`PROCESS_EXEC`). */
+    ENV_AND_EXEC_PAIR,
 }
 
 /** Severity level for a static analysis guarantee gap. */

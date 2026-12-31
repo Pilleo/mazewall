@@ -501,7 +501,10 @@ class XrayLoaderAndRendererPitestTest {
         assertFalse(XrayClassfileValidator.validateClassfile(truncatedHeader, "com/bad/Trunc", hostFeature, errs, "trunc"))
 
         assertEquals("com.mod.valid", XrayClassfileValidator.parseModuleInfoName(buildModuleInfo("com.mod.valid")))
+        assertEquals("com.mod.valid" to null, XrayClassfileValidator.parseModuleInfo(buildModuleInfo("com.mod.valid")))
+        assertEquals("com.mod.ver" to "1.2.3", XrayClassfileValidator.parseModuleInfo(buildModuleInfo("com.mod.ver", "1.2.3")))
         assertNull(XrayClassfileValidator.parseModuleInfoName(truncatedHeader))
+        assertEquals(null to null, XrayClassfileValidator.parseModuleInfo(truncatedHeader))
         assertTrue(XrayClassfileValidator.parseManifestAttrs(null).isEmpty())
         assertEquals("1.0", XrayClassfileValidator.parseManifestAttrs("Manifest-Version: 1.0\n".toByteArray())["Manifest-Version"])
         assertTrue(XrayClassfileValidator.parseManifestAttrs("no-colon-line\n".toByteArray()).isEmpty())
@@ -622,12 +625,16 @@ class XrayLoaderAndRendererPitestTest {
             cb.withMethodBody("ping", ConstantDescs.MTD_void, ClassFile.ACC_PUBLIC) { it.return_() }
         }
 
-    private fun buildModuleInfo(moduleName: String): ByteArray =
+    private fun buildModuleInfo(
+        moduleName: String,
+        moduleVersion: String? = null,
+    ): ByteArray =
         ClassFile.of().build(ClassDesc.of("module-info")) { cb ->
             cb.withVersion(65, 0)
             cb.withFlags(ClassFile.ACC_MODULE)
             cb.with(
                 ModuleAttribute.of(ModuleDesc.of(moduleName)) { mb ->
+                    if (moduleVersion != null) mb.moduleVersion(moduleVersion)
                     mb.exports(ModuleExportInfo.of(PackageDesc.of(moduleName), 0))
                 },
             )

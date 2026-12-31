@@ -63,7 +63,7 @@
     details.gap-disclosure summary { cursor: pointer; font-size: 0.84rem; font-weight: 600; color: #f8fafc; }
     details.gap-disclosure[open] summary { margin-bottom: 6px; }
     .callout { margin-top: 10px; font-size: 0.84rem; color: #fde68a; }
-    .risk-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; margin-bottom: 18px; }
+    .risk-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 10px; margin-bottom: 18px; }
     .risk-card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px; cursor: pointer; text-align: left; color: var(--text); }
     .risk-card.active { border-color: var(--blue); background: var(--blue-bg); }
     .risk-count { font-size: 1.5rem; font-weight: 700; }
@@ -217,7 +217,7 @@
 
       function renderRiskStrip(onChange) {
         const strip = el("section", "risk-strip");
-        const flags = ["CLINIT_OS_SINK", "ENV_AND_NET_EXFIL_PAIR", "BUILD_OR_AGENT_OS_HOOK", "NATIVE_OR_FFI_CODE", "DYNAMIC_CLASS_DEFINE"];
+        const flags = ["CLINIT_OS_SINK", "ENV_AND_NET_EXFIL_PAIR", "ENV_AND_EXEC_PAIR", "BUILD_OR_AGENT_OS_HOOK", "NATIVE_OR_FFI_CODE", "DYNAMIC_CLASS_DEFINE"];
         flags.forEach(function (flag) {
           const count = (report.artifacts || []).filter(function (a) { return (a.riskFlags || []).indexOf(flag) >= 0; }).length;
           const btn = el("button", state.risk === flag ? "risk-card active" : "risk-card");

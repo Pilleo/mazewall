@@ -53,7 +53,11 @@ internal object XraySarifSupport {
             JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD.name,
             JvmEffect.JVM_EFFECT_FFI_DOWNCALL.name,
         )
-    val envWitnessCategories: Set<String> = setOf(XrayRiskFlag.ENV_AND_NET_EXFIL_PAIR.name)
+    val envWitnessCategories: Set<String> =
+        setOf(
+            XrayRiskFlag.ENV_AND_NET_EXFIL_PAIR.name,
+            XrayRiskFlag.ENV_AND_EXEC_PAIR.name,
+        )
     val highImpactWitnessCategories: Set<String> = XrayRiskFlag.entries.mapTo(HashSet()) { it.name }
     val privilegedRoles: Set<XrayArtifactRole> =
         setOf(

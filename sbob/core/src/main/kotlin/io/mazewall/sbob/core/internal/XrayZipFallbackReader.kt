@@ -111,21 +111,24 @@ internal object XrayClassfileValidator {
         return major <= CLASSFILE_MAJOR_BASE + hostJdkFeature
     }
 
-    fun parseModuleInfoName(bytes: ByteArray): String? =
+    fun parseModuleInfo(bytes: ByteArray): Pair<String?, String?> =
         try {
-            ClassFile
-                .of()
-                .parse(bytes)
-                .findAttribute(Attributes.module())
-                .orElse(null)
-                ?.moduleName()
-                ?.name()
-                ?.stringValue()
+            val attr =
+                ClassFile
+                    .of()
+                    .parse(bytes)
+                    .findAttribute(Attributes.module())
+                    .orElse(null)
+            val name = attr?.moduleName()?.name()?.stringValue()
+            val version = attr?.moduleVersion()?.map { it.stringValue() }?.orElse(null)
+            name to version
         } catch (_: IllegalArgumentException) {
-            null
+            null to null
         } catch (_: IllegalStateException) {
-            null
+            null to null
         }
+
+    fun parseModuleInfoName(bytes: ByteArray): String? = parseModuleInfo(bytes).first
 
     fun parseManifestAttrs(bytes: ByteArray?): Map<String, String> {
         if (bytes == null) return emptyMap()

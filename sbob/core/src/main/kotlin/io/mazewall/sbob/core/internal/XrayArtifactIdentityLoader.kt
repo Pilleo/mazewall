@@ -15,6 +15,7 @@ import java.lang.classfile.ClassFile
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Locale
 import java.util.TreeMap
 import java.util.TreeSet
 
@@ -180,17 +181,26 @@ internal object XrayArtifactIdentityLoader {
         return roles
     }
 
+    fun extractFallbackVersion(
+        mainAttrs: Map<String, String>,
+        moduleVersionFromInfo: String?,
+    ): String? = XrayIdentityHeuristics.extractFallbackVersion(mainAttrs, moduleVersionFromInfo)
+
     fun resolveIdentity(
         location: String,
         coords: TreeMap<String, String>,
         moduleName: String?,
         roles: Set<XrayArtifactRole>,
         unitGaps: MutableList<XrayGuaranteeGap>,
+        classNames: Set<String> = emptySet(),
+        fallbackVersion: String? = null,
     ): Triple<String, String?, List<String>> =
         when {
-            coords.size == 1 -> Triple(coords.firstKey(), coords.values.first(), emptyList())
-            coords.size > 1 -> resolveShadedIdentity(location, coords, moduleName, roles, unitGaps)
-            moduleName != null -> Triple("module:$moduleName", null, emptyList())
+            coords.size == 1 &&
+                !XrayIdentityHeuristics.isSingleCoordinateEmbeddedShadow(jarStem(location), coords.firstKey(), moduleName, classNames) ->
+                Triple(coords.firstKey(), coords.values.first(), emptyList())
+            coords.isNotEmpty() -> resolveShadedIdentity(location, coords, moduleName, roles, unitGaps, fallbackVersion)
+            moduleName != null -> Triple("module:$moduleName", fallbackVersion, emptyList())
             XrayArtifactRole.APP_ARCHIVE in roles -> Triple("app:$location", null, emptyList())
             else -> resolveFallbackIdentity(location, unitGaps)
         }
@@ -201,20 +211,28 @@ internal object XrayArtifactIdentityLoader {
         moduleName: String?,
         roles: Set<XrayArtifactRole>,
         unitGaps: MutableList<XrayGuaranteeGap>,
+        fallbackVersion: String?,
     ): Triple<String, String?, List<String>> {
         val embedded = coords.keys.toList()
         val baseId = moduleName?.let { "module:$it" } ?: if (XrayArtifactRole.APP_ARCHIVE in roles) "app:$location" else "jar:${jarStem(location)}"
+        val why =
+            if (coords.size == 1) {
+                val singleGa = coords.firstKey()
+                "Archive contains a single embedded Maven coordinate '$singleGa' (from pom.properties/pom.xml) that disagrees with archive packages/identity (likely shaded JAR with unstripped dependency metadata)."
+            } else {
+                "Archive contains ${coords.size} distinct Maven pom.properties entries (shaded uber-JAR)."
+            }
         unitGaps.add(
             XrayGuaranteeGap(
                 XrayGuaranteeGapCode.SHADED_OR_UNIDENTIFIED_ARTIFACT,
                 XrayGuaranteeGapSeverity.WARNING,
                 baseId,
-                "Archive contains ${coords.size} distinct Maven pom.properties entries (shaded uber-JAR).",
+                why,
                 "Capabilities are aggregated across shaded dependencies and cannot be attributed separately per coordinate.",
                 embedded.take(XrayArtifactLoader.MAX_SAMPLE_WITNESSES),
             ),
         )
-        return Triple(baseId, null, embedded)
+        return Triple(baseId, if (moduleName != null) fallbackVersion else null, embedded)
     }
 
     private fun resolveFallbackIdentity(
@@ -285,4 +303,247 @@ internal object XrayArtifactIdentityLoader {
             }
         return base.replace(XrayArtifactLoader.trailingVersionRegex, "").ifEmpty { base }
     }
+}
+
+private object XrayIdentityHeuristics {
+    private const val MIN_GROUP_PREFIX_SEGMENTS = 3
+    private const val MIN_CONTIGUOUS_TOKENS = 2
+    private const val MIN_DISTINCTIVE_TOKEN_LEN = 4
+    private const val MIN_STEM_TOKEN_LEN = 3
+    private const val MIN_CLASSES_FOR_ROOT_MISMATCH = 2
+    private const val MIN_NON_TLD_ROOT_LEN = 2
+    private const val MIN_PACKAGE_SEGMENTS_FOR_ROOT = 2
+    private const val MAX_VERSION_LENGTH = 128
+    private const val MIN_PRINTABLE_ASCII = 0x20
+
+    private val relocationSegments = setOf("shaded", "shadow", "repackaged", "relocated")
+    private val tldSegments =
+        setOf("com", "org", "net", "io", "dev", "gov", "edu", "me", "ch", "de", "uk", "fr", "jp", "nl", "pl", "ru", "au", "ca", "co")
+    private val genericStopWords =
+        setOf(
+            "org",
+            "com",
+            "net",
+            "io",
+            "dev",
+            "app",
+            "java",
+            "jvm",
+            "api",
+            "core",
+            "impl",
+            "lib",
+            "common",
+            "commons",
+            "client",
+            "clients",
+            "server",
+            "runtime",
+            "all",
+            "uber",
+            "bundle",
+            "shaded",
+            "shadow",
+        )
+    private val placeholderVersions = setOf("unspecified", "unknown", "none", "n/a", "null")
+    private val tokenSplitRegex = Regex("[-._]+")
+    private val whitespaceSplitRegex = Regex("\\s+")
+    private val embeddedVersionTokenRegex = Regex("^[0-9]+(?:\\.[0-9]+)+(?:[.\\-_+][A-Za-z0-9._+-]+)?$")
+
+    fun extractFallbackVersion(
+        mainAttrs: Map<String, String>,
+        moduleVersionFromInfo: String?,
+    ): String? =
+        normalizeVersionValue(moduleVersionFromInfo)
+            ?: normalizeVersionValue(mainAttrs["Implementation-Version"])
+            ?: normalizeVersionValue(mainAttrs["Bundle-Version"])
+
+    fun normalizeVersionValue(raw: String?): String? {
+        val trimmed = raw?.trim()
+        return when {
+            trimmed == null || isRejectedVersion(trimmed) -> null
+            trimmed.none { it.isWhitespace() } -> trimmed.takeIf { it.length <= MAX_VERSION_LENGTH }
+            else ->
+                trimmed
+                    .split(whitespaceSplitRegex)
+                    .firstOrNull { it.length <= MAX_VERSION_LENGTH && embeddedVersionTokenRegex.matches(it) }
+        }
+    }
+
+    private fun isRejectedVersion(trimmed: String): Boolean =
+        trimmed.isEmpty() ||
+            trimmed.any { it.code < MIN_PRINTABLE_ASCII } ||
+            trimmed.contains("\${") ||
+            (trimmed.length >= 2 && trimmed.startsWith('@') && trimmed.endsWith('@')) ||
+            trimmed.lowercase(Locale.ROOT) in placeholderVersions
+
+    private data class CoordContext(
+        val groupId: String,
+        val artifactId: String,
+        val groupSegs: List<String>,
+        val groupTokens: List<String>,
+        val artifactTokens: List<String>,
+        val distinctiveTokens: Set<String>,
+        val coordNonTld: Set<String>,
+    )
+
+    private data class ClassScanSummary(
+        val unshadedMatchCount: Int,
+        val hasRelocatedClasses: Boolean,
+        val allNonAbbrevUnrelated: Boolean,
+    )
+
+    fun isSingleCoordinateEmbeddedShadow(
+        stem: String,
+        singleGa: String,
+        moduleName: String?,
+        classNames: Set<String>,
+    ): Boolean {
+        val ctx = parseCoordContext(singleGa)
+        val result =
+            if (classNames.isEmpty() || ctx == null) {
+                false
+            } else {
+                val scan = scanClassesForShadow(classNames, ctx)
+                val stemMatches = stemMatchesCoord(stem, ctx)
+                val moduleMismatch = moduleName != null && !moduleMatchesCoord(moduleName, ctx) && !stemMatches
+                val rootMismatch =
+                    classNames.size >= MIN_CLASSES_FOR_ROOT_MISMATCH &&
+                        !stemMatches &&
+                        scan.allNonAbbrevUnrelated
+                scan.unshadedMatchCount == 0 && (scan.hasRelocatedClasses || moduleMismatch || rootMismatch)
+            }
+        return result
+    }
+
+    private fun parseCoordContext(singleGa: String): CoordContext? {
+        val colon = singleGa.indexOf(':')
+        if (colon <= 0 || colon >= singleGa.lastIndex) return null
+        val groupId = singleGa.substring(0, colon)
+        val artifactId = singleGa.substring(colon + 1)
+        val groupSegs = groupId.lowercase(Locale.ROOT).split('.').filter { it.isNotEmpty() }
+        val groupTokens = splitTokens(groupId)
+        val artifactTokens = splitTokens(artifactId)
+        val allTokens = groupTokens + artifactTokens
+        return CoordContext(
+            groupId = groupId,
+            artifactId = artifactId,
+            groupSegs = groupSegs,
+            groupTokens = groupTokens,
+            artifactTokens = artifactTokens,
+            distinctiveTokens = allTokens.filter { it.length >= MIN_DISTINCTIVE_TOKEN_LEN && it !in genericStopWords }.toSet(),
+            coordNonTld = allTokens.filter { it !in tldSegments }.toSet(),
+        )
+    }
+
+    private fun scanClassesForShadow(
+        classNames: Set<String>,
+        ctx: CoordContext,
+    ): ClassScanSummary {
+        var unshadedMatchCount = 0
+        var hasRelocatedClasses = false
+        var allNonAbbrevUnrelated = true
+        for (cls in classNames) {
+            val pkg = cls.substringBeforeLast('/', "")
+            val pkgSegs = if (pkg.isEmpty()) emptyList() else pkg.split('/').map { it.lowercase(Locale.ROOT) }
+            val relocated = isRelocatedClass(pkgSegs, ctx.groupSegs, ctx.artifactId)
+            if (relocated) hasRelocatedClasses = true
+            if (!relocated && matchesCoordUnshaded(pkgSegs, ctx)) unshadedMatchCount++
+            if (!hasNonAbbreviatedUnrelatedRoot(pkgSegs, ctx.coordNonTld)) allNonAbbrevUnrelated = false
+        }
+        return ClassScanSummary(unshadedMatchCount, hasRelocatedClasses, allNonAbbrevUnrelated)
+    }
+
+    private fun isRelocatedClass(
+        pkgSegs: List<String>,
+        groupSegs: List<String>,
+        artifactId: String,
+    ): Boolean {
+        val relocatedSegs = pkgSegs.filter { it in relocationSegments }
+        if (relocatedSegs.isEmpty()) return false
+        val lowerArtifact = artifactId.lowercase(Locale.ROOT)
+        val ownedRelocation = startsWithSegments(pkgSegs, groupSegs) && relocatedSegs.all { it in lowerArtifact }
+        return !ownedRelocation
+    }
+
+    private fun matchesCoordUnshaded(
+        pkgSegs: List<String>,
+        ctx: CoordContext,
+    ): Boolean =
+        startsWithSegments(pkgSegs, ctx.groupSegs) ||
+            (ctx.groupSegs.size >= MIN_GROUP_PREFIX_SEGMENTS && startsWithSegments(pkgSegs, ctx.groupSegs.take(2))) ||
+            containsSublist(pkgSegs, ctx.groupTokens) ||
+            containsSublist(pkgSegs, ctx.artifactTokens) ||
+            pkgSegs.any { seg -> ctx.distinctiveTokens.any { tok -> seg == tok || seg.startsWith(tok) } }
+
+    private fun hasNonAbbreviatedUnrelatedRoot(
+        pkgSegs: List<String>,
+        coordNonTld: Set<String>,
+    ): Boolean {
+        if (pkgSegs.size < MIN_PACKAGE_SEGMENTS_FOR_ROOT) return false
+        val firstNonTldIdx = if (pkgSegs[0] in tldSegments) 1 else 0
+        if (pkgSegs[firstNonTldIdx].length < MIN_NON_TLD_ROOT_LEN) return false
+        return pkgSegs.filter { it !in tldSegments }.none { it in coordNonTld }
+    }
+
+    private fun stemMatchesCoord(
+        stem: String,
+        ctx: CoordContext,
+    ): Boolean {
+        val normStem = stem.lowercase(Locale.ROOT)
+        val normArtifact = ctx.artifactId.lowercase(Locale.ROOT)
+        val alnumStem = alnum(normStem)
+        val alnumArtifact = alnum(normArtifact)
+        val directMatch =
+            normStem == normArtifact ||
+                normStem.startsWith("$normArtifact-") ||
+                normArtifact.startsWith("$normStem-") ||
+                (alnumStem.isNotEmpty() && alnumStem == alnumArtifact)
+        if (directMatch) return true
+        val stemTokens = splitTokens(normStem).filter { it.length >= MIN_STEM_TOKEN_LEN && it !in genericStopWords }.toSet()
+        val coordTokens = (ctx.groupTokens + ctx.artifactTokens).filter { it.length >= MIN_STEM_TOKEN_LEN && it !in genericStopWords }.toSet()
+        return stemTokens.any { it in coordTokens }
+    }
+
+    private fun moduleMatchesCoord(
+        moduleName: String,
+        ctx: CoordContext,
+    ): Boolean {
+        val lowerMod = moduleName.lowercase(Locale.ROOT)
+        val modSegs = lowerMod.split('.').filter { it.isNotEmpty() }
+        val modTokens = splitTokens(lowerMod)
+        val alnumMod = alnum(lowerMod)
+        val alnumArtifact = alnum(ctx.artifactId)
+        val joinedArtifact = splitTokens(ctx.artifactId).joinToString("")
+        return startsWithSegments(modSegs, ctx.groupSegs) ||
+            modTokens.any { it in ctx.distinctiveTokens } ||
+            (alnumArtifact.length >= MIN_DISTINCTIVE_TOKEN_LEN && (alnumMod == alnumArtifact || alnumMod.contains(alnumArtifact))) ||
+            (joinedArtifact.isNotEmpty() && modTokens.joinToString("") == joinedArtifact && ctx.groupId.isNotEmpty())
+    }
+
+    private fun startsWithSegments(
+        pkgSegs: List<String>,
+        prefix: List<String>,
+    ): Boolean =
+        prefix.isNotEmpty() &&
+            pkgSegs.size >= prefix.size &&
+            prefix.indices.all { i ->
+                val p = prefix[i]
+                val s = pkgSegs[i]
+                s == p || s == p.replace('-', '_') || s == p.replace("-", "")
+            }
+
+    private fun containsSublist(
+        haystack: List<String>,
+        needle: List<String>,
+    ): Boolean {
+        if (needle.size < MIN_CONTIGUOUS_TOKENS || haystack.size < needle.size) return false
+        return (0..haystack.size - needle.size).any { start ->
+            needle.indices.all { offset -> haystack[start + offset] == needle[offset] }
+        }
+    }
+
+    private fun splitTokens(raw: String): List<String> = raw.lowercase(Locale.ROOT).split(tokenSplitRegex).filter { it.isNotEmpty() }
+
+    private fun alnum(raw: String): String = raw.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() }
 }

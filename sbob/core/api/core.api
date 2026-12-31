@@ -2139,6 +2139,7 @@ public final class io/mazewall/sbob/core/XrayRiskFlag : java/lang/Enum {
 	public static final field BUILD_OR_AGENT_OS_HOOK Lio/mazewall/sbob/core/XrayRiskFlag;
 	public static final field CLINIT_OS_SINK Lio/mazewall/sbob/core/XrayRiskFlag;
 	public static final field DYNAMIC_CLASS_DEFINE Lio/mazewall/sbob/core/XrayRiskFlag;
+	public static final field ENV_AND_EXEC_PAIR Lio/mazewall/sbob/core/XrayRiskFlag;
 	public static final field ENV_AND_NET_EXFIL_PAIR Lio/mazewall/sbob/core/XrayRiskFlag;
 	public static final field NATIVE_OR_FFI_CODE Lio/mazewall/sbob/core/XrayRiskFlag;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;

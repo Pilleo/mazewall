@@ -68,7 +68,8 @@ Every report opens with **`WHAT THIS X-RAY CANNOT GUARANTEE`** (expanded by defa
 High-signal supply-chain risk flags highlight risky patterns per artifact:
 
 - **`CLINIT_OS_SINK`** — a static initializer (`<clinit>`) reaches an OS sink simply by loading the class.
-- **`ENV_AND_NET_EXFIL_PAIR`** — reads environment variables and reaches an outbound network sink in the same artifact.
+- **`ENV_AND_NET_EXFIL_PAIR`** — reads environment variables and reaches an outbound network sink (`JVM_EFFECT_NET_CONNECT_TCP`, `JVM_EFFECT_NET_DATAGRAM`, or `JVM_EFFECT_NET_UNIX_SOCKET`) in the same artifact.
+- **`ENV_AND_EXEC_PAIR`** — reads environment variables and reaches a local process execution sink (`JVM_EFFECT_PROCESS_EXEC`) in the same artifact.
 - **`BUILD_OR_AGENT_OS_HOOK`** — a JVM agent, annotation processor, Gradle plugin, or Maven plugin invokes OS sinks.
 - **`NATIVE_OR_FFI_CODE`** and **`DYNAMIC_CLASS_DEFINE`** — bundled native libraries/FFM calls or runtime bytecode class definition.
 
@@ -214,7 +215,7 @@ omitPaths:
   - "com.example.generated.*"
 ```
 
-Accepted `capabilities` tokens: exact `JVM_EFFECT_*` names, short names without the `JVM_EFFECT_` prefix, risk flags (`CLINIT_OS_SINK`, `ENV_AND_NET_EXFIL_PAIR`, etc.), and shorthands (`NET`, `FS`, `NATIVE`, `EXEC`, `PROCESS`, `ENV`).
+Accepted `capabilities` tokens: exact `JVM_EFFECT_*` names, short names without the `JVM_EFFECT_` prefix, risk flags (`CLINIT_OS_SINK`, `ENV_AND_NET_EXFIL_PAIR`, `ENV_AND_EXEC_PAIR`, etc.), and shorthands (`NET`, `FS`, `NATIVE`, `EXEC`, `PROCESS`, `ENV`).
 
 ### Union-Only Custom Sinks (`--extra-sinks <tsv>`)
 
