@@ -43,7 +43,9 @@ packaged consumer checks use stable Kotlin **2.4.21** (matching
 ### Option 1: Build locally (recommended for evaluation)
 
 With JDK 25 selected through `JAVA_HOME`, clone the repository and publish the
-Platform, Enforcer, SBoB Schema, and Profiler artifacts to your local Maven repository:
+Platform, Enforcer, SBoB Schema, Profiler, and KernelHound artifacts to your local
+Maven repository (Maven Central is not yet published; local snapshots remain the
+current install path until the first tagged release):
 
 ```bash
 git clone https://github.com/Pilleo/mazewall.git
@@ -51,11 +53,12 @@ cd mazewall
 ```
 
 No Clang, LLVM, or native C toolchain is required to build `:platform`, `:enforcer`,
-`:sbob:schema`, `:profiler`, or `:portals:*` (only the opt-in `-PincludeJvmtiEbpfProfiler=true`
-module uses Clang to compile BTF). Publish the artifacts locally:
+`:sbob:schema`, `:profiler`, `:kernelhound`, or `:portals:*` (only the opt-in
+`-PincludeJvmtiEbpfProfiler=true` module uses Clang to compile BTF). Publish the
+artifacts locally:
 
 ```bash
-./gradlew :platform:publishToMavenLocal :enforcer:publishToMavenLocal :sbob:schema:publishToMavenLocal :profiler:publishToMavenLocal
+./gradlew :platform:publishToMavenLocal :enforcer:publishToMavenLocal :sbob:schema:publishToMavenLocal :profiler:publishToMavenLocal :kernelhound:publishToMavenLocal
 ```
 
 This builds the library artifacts without installing containment in your application
@@ -70,7 +73,9 @@ Java and Kotlin consumers use the same published coordinates and scopes as
 [`tests/consumers/kotlin-api`](tests/consumers/kotlin-api/build.gradle):
 `implementation` of `dev.mazewall:enforcer`. `platform` arrives on the compile
 classpath through that artifact's `api` edge; do not redeclare it as
-`implementation`. Profiler stays `testImplementation` when a fixture opts in.
+`implementation`. `profiler` and `kernelhound` stay `testImplementation` (optional
+bridges `dev.mazewall:sbob-core` and `dev.mazewall:portals-testing` can be added
+when calling `SbobKernelHound` or `PortalKernelHound`).
 
 ```kotlin
 // settings.gradle.kts
@@ -87,15 +92,20 @@ dependencyResolutionManagement {
 dependencies {
     implementation("dev.mazewall:enforcer:0.1.0-SNAPSHOT")
     testImplementation("dev.mazewall:profiler:0.1.0-SNAPSHOT")
+    testImplementation("dev.mazewall:kernelhound:0.1.0-SNAPSHOT")
 }
 ```
 
 Use `--enable-native-access=dev.mazewall.platform` when running on the JPMS module
 path, or `--enable-native-access=ALL-UNNAMED` when running a classpath
-application that installs containment (or declare
+application or test JVM (or declare
 `Enable-Native-Access: ALL-UNNAMED` in `META-INF/MANIFEST.MF` for executable
-JARs launched with `java -jar`). Installing the dependency alone does not apply
-any policy; continue with the [preview quickstarts](README.md#quickstart-process-wide-lockdown) or the owned-worker evaluation below.
+JARs launched with `java -jar`). For `KernelHound` test tasks, use `forkEvery = 1`
+(or call `KernelHound.resetToIdle()` between classes when reusing a fork) and
+configure `OnUnsupportedPlatform` (`SKIP_NON_LINUX_FAIL_LINUX` by default, or
+`SKIP_ALWAYS` in unprivileged containers). Installing the dependency alone does not
+apply any policy; continue with the [preview quickstarts](README.md#quickstart-process-wide-lockdown),
+[KernelHound README](kernelhound/README.md), or the owned-worker evaluation below.
 
 To evaluate static SBoB sealing and enforcement for Spring Boot 4.2+ AOT locally,
 publish the `:sbob:*` modules as well (including the `-agent` classifier bundle for

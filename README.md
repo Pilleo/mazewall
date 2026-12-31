@@ -220,7 +220,24 @@ For Spring Boot / `DataSourceTransactionManager` suites, attach a compact
 
 Note: default options perform zero JFR `/tmp` dumps on clean no-TCP scopes; when TCP transfers occur (or with opt-in `JFR_DISAMBIGUATED` / `detectEphemeralViaJfr(true)`), `jdk.jfr` dumps and deletes a temporary `.jfr` file in `java.io.tmpdir`. See [docs/architecture/scoped-sbob-profiling.md](docs/architecture/scoped-sbob-profiling.md) for caveats and coverage.
 
-For Layer 2 kernel-level test assertions beyond Layer 1 TCP (DNS/disk hygiene, orphaned async I/O, native FFM/JNI carrier stalls, deterministic `SyscallBarrier` race stretching, and `futex` contention budgets), see the [Testing with Mazewall guide](docs/guides/testing-with-mazewall.md).
+For Layer 2 kernel-level test assertions beyond Layer 1 TCP (DNS/disk hygiene, orphaned async I/O, native FFM/JNI carrier stalls, deterministic `SyscallBarrier` race stretching, and `futex` contention budgets), use `dev.mazewall:kernelhound` (Maven Central publishing is pending the first tagged release; build local snapshots via [GETTING_STARTED.md](GETTING_STARTED.md#installation), and see `mazewall.dev` for project docs):
+
+```java
+IoBoundarySpec spec = IoBoundarySpec.builder()
+    .scopeName("checkout-tx")
+    .dbPorts(dbPort)
+    .forbidExternalNetwork(true)
+    .forbidDnsLookups(true)
+    .forbidDiskIo(true, true)
+    .maxActiveDbSockets(1)
+    .forbidFdLeaks(true)
+    .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX)
+    .build();
+
+KernelHound.assertIoBoundary(spec, () -> checkoutService.placeOrder(cart));
+```
+
+See the [KernelHound README](kernelhound/README.md) and [Testing with Mazewall guide](docs/guides/testing-with-mazewall.md) for Gradle/Maven setup, `--enable-native-access`, `forkEvery = 1` / `resetToIdle()`, and optional experimental bridges (`SbobKernelHound`, `PortalKernelHound`).
 
 ### Tested with Mazewall
 

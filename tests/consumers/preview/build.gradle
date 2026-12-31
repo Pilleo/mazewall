@@ -49,6 +49,10 @@ configurations {
         canBeConsumed = false
         attributes.attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_API))
     }
+    kernelhoundOnlyRuntime {
+        canBeConsumed = false
+        attributes.attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_RUNTIME))
+    }
     sbobPreview {
         canBeConsumed = false
         attributes.attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_API))
@@ -78,7 +82,9 @@ configurations {
 dependencies {
     implementation "dev.mazewall:enforcer:${version}"
     testImplementation "dev.mazewall:profiler:${version}"
+    testImplementation "dev.mazewall:kernelhound:${version}"
     profilerOnlyCompile "dev.mazewall:profiler:${version}"
+    kernelhoundOnlyRuntime "dev.mazewall:kernelhound:${version}"
     sbobPreview "dev.mazewall:sbob-annotations:${version}"
     sbobPreview "dev.mazewall:sbob-spring-boot:${version}"
     sbobPluginPreview "dev.mazewall:sbob-gradle-plugin:${version}"
@@ -96,10 +102,45 @@ tasks.register('verifyPreviewClasspaths') {
         [compileClasspath: ['enforcer', 'platform'],
          runtimeClasspath: ['enforcer', 'platform'],
          profilerOnlyCompile: ['enforcer', 'platform', 'profiler', 'schema'],
-         testRuntimeClasspath: ['enforcer', 'platform', 'profiler', 'schema'],
+         kernelhoundOnlyRuntime: ['enforcer', 'kernelhound', 'platform', 'profiler', 'schema'],
+         testRuntimeClasspath: ['enforcer', 'kernelhound', 'platform', 'profiler', 'schema'],
          sbobPreview: ['sbob-spring-boot', 'sbob-agent', 'sbob-runtime', 'sbob-core', 'sbob-annotations', 'schema', 'enforcer', 'platform'],
          sbobPluginPreview: ['sbob-gradle-plugin', 'sbob-graalvm-feature', 'sbob-core', 'sbob-annotations', 'schema']].each { name, expected ->
             verifyPublishedArtifacts(configurations[name], expected, version, repoDir)
+        }
+        if (repoDir != null) {
+            ['platform', 'enforcer', 'profiler', 'kernelhound'].each { mod ->
+                def javadocFile = new File(repoDir, "dev/mazewall/${mod}/${version}/${mod}-${version}-javadoc.jar")
+                if (!javadocFile.isFile()) {
+                    throw new GradleException("Missing staged javadoc JAR: ${javadocFile}")
+                }
+                new java.util.jar.JarFile(javadocFile).withCloseable { jar ->
+                    int htmlCount = 0
+                    boolean hasIndex = false
+                    boolean hasKernelHound = false
+                    jar.entries().each { entry ->
+                        if (!entry.directory && entry.name.endsWith('.html')) {
+                            htmlCount++
+                            if (entry.name == 'index.html') {
+                                hasIndex = true
+                            }
+                            if (entry.name.contains('KernelHound')) {
+                                hasKernelHound = true
+                            }
+                        }
+                    }
+                    if (!hasIndex) {
+                        throw new GradleException("${javadocFile}: missing index.html")
+                    }
+                    if (htmlCount < 2) {
+                        throw new GradleException("${javadocFile}: expected at least 2 .html entries, found ${htmlCount}")
+                    }
+                    if (mod == 'kernelhound' && !hasKernelHound) {
+                        throw new GradleException("${javadocFile}: missing HTML documentation entry containing 'KernelHound'")
+                    }
+                    logger.lifecycle("javadocJar: ${mod} (${htmlCount} .html entries) -> ${javadocFile}")
+                }
+            }
         }
         def agentFile = configurations.sbobAgentBundle.singleFile
         def expectedAgentName = "sbob-agent-${version}-agent.jar"
@@ -186,6 +227,15 @@ def verifyProfiler = tasks.register('verifyProfiler', JavaExec) {
     mainClass = 'preview.ProfilerQuickstartKt'
 }
 
+def verifyKernelHound = tasks.register('verifyKernelHound', JavaExec) {
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'preview.KernelHoundQuickstartKt'
+    def allowBpfOnly = providers.systemProperty('mazewall.testing.allowBpfOnlyDaemonWithoutLandlock').orNull
+    if (allowBpfOnly != null) {
+        systemProperty('mazewall.testing.allowBpfOnlyDaemonWithoutLandlock', allowBpfOnly)
+    }
+}
+
 tasks.withType(JavaExec).configureEach {
     javaLauncher = javaToolchains.launcherFor(java.toolchain)
     jvmArgs '--enable-native-access=ALL-UNNAMED'
@@ -197,5 +247,5 @@ tasks.withType(JavaExec).configureEach {
 }
 
 tasks.register('verifyPreview') {
-    dependsOn verifyEnforcer, verifyProfiler
+    dependsOn verifyEnforcer, verifyProfiler, verifyKernelHound
 }

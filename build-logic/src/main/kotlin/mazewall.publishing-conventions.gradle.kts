@@ -45,6 +45,43 @@ plugins.withId("java") {
     }
 }
 
+plugins.withId("org.jetbrains.kotlin.jvm") {
+    pluginManager.apply("org.jetbrains.dokka-javadoc")
+    extensions.configure<org.jetbrains.dokka.gradle.DokkaExtension> {
+        dokkaSourceSets.configureEach {
+            documentedVisibilities.set(
+                setOf(
+                    org.jetbrains.dokka.gradle.engine.parameters.VisibilityModifier.Public,
+                    org.jetbrains.dokka.gradle.engine.parameters.VisibilityModifier.Protected,
+                ),
+            )
+            perPackageOption {
+                matchingRegex.set(""".*\.internal(\..*)?""")
+                suppress.set(true)
+            }
+            perPackageOption {
+                matchingRegex.set("""dev\.mazewall\.(ffi|seccomp|landlock)(\..*)?""")
+                suppress.set(true)
+            }
+            skipEmptyPackages.set(true)
+            reportUndocumented.set(false)
+            enableJdkDocumentationLink.set(false)
+            enableKotlinStdLibDocumentationLink.set(false)
+        }
+    }
+    tasks.withType<Javadoc>().configureEach {
+        enabled = false
+        destinationDir =
+            layout.buildDirectory
+                .dir("tmp/disabled-javadoc")
+                .get()
+                .asFile
+    }
+    tasks.named<Jar>("javadocJar") {
+        from(tasks.named("dokkaGeneratePublicationJavadoc"))
+    }
+}
+
 val fallbackModuleName = project.name
 val moduleDescription = provider { project.description ?: "mazewall ${project.name} module" }
 val modulePath = project.path

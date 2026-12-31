@@ -115,6 +115,7 @@ dependencyLocking {
 
 dependencies {
     implementation(libs.kotlinGradlePlugin)
+    implementation(libs.dokka.gradle.plugin)
     implementation(libs.detekt.gradle.plugin)
     implementation(libs.ktlint.gradle.plugin)
     implementation(libs.pitest.gradle.plugin)
