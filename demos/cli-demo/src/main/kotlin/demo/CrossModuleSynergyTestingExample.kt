@@ -31,9 +31,12 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.util.Comparator
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
@@ -324,9 +327,8 @@ private fun runDescendantSubprocessAct(): DescendantActResult {
         val readSpec = buildSynergyDescendantReadSpec(workspaceDir)
         val cleanOutput =
             TestProfiler.assertIoBoundaryValue(readSpec) {
-                val proc = ProcessBuilder("/bin/cat", allowedFile.toString()).start()
-                val text = proc.inputStream.bufferedReader().readText()
-                check(proc.waitFor() == 0) { "Allowed /bin/cat exited non-zero" }
+                val (text, exitCode) = runDescendantCat(allowedFile)
+                check(exitCode == 0) { "Allowed /bin/cat exited non-zero ($exitCode)" }
                 text
             } ?: error("Expected live Linux seccomp_unotify support for Act 2 clean descendant read")
         check(cleanOutput == ALLOWED_WORKSPACE_TEXT) { "Unexpected descendant output: $cleanOutput" }
@@ -334,9 +336,7 @@ private fun runDescendantSubprocessAct(): DescendantActResult {
         val readErr =
             expectSynergyViolation("descendant read outside workspace") {
                 TestProfiler.assertIoBoundary(readSpec) {
-                    val proc = ProcessBuilder("/bin/cat", secretFile.toString()).start()
-                    val _ = proc.inputStream.bufferedReader().readText()
-                    val _ = proc.waitFor()
+                    val _ = runDescendantCat(secretFile)
                 }
             }
         val diskViolation = readErr.violations.firstOrNull { it.rule == ViolationRule.FORBID_DISK_IO }
@@ -353,6 +353,26 @@ private fun runDescendantSubprocessAct(): DescendantActResult {
     }
 }
 
+private fun runDescendantCat(targetFile: Path): Pair<String, Int> {
+    val proc = ProcessBuilder("/bin/cat", targetFile.toString()).start()
+    return try {
+        proc.outputStream.use { /* Close stdin immediately so cat cannot block. */ }
+        proc.errorStream.use { errStream ->
+            proc.inputStream.use { inStream ->
+                val text = inStream.bufferedReader(StandardCharsets.UTF_8).readText()
+                val _ = errStream.readAllBytes()
+                val exitCode = proc.waitFor()
+                text to exitCode
+            }
+        }
+    } finally {
+        closeProcessStreamsQuietly(proc)
+        if (proc.isAlive) {
+            proc.destroyForcibly()
+        }
+    }
+}
+
 private fun verifyOrphanedSubprocessDetection(): Pair<Boolean, Boolean> {
     val spawnedHandles = mutableListOf<ProcessHandle>()
     var rootProcess: Process? = null
@@ -364,10 +384,10 @@ private fun verifyOrphanedSubprocessDetection(): Pair<Boolean, Boolean> {
                     rootProcess = proc
                     val sleeperPid =
                         proc.inputStream
-                            .bufferedReader()
-                            .readLine()
-                            ?.trim()
-                            ?.toLongOrNull()
+                            .bufferedReader(StandardCharsets.UTF_8)
+                            .use { reader ->
+                                reader.readLine()?.trim()?.toLongOrNull()
+                            }
                     if (sleeperPid != null) {
                         ProcessHandle.of(sleeperPid).ifPresent(spawnedHandles::add)
                     }
@@ -379,13 +399,44 @@ private fun verifyOrphanedSubprocessDetection(): Pair<Boolean, Boolean> {
         val hasFrame = orphans.any { v -> v.stackTrace.any { it.className == "<descendant>" } }
         orphans.isNotEmpty() to hasFrame
     } finally {
+        rootProcess?.let(::closeProcessStreamsQuietly)
         rootProcess?.toHandle()?.descendants()?.forEach { it.destroyForcibly() }
         spawnedHandles.forEach { it.destroyForcibly() }
         rootProcess?.destroyForcibly()
-        rootProcess?.waitFor(WAIT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-        spawnedHandles.forEach { handle ->
-            handle.onExit().getNow(handle)
-        }
+        val _ = rootProcess?.waitFor(WAIT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        spawnedHandles.forEach(::awaitHandleExit)
+    }
+}
+
+private fun closeProcessStreamsQuietly(proc: Process) {
+    try {
+        proc.outputStream.close()
+    } catch (_: IOException) {
+        // Already closed.
+    }
+    try {
+        proc.inputStream.close()
+    } catch (_: IOException) {
+        // Already closed.
+    }
+    try {
+        proc.errorStream.close()
+    } catch (_: IOException) {
+        // Already closed.
+    }
+}
+
+private fun awaitHandleExit(handle: ProcessHandle) {
+    try {
+        val _ = handle.onExit().get(WAIT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+    } catch (_: TimeoutException) {
+        // Best-effort cleanup bound elapsed.
+    } catch (_: ExecutionException) {
+        // Process exit future completed exceptionally.
+    } catch (_: CancellationException) {
+        // Process exit future was cancelled.
+    } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
     }
 }
 

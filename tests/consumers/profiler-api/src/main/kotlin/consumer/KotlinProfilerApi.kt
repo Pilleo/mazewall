@@ -217,15 +217,17 @@ internal fun probeWave5TestingApis(): Boolean {
             val waited = control.awaitParties(Duration.ofMillis(100))
             "${waited.size}:${control.arrivedCount}:${control.isReleased}:${control.release().size}"
         }
+    var voidControlOk = false
     TestProfiler.withBarrierControlVoid(connectBarrier) { control ->
         val waited = control.awaitParties()
         val released = control.release()
-        check(waited.size >= 0 && released.size >= 0)
+        voidControlOk = control.isReleased && waited.size == released.size
     }
     val orphanRule = io.mazewall.testing.api.ViolationRule.ORPHANED_SUBPROCESS
     val handleRule = io.mazewall.testing.api.ViolationRule.UNCLOSED_PORTAL_HANDLE
     return descSpec.forbidOrphanedSubprocesses &&
         portMatcher != connectBarrier.matcher &&
         controlRes != null &&
+        voidControlOk &&
         orphanRule != handleRule
 }
