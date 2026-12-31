@@ -777,6 +777,9 @@ public final class io/mazewall/testing/api/SyscallMatchers {
 	public static final fun fileWriteFromStack (Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/testing/api/SyscallMatcher;
 	public static synthetic fun fileWriteFromStack$default (Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lio/mazewall/testing/api/SyscallMatcher;
 	public static final fun fileWritePathContaining (Ljava/lang/String;)Lio/mazewall/testing/api/SyscallMatcher;
+	public static final fun nonStdioWriteFromStack (Ljava/lang/String;)Lio/mazewall/testing/api/SyscallMatcher;
+	public static final fun nonStdioWriteFromStack (Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/testing/api/SyscallMatcher;
+	public static synthetic fun nonStdioWriteFromStack$default (Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lio/mazewall/testing/api/SyscallMatcher;
 	public static final fun openFromStack (Ljava/lang/String;)Lio/mazewall/testing/api/SyscallMatcher;
 	public static final fun openFromStack (Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/testing/api/SyscallMatcher;
 	public static synthetic fun openFromStack$default (Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lio/mazewall/testing/api/SyscallMatcher;

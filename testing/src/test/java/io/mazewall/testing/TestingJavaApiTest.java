@@ -139,9 +139,13 @@ class TestingJavaApiTest {
         SyscallMatcher socketMatcherClassOnly = SyscallMatchers.socketWriteFromStack(5432, "com.acme.");
         SyscallMatcher writeMatcherClassOnly = SyscallMatchers.writeFromStack("com.acme.");
         SyscallMatcher writeMatcherWithMethod = SyscallMatchers.writeFromStack("com.acme.", "save");
+        SyscallMatcher nonStdioClassOnly = SyscallMatchers.nonStdioWriteFromStack("com.acme.");
+        SyscallMatcher nonStdioWithMethod = SyscallMatchers.nonStdioWriteFromStack("com.acme.", "save");
         assertNotNull(socketMatcherClassOnly);
         assertNotNull(writeMatcherClassOnly);
         assertNotNull(writeMatcherWithMethod);
+        assertNotNull(nonStdioClassOnly);
+        assertNotNull(nonStdioWithMethod);
         SyscallBarrier barrier = SyscallBarrier.builder()
                 .parties(2)
                 .timeout(Duration.ofSeconds(1))
@@ -150,6 +154,8 @@ class TestingJavaApiTest {
         assertEquals(2, barrier.getParties());
         assertThrows(IllegalArgumentException.class, () -> SyscallMatchers.socketWriteFromStack(5432, "   "));
         assertThrows(IllegalArgumentException.class, () -> SyscallMatchers.writeFromStack("com.acme.", "   "));
+        assertThrows(IllegalArgumentException.class, () -> SyscallMatchers.nonStdioWriteFromStack("   "));
+        assertThrows(IllegalArgumentException.class, () -> SyscallMatchers.nonStdioWriteFromStack("com.acme.", "   "));
     }
 
     @SuppressWarnings("unused")

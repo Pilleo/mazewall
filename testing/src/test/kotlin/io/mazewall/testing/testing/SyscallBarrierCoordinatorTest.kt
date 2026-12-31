@@ -12,6 +12,7 @@ import io.mazewall.testing.api.StackAwareSyscallMatcher
 import io.mazewall.testing.api.SyscallBarrier
 import io.mazewall.testing.api.SyscallMatchContext
 import io.mazewall.testing.api.SyscallMatchers
+import io.mazewall.testing.api.WriteOnlySyscallMatcher
 import io.mazewall.testing.internal.testing.BarrierReleaseSink
 import io.mazewall.testing.internal.testing.PendingBarrierArrival
 import io.mazewall.testing.internal.testing.SyscallBarrierCoordinator
@@ -461,6 +462,63 @@ class SyscallBarrierCoordinatorTest {
         assertThrows<IllegalArgumentException> { SyscallMatchers.writeFromStack("   ") }
         assertThrows<IllegalArgumentException> { SyscallMatchers.writeFromStack("com.example", "") }
         assertThrows<IllegalArgumentException> { SyscallMatchers.writeFromStack("com.example", " \t ") }
+    }
+
+    @Test
+    fun `nonStdioWriteFromStack rejects fd 0, 1, 2, and null fdMetadata, matches fd gt 2, and uses write-only stack-aware fast path`() {
+        val stack =
+            listOf(
+                StackTraceElement("java.io.FileOutputStream", "writeBytes", "FileOutputStream.java", -2),
+                StackTraceElement("com.example.McpClient", "sendFrame", "McpClient.kt", 77),
+            )
+        val nonStdioMatcher = SyscallMatchers.nonStdioWriteFromStack("com.example.McpClient")
+        val nonStdioMethod = SyscallMatchers.nonStdioWriteFromStack("com.example.McpClient", "sendFrame")
+        val wrongMethod = SyscallMatchers.nonStdioWriteFromStack("com.example.McpClient", "other")
+
+        assertTrue(nonStdioMatcher is WriteOnlySyscallMatcher)
+        assertTrue(nonStdioMatcher is StackAwareSyscallMatcher)
+        assertNull((nonStdioMatcher as WriteOnlySyscallMatcher).targetPort)
+        assertEquals(TestProfilerRuntime.RULE_BARRIER, SyscallBarrierCoordinator.ruleMaskFor(nonStdioMatcher))
+        assertTrue(SyscallBarrierCoordinator.shouldInspectSyscall(nonStdioMatcher, Syscall.WRITEV))
+        assertFalse(SyscallBarrierCoordinator.shouldInspectSyscall(nonStdioMatcher, Syscall.READ))
+        assertFalse(SyscallBarrierCoordinator.shouldInspectSyscall(nonStdioMatcher, Syscall.OPENAT))
+        assertFalse(SyscallBarrierCoordinator.shouldInspectSyscall(nonStdioMatcher, Syscall.STATX))
+
+        fun ctxFor(
+            fd: Int?,
+            writeLike: Boolean = true,
+        ): SyscallMatchContext =
+            SyscallMatchContext(
+                syscallName = if (writeLike) "write" else "read",
+                isWriteLike = writeLike,
+                fdMetadata = fd?.let { ObservedFdMetadata(it, FdKind.OTHER, false, null, null, 0L, 1L, it.toLong()) },
+                pathOperand = null,
+                payloadPreview = "frame",
+                looksLikeTlsAppData = false,
+                stackProvider = { stack },
+            )
+
+        assertFalse(nonStdioMatcher.matches(ctxFor(null)))
+        assertFalse(nonStdioMatcher.matches(ctxFor(0)))
+        assertFalse(nonStdioMatcher.matches(ctxFor(1)))
+        assertFalse(nonStdioMatcher.matches(ctxFor(2)))
+        assertFalse(nonStdioMatcher.matches(ctxFor(3, writeLike = false)))
+        assertFalse(wrongMethod.matches(ctxFor(3)))
+        assertTrue(nonStdioMatcher.matches(ctxFor(3)))
+        assertTrue(nonStdioMethod.matches(ctxFor(7)))
+        assertEquals(stack[1], (nonStdioMethod as StackAwareSyscallMatcher).findMatchingFrame(stack))
+        assertEquals(
+            "nonStdioWriteFromStack(classPrefix=\"com.example.McpClient\")",
+            (nonStdioMatcher as DiagnosticSyscallMatcher).describeForDiagnostics(),
+        )
+        assertEquals(
+            "nonStdioWriteFromStack(classPrefix=\"com.example.McpClient\", method=\"sendFrame\")",
+            (nonStdioMethod as DiagnosticSyscallMatcher).describeForDiagnostics(),
+        )
+        assertThrows<IllegalArgumentException> { SyscallMatchers.nonStdioWriteFromStack("") }
+        assertThrows<IllegalArgumentException> { SyscallMatchers.nonStdioWriteFromStack("   ") }
+        assertThrows<IllegalArgumentException> { SyscallMatchers.nonStdioWriteFromStack("com.example", "") }
+        assertThrows<IllegalArgumentException> { SyscallMatchers.nonStdioWriteFromStack("com.example", " \t ") }
     }
 
     @Test

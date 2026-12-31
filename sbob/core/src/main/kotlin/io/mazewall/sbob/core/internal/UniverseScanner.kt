@@ -40,7 +40,6 @@ internal object UniverseScanner {
     internal const val VERSIONS_PREFIX = "META-INF/versions/"
     private const val MIN_MULTI_RELEASE_VERSION = 9
     private const val HEX_BUFFER_CAPACITY = 4096
-    private val linuxSharedLibraryName = Regex(""".*\.so(\.\d+)*""")
 
     fun hasNestedClassesRoot(entryNames: Collection<String>): Boolean = entryNames.any { it.startsWith(BOOT_INF_CLASSES) || it.startsWith(WEB_INF_CLASSES) }
 
@@ -365,10 +364,11 @@ internal object UniverseScanner {
     }
 
     /**
-     * Returns true only for Linux ELF shared objects (`libx.so`, `libx.so.1.2`). Windows `.dll` and macOS `.dylib`
+     * Returns true only for Linux shared objects (`libx.so`, `libx.so.1.2`, `libduckdb_java.so_linux_amd64`).
+     * Non-Linux OS qualifiers (`.so_macos_*`, `.so_windows_*`), Windows `.dll`, and macOS `.dylib`/`.jnilib`
      * resources in multi-platform JARs are never loadable on the Linux target and are ignored.
      */
-    internal fun isLinuxSharedLibrary(path: String): Boolean = linuxSharedLibraryName.matches(path.lowercase(java.util.Locale.ROOT))
+    internal fun isLinuxSharedLibrary(path: String): Boolean = NativeLibraryClassifier.isLinuxSharedLibraryName(path)
 
     /** Parses `META-INF/versions/<v>/<internal>.class` into `(v, internal)`; null for other entries or module-info. */
     internal fun parseVersionedClassEntry(name: String): Pair<Int, String>? {

@@ -86,6 +86,9 @@ internal fun prewarmInspectorRuntime(
     ActiveTaskRegistry.prewarmCarrierMigrationScoring()
     val _ = LiveStackCorrelator.parseCarrierName("VirtualThread[#1,prewarm]/runnable@ForkJoinPool-1-worker-1")
     val _ = LiveStackCorrelator.isHousekeepingComm("Read-Poller-0")
+    val prewarmTop = StackTraceElement("java.io.FileInputStream", "readBytes", "FileInputStream.java", -2)
+    val _ = LiveStackFrameClassifier.matchesSyscallNativeFamily(prewarmTop, Syscall.READ)
+    val _ = LiveStackFrameClassifier.isIncompatibleSyscallNativeFrame(prewarmTop, Syscall.WRITE)
     val _ = InternalSnapshotGuard.isActive(0L, -1)
     val _ = FdDescriptorTable.classifyFilePath("/dev/null")
     prewarmBlindSpotRules()
@@ -386,6 +389,7 @@ private val PREWARM_CLASSES: List<Class<*>> =
         SupervisorEvent.FutexCounts::class.java,
         SupervisorEvent.InspectionExpired::class.java,
         LiveStackCorrelator.ResolvedUnregisteredThread::class.java,
+        LiveStackFrameClassifier::class.java,
         IoBoundaryEvaluator::class.java,
         IoBoundaryDiskFilter::class.java,
         IoBoundaryEffectRules::class.java,

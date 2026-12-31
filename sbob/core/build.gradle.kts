@@ -111,6 +111,7 @@ pitest {
             "io.mazewall.sbob.core.internal.OciManifestSelector*",
             "io.mazewall.sbob.core.internal.OciImageConfigParser*",
             "io.mazewall.sbob.core.internal.XrayArtifactLoader*",
+            "io.mazewall.sbob.core.internal.NativeLibraryClassifier*",
             "io.mazewall.sbob.core.internal.XrayZipFallbackReader*",
             "io.mazewall.sbob.core.internal.XrayClassfileValidator*",
             "io.mazewall.sbob.core.internal.XrayHtmlTemplateSupport*",
@@ -132,6 +133,7 @@ pitest {
     targetTests.set(
         setOf(
             "io.mazewall.sbob.core.NativeBinarySealTest",
+            "io.mazewall.sbob.core.NativeLibraryClassifierTest",
             "io.mazewall.sbob.core.SteadyStateDropAndIoUringTest",
             "io.mazewall.sbob.core.SbobCoreSoundnessRegressionTest",
             "io.mazewall.sbob.core.SbobCoreSoundnessJvmSemanticsTest",

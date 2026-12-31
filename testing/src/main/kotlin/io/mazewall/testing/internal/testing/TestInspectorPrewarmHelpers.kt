@@ -335,6 +335,7 @@ private fun prewarmIoDiskAndEffectRules(
     val _ = IoBoundaryEffectRules.shouldInspectFd(Syscall.BIND)
     val _ = IoBoundaryEffectRules.needsSockaddrFamily(Syscall.BIND, allRulesSpec)
     val _ = IoBoundaryEffectRules.isExternalChildProcess(0)
+    val _ = IoBoundaryEffectRules.isJdkSpawnHelperExec(Syscall.EXECVE, "/bin/true")
     val _ = IoBoundaryEffectRules.isSharedLibraryPath("/tmp/libprewarm.so.1.2.3")
     val _ = IoBoundaryEffectRules.isSharedWriteDiskMmap("/tmp/prewarm.dat", PREWARM_MMAP_SHARED, PREWARM_MMAP_WRITE)
     val _ = IoBoundaryEffectRules.evaluate(roObs, emptyList(), writeLike = false, spec = allRulesSpec)

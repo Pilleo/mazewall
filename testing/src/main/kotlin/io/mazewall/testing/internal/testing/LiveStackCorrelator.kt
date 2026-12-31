@@ -269,12 +269,12 @@ internal object LiveStackCorrelator {
     internal fun isThreadStateEligible(
         state: Thread.State,
         trappedSyscall: Syscall? = null,
-    ): Boolean = checkThreadStateEligible(state, trappedSyscall)
+    ): Boolean = LiveStackFrameClassifier.checkThreadStateEligible(state, trappedSyscall)
 
     internal fun isIdlePlatformWaitFrame(
         top: StackTraceElement,
         trappedSyscall: Syscall? = null,
-    ): Boolean = checkIdlePlatformWaitFrame(top, trappedSyscall)
+    ): Boolean = LiveStackFrameClassifier.checkIdlePlatformWaitFrame(top, trappedSyscall)
 
     internal fun selectUniqueActiveCandidate(
         candidates: List<ResolvedUnregisteredThread>,
@@ -285,14 +285,15 @@ internal object LiveStackCorrelator {
                 val top = cand.stackTrace.firstOrNull()
                 top != null && !isIdlePlatformWaitFrame(top, trappedSyscall)
             }
-        val familyMatches = nonIdle.filter { matchesSyscallNativeFamily(it.stackTrace[0], trappedSyscall) }
-        val nativeMatches = nonIdle.filter { it.stackTrace[0].isNativeMethod }
+        val familyMatches = nonIdle.filter { LiveStackFrameClassifier.matchesSyscallNativeFamily(it.stackTrace[0], trappedSyscall) }
+        val compatibleNonIdle = nonIdle.filterNot { LiveStackFrameClassifier.isIncompatibleSyscallNativeFrame(it.stackTrace[0], trappedSyscall) }
+        val nativeMatches = compatibleNonIdle.filter { it.stackTrace[0].isNativeMethod }
         return when {
             familyMatches.size == 1 -> familyMatches[0]
             familyMatches.size > 1 -> null
             nativeMatches.size == 1 -> nativeMatches[0]
             nativeMatches.size > 1 -> null
-            nonIdle.size == 1 -> nonIdle[0]
+            compatibleNonIdle.size == 1 -> compatibleNonIdle[0]
             else -> null
         }
     }
@@ -618,31 +619,6 @@ private fun readRawTaskComm(tid: Int): String? {
     }
 }
 
-private fun checkThreadStateEligible(
-    state: Thread.State,
-    trappedSyscall: Syscall?,
-): Boolean =
-    when (state) {
-        Thread.State.RUNNABLE -> true
-        Thread.State.TIMED_WAITING -> trappedSyscall in SLEEP_SYSCALLS || trappedSyscall in FUTEX_SYSCALLS
-        Thread.State.WAITING, Thread.State.BLOCKED -> trappedSyscall in FUTEX_SYSCALLS
-        Thread.State.NEW, Thread.State.TERMINATED -> false
-    }
-
-private fun checkIdlePlatformWaitFrame(
-    top: StackTraceElement,
-    trappedSyscall: Syscall?,
-): Boolean {
-    val frameKey = top.className to top.methodName
-    return when {
-        frameKey in ALWAYS_IDLE_SELECTOR_FRAMES -> true
-        frameKey in FUTEX_WAIT_FRAMES -> trappedSyscall !in FUTEX_SYSCALLS
-        frameKey in THREAD_SLEEP_FRAMES -> trappedSyscall !in SLEEP_SYSCALLS
-        frameKey in NET_POLL_FRAMES -> trappedSyscall !in POLL_SYSCALLS
-        else -> false
-    }
-}
-
 private fun findUniquePlatformThreadByExactName(
     fullName: String,
     excludedThreads: Set<Thread>,
@@ -679,7 +655,7 @@ private fun resolveTruncatedCommPlatformThread(
         if (candidate != null &&
             isEligibleUnregisteredPlatformThread(candidate, excludedThreads, excludedThreadNames) &&
             candidate.name.startsWith(osThreadName) &&
-            (trappedSyscall == null || checkThreadStateEligible(candidate.state, trappedSyscall))
+            (trappedSyscall == null || LiveStackFrameClassifier.checkThreadStateEligible(candidate.state, trappedSyscall))
         ) {
             candidates += candidate
         }
@@ -702,10 +678,10 @@ private fun disambiguateActivePlatformThread(
 ): LiveStackCorrelator.ResolvedUnregisteredThread? {
     val eligible = ArrayList<LiveStackCorrelator.ResolvedUnregisteredThread>()
     for (candidate in candidates) {
-        if (!checkThreadStateEligible(candidate.state, trappedSyscall)) continue
+        if (!LiveStackFrameClassifier.checkThreadStateEligible(candidate.state, trappedSyscall)) continue
         val stack = LiveStackCorrelator.captureStackTrace(candidate)
         val top = stack.firstOrNull()
-        if (top != null && !checkIdlePlatformWaitFrame(top, trappedSyscall)) {
+        if (top != null && !LiveStackFrameClassifier.checkIdlePlatformWaitFrame(top, trappedSyscall)) {
             eligible += LiveStackCorrelator.ResolvedUnregisteredThread(candidate, stack)
         }
     }
@@ -722,21 +698,7 @@ private fun matchesExactNameCandidate(
     candidate != null &&
         isEligibleUnregisteredPlatformThread(candidate, excludedThreads, excludedThreadNames) &&
         candidate.name == osThreadName &&
-        (trappedSyscall == null || checkThreadStateEligible(candidate.state, trappedSyscall))
-
-private fun matchesSyscallNativeFamily(
-    top: StackTraceElement,
-    trappedSyscall: Syscall?,
-): Boolean {
-    if (!top.isNativeMethod || trappedSyscall == null) return false
-    val frameKey = top.className to top.methodName
-    return when {
-        trappedSyscall in SLEEP_SYSCALLS -> frameKey in THREAD_SLEEP_FRAMES
-        trappedSyscall in POLL_SYSCALLS -> frameKey in NET_POLL_FRAMES
-        trappedSyscall in FUTEX_SYSCALLS -> frameKey in FUTEX_WAIT_FRAMES
-        else -> false
-    }
-}
+        (trappedSyscall == null || LiveStackFrameClassifier.checkThreadStateEligible(candidate.state, trappedSyscall))
 
 private fun isEligibleUnregisteredPlatformThread(
     candidate: Thread,
@@ -769,26 +731,6 @@ private fun snapshotPlatformThreads(root: ThreadGroup): Array<Thread?> {
     }
     return if (count < threads.size) threads.copyOf(count) else emptyArray()
 }
-
-private val SLEEP_SYSCALLS = setOf(Syscall.NANOSLEEP, Syscall.CLOCK_NANOSLEEP)
-private val POLL_SYSCALLS = setOf(Syscall.POLL, Syscall.PPOLL, Syscall.SELECT, Syscall.PSELECT6)
-private val FUTEX_SYSCALLS = setOf(Syscall.FUTEX, Syscall.FUTEX_WAITV)
-
-private val ALWAYS_IDLE_SELECTOR_FRAMES =
-    setOf(
-        "sun.nio.ch.EPoll" to "wait",
-        "io.netty.channel.epoll.Native" to "epollWait",
-        "io.netty.channel.epoll.Native" to "epollWait0",
-        "io.netty.channel.epoll.Native" to "epollWaitNow",
-        "io.netty.channel.epoll.Native" to "epollBusyWait0",
-        "io.netty.channel.kqueue.Native" to "keventWait",
-        "io.netty.channel.kqueue.Native" to "kevent",
-        "sun.nio.ch.KQueue" to "poll",
-    )
-private val FUTEX_WAIT_FRAMES = setOf("jdk.internal.misc.Unsafe" to "park", "java.lang.Object" to "wait0", "java.lang.Object" to "wait")
-private val THREAD_SLEEP_FRAMES = setOf("java.lang.Thread" to "sleep0", "java.lang.Thread" to "sleepNanos0")
-private val NET_POLL_FRAMES =
-    setOf("sun.nio.ch.Net" to "poll", "sun.nio.ch.Net" to "poll0", "sun.nio.ch.Net" to "pollConnect", "sun.nio.ch.PollSelectorImpl" to "poll")
 
 private const val COMM_READ_BYTES = 32L
 private const val MIN_THREAD_ENUM_CAPACITY = 32

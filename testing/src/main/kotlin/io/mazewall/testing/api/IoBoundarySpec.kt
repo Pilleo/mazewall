@@ -352,11 +352,13 @@ public class IoBoundarySpec private constructor(
          * malformed entries.
          *
          * External child-process `execve`/`execveat` events under the shared seccomp filter are
-         * attributed process-wide to any active scope enforcing this rule. Note that JDK
-         * `ProcessBuilder` uses `jspawnhelper`, which intentionally inherits OpenJDK's bootstrap IPC
-         * pipe FDs across the first `execve(jspawnhelper)` before closing all FDs `> 2` prior to
-         * executing the target binary; OpenJDK's `FORK` launch mechanism likewise calls
-         * `closeDescriptors()` in C before `execve`.
+         * attributed process-wide to any active scope enforcing this rule. On JDK `ProcessBuilder`
+         * (`POSIX_SPAWN`), child `execve(2)` calls targeting the exact resolved
+         * `${java.home}/lib/jspawnhelper` binary (normalized or realpath; never `execveat(2)`,
+         * relative paths, or `..` traversal) are exempted from the Hop-1 FD scan because
+         * `jspawnhelper` closes all FDs `> 2` before executing the target binary. The subsequent
+         * Hop-2 `execve(target)`, host in-place execs, direct native `execve`/`posix_spawn`,
+         * descendant-to-grandchild execs, and [forbidProcessExec] remain strictly enforced.
          */
         @JvmOverloads
         public fun forbidLeakedExecFds(enabled: Boolean = true): Builder = apply { this.forbidLeakedExecFds = enabled }

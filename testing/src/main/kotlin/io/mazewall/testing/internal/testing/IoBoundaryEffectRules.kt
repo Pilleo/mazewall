@@ -53,6 +53,7 @@ internal object IoBoundaryEffectRules {
     private val PROC_SELF_FD: Path = Path.of("/proc/self/fd")
     private val SHARED_LIBRARY_BASENAME_REGEX: Regex = Regex("^.*\\.so(\\.[0-9]+)*$")
     private val JAVA_HOME_ROOTS: List<String> = computeJavaHomeRoots()
+    private val JDK_JSPAWNHELPER_PATHS: Set<String> = computeJdkJspawnhelperPaths(JAVA_HOME_ROOTS)
 
     private val UNIX_CHECK_SYSCALLS: Set<Syscall> =
         setOf(
@@ -135,13 +136,7 @@ internal object IoBoundaryEffectRules {
         val (path, secondaryPath, pathWriteIntent) =
             readPathMetadata(ctx, input.isExec, input.afterClose, input.spec, input.captureObservations)
         val isMmap = ctx.syscall == Syscall.MMAP
-        val scanExecFds = input.isExec && !input.afterClose && input.isAffiliated && input.spec.forbidLeakedExecFds
-        val execFdLeaks =
-            when {
-                !scanExecFds -> emptyList()
-                input.externalChildExec || input.descendantProcess != null -> ExecFdLeakScanner.scanChildExecFds(ctx.tid)
-                else -> ExecFdLeakScanner.scanSelfExecFds(ctx.native)
-            }
+        val execFdLeaks = resolveExecFdLeaks(input, path)
         val (openFlags, openFlagsUnreadable) = readOpenFlagsIfNeeded(ctx, input.spec, input.captureObservations)
         val procSelfFdReopenIdentity =
             probeProcSelfFdIdentityIfNeeded(input, ctx, path, pathWriteIntent, openFlags, openFlagsUnreadable)
@@ -194,7 +189,7 @@ internal object IoBoundaryEffectRules {
     ): Triple<String?, String?, Boolean> =
         if (isExec) {
             val execPath =
-                if (!afterClose && (captureObservations || spec.forbidProcessExec)) {
+                if (!afterClose && (captureObservations || spec.forbidProcessExec || spec.forbidLeakedExecFds)) {
                     NativeArena.ofConfined().use { arena ->
                         with(arena) { ctx.payloadReader.readPathOperand(Tid(ctx.tid), ctx.syscall, ctx.args) }
                     }
@@ -309,14 +304,16 @@ internal object IoBoundaryEffectRules {
         guardCheck: () -> Unit = {},
     ): List<ExecFdLeak> = ExecFdLeakScanner.scanSelfExecFds(native, fdDir, readLink, getFdFlags, selfProcFdDir, guardCheck)
 
-    private fun probeFdFlagsFallback(
-        native: NativeEngine,
-        fd: Int,
-    ): FdFlagProbe =
-        when (val res = native.raw.fcntl(FileDescriptor.generic(fd), NativeConstants.F_GETFD, 0L)) {
-            is LinuxNative.SyscallResult.Success -> FdFlagProbe.Flags(res.value.toInt())
-            is LinuxNative.SyscallResult.Error -> FdFlagProbe.Error(res.errno)
-        }
+    internal fun isJdkSpawnHelperExec(
+        syscall: Syscall,
+        execPath: String?,
+        trustedHelperPaths: Set<String> = JDK_JSPAWNHELPER_PATHS,
+    ): Boolean =
+        syscall == Syscall.EXECVE &&
+            execPath != null &&
+            execPath.startsWith('/') &&
+            ".." !in execPath.split('/') &&
+            execPath in trustedHelperPaths
 
     internal fun isSharedLibraryPath(path: String): Boolean {
         val basename = path.substringAfterLast('/')
@@ -647,3 +644,50 @@ private fun computeJavaHomeRoots(): List<String> {
     }
     return roots.toList()
 }
+
+private fun computeJdkJspawnhelperPaths(javaHomeRoots: List<String>): Set<String> {
+    val out = LinkedHashSet<String>()
+    for (root in javaHomeRoots) {
+        val candidate = "$root/lib/jspawnhelper"
+        try {
+            val path = Path.of(candidate)
+            out.add(path.toAbsolutePath().normalize().toString())
+            try {
+                out.add(path.toRealPath().toString())
+            } catch (_: IOException) {
+                // Keep normalized jspawnhelper path if realpath resolution fails.
+            }
+        } catch (_: InvalidPathException) {
+            // Skip invalid candidate path.
+        }
+    }
+    return out.toSet()
+}
+
+private fun resolveExecFdLeaks(
+    input: IoBoundaryEffectRules.ObservationBuildContext,
+    path: String?,
+): List<IoBoundaryEffectRules.ExecFdLeak> {
+    val isChildExec = input.externalChildExec || input.descendantProcess != null
+    val skipJdkSpawnHelperScan = isChildExec && IoBoundaryEffectRules.isJdkSpawnHelperExec(input.ctx.syscall, path)
+    val scanExecFds =
+        input.isExec &&
+            !input.afterClose &&
+            input.isAffiliated &&
+            input.spec.forbidLeakedExecFds &&
+            !skipJdkSpawnHelperScan
+    return when {
+        !scanExecFds -> emptyList()
+        isChildExec -> ExecFdLeakScanner.scanChildExecFds(input.ctx.tid)
+        else -> ExecFdLeakScanner.scanSelfExecFds(input.ctx.native)
+    }
+}
+
+private fun probeFdFlagsFallback(
+    native: NativeEngine,
+    fd: Int,
+): FdFlagProbe =
+    when (val res = native.raw.fcntl(FileDescriptor.generic(fd), NativeConstants.F_GETFD, 0L)) {
+        is LinuxNative.SyscallResult.Success -> FdFlagProbe.Flags(res.value.toInt())
+        is LinuxNative.SyscallResult.Error -> FdFlagProbe.Error(res.errno)
+    }

@@ -38,7 +38,6 @@ internal object XrayArtifactLoader {
     private const val START_CLASS_HEADER = "Start-Class"
     internal const val MAX_SAMPLE_WITNESSES = 5
     internal val trailingVersionRegex = Regex("-[0-9].*$")
-    private val nativeLibRegex = Regex(""".*\.(?:so(?:\.\d+)*|dll|dylib)""", RegexOption.IGNORE_CASE)
     private val nestedLibPrefixes = listOf("BOOT-INF/lib/", "WEB-INF/lib/", "lib/")
     private val outerClassPrefixes = listOf("BOOT-INF/classes/", "WEB-INF/classes/")
 
@@ -332,7 +331,7 @@ internal object XrayArtifactLoader {
                 ),
             )
         }
-        val hasOuterContent = hasEmittableOuterContent(outerClassPrefix, filteredOuter.keys, isMultiRelease)
+        val hasOuterContent = hasEmittableOuterContent(outerClassPrefix, filteredOuter, isMultiRelease)
         if (hasOuterContent) {
             val outerLoc = if (outerClassPrefix != null) "$location!/${outerClassPrefix.removeSuffix("/")}" else "$location!/classes"
             buildUnitFromEntries(
@@ -370,15 +369,15 @@ internal object XrayArtifactLoader {
 
     private fun hasEmittableOuterContent(
         outerClassPrefix: String?,
-        keys: Set<String>,
+        entries: Map<String, ByteArray>,
         isMultiRelease: Boolean,
     ): Boolean =
         outerClassPrefix != null ||
-            keys.any { name ->
+            entries.any { (name, bytes) ->
                 val isClass = name.endsWith(".class", ignoreCase = true)
                 (isClass && !name.startsWith("META-INF/") && name != "module-info.class") ||
                     (isMultiRelease && name.startsWith("META-INF/versions/") && isClass) ||
-                    nativeLibRegex.matches(name)
+                    NativeLibraryClassifier.isXrayNativeLibraryEntry(name, bytes)
             }
 
     private fun buildUnitFromEntries(
@@ -453,7 +452,8 @@ internal object XrayArtifactLoader {
                     partition.classBytes[internal] = bytes
                 }
             }
-            nativeLibRegex.matches(rawName) -> partition.nativeLibs.add(ClasspathUniverse.NativeLibraryEntry(rawName, Sha256.hex(bytes)))
+            NativeLibraryClassifier.isXrayNativeLibraryEntry(rawName, bytes) ->
+                partition.nativeLibs.add(ClasspathUniverse.NativeLibraryEntry(rawName, Sha256.hex(bytes)))
             else -> partition.resources.computeIfAbsent(rawName) { mutableListOf() }.add(bytes)
         }
     }

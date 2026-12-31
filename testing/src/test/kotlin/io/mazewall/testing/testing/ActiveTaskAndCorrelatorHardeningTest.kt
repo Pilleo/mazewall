@@ -6,6 +6,7 @@ import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.testing.internal.testing.ActiveTaskRegistry
 import io.mazewall.testing.internal.testing.LiveStackCorrelator
+import io.mazewall.testing.internal.testing.LiveStackFrameClassifier
 import io.mazewall.testing.internal.testing.RuntimeBarrierReleaseSink
 import io.mazewall.testing.internal.testing.SyscallBarrierCoordinator
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -613,6 +614,166 @@ class ActiveTaskAndCorrelatorHardeningTest {
         } finally {
             ActiveTaskRegistry.clearForTest()
         }
+    }
+
+    @Test
+    fun `disambiguates MCP 3-thread pool, NIO frames, JNI writer via incompatibility exclusion, and keeps FUTEX and unmapped syscalls inclusive`() {
+        val fisRead = StackTraceElement("java.io.FileInputStream", "readBytes", "FileInputStream.java", -2)
+        val fosWrite = StackTraceElement("java.io.FileOutputStream", "writeBytes", "FileOutputStream.java", -2)
+        val unixWrite = StackTraceElement("sun.nio.ch.UnixFileDispatcherImpl", "write0", "UnixFileDispatcherImpl.java", -2)
+        val unixRead = StackTraceElement("sun.nio.ch.UnixFileDispatcherImpl", "read0", "UnixFileDispatcherImpl.java", -2)
+        val unixForce = StackTraceElement("sun.nio.ch.UnixFileDispatcherImpl", "force0", "UnixFileDispatcherImpl.java", -2)
+        val sockWrite = StackTraceElement("sun.nio.ch.SocketDispatcher", "write0", "SocketDispatcher.java", -2)
+        val sockRead = StackTraceElement("sun.nio.ch.SocketDispatcher", "read0", "SocketDispatcher.java", -2)
+        val netConnect = StackTraceElement("sun.nio.ch.Net", "connect0", "Net.java", -2)
+        val netAccept = StackTraceElement("sun.nio.ch.Net", "accept", "Net.java", -2)
+        val customJni = StackTraceElement("com.acme.NativeBridge", "writePacket0", "NativeBridge.java", -2)
+
+        val reader = LiveStackCorrelator.ResolvedUnregisteredThread(Thread.ofPlatform().name("mcp-stdio-client-reader").unstarted {}, listOf(fisRead))
+        val stderr = LiveStackCorrelator.ResolvedUnregisteredThread(Thread.ofPlatform().name("mcp-stdio-client-stderr").unstarted {}, listOf(fisRead))
+        val writer = LiveStackCorrelator.ResolvedUnregisteredThread(Thread.ofPlatform().name("mcp-stdio-client-writer").unstarted {}, listOf(fosWrite))
+        val mcpPool = listOf(reader, stderr, writer)
+
+        assertSame(writer, LiveStackCorrelator.selectUniqueActiveCandidate(mcpPool, Syscall.WRITE))
+        assertNull(LiveStackCorrelator.selectUniqueActiveCandidate(mcpPool, Syscall.READ))
+
+        val nioFile =
+            listOf(
+                LiveStackCorrelator.ResolvedUnregisteredThread(Thread.ofPlatform().name("nio-f-w").unstarted {}, listOf(unixWrite)),
+                LiveStackCorrelator.ResolvedUnregisteredThread(Thread.ofPlatform().name("nio-f-r").unstarted {}, listOf(unixRead)),
+                LiveStackCorrelator.ResolvedUnregisteredThread(Thread.ofPlatform().name("nio-f-s").unstarted {}, listOf(unixForce)),
+            )
+        assertEquals("nio-f-w", LiveStackCorrelator.selectUniqueActiveCandidate(nioFile, Syscall.WRITE)?.thread?.name)
+        assertEquals("nio-f-r", LiveStackCorrelator.selectUniqueActiveCandidate(nioFile, Syscall.PREAD64)?.thread?.name)
+        assertEquals("nio-f-s", LiveStackCorrelator.selectUniqueActiveCandidate(nioFile, Syscall.FDATASYNC)?.thread?.name)
+
+        val nioNet =
+            listOf(
+                LiveStackCorrelator.ResolvedUnregisteredThread(Thread.ofPlatform().name("nio-s-w").unstarted {}, listOf(sockWrite)),
+                LiveStackCorrelator.ResolvedUnregisteredThread(Thread.ofPlatform().name("nio-s-r").unstarted {}, listOf(sockRead)),
+                LiveStackCorrelator.ResolvedUnregisteredThread(Thread.ofPlatform().name("nio-s-c").unstarted {}, listOf(netConnect)),
+                LiveStackCorrelator.ResolvedUnregisteredThread(Thread.ofPlatform().name("nio-s-a").unstarted {}, listOf(netAccept)),
+            )
+        assertEquals("nio-s-w", LiveStackCorrelator.selectUniqueActiveCandidate(nioNet, Syscall.SENDTO)?.thread?.name)
+        assertEquals("nio-s-r", LiveStackCorrelator.selectUniqueActiveCandidate(nioNet, Syscall.RECVMSG)?.thread?.name)
+        assertEquals("nio-s-c", LiveStackCorrelator.selectUniqueActiveCandidate(nioNet, Syscall.CONNECT)?.thread?.name)
+        assertEquals("nio-s-a", LiveStackCorrelator.selectUniqueActiveCandidate(nioNet, Syscall.ACCEPT4)?.thread?.name)
+
+        val jniCand = LiveStackCorrelator.ResolvedUnregisteredThread(Thread.ofPlatform().name("jni-writer").unstarted {}, listOf(customJni))
+        assertSame(jniCand, LiveStackCorrelator.selectUniqueActiveCandidate(listOf(reader, stderr, jniCand), Syscall.WRITE))
+
+        // FUTEX/FUTEX_WAITV and unmapped syscalls never mark FileInputStream.readBytes incompatible.
+        assertTrue(LiveStackFrameClassifier.isIncompatibleSyscallNativeFrame(fisRead, Syscall.WRITE))
+        assertFalse(LiveStackFrameClassifier.isIncompatibleSyscallNativeFrame(fisRead, Syscall.READ))
+        assertFalse(LiveStackFrameClassifier.isIncompatibleSyscallNativeFrame(fisRead, Syscall.FUTEX))
+        assertFalse(LiveStackFrameClassifier.isIncompatibleSyscallNativeFrame(fisRead, Syscall.FUTEX_WAITV))
+        assertFalse(LiveStackFrameClassifier.isIncompatibleSyscallNativeFrame(fisRead, Syscall.CLOSE))
+        assertFalse(LiveStackFrameClassifier.isIncompatibleSyscallNativeFrame(customJni, Syscall.WRITE))
+    }
+
+    @Test
+    fun `LiveStackFrameClassifier native syscall families are pairwise disjoint and avoid idle selectors`() {
+        val seen = HashMap<Pair<String, String>, LiveStackFrameClassifier.NativeSyscallFamily>()
+        for ((family, frames) in LiveStackFrameClassifier.FRAMES_BY_FAMILY) {
+            for (frame in frames) {
+                val previous = seen.put(frame, family)
+                assertNull(previous, "Frame $frame duplicated in $previous and $family")
+                assertFalse(
+                    frame in LiveStackFrameClassifier.ALWAYS_IDLE_SELECTOR_FRAMES,
+                    "Frame $frame overlaps ALWAYS_IDLE_SELECTOR_FRAMES",
+                )
+            }
+        }
+        assertEquals(seen, LiveStackFrameClassifier.FAMILY_BY_FRAME)
+        assertEquals(LiveStackFrameClassifier.NativeSyscallFamily.entries.toSet(), LiveStackFrameClassifier.FRAMES_BY_FAMILY.keys)
+    }
+
+    @Test
+    fun `live 3-thread 15-char colliding mcp-stdio-client pipe pool selects writer on WRITE and fails closed on READ`() {
+        ActiveTaskRegistry.clearForTest()
+        val proc = ProcessBuilder("/bin/sleep", "30").start()
+        val stop = AtomicBoolean(false)
+        val reader =
+            Thread.ofPlatform().daemon(true).name("mcp-stdio-client-reader").start {
+                val buf = ByteArray(1024)
+                try {
+                    while (!stop.get() && proc.inputStream.read(buf) >= 0) {
+                        // Drain stdout pipe.
+                    }
+                } catch (_: java.io.IOException) {
+                    // Process destroyed in finally.
+                }
+            }
+        val stderr =
+            Thread.ofPlatform().daemon(true).name("mcp-stdio-client-stderr").start {
+                val buf = ByteArray(1024)
+                try {
+                    while (!stop.get() && proc.errorStream.read(buf) >= 0) {
+                        // Drain stderr pipe.
+                    }
+                } catch (_: java.io.IOException) {
+                    // Process destroyed in finally.
+                }
+            }
+        val writer =
+            Thread.ofPlatform().daemon(true).name("mcp-stdio-client-writer").start {
+                val payload = ByteArray(256 * 1024)
+                try {
+                    while (!stop.get()) {
+                        proc.outputStream.write(payload)
+                    }
+                } catch (_: java.io.IOException) {
+                    // Process destroyed in finally.
+                }
+            }
+        try {
+            awaitTopFrame(reader, "java.io.FileInputStream", setOf("readBytes", "read0"))
+            awaitTopFrame(stderr, "java.io.FileInputStream", setOf("readBytes", "read0"))
+            awaitTopFrame(writer, "java.io.FileOutputStream", setOf("writeBytes", "write"))
+
+            val writeCorr =
+                ActiveTaskRegistry.resolveAtFreeze(
+                    tid = 999_911,
+                    osThreadNameOverride = "mcp-stdio-clien",
+                    captureStack = true,
+                    trappedSyscall = Syscall.WRITE,
+                )
+            assertEquals("mcp-stdio-client-writer", writeCorr.threadName)
+            assertTrue(writeCorr.stackTrace.isNotEmpty())
+
+            val readCorr =
+                ActiveTaskRegistry.resolveAtFreeze(
+                    tid = 999_912,
+                    osThreadNameOverride = "mcp-stdio-clien",
+                    captureStack = true,
+                    trappedSyscall = Syscall.READ,
+                )
+            assertEquals("mcp-stdio-clien", readCorr.threadName)
+            assertTrue(readCorr.stackTrace.isEmpty(), "Ambiguous READ must fail closed instead of misattributing stdout vs stderr")
+        } finally {
+            stop.set(true)
+            proc.destroyForcibly()
+            proc.waitFor(5L, TimeUnit.SECONDS)
+            reader.join(5_000L)
+            stderr.join(5_000L)
+            writer.join(5_000L)
+            LiveStackCorrelator.stopSamplerForShutdown()
+            ActiveTaskRegistry.clearForTest()
+        }
+    }
+
+    private fun awaitTopFrame(
+        thread: Thread,
+        className: String,
+        methodNames: Set<String>,
+    ) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5L)
+        while (System.nanoTime() < deadline) {
+            val top = LiveStackCorrelator.captureStackTrace(thread).firstOrNull()
+            if (top != null && top.className == className && top.methodName in methodNames) return
+            LockSupport.parkNanos(2_000_000L)
+        }
+        error("Timed out waiting for ${thread.name} top frame $className.$methodNames (saw ${thread.stackTrace.firstOrNull()})")
     }
 
     private fun awaitState(

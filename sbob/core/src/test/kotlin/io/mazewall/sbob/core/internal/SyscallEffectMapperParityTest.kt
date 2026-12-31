@@ -72,6 +72,12 @@ class SyscallEffectMapperParityTest {
         assertEquals(emptySet<JvmEffect>(), SyscallEffectMapper.deriveEffects("socketpair", null, "udp"))
         assertTrue(SyscallEffectMapper.isSharedObjectPath("/opt/app/libfoo.so"))
         assertTrue(SyscallEffectMapper.isSharedObjectPath("/usr/lib/libz.so.1.2"))
+        assertTrue(SyscallEffectMapper.isSharedObjectPath("/tmp/libduckdb_java.so_linux_amd64"))
+        assertTrue(SyscallEffectMapper.isSharedObjectPath("/tmp/libduckdb_java.so_linux_arm64"))
         assertTrue(!SyscallEffectMapper.isSharedObjectPath("/opt/app/libfoo.so.bak"))
+        assertTrue(!SyscallEffectMapper.isSharedObjectPath("/tmp/libduckdb_java.so_macos_arm64"))
+        assertTrue(!SyscallEffectMapper.isSharedObjectPath("/tmp/libduckdb_java.so_windows_amd64"))
+        assertTrue(!SyscallEffectMapper.isSharedObjectPath("/tmp/libduckdb_java.so_linux_amd64.sha256"))
+        assertTrue(!SyscallEffectMapper.isSharedObjectPath("/tmp/libjansi.jnilib"))
     }
 }
