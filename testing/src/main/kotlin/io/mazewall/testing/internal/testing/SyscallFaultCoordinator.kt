@@ -218,7 +218,7 @@ internal class SyscallFaultCoordinator(
             ZeroCopySyscallInspector.BASE_NETWORK_IO_SYSCALLS + ZeroCopySyscallInspector.FD_DISK_SYSCALLS
 
         private val OPEN_LIKE_SYSCALLS: Set<Syscall> =
-            setOf(Syscall.OPEN, Syscall.OPENAT, Syscall.OPENAT2, Syscall.CREAT, Syscall.SOCKET)
+            setOf(Syscall.OPEN, Syscall.OPENAT, Syscall.OPENAT2, Syscall.CREAT, Syscall.SOCKET, Syscall.CONNECT)
 
         internal fun ruleMaskFor(matcher: SyscallMatcher): Int =
             when (matcher) {

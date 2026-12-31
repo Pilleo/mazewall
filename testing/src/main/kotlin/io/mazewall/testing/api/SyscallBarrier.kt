@@ -63,6 +63,78 @@ internal interface WriteOnlySyscallMatcher : DiagnosticSyscallMatcher {
 @MazewallExperimental
 internal interface PathOpenSyscallMatcher : DiagnosticSyscallMatcher
 
+/**
+ * Manual-release handle supplied to [TestProfiler.withBarrierControl] and
+ * [TestProfiler.withBarrierControlVoid].
+ *
+ * Once `parties` notifications commit, the coordinator enters `ArrivedHeld`, wakes [awaitParties]
+ * callers, and keeps those threads frozen in `seccomp_unotify` until either [release] is called,
+ * the scoped block exits, or the barrier's watchdog timeout elapses. If the watchdog timeout
+ * elapses while already in `ArrivedHeld`, held notifications are released cleanly (transitioning
+ * to `Released` rather than failing the test with [BarrierTimeoutException]) so tracees can never
+ * remain permanently frozen.
+ */
+@MazewallExperimental
+@ApiStatus.Experimental
+public interface BarrierControl {
+    /** Number of committed barrier arrivals observed so far. */
+    public val arrivedCount: Int
+
+    /** Returns `true` once held notifications have been released (via [release], scope exit, or timeout). */
+    public val isReleased: Boolean
+
+    /**
+     * Blocks until `parties` committed arrivals are held (or the barrier times out / exits).
+     *
+     * Returns an immutable snapshot of committed [BarrierArrival] records. Throws
+     * [BarrierTimeoutException] if the barrier times out while still waiting for `parties`.
+     */
+    @Throws(InterruptedException::class)
+    public fun awaitParties(): List<BarrierArrival>
+
+    /**
+     * Blocks for up to [timeout] until `parties` committed arrivals are held.
+     *
+     * Throws [IllegalArgumentException] if [timeout] is zero or negative. Throws
+     * [BarrierTimeoutException] if [timeout] elapses while still waiting or if the barrier
+     * times out globally; held notifications remain owned by the barrier watchdog until release.
+     */
+    @Throws(InterruptedException::class)
+    public fun awaitParties(timeout: Duration): List<BarrierArrival>
+
+    /** Kotlin [kotlin.time.Duration] overload for [awaitParties]. */
+    @JvmSynthetic
+    public fun awaitParties(timeout: kotlin.time.Duration): List<BarrierArrival> = awaitParties(timeout.toJavaDuration())
+
+    /**
+     * Releases all currently held parties if the barrier has reached `ArrivedHeld`, honoring
+     * [SyscallBarrier.releaseOrder] and [SyscallBarrier.staggerDelay].
+     *
+     * Idempotent: if already released or timed out, returns committed arrivals without
+     * double-releasing. If still waiting with fewer than `parties` committed, performs no
+     * release and returns the currently committed arrivals.
+     */
+    public fun release(): List<BarrierArrival>
+}
+
+/** Value-returning callback invoked inside [TestProfiler.withBarrierControl]. */
+@MazewallExperimental
+@ApiStatus.Experimental
+@FunctionalInterface
+public fun interface BarrierControlCallable<T> {
+    @Throws(Exception::class)
+    public fun call(control: BarrierControl): T
+}
+
+/** Void callback invoked inside [TestProfiler.withBarrierControlVoid]. */
+@MazewallExperimental
+@ApiStatus.Experimental
+@FunctionalInterface
+public fun interface BarrierControlAction {
+    @Throws(Exception::class)
+    public fun run(control: BarrierControl)
+}
+
 /** Factory helpers for common [SyscallMatcher] predicates. */
 @MazewallExperimental
 @ApiStatus.Experimental
@@ -265,6 +337,68 @@ public object SyscallMatchers {
         }
     }
 
+    /**
+     * Protocol-agnostic matcher matching `connect(2)` syscalls (optionally restricted to [port])
+     * whose live Java stack trace contains a frame whose class name starts with [classNamePrefix]
+     * (and, when [methodName] is non-null, whose method name equals [methodName]).
+     *
+     * Usable in both [TestProfiler.withBarrier] / [TestProfiler.withBarrierControl] and
+     * [TestProfiler.withFault].
+     */
+    @MazewallExperimental
+    @ApiStatus.Experimental
+    @JvmStatic
+    @JvmOverloads
+    public fun connectFromStack(
+        classNamePrefix: String,
+        methodName: String? = null,
+        port: Int? = null,
+    ): SyscallMatcher {
+        validateStackFilter(classNamePrefix, methodName)
+        port?.let { require(it in MIN_PORT..MAX_PORT) { "port out of range: $it" } }
+        return object : PathOpenSyscallMatcher, StackAwareSyscallMatcher {
+            override fun findMatchingFrame(stack: List<StackTraceElement>): StackTraceElement? = findStackFrame(stack, classNamePrefix, methodName)
+
+            override fun matches(context: SyscallMatchContext): Boolean =
+                context.syscallName == CONNECT_SYSCALL_NAME &&
+                    (port == null || context.fdMetadata?.peer?.port == port) &&
+                    findMatchingFrame(context.stackTrace) != null
+
+            override fun describeForDiagnostics(): String =
+                buildString {
+                    append("connectFromStack(")
+                    if (port != null) {
+                        append("port=").append(port).append(", ")
+                    }
+                    append("classPrefix=\"").append(classNamePrefix).append('"')
+                    if (methodName != null) {
+                        append(", method=\"").append(methodName).append('"')
+                    }
+                    append(')')
+                }
+        }
+    }
+
+    /**
+     * Matches `connect(2)` syscalls targeting [port].
+     *
+     * Usable in both [TestProfiler.withBarrier] / [TestProfiler.withBarrierControl] and
+     * [TestProfiler.withFault].
+     */
+    @MazewallExperimental
+    @ApiStatus.Experimental
+    @JvmStatic
+    public fun connectToPort(port: Int): SyscallMatcher {
+        require(port in MIN_PORT..MAX_PORT) { "port out of range: $port" }
+        return object : PathOpenSyscallMatcher {
+            override fun matches(context: SyscallMatchContext): Boolean =
+                context.syscallName == CONNECT_SYSCALL_NAME &&
+                    context.fdMetadata?.peer?.port == port
+
+            override fun describeForDiagnostics(): String = "connectToPort(port=$port)"
+        }
+    }
+
     /** Matches syscalls invoked from a stack frame matching [classNamePrefix] and [methodName]. */
     @JvmStatic
     public fun stackFrameMatching(
@@ -344,6 +478,7 @@ public object SyscallMatchers {
             "socket",
         )
 
+    private const val CONNECT_SYSCALL_NAME = "connect"
     private const val MIN_PORT = 1
     private const val MAX_PORT = 65_535
 }
