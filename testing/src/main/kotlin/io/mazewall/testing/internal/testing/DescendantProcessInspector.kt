@@ -101,10 +101,30 @@ internal class DescendantProcessInspector(
         syscall: Syscall,
         path: String?,
         isWriteLike: Boolean,
+        descendantTgid: Int? = null,
     ): Boolean {
         if (isWriteLike || syscall !in EXEMPT_RUNTIME_READ_SYSCALLS) return false
         if (path == null || !path.startsWith('/') || ".." in path.split('/')) return false
-        return path == LD_SO_CACHE_PATH || SYSTEM_RUNTIME_READ_PREFIXES.any { path.startsWith(it) }
+        return path in SYSTEM_RUNTIME_READ_PATHS ||
+            SYSTEM_RUNTIME_READ_PREFIXES.any { path.startsWith(it) } ||
+            isExemptDescendantOwnProcPath(path, descendantTgid)
+    }
+
+    fun isExemptHostChildStatRead(
+        syscall: Syscall,
+        path: String?,
+        isWriteLike: Boolean,
+    ): Boolean {
+        if (isWriteLike || syscall !in EXEMPT_RUNTIME_READ_SYSCALLS || path == null) return false
+        return HOST_CHILD_PROC_STAT_REGEX.matches(path)
+    }
+
+    private fun isExemptDescendantOwnProcPath(
+        path: String,
+        descendantTgid: Int?,
+    ): Boolean {
+        if (descendantTgid == null || descendantTgid <= 0) return false
+        return DESCENDANT_PROC_SUFFIXES.any { suffix -> path == "/proc/$descendantTgid$suffix" }
     }
 
     fun findLiveOrphans(): List<DescendantProcessRecord> =
@@ -274,7 +294,31 @@ internal class DescendantProcessInspector(
         private const val PIPE_LINK_PREFIX = "pipe:["
         private const val ANON_INODE_PREFIX = "anon_inode:"
         private const val UNIX_HOST_PREFIX = "unix:"
-        private const val LD_SO_CACHE_PATH = "/etc/ld.so.cache"
+        private val SYSTEM_RUNTIME_READ_PATHS =
+            setOf(
+                "/etc/ld.so.cache",
+                "/etc/ld.so.preload",
+                "/etc/localtime",
+                "/etc/selinux/config",
+                "/sys/fs/selinux",
+                "/proc/filesystems",
+                "/proc/mounts",
+                "/proc/self/mounts",
+                "/proc/self/mountinfo",
+                "/proc/self/maps",
+                "/proc/self/fd",
+            )
+
+        private val DESCENDANT_PROC_SUFFIXES =
+            listOf(
+                "/fd",
+                "/maps",
+                "/mounts",
+                "/mountinfo",
+                "/stat",
+            )
+
+        private val HOST_CHILD_PROC_STAT_REGEX = Regex("^/proc/[1-9][0-9]*/stat$")
 
         private val SYSTEM_RUNTIME_READ_PREFIXES =
             listOf(

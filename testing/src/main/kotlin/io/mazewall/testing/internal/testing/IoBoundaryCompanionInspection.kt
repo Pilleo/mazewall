@@ -273,26 +273,56 @@ internal object IoBoundaryCompanionInspection {
         val enabled =
             spec.inspectDescendantProcesses &&
                 spec.ignoreDescendantSystemRuntimeReads &&
-                obs.eventMeta.descendantProcess != null &&
-                descendantInspector != null
-        return enabled &&
-            when (obs.syscall) {
-                in ZeroCopySyscallInspector.PATH_DISK_SYSCALLS ->
-                    descendantInspector.isExemptSystemRuntimeRead(obs.syscall, obs.pathOperand, writeLike)
-                in ZeroCopySyscallInspector.FD_DISK_SYSCALLS ->
-                    roles.isNotEmpty() &&
-                        roles.all { role ->
-                            val path = role.meta.path ?: if (roles.size == 1) obs.pathOperand else null
-                            descendantInspector.isExemptSystemRuntimeRead(obs.syscall, path, role.isWriteRole || writeLike)
-                        }
-                Syscall.MMAP -> {
-                    val path = obs.pathOperand ?: obs.fdMeta?.path
-                    val mmapWriteLike = writeLike || BlindSpotRules.isSharedWriteMmap(obs.eventMeta.mmapFlags, obs.eventMeta.mmapProt)
-                    descendantInspector.isExemptSystemRuntimeRead(obs.syscall, path, mmapWriteLike)
-                }
-                else -> false
-            }
+                descendantInspector != null &&
+                obs.secondaryPathOperand == null
+        if (!enabled) return false
+        val descendantTgid = obs.eventMeta.descendantProcess?.tgid
+        if (descendantTgid == null) {
+            return isExemptHostChildStatObs(descendantInspector, obs, roles, writeLike)
+        }
+        return isExemptDescendantOwnObs(descendantInspector, obs, roles, writeLike, descendantTgid)
     }
+
+    private fun isExemptDescendantOwnObs(
+        descendantInspector: DescendantProcessInspector,
+        obs: IoSyscallObservation,
+        roles: List<ResolvedFdRole>,
+        writeLike: Boolean,
+        descendantTgid: Int,
+    ): Boolean =
+        when (obs.syscall) {
+            in ZeroCopySyscallInspector.PATH_DISK_SYSCALLS ->
+                descendantInspector.isExemptSystemRuntimeRead(obs.syscall, obs.pathOperand, writeLike, descendantTgid)
+            in ZeroCopySyscallInspector.FD_DISK_SYSCALLS ->
+                roles.isNotEmpty() &&
+                    roles.all { role ->
+                        val path = role.meta.path ?: if (roles.size == 1) obs.pathOperand else null
+                        descendantInspector.isExemptSystemRuntimeRead(obs.syscall, path, role.isWriteRole || writeLike, descendantTgid)
+                    }
+            Syscall.MMAP -> {
+                val path = obs.pathOperand ?: obs.fdMeta?.path
+                val mmapWriteLike = writeLike || BlindSpotRules.isSharedWriteMmap(obs.eventMeta.mmapFlags, obs.eventMeta.mmapProt)
+                descendantInspector.isExemptSystemRuntimeRead(obs.syscall, path, mmapWriteLike, descendantTgid)
+            }
+            else -> false
+        }
+
+    private fun isExemptHostChildStatObs(
+        descendantInspector: DescendantProcessInspector,
+        obs: IoSyscallObservation,
+        roles: List<ResolvedFdRole>,
+        writeLike: Boolean,
+    ): Boolean =
+        when (obs.syscall) {
+            in ZeroCopySyscallInspector.PATH_DISK_SYSCALLS ->
+                descendantInspector.isExemptHostChildStatRead(obs.syscall, obs.pathOperand, writeLike)
+            in ZeroCopySyscallInspector.FD_DISK_SYSCALLS ->
+                roles.size == 1 &&
+                    !roles[0].isWriteRole &&
+                    !writeLike &&
+                    descendantInspector.isExemptHostChildStatRead(obs.syscall, roles[0].meta.path ?: obs.pathOperand, false)
+            else -> false
+        }
 
     private fun resolveDescendantIfNeeded(
         isAffiliated: Boolean,

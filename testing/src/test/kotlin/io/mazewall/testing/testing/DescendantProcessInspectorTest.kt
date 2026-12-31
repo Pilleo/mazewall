@@ -686,6 +686,29 @@ class DescendantProcessInspectorTest {
         }
     }
 
+    @Test
+    fun `isExemptSystemRuntimeRead allows narrow startup proc reads and blocks sensitive proc paths`() {
+        val inspector = DescendantProcessInspector(LinuxNative.snapshot(), FdDescriptorTable(LinuxNative.snapshot()), hostPid = 100)
+        val allowedCommon = listOf("/proc/self/fd", "/proc/filesystems", "/proc/self/maps", "/etc/ld.so.preload", "/etc/localtime", "/etc/selinux/config", "/sys/fs/selinux")
+        for (path in allowedCommon) {
+            assertTrue(inspector.isExemptSystemRuntimeRead(Syscall.OPENAT, path, isWriteLike = false), "Expected exempt read: $path")
+            assertFalse(inspector.isExemptSystemRuntimeRead(Syscall.OPENAT, path, isWriteLike = true), "Write must stay forbidden: $path")
+        }
+        val allowedOwn = listOf("/proc/893/fd", "/proc/893/maps", "/proc/893/mounts", "/proc/893/mountinfo", "/proc/893/stat")
+        for (path in allowedOwn) {
+            assertTrue(inspector.isExemptSystemRuntimeRead(Syscall.OPENAT, path, isWriteLike = false, descendantTgid = 893), "Expected own proc read: $path")
+            assertFalse(inspector.isExemptSystemRuntimeRead(Syscall.OPENAT, path, isWriteLike = false, descendantTgid = 999), "Wrong tgid must stay forbidden: $path")
+        }
+        val forbidden = listOf("/proc/self/fd/5", "/proc/893/fd/5", "/proc/self/environ", "/proc/893/environ", "/proc/893/cmdline", "/proc/893/mem", "/proc/893/status")
+        for (path in forbidden) {
+            assertFalse(inspector.isExemptSystemRuntimeRead(Syscall.OPENAT, path, isWriteLike = false, descendantTgid = 893), "Sensitive proc must stay forbidden: $path")
+        }
+        assertTrue(inspector.isExemptHostChildStatRead(Syscall.OPENAT, "/proc/893/stat", isWriteLike = false))
+        assertFalse(inspector.isExemptHostChildStatRead(Syscall.OPENAT, "/proc/893/stat", isWriteLike = true))
+        assertFalse(inspector.isExemptHostChildStatRead(Syscall.OPENAT, "/proc/893/environ", isWriteLike = false))
+        assertFalse(inspector.isExemptHostChildStatRead(Syscall.OPENAT, "/proc/0/stat", isWriteLike = false))
+    }
+
     private fun statusText(
         tgid: Int,
         ppid: Int,

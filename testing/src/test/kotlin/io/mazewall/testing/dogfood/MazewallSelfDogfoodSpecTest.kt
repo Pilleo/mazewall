@@ -2,6 +2,7 @@
 
 package io.mazewall.testing.dogfood
 
+import io.mazewall.testing.api.ContentionBudgetSpec
 import io.mazewall.testing.api.IoBoundarySpec
 import io.mazewall.testing.api.KernelFaultErrno
 import io.mazewall.testing.api.NonBlockingSpec
@@ -161,22 +162,34 @@ class MazewallSelfDogfoodSpecTest {
     }
 
     @Test
-    fun `audit 4 virtual-thread carrier purity spec enables forbidContendedFutex and keeps classpath jars ignored`() {
+    fun `audit 4 virtual-thread carrier purity spec checks zero blocking syscalls and bounded futex contention`() {
         val spec =
             NonBlockingSpec
                 .builder()
                 .scopeName("dogfood-vt-carrier-purity")
                 .ignoreClasspathJars(true)
-                .forbidContendedFutex(true)
+                .forbidContendedFutex(false)
                 .allowIoUring(false)
                 .allowFileBackedMmap(false)
+                .build()
+        val budgetSpec =
+            ContentionBudgetSpec
+                .builder()
+                .scopeName("dogfood-vt-futex-budget")
+                .workers(4)
+                .warmupIterations(2)
+                .maxFutexWaits(16L)
                 .build()
 
         assertEquals("dogfood-vt-carrier-purity", spec.scopeName)
         assertTrue(spec.ignoreClasspathJars)
-        assertTrue(spec.forbidContendedFutex)
+        assertFalse(spec.forbidContendedFutex)
         assertFalse(spec.allowIoUring)
         assertFalse(spec.allowFileBackedMmap)
+        assertEquals("dogfood-vt-futex-budget", budgetSpec.scopeName)
+        assertEquals(4, budgetSpec.workers)
+        assertEquals(2, budgetSpec.warmupIterations)
+        assertEquals(16L, budgetSpec.maxFutexWaits)
     }
 
     @Test

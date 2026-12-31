@@ -25,6 +25,12 @@ import java.io.BufferedReader
 import java.io.IOException
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
+import java.lang.foreign.Arena
+import java.lang.foreign.FunctionDescriptor
+import java.lang.foreign.Linker
+import java.lang.foreign.MemoryLayout
+import java.lang.foreign.ValueLayout
+import java.lang.invoke.MethodHandle
 import java.net.ConnectException
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -39,6 +45,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -109,13 +116,45 @@ class TestProfilerMidSyscallCancelKernelTest : BaseIntegrationTest() {
     fun connectFaultBody() {
         val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
         val server = DiscardServer(loopback)
-        val leaked = AtomicReference<SocketChannel?>()
+        val leakedChannel = AtomicReference<SocketChannel?>()
+        val leakedRawFd = AtomicInteger(-1)
         try {
             val ioSpec = leakOnlyBoundarySpec("connect-fault-leak")
-            val fault =
+            // Part 1: OpenJDK 25 SocketChannel auto-closes its FD when connect(2) fails with ETIMEDOUT.
+            val jdkFault =
                 SyscallFault
                     .builder()
                     .matcher(SyscallMatchers.connectFromStack(FaultConnectWorker::class.java.name, "openAndConnect", server.port))
+                    .errno(KernelFaultErrno.ETIMEDOUT)
+                    .maxInjections(1)
+                    .build()
+            TestProfiler.assertIoBoundary(ioSpec) {
+                val result =
+                    TestProfiler.withFault(jdkFault) {
+                        val ioEx =
+                            assertThrows<IOException> {
+                                FaultConnectWorker.openAndConnect(loopback, server.port, leakedChannel)
+                            }
+                        assertTrue(
+                            ioEx is ConnectException ||
+                                ioEx is SocketTimeoutException ||
+                                ioEx.message.orEmpty().contains("timed out", ignoreCase = true),
+                            "Unexpected exception for injected ETIMEDOUT on connect(2): ${ioEx.javaClass.name}: ${ioEx.message}",
+                        )
+                    } ?: error("Expected live Linux seccomp_unotify support")
+                assertEquals(1, result.injected.size)
+                assertEquals("connect", result.injected[0].syscallName)
+                assertEquals(KernelFaultErrno.ETIMEDOUT.errno, result.injected[0].errno)
+                assertEquals("ETIMEDOUT", result.injected[0].errnoName)
+                assertTrue(!result.injected[0].matchedFrame.isNullOrBlank(), "Expected matchedFrame on JDK connect fault")
+                assertFalse(leakedChannel.get()?.isOpen ?: true, "Expected JDK 25 SocketChannel to auto-close on connect failure")
+            }
+
+            // Part 2: A native/FFM wrapper that forgets to close its raw socket FD on connect(2) ETIMEDOUT is caught by forbidFdLeaks(true).
+            val nativeFault =
+                SyscallFault
+                    .builder()
+                    .matcher(SyscallMatchers.connectFromStack(NativeConnectLeakWorker::class.java.name, "openAndConnectLeakingFd", server.port))
                     .errno(KernelFaultErrno.ETIMEDOUT)
                     .maxInjections(1)
                     .build()
@@ -123,33 +162,29 @@ class TestProfilerMidSyscallCancelKernelTest : BaseIntegrationTest() {
                 assertThrows<MazewallAssertionError> {
                     TestProfiler.assertIoBoundary(ioSpec) {
                         val result =
-                            TestProfiler.withFault(fault) {
-                                val ioEx =
-                                    assertThrows<IOException> {
-                                        FaultConnectWorker.openAndConnect(loopback, server.port, leaked)
-                                    }
-                                assertTrue(
-                                    ioEx is ConnectException ||
-                                        ioEx is SocketTimeoutException ||
-                                        ioEx.message.orEmpty().contains("timed out", ignoreCase = true),
-                                    "Unexpected exception for injected ETIMEDOUT on connect(2): ${ioEx.javaClass.name}: ${ioEx.message}",
-                                )
+                            TestProfiler.withFault(nativeFault) {
+                                val err = NativeConnectLeakWorker.openAndConnectLeakingFd(server.port, leakedRawFd)
+                                assertEquals(KernelFaultErrno.ETIMEDOUT.errno, err, "Expected ETIMEDOUT from FFM connect(2)")
                             } ?: error("Expected live Linux seccomp_unotify support")
                         assertEquals(1, result.injected.size)
                         assertEquals("connect", result.injected[0].syscallName)
                         assertEquals(KernelFaultErrno.ETIMEDOUT.errno, result.injected[0].errno)
                         assertEquals("ETIMEDOUT", result.injected[0].errnoName)
-                        assertTrue(!result.injected[0].matchedFrame.isNullOrBlank(), "Expected matchedFrame on connect fault")
+                        assertTrue(!result.injected[0].matchedFrame.isNullOrBlank(), "Expected matchedFrame on FFM connect fault")
                     }
                 }
             val socketLeaks = assertion.violations.filter { it.rule == ViolationRule.FD_LEAK_DETECTED && "socket:[" in it.detail }
             assertEquals(
                 1,
                 socketLeaks.size,
-                "Expected exactly 1 socket FD_LEAK_DETECTED after unclosed SocketChannel on ETIMEDOUT, got: ${assertion.violations}",
+                "Expected exactly 1 socket FD_LEAK_DETECTED after unclosed FFM socket on ETIMEDOUT, got: ${assertion.violations}",
             )
         } finally {
-            leaked.getAndSet(null)?.close()
+            leakedChannel.getAndSet(null)?.close()
+            val rawFd = leakedRawFd.getAndSet(-1)
+            if (rawFd >= 0) {
+                NativeConnectLeakWorker.closeFd(rawFd)
+            }
             TestProfiler.shutdown()
             server.close()
         }
@@ -335,6 +370,60 @@ class TestProfilerMidSyscallCancelKernelTest : BaseIntegrationTest() {
             val channel = SocketChannel.open()
             leakedOut.set(channel)
             channel.connect(InetSocketAddress(addr, port))
+        }
+    }
+
+    private object NativeConnectLeakWorker {
+        private const val AF_INET = 2
+        private const val SOCK_STREAM = 1
+        private const val SOCK_CLOEXEC = 0x80000
+        private const val SOCKADDR_IN_BYTES = 16L
+        private val linker: Linker = Linker.nativeLinker()
+        private val lookup = linker.defaultLookup()
+        private val captureLayout = Linker.Option.captureStateLayout()
+        private val errnoHandle = captureLayout.varHandle(MemoryLayout.PathElement.groupElement("errno"))
+        private val socketHandle: MethodHandle =
+            linker.downcallHandle(
+                lookup.find("socket").orElseThrow(),
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
+            )
+        private val connectHandle: MethodHandle =
+            linker.downcallHandle(
+                lookup.find("connect").orElseThrow(),
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
+                Linker.Option.captureCallState("errno"),
+            )
+        private val closeHandle: MethodHandle =
+            linker.downcallHandle(
+                lookup.find("close").orElseThrow(),
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
+            )
+
+        fun openAndConnectLeakingFd(
+            port: Int,
+            leakedFdOut: AtomicInteger,
+        ): Int {
+            val fd = socketHandle.invokeExact(AF_INET, SOCK_STREAM or SOCK_CLOEXEC, 0) as Int
+            check(fd >= 0) { "FFM socket() failed with rc=$fd" }
+            // Intentionally leave fd open on connect(2) error to model a native leak; caller closes in finally.
+            leakedFdOut.set(fd)
+            Arena.ofConfined().use { arena ->
+                val sockaddr = arena.allocate(SOCKADDR_IN_BYTES)
+                sockaddr.set(ValueLayout.JAVA_SHORT, 0L, AF_INET.toShort())
+                sockaddr.set(ValueLayout.JAVA_BYTE, 2L, ((port ushr 8) and 0xFF).toByte())
+                sockaddr.set(ValueLayout.JAVA_BYTE, 3L, (port and 0xFF).toByte())
+                sockaddr.set(ValueLayout.JAVA_BYTE, 4L, 127.toByte())
+                sockaddr.set(ValueLayout.JAVA_BYTE, 7L, 1.toByte())
+                val callState = arena.allocate(captureLayout)
+                val rc = connectHandle.invokeExact(callState, fd, sockaddr, SOCKADDR_IN_BYTES.toInt()) as Int
+                check(rc == -1) { "Expected FFM connect(2) to fail with injected ETIMEDOUT, got rc=$rc" }
+                return errnoHandle.get(callState, 0L) as Int
+            }
+        }
+
+        fun closeFd(fd: Int) {
+            val rc = closeHandle.invokeExact(fd) as Int
+            check(rc == 0) { "FFM close($fd) failed with rc=$rc" }
         }
     }
 

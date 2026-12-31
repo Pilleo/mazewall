@@ -180,10 +180,33 @@ class TestProfilerDescendantProcessKernelTest : BaseIntegrationTest() {
                 ProcessHandle.of(v.tid.toLong()).ifPresent { handle -> spawnedHandles.add(handle) }
             }
         } finally {
-            rootProcess?.toHandle()?.descendants()?.forEach { it.destroyForcibly() }
-            spawnedHandles.forEach { it.destroyForcibly() }
-            rootProcess?.destroyForcibly()
+            rootProcess?.toHandle()?.descendants()?.forEach {
+                it.destroyForcibly()
+                awaitExitBounded(it)
+            }
+            spawnedHandles.forEach {
+                it.destroyForcibly()
+                awaitExitBounded(it)
+            }
+            rootProcess?.let { proc ->
+                proc.destroyForcibly()
+                proc.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)
+            }
             TestProfiler.shutdown()
+        }
+    }
+
+    private fun awaitExitBounded(handle: ProcessHandle) {
+        try {
+            handle.onExit().get(2_000L, java.util.concurrent.TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } catch (_: java.util.concurrent.TimeoutException) {
+            // Bounded wait elapsed; NativeArenaSuiteLeakListener reports any survivor.
+        } catch (_: java.util.concurrent.ExecutionException) {
+            // Process handle already exited or failed.
+        } catch (_: java.util.concurrent.CancellationException) {
+            // Exit future cancelled.
         }
     }
 }

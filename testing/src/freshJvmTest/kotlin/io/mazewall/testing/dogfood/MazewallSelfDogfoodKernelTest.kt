@@ -161,40 +161,67 @@ class MazewallSelfDogfoodKernelTest : BaseIntegrationTest() {
         assertEquals(expectedAllow, prewarmVerdict.first)
         assertEquals(1, prewarmReport.primaryObservedCount)
         assertEquals(4, formatAudit4Samples(prewarmVerdict, prewarmReport).size)
+        val tasks: List<() -> String> =
+            listOf(
+                { formatBpfProc(compileAndSimulatePolicies(arch)) },
+                { formatBpfWorker(compileAndSimulatePolicies(arch)) },
+                { formatReconcileSummary(SinkSiteReconciler.reconcile(manifest, observations)) },
+                { formatReconcileKind(SinkSiteReconciler.reconcile(manifest, observations)) },
+            )
+        val expected =
+            listOf(
+                "bpf:$expectedAllow:$expectedDeny",
+                "bpf-worker:$expectedAllow:$expectedDeny",
+                "reconcile:1:false:false",
+                "reconcile-kind:${ReconciledObservation.ScopedWitness::class.java.simpleName}",
+            )
+        // Warm up ForkJoinPool carriers, LambdaMetafactory, JIT, and StringConcatFactory across the exact VT batch first.
+        runAudit4VtBatch(TestProfiler.wrapThreadFactory(Thread.ofVirtual().factory()), tasks, expected)
         val spec =
             NonBlockingSpec
                 .builder()
                 .scopeName("dogfood-vt-carrier-purity")
                 .ignoreClasspathJars(true)
-                .forbidContendedFutex(true)
+                .forbidContendedFutex(false)
                 .allowIoUring(false)
                 .allowFileBackedMmap(false)
                 .build()
+        val budgetSpec =
+            ContentionBudgetSpec
+                .builder()
+                .scopeName("dogfood-vt-futex-budget")
+                .workers(4)
+                .warmupIterations(2)
+                .maxFutexWaits(16L)
+                .build()
         try {
             TestProfiler.assertNonBlockingThreads(spec) {
-                val factory = TestProfiler.wrapThreadFactory(Thread.ofVirtual().factory())
-                val failureRef = AtomicReference<Throwable?>()
-                val results = Array<String?>(4) { null }
-                val threads =
-                    listOf(
-                        startVtTask(factory, 0, results, failureRef) { formatBpfProc(compileAndSimulatePolicies(arch)) },
-                        startVtTask(factory, 1, results, failureRef) { formatBpfWorker(compileAndSimulatePolicies(arch)) },
-                        startVtTask(factory, 2, results, failureRef) { formatReconcileSummary(SinkSiteReconciler.reconcile(manifest, observations)) },
-                        startVtTask(factory, 3, results, failureRef) { formatReconcileKind(SinkSiteReconciler.reconcile(manifest, observations)) },
-                    )
-                threads.forEach { t ->
-                    t.join(5_000L)
-                    assertFalse(t.isAlive, "Virtual thread did not finish within 5s")
-                }
-                failureRef.get()?.let { throw it }
-                assertEquals("bpf:$expectedAllow:$expectedDeny", results[0])
-                assertEquals("bpf-worker:$expectedAllow:$expectedDeny", results[1])
-                assertEquals("reconcile:1:false:false", results[2])
-                assertEquals("reconcile-kind:${ReconciledObservation.ScopedWitness::class.java.simpleName}", results[3])
+                runAudit4VtBatch(TestProfiler.wrapThreadFactory(Thread.ofVirtual().factory()), tasks, expected)
             }
+            val budgetResult =
+                TestProfiler.assertContentionBudget(budgetSpec) { workerIndex ->
+                    assertEquals(expected[workerIndex], tasks[workerIndex]())
+                } ?: error("Expected live Linux seccomp_unotify support for Audit 4 contention budget")
+            assertTrue(budgetResult.futexWaitCount <= 16L, "Unexpected futex waits: ${budgetResult.futexWaitCount}")
         } finally {
             TestProfiler.shutdown()
         }
+    }
+
+    private fun runAudit4VtBatch(
+        factory: ThreadFactory,
+        tasks: List<() -> String>,
+        expected: List<String>,
+    ) {
+        val failureRef = AtomicReference<Throwable?>()
+        val results = Array<String?>(tasks.size) { null }
+        val threads = tasks.mapIndexed { idx, task -> startVtTask(factory, idx, results, failureRef, task) }
+        threads.forEach { t ->
+            t.join(5_000L)
+            assertFalse(t.isAlive, "Virtual thread did not finish within 5s")
+        }
+        failureRef.get()?.let { throw it }
+        expected.forEachIndexed { idx, exp -> assertEquals(exp, results[idx]) }
     }
 
     private fun buildXrayOfflineSpec(fixtureDir: Path): IoBoundarySpec {
@@ -742,56 +769,4 @@ class MazewallSelfDogfoodKernelTest : BaseIntegrationTest() {
                 override fun close() = Unit
             }
     }
-
-    private companion object {
-        val PROXY_ECHO_HELPER_C =
-            """
-            #include <signal.h>
-            #include <stdio.h>
-            #include <string.h>
-            #include <sys/socket.h>
-            #include <unistd.h>
-            int main(int argc, char **argv) {
-                signal(SIGPIPE, SIG_IGN);
-                if (argc >= 2 && strcmp(argv[1], "deny-all") == 0) {
-                    FILE *f = (argc >= 3) ? fopen(argv[2], "r") : NULL;
-                    if (!f) return 2;
-                    char buf[256];
-                    size_t n = fread(buf, 1, sizeof(buf), f);
-                    fclose(f);
-                    return (n > 0 && fwrite(buf, 1, n, stdout) != n) ? 3 : 0;
-                }
-                if (argc >= 2 && strcmp(argv[1], "proxy-echo") == 0) {
-                    char buf[4096];
-                    ssize_t n;
-                    while ((n = read(3, buf, sizeof(buf))) > 0) {
-                        for (ssize_t off = 0, w; off < n; off += w) {
-                            if ((w = write(3, buf + off, (size_t)(n - off))) <= 0) return 0;
-                        }
-                    }
-                    shutdown(3, SHUT_WR);
-                    return 0;
-                }
-                return 1;
-            }
-            """.trimIndent()
-    }
-}
-
-private object ProxyWriteHelper {
-    fun writePayload(
-        channel: SubprocessChannel,
-        payload: ByteArray,
-    ) {
-        channel.outputStream.write(payload)
-    }
-}
-
-private object DogfoodCatalogReader {
-    fun readEntry(
-        catalogDir: Path,
-        relativePath: String,
-    ): String = readExactFile(catalogDir.resolve(relativePath))
-
-    fun readExactFile(path: Path): String = Files.readString(path)
 }

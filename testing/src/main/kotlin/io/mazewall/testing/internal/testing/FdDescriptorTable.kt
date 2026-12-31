@@ -348,7 +348,8 @@ internal class FdDescriptorTable(
     ): FdKind =
         when (facts.fileType) {
             NativeConstants.S_IFSOCK -> classifySocketPeer(effectivePeer, config)
-            NativeConstants.S_IFREG -> classifyFilePath(facts.linkTarget)
+            NativeConstants.S_IFREG ->
+                if (facts.linkTarget == PORTAL_BLOB_MEMFD_TARGET) FdKind.OTHER else classifyFilePath(facts.linkTarget)
             S_IFIFO -> FdKind.EVENT_LOOP_SELECTOR
             0 -> if (isSelectorAnonInodeTarget(facts.linkTarget)) FdKind.EVENT_LOOP_SELECTOR else FdKind.OTHER
             else -> FdKind.OTHER
@@ -452,6 +453,7 @@ internal class FdDescriptorTable(
         private const val LINK_BUFFER_BYTES = 512L
         private const val ALIGN_4 = 4L
         private const val ALIGN_8 = 8L
+        private const val PORTAL_BLOB_MEMFD_TARGET = "/memfd:mazewall-portal-blob (deleted)"
 
         private val DNS_UNIX_PREFIXES =
             listOf(
