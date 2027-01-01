@@ -149,6 +149,17 @@ internal object XrayArtifactAnalyzer {
         val isHighImpact: Boolean,
     )
 
+    private data class AnalyzedUnitOutcome(
+        val entry: AnalyzedEntry,
+        val gaps: List<XrayGuaranteeGap>,
+    )
+
+    internal fun resolveWorkerCount(
+        requestedParallelism: Int,
+        unitCount: Int,
+        availableProcessors: Int = Runtime.getRuntime().availableProcessors(),
+    ): Int = XrayParallelRunner.resolveWorkerCount(requestedParallelism, unitCount, availableProcessors)
+
     fun analyze(
         subjectName: String,
         loadResult: XrayArtifactLoader.LoadResult,
@@ -165,7 +176,9 @@ internal object XrayArtifactAnalyzer {
                 else -> null
             }
         val allGaps = mutableListOf<XrayGuaranteeGap>().apply { addAll(loadResult.globalGaps) }
-        val analyzed = loadResult.units.map { analyzeUnit(it, pinnedTarget, options.maxWitnessesPerCategory, jdkIndex, sinkCatalog, allGaps) }
+        val unitOutcomes = analyzeUnits(loadResult.units, pinnedTarget, options, jdkIndex, sinkCatalog)
+        unitOutcomes.forEach { allGaps.addAll(it.gaps) }
+        val analyzed = unitOutcomes.map { it.entry }
         val divergence = XrayDuplicateClassChecker.check(loadResult.units, pinnedTarget)
         divergence.gap?.let(allGaps::add)
         val finalizedReports = applyCrossJarPass(analyzed, divergence.collidingUnitIds, allGaps)
@@ -199,25 +212,37 @@ internal object XrayArtifactAnalyzer {
         )
     }
 
+    private fun analyzeUnits(
+        units: List<XrayArtifactLoader.LoadedArtifactUnit>,
+        pinnedTarget: Int?,
+        options: DependencyXrayOptions,
+        jdkIndex: JdkRuntimeIndex,
+        sinkCatalog: SinkCatalogTable,
+    ): List<AnalyzedUnitOutcome> =
+        XrayParallelRunner.mapOrdered(units, options.parallelism) { unit ->
+            analyzeUnit(unit, pinnedTarget, options.maxWitnessesPerCategory, jdkIndex, sinkCatalog)
+        }
+
     private fun analyzeUnit(
         unit: XrayArtifactLoader.LoadedArtifactUnit,
         pinnedTarget: Int?,
         maxWitnesses: Int,
         jdkIndex: JdkRuntimeIndex,
         sinkCatalog: SinkCatalogTable,
-        allGaps: MutableList<XrayGuaranteeGap>,
-    ): AnalyzedEntry {
+    ): AnalyzedUnitOutcome {
         val acc = ArtifactAccumulator(unit, maxWitnesses)
         for ((tagPrefix, sliceUniverse) in selectSlices(unit, pinnedTarget)) analyzeSlice(sliceUniverse, tagPrefix, jdkIndex, sinkCatalog, acc)
         val riskFlags = computeRiskFlags(unit, acc)
         val unitGaps = buildUnitGaps(unit, riskFlags, acc)
-        allGaps.addAll(unitGaps)
         val bundledNative =
             unit.universe.nativeLibraryEntries
                 .map { it.entryPath }
                 .sorted()
         val isHighImpact = acc.effects.any { it in highImpactEffects } || acc.readsFullEnv || acc.hasDynamicEnv || bundledNative.isNotEmpty()
-        return AnalyzedEntry(buildArtifactReport(unit, acc, riskFlags, unitGaps, bundledNative), acc.ownedClasses, acc.externalClassRefs, isHighImpact)
+        return AnalyzedUnitOutcome(
+            entry = AnalyzedEntry(buildArtifactReport(unit, acc, riskFlags, unitGaps, bundledNative), acc.ownedClasses, acc.externalClassRefs, isHighImpact),
+            gaps = unitGaps,
+        )
     }
 
     private fun selectSlices(

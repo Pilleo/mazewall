@@ -110,6 +110,27 @@ internal object IoBoundaryCompanionInspection {
         observationRecorder: dev.mazewall.kernelhound.internal.sbob.TestObservationRecorder? = null,
         block: () -> T,
     ): T {
+        val observed = executeObservedInternal(spec, observationRecorder, block)
+        observed.report.assertClean()
+        return observed.value
+    }
+
+    internal fun <T> executeObserved(
+        spec: IoBoundarySpec,
+        observationRecorder: dev.mazewall.kernelhound.internal.sbob.TestObservationRecorder? = null,
+        block: () -> T,
+    ): dev.mazewall.kernelhound.api.IoBoundaryReport<T> = executeObservedInternal(spec, observationRecorder, block).report
+
+    private class ObservedOutcome<T>(
+        val value: T,
+        val report: dev.mazewall.kernelhound.api.IoBoundaryReport<T>,
+    )
+
+    private fun <T> executeObservedInternal(
+        spec: IoBoundarySpec,
+        observationRecorder: dev.mazewall.kernelhound.internal.sbob.TestObservationRecorder? = null,
+        block: () -> T,
+    ): ObservedOutcome<T> {
         val classifierConfig = FdClassifierConfig(spec.dbPorts, spec.dbUnixPrefixes)
         val afterClose = AtomicBoolean(false)
         val startNanos = AtomicLong(0L)
@@ -129,19 +150,42 @@ internal object IoBoundaryCompanionInspection {
             val handler = createHandler(scopeId, classifierConfig, evaluator, spec, startNanos, afterClose, closeNanos)
             try {
                 val outcome = runWithSnapshots(spec, handler, afterClose, startNanos, closeNanos, block)
+                val leakedFds = if (spec.forbidFdLeaks) outcome.afterFds - outcome.beforeFds else emptySet()
+                val leakedMeta =
+                    if (leakedFds.isNotEmpty()) {
+                        TestProfilerRuntime.inspectLeakedDescriptors(leakedFds, classifierConfig)
+                    } else {
+                        emptyMap()
+                    }
+                val leakedThreads =
+                    if (spec.forbidThreadLeaks) {
+                        ThreadLeakSnapshot.findLeakedThreads(
+                            beforeIds = outcome.beforeThreadIds,
+                            nonDaemonOnly = spec.forbidNonDaemonThreadLeaksOnly,
+                            excludeRegex = spec.ignoredLeakedThreadNameRegex,
+                        )
+                    } else {
+                        emptyList()
+                    }
                 val tcpAccounting = finishTcpScope(layer1Handle, spec.dbPorts)
                 evaluator.finalizeScope(
                     tcpBytesDelta = tcpAccounting.bytesDelta,
                     beforeDescriptors = outcome.beforeFds,
                     afterDescriptors = outcome.afterFds,
                     unmeasurableByteReasons = tcpAccounting.unmeasurableReasons,
+                    leakedFdMetadata = leakedMeta,
+                    leakedThreads = leakedThreads,
                 )
-                val recorded = evaluator.violations()
-                if (recorded.isNotEmpty()) {
-                    throw dev.mazewall.kernelhound.api
-                        .MazewallAssertionError(spec.scopeName, recorded)
-                }
-                outcome.value
+                ObservedOutcome(
+                    value = outcome.value,
+                    report =
+                        dev.mazewall.kernelhound.api.IoBoundaryReport(
+                            scopeName = spec.scopeName,
+                            value = outcome.value,
+                            violations = evaluator.violations(),
+                            isSkipped = false,
+                        ),
+                )
             } finally {
                 if (layer1Handle != null) {
                     InternalSnapshotGuard.guarded { layer1Handle.abort() }
@@ -154,6 +198,7 @@ internal object IoBoundaryCompanionInspection {
         val value: T,
         val beforeFds: Set<DescriptorKey>,
         val afterFds: Set<DescriptorKey>,
+        val beforeThreadIds: Set<Long>,
     )
 
     private fun <T> runWithSnapshots(
@@ -167,6 +212,12 @@ internal object IoBoundaryCompanionInspection {
         val beforeFds =
             if (spec.forbidFdLeaks) {
                 TestProfilerRuntime.snapshotLiveDescriptors(ensureSession = true)
+            } else {
+                emptySet()
+            }
+        val beforeThreadIds =
+            if (spec.forbidThreadLeaks) {
+                ThreadLeakSnapshot.captureThreadIds()
             } else {
                 emptySet()
             }
@@ -188,7 +239,7 @@ internal object IoBoundaryCompanionInspection {
                 }
             }
         val afterFds = if (spec.forbidFdLeaks) TestProfilerRuntime.snapshotLiveDescriptors() else emptySet()
-        return ScopeRunOutcome(value, beforeFds, afterFds)
+        return ScopeRunOutcome(value, beforeFds, afterFds, beforeThreadIds)
     }
 
     internal fun inspectAndEvaluate(

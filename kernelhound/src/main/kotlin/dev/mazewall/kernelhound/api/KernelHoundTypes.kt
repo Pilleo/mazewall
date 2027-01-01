@@ -31,6 +31,7 @@ public enum class ViolationRule {
     ORPHANED_ASYNC_IO,
     ORPHANED_SUBPROCESS,
     FD_LEAK_DETECTED,
+    THREAD_LEAK_DETECTED,
     BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD,
     BLOCKING_SOCKET_ON_NONBLOCKING_THREAD,
     BLOCKING_SLEEP_ON_NONBLOCKING_THREAD,
@@ -323,4 +324,37 @@ public class BarrierTimeoutException internal constructor(
 public fun interface IntThrowingConsumer {
     @Throws(Exception::class)
     public fun accept(workerIndex: Int)
+}
+
+/**
+ * Immutable observation result returned by [KernelHound.observeIoBoundary] and
+ * [KernelHound.observeIoBoundaryVoid].
+ *
+ * When [isSkipped] is `true`, [value] is `null` and [violations] is empty because the platform
+ * gate skipped execution under [OnUnsupportedPlatform].
+ */
+public class IoBoundaryReport<out T> internal constructor(
+    public val scopeName: String,
+    public val value: T?,
+    violations: List<KernelViolation>,
+    public val isSkipped: Boolean = false,
+) {
+    /** Immutable snapshot of violations captured during the scope (and orphan window, if enabled). */
+    public val violations: List<KernelViolation> = java.util.List.copyOf(violations)
+
+    /** Returns `true` when zero violations were captured. */
+    public val isClean: Boolean get() = violations.isEmpty()
+
+    /** Returns `true` when at least one captured violation matches [rule]. */
+    public fun hasRule(rule: ViolationRule): Boolean = violations.any { it.rule == rule }
+
+    /** Returns all captured violations matching [rule] in recording order. */
+    public fun violationsFor(rule: ViolationRule): List<KernelViolation> = violations.filter { it.rule == rule }
+
+    /** Throws [MazewallAssertionError] if any violations were captured. */
+    public fun assertClean() {
+        if (violations.isNotEmpty()) {
+            throw MazewallAssertionError(scopeName, violations)
+        }
+    }
 }

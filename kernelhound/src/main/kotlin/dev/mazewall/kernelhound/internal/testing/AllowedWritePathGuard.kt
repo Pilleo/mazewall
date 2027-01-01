@@ -27,20 +27,23 @@ internal sealed interface SymlinkProbe {
 
 /**
  * Resolves existing parent directory symlinks and, when the syscall dereferences the leaf,
- * leaf/chained/dangling symlinks for write-intent path operands matching
- * `allowedReadWritePathPrefixes`.
+ * leaf/chained/dangling symlinks for path operands matching allowed path prefixes.
  *
  * Never dereferences leaf symlinks on non-following syscalls (`unlink*`, `rename*`, `lchown`,
- * `mkdir*`, `rmdir`, `link`, `symlink*` linkpath, `open*` with `O_NOFOLLOW`, `fchmodat2`/`fchownat`
- * with `AT_SYMLINK_NOFOLLOW`, `linkat` without `AT_SYMLINK_FOLLOW`) unless a trailing slash forces
- * kernel directory resolution. Fails closed on symlink loops, unreadable symlink errors, and
- * non-ENOENT/non-NotLink failures.
+ * `mkdir*`, `rmdir`, `link`, `symlink*` linkpath, `open*` with `O_NOFOLLOW`,
+ * `fchmodat2`/`fchownat`/`newfstatat`/`statx` with `AT_SYMLINK_NOFOLLOW`, `linkat` without
+ * `AT_SYMLINK_FOLLOW`) unless a trailing slash forces kernel directory resolution. Fails closed
+ * on symlink loops, unreadable symlink errors, and non-ENOENT/non-NotLink failures.
  */
 internal object AllowedWritePathGuard {
     private const val MAX_SYMLINK_HOPS = 16
+    private const val STATX_FLAGS_ARG_INDEX = 2
     private const val FCHMODAT2_FLAGS_ARG_INDEX = 3
+    private const val FSTATAT_FLAGS_ARG_INDEX = 3
     private const val FCHOWNAT_FLAGS_ARG_INDEX = 4
     private const val LINKAT_FLAGS_ARG_INDEX = 4
+    private const val AT_NO_AUTOMOUNT: Int = 0x800
+    private const val AT_STATX_SYNC_TYPE: Int = 0x6000
     internal const val AT_SYMLINK_FOLLOW: Int = 0x400
     private val REPEATED_SLASHES: Regex = Regex("/+")
 
@@ -79,6 +82,8 @@ internal object AllowedWritePathGuard {
             when (syscall) {
                 Syscall.FCHMODAT2 -> FCHMODAT2_FLAGS_ARG_INDEX to noFollow
                 Syscall.FCHOWNAT -> FCHOWNAT_FLAGS_ARG_INDEX to (noFollow or emptyPath)
+                Syscall.FSTATAT -> FSTATAT_FLAGS_ARG_INDEX to (noFollow or emptyPath or AT_NO_AUTOMOUNT)
+                Syscall.STATX -> STATX_FLAGS_ARG_INDEX to (noFollow or emptyPath or AT_NO_AUTOMOUNT or AT_STATX_SYNC_TYPE)
                 else -> return false
             }
         val flags = args.getOrElse(flagIdx) { 0L }.toInt()
@@ -120,7 +125,8 @@ internal object AllowedWritePathGuard {
                 !hasNoFollow
             }
             in ALWAYS_FOLLOWING_PRIMARY_SYSCALLS -> true
-            Syscall.FCHMODAT2, Syscall.FCHOWNAT -> !obs.eventMeta.effectMeta.hasAtSymlinkNoFollowFlag
+            Syscall.FCHMODAT2, Syscall.FCHOWNAT, Syscall.FSTATAT, Syscall.STATX ->
+                !obs.eventMeta.effectMeta.hasAtSymlinkNoFollowFlag
             Syscall.LINKAT -> obs.eventMeta.effectMeta.hasAtSymlinkFollowFlag
             in NON_FOLLOWING_PRIMARY_SYSCALLS -> false
             else -> true

@@ -395,6 +395,22 @@ private fun prewarmIoDiskAndEffectRules(
     val _ = FdFlagProbe.Flags(0)
     val _ = FdFlagProbe.Error(0)
     val _ = ViolationDiagnostics.remediationHint(ViolationRule.FORBID_DISK_WRITE)
+    prewarmErgonomicsAndOracles()
+}
+
+private fun prewarmErgonomicsAndOracles() {
+    val _ = ViolationDiagnostics.remediationHint(ViolationRule.THREAD_LEAK_DETECTED)
+    val _ = JdkRuntimeMetadataPaths.isExemptRead("/etc/java-25-openjdk/net.properties")
+    val _ = PathEscapeMemoKey("/opt/prewarm-ro/file", isSecondaryPath = false, readWriteOnly = false)
+    val _ = ThreadLeakSnapshot.isBuiltInHousekeeping("Common-Cleaner")
+    val _ = LeakedThreadInfo(0L, "prewarm", isDaemon = false, state = Thread.State.RUNNABLE, stackTrace = emptyList())
+    val _ = FdOriginTracker().lookup(DescriptorKey(0, 0L, 0L, null))
+    val _ = dev.mazewall.kernelhound.api.SyscallMatchers
+        .socketReadFromStack(PREWARM_DB_PORT, "dev.mazewall.Prewarm")
+    val _ = dev.mazewall.kernelhound.api.SyscallMatchers
+        .fsyncFromStack("dev.mazewall.Prewarm")
+    val _ = dev.mazewall.kernelhound.api.SyscallMatchers
+        .renameFromStack("dev.mazewall.Prewarm")
 }
 
 private fun prewarmIoHandlerSyscalls(
@@ -493,6 +509,8 @@ private fun prewarmAllowedWritePathGuard(corr: TaskCorrelation) {
             eventMeta = IoEventMeta(effectMeta = IoEffectMeta(openFlags = 0L)),
         )
     val _ = AllowedWritePathGuard.hasAtSymlinkNoFollowFlag(Syscall.FCHOWNAT, LongArray(TestSupervisorProtocol.SYSCALL_ARGS_COUNT))
+    val _ = AllowedWritePathGuard.hasAtSymlinkNoFollowFlag(Syscall.FSTATAT, LongArray(TestSupervisorProtocol.SYSCALL_ARGS_COUNT))
+    val _ = AllowedWritePathGuard.hasAtSymlinkNoFollowFlag(Syscall.STATX, LongArray(TestSupervisorProtocol.SYSCALL_ARGS_COUNT))
     val _ = AllowedWritePathGuard.hasAtSymlinkFollowFlag(Syscall.LINKAT, LongArray(TestSupervisorProtocol.SYSCALL_ARGS_COUNT))
     val _ = AllowedWritePathGuard.followsLeafSymlink(rwObs, isSecondaryPath = false)
     val _ = AllowedWritePathGuard.escapesAllowedPrefixes("/opt/prewarm-rw/file", listOf("/opt/prewarm-rw"), followLeaf = true)

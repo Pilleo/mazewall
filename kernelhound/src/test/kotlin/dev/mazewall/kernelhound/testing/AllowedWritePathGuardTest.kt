@@ -306,10 +306,20 @@ class AllowedWritePathGuardTest {
         assertNotNull(forbiddenPath)
         assertTrue(forbiddenPath!!.contains("symlink escapes allowedReadWritePathPrefixes"))
 
-        // Read-only lookup on allowed prefix stays permitted
-        assertNull(
+        // Read-only lookup through escaping symlink now fails closed; in-directory symlink stays permitted
+        val readEscape =
             IoBoundaryDiskFilter.findForbiddenPath(
                 openEscape,
+                writeLike = false,
+                spec = writeOnlySpec,
+                allowedReadOnlyPrefixes = emptyList(),
+                allowedReadWritePrefixes = allowed,
+            )
+        assertNotNull(readEscape)
+        assertTrue(readEscape!!.contains("symlink escapes allowed read path prefixes"))
+        assertNull(
+            IoBoundaryDiskFilter.findForbiddenPath(
+                obs(Syscall.OPENAT, inDirLink.toString(), openFlags = 0L),
                 writeLike = false,
                 spec = writeOnlySpec,
                 allowedReadOnlyPrefixes = emptyList(),

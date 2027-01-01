@@ -255,7 +255,8 @@ internal object IoBoundaryEffectRules {
         captureObservations: Boolean,
     ): Pair<Long?, Boolean> {
         val needsNoFollowCheck =
-            spec.allowedReadWritePathPrefixes.isNotEmpty() && (spec.forbidDiskWritesOnly || spec.forbidDiskIo)
+            (spec.allowedReadWritePathPrefixes.isNotEmpty() && (spec.forbidDiskWritesOnly || spec.forbidDiskIo)) ||
+                (spec.allowedReadOnlyPathPrefixes.isNotEmpty() && spec.forbidDiskIo)
         val shouldRead = captureObservations || spec.allowedGrantedDescriptors.isNotEmpty() || needsNoFollowCheck
         if (!shouldRead || ctx.syscall !in NATIVE_LIB_OPEN_SYSCALLS) return null to false
         val flags =
@@ -289,10 +290,11 @@ internal object IoBoundaryEffectRules {
         roles: List<ResolvedFdRole>,
         writeLike: Boolean,
         spec: IoBoundarySpec,
+        escapeMemo: MutableMap<PathEscapeMemoKey, Boolean>? = null,
     ): List<EffectViolation> {
         val out = ArrayList<EffectViolation>()
         if (spec.forbidDiskWritesOnly) {
-            evaluateDiskWrite(obs, roles, writeLike, spec.allowedReadWritePathPrefixes.toList())?.let(out::add)
+            evaluateDiskWrite(obs, roles, writeLike, spec.allowedReadWritePathPrefixes.toList(), escapeMemo)?.let(out::add)
         }
         if (spec.forbidProcessExec && obs.syscall in ZeroCopySyscallInspector.PROCESS_EXEC_SYSCALLS) {
             val target = obs.pathOperand ?: "<unreadable-path>"
@@ -373,11 +375,12 @@ internal object IoBoundaryEffectRules {
         roles: List<ResolvedFdRole>,
         writeLike: Boolean,
         allowedReadWritePrefixes: List<String>,
+        escapeMemo: MutableMap<PathEscapeMemoKey, Boolean>?,
     ): EffectViolation? =
         when {
             obs.syscall == Syscall.MMAP -> evaluateDiskWriteMmap(obs, allowedReadWritePrefixes)
             obs.syscall in ZeroCopySyscallInspector.PATH_DISK_SYSCALLS && writeLike ->
-                findWrittenDiskPath(obs, allowedReadWritePrefixes)?.let {
+                findWrittenDiskPath(obs, allowedReadWritePrefixes, escapeMemo)?.let {
                     EffectViolation(ViolationRule.FORBID_DISK_WRITE, "Disk write via ${obs.syscall.linuxName} on $it")
                 }
             obs.syscall in ZeroCopySyscallInspector.FD_DISK_SYSCALLS ->
@@ -430,11 +433,12 @@ internal object IoBoundaryEffectRules {
     private fun findWrittenDiskPath(
         obs: IoSyscallObservation,
         allowedReadWritePrefixes: List<String>,
+        escapeMemo: MutableMap<PathEscapeMemoKey, Boolean>?,
     ): String? {
         val secondary = IoBoundaryDiskFilter.effectiveSecondaryDiskPath(obs.syscall, obs.pathOperand, obs.secondaryPathOperand)
         val primaryViolation =
             if (isDiskFileKind(FdDescriptorTable.classifyFilePath(obs.pathOperand))) {
-                IoBoundaryDiskFilter.checkReadWriteEscapeOrNull(obs, obs.pathOperand, false, allowedReadWritePrefixes)
+                IoBoundaryDiskFilter.checkReadWriteEscapeOrNull(obs, obs.pathOperand, false, allowedReadWritePrefixes, escapeMemo = escapeMemo)
             } else {
                 null
             }
@@ -442,7 +446,14 @@ internal object IoBoundaryEffectRules {
             primaryViolation != null -> primaryViolation
             obs.syscall in ZeroCopySyscallInspector.DUAL_PATH_DISK_SYSCALLS && obs.secondaryPathOperand == null -> "<unreadable-path>"
             secondary != null && isDiskFileKind(FdDescriptorTable.classifyFilePath(secondary)) ->
-                IoBoundaryDiskFilter.checkReadWriteEscapeOrNull(obs, secondary, true, allowedReadWritePrefixes, obs.secondaryPathOperand ?: secondary)
+                IoBoundaryDiskFilter.checkReadWriteEscapeOrNull(
+                    obs,
+                    secondary,
+                    true,
+                    allowedReadWritePrefixes,
+                    obs.secondaryPathOperand ?: secondary,
+                    escapeMemo = escapeMemo,
+                )
             else -> null
         }
     }
@@ -735,41 +746,25 @@ private fun formatFamily(domain: SocketFamily): String =
         is SocketFamily.Unknown -> "family=${domain.rawFamily}"
     }
 
-private fun computeJavaHomeRoots(): List<String> {
-    val raw = System.getProperty("java.home")?.takeIf { it.isNotBlank() } ?: return emptyList()
-    val roots = LinkedHashSet<String>()
+private fun resolvePathVariants(raw: String): List<String> =
     try {
         val path = Path.of(raw)
-        roots.add(path.toAbsolutePath().normalize().toString())
-        try {
-            roots.add(path.toRealPath().toString())
+        val real = try {
+            path.toRealPath().toString()
         } catch (_: IOException) {
-            // Keep normalized java.home path if realpath resolution fails.
+            null
         }
+        listOfNotNull(path.toAbsolutePath().normalize().toString(), real)
     } catch (_: InvalidPathException) {
-        return emptyList()
+        emptyList()
     }
-    return roots.toList()
+
+private fun computeJavaHomeRoots(): List<String> {
+    val raw = System.getProperty("java.home")?.takeIf { it.isNotBlank() } ?: return emptyList()
+    return resolvePathVariants(raw).distinct()
 }
 
-private fun computeJdkJspawnhelperPaths(javaHomeRoots: List<String>): Set<String> {
-    val out = LinkedHashSet<String>()
-    for (root in javaHomeRoots) {
-        val candidate = "$root/lib/jspawnhelper"
-        try {
-            val path = Path.of(candidate)
-            out.add(path.toAbsolutePath().normalize().toString())
-            try {
-                out.add(path.toRealPath().toString())
-            } catch (_: IOException) {
-                // Keep normalized jspawnhelper path if realpath resolution fails.
-            }
-        } catch (_: InvalidPathException) {
-            // Skip invalid candidate path.
-        }
-    }
-    return out.toSet()
-}
+private fun computeJdkJspawnhelperPaths(javaHomeRoots: List<String>): Set<String> = javaHomeRoots.flatMapTo(LinkedHashSet()) { root -> resolvePathVariants("$root/lib/jspawnhelper") }
 
 private fun resolveExecFdLeaks(
     input: IoBoundaryEffectRules.ObservationBuildContext,

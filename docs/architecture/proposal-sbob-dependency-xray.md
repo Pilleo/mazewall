@@ -1,7 +1,7 @@
 ---
 status: proposal
 owner_packages: ["dev.mazewall.sbob.core", "dev.mazewall.sbob.cli", "dev.mazewall.sbob.gradle"]
-last_verified: 2026-12-29
+last_verified: 2027-01-01
 ---
 
 # SBoB Offline Dependency & Container Image X-Ray (`sbob xray`) — Design Specification
@@ -154,7 +154,7 @@ Pointing `sbob xray` at any ready Docker/OCI container image, unpacked rootfs, f
   - `analyzerVersion: String? = null`, `catalogSha256: String? = null`, `appPackagePrefixes: List<String> = emptyList()` (with 6-arg and 8-arg binary-compat secondary constructors; `analyzerVersion` sourced from build-time `dev/mazewall/sbob/core/sbob-core-version.properties` via `SbobAnalyzerVersion`, fallback `implementationVersion` -> `"unknown"`; `catalogSha256` from `SinkCatalogTable.catalogSha256` over raw `jdk-sink-catalog.tsv` bytes or the composite digest when `--extra-sinks` is provided)
   - `render(format: XrayOutputFormat): String` (`toText()`, `toMarkdown()`, `toJson()`, `toHtml()`)
   - `enforcementReadiness(): XrayEnforcementReadiness` (pure derived, zero cached mutable state)
-- **`DependencyXrayOptions`:** Adds trailing `entryClass: String? = null`, `appPackagePrefixes: List<String> = emptyList()`, and `extraSinksPaths: List<Path> = emptyList()` (preserving the 4-arg binary-compat constructor).
+- **`DependencyXrayOptions`:** Adds trailing `entryClass: String? = null`, `appPackagePrefixes: List<String> = emptyList()`, `extraSinksPaths: List<Path> = emptyList()`, and `parallelism: Int = DEFAULT_PARALLELISM` (`0` = auto-bounded `min(4, availableProcessors)`, negative rejected with `ERR_INVALID_CONFIGURATION`; preserves 4-arg and 7-arg binary-compat constructors). `XrayArtifactAnalyzer.analyzeUnits` executes pure per-unit analysis inline for `< 4` units or `workers == 1`, otherwise across a bounded daemon fixed thread pool collecting `Future` results in original input index order for byte-identical deterministic output.
 - **Multi-path scanning (`DependencyXrayScanner.scanFiles` / `XrayArtifactLoader.loadFromPaths`):** Accepts an explicit `Collection<Path>` of JAR/WAR files and loose class directories (e.g., Gradle classpaths) in deterministic sorted order with canonical deduplication and symlink/ZIP hygiene checks, without temp-dir copying.
 - **Sanitization hardening (`MarkdownSanitizer`):** Strips ANSI OSC/CSI/ESC sequences *before* `sanitizeInlineText` / `sanitizeMd` / `mdCode` / `sanitizeTerminal` and removes Unicode BiDi controls (`U+061C`, `U+200E..U+200F`, `U+202A..U+202E`, `U+2066..U+2069`) while mapping C0/DEL/C1 to `' '`. Applied across X-Ray text/Markdown, `SbobExplanation.toText()`, `SbobIoSurface.appendText()`, and SARIF messages.
 - **Per-Process Enforcement Readiness (`dev.mazewall.sbob.core.EnforcementReadinessModels.kt`, `internal object EnforcementReadinessAnalyzer`):**

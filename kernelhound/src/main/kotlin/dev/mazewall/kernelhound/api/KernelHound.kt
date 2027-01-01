@@ -292,6 +292,39 @@ public object KernelHound {
         }
 
     /**
+     * Non-throwing observation counterpart to [assertIoBoundaryValue]: captures boundary violations
+     * into an [IoBoundaryReport] instead of throwing [MazewallAssertionError].
+     *
+     * Exceptions thrown by [block] itself still propagate normally. Returns a skipped report
+     * (`isSkipped = true`, `value = null`) only if skipped via [OnUnsupportedPlatform] without
+     * `org.opentest4j` on the classpath.
+     */
+    @JvmStatic
+    @Throws(Exception::class)
+    public fun <T> observeIoBoundary(
+        spec: IoBoundarySpec,
+        block: Callable<T>,
+    ): IoBoundaryReport<T> =
+        if (!TestProfilerRuntime.checkPlatformGate(spec.onUnsupportedPlatform)) {
+            IoBoundaryReport(spec.scopeName, value = null, violations = emptyList(), isSkipped = true)
+        } else if (spec.maxDbBytesTransferred != null && !TestProfilerRuntime.checkLayer1ByteBudgetGate(spec.onUnsupportedPlatform)) {
+            IoBoundaryReport(spec.scopeName, value = null, violations = emptyList(), isSkipped = true)
+        } else {
+            IoBoundaryEvaluator.executeObserved(spec) { block.call() }
+        }
+
+    /** Void counterpart to [observeIoBoundary]. */
+    @JvmStatic
+    @Throws(Exception::class)
+    public fun observeIoBoundaryVoid(
+        spec: IoBoundarySpec,
+        block: ThrowingRunnable,
+    ): IoBoundaryReport<Unit> =
+        observeIoBoundary(spec) {
+            block.run()
+        }
+
+    /**
      * Opens a non-lexical I/O boundary verification window suitable for `@BeforeEach` / `@AfterEach`
      * lifecycles. Close on the opener thread in strict LIFO order via [IoBoundaryHandle.end] or
      * [IoBoundaryHandle.abort] (or Java `try-with-resources`).

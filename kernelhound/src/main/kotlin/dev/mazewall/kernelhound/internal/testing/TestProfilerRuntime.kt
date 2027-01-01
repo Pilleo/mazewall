@@ -33,6 +33,7 @@ internal object TestProfilerRuntime {
     const val RULE_BARRIER: Int = 1 shl 2
     const val RULE_CONTENTION: Int = 1 shl 3
     const val RULE_BARRIER_OPEN: Int = 1 shl 4
+    const val RULE_BARRIER_READ: Int = 1 shl 5
 
     internal const val ALLOW_BPF_ONLY_DAEMON_PROP: String = "mazewall.testing.allowBpfOnlyDaemonWithoutLandlock"
 
@@ -325,6 +326,25 @@ internal object TestProfilerRuntime {
         return InternalSnapshotGuard.guarded {
             val table = session?.fdTable ?: FdDescriptorTable(LinuxNative.snapshot())
             table.snapshotLiveDescriptors()
+        }
+    }
+
+    fun inspectLeakedDescriptors(
+        leaked: Set<DescriptorKey>,
+        classifierConfig: FdClassifierConfig,
+    ): Map<DescriptorKey, dev.mazewall.kernelhound.api.ObservedFdMetadata> {
+        if (leaked.isEmpty()) return emptyMap()
+        val session = sessionRef.get()
+        return InternalSnapshotGuard.guarded {
+            val table = session?.fdTable ?: FdDescriptorTable(LinuxNative.snapshot())
+            val out = HashMap<DescriptorKey, dev.mazewall.kernelhound.api.ObservedFdMetadata>(leaked.size)
+            for (key in leaked) {
+                val meta = table.inspectMetadata(key.fd, classifierConfig)
+                if (meta != null && meta.device == key.dev && meta.inode == key.ino) {
+                    out[key] = meta
+                }
+            }
+            out
         }
     }
 

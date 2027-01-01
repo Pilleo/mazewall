@@ -31,6 +31,8 @@ internal class IoBoundaryEvaluator(
 ) {
     private val allowedReadOnlyPrefixList: List<String> = spec.allowedReadOnlyPathPrefixes.toList()
     private val allowedReadWritePrefixList: List<String> = spec.allowedReadWritePathPrefixes.toList()
+    private val combinedReadPrefixList: List<String> = (allowedReadOnlyPrefixList + allowedReadWritePrefixList).distinct()
+    private val fdOriginTracker: FdOriginTracker? = if (spec.forbidFdLeaks) FdOriginTracker() else null
     private val socketStates = ConcurrentHashMap<Long, IoSocketState>()
     private val touchedFds = ConcurrentHashMap.newKeySet<Long>()
     private val committedDbSocketKeys = ConcurrentHashMap.newKeySet<Long>()
@@ -46,19 +48,14 @@ internal class IoBoundaryEvaluator(
         }
         if (!obs.isScopeAffiliated) return
         observationRecorder?.record(obs)
-        if (fdKeys.isNotEmpty()) {
-            if (obs.eventMeta.notifId > 0L) {
-                pendingState(obs.eventMeta.notifId).touchedFdKeys.addAll(fdKeys)
-            } else {
-                touchedFds.addAll(fdKeys)
-            }
-        }
+        recordScopedSyscallState(obs, roles, fdKeys)
         val writeLike = isObsWriteLike(obs)
+        val escapeMemo = createEscapeMemoIfNeeded()
         evaluateDns(obs, roles)
         evaluateExternalNetwork(obs, roles)
-        evaluateDiskIo(obs, roles, writeLike)
+        evaluateDiskIo(obs, roles, writeLike, escapeMemo)
         evaluateMmap(obs, roles, writeLike)
-        for (effect in IoBoundaryEffectRules.evaluate(obs, roles, writeLike, spec)) {
+        for (effect in IoBoundaryEffectRules.evaluate(obs, roles, writeLike, spec, escapeMemo)) {
             recordViolation(obs, effect.rule, effect.detail, effect.fdMetaOverride ?: obs.fdMeta)
         }
         for (role in roles) {
@@ -67,6 +64,28 @@ internal class IoBoundaryEvaluator(
             }
         }
     }
+
+    private fun recordScopedSyscallState(
+        obs: IoSyscallObservation,
+        roles: List<ResolvedFdRole>,
+        fdKeys: List<Long>,
+    ) {
+        val notifId = obs.eventMeta.notifId
+        if (fdKeys.isNotEmpty()) {
+            if (notifId > 0L) pendingState(notifId).touchedFdKeys.addAll(fdKeys) else touchedFds.addAll(fdKeys)
+        }
+        val stagedOrigins = fdOriginTracker?.captureIfNew(obs, roles).orEmpty()
+        if (stagedOrigins.isNotEmpty()) {
+            if (notifId > 0L) pendingState(notifId).fdOrigins.addAll(stagedOrigins) else fdOriginTracker?.commit(stagedOrigins)
+        }
+    }
+
+    private fun createEscapeMemoIfNeeded(): MutableMap<PathEscapeMemoKey, Boolean>? =
+        if (allowedReadOnlyPrefixList.isNotEmpty() || allowedReadWritePrefixList.isNotEmpty()) {
+            HashMap()
+        } else {
+            null
+        }
 
     private fun resolvedFdRoles(obs: IoSyscallObservation): List<ResolvedFdRole> =
         obs.zeroCopyFds
@@ -161,6 +180,9 @@ internal class IoBoundaryEvaluator(
         if (valid) {
             touchedFds.addAll(staged.touchedFdKeys)
             violations.addAll(staged.violations)
+            if (!abortedByFault && staged.fdOrigins.isNotEmpty()) {
+                fdOriginTracker?.commit(staged.fdOrigins)
+            }
         }
     }
 
@@ -193,6 +215,8 @@ internal class IoBoundaryEvaluator(
         beforeDescriptors: Set<DescriptorKey>,
         afterDescriptors: Set<DescriptorKey>,
         unmeasurableByteReasons: List<String> = emptyList(),
+        leakedFdMetadata: Map<DescriptorKey, ObservedFdMetadata> = emptyMap(),
+        leakedThreads: List<LeakedThreadInfo> = emptyList(),
     ) {
         val totalRt = totalDbRoundtrips()
         val rtLimit = spec.maxDbRoundtrips
@@ -215,7 +239,12 @@ internal class IoBoundaryEvaluator(
             }
         }
         if (spec.forbidFdLeaks) {
-            reportLeakedDescriptors(beforeDescriptors, afterDescriptors)
+            reportLeakedDescriptors(beforeDescriptors, afterDescriptors, leakedFdMetadata)
+        }
+        if (spec.forbidThreadLeaks) {
+            for (info in leakedThreads) {
+                violations.add(ThreadLeakSnapshot.buildLeakViolation(info, spec.scopeName))
+            }
         }
         if (spec.forbidOrphanedSubprocesses && descendantInspector != null) {
             for (orphan in descendantInspector.findLiveOrphans()) {
@@ -326,17 +355,20 @@ internal class IoBoundaryEvaluator(
         obs: IoSyscallObservation,
         roles: List<ResolvedFdRole>,
         writeLike: Boolean,
+        escapeMemo: MutableMap<PathEscapeMemoKey, Boolean>?,
     ) {
         if (!spec.forbidDiskIo) return
         if (isExemptDescendantRuntimeRead(obs, roles, writeLike)) return
         val hit =
             IoBoundaryDiskFilter.findDiskIoViolation(
-                obs,
-                roles,
-                writeLike,
-                spec,
-                allowedReadOnlyPrefixList,
-                allowedReadWritePrefixList,
+                obs = obs,
+                roles = roles,
+                writeLike = writeLike,
+                spec = spec,
+                allowedReadOnlyPrefixes = allowedReadOnlyPrefixList,
+                allowedReadWritePrefixes = allowedReadWritePrefixList,
+                escapeMemo = escapeMemo,
+                combinedReadPrefixes = combinedReadPrefixList,
             )
         if (hit != null) {
             recordViolation(obs, ViolationRule.FORBID_DISK_IO, hit.first, hit.second)
@@ -416,11 +448,17 @@ internal class IoBoundaryEvaluator(
     private fun reportLeakedDescriptors(
         before: Set<DescriptorKey>,
         after: Set<DescriptorKey>,
+        leakedFdMetadata: Map<DescriptorKey, ObservedFdMetadata>,
     ) {
         val leaked = after - before
+        val tracker = fdOriginTracker
         for (key in leaked) {
-            val desc = key.linkTarget ?: "ino=${key.ino}"
-            addSyntheticViolation(ViolationRule.FD_LEAK_DETECTED, "Descriptor fd=${key.fd} ($desc) remained open after scope closed")
+            if (tracker != null) {
+                violations.add(tracker.buildLeakViolation(key, leakedFdMetadata[key]))
+            } else {
+                val desc = key.linkTarget ?: "ino=${key.ino}"
+                addSyntheticViolation(ViolationRule.FD_LEAK_DETECTED, "Descriptor fd=${key.fd} ($desc) remained open after scope closed")
+            }
         }
     }
 
@@ -472,6 +510,7 @@ internal class IoBoundaryEvaluator(
         val violations: MutableList<KernelViolation> = CopyOnWriteArrayList(),
         val touchedFdKeys: MutableSet<Long> = ConcurrentHashMap.newKeySet(),
         val dbCommits: MutableMap<Long, PendingDbCommit> = ConcurrentHashMap(),
+        val fdOrigins: MutableList<StagedFdOrigin> = CopyOnWriteArrayList(),
     )
 
     internal companion object {
@@ -482,6 +521,12 @@ internal class IoBoundaryEvaluator(
             observationRecorder: TestObservationRecorder? = null,
             block: () -> T,
         ): T = IoBoundaryCompanionInspection.execute(spec, observationRecorder, block)
+
+        fun <T> executeObserved(
+            spec: IoBoundarySpec,
+            observationRecorder: TestObservationRecorder? = null,
+            block: () -> T,
+        ): dev.mazewall.kernelhound.api.IoBoundaryReport<T> = IoBoundaryCompanionInspection.executeObserved(spec, observationRecorder, block)
 
         internal fun openLayer1HandleIfNeeded(
             spec: IoBoundarySpec,
