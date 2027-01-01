@@ -203,6 +203,8 @@ internal object SyscallBarrierInspection {
                     isStackAwareMatcher = barrier.matcher is StackAwareSyscallMatcher,
                     observedCandidateSyscalls = snapshot.observedCandidateSyscalls,
                     ioUringSubmissionsObserved = snapshot.ioUringSubmissionsObserved,
+                    dotlessStackClassPrefix =
+                        (barrier.matcher as? StackAwareSyscallMatcher)?.stackClassPrefix?.takeIf { '.' !in it },
                 ),
         )
 

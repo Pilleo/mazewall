@@ -414,6 +414,12 @@ class PortalCapabilityBoundaryTest {
             assertThrows(IllegalArgumentException::class.java) {
                 PortalKernelHound.workerBoundarySpec(allowScratchDir = dirSymlink)
             }
+            val danglingDirSymlink = Files.createSymbolicLink(tempDir.resolve("dangling-scratch"), tempDir.resolve("absent-scratch"))
+            val danglingEx =
+                assertThrows(IllegalArgumentException::class.java) {
+                    PortalKernelHound.workerBoundarySpec(allowScratchDir = danglingDirSymlink)
+                }
+            assertTrue(danglingEx.message.orEmpty().contains("symlink", ignoreCase = true), danglingEx.message)
             assertThrows(IllegalArgumentException::class.java) {
                 PortalKernelHound.workerBoundarySpec(allowScratchDir = Path.of("/"))
             }

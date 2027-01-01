@@ -1,7 +1,7 @@
 ---
 status: active
 owner_packages: ["dev.mazewall.kernelhound.api", "dev.mazewall.kernelhound.internal.testing"]
-last_verified: 2026-12-30
+last_verified: 2027-01-01
 ---
 
 # Design Proposal: Kernel-Level Testing & Concurrency Profiler (`KernelHound`)
@@ -57,7 +57,7 @@ Standard `ProfilerSessionHandler` and `SeccompSessionHandler` process strictly o
 
 - **Folded Stack Formatting (`StackTraceFormatter`):** Classifies frames into `USER`, `FRAMEWORK` (Spring, Hikari, Hibernate, JDBC drivers, Netty, Reactor, Vert.x, Thymeleaf, Jakarta Servlet/Persistence/Transaction, Tomcat/Catalina/Coyote, Jetty), `JDK`, and `MAZEWALL` (preserving `dev.mazewall.*` `*Test`/`*IT` and `demo.*` as `USER` while keeping framework test classes such as `SpringBootTest` as `FRAMEWORK`), strips JDK 25 hidden/lambda `/0x...` suffixes when parsing JFR frames, keeps the index-0 syscall entry frame, folds contiguous non-`USER` runs with the top two distinct root packages, highlights `USER` frames with `> `, and falls back to raw top frames when no `USER` frames are present. Shared by `KernelHound` violations and `ScopedBillOfBehavior` JFR stacks (`JfrBackendImpl.MAX_FRAMES = 48` with null-safe `RecordedFrame.method`/`type`, hex `SO_COOKIE`).
 - **Actionable Violation Reports (`ViolationDiagnostics`):** Renders pure-ASCII reports with exhaustive per-`ViolationRule` remediation hints, `(at scope close)` headers (omitting synthetic `syscallNumber == -1` / `tid=0` fields), summary counts with a 10-violation display cap, owner/contender thread names on `CONCURRENT_FD_SHARING`, and `perWorker=[tid:count, ...]` breakdowns on `FUTEX_CONTENTION_BUDGET_EXCEEDED`.
-- **Barrier Arrival Timelines (`BarrierArrival`, `BarrierTimeoutException`):** Captures ordered per-party arrivals (`partyIndex`, `elapsedMillis`, `tid`, `threadName`, `isVirtualThread`, `syscallName`, `target`, `payloadSnippet`, `matchedFrame`), stale drops, and protocol-agnostic near-miss diagnostics (ASCII + hex prefix for non-printable/UTF-16BE bytes plus top `USER` frame origin). Distinguishes early block return from true timeout and prints targeted guidance for `io_uring` submissions, zero-syscall timeouts (`Lincheck`/`JCStress`), connection-pool starvation, payload TLS ciphertext (recommending `SyscallMatchers.socketWriteFromStack`), and stack-matcher prefix/wrapper mismatches.
+- **Barrier Arrival Timelines (`BarrierArrival`, `BarrierTimeoutException`):** Captures ordered per-party arrivals (`partyIndex`, `elapsedMillis`, `tid`, `threadName`, `isVirtualThread`, `syscallName`, `target`, `payloadSnippet`, `matchedFrame`), stale drops, and protocol-agnostic near-miss diagnostics (ASCII + hex prefix for non-printable/UTF-16BE bytes plus top `USER` frame origin). Distinguishes early block return from true timeout and prints targeted guidance for `io_uring` submissions, zero-syscall timeouts (`Lincheck`/`JCStress`), connection-pool starvation, payload TLS ciphertext (recommending `SyscallMatchers.socketWriteFromStack`), and stack-matcher prefix/wrapper mismatches (plus a package-qualifier hint when a dotless `classNamePrefix` misses near-miss candidates; `SyscallMatchers.*FromStack` and `stackFrameMatching` also provide `Class<*>` overloads).
 
 ### 2.4 Reliability, Fail-Closed Blind Spots & Tool Routing (v2)
 

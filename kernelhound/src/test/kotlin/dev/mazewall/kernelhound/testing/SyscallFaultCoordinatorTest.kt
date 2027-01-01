@@ -862,4 +862,53 @@ class SyscallFaultCoordinatorTest {
         assertEquals(NotifDecision.ContinueUnstaged, decisionShort)
         assertFalse(stackRequested)
     }
+
+    @Test
+    fun `FaultNotTriggeredException emits dotless classNamePrefix hint only when prefix has no dot and near-misses exist`() {
+        val realNative = LinuxNative.snapshot()
+        val selfTid = realNative.process.gettid().value
+        val payloadReader = PayloadMemoryReader(TraceeMemoryReader.captured(realNative))
+        val fds = FaultTestFdHarness().apply { setFile(fd = 77, ino = 770L, path = "/tmp/dotless-hint.bin") }
+        val config = FdClassifierConfig()
+
+        fun runNearMiss(prefix: String): String {
+            val fault = SyscallFault.create(SyscallMatchers.fileWriteFromStack(prefix), KernelFaultErrno.EIO)
+            val coord = SyscallFaultCoordinator(fault)
+            ActiveTaskRegistry.runInScope { scopeId ->
+                NativeArena.ofConfined().use { arena ->
+                    val buf = writeBytes(arena, "payload")
+                    SyscallFaultCoordinator.inspectAndDecide(
+                        makeCtx(101L, selfTid, Syscall.WRITE, longArrayOf(77L, buf.address(), 7L), fds.table, payloadReader),
+                        fault,
+                        coord,
+                        scopeId,
+                        config,
+                    )
+                }
+            }
+            val ex = org.junit.jupiter.api.Assertions.assertThrows(dev.mazewall.kernelhound.api.FaultNotTriggeredException::class.java) {
+                coord.resultOrThrow(Unit)
+            }
+            return ex.message.orEmpty()
+        }
+
+        try {
+            val dotlessMsg = runNearMiss("Compressor")
+            assertTrue(dotlessMsg.contains("has no package qualifier ('.')"), dotlessMsg)
+            assertTrue(dotlessMsg.contains("Class<?> overload"), dotlessMsg)
+
+            val qualifiedMsg = runNearMiss("com.example.Compressor")
+            assertFalse(qualifiedMsg.contains("has no package qualifier ('.')"), qualifiedMsg)
+
+            val zeroMissFault = SyscallFault.create(SyscallMatchers.fileWriteFromStack("Compressor"), KernelFaultErrno.EIO)
+            val zeroMissCoord = SyscallFaultCoordinator(zeroMissFault)
+            val zeroMissEx =
+                org.junit.jupiter.api.Assertions.assertThrows(dev.mazewall.kernelhound.api.FaultNotTriggeredException::class.java) {
+                    zeroMissCoord.resultOrThrow(Unit)
+                }
+            assertFalse(zeroMissEx.message.orEmpty().contains("has no package qualifier ('.')"), zeroMissEx.message)
+        } finally {
+            ActiveTaskRegistry.clearForTest()
+        }
+    }
 }

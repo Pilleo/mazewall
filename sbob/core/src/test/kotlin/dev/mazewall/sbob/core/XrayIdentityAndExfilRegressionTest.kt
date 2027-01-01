@@ -150,6 +150,103 @@ class XrayIdentityAndExfilRegressionTest {
     }
 
     @Test
+    fun `unrelocated single pom properties in umbrella-package uber jar is not misattributed`() {
+        val xalanJar = tempDir.resolve("xalan-2.7.3.jar")
+        writeJar(
+            xalanJar,
+            mapOf(
+                "META-INF/maven/org.apache.bcel/bcel/pom.properties" to pom("org.apache.bcel", "bcel", "6.7.0"),
+                "org/apache/xalan/processor/TransformerFactoryImpl.class" to benignClass("org/apache/xalan/processor/TransformerFactoryImpl"),
+                "org/apache/xalan/xsltc/trax/TransformerImpl.class" to benignClass("org/apache/xalan/xsltc/trax/TransformerImpl"),
+                "org/apache/bcel/classfile/JavaClass.class" to benignClass("org/apache/bcel/classfile/JavaClass"),
+                "org/apache/xml/dtm/DTM.class" to benignClass("org/apache/xml/dtm/DTM"),
+                "java_cup/runtime/Symbol.class" to benignClass("java_cup/runtime/Symbol"),
+            ),
+        )
+        val report = DependencyXrayScanner.scanJar(xalanJar)
+        val art = report.artifacts.single()
+        assertEquals("jar:xalan", art.id)
+        assertNull(art.version)
+        assertEquals(listOf("org.apache.bcel:bcel"), art.embeddedCoordinates)
+        val gap = report.guaranteeGaps.single { it.code == XrayGuaranteeGapCode.SHADED_OR_UNIDENTIFIED_ARTIFACT }
+        assertEquals("jar:xalan", gap.subject)
+
+        // Renamed legitimate JAR containing only the embedded coordinate's own classes still resolves cleanly.
+        val renamedJar = tempDir.resolve("renamed-dep-1.0.0.jar")
+        writeJar(
+            renamedJar,
+            mapOf(
+                "META-INF/maven/org.apache.bcel/bcel/pom.properties" to pom("org.apache.bcel", "bcel", "6.7.0"),
+                "org/apache/bcel/classfile/JavaClass.class" to benignClass("org/apache/bcel/classfile/JavaClass"),
+                "org/apache/bcel/generic/MethodGen.class" to benignClass("org/apache/bcel/generic/MethodGen"),
+            ),
+        )
+        val renamedReport = DependencyXrayScanner.scanJar(renamedJar)
+        val renamedArt = renamedReport.artifacts.single()
+        assertEquals("org.apache.bcel:bcel", renamedArt.id)
+        assertEquals("6.7.0", renamedArt.version)
+        assertTrue(renamedArt.embeddedCoordinates.isEmpty())
+        assertFalse(renamedReport.guaranteeGaps.any { it.code == XrayGuaranteeGapCode.SHADED_OR_UNIDENTIFIED_ARTIFACT })
+
+        // Umbrella-org prefixes ("apache") must not suppress unrelocated shadow detection via stem or Automatic-Module-Name.
+        val apacheXalanJar = tempDir.resolve("apache-xalan-2.7.3.jar")
+        writeJar(
+            apacheXalanJar,
+            mapOf(
+                "META-INF/maven/org.apache.bcel/bcel/pom.properties" to pom("org.apache.bcel", "bcel", "6.7.0"),
+                "org/apache/xalan/A.class" to benignClass("org/apache/xalan/A"),
+                "org/apache/xalan/B.class" to benignClass("org/apache/xalan/B"),
+                "org/apache/bcel/C.class" to benignClass("org/apache/bcel/C"),
+            ),
+        )
+        val apacheXalanReport = DependencyXrayScanner.scanJar(apacheXalanJar)
+        assertEquals("jar:apache-xalan", apacheXalanReport.artifacts.single().id)
+        assertTrue(apacheXalanReport.guaranteeGaps.any { it.code == XrayGuaranteeGapCode.SHADED_OR_UNIDENTIFIED_ARTIFACT })
+
+        val modXalanJar = tempDir.resolve("xalan-mod-2.7.3.jar")
+        writeJar(
+            modXalanJar,
+            mapOf(
+                "META-INF/MANIFEST.MF" to manifest("Automatic-Module-Name: org.apache.xalan\nImplementation-Version: 2.7.3\n"),
+                "META-INF/maven/org.apache.bcel/bcel/pom.properties" to pom("org.apache.bcel", "bcel", "6.7.0"),
+                "org/apache/xalan/A.class" to benignClass("org/apache/xalan/A"),
+                "org/apache/xalan/B.class" to benignClass("org/apache/xalan/B"),
+                "org/apache/bcel/C.class" to benignClass("org/apache/bcel/C"),
+            ),
+        )
+        val modXalanReport = DependencyXrayScanner.scanJar(modXalanJar)
+        assertEquals("module:org.apache.xalan", modXalanReport.artifacts.single().id)
+        assertTrue(modXalanReport.guaranteeGaps.any { it.code == XrayGuaranteeGapCode.SHADED_OR_UNIDENTIFIED_ARTIFACT })
+
+        // Legitimate renamed JARs with divergent packages (no co-located coord classes) must not false-positive.
+        val mvstoreJar = tempDir.resolve("mvstore-2.2.0.jar")
+        writeJar(
+            mvstoreJar,
+            mapOf(
+                "META-INF/maven/com.h2database/h2/pom.properties" to pom("com.h2database", "h2", "2.2.0"),
+                "org/h2/mvstore/MVStore.class" to benignClass("org/h2/mvstore/MVStore"),
+                "org/h2/mvstore/MVMap.class" to benignClass("org/h2/mvstore/MVMap"),
+            ),
+        )
+        val mvstoreReport = DependencyXrayScanner.scanJar(mvstoreJar)
+        assertEquals("com.h2database:h2", mvstoreReport.artifacts.single().id)
+        assertFalse(mvstoreReport.guaranteeGaps.any { it.code == XrayGuaranteeGapCode.SHADED_OR_UNIDENTIFIED_ARTIFACT })
+
+        val asmTreeJar = tempDir.resolve("bytecode-tree-9.6.jar")
+        writeJar(
+            asmTreeJar,
+            mapOf(
+                "META-INF/maven/org.ow2.asm/asm/pom.properties" to pom("org.ow2.asm", "asm", "9.6"),
+                "org/objectweb/asm/tree/ClassNode.class" to benignClass("org/objectweb/asm/tree/ClassNode"),
+                "org/objectweb/asm/tree/MethodNode.class" to benignClass("org/objectweb/asm/tree/MethodNode"),
+            ),
+        )
+        val asmTreeReport = DependencyXrayScanner.scanJar(asmTreeJar)
+        assertEquals("org.ow2.asm:asm", asmTreeReport.artifacts.single().id)
+        assertFalse(asmTreeReport.guaranteeGaps.any { it.code == XrayGuaranteeGapCode.SHADED_OR_UNIDENTIFIED_ARTIFACT })
+    }
+
+    @Test
     fun `resolves fallback version priority normalization and MR module-info order independently`() {
         // 1. module-info.class version takes priority over manifest headers.
         val modJar = tempDir.resolve("mod-priority.jar")

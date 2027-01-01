@@ -272,6 +272,7 @@ internal data class BarrierTimeoutDiagnostics(
     val isStackAwareMatcher: Boolean = false,
     val observedCandidateSyscalls: Int = 0,
     val ioUringSubmissionsObserved: Int = 0,
+    val dotlessStackClassPrefix: String? = null,
 )
 
 /** Raised when fewer than [expectedParties] threads reach a `SyscallBarrier` before its timeout expires. */

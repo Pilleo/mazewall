@@ -30,6 +30,14 @@ fun Test.configureTestingSuite(suiteName: String) {
     group = "verification"
     testClassesDirs = suite.output.classesDirs
     classpath = suite.runtimeClasspath
+    val stressIters = providers.systemProperty("mazewall.vtStressIterations").orNull
+    val timeoutOverride = providers.systemProperty("mazewall.kernelhound.testTimeout").orNull
+    systemProperty("junit.jupiter.execution.timeout.thread.mode.default", "SAME_THREAD")
+    when {
+        timeoutOverride != null -> systemProperty("junit.jupiter.execution.timeout.testable.method.default", timeoutOverride)
+        stressIters != null -> systemProperty("junit.jupiter.execution.timeout.mode", "disabled")
+        else -> systemProperty("junit.jupiter.execution.timeout.testable.method.default", "120s")
+    }
 }
 
 fun Test.configureTestingBaselineLane() {

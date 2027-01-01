@@ -116,6 +116,8 @@ class TestProfilerTsyncSafepointAndSymlinkKernelTest : BaseIntegrationTest() {
         val relLink = scratchDir.resolve("link-rel")
         val dotdotLink = scratchDir.resolve("link-dotdot")
         val absLink = scratchDir.resolve("link-abs")
+        val preExistingDangle = scratchDir.resolve("pre-dangle")
+        val danglingOutsideTarget = outsideDir.resolve("dangling-target.txt")
         try {
             val prefixes = listOf(scratchDir.toAbsolutePath().normalize().toString(), scratchDir.toRealPath().toString()).distinct()
             val writeOnlySpec =
@@ -148,8 +150,19 @@ class TestProfilerTsyncSafepointAndSymlinkKernelTest : BaseIntegrationTest() {
                     }
                 }
             assertTrue(absErr.violations.any { it.rule == ViolationRule.FORBID_DISK_WRITE }, absErr.message)
+
+            Files.createSymbolicLink(preExistingDangle, danglingOutsideTarget)
+            val preDangleErr =
+                assertThrows<MazewallAssertionError> {
+                    KernelHound.assertIoBoundary(writeOnlySpec) {
+                        Files.writeString(preExistingDangle, "escape")
+                    }
+                }
+            assertTrue(preDangleErr.violations.any { it.rule == ViolationRule.FORBID_DISK_WRITE }, preDangleErr.message)
         } finally {
             KernelHound.shutdown()
+            Files.deleteIfExists(danglingOutsideTarget)
+            Files.deleteIfExists(preExistingDangle)
             Files.deleteIfExists(absLink)
             Files.deleteIfExists(dotdotLink)
             Files.deleteIfExists(relLink)

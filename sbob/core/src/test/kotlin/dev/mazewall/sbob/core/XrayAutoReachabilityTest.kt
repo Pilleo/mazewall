@@ -233,6 +233,8 @@ class XrayAutoReachabilityTest {
         writeJar(realDep, mapOf("com/ok/Real.class" to buildBenignClass("com/ok/Real")))
         val symFile = dir.resolve("sym.jar")
         Files.createSymbolicLink(symFile, outside)
+        val dangleFile = dir.resolve("dangle.jar")
+        Files.createSymbolicLink(dangleFile, tempDir.resolve("absent-outside.jar"))
         val symDir = dir.resolve("symdir")
         Files.createSymbolicLink(symDir, tempDir)
         Files.writeString(dir.resolve("notes.txt"), "not a jar")
@@ -241,7 +243,7 @@ class XrayAutoReachabilityTest {
         val manifest =
             "Manifest-Version: 1.0\r\n" +
                 "Class-Path: https://evil.example/a.jar file:///etc/passwd /abs.jar\r\n" +
-                "  ../outside.jar sym.jar symdir/outside.jar missing.jar notes.txt\r\n" +
+                "  ../outside.jar sym.jar dangle.jar symdir/outside.jar missing.jar notes.txt\r\n" +
                 "  bad\u0007ctrl.jar real.jar real.jar\r\n\r\n"
         writeJar(
             mainJar,
@@ -262,6 +264,8 @@ class XrayAutoReachabilityTest {
         assertTrue("/abs.jar" in gapSubjects)
         assertTrue("../outside.jar" in gapSubjects)
         assertTrue("sym.jar" in gapSubjects)
+        assertTrue("dangle.jar" in gapSubjects)
+        assertTrue(loaded.globalGaps.any { it.subject == "dangle.jar" && it.why.contains("resolves through a symbolic link") })
         assertTrue("symdir/outside.jar" in gapSubjects)
         assertTrue("missing.jar" in gapSubjects)
         assertTrue("notes.txt" in gapSubjects)

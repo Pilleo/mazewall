@@ -817,29 +817,49 @@ public abstract interface class dev/mazewall/kernelhound/api/SyscallMatcher {
 
 public final class dev/mazewall/kernelhound/api/SyscallMatchers {
 	public static final field INSTANCE Ldev/mazewall/kernelhound/api/SyscallMatchers;
+	public static final fun connectFromStack (Ljava/lang/Class;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static final fun connectFromStack (Ljava/lang/Class;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static final fun connectFromStack (Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Integer;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
 	public static final fun connectFromStack (Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
 	public static final fun connectFromStack (Ljava/lang/String;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
 	public static final fun connectFromStack (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static synthetic fun connectFromStack$default (Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Integer;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
 	public static synthetic fun connectFromStack$default (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
 	public static final fun connectToPort (I)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static final fun fileWriteFromStack (Ljava/lang/Class;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static final fun fileWriteFromStack (Ljava/lang/Class;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
 	public static final fun fileWriteFromStack (Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
 	public static final fun fileWriteFromStack (Ljava/lang/String;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static synthetic fun fileWriteFromStack$default (Ljava/lang/Class;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
 	public static synthetic fun fileWriteFromStack$default (Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
 	public static final fun fileWritePathContaining (Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static final fun nonStdioWriteFromStack (Ljava/lang/Class;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static final fun nonStdioWriteFromStack (Ljava/lang/Class;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
 	public static final fun nonStdioWriteFromStack (Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
 	public static final fun nonStdioWriteFromStack (Ljava/lang/String;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static synthetic fun nonStdioWriteFromStack$default (Ljava/lang/Class;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
 	public static synthetic fun nonStdioWriteFromStack$default (Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static final fun openFromStack (Ljava/lang/Class;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static final fun openFromStack (Ljava/lang/Class;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
 	public static final fun openFromStack (Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
 	public static final fun openFromStack (Ljava/lang/String;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static synthetic fun openFromStack$default (Ljava/lang/Class;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
 	public static synthetic fun openFromStack$default (Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
 	public static final fun socketWriteContaining (ILjava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static final fun socketWriteFromStack (ILjava/lang/Class;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static final fun socketWriteFromStack (ILjava/lang/Class;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
 	public static final fun socketWriteFromStack (ILjava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
 	public static final fun socketWriteFromStack (ILjava/lang/String;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static synthetic fun socketWriteFromStack$default (ILjava/lang/Class;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
 	public static synthetic fun socketWriteFromStack$default (ILjava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
 	public static final fun socketWriteToPort (I)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static final fun stackFrameMatching (Ljava/lang/Class;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
 	public static final fun stackFrameMatching (Ljava/lang/String;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static final fun writeFromStack (Ljava/lang/Class;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static final fun writeFromStack (Ljava/lang/Class;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
 	public static final fun writeFromStack (Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
 	public static final fun writeFromStack (Ljava/lang/String;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static synthetic fun writeFromStack$default (Ljava/lang/Class;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
 	public static synthetic fun writeFromStack$default (Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
 }
 

@@ -13,6 +13,9 @@
 - Never import `dev.mazewall.profiler.internal.engine.*` or other non-exported `:profiler` packages; share only `dev.mazewall.profiler.api` and `dev.mazewall.profiler.internal.decoder`.
 - Keep `SbobKernelHound` fail-closed (`allowIoUring(false)` by default, conservative `forbidDnsLookups(true)` when `JVM_EFFECT_NET_CONNECT_TCP` is absent) and reject symlinked or bare-`/` scratch dirs in `PortalKernelHound`.
 - Preserve Wave 5 boundaries: pin descendants by `(tgid, startTimeTicks)` and inspect remote FDs uncached; keep `BarrierControl` watchdog releasing `ArrivedHeld` notifications cleanly so tracees never stall; keep zero `dev.mazewall.portal.*` imports in `PortalTwoDomainSupport` and `TestInspectorPrewarm*` (and enforce disjoint `dbPorts` when both domains set `maxDbBytesTransferred`).
+- Route the Two-Step TSYNC handshake strictly through `TwoStepTsyncInstaller` + `RawHandshakeSyscallInvoker` (no safepoint-capable calls between `TSYNC` and the `DONE` ack), keeping `SeccompNewListenerGateTest` and `TestProfilerTsyncSafepointAndSymlinkKernelTest` green.
+- Keep `forbidNativeLibraryLoads(true)` trapping file-backed `mmap(PROT_EXEC)` outside `${java.home}/` regardless of `.so` extension (catching `jna*.tmp`, deleted `/tmp/ffi*`, `/memfd:*`) while `allowIoUring(true)` exempts `anon_inode:[io_uring]` ring mappings.
+- Resolve relative `symlink`/`symlinkat` targets against the absolute `..`-free `linkpath` parent directory (never process CWD), and keep the default `120s` `SAME_THREAD` JUnit method timeout (`junit.jupiter.execution.timeout.testable.method.default`, overridable via `-Dmazewall.kernelhound.testTimeout`; disabled when `-Dmazewall.vtStressIterations` is set without an override) on `:kernelhound` kernel suites.
 
 ## Verification
 
