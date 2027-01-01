@@ -76,7 +76,13 @@ class GraalVmHardeningRegressionTest {
         val downcallRegex =
             Regex("""(?:downcall|optionalDowncall)\(\s*"([^"]+)"\s*,\s*FunctionDescriptor\.of\(([^)]*)\)(.*?)\n\s*\)""", RegexOption.DOT_MATCHES_ALL)
         val checkedCount =
-            listOf("RealNativeEngine.kt", "RealNativeMemory.kt", "RealNativeProcess.kt", "RealNativeSubprocess.kt").sumOf { fileName ->
+            listOf(
+                "RealNativeEngine.kt",
+                "RealNativeFileSystem.kt",
+                "RealNativeMemory.kt",
+                "RealNativeProcess.kt",
+                "RealNativeSubprocess.kt",
+            ).sumOf { fileName ->
                 val text = Files.readString(checkNotNull(platformDir).resolve(fileName), StandardCharsets.UTF_8)
                 var count = 0
                 for (match in downcallRegex.findAll(text)) {
