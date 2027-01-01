@@ -62,14 +62,15 @@ class TwoStepTsyncInstallerTest {
                                 seccompNotifFdSnapshot = { emptySet() },
                                 step1FastSpinMs = 5L,
                                 handshakeTimeoutMs = 2_000L,
-                                installerBody = { seg, handshake, _, _ ->
-                                    handshake.prewarmDone.set(true)
+                                installerBody = { slot, handshake, _, _ ->
+                                    val seg = slot.segment
+                                    handshake.markPrewarmDone()
                                     awaitSnapshotOrAbort(handshake)
                                     seg.writeInt(TwoStepTsyncInstaller.ERRNO_SLOT_OFFSET, 0)
                                     seg.writeLongRelease(TwoStepTsyncInstaller.RESULT_SLOT_OFFSET, 77L)
                                     awaitGateClear(seg)
-                                    events.add("installer-cmd:${handshake.command.get()}")
-                                    if (handshake.command.get() == TwoStepTsyncInstaller.TSYNC_CMD_PROCEED) {
+                                    events.add("installer-cmd:${handshake.command}")
+                                    if (handshake.command == TwoStepTsyncInstaller.HandshakeCommand.PROCEED) {
                                         handshake.tsyncOutcome.set(TwoStepTsyncInstaller.TSYNC_OUTCOME_OK)
                                     }
                                 },
@@ -77,16 +78,17 @@ class TwoStepTsyncInstallerTest {
                                     events.add("transfer:${listenerFd.value}")
                                     listenerFd.claimForClose()
                                 },
-                                wakeGate = { seg, handshake, cmd ->
+                                wakeGate = { slot, handshake, cmd ->
                                     events.add("wake:$cmd")
-                                    handshake.command.set(cmd)
-                                    seg.writeIntRelease(TwoStepTsyncInstaller.GATE_WORD_OFFSET, 0)
+                                    val accepted = handshake.transitionCommand(cmd)
+                                    assertTrue(accepted || cmd == TwoStepTsyncInstaller.HandshakeCommand.ABORT)
+                                    slot.segment.writeIntRelease(TwoStepTsyncInstaller.GATE_WORD_OFFSET, 0)
                                 },
                             ),
                     )
                 assertSame(clientFd, returned)
                 assertEquals(listOf(77), adoptedFds.toList())
-                assertEquals(listOf("transfer:77", "wake:1", "installer-cmd:1"), events.toList())
+                assertEquals(listOf("transfer:77", "wake:PROCEED", "installer-cmd:PROCEED"), events.toList())
             } finally {
                 if (clientFd.isLiveForIo()) clientFd.close(realNative.fileSystem)
                 if (peerFd.isLiveForIo()) peerFd.close(realNative.fileSystem)
@@ -122,8 +124,9 @@ class TwoStepTsyncInstallerTest {
                                 },
                                 step1FastSpinMs = 5L,
                                 handshakeTimeoutMs = 2_000L,
-                                installerBody = { seg, handshake, _, _ ->
-                                    handshake.prewarmDone.set(true)
+                                installerBody = { slot, handshake, _, _ ->
+                                    val seg = slot.segment
+                                    handshake.markPrewarmDone()
                                     awaitSnapshotOrAbort(handshake)
                                     // Simulate a hot-safepoint stall after kernel created fd=99 and before RESULT_SLOT publish.
                                     assertTrue(transferred.await(2L, TimeUnit.SECONDS))
@@ -131,8 +134,8 @@ class TwoStepTsyncInstallerTest {
                                     seg.writeInt(TwoStepTsyncInstaller.ERRNO_SLOT_OFFSET, 0)
                                     seg.writeLongRelease(TwoStepTsyncInstaller.RESULT_SLOT_OFFSET, 99L)
                                     awaitGateClear(seg)
-                                    events.add("installer-cmd:${handshake.command.get()}")
-                                    if (handshake.command.get() == TwoStepTsyncInstaller.TSYNC_CMD_PROCEED) {
+                                    events.add("installer-cmd:${handshake.command}")
+                                    if (handshake.command == TwoStepTsyncInstaller.HandshakeCommand.PROCEED) {
                                         handshake.tsyncOutcome.set(TwoStepTsyncInstaller.TSYNC_OUTCOME_OK)
                                     }
                                 },
@@ -141,16 +144,17 @@ class TwoStepTsyncInstallerTest {
                                     listenerFd.claimForClose()
                                     transferred.countDown()
                                 },
-                                wakeGate = { seg, handshake, cmd ->
+                                wakeGate = { slot, handshake, cmd ->
                                     events.add("wake:$cmd")
-                                    handshake.command.set(cmd)
-                                    seg.writeIntRelease(TwoStepTsyncInstaller.GATE_WORD_OFFSET, 0)
+                                    val accepted = handshake.transitionCommand(cmd)
+                                    assertTrue(accepted || cmd == TwoStepTsyncInstaller.HandshakeCommand.ABORT)
+                                    slot.segment.writeIntRelease(TwoStepTsyncInstaller.GATE_WORD_OFFSET, 0)
                                 },
                             ),
                     )
                 assertSame(clientFd, returned)
                 assertEquals(listOf(99), adoptedFds.toList())
-                assertEquals(listOf("transfer:99", "installer-publish", "wake:1", "installer-cmd:1"), events.toList())
+                assertEquals(listOf("transfer:99", "installer-publish", "wake:PROCEED", "installer-cmd:PROCEED"), events.toList())
             } finally {
                 if (clientFd.isLiveForIo()) clientFd.close(realNative.fileSystem)
                 if (peerFd.isLiveForIo()) peerFd.close(realNative.fileSystem)
@@ -188,18 +192,19 @@ class TwoStepTsyncInstallerTest {
                                 },
                                 step1FastSpinMs = 5L,
                                 handshakeTimeoutMs = 2_000L,
-                                installerBody = { seg, handshake, _, _ ->
+                                installerBody = { slot, handshake, _, _ ->
+                                    val seg = slot.segment
                                     // Sleep well past step1FastSpinMs (5 ms) before finishing prewarm.
                                     Thread.sleep(60L)
                                     snapshotCallsDuringPrewarm.set(snapshotCalls.get())
-                                    handshake.prewarmDone.set(true)
+                                    handshake.markPrewarmDone()
                                     awaitSnapshotOrAbort(handshake)
-                                    // Delay past step1FastSpinMs after snapshotTaken so rescue actively diffs against {5, 42}.
+                                    // Delay past step1FastSpinMs after SnapshotTaken so rescue actively diffs against {5, 42}.
                                     Thread.sleep(30L)
                                     seg.writeInt(TwoStepTsyncInstaller.ERRNO_SLOT_OFFSET, 0)
                                     seg.writeLongRelease(TwoStepTsyncInstaller.RESULT_SLOT_OFFSET, 99L)
                                     awaitGateClear(seg)
-                                    if (handshake.command.get() == TwoStepTsyncInstaller.TSYNC_CMD_PROCEED) {
+                                    if (handshake.command == TwoStepTsyncInstaller.HandshakeCommand.PROCEED) {
                                         handshake.tsyncOutcome.set(TwoStepTsyncInstaller.TSYNC_OUTCOME_OK)
                                     }
                                 },
@@ -207,14 +212,15 @@ class TwoStepTsyncInstallerTest {
                                     events.add("transfer:${listenerFd.value}")
                                     listenerFd.claimForClose()
                                 },
-                                wakeGate = { seg, handshake, cmd ->
-                                    handshake.command.set(cmd)
-                                    seg.writeIntRelease(TwoStepTsyncInstaller.GATE_WORD_OFFSET, 0)
+                                wakeGate = { slot, handshake, cmd ->
+                                    val accepted = handshake.transitionCommand(cmd)
+                                    assertTrue(accepted || cmd == TwoStepTsyncInstaller.HandshakeCommand.ABORT)
+                                    slot.segment.writeIntRelease(TwoStepTsyncInstaller.GATE_WORD_OFFSET, 0)
                                 },
                             ),
                     )
                 assertSame(clientFd, returned)
-                assertEquals(0, snapshotCallsDuringPrewarm.get(), "Snapshot must not run before prewarmDone")
+                assertEquals(0, snapshotCallsDuringPrewarm.get(), "Snapshot must not run before PrewarmDone")
                 assertTrue(snapshotCalls.get() >= 2, "Expected baseline snapshot + post-fastSpin diff poll, got ${snapshotCalls.get()}")
                 assertEquals(listOf(99), adoptedFds.toList(), "Foreign fd=42 opened during prewarm must not be hijacked")
                 assertEquals(listOf("transfer:99"), events.toList())
@@ -253,8 +259,9 @@ class TwoStepTsyncInstallerTest {
                                     },
                                     step1FastSpinMs = 5L,
                                     handshakeTimeoutMs = 2_000L,
-                                    installerBody = { seg, handshake, _, _ ->
-                                        handshake.prewarmDone.set(true)
+                                    installerBody = { slot, handshake, _, _ ->
+                                        val seg = slot.segment
+                                        handshake.markPrewarmDone()
                                         awaitSnapshotOrAbort(handshake)
                                         assertTrue(transferred.await(2L, TimeUnit.SECONDS))
                                         seg.writeInt(TwoStepTsyncInstaller.ERRNO_SLOT_OFFSET, 0)
@@ -264,9 +271,10 @@ class TwoStepTsyncInstallerTest {
                                         listenerFd.claimForClose()
                                         transferred.countDown()
                                     },
-                                    wakeGate = { seg, handshake, cmd ->
-                                        handshake.command.set(cmd)
-                                        seg.writeIntRelease(TwoStepTsyncInstaller.GATE_WORD_OFFSET, 0)
+                                    wakeGate = { slot, handshake, cmd ->
+                                        val accepted = handshake.transitionCommand(cmd)
+                                        assertTrue(accepted || cmd == TwoStepTsyncInstaller.HandshakeCommand.ABORT)
+                                        slot.segment.writeIntRelease(TwoStepTsyncInstaller.GATE_WORD_OFFSET, 0)
                                     },
                                 ),
                         )
@@ -304,16 +312,18 @@ class TwoStepTsyncInstallerTest {
                                     seccompNotifFdSnapshot = { emptySet() },
                                     step1FastSpinMs = 5L,
                                     handshakeTimeoutMs = 2_000L,
-                                    installerBody = { seg, handshake, _, _ ->
-                                        handshake.prewarmDone.set(true)
+                                    installerBody = { slot, handshake, _, _ ->
+                                        val seg = slot.segment
+                                        handshake.markPrewarmDone()
                                         awaitSnapshotOrAbort(handshake)
                                         seg.writeInt(TwoStepTsyncInstaller.ERRNO_SLOT_OFFSET, errno)
                                         seg.writeLongRelease(TwoStepTsyncInstaller.RESULT_SLOT_OFFSET, -1L)
                                     },
                                     transferAndAck = { _, _ -> error("transferAndAck must not run on error") },
-                                    wakeGate = { seg, handshake, cmd ->
-                                        handshake.command.set(cmd)
-                                        seg.writeIntRelease(TwoStepTsyncInstaller.GATE_WORD_OFFSET, 0)
+                                    wakeGate = { slot, handshake, cmd ->
+                                        val accepted = handshake.transitionCommand(cmd)
+                                        assertTrue(accepted || cmd == TwoStepTsyncInstaller.HandshakeCommand.ABORT)
+                                        slot.segment.writeIntRelease(TwoStepTsyncInstaller.GATE_WORD_OFFSET, 0)
                                     },
                                 ),
                         )
@@ -343,16 +353,18 @@ class TwoStepTsyncInstallerTest {
                                     seccompNotifFdSnapshot = { emptySet() },
                                     step1FastSpinMs = 5L,
                                     handshakeTimeoutMs = 2_000L,
-                                    installerBody = { seg, handshake, _, _ ->
-                                        handshake.prewarmDone.set(true)
+                                    installerBody = { slot, handshake, _, _ ->
+                                        val seg = slot.segment
+                                        handshake.markPrewarmDone()
                                         awaitSnapshotOrAbort(handshake)
                                         seg.writeInt(TwoStepTsyncInstaller.ERRNO_SLOT_OFFSET, NativeConstants.EFAULT)
                                         seg.writeLongRelease(TwoStepTsyncInstaller.RESULT_SLOT_OFFSET, -1L)
                                     },
                                     transferAndAck = { _, _ -> error("transferAndAck must not run on error") },
-                                    wakeGate = { seg, handshake, cmd ->
-                                        handshake.command.set(cmd)
-                                        seg.writeIntRelease(TwoStepTsyncInstaller.GATE_WORD_OFFSET, 0)
+                                    wakeGate = { slot, handshake, cmd ->
+                                        val accepted = handshake.transitionCommand(cmd)
+                                        assertTrue(accepted || cmd == TwoStepTsyncInstaller.HandshakeCommand.ABORT)
+                                        slot.segment.writeIntRelease(TwoStepTsyncInstaller.GATE_WORD_OFFSET, 0)
                                     },
                                 ),
                         )
@@ -365,9 +377,110 @@ class TwoStepTsyncInstallerTest {
         }
     }
 
+    @Test
+    fun `PreStep1Phase FSM rejects snapshot before prewarm and duplicate markPrewarmDone`() {
+        val state = TwoStepTsyncInstaller.TsyncHandshakeState()
+        assertEquals(TwoStepTsyncInstaller.PreStep1Phase.Prewarming, state.phase)
+
+        val snapEx = assertThrows<IllegalStateException> { state.markSnapshotTaken() }
+        assertTrue(snapEx.message!!.contains("before prewarm"), snapEx.message)
+
+        state.markPrewarmDone()
+        assertEquals(TwoStepTsyncInstaller.PreStep1Phase.PrewarmDone, state.phase)
+        assertThrows<IllegalStateException> { state.markPrewarmDone() }
+
+        state.markSnapshotTaken()
+        assertEquals(TwoStepTsyncInstaller.PreStep1Phase.SnapshotTaken, state.phase)
+        assertThrows<IllegalStateException> { state.markSnapshotTaken() }
+    }
+
+    @Test
+    fun `HandshakeCommand rejects PROCEED after ABORT and preserves PROCEED and phase against late ABORT`() {
+        val aborted = TwoStepTsyncInstaller.TsyncHandshakeState()
+        assertTrue(aborted.transitionCommand(TwoStepTsyncInstaller.HandshakeCommand.ABORT))
+        assertEquals(TwoStepTsyncInstaller.HandshakeCommand.ABORT, aborted.command)
+        assertEquals(TwoStepTsyncInstaller.PreStep1Phase.Aborted, aborted.phase)
+        aborted.markPrewarmDone()
+        aborted.markSnapshotTaken()
+        assertEquals(TwoStepTsyncInstaller.PreStep1Phase.Aborted, aborted.phase)
+        assertThrows<IllegalStateException> {
+            aborted.transitionCommand(TwoStepTsyncInstaller.HandshakeCommand.PROCEED)
+        }
+
+        val proceeded = TwoStepTsyncInstaller.TsyncHandshakeState()
+        proceeded.markPrewarmDone()
+        proceeded.markSnapshotTaken()
+        assertTrue(proceeded.transitionCommand(TwoStepTsyncInstaller.HandshakeCommand.PROCEED))
+        assertEquals(TwoStepTsyncInstaller.HandshakeCommand.PROCEED, proceeded.command)
+        assertTrue(!proceeded.transitionCommand(TwoStepTsyncInstaller.HandshakeCommand.ABORT))
+        assertEquals(TwoStepTsyncInstaller.HandshakeCommand.PROCEED, proceeded.command)
+        assertEquals(TwoStepTsyncInstaller.PreStep1Phase.SnapshotTaken, proceeded.phase)
+        assertThrows<IllegalArgumentException> {
+            proceeded.transitionCommand(TwoStepTsyncInstaller.HandshakeCommand.WAIT)
+        }
+    }
+
+    @Test
+    fun `HandshakeBuffers enforces SharedSegment, non-null, alignment, size, and full-range disjointness`() {
+        NativeArena.ofShared().use { arena ->
+            val shared = arena.allocate(TwoStepTsyncInstaller.HANDSHAKE_SEGMENT_BYTES * 3L, 8L)
+            val first = shared.asSlice(0L, TwoStepTsyncInstaller.HANDSHAKE_SEGMENT_BYTES)
+            val overlapping = shared.asSlice(8L, TwoStepTsyncInstaller.HANDSHAKE_SEGMENT_BYTES)
+            val wideFirst = shared.asSlice(0L, TwoStepTsyncInstaller.HANDSHAKE_SEGMENT_BYTES * 2L)
+            val second = shared.asSlice(TwoStepTsyncInstaller.HANDSHAKE_SEGMENT_BYTES, TwoStepTsyncInstaller.HANDSHAKE_SEGMENT_BYTES)
+            val unaligned = shared.asSlice(1L, TwoStepTsyncInstaller.HANDSHAKE_SEGMENT_BYTES)
+            val tooShort = shared.asSlice(0L, TwoStepTsyncInstaller.HANDSHAKE_SEGMENT_BYTES - 1L)
+
+            assertThrows<IllegalArgumentException> {
+                TwoStepTsyncInstaller.HandshakeBuffers.fromSegments(first, first)
+            }
+            assertThrows<IllegalArgumentException> {
+                TwoStepTsyncInstaller.HandshakeBuffers.fromSegments(first, overlapping)
+            }
+            assertThrows<IllegalArgumentException> {
+                TwoStepTsyncInstaller.HandshakeBuffers.fromSegments(wideFirst, second)
+            }
+            assertThrows<IllegalArgumentException> {
+                TwoStepTsyncInstaller.HandshakeBuffers.fromSegments(unaligned, shared.asSlice(48L, TwoStepTsyncInstaller.HANDSHAKE_SEGMENT_BYTES))
+            }
+            assertThrows<IllegalArgumentException> {
+                TwoStepTsyncInstaller.HandshakeBuffers.fromSegments(tooShort, second)
+            }
+            assertThrows<IllegalArgumentException> {
+                TwoStepTsyncInstaller.HandshakeBuffers.fromSegments(dev.mazewall.ffi.memory.ManagedSegment.NULL, second)
+            }
+
+            NativeArena.ofConfined().use { confinedArena ->
+                val confined = confinedArena.allocate(TwoStepTsyncInstaller.HANDSHAKE_SEGMENT_BYTES, 8L)
+                assertThrows<IllegalArgumentException> {
+                    TwoStepTsyncInstaller.HandshakeBuffers.fromSegments(confined, second)
+                }
+                assertThrows<IllegalArgumentException> {
+                    TwoStepTsyncInstaller.HandshakeBuffers.fromSegments(first, confined)
+                }
+            }
+
+            val valid = TwoStepTsyncInstaller.HandshakeBuffers.fromSegments(first, second)
+            assertEquals(first, valid.handshake.segment)
+            assertEquals(second, valid.prewarm.segment)
+        }
+    }
+
+    @Test
+    fun `PREWARM_GATE_C2_ITERS meets or exceeds C2 Tier-4 compilation threshold`() {
+        assertTrue(
+            TwoStepTsyncInstaller.PREWARM_GATE_C2_ITERS >= TwoStepTsyncInstaller.MIN_C2_TIER4_ITERS,
+            "Expected PREWARM_GATE_C2_ITERS (${TwoStepTsyncInstaller.PREWARM_GATE_C2_ITERS}) >= MIN_C2_TIER4_ITERS (${TwoStepTsyncInstaller.MIN_C2_TIER4_ITERS})",
+        )
+    }
+
     private fun awaitSnapshotOrAbort(handshake: TwoStepTsyncInstaller.TsyncHandshakeState) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2L)
-        while (!handshake.snapshotTaken.get() && handshake.command.get() == TwoStepTsyncInstaller.TSYNC_CMD_WAIT && System.nanoTime() < deadline) {
+        while (handshake.phase != TwoStepTsyncInstaller.PreStep1Phase.SnapshotTaken &&
+            handshake.phase != TwoStepTsyncInstaller.PreStep1Phase.Aborted &&
+            handshake.command == TwoStepTsyncInstaller.HandshakeCommand.WAIT &&
+            System.nanoTime() < deadline
+        ) {
             Thread.onSpinWait()
         }
     }

@@ -150,6 +150,130 @@ class SeccompNewListenerGateTest {
         }
     }
 
+    @Test
+    fun `RealNativeEngine seccompNewListenerAndWaitGate fast path and futex loop contain only allowlisted calls and zero allocations`() {
+        val classBytes =
+            requireNotNull(RealNativeEngine::class.java.getResourceAsStream("RealNativeEngine.class")) {
+                "Could not load RealNativeEngine.class resource"
+            }.use { it.readAllBytes() }
+        val classModel =
+            java.lang.classfile.ClassFile
+                .of()
+                .parse(classBytes)
+        val method =
+            classModel.methods().singleOrNull { it.methodName().stringValue() == "seccompNewListenerAndWaitGate" }
+                ?: error("Method seccompNewListenerAndWaitGate not found on RealNativeEngine")
+        val elements =
+            method
+                .code()
+                .orElseThrow { IllegalStateException("seccompNewListenerAndWaitGate has no Code attribute") }
+                .elementList()
+
+        val labelIndex = HashMap<java.lang.classfile.Label, Int>()
+        val critElemIndices = mutableListOf<Int>()
+        for ((idx, el) in elements.withIndex()) {
+            if (el is java.lang.classfile.instruction.LabelTarget) {
+                labelIndex[el.label()] = idx
+            }
+            if (el is java.lang.classfile.instruction.InvokeInstruction &&
+                el.owner().asInternalName() == "dev/mazewall/ffi/internal/RawHandshakeSyscallInvoker" &&
+                el.name().stringValue() == "criticalSyscall3Raw"
+            ) {
+                critElemIndices.add(idx)
+            }
+        }
+        assertEquals(2, critElemIndices.size, "Expected carrier fast-path and confined-fallback criticalSyscall3Raw calls, got $critElemIndices")
+
+        val allowedInvokes =
+            setOf(
+                "dev/mazewall/ffi/internal/RawHandshakeSyscallInvoker.criticalSyscall3Raw",
+                "dev/mazewall/ffi/memory/ErrnoSegment.getErrno-impl",
+                "dev/mazewall/ffi/memory/ManagedSegmentKt.writeInt",
+                "dev/mazewall/ffi/memory/ManagedSegmentKt.writeLongRelease",
+                "dev/mazewall/ffi/memory/ErrnoSegment\$Companion\$CarrierErrnoSlot.setInUse:(Z)V",
+                "dev/mazewall/ffi/internal/RawHandshakeSyscallInvoker.rawSyscall6",
+                "dev/mazewall/ffi/memory/ManagedSegmentKt.readIntAcquire",
+            )
+        val setInUseKey = "dev/mazewall/ffi/memory/ErrnoSegment\$Companion\$CarrierErrnoSlot.setInUse:(Z)V"
+        val criticalKey = "dev/mazewall/ffi/internal/RawHandshakeSyscallInvoker.criticalSyscall3Raw"
+        val raw6Key = "dev/mazewall/ffi/internal/RawHandshakeSyscallInvoker.rawSyscall6"
+
+        val visited = BooleanArray(elements.size)
+        val worklist = ArrayDeque<Int>()
+        worklist.add(critElemIndices[0])
+        val reachedInvokes = linkedSetOf<String>()
+        val offenders = mutableListOf<String>()
+
+        while (worklist.isNotEmpty()) {
+            val idx = worklist.removeFirst()
+            if (idx !in elements.indices || visited[idx]) continue
+            visited[idx] = true
+            checkCfgElement(
+                idx = idx,
+                el = elements[idx],
+                labelIndex = labelIndex,
+                allowedInvokes = allowedInvokes,
+                reachedInvokes = reachedInvokes,
+                offenders = offenders,
+                worklist = worklist,
+            )
+        }
+
+        assertTrue(criticalKey in reachedInvokes, "Normal CFG did not reach $criticalKey (reached=$reachedInvokes)")
+        assertTrue(setInUseKey in reachedInvokes, "Normal CFG did not reach $setInUseKey (reached=$reachedInvokes)")
+        assertTrue(raw6Key in reachedInvokes, "Normal CFG did not reach $raw6Key (reached=$reachedInvokes)")
+        assertTrue(offenders.isEmpty(), "Forbidden safepoint/alloc instructions in seccompNewListenerAndWaitGate normal CFG: $offenders")
+    }
+
+    private fun checkCfgElement(
+        idx: Int,
+        el: java.lang.classfile.CodeElement,
+        labelIndex: Map<java.lang.classfile.Label, Int>,
+        allowedInvokes: Set<String>,
+        reachedInvokes: MutableSet<String>,
+        offenders: MutableList<String>,
+        worklist: ArrayDeque<Int>,
+    ) {
+        when (el) {
+            is java.lang.classfile.instruction.NewObjectInstruction ->
+                offenders.add("elem[$idx]: NEW ${el.className().asInternalName()}")
+            is java.lang.classfile.instruction.NewPrimitiveArrayInstruction ->
+                offenders.add("elem[$idx]: NEWARRAY ${el.typeKind()}")
+            is java.lang.classfile.instruction.NewReferenceArrayInstruction ->
+                offenders.add("elem[$idx]: ANEWARRAY ${el.componentType().asInternalName()}")
+            is java.lang.classfile.instruction.NewMultiArrayInstruction ->
+                offenders.add("elem[$idx]: MULTIANEWARRAY ${el.arrayType().asInternalName()}")
+            is java.lang.classfile.instruction.InvokeDynamicInstruction ->
+                offenders.add("elem[$idx]: INVOKEDYNAMIC ${el.name().stringValue()}")
+            is java.lang.classfile.instruction.MonitorInstruction ->
+                offenders.add("elem[$idx]: MONITOR ${el.opcode()}")
+            is java.lang.classfile.instruction.ThrowInstruction ->
+                offenders.add("elem[$idx]: ATHROW")
+            is java.lang.classfile.instruction.InvokeInstruction -> {
+                val baseKey = "${el.owner().asInternalName()}.${el.name().stringValue()}"
+                val descKey = "$baseKey:${el.type().stringValue()}"
+                val matchedKey = if (descKey in allowedInvokes) descKey else baseKey
+                if (matchedKey !in allowedInvokes) offenders.add("elem[$idx]: DISALLOWED_INVOKE $descKey") else reachedInvokes.add(matchedKey)
+                worklist.add(idx + 1)
+            }
+            is java.lang.classfile.instruction.BranchInstruction -> {
+                worklist.add(labelIndex[el.target()] ?: error("Unresolved branch target label at elem[$idx]"))
+                val op = el.opcode()
+                if (op != java.lang.classfile.Opcode.GOTO && op != java.lang.classfile.Opcode.GOTO_W) worklist.add(idx + 1)
+            }
+            is java.lang.classfile.instruction.LookupSwitchInstruction -> {
+                worklist.add(labelIndex[el.defaultTarget()] ?: error("Unresolved defaultTarget at elem[$idx]"))
+                el.cases().forEach { worklist.add(labelIndex[it.target()] ?: error("Unresolved switch case target at elem[$idx]")) }
+            }
+            is java.lang.classfile.instruction.TableSwitchInstruction -> {
+                worklist.add(labelIndex[el.defaultTarget()] ?: error("Unresolved defaultTarget at elem[$idx]"))
+                el.cases().forEach { worklist.add(labelIndex[it.target()] ?: error("Unresolved switch case target at elem[$idx]")) }
+            }
+            is java.lang.classfile.instruction.ReturnInstruction -> Unit
+            else -> worklist.add(idx + 1)
+        }
+    }
+
     private companion object {
         private const val HANDSHAKE_BYTES = 24L
         private const val ALIGN_8 = 8L

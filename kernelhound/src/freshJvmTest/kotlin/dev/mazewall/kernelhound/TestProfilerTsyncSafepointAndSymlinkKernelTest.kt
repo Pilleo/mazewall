@@ -27,12 +27,30 @@ class TestProfilerTsyncSafepointAndSymlinkKernelTest : BaseIntegrationTest() {
     }
 
     @Test
+    fun `cold Two-Step TSYNC install completes cleanly across repeated SafepointALot forced 1ms safepoint storms`() {
+        repeat(3) {
+            runIsolated(
+                methodName = "tsyncUnderSafepointPressureBody",
+                extraJvmArgs =
+                    listOf(
+                        "-XX:+UnlockDiagnosticVMOptions",
+                        "-XX:+SafepointALot",
+                        "-XX:GuaranteedSafepointInterval=1",
+                    ),
+            )
+        }
+    }
+
+    @Test
     fun `in-directory relative symlink passes while dotdot and absolute outside targets fail FORBID_DISK_WRITE`() {
         runIsolated("relativeSymlinkBoundaryBody")
     }
 
-    private fun runIsolated(methodName: String) {
-        val extraArgs =
+    private fun runIsolated(
+        methodName: String,
+        extraJvmArgs: List<String> = emptyList(),
+    ) {
+        val baseArgs =
             if (System.getProperty("mazewall.testing.allowBpfOnlyDaemonWithoutLandlock") == "true") {
                 listOf("-Dmazewall.testing.allowBpfOnlyDaemonWithoutLandlock=true")
             } else {
@@ -40,7 +58,7 @@ class TestProfilerTsyncSafepointAndSymlinkKernelTest : BaseIntegrationTest() {
             }
         IsolatedProcessTester.runIsolatedTestWithJvmArgs(
             IsolatedTestRunner::class.java.name,
-            extraArgs,
+            baseArgs + extraJvmArgs,
             javaClass.name,
             methodName,
         )
