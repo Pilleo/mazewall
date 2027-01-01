@@ -79,6 +79,16 @@ tasks.named<Test>("test") {
         "--add-exports=jdk.internal.vm.ci/jdk.vm.ci.meta=ALL-UNNAMED",
         "--add-exports=jdk.internal.vm.ci/jdk.vm.ci.meta.annotation=ALL-UNNAMED",
     )
+    val platformFfiDir = rootProject.layout.projectDirectory.dir("platform/src/main/kotlin/dev/mazewall/ffi/internal")
+    inputs
+        .files(
+            platformFfiDir.file("RealNativeEngine.kt"),
+            platformFfiDir.file("RealNativeFileSystem.kt"),
+            platformFfiDir.file("RealNativeMemory.kt"),
+            platformFfiDir.file("RealNativeProcess.kt"),
+            platformFfiDir.file("RealNativeSubprocess.kt"),
+        ).withPropertyName("platformDowncallSources")
+        .withPathSensitivity(org.gradle.api.tasks.PathSensitivity.RELATIVE)
 }
 
 val featureJarTask = tasks.named<org.gradle.jvm.tasks.Jar>("jar")

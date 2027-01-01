@@ -40,6 +40,9 @@ internal interface DiagnosticSyscallMatcher : SyscallMatcher {
 
 /** Internal marker for matchers inspecting live Java stacks, enabling matched-frame and near-miss origin diagnostics. */
 internal interface StackAwareSyscallMatcher : DiagnosticSyscallMatcher {
+    val stackClassPrefix: String?
+        get() = null
+
     fun findMatchingFrame(stack: List<StackTraceElement>): StackTraceElement?
 }
 
@@ -179,6 +182,7 @@ public object SyscallMatchers {
         require(methodName == null || methodName.isNotBlank()) { "methodName must not be blank when provided" }
         return object : WriteOnlySyscallMatcher, StackAwareSyscallMatcher {
             override val targetPort: Int = port
+            override val stackClassPrefix: String = classNamePrefix
 
             override fun findMatchingFrame(stack: List<StackTraceElement>): StackTraceElement? = findStackFrame(stack, classNamePrefix, methodName)
 
@@ -204,6 +208,15 @@ public object SyscallMatchers {
         }
     }
 
+    /** Type-safe [Class] overload of [socketWriteFromStack] matching frames starting with `callerClass.name`. */
+    @JvmStatic
+    @JvmOverloads
+    public fun socketWriteFromStack(
+        port: Int,
+        callerClass: Class<*>,
+        methodName: String? = null,
+    ): SyscallMatcher = socketWriteFromStack(port, requireStackClassName(callerClass), methodName)
+
     /**
      * Protocol-agnostic write-only matcher holding any socket or file write-like syscall (`write`, `writev`,
      * `sendto`, `sendmsg`, `pwrite64`, `pwritev`, `pwritev2`) whose live Java stack trace contains a frame
@@ -222,6 +235,7 @@ public object SyscallMatchers {
         require(methodName == null || methodName.isNotBlank()) { "methodName must not be blank when provided" }
         return object : WriteOnlySyscallMatcher, StackAwareSyscallMatcher {
             override val targetPort: Int? = null
+            override val stackClassPrefix: String = classNamePrefix
 
             override fun findMatchingFrame(stack: List<StackTraceElement>): StackTraceElement? = findStackFrame(stack, classNamePrefix, methodName)
 
@@ -242,6 +256,14 @@ public object SyscallMatchers {
         }
     }
 
+    /** Type-safe [Class] overload of [writeFromStack] matching frames starting with `callerClass.name`. */
+    @JvmStatic
+    @JvmOverloads
+    public fun writeFromStack(
+        callerClass: Class<*>,
+        methodName: String? = null,
+    ): SyscallMatcher = writeFromStack(requireStackClassName(callerClass), methodName)
+
     /**
      * Protocol-agnostic write-only matcher holding any non-stdio (`fd > 2`) socket or file write-like
      * syscall (`write`, `writev`, `sendto`, `sendmsg`, `pwrite64`, `pwritev`, `pwritev2`) whose live
@@ -260,6 +282,7 @@ public object SyscallMatchers {
         validateStackFilter(classNamePrefix, methodName)
         return object : WriteOnlySyscallMatcher, StackAwareSyscallMatcher {
             override val targetPort: Int? = null
+            override val stackClassPrefix: String = classNamePrefix
 
             override fun findMatchingFrame(stack: List<StackTraceElement>): StackTraceElement? = findStackFrame(stack, classNamePrefix, methodName)
 
@@ -271,6 +294,14 @@ public object SyscallMatchers {
             override fun describeForDiagnostics(): String = formatStackMatcher("nonStdioWriteFromStack", classNamePrefix, methodName)
         }
     }
+
+    /** Type-safe [Class] overload of [nonStdioWriteFromStack] matching frames starting with `callerClass.name`. */
+    @JvmStatic
+    @JvmOverloads
+    public fun nonStdioWriteFromStack(
+        callerClass: Class<*>,
+        methodName: String? = null,
+    ): SyscallMatcher = nonStdioWriteFromStack(requireStackClassName(callerClass), methodName)
 
     /** Matches file open-for-write/create/unlink/write syscalls whose path contains [pathSubstring]. */
     @JvmStatic
@@ -303,6 +334,8 @@ public object SyscallMatchers {
     ): SyscallMatcher {
         validateStackFilter(classNamePrefix, methodName)
         return object : PathOpenSyscallMatcher, StackAwareSyscallMatcher {
+            override val stackClassPrefix: String = classNamePrefix
+
             override fun findMatchingFrame(stack: List<StackTraceElement>): StackTraceElement? = findStackFrame(stack, classNamePrefix, methodName)
 
             override fun matches(context: SyscallMatchContext): Boolean =
@@ -313,6 +346,14 @@ public object SyscallMatchers {
             override fun describeForDiagnostics(): String = formatStackMatcher("fileWriteFromStack", classNamePrefix, methodName)
         }
     }
+
+    /** Type-safe [Class] overload of [fileWriteFromStack] matching frames starting with `callerClass.name`. */
+    @JvmStatic
+    @JvmOverloads
+    public fun fileWriteFromStack(
+        callerClass: Class<*>,
+        methodName: String? = null,
+    ): SyscallMatcher = fileWriteFromStack(requireStackClassName(callerClass), methodName)
 
     /**
      * Protocol-agnostic matcher matching descriptor-creation syscalls (`open`, `openat`, `openat2`,
@@ -329,6 +370,8 @@ public object SyscallMatchers {
     ): SyscallMatcher {
         validateStackFilter(classNamePrefix, methodName)
         return object : PathOpenSyscallMatcher, StackAwareSyscallMatcher {
+            override val stackClassPrefix: String = classNamePrefix
+
             override fun findMatchingFrame(stack: List<StackTraceElement>): StackTraceElement? = findStackFrame(stack, classNamePrefix, methodName)
 
             override fun matches(context: SyscallMatchContext): Boolean =
@@ -338,6 +381,14 @@ public object SyscallMatchers {
             override fun describeForDiagnostics(): String = formatStackMatcher("openFromStack", classNamePrefix, methodName)
         }
     }
+
+    /** Type-safe [Class] overload of [openFromStack] matching frames starting with `callerClass.name`. */
+    @JvmStatic
+    @JvmOverloads
+    public fun openFromStack(
+        callerClass: Class<*>,
+        methodName: String? = null,
+    ): SyscallMatcher = openFromStack(requireStackClassName(callerClass), methodName)
 
     /**
      * Protocol-agnostic matcher matching `connect(2)` syscalls (optionally restricted to [port])
@@ -357,6 +408,8 @@ public object SyscallMatchers {
         validateStackFilter(classNamePrefix, methodName)
         port?.let { require(it in MIN_PORT..MAX_PORT) { "port out of range: $it" } }
         return object : PathOpenSyscallMatcher, StackAwareSyscallMatcher {
+            override val stackClassPrefix: String = classNamePrefix
+
             override fun findMatchingFrame(stack: List<StackTraceElement>): StackTraceElement? = findStackFrame(stack, classNamePrefix, methodName)
 
             override fun matches(context: SyscallMatchContext): Boolean =
@@ -378,6 +431,15 @@ public object SyscallMatchers {
                 }
         }
     }
+
+    /** Type-safe [Class] overload of [connectFromStack] matching frames starting with `callerClass.name`. */
+    @JvmStatic
+    @JvmOverloads
+    public fun connectFromStack(
+        callerClass: Class<*>,
+        methodName: String? = null,
+        port: Int? = null,
+    ): SyscallMatcher = connectFromStack(requireStackClassName(callerClass), methodName, port)
 
     /**
      * Matches `connect(2)` syscalls targeting [port].
@@ -406,12 +468,28 @@ public object SyscallMatchers {
         require(classNamePrefix.isNotBlank()) { "classNamePrefix must not be blank" }
         require(methodName.isNotBlank()) { "methodName must not be blank" }
         return object : StackAwareSyscallMatcher {
+            override val stackClassPrefix: String = classNamePrefix
+
             override fun findMatchingFrame(stack: List<StackTraceElement>): StackTraceElement? = findStackFrame(stack, classNamePrefix, methodName)
 
             override fun matches(context: SyscallMatchContext): Boolean = findMatchingFrame(context.stackTrace) != null
 
             override fun describeForDiagnostics(): String = "stackFrameMatching(classPrefix=\"$classNamePrefix\", method=\"$methodName\")"
         }
+    }
+
+    /** Type-safe [Class] overload of [stackFrameMatching] matching frames starting with `callerClass.name`. */
+    @JvmStatic
+    public fun stackFrameMatching(
+        callerClass: Class<*>,
+        methodName: String,
+    ): SyscallMatcher = stackFrameMatching(requireStackClassName(callerClass), methodName)
+
+    private fun requireStackClassName(callerClass: Class<*>): String {
+        require(!callerClass.isPrimitive && !callerClass.isArray) {
+            "callerClass must be a non-array, non-primitive class: ${callerClass.name}"
+        }
+        return callerClass.name
     }
 
     private fun validateStackFilter(

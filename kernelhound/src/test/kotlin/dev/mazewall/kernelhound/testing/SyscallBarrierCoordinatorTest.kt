@@ -663,4 +663,86 @@ class SyscallBarrierCoordinatorTest {
             .tryMatchAmbiguousPool(matcher, pipeCtx, alreadyHasStack),
         )
     }
+
+    private class SampleInnerCaller
+
+    @Test
+    fun `Class overloads match top-level and inner frames, reject primitives and arrays, and emit dotless prefix hint on barrier timeout`() {
+        val outerStack = listOf(StackTraceElement(SyscallBarrierCoordinatorTest::class.java.name, "call", "Test.kt", 1))
+        val innerStack = listOf(StackTraceElement(SampleInnerCaller::class.java.name, "run", "Test.kt", 2))
+        val dbMeta = ObservedFdMetadata(42, FdKind.DB_SOCKET, false, null, NetworkEndpoint("127.0.0.1", 5432), 1L, 1L, 100L)
+        val fileMeta = ObservedFdMetadata(43, FdKind.REGULAR_FILE_APP, false, "/tmp/out.bin", null, 0L, 1L, 101L)
+        val writeDbOuter = SyscallMatchContext("write", true, dbMeta, null, "", false) { outerStack }
+        val writeFileInner = SyscallMatchContext("write", true, fileMeta, "/tmp/out.bin", "", false) { innerStack }
+        val openOuter = SyscallMatchContext("openat", false, fileMeta, "/tmp/out.bin", "", false) { outerStack }
+        val connectDbInner = SyscallMatchContext("connect", false, dbMeta, null, "", false) { innerStack }
+
+        assertTrue(SyscallMatchers.socketWriteFromStack(5432, SyscallBarrierCoordinatorTest::class.java, "call").matches(writeDbOuter))
+        assertTrue(SyscallMatchers.writeFromStack(SampleInnerCaller::class.java, "run").matches(writeFileInner))
+        assertTrue(SyscallMatchers.nonStdioWriteFromStack(SampleInnerCaller::class.java).matches(writeFileInner))
+        assertTrue(SyscallMatchers.fileWriteFromStack(SampleInnerCaller::class.java, "run").matches(writeFileInner))
+        assertTrue(SyscallMatchers.openFromStack(SyscallBarrierCoordinatorTest::class.java, "call").matches(openOuter))
+        assertTrue(SyscallMatchers.connectFromStack(SampleInnerCaller::class.java, "run", 5432).matches(connectDbInner))
+        assertTrue(SyscallMatchers.stackFrameMatching(SampleInnerCaller::class.java, "run").matches(writeFileInner))
+
+        for (bad in listOf(Int::class.javaPrimitiveType!!, Void.TYPE, ByteArray::class.java)) {
+            assertThrows<IllegalArgumentException> { SyscallMatchers.socketWriteFromStack(5432, bad) }
+            assertThrows<IllegalArgumentException> { SyscallMatchers.writeFromStack(bad) }
+            assertThrows<IllegalArgumentException> { SyscallMatchers.nonStdioWriteFromStack(bad) }
+            assertThrows<IllegalArgumentException> { SyscallMatchers.fileWriteFromStack(bad) }
+            assertThrows<IllegalArgumentException> { SyscallMatchers.openFromStack(bad) }
+            assertThrows<IllegalArgumentException> { SyscallMatchers.connectFromStack(bad) }
+            assertThrows<IllegalArgumentException> { SyscallMatchers.stackFrameMatching(bad, "m") }
+        }
+
+        val sink = recordingSink(mutableListOf(), mutableListOf())
+        val dotlessBarrier = SyscallBarrier.create(parties = 1, timeout = Duration.ofMillis(10), matcher = SyscallMatchers.fileWriteFromStack("Compressor"))
+        val dotlessCoord = SyscallBarrierCoordinator(dotlessBarrier, sink)
+        dotlessCoord.recordNearMiss("x", "ch.qos.logback.Compressor.compress(Compressor.java:10)")
+        dotlessCoord.onTimeout()
+        val dotlessMsg = dotlessCoord.timeoutExceptionOrNull()!!.message.orEmpty()
+        assertTrue(dotlessMsg.contains("has no package qualifier ('.')"), dotlessMsg)
+        assertTrue(dotlessMsg.contains("Class<?> overload"), dotlessMsg)
+
+        val qualBarrier = SyscallBarrier.create(parties = 1, timeout = Duration.ofMillis(10), matcher = SyscallMatchers.fileWriteFromStack("com.example.Compressor"))
+        val qualCoord = SyscallBarrierCoordinator(qualBarrier, sink)
+        qualCoord.recordNearMiss("x", "ch.qos.logback.Compressor.compress(Compressor.java:10)")
+        qualCoord.onTimeout()
+        val qualMsg =
+            qualCoord
+                .timeoutExceptionOrNull()!!
+                .message
+                .orEmpty()
+        assertFalse(qualMsg.contains("has no package qualifier ('.')"))
+
+        val earlyCoord = SyscallBarrierCoordinator(dotlessBarrier, sink)
+        earlyCoord.recordNearMiss("x", "ch.qos.logback.Compressor.compress(Compressor.java:10)")
+        val earlyMsg =
+            earlyCoord
+                .timeoutExceptionOrNull()!!
+                .message
+                .orEmpty()
+        assertTrue(earlyMsg.contains("has no package qualifier ('.')"), earlyMsg)
+
+        val zeroMissCoord = SyscallBarrierCoordinator(dotlessBarrier, sink)
+        zeroMissCoord.onTimeout()
+        val zeroMissMsg =
+            zeroMissCoord
+                .timeoutExceptionOrNull()!!
+                .message
+                .orEmpty()
+        assertFalse(zeroMissMsg.contains("has no package qualifier ('.')"), zeroMissMsg)
+
+        val ctrlBarrier =
+            SyscallBarrier.create(parties = 1, timeout = Duration.ofMillis(10), matcher = SyscallMatchers.fileWriteFromStack("Comp\u0007ressor"))
+        val ctrlCoord = SyscallBarrierCoordinator(ctrlBarrier, sink)
+        ctrlCoord.recordNearMiss("x", "ch.qos.logback.Compressor.compress(Compressor.java:10)")
+        ctrlCoord.onTimeout()
+        val ctrlMsg =
+            ctrlCoord
+                .timeoutExceptionOrNull()!!
+                .message
+                .orEmpty()
+        assertTrue(ctrlMsg.contains("classNamePrefix=\"Comp.ressor\"") && !ctrlMsg.contains('\u0007'), ctrlMsg)
+    }
 }

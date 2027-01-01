@@ -198,9 +198,22 @@ internal class SyscallFaultCoordinator(
             snapshot.observedCandidateSyscalls == 0 ->
                 "Diagnosis: Observed 0 candidate syscalls in scope " +
                     "(check onlyWithinScopeTasks=${fault.onlyWithinScopeTasks}, KernelHound.wrap(...), and whether work reached the kernel)."
-            else ->
-                "Diagnosis: No candidate syscall satisfied the matcher predicate " +
-                    "(ignoreJvmAndClasspathReads=${fault.ignoreJvmAndClasspathReads}); inspect near-miss details above."
+            else -> {
+                val base =
+                    "Diagnosis: No candidate syscall satisfied the matcher predicate " +
+                        "(ignoreJvmAndClasspathReads=${fault.ignoreJvmAndClasspathReads}); inspect near-miss details above."
+                val dotlessPrefix =
+                    if (snapshot.nonMatchingNearMisses > 0) {
+                        (fault.matcher as? StackAwareSyscallMatcher)?.stackClassPrefix?.takeIf { '.' !in it }
+                    } else {
+                        null
+                    }
+                if (dotlessPrefix != null) {
+                    "$base\n${ViolationDiagnostics.formatDotlessPrefixHint(dotlessPrefix)}"
+                } else {
+                    base
+                }
+            }
         }
 
     private data class FaultTelemetry(

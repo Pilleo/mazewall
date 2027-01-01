@@ -251,6 +251,20 @@ class SbobCliHardeningRegressionTest {
             .resolve("ok.txt")
         CliFileIoSupport.writeTextAtomicallyNoSymlink(validOut, "ok", "valid report")
         assertEquals("ok", Files.readString(symTarget.resolve("out-dir/ok.txt"), StandardCharsets.UTF_8))
+
+        val outsideTarget = tmp.resolve("never-created-dangling.json")
+        val danglingLeaf = Files.createSymbolicLink(realA.resolve("dangle.json"), outsideTarget)
+        val danglingWriteEx =
+            assertThrows(SbobFailureException::class.java) {
+                CliFileIoSupport.writeTextAtomicallyNoSymlink(danglingLeaf, "escape", "dangling write")
+            }
+        assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, danglingWriteEx.exitCode)
+        assertFalse(Files.exists(outsideTarget))
+        val danglingReadEx =
+            assertThrows(SbobFailureException::class.java) {
+                CliFileIoSupport.validateReadableNoSymlink(danglingLeaf, "dangling read")
+            }
+        assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, danglingReadEx.exitCode)
     }
 
     private fun runCli(args: List<String>): Triple<Int, String, String> {

@@ -351,7 +351,7 @@ internal object ViolationDiagnostics {
         sb.append(" parties reached the syscall barrier ")
         sb.append(if (diagnostics.timedOut) "within timeout.\n" else "before the block returned.\n")
         diagnostics.matcherDescription?.let { matcherDesc ->
-            sb.append("Matcher: ").append(matcherDesc).append('\n')
+            sb.append("Matcher: ").append(sanitizeAsciiText(matcherDesc)).append('\n')
         }
         diagnostics.releaseDescription?.let { releaseDesc ->
             sb.append("Release: ").append(releaseDesc).append('\n')
@@ -486,6 +486,7 @@ internal object ViolationDiagnostics {
                     .append("and ensure connection pool and carrier pool capacity >= ")
                     .append(expected)
                     .append(".\n")
+                appendDotlessPrefixHint(sb, arrived, diagnostics)
             }
             arrived == 0 && diagnostics.nonMatchingTargetWrites > 0 && diagnostics.isStackAwareMatcher -> {
                 sb
@@ -498,6 +499,7 @@ internal object ViolationDiagnostics {
                     .append("and verify connection pool capacity >= ")
                     .append(expected)
                     .append(".\n")
+                appendDotlessPrefixHint(sb, arrived, diagnostics)
             }
             arrived == 0 && diagnostics.nonMatchingTargetWrites > 0 -> {
                 sb
@@ -522,6 +524,22 @@ internal object ViolationDiagnostics {
                     .append(expected)
                     .append(" capacity so secondary threads are not blocked in user space waiting for a pooled connection.\n")
             }
+        }
+    }
+
+    internal fun formatDotlessPrefixHint(dotlessPrefix: String): String =
+        "Hint: classNamePrefix=\"${sanitizeAsciiText(dotlessPrefix)}\" has no package qualifier ('.'); " +
+            "stack matching uses String.startsWith against fully-qualified JVM class names " +
+            "(e.g. \"org.example.MyClass\") -- pass a package-qualified prefix or a Class<?> overload."
+
+    private fun appendDotlessPrefixHint(
+        sb: StringBuilder,
+        arrived: Int,
+        diagnostics: BarrierTimeoutDiagnostics,
+    ) {
+        val dotless = diagnostics.dotlessStackClassPrefix ?: return
+        if (arrived == 0 && diagnostics.nonMatchingTargetWrites > 0 && diagnostics.isStackAwareMatcher) {
+            sb.append(formatDotlessPrefixHint(dotless)).append('\n')
         }
     }
 

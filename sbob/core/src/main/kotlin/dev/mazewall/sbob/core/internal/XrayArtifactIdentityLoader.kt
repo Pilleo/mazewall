@@ -346,9 +346,27 @@ private object XrayIdentityHeuristics {
             "shaded",
             "shadow",
         )
+    private val umbrellaOrgTokens =
+        setOf(
+            "apache",
+            "google",
+            "eclipse",
+            "github",
+            "codehaus",
+            "glassfish",
+            "fasterxml",
+            "jboss",
+            "sonatype",
+            "springframework",
+            "jetbrains",
+            "mozilla",
+            "oracle",
+            "sun",
+        )
     private val genericStemTokens =
         genericStopWords +
-            setOf("http", "json", "util", "sql", "data", "codec", "driver", "auth", "service", "tls", "ssl", "xml", "log")
+            umbrellaOrgTokens +
+            setOf("http", "json", "util", "utils", "sql", "data", "codec", "driver", "auth", "service", "tls", "ssl", "xml", "log")
     private val placeholderVersions = setOf("unspecified", "unknown", "none", "n/a", "null")
     private val tokenSplitRegex = Regex("[-._]+")
     private val whitespaceSplitRegex = Regex("\\s+")
@@ -388,6 +406,7 @@ private object XrayIdentityHeuristics {
         val groupTokens: List<String>,
         val artifactTokens: List<String>,
         val distinctiveTokens: Set<String>,
+        val artifactDistinctiveTokens: Set<String>,
         val coordNonTld: Set<String>,
     )
 
@@ -395,6 +414,8 @@ private object XrayIdentityHeuristics {
         val unshadedMatchCount: Int,
         val hasRelocatedClasses: Boolean,
         val allNonAbbrevUnrelated: Boolean,
+        val coordExactCount: Int,
+        val stemOwnNonCoordCount: Int,
     )
 
     fun isSingleCoordinateEmbeddedShadow(
@@ -403,21 +424,33 @@ private object XrayIdentityHeuristics {
         moduleName: String?,
         classNames: Set<String>,
     ): Boolean {
-        val ctx = parseCoordContext(singleGa)
-        val result =
-            if (classNames.isEmpty() || ctx == null) {
-                false
-            } else {
-                val scan = scanClassesForShadow(classNames, ctx)
-                val stemMatches = stemMatchesCoord(stem, ctx)
-                val moduleMismatch = moduleName != null && !moduleMatchesCoord(moduleName, ctx) && !stemMatches
-                val rootMismatch =
-                    classNames.size >= MIN_CLASSES_FOR_ROOT_MISMATCH &&
-                        !stemMatches &&
-                        scan.allNonAbbrevUnrelated
-                scan.unshadedMatchCount == 0 && (scan.hasRelocatedClasses || moduleMismatch || rootMismatch)
-            }
-        return result
+        val ctx = parseCoordContext(singleGa) ?: return false
+        if (classNames.isEmpty()) return false
+        return evaluateShadowMatch(stem, moduleName, classNames, ctx)
+    }
+
+    private fun evaluateShadowMatch(
+        stem: String,
+        moduleName: String?,
+        classNames: Set<String>,
+        ctx: CoordContext,
+    ): Boolean {
+        val distinctiveStemTokens =
+            splitTokens(stem)
+                .filter { it.length >= MIN_DISTINCTIVE_TOKEN_LEN && it !in genericStemTokens }
+                .toSet()
+        val scan = scanClassesForShadow(classNames, ctx, distinctiveStemTokens)
+        val stemMatches = stemMatchesCoord(stem, ctx)
+        val moduleMatches = moduleName != null && moduleMatchesCoord(moduleName, ctx)
+        val moduleMismatch = moduleName != null && !moduleMatches && !stemMatches
+        val rootMismatch = classNames.size >= MIN_CLASSES_FOR_ROOT_MISMATCH && !stemMatches && scan.allNonAbbrevUnrelated
+        val unrelocatedHostShadow =
+            !stemMatches &&
+                !moduleMatches &&
+                scan.coordExactCount > 0 &&
+                scan.stemOwnNonCoordCount >= MIN_CLASSES_FOR_ROOT_MISMATCH
+        return (scan.unshadedMatchCount == 0 && (scan.hasRelocatedClasses || moduleMismatch || rootMismatch)) ||
+            unrelocatedHostShadow
     }
 
     private fun parseCoordContext(singleGa: String): CoordContext? {
@@ -435,7 +468,14 @@ private object XrayIdentityHeuristics {
             groupSegs = groupSegs,
             groupTokens = groupTokens,
             artifactTokens = artifactTokens,
-            distinctiveTokens = allTokens.filter { it.length >= MIN_DISTINCTIVE_TOKEN_LEN && it !in genericStopWords }.toSet(),
+            distinctiveTokens =
+                allTokens
+                    .filter { it.length >= MIN_DISTINCTIVE_TOKEN_LEN && it !in genericStopWords && it !in umbrellaOrgTokens }
+                    .toSet(),
+            artifactDistinctiveTokens =
+                artifactTokens
+                    .filter { it.length >= MIN_DISTINCTIVE_TOKEN_LEN && it !in genericStopWords }
+                    .toSet(),
             coordNonTld = allTokens.filter { it !in tldSegments }.toSet(),
         )
     }
@@ -443,10 +483,13 @@ private object XrayIdentityHeuristics {
     private fun scanClassesForShadow(
         classNames: Set<String>,
         ctx: CoordContext,
+        distinctiveStemTokens: Set<String>,
     ): ClassScanSummary {
         var unshadedMatchCount = 0
         var hasRelocatedClasses = false
         var allNonAbbrevUnrelated = true
+        var coordExactCount = 0
+        var stemOwnNonCoordCount = 0
         for (cls in classNames) {
             val pkg = cls.substringBeforeLast('/', "")
             val pkgSegs = if (pkg.isEmpty()) emptyList() else pkg.split('/').map { it.lowercase(Locale.ROOT) }
@@ -454,8 +497,14 @@ private object XrayIdentityHeuristics {
             if (relocated) hasRelocatedClasses = true
             if (!relocated && matchesCoordUnshaded(pkgSegs, ctx)) unshadedMatchCount++
             if (!hasNonAbbreviatedUnrelatedRoot(pkgSegs, ctx.coordNonTld)) allNonAbbrevUnrelated = false
+            val matchesExact = !relocated && matchesCoordExact(pkgSegs, ctx)
+            if (matchesExact) {
+                coordExactCount++
+            } else if (matchesDistinctiveStem(pkgSegs, distinctiveStemTokens)) {
+                stemOwnNonCoordCount++
+            }
         }
-        return ClassScanSummary(unshadedMatchCount, hasRelocatedClasses, allNonAbbrevUnrelated)
+        return ClassScanSummary(unshadedMatchCount, hasRelocatedClasses, allNonAbbrevUnrelated, coordExactCount, stemOwnNonCoordCount)
     }
 
     private fun isRelocatedClass(
@@ -479,6 +528,21 @@ private object XrayIdentityHeuristics {
             containsSublist(pkgSegs, ctx.groupTokens) ||
             containsSublist(pkgSegs, ctx.artifactTokens) ||
             pkgSegs.any { seg -> ctx.distinctiveTokens.any { tok -> seg == tok || seg.startsWith(tok) } }
+
+    private fun matchesCoordExact(
+        pkgSegs: List<String>,
+        ctx: CoordContext,
+    ): Boolean =
+        startsWithSegments(pkgSegs, ctx.groupSegs) ||
+            containsSublist(pkgSegs, ctx.artifactTokens) ||
+            pkgSegs.any { seg -> seg in ctx.artifactDistinctiveTokens }
+
+    private fun matchesDistinctiveStem(
+        pkgSegs: List<String>,
+        distinctiveStemTokens: Set<String>,
+    ): Boolean =
+        distinctiveStemTokens.isNotEmpty() &&
+            pkgSegs.take(MIN_GROUP_PREFIX_SEGMENTS).any { seg -> seg in distinctiveStemTokens }
 
     private fun hasNonAbbreviatedUnrelatedRoot(
         pkgSegs: List<String>,
