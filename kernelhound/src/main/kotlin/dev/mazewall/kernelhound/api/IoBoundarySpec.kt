@@ -195,11 +195,18 @@ public class IoBoundarySpec private constructor(
          * Rejects blank entries, NUL bytes, relative paths, `"."` / `".."` segments, and bare root `"/"`
          * with [IllegalArgumentException]. Trailing slashes are normalized. Dual-path syscalls
          * (`rename*`, `link*`, `symlink*`) require both path operands to remain within allowed
-         * prefixes; because path-based checks evaluate raw operands prior to kernel symlink
-         * resolution, relative `symlink*` targets (even within a scratch directory) fail closed,
-         * and pre-existing symlinks inside an allowed prefix combined with `O_TRUNC` or metadata
-         * mutations (`truncate`, `chmod`, `chown`, `openat(..., O_WRONLY|O_TRUNC)`) can traverse
-         * outside the prefix.
+         * prefixes; `..`-free relative `symlink*` targets are resolved lexically against an
+         * absolute `..`-free `linkpath` parent directory while `..`, absolute outside targets,
+         * relative `linkpath`, and null/empty targets fail closed. On write-intent path syscalls
+         * (including 0-byte `openat(..., O_CREAT|O_WRONLY)`, `O_TRUNC`, `truncate`, `chmod`,
+         * `chown`, and parent directory segments of `unlink*`/`rename*`/`mkdir*`/`symlink*`),
+         * `AllowedWritePathGuard` walks existing parent directory symlinks at and below the matched
+         * allowed prefix (ancestors above the prefix are not probed) and, when the syscall
+         * dereferences the leaf (honoring `O_NOFOLLOW`, `AT_SYMLINK_NOFOLLOW`, and `linkat`
+         * `AT_SYMLINK_FOLLOW`, with trailing `/` or `/.` forcing follow), leaf/chained/dangling symlinks
+         * under `InternalSnapshotGuard` so pre-existing symlink escapes fail closed (bounded to 16
+         * hops; unreadable/looping chains fail closed). Concurrent symlink swaps occurring after
+         * `seccomp_unotify` inspection remain an inherent kernel TOCTOU boundary.
          */
         public fun allowReadWritePathPrefixes(prefixes: Collection<String>): Builder =
             apply {

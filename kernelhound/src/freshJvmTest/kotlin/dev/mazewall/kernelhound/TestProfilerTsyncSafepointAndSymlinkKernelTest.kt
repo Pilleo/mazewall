@@ -13,8 +13,14 @@ import dev.mazewall.kernelhound.api.ViolationRule
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.channels.FileChannel
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.PosixFilePermission
 import java.time.Duration
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -44,6 +50,11 @@ class TestProfilerTsyncSafepointAndSymlinkKernelTest : BaseIntegrationTest() {
     @Test
     fun `in-directory relative symlink passes while dotdot and absolute outside targets fail FORBID_DISK_WRITE`() {
         runIsolated("relativeSymlinkBoundaryBody")
+    }
+
+    @Test
+    fun `pre-existing leaf and directory symlinks fail on zero-byte open trunc chmod and unlink while NOFOLLOW and in-dir pass`() {
+        runIsolated("preExistingSymlinkEscapeWriteAndMetadataBody")
     }
 
     private fun runIsolated(
@@ -166,6 +177,160 @@ class TestProfilerTsyncSafepointAndSymlinkKernelTest : BaseIntegrationTest() {
             Files.deleteIfExists(absLink)
             Files.deleteIfExists(dotdotLink)
             Files.deleteIfExists(relLink)
+            Files.deleteIfExists(targetInside)
+            Files.deleteIfExists(outsideFile)
+            Files.deleteIfExists(scratchDir)
+            Files.deleteIfExists(outsideDir)
+        }
+    }
+
+    fun preExistingSymlinkEscapeWriteAndMetadataBody() {
+        val scratchDir = Files.createTempDirectory("mazewall-pre-sym-scratch-")
+        val outsideDir = Files.createTempDirectory("mazewall-pre-sym-outside-")
+        val outsideFile = Files.writeString(outsideDir.resolve("live.txt"), "keep")
+        val danglingOutsideTarget = outsideDir.resolve("zero-byte.txt")
+        val targetInside = Files.writeString(scratchDir.resolve("inside.txt"), "ok")
+        val preExistingDangle = scratchDir.resolve("pre-dangle")
+        val preExistingLive = scratchDir.resolve("pre-live")
+        val relLink = scratchDir.resolve("rel-ok")
+        val dirSym = scratchDir.resolve("dir-sym")
+        try {
+            Files.createSymbolicLink(preExistingDangle, danglingOutsideTarget)
+            Files.createSymbolicLink(preExistingLive, outsideFile)
+            Files.createSymbolicLink(relLink, Path.of("inside.txt"))
+            Files.createSymbolicLink(dirSym, outsideDir)
+            val prefixes = listOf(scratchDir.toAbsolutePath().normalize().toString(), scratchDir.toRealPath().toString()).distinct()
+            val writeOnlySpec =
+                IoBoundarySpec
+                    .builder()
+                    .scopeName("kernel-pre-symlink-escape")
+                    .forbidDiskWritesOnly(true)
+                    .allowFileBackedMmap(true)
+                    .allowReadWritePathPrefixes(prefixes)
+                    .orphanWindow(Duration.ZERO)
+                    .build()
+
+            // 1. Zero-byte openat(O_CREAT|O_WRONLY) through dangling symlink
+            val zeroCreateErr =
+                assertThrows<MazewallAssertionError> {
+                    KernelHound.assertIoBoundary(writeOnlySpec) {
+                        FileOutputStream(preExistingDangle.toFile()).close()
+                    }
+                }
+            assertTrue(
+                zeroCreateErr.violations.any {
+                    it.rule == ViolationRule.FORBID_DISK_WRITE && it.detail.contains("symlink escapes allowedReadWritePathPrefixes")
+                },
+                zeroCreateErr.message,
+            )
+
+            // 2. Zero-byte O_TRUNC through live symlink
+            val truncErr =
+                assertThrows<MazewallAssertionError> {
+                    KernelHound.assertIoBoundary(writeOnlySpec) {
+                        Files.write(preExistingLive, ByteArray(0), StandardOpenOption.TRUNCATE_EXISTING)
+                    }
+                }
+            assertTrue(
+                truncErr.violations.any {
+                    it.rule == ViolationRule.FORBID_DISK_WRITE && it.detail.contains("symlink escapes allowedReadWritePathPrefixes")
+                },
+                truncErr.message,
+            )
+
+            // 3. chmod through live symlink
+            val chmodErr =
+                assertThrows<MazewallAssertionError> {
+                    KernelHound.assertIoBoundary(writeOnlySpec) {
+                        Files.setPosixFilePermissions(
+                            preExistingLive,
+                            setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+                        )
+                    }
+                }
+            assertTrue(
+                chmodErr.violations.any {
+                    it.rule == ViolationRule.FORBID_DISK_WRITE && it.detail.contains("symlink escapes allowedReadWritePathPrefixes")
+                },
+                chmodErr.message,
+            )
+
+            // 4. FileChannel.open WRITE + truncate through live symlink
+            val fcErr =
+                assertThrows<MazewallAssertionError> {
+                    KernelHound.assertIoBoundary(writeOnlySpec) {
+                        FileChannel.open(preExistingLive, StandardOpenOption.WRITE).use { it.truncate(0L) }
+                    }
+                }
+            assertTrue(
+                fcErr.violations.any {
+                    it.rule == ViolationRule.FORBID_DISK_WRITE && it.detail.contains("symlink escapes allowedReadWritePathPrefixes")
+                },
+                fcErr.message,
+            )
+
+            // 5. Kernel O_NOFOLLOW open fails with IOException (-ELOOP) cleanly without false-positive
+            KernelHound.assertIoBoundary(writeOnlySpec) {
+                val loopEx =
+                    assertThrows<IOException> {
+                        Files
+                            .newOutputStream(
+                                preExistingDangle,
+                                StandardOpenOption.CREATE,
+                                StandardOpenOption.TRUNCATE_EXISTING,
+                                StandardOpenOption.WRITE,
+                                LinkOption.NOFOLLOW_LINKS,
+                            ).close()
+                    }
+                assertTrue(loopEx.message.orEmpty().contains("symbolic links"), loopEx.message)
+            }
+
+            // 6. unlinkat on dangling leaf symlink inside scratch succeeds without false-positive
+            KernelHound.assertIoBoundary(writeOnlySpec) {
+                assertTrue(Files.deleteIfExists(preExistingDangle))
+            }
+
+            // 7. Writing through in-directory symlink passes
+            KernelHound.assertIoBoundary(writeOnlySpec) {
+                Files.writeString(relLink, "updated")
+            }
+
+            // 8. Pre-existing escaping symlinked parent directory fails even on unlinkat and 0-byte create
+            val outsideVictim = Files.writeString(outsideDir.resolve("victim"), "x")
+            val dirUnlinkErr =
+                assertThrows<MazewallAssertionError> {
+                    KernelHound.assertIoBoundary(writeOnlySpec) {
+                        Files.deleteIfExists(dirSym.resolve("victim"))
+                    }
+                }
+            assertTrue(
+                dirUnlinkErr.violations.any {
+                    it.rule == ViolationRule.FORBID_DISK_WRITE && it.detail.contains("symlink escapes allowedReadWritePathPrefixes")
+                },
+                dirUnlinkErr.message,
+            )
+            Files.deleteIfExists(outsideVictim)
+            val dirCreateErr =
+                assertThrows<MazewallAssertionError> {
+                    KernelHound.assertIoBoundary(writeOnlySpec) {
+                        FileOutputStream(dirSym.resolve("new.txt").toFile()).close()
+                    }
+                }
+            assertTrue(
+                dirCreateErr.violations.any {
+                    it.rule == ViolationRule.FORBID_DISK_WRITE && it.detail.contains("symlink escapes allowedReadWritePathPrefixes")
+                },
+                dirCreateErr.message,
+            )
+        } finally {
+            KernelHound.shutdown()
+            Files.deleteIfExists(outsideDir.resolve("victim"))
+            Files.deleteIfExists(outsideDir.resolve("new.txt"))
+            Files.deleteIfExists(danglingOutsideTarget)
+            Files.deleteIfExists(dirSym)
+            Files.deleteIfExists(relLink)
+            Files.deleteIfExists(preExistingLive)
+            Files.deleteIfExists(preExistingDangle)
             Files.deleteIfExists(targetInside)
             Files.deleteIfExists(outsideFile)
             Files.deleteIfExists(scratchDir)

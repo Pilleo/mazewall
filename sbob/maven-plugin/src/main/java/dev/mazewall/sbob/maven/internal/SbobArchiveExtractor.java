@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
@@ -68,8 +69,18 @@ public final class SbobArchiveExtractor {
         if (Files.isSymbolicLink(archiveFile) || !Files.isRegularFile(archiveFile, LinkOption.NOFOLLOW_LINKS)) {
             throw new IOException("CLI archive must be a regular non-symlink file: " + archiveFile);
         }
+        if (Files.isSymbolicLink(destDir)) {
+            throw new IOException("Refusing extraction into symlinked destination directory: " + destDir);
+        }
+        if (Files.exists(destDir, LinkOption.NOFOLLOW_LINKS)
+                && !Files.isDirectory(destDir, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Extraction destination is not a directory: " + destDir);
+        }
         Files.createDirectories(destDir);
-        Path destRoot = destDir.toAbsolutePath().normalize();
+        if (Files.isSymbolicLink(destDir) || !Files.isDirectory(destDir, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Refusing extraction into non-directory or symlinked destination: " + destDir);
+        }
+        Path destRoot = destDir.toRealPath();
         String lowerName = archiveFile.getFileName().toString().toLowerCase(Locale.ROOT);
         if (lowerName.endsWith(".zip")) {
             extractZip(archiveFile, destRoot);
@@ -96,9 +107,9 @@ public final class SbobArchiveExtractor {
                     continue;
                 }
                 if (entry.isDirectory()) {
-                    Files.createDirectories(resolved.absolutePath());
+                    ensureSafeDirectoryChain(destRoot, resolved.absolutePath());
                 } else {
-                    ensureSafeParentDirs(destRoot, resolved.absolutePath().getParent());
+                    ensureSafeDirectoryChain(destRoot, resolved.absolutePath().getParent());
                     totalBytes = copyStreamBounded(zis, resolved.absolutePath(), Long.MAX_VALUE, totalBytes, buffer);
                     applyPosixPermissions(resolved.relativePath(), resolved.absolutePath());
                 }
@@ -160,7 +171,7 @@ public final class SbobArchiveExtractor {
                 if (typeFlag == '5') {
                     totalBytes = addAndCheckTotalBytes(totalBytes, size);
                     if (resolved != null) {
-                        Files.createDirectories(resolved.absolutePath());
+                        ensureSafeDirectoryChain(destRoot, resolved.absolutePath());
                     }
                     skipExactBytes(gzis, size);
                     skipTarPadding(gzis, size);
@@ -168,7 +179,7 @@ public final class SbobArchiveExtractor {
                     if (resolved == null) {
                         throw new IOException("Invalid regular file path in tar archive: " + rawName);
                     }
-                    ensureSafeParentDirs(destRoot, resolved.absolutePath().getParent());
+                    ensureSafeDirectoryChain(destRoot, resolved.absolutePath().getParent());
                     totalBytes = copyStreamBounded(gzis, resolved.absolutePath(), size, totalBytes, buffer);
                     skipTarPadding(gzis, size);
                     applyPosixPermissions(resolved.relativePath(), resolved.absolutePath());
@@ -198,9 +209,21 @@ public final class SbobArchiveExtractor {
             long exactOrMaxBytes,
             long totalSoFar,
             byte[] buffer) throws IOException {
+        if (Files.isSymbolicLink(destination)) {
+            throw new IOException("Refusing extraction over symbolic link: " + destination);
+        }
+        if (Files.exists(destination, LinkOption.NOFOLLOW_LINKS)
+                && !Files.isRegularFile(destination, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Refusing extraction over non-regular file: " + destination);
+        }
         long total = totalSoFar;
         long remaining = exactOrMaxBytes;
-        try (OutputStream out = Files.newOutputStream(destination)) {
+        try (OutputStream out = Files.newOutputStream(
+                destination,
+                StandardOpenOption.CREATE,
+                StandardOpenOption.TRUNCATE_EXISTING,
+                StandardOpenOption.WRITE,
+                LinkOption.NOFOLLOW_LINKS)) {
             while (remaining > 0L) {
                 int toRead = (int) Math.min(buffer.length, remaining);
                 int read = input.read(buffer, 0, toRead);
@@ -435,18 +458,22 @@ public final class SbobArchiveExtractor {
         return new ResolvedEntry(relativePath, resolved);
     }
 
-    private static void ensureSafeParentDirs(Path destRoot, Path parent) throws IOException {
-        if (parent == null || parent.equals(destRoot)) {
+    private static void ensureSafeDirectoryChain(Path destRoot, Path targetDir) throws IOException {
+        if (targetDir == null || targetDir.equals(destRoot)) {
             return;
         }
         Path current = destRoot;
-        for (Path segment : destRoot.relativize(parent)) {
+        for (Path segment : destRoot.relativize(targetDir)) {
             current = current.resolve(segment);
             if (Files.isSymbolicLink(current)) {
                 throw new IOException("Refusing extraction through symlinked directory: " + current);
             }
+            if (!Files.exists(current, LinkOption.NOFOLLOW_LINKS)) {
+                Files.createDirectory(current);
+            } else if (!Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("Refusing extraction through non-directory path: " + current);
+            }
         }
-        Files.createDirectories(parent);
     }
 
     private static void applyPosixPermissions(String relativePath, Path target) throws IOException {

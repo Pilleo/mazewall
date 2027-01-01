@@ -160,6 +160,8 @@ internal object IoBoundaryEffectRules {
         val procSelfFdReopenIdentity =
             probeProcSelfFdIdentityIfNeeded(input, ctx, path, pathWriteIntent, openFlags, openFlagsUnreadable)
         val hasAtEmptyPathFlag = GrantedDescriptorSupport.isEmptyPathStatSyscall(ctx.syscall, ctx.args)
+        val hasAtSymlinkNoFollowFlag = AllowedWritePathGuard.hasAtSymlinkNoFollowFlag(ctx.syscall, ctx.args)
+        val hasAtSymlinkFollowFlag = AllowedWritePathGuard.hasAtSymlinkFollowFlag(ctx.syscall, ctx.args)
         val effectMeta =
             IoEffectMeta(
                 sockDomain = input.fdResult?.domain ?: UNKNOWN_DOMAIN_RAW,
@@ -175,6 +177,8 @@ internal object IoBoundaryEffectRules {
                 procSelfFdReopenIdentity = procSelfFdReopenIdentity,
                 hasAtEmptyPathFlag = hasAtEmptyPathFlag,
                 hasUnreadableRemoteFd = input.fdResult?.unreadableRemoteFd == true,
+                hasAtSymlinkNoFollowFlag = hasAtSymlinkNoFollowFlag,
+                hasAtSymlinkFollowFlag = hasAtSymlinkFollowFlag,
             )
         return IoSyscallObservation(
             syscall = ctx.syscall,
@@ -250,7 +254,9 @@ internal object IoBoundaryEffectRules {
         spec: IoBoundarySpec,
         captureObservations: Boolean,
     ): Pair<Long?, Boolean> {
-        val shouldRead = captureObservations || spec.allowedGrantedDescriptors.isNotEmpty()
+        val needsNoFollowCheck =
+            spec.allowedReadWritePathPrefixes.isNotEmpty() && (spec.forbidDiskWritesOnly || spec.forbidDiskIo)
+        val shouldRead = captureObservations || spec.allowedGrantedDescriptors.isNotEmpty() || needsNoFollowCheck
         if (!shouldRead || ctx.syscall !in NATIVE_LIB_OPEN_SYSCALLS) return null to false
         val flags =
             NativeArena.ofConfined().use { arena ->
@@ -425,18 +431,18 @@ internal object IoBoundaryEffectRules {
         obs: IoSyscallObservation,
         allowedReadWritePrefixes: List<String>,
     ): String? {
-        val effectiveSecondary =
-            IoBoundaryDiskFilter.effectiveSecondaryDiskPath(obs.syscall, obs.pathOperand, obs.secondaryPathOperand)
+        val secondary = IoBoundaryDiskFilter.effectiveSecondaryDiskPath(obs.syscall, obs.pathOperand, obs.secondaryPathOperand)
+        val primaryViolation =
+            if (isDiskFileKind(FdDescriptorTable.classifyFilePath(obs.pathOperand))) {
+                IoBoundaryDiskFilter.checkReadWriteEscapeOrNull(obs, obs.pathOperand, false, allowedReadWritePrefixes)
+            } else {
+                null
+            }
         return when {
-            isDiskFileKind(FdDescriptorTable.classifyFilePath(obs.pathOperand)) &&
-                !IoBoundaryDiskFilter.isAllowedReadWritePath(obs.pathOperand, allowedReadWritePrefixes) ->
-                obs.pathOperand ?: "<unreadable-path>"
-            obs.syscall in ZeroCopySyscallInspector.DUAL_PATH_DISK_SYSCALLS && obs.secondaryPathOperand == null ->
-                "<unreadable-path>"
-            effectiveSecondary != null &&
-                isDiskFileKind(FdDescriptorTable.classifyFilePath(effectiveSecondary)) &&
-                !IoBoundaryDiskFilter.isAllowedReadWritePath(effectiveSecondary, allowedReadWritePrefixes) ->
-                obs.secondaryPathOperand
+            primaryViolation != null -> primaryViolation
+            obs.syscall in ZeroCopySyscallInspector.DUAL_PATH_DISK_SYSCALLS && obs.secondaryPathOperand == null -> "<unreadable-path>"
+            secondary != null && isDiskFileKind(FdDescriptorTable.classifyFilePath(secondary)) ->
+                IoBoundaryDiskFilter.checkReadWriteEscapeOrNull(obs, secondary, true, allowedReadWritePrefixes, obs.secondaryPathOperand ?: secondary)
             else -> null
         }
     }

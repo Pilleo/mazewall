@@ -855,6 +855,41 @@ class SbobAgentHardeningTest {
             }
         }
 
+    @Test
+    fun `writeObserveReportNoFollow rejects live dangling and parent symlinks while writing regular file`(
+        @TempDir tmp: Path,
+    ) {
+        val outsideDir = Files.createDirectories(tmp.resolve("outside"))
+        val outsideLive = Files.writeString(outsideDir.resolve("live.json"), "keep-me", StandardCharsets.UTF_8)
+        val outsideDangling = outsideDir.resolve("dangling.json")
+
+        val reportDir = Files.createDirectories(tmp.resolve("reports"))
+        val liveLink = reportDir.resolve("live-link.json")
+        Files.createSymbolicLink(liveLink, outsideLive)
+        assertThrows<java.io.IOException> {
+            SbobAgent.writeObserveReportNoFollow(liveLink, """{"pwn":true}""")
+        }
+        assertEquals("keep-me", Files.readString(outsideLive, StandardCharsets.UTF_8))
+
+        val danglingLink = reportDir.resolve("dangling-link.json")
+        Files.createSymbolicLink(danglingLink, outsideDangling)
+        assertThrows<java.io.IOException> {
+            SbobAgent.writeObserveReportNoFollow(danglingLink, """{"pwn":true}""")
+        }
+        assertTrue(!Files.exists(outsideDangling))
+
+        val linkedParent = tmp.resolve("linked-parent")
+        Files.createSymbolicLink(linkedParent, outsideDir)
+        assertThrows<java.io.IOException> {
+            SbobAgent.writeObserveReportNoFollow(linkedParent.resolve("out.json"), """{"pwn":true}""")
+        }
+        assertTrue(!Files.exists(outsideDir.resolve("out.json")))
+
+        val okReport = reportDir.resolve("nested/report.json")
+        SbobAgent.writeObserveReportNoFollow(okReport, """{"ok":true}""")
+        assertEquals("""{"ok":true}""", Files.readString(okReport, StandardCharsets.UTF_8))
+    }
+
     private open class NoopInstrumentation : Instrumentation {
         override fun addTransformer(
             transformer: ClassFileTransformer,

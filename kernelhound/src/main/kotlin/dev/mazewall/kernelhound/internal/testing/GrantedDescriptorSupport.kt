@@ -158,10 +158,12 @@ internal object GrantedDescriptorSupport {
 
     /**
      * Validates only the leaf [dir] entry (existence, directory type, non-symlink via
-     * `NOFOLLOW_LINKS`) — it does not inspect intermediate ancestor directories or descendants.
-     * Path-based syscalls match raw path operands prior to kernel symlink resolution, so
-     * pre-existing symlinks inside [dir] combined with `O_TRUNC` or metadata mutations
-     * (`truncate`, `chmod`, `chown`, `openat(..., O_WRONLY|O_TRUNC)`) can traverse outward.
+     * `NOFOLLOW_LINKS`) — it does not inspect intermediate ancestor directories or descendants
+     * eagerly at registration time. At syscall evaluation time, write-intent path syscalls
+     * run `AllowedWritePathGuard` under `InternalSnapshotGuard` to catch pre-existing parent and
+     * (where the syscall dereferences the leaf) leaf/chained/dangling symlink escapes outside the
+     * allowed prefixes; concurrent symlink swaps occurring after `seccomp_unotify` inspection
+     * remain an inherent kernel TOCTOU boundary.
      */
     fun validateScratchDirectoryPrefixes(dir: Path): Set<String> {
         val raw = dir.toString()
