@@ -274,12 +274,13 @@ class PortalCapabilityBoundaryTest {
         clean.evaluateSyscall(obs(Syscall.LINKAT, corr, path = "/tmp/scratch/b", secondaryPath = "/tmp/scratch/c"))
         clean.evaluateSyscall(obs(Syscall.SYMLINK, corr, path = "/tmp/scratch/sym", secondaryPath = "/tmp/scratch/c"))
         clean.evaluateSyscall(obs(Syscall.SYMLINKAT, corr, path = "/tmp/scratch/sym2", secondaryPath = "/tmp/scratch/c"))
+        clean.evaluateSyscall(obs(Syscall.SYMLINK, corr, path = "/tmp/scratch/rel-sym", secondaryPath = "foo.txt"))
         clean.evaluateSyscall(obs(Syscall.SENDFILE, corr, zeroCopyFds = ZeroCopyFdMetadata(grantedMeta, scratchMeta)))
         clean.evaluateSyscall(obs(Syscall.COPY_FILE_RANGE, corr, zeroCopyFds = ZeroCopyFdMetadata(grantedMeta, scratchMeta)))
         clean.evaluateSyscall(obs(Syscall.MMAP, corr, fdMeta = scratchMeta, path = "/tmp/scratch/out.bin", mmapFlags = MAP_SHARED, mmapProt = PROT_READ or PROT_WRITE))
         assertTrue(clean.violations().isEmpty(), "Expected no violations for scratch R/W ops, got: ${clean.violations()}")
 
-        // Cross-boundary dual-path rename/link/symlink (including relative symlink target) must fail closed.
+        // Cross-boundary dual-path rename/link/symlink (including '..'-escaping relative symlink targets) must fail closed.
         val crossBoundaryPaths =
             listOf(
                 obs(Syscall.RENAME, corr, path = "/tmp/scratch/a", secondaryPath = "/tmp/outside/b"),
@@ -291,7 +292,8 @@ class PortalCapabilityBoundaryTest {
                 obs(Syscall.LINKAT, corr, path = "/tmp/outside/a", secondaryPath = "/tmp/scratch/hard"),
                 obs(Syscall.SYMLINK, corr, path = "/tmp/scratch/sym", secondaryPath = "/etc/shadow"),
                 obs(Syscall.SYMLINKAT, corr, path = "/tmp/scratch/sym", secondaryPath = "/etc/shadow"),
-                obs(Syscall.SYMLINK, corr, path = "/tmp/scratch/rel-sym", secondaryPath = "foo.txt"),
+                obs(Syscall.SYMLINK, corr, path = "/tmp/scratch/rel-sym", secondaryPath = "../outside.txt"),
+                obs(Syscall.SYMLINKAT, corr, path = "/tmp/scratch/rel-sym2", secondaryPath = "sub/../escape.txt"),
             )
         for (caseObs in crossBoundaryPaths) {
             assertFlagged(spec, ViolationRule.FORBID_DISK_IO, caseObs)

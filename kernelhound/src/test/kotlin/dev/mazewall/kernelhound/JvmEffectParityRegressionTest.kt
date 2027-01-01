@@ -7,6 +7,7 @@ import dev.mazewall.kernelhound.api.FdKind
 import dev.mazewall.kernelhound.api.IoBoundarySpec
 import dev.mazewall.kernelhound.api.ObservedFdMetadata
 import dev.mazewall.kernelhound.api.ViolationRule
+import dev.mazewall.kernelhound.internal.testing.IoBoundaryDiskFilter
 import dev.mazewall.kernelhound.internal.testing.IoBoundaryEffectRules
 import dev.mazewall.kernelhound.internal.testing.IoBoundaryEvaluator
 import dev.mazewall.kernelhound.internal.testing.IoEffectMeta
@@ -18,6 +19,7 @@ import dev.mazewall.platform.syscall.Syscall
 import dev.mazewall.profiler.api.NetworkEndpoint
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
@@ -115,6 +117,77 @@ class JvmEffectParityRegressionTest {
         }
     }
 
+    @Test
+    fun `effectiveSecondaryDiskPath resolves safe relative SYMLINK targets while keeping escapes, null, empty, and RENAME_LINK fail-closed`() {
+        val corr = correlation()
+        assertEquals("/tmp/scratch/b", IoBoundaryDiskFilter.effectiveSecondaryDiskPath(Syscall.SYMLINK, "/tmp/scratch/a", "b"))
+        assertEquals("/tmp/scratch/sub/b", IoBoundaryDiskFilter.effectiveSecondaryDiskPath(Syscall.SYMLINKAT, "/tmp/scratch/a", "sub/b"))
+        assertEquals("/tmp/scratch/foo..bar", IoBoundaryDiskFilter.effectiveSecondaryDiskPath(Syscall.SYMLINK, "/tmp/scratch/a", "foo..bar"))
+        assertEquals("../outside", IoBoundaryDiskFilter.effectiveSecondaryDiskPath(Syscall.SYMLINK, "/tmp/scratch/a", "../outside"))
+        assertEquals("sub/../escape", IoBoundaryDiskFilter.effectiveSecondaryDiskPath(Syscall.SYMLINKAT, "/tmp/scratch/a", "sub/../escape"))
+        assertEquals("/tmp/outside", IoBoundaryDiskFilter.effectiveSecondaryDiskPath(Syscall.SYMLINK, "/tmp/scratch/a", "/tmp/outside"))
+        assertEquals("b", IoBoundaryDiskFilter.effectiveSecondaryDiskPath(Syscall.SYMLINK, "rel/a", "b"))
+        assertEquals("b", IoBoundaryDiskFilter.effectiveSecondaryDiskPath(Syscall.SYMLINK, "/tmp/scratch/../other/a", "b"))
+        assertEquals("", IoBoundaryDiskFilter.effectiveSecondaryDiskPath(Syscall.SYMLINK, "/tmp/scratch/a", ""))
+        assertNull(IoBoundaryDiskFilter.effectiveSecondaryDiskPath(Syscall.SYMLINK, "/tmp/scratch/a", null))
+        assertEquals("b", IoBoundaryDiskFilter.effectiveSecondaryDiskPath(Syscall.RENAME, "/tmp/scratch/a", "b"))
+        assertEquals("b", IoBoundaryDiskFilter.effectiveSecondaryDiskPath(Syscall.LINK, "/tmp/scratch/a", "b"))
+
+        val writeOnlySpec =
+            IoBoundarySpec
+                .builder()
+                .forbidDiskWritesOnly(true)
+                .allowReadWritePathPrefixes("/tmp/scratch")
+                .build()
+        val diskIoSpec =
+            IoBoundarySpec
+                .builder()
+                .forbidDiskIo(true)
+                .allowReadWritePathPrefixes("/tmp/scratch")
+                .build()
+
+        for ((spec, expectedRule) in listOf(writeOnlySpec to ViolationRule.FORBID_DISK_WRITE, diskIoSpec to ViolationRule.FORBID_DISK_IO)) {
+            val allowedEval = IoBoundaryEvaluator(spec)
+            for (syscall in listOf(Syscall.SYMLINK, Syscall.SYMLINKAT)) {
+                allowedEval.evaluateSyscall(obs(syscall, corr, path = "/tmp/scratch/a", secondaryPath = "b", hasPathWriteIntent = true))
+                allowedEval.evaluateSyscall(obs(syscall, corr, path = "/tmp/scratch/a", secondaryPath = "sub/b", hasPathWriteIntent = true))
+                allowedEval.evaluateSyscall(obs(syscall, corr, path = "/tmp/scratch/a", secondaryPath = "foo..bar", hasPathWriteIntent = true))
+            }
+            assertTrue(allowedEval.violations().isEmpty(), "Expected in-dir relative symlinks allowed for $expectedRule, got: ${allowedEval.violations()}")
+
+            val rejectedCases =
+                listOf(
+                    Triple(Syscall.SYMLINK, "/tmp/scratch/a", "../outside") to "../outside",
+                    Triple(Syscall.SYMLINKAT, "/tmp/scratch/a", "sub/../escape") to "sub/../escape",
+                    Triple(Syscall.SYMLINK, "/tmp/scratch/a", "/tmp/outside") to "/tmp/outside",
+                    Triple(Syscall.SYMLINKAT, "rel/a", "b") to "rel/a",
+                    Triple(Syscall.SYMLINK, "/tmp/scratch/../other/a", "b") to "/tmp/scratch/../other/a",
+                    Triple(Syscall.SYMLINK, "/tmp/scratch/a", null) to "<unreadable-path>",
+                    Triple(Syscall.SYMLINKAT, "/tmp/scratch/a", "") to "",
+                    Triple(Syscall.RENAME, "/tmp/scratch/a", "b") to "b",
+                    Triple(Syscall.LINK, "/tmp/scratch/a", "b") to "b",
+                )
+            for ((input, expectedToken) in rejectedCases) {
+                val (syscall, primary, secondary) = input
+                val badEval = IoBoundaryEvaluator(spec)
+                badEval.evaluateSyscall(obs(syscall, corr, path = primary, secondaryPath = secondary, hasPathWriteIntent = true))
+                val matches = badEval.violations().filter { it.rule == expectedRule }
+                assertEquals(1, matches.size, "Expected 1 $expectedRule for $input, got: ${badEval.violations()}")
+                if (expectedToken.isNotEmpty()) {
+                    assertTrue(matches.single().detail.contains(expectedToken), "Expected '$expectedToken' in '${matches.single().detail}'")
+                }
+            }
+        }
+
+        val emptyAllowWrite = IoBoundaryEvaluator(IoBoundarySpec.builder().forbidDiskWritesOnly(true).build())
+        emptyAllowWrite.evaluateSyscall(obs(Syscall.SYMLINK, corr, path = "/tmp/scratch/a", secondaryPath = "b", hasPathWriteIntent = true))
+        assertEquals(1, emptyAllowWrite.violations().count { it.rule == ViolationRule.FORBID_DISK_WRITE })
+
+        val emptyAllowDiskIo = IoBoundaryEvaluator(IoBoundarySpec.builder().forbidDiskIo(true).build())
+        emptyAllowDiskIo.evaluateSyscall(obs(Syscall.SYMLINKAT, corr, path = "/tmp/scratch/a", secondaryPath = "b", hasPathWriteIntent = true))
+        assertEquals(1, emptyAllowDiskIo.violations().count { it.rule == ViolationRule.FORBID_DISK_IO })
+    }
+
     private fun correlation(): TaskCorrelation =
         TaskCorrelation(
             scopeId = 1L,
@@ -131,6 +204,8 @@ class JvmEffectParityRegressionTest {
         corr: TaskCorrelation,
         fdMeta: ObservedFdMetadata? = null,
         path: String? = null,
+        secondaryPath: String? = null,
+        hasPathWriteIntent: Boolean = false,
         sockDomain: Int = -1,
         sockType: Int = -1,
         socketDomain: Int = -1,
@@ -148,6 +223,8 @@ class JvmEffectParityRegressionTest {
             eventMeta =
                 IoEventMeta(
                     tid = 1,
+                    hasPathWriteIntent = hasPathWriteIntent,
+                    secondaryPathOperand = secondaryPath,
                     effectMeta =
                         IoEffectMeta(
                             sockDomain = sockDomain,

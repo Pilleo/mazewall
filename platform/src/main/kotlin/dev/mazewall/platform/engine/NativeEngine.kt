@@ -14,9 +14,21 @@ import dev.mazewall.platform.engine.LinuxNative.SyscallHandledState
 import dev.mazewall.platform.fd.FileDescriptor
 import dev.mazewall.platform.fd.FdState
 import dev.mazewall.ffi.IoctlCommand
+import dev.mazewall.ffi.NativeConstants
 import dev.mazewall.ffi.memory.ManagedSegment
 import dev.mazewall.ffi.memory.NativeArena
+import dev.mazewall.ffi.memory.readIntAcquire
+import dev.mazewall.ffi.memory.writeInt
+import dev.mazewall.ffi.memory.writeLongRelease
+import dev.mazewall.platform.fd.FileDescriptorRole
+import dev.mazewall.platform.fd.NativeDescriptorReceipt
 import dev.mazewall.platform.seccomp.BpfInstruction
+
+private const val HANDSHAKE_SEGMENT_MIN_BYTES = 24L
+private const val HANDSHAKE_ALIGN_MASK = 7L
+private const val HANDSHAKE_RESULT_OFFSET = 0L
+private const val HANDSHAKE_ERRNO_OFFSET = 8L
+private const val HANDSHAKE_GATE_OFFSET = 12L
 
 /**
  * Interface for Linux native system calls and utility functions.
@@ -100,6 +112,71 @@ public interface RawSyscallOperations {    public fun syscall(
         nfds: Long,
         timeout: Int,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
+
+    /**
+     * Executes `seccomp(NEW_LISTENER)` followed immediately by a BPF-bypassed `futex` wait loop
+     * without allocating or minting descriptor tokens while HotSpot may be entering a safepoint.
+     *
+     * Off-heap [handshakeSegment] layout (`>= 24` bytes, 8-byte aligned):
+     * - offset `0L` (`JAVA_LONG`): raw result (`>= 0` listener FD, `-1L` on error; init `Long.MIN_VALUE`)
+     * - offset `8L` (`JAVA_INT`): captured `errno` (init `0`)
+     * - offset `12L` (`JAVA_INT`): futex `gateWord`
+     */
+    public fun seccompNewListenerAndWaitGate(
+        seccompNr: Long,
+        mode: Long,
+        flags: Long,
+        progAddr: Long,
+        futexNr: Long,
+        handshakeSegment: ManagedSegment,
+        futexWaitOp: Long,
+        futexExpectedVal: Long,
+        futexBitset: Long,
+    ) {
+        require(handshakeSegment.byteSize() >= HANDSHAKE_SEGMENT_MIN_BYTES) {
+            "handshakeSegment must be at least $HANDSHAKE_SEGMENT_MIN_BYTES bytes"
+        }
+        require((handshakeSegment.address() and HANDSHAKE_ALIGN_MASK) == 0L) {
+            "handshakeSegment address must be 8-byte aligned"
+        }
+        require(!Thread.currentThread().isVirtual) {
+            "Two-step TSYNC seccomp installation must execute on a platform thread"
+        }
+        val modeArg = NativeArg.LongArg(mode)
+        val flagsArg = NativeArg.LongArg(flags)
+        val progArg = NativeArg.LongArg(progAddr)
+        var res: Long
+        var err: Int
+        do {
+            when (val callRes = syscall(seccompNr, modeArg, flagsArg, progArg)) {
+                is SyscallResult.Success -> {
+                    res = callRes.value
+                    err = 0
+                }
+                is SyscallResult.Error -> {
+                    res = -1L
+                    err = callRes.errno
+                }
+            }
+        } while (res < 0L && err == NativeConstants.EINTR)
+        handshakeSegment.writeInt(HANDSHAKE_ERRNO_OFFSET, err)
+        handshakeSegment.writeLongRelease(HANDSHAKE_RESULT_OFFSET, res)
+        if (res < 0L) return
+        val gateAddr = NativeArg.LongArg(handshakeSegment.address() + HANDSHAKE_GATE_OFFSET)
+        val waitOpArg = NativeArg.LongArg(futexWaitOp)
+        val expectedArg = NativeArg.LongArg(futexExpectedVal)
+        val bitsetArg = NativeArg.LongArg(futexBitset)
+        val expectedInt = futexExpectedVal.toInt()
+        do {
+            val _ = syscall(futexNr, gateAddr, waitOpArg, expectedArg, NativeArg.NullArg, NativeArg.NullArg, bitsetArg)
+        } while (handshakeSegment.readIntAcquire(HANDSHAKE_GATE_OFFSET) == expectedInt)
+    }
+
+    /** Adopts a raw seccomp listener FD acquired out-of-band (off-heap handshake or `/proc/self/fd` rescue). */
+    public fun adoptSeccompListenerFd(fd: Int): FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned> {
+        require(fd >= 0) { "Invalid seccomp listener fd: $fd" }
+        return NativeDescriptorReceipt.acquired(fd).consume(FileDescriptorRole.SeccompNotif)
+    }
 }
 
 @MazewallInternal

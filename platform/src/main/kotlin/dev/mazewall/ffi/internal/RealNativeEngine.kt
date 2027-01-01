@@ -3,9 +3,13 @@ package dev.mazewall.ffi.internal
 import dev.mazewall.ffi.LayoutValidator
 import dev.mazewall.ffi.Layouts
 import dev.mazewall.ffi.NativeConstants
+import dev.mazewall.ffi.memory.ErrnoSegment
 import dev.mazewall.ffi.memory.ManagedSegment
 import dev.mazewall.ffi.memory.native
 import dev.mazewall.ffi.memory.readInt
+import dev.mazewall.ffi.memory.readIntAcquire
+import dev.mazewall.ffi.memory.writeInt
+import dev.mazewall.ffi.memory.writeLongRelease
 import dev.mazewall.platform.engine.LinuxNative
 import dev.mazewall.platform.engine.NativeEngine
 import dev.mazewall.platform.engine.NativeFileSystem
@@ -21,6 +25,8 @@ import dev.mazewall.platform.engine.isBpfFdReturningCommand
 import dev.mazewall.platform.fd.FdOwnership
 import dev.mazewall.platform.fd.FdState
 import dev.mazewall.platform.fd.FileDescriptor
+import dev.mazewall.platform.fd.FileDescriptorRole
+import dev.mazewall.platform.fd.NativeDescriptorReceipt
 import dev.mazewall.platform.fd.close
 import dev.mazewall.platform.fd.ebadfUnlessLive
 import dev.mazewall.platform.fd.recordDescriptorAcquisition
@@ -113,6 +119,41 @@ public object RealNativeEngine : NativeEngine, RawSyscallOperations, NativeStack
             ),
             Linker.Option.captureCallState("errno"),
         )
+    private val CRITICAL_SYSCALL3: MethodHandle =
+        RealNativeHelper.downcall(
+            "syscall",
+            FunctionDescriptor.of(
+                ValueLayout.JAVA_LONG,
+                ValueLayout.JAVA_LONG,
+                ValueLayout.JAVA_LONG,
+                ValueLayout.JAVA_LONG,
+                ValueLayout.JAVA_LONG,
+            ),
+            Linker.Option.firstVariadicArg(1),
+            Linker.Option.critical(false),
+            Linker.Option.captureCallState("errno"),
+        )
+    private val RAW_SYSCALL6: MethodHandle =
+        RealNativeHelper.downcall(
+            "syscall",
+            FunctionDescriptor.of(
+                ValueLayout.JAVA_LONG,
+                ValueLayout.JAVA_LONG,
+                ValueLayout.JAVA_LONG,
+                ValueLayout.JAVA_LONG,
+                ValueLayout.JAVA_LONG,
+                ValueLayout.JAVA_LONG,
+                ValueLayout.JAVA_LONG,
+                ValueLayout.JAVA_LONG,
+            ),
+            Linker.Option.firstVariadicArg(1),
+        )
+
+    private const val HANDSHAKE_SEGMENT_BYTES = 24L
+    private const val HANDSHAKE_ALIGN_MASK = 7L
+    private const val RESULT_SLOT_OFFSET = 0L
+    private const val ERRNO_SLOT_OFFSET = 8L
+    private const val GATE_WORD_OFFSET = 12L
 
     init {
         LayoutValidator.validate()
@@ -232,6 +273,72 @@ public object RealNativeEngine : NativeEngine, RawSyscallOperations, NativeStack
                 writable = true,
         )
         return SyscallInvoker.poll(POLL, fds.native, nfds, timeout)
+    }
+
+    override fun seccompNewListenerAndWaitGate(
+        seccompNr: Long,
+        mode: Long,
+        flags: Long,
+        progAddr: Long,
+        futexNr: Long,
+        handshakeSegment: ManagedSegment,
+        futexWaitOp: Long,
+        futexExpectedVal: Long,
+        futexBitset: Long,
+    ) {
+        require(handshakeSegment.byteSize() >= HANDSHAKE_SEGMENT_BYTES) {
+            "handshakeSegment must be at least $HANDSHAKE_SEGMENT_BYTES bytes"
+        }
+        require((handshakeSegment.address() and HANDSHAKE_ALIGN_MASK) == 0L) {
+            "handshakeSegment address must be 8-byte aligned"
+        }
+        require(!Thread.currentThread().isVirtual) {
+            "Two-step TSYNC seccomp installation must execute on a platform thread"
+        }
+        val gateAddr = handshakeSegment.address() + GATE_WORD_OFFSET
+        val expectedInt = futexExpectedVal.toInt()
+        // Caller (TwoStepTsyncInstaller.prewarmInstallerThread) warms this method to C2 Tier-4 so
+        // criticalSyscall3Raw -> writeInt -> writeLongRelease -> rawSyscall6 runs with no C1/interpreter
+        // safepoint poll between seccomp(NEW_LISTENER) returning and entering _thread_in_native futex sleep.
+        val res =
+            ErrnoSegment.withCapturedState { capturedState ->
+                var callRes: Long
+                var err: Int
+                do {
+                    callRes =
+                        RawHandshakeSyscallInvoker.criticalSyscall3Raw(
+                            CRITICAL_SYSCALL3,
+                            capturedState.segment,
+                            seccompNr,
+                            mode,
+                            flags,
+                            progAddr,
+                        )
+                    err = if (callRes < 0L) capturedState.getErrno() else 0
+                } while (callRes < 0L && err == NativeConstants.EINTR)
+                handshakeSegment.writeInt(ERRNO_SLOT_OFFSET, err)
+                handshakeSegment.writeLongRelease(RESULT_SLOT_OFFSET, callRes)
+                callRes
+            }
+        if (res < 0L) return
+        do {
+            val _ =
+                RawHandshakeSyscallInvoker.rawSyscall6(
+                    RAW_SYSCALL6,
+                    futexNr,
+                    gateAddr,
+                    futexWaitOp,
+                    futexExpectedVal,
+                    0L,
+                    0L,
+                    futexBitset,
+                )
+        } while (handshakeSegment.readIntAcquire(GATE_WORD_OFFSET) == expectedInt)
+    }
+
+    override fun adoptSeccompListenerFd(fd: Int): FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned> {
+        require(fd >= 0) { "Invalid seccomp listener fd: $fd" }
+        return NativeDescriptorReceipt.acquired(fd).consume(FileDescriptorRole.SeccompNotif)
     }
 }
 
