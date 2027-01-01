@@ -512,7 +512,7 @@ private class HandleLeakTracker(
     fun leakedHandleCount(): Long = count.get()
 
     fun recordLeak(
-        token: PortalHandleToken,
+        handle: PortalHandleToken,
         contractName: String,
     ) {
         val totalLeaks = count.incrementAndGet()
@@ -524,7 +524,7 @@ private class HandleLeakTracker(
         if (shouldLog) {
             logger.log(
                 Level.WARNING,
-                "Leaked @PortalHandle $token ($contractName) in group '$isolationGroup' was garbage-collected " +
+                "Leaked @PortalHandle (epoch=${handle.workerEpoch}, slot=${handle.slotId}) ($contractName) in group '$isolationGroup' was garbage-collected " +
                     "without close() (totalLeaks=$totalLeaks); scheduling coalesced HANDLE_RELEASE",
             )
         }

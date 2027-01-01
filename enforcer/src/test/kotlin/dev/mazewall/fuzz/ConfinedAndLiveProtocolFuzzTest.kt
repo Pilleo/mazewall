@@ -108,5 +108,25 @@ class ConfinedAndLiveProtocolFuzzTest {
         val tier1 = parsed.withLineage(HelperSecurityObservation.Lineage.Tier1)
         assertTrue(tier1.canonical.endsWith("lineage=tier1-v1\n"))
         assertEquals(ancestryText.replace("lineage=bootstrap-v1\n", "lineage=tier1-v1\n"), tier1.canonical)
+
+        // Regression test for issue #1058: invalid UTF-8 inside Read suffix must throw IllegalArgumentException (not CharacterCodingException).
+        val readFrame =
+            ConfinedHelperProtocol.encode(
+                ConfinedHelperProtocol.Frame.Read(
+                    request =
+                        dev.mazewall.enforcer.internal.supervisor.ConfinedReadRequest(
+                            binding = binding,
+                            id = 1L,
+                            purpose = dev.mazewall.enforcer.internal.supervisor.HelperPurpose.Application,
+                            index = 0,
+                            suffix = "a",
+                        ),
+                    deadline = ConfinedDeadline(9_999L),
+                ),
+            )
+        readFrame[readFrame.lastIndex] = 0xFF.toByte()
+        assertThrows<IllegalArgumentException> {
+            ConfinedHelperProtocol.decode(readFrame)
+        }
     }
 }

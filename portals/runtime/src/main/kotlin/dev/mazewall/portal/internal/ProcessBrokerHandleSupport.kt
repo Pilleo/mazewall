@@ -261,17 +261,17 @@ internal class ProcessBrokerHandleSupport(
 
     // SUPPRESSION-RATIONALE: [cleanup-boundary] Sync handle close on a dying worker or closing broker must stay an idempotent non-throwing no-op while propagating fatal Errors.
     @Suppress("TooGenericExceptionCaught")
-    private fun releaseHandleSync(token: PortalHandleToken) {
+    private fun releaseHandleSync(handle: PortalHandleToken) {
         if (!deps.isBrokerRunning() ||
-            !deps.handleRegistry.isEpochLive(token.workerEpoch) ||
-            !deps.handleRegistry.markReleasing(token)
+            !deps.handleRegistry.isEpochLive(handle.workerEpoch) ||
+            !deps.handleRegistry.markReleasing(handle)
         ) {
             return
         }
-        val slotIds = intArrayOf(token.slotId)
+        val slotIds = intArrayOf(handle.slotId)
         try {
             executeHandleReleaseWire(
-                workerEpoch = token.workerEpoch,
+                workerEpoch = handle.workerEpoch,
                 slotIds = slotIds,
                 deadline = Deadline.afterMillis(minOf(deps.limits.callTimeoutMs, SYNC_RELEASE_TIMEOUT_MS)),
             )
@@ -280,14 +280,14 @@ internal class ProcessBrokerHandleSupport(
         } catch (_: PortalRuntimeClosedException) {
             // Broker closing; retireAllEpochs clears liveHandles.
         } catch (remote: PortalRemoteCallException) {
-            deps.logger.log(Level.FINE, "remote @PortalHandle.close() threw in worker for $token", remote)
+            deps.logger.log(Level.FINE, "remote @PortalHandle.close() threw in worker for epoch=${handle.workerEpoch}, slot=${handle.slotId}", remote)
         } catch (malformed: PortalMalformedPayloadException) {
-            deps.logger.log(Level.WARNING, "protocol violation during HANDLE_RELEASE for $token", malformed)
-            fallbackToDeferredReleaseIfLive(token)
+            deps.logger.log(Level.WARNING, "protocol violation during HANDLE_RELEASE for epoch=${handle.workerEpoch}, slot=${handle.slotId}", malformed)
+            fallbackToDeferredReleaseIfLive(handle)
         } catch (failure: Exception) {
-            if (deps.isBrokerRunning() && deps.handleRegistry.isEpochLive(token.workerEpoch)) {
-                deps.logger.log(Level.FINE, "HANDLE_RELEASE failed for $token; scheduling deferred release", failure)
-                fallbackToDeferredReleaseIfLive(token)
+            if (deps.isBrokerRunning() && deps.handleRegistry.isEpochLive(handle.workerEpoch)) {
+                deps.logger.log(Level.FINE, "HANDLE_RELEASE failed for epoch=${handle.workerEpoch}, slot=${handle.slotId}; scheduling deferred release", failure)
+                fallbackToDeferredReleaseIfLive(handle)
             }
         }
     }
