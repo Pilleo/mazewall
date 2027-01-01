@@ -330,6 +330,9 @@ private fun prewarmBlindSpotRules() {
     val _ = BlindSpotRules.isExemptMmap("/dev/null", 0, 0)
     val _ = BlindSpotRules.isExemptMmap("${System.getProperty("java.home")}/lib/modules", 0, PREWARM_MMAP_READ)
     val _ = BlindSpotRules.isExemptMmap("/tmp/prewarm.dat", PREWARM_MMAP_SHARED, PREWARM_MMAP_WRITE)
+    val _ = BlindSpotRules.isExemptMmap("anon_inode:[io_uring]", PREWARM_MMAP_SHARED, PREWARM_MMAP_WRITE, allowIoUring = true)
+    val _ = BlindSpotRules.isExecutableFileBackedMmap(0, PREWARM_MMAP_READ)
+    val _ = BlindSpotRules.executableMmapViolationReason("/tmp/prewarm.tmp", emptyList())
 }
 
 private fun prewarmFaultCoordinatorPaths() {

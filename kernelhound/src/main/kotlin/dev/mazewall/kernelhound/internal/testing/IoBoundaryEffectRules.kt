@@ -357,11 +357,10 @@ internal object IoBoundaryEffectRules {
         path: String?,
         flags: Int,
         prot: Int,
-    ): Boolean {
-        if ((flags and MAP_ANONYMOUS) != 0) return false
-        if (!BlindSpotRules.isSharedWriteMmap(flags, prot)) return false
-        return path == null || !path.startsWith(HSPERFDATA_PREFIX)
-    }
+    ): Boolean =
+        (flags and MAP_ANONYMOUS) == 0 &&
+            BlindSpotRules.isSharedWriteMmap(flags, prot) &&
+            (path == null || (!ZeroCopySyscallInspector.isIoUringTarget(path) && !path.startsWith(HSPERFDATA_PREFIX)))
 
     private fun evaluateDiskWrite(
         obs: IoSyscallObservation,
@@ -533,37 +532,15 @@ internal object IoBoundaryEffectRules {
             else -> evaluateSockaddrDatagram(obs)
         }
 
-    private fun evaluateNativeLibraryLoad(obs: IoSyscallObservation): EffectViolation? {
-        if (obs.syscall !in NATIVE_LIB_OPEN_SYSCALLS) return null
-        val path = obs.pathOperand
-        return when {
-            path == null ->
-                EffectViolation(
-                    ViolationRule.FORBID_NATIVE_LIBRARY_LOAD,
-                    "Native library load check failed closed on unreadable path operand (${obs.syscall.linuxName})",
-                )
-            !path.startsWith('/') ->
-                EffectViolation(
-                    ViolationRule.FORBID_NATIVE_LIBRARY_LOAD,
-                    "Native library load check failed closed on relative path '$path' (${obs.syscall.linuxName})",
-                )
-            ".." in path.split('/') ->
-                if (isSafeJavaHomeTraversal(path)) {
-                    null
-                } else {
-                    EffectViolation(
-                        ViolationRule.FORBID_NATIVE_LIBRARY_LOAD,
-                        "Native library load check failed closed on '..' traversal in '$path' (${obs.syscall.linuxName})",
-                    )
+    private fun evaluateNativeLibraryLoad(obs: IoSyscallObservation): EffectViolation? =
+        when {
+            obs.syscall in NATIVE_LIB_OPEN_SYSCALLS -> evaluateNativeLibraryOpen(obs, JAVA_HOME_ROOTS)
+            obs.syscall == Syscall.MMAP && BlindSpotRules.isExecutableFileBackedMmap(obs.eventMeta.mmapFlags, obs.eventMeta.mmapProt) ->
+                BlindSpotRules.executableMmapViolationReason(obs.fdMeta?.path ?: obs.pathOperand, JAVA_HOME_ROOTS)?.let { reason ->
+                    EffectViolation(ViolationRule.FORBID_NATIVE_LIBRARY_LOAD, "Executable file-backed mmap(2) rejected ($reason)", obs.fdMeta)
                 }
-            isSharedLibraryPath(path) && !FdDescriptorTable.isUnderDirectoryRoot(path, JAVA_HOME_ROOTS) ->
-                EffectViolation(
-                    ViolationRule.FORBID_NATIVE_LIBRARY_LOAD,
-                    "Native library load outside java.home: $path (${obs.syscall.linuxName})",
-                )
             else -> null
         }
-    }
 
     internal fun resolveSocketDomain(obs: IoSyscallObservation): SocketFamily =
         when {
@@ -604,6 +581,40 @@ private fun isDiskFileKind(kind: FdKind?): Boolean =
         null,
         -> false
     }
+
+private fun evaluateNativeLibraryOpen(
+    obs: IoSyscallObservation,
+    javaHomeRoots: List<String>,
+): IoBoundaryEffectRules.EffectViolation? {
+    val path = obs.pathOperand
+    return when {
+        path == null ->
+            IoBoundaryEffectRules.EffectViolation(
+                ViolationRule.FORBID_NATIVE_LIBRARY_LOAD,
+                "Native library load check failed closed on unreadable path operand (${obs.syscall.linuxName})",
+            )
+        !path.startsWith('/') ->
+            IoBoundaryEffectRules.EffectViolation(
+                ViolationRule.FORBID_NATIVE_LIBRARY_LOAD,
+                "Native library load check failed closed on relative path '$path' (${obs.syscall.linuxName})",
+            )
+        ".." in path.split('/') ->
+            if (IoBoundaryEffectRules.isSafeJavaHomeTraversal(path, javaHomeRoots)) {
+                null
+            } else {
+                IoBoundaryEffectRules.EffectViolation(
+                    ViolationRule.FORBID_NATIVE_LIBRARY_LOAD,
+                    "Native library load check failed closed on '..' traversal in '$path' (${obs.syscall.linuxName})",
+                )
+            }
+        IoBoundaryEffectRules.isSharedLibraryPath(path) && !FdDescriptorTable.isUnderDirectoryRoot(path, javaHomeRoots) ->
+            IoBoundaryEffectRules.EffectViolation(
+                ViolationRule.FORBID_NATIVE_LIBRARY_LOAD,
+                "Native library load outside java.home: $path (${obs.syscall.linuxName})",
+            )
+        else -> null
+    }
+}
 
 private fun evaluateSocketCreationDatagram(obs: IoSyscallObservation): IoBoundaryEffectRules.EffectViolation? =
     when (val domain = SocketFamily.fromRaw(obs.eventMeta.socketDomain)) {

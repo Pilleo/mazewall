@@ -311,7 +311,11 @@ public class IoBoundarySpec private constructor(
         @JvmOverloads
         public fun forbidFdLeaks(enabled: Boolean = true): Builder = apply { this.forbidFdLeaks = enabled }
 
-        /** Allows `io_uring` submissions inside this scope; defaults to `false` (fail-closed blind-spot detection). */
+        /**
+         * Allows `io_uring` submissions inside this scope; defaults to `false` (fail-closed blind-spot detection).
+         * When `enabled` is `true`, `anon_inode:[io_uring]` ring-buffer `mmap(2)` mappings are also exempted
+         * from `UNOBSERVABLE_FILE_BACKED_MMAP` and `FORBID_DISK_WRITE`.
+         */
         @JvmOverloads
         public fun allowIoUring(enabled: Boolean = true): Builder = apply { this.allowIoUring = enabled }
 
@@ -379,10 +383,13 @@ public class IoBoundarySpec private constructor(
 
         /**
          * Forbids `open`/`openat`/`openat2` targeting `*.so` or `*.so.<digits>[.<digits>...]` outside
-         * `${java.home}/`. Matches raw path operands before kernel symlink resolution and fails closed
-         * on unreadable paths, relative paths, and unsafe `..` traversal segments; `..` segments are
-         * permitted only when every `..` step, the resolved parent directory, and any existing leaf
-         * target (including symlinks via `NOFOLLOW_LINKS`) stay strictly under `${java.home}/`.
+         * `${java.home}/`, and forbids file-backed `PROT_EXEC` `mmap(2)` mappings (including non-`.so`
+         * extracted libraries such as `jna*.tmp`, `/tmp/ffi*`, and deleted/unlinked or `/memfd:*`
+         * mappings) outside `${java.home}/`. Matches raw path operands on `open*` before kernel symlink
+         * resolution and resolved descriptor paths on `mmap(2)`, failing closed on unreadable paths,
+         * relative paths, deleted/unlinked mappings (`" (deleted)"`), and unsafe `..` traversal segments;
+         * `..` segments are permitted only when every `..` step, the resolved parent directory, and any
+         * existing leaf target (including symlinks via `NOFOLLOW_LINKS`) stay strictly under `${java.home}/`.
          */
         @JvmOverloads
         public fun forbidNativeLibraryLoads(enabled: Boolean = true): Builder = apply { this.forbidNativeLibraryLoads = enabled }

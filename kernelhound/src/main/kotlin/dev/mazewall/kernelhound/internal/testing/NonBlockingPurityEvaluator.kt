@@ -105,7 +105,7 @@ internal class NonBlockingPurityEvaluator(
                     "io_uring submission syscall ${obs.syscall.linuxName} bypasses seccomp_unotify inspection"
             !spec.allowFileBackedMmap && obs.syscall == Syscall.MMAP -> {
                 val path = obs.pathOperand ?: obs.fdMeta?.path
-                if (BlindSpotRules.isExemptMmap(path, obs.eventMeta.mmapFlags, obs.eventMeta.mmapProt)) {
+                if (BlindSpotRules.isExemptMmap(path, obs.eventMeta.mmapFlags, obs.eventMeta.mmapProt, allowIoUring = spec.allowIoUring)) {
                     null
                 } else {
                     ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP to

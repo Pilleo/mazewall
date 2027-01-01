@@ -14,6 +14,7 @@ import dev.mazewall.ffi.memory.readInt
 import dev.mazewall.kernelhound.api.IoBoundarySpec
 import dev.mazewall.kernelhound.api.KernelHound
 import dev.mazewall.kernelhound.api.MazewallAssertionError
+import dev.mazewall.kernelhound.api.NonBlockingSpec
 import dev.mazewall.kernelhound.api.ViolationRule
 import dev.mazewall.platform.engine.LinuxNative
 import dev.mazewall.platform.engine.getFdOrThrow
@@ -21,6 +22,7 @@ import dev.mazewall.platform.fd.FileDescriptor
 import dev.mazewall.platform.fd.close
 import dev.mazewall.platform.syscall.Arch
 import dev.mazewall.platform.syscall.NativeArg
+import dev.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -33,6 +35,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
+import java.nio.ByteBuffer
 import java.nio.channels.DatagramChannel
 import java.nio.channels.ServerSocketChannel
 import java.nio.channels.SocketChannel
@@ -40,6 +43,9 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 @NeedsFreshJvm
 class TestProfilerJvmEffectParityKernelTest : BaseIntegrationTest() {
@@ -66,6 +72,16 @@ class TestProfilerJvmEffectParityKernelTest : BaseIntegrationTest() {
     @Test
     fun `negative 32-bit sockfd EBADF probe passes while DatagramChannel open still fails`() {
         runParityIsolated("negativeSockFdProbeBody")
+    }
+
+    @Test
+    fun `blocking AF_UNIX fails assertNonBlockingThreads while JDK 25 virtual thread AF_UNIX passes`() {
+        runParityIsolated("unixNonBlockingBody")
+    }
+
+    @Test
+    fun `live io_uring ring-buffer mmap honors allowIoUring policy without false disk write violations`() {
+        runParityIsolated("ioUringMmapBody")
     }
 
     private fun runParityIsolated(
@@ -438,9 +454,65 @@ class TestProfilerJvmEffectParityKernelTest : BaseIntegrationTest() {
         KernelHound.assertIoBoundary(libSpec) {
             val realRpath = openatRawReadOnly(native, arch, "$javaHome/bin/../lib/libnio.so")
             assertTrue(realRpath >= 0, "Expected openat($javaHome/bin/../lib/libnio.so) to succeed, got $realRpath")
-            native.raw.syscall(arch[dev.mazewall.platform.syscall.Syscall.CLOSE].toLong(), NativeArg.LongArg(realRpath.toLong()))
+            native.raw.syscall(arch[Syscall.CLOSE].toLong(), NativeArg.LongArg(realRpath.toLong()))
             val missingRpath = openatRawReadOnly(native, arch, "$javaHome/bin/../lib/libnonexistent-rpath.so.2")
             assertTrue(missingRpath < 0, "Expected ENOENT on missing RPATH probe, got fd=$missingRpath")
+        }
+
+        val tmpExec = Files.createTempFile("mazewall-exec-mmap-", ".tmp")
+        Files.write(tmpExec, ByteArray(PAGE_BYTES.toInt()))
+        val tmpExecFd = openatRawReadOnly(native, arch, tmpExec.toString())
+        assertTrue(tmpExecFd >= 0, "Expected temp file open to succeed, got $tmpExecFd")
+        try {
+            val mmapErr =
+                assertThrows<MazewallAssertionError> {
+                    KernelHound.assertIoBoundary(libSpec) {
+                        val mapped =
+                            native.raw.syscall(
+                                arch[Syscall.MMAP].toLong(),
+                                NativeArg.LongArg(0L),
+                                NativeArg.LongArg(PAGE_BYTES),
+                                NativeArg.LongArg((PROT_READ or PROT_EXEC).toLong()),
+                                NativeArg.LongArg(MAP_PRIVATE.toLong()),
+                                NativeArg.LongArg(tmpExecFd.toLong()),
+                                NativeArg.LongArg(0L),
+                            )
+                        if (mapped is LinuxNative.SyscallResult.Success) {
+                            native.raw.syscall(
+                                arch[Syscall.MUNMAP].toLong(),
+                                NativeArg.LongArg(mapped.value),
+                                NativeArg.LongArg(PAGE_BYTES),
+                            )
+                        }
+                    }
+                }
+            assertTrue(
+                mmapErr.violations.any { it.rule == ViolationRule.FORBID_NATIVE_LIBRARY_LOAD && it.syscallName == "mmap" },
+                mmapErr.message,
+            )
+
+            KernelHound.assertIoBoundary(libSpec) {
+                val anon =
+                    native.raw.syscall(
+                        arch[Syscall.MMAP].toLong(),
+                        NativeArg.LongArg(0L),
+                        NativeArg.LongArg(PAGE_BYTES),
+                        NativeArg.LongArg((PROT_READ or PROT_EXEC).toLong()),
+                        NativeArg.LongArg((MAP_PRIVATE or MAP_ANONYMOUS).toLong()),
+                        NativeArg.LongArg(-1L),
+                        NativeArg.LongArg(0L),
+                    )
+                if (anon is LinuxNative.SyscallResult.Success) {
+                    native.raw.syscall(
+                        arch[Syscall.MUNMAP].toLong(),
+                        NativeArg.LongArg(anon.value),
+                        NativeArg.LongArg(PAGE_BYTES),
+                    )
+                }
+            }
+        } finally {
+            native.raw.syscall(arch[Syscall.CLOSE].toLong(), NativeArg.LongArg(tmpExecFd.toLong()))
+            Files.deleteIfExists(tmpExec)
         }
     }
 
@@ -501,6 +573,217 @@ class TestProfilerJvmEffectParityKernelTest : BaseIntegrationTest() {
             )
         } finally {
             KernelHound.shutdown()
+        }
+    }
+
+    fun unixNonBlockingBody() {
+        val dir = Files.createTempDirectory("mazewall-unix-nb-")
+        val sockPath = dir.resolve("echo.sock")
+        val ready = CountDownLatch(1)
+        val serverErr = AtomicReference<Throwable?>(null)
+        val server =
+            Thread.ofPlatform().name("unix-echo-srv").daemon(true).start {
+                try {
+                    ServerSocketChannel.open(StandardProtocolFamily.UNIX).use { srv ->
+                        srv.bind(UnixDomainSocketAddress.of(sockPath))
+                        ready.countDown()
+                        repeat(2) {
+                            srv.accept().use { ch ->
+                                val buf = ByteBuffer.allocate(1)
+                                if (ch.read(buf) > 0) {
+                                    buf.flip()
+                                    ch.write(buf)
+                                }
+                            }
+                        }
+                    }
+                } catch (ex: Throwable) {
+                    serverErr.set(ex)
+                    ready.countDown()
+                }
+            }
+        try {
+            assertTrue(ready.await(5L, TimeUnit.SECONDS))
+            val blockingSpec =
+                NonBlockingSpec
+                    .builder()
+                    .scopeName("kernel-unix-nb-blocking")
+                    .threadNameRegex("^nb-unix-block-1$")
+                    .includeUnboundMatchingThreads(true)
+                    .build()
+            val workerErr = AtomicReference<Throwable?>(null)
+            val blockingErr =
+                assertThrows<MazewallAssertionError> {
+                    KernelHound.assertNonBlockingThreads(blockingSpec) {
+                        val t =
+                            Thread.ofPlatform().name("nb-unix-block-1").start {
+                                try {
+                                    echoOneUnixByte(sockPath, 0x2A.toByte())
+                                } catch (ex: Throwable) {
+                                    workerErr.set(ex)
+                                }
+                            }
+                        t.join(5_000L)
+                    }
+                }
+            workerErr.get()?.let { throw it }
+            assertTrue(
+                blockingErr.violations.any { it.rule == ViolationRule.BLOCKING_SOCKET_ON_NONBLOCKING_THREAD },
+                blockingErr.message,
+            )
+
+            KernelHound.resetToIdle()
+            val vtSpec =
+                NonBlockingSpec
+                    .builder()
+                    .scopeName("kernel-unix-nb-vt")
+                    .threadNameRegex("^(vt-unix-nb|ForkJoinPool-\\d+-worker-\\d+)$")
+                    .includeUnboundMatchingThreads(true)
+                    .build()
+            val vtErr = AtomicReference<Throwable?>(null)
+            KernelHound.assertNonBlockingThreads(vtSpec) {
+                val vt =
+                    Thread.ofVirtual().name("vt-unix-nb").start {
+                        try {
+                            echoOneUnixByte(sockPath, 0x55.toByte())
+                        } catch (ex: Throwable) {
+                            vtErr.set(ex)
+                        }
+                    }
+                vt.join(5_000L)
+            }
+            vtErr.get()?.let { throw it }
+            server.join(5_000L)
+            serverErr.get()?.let { throw it }
+        } finally {
+            KernelHound.shutdown()
+            Files.deleteIfExists(sockPath)
+            Files.deleteIfExists(dir)
+        }
+    }
+
+    fun ioUringMmapBody() {
+        val native = LinuxNative.snapshot()
+        val arch = Arch.current()
+        try {
+            val supported = probeIoUringSupported(native, arch)
+            if (!supported) return
+
+            val denySpec =
+                IoBoundarySpec
+                    .builder()
+                    .scopeName("kernel-iouring-mmap-deny")
+                    .allowIoUring(false)
+                    .forbidDiskWritesOnly(true)
+                    .orphanWindow(Duration.ZERO)
+                    .build()
+            val denyErr =
+                assertThrows<MazewallAssertionError> {
+                    KernelHound.assertIoBoundary(denySpec) {
+                        setupAndMmapIoUringRing(native, arch)
+                    }
+                }
+            assertTrue(
+                denyErr.violations.any { it.rule == ViolationRule.UNOBSERVABLE_IO_URING_BYPASS },
+                denyErr.message,
+            )
+            assertTrue(
+                denyErr.violations.any { it.rule == ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP },
+                denyErr.message,
+            )
+
+            KernelHound.resetToIdle()
+            val allowSpec =
+                IoBoundarySpec
+                    .builder()
+                    .scopeName("kernel-iouring-mmap-allow")
+                    .allowIoUring(true)
+                    .forbidDiskWritesOnly(true)
+                    .orphanWindow(Duration.ZERO)
+                    .build()
+            KernelHound.assertIoBoundary(allowSpec) {
+                setupAndMmapIoUringRing(native, arch)
+            }
+        } finally {
+            KernelHound.shutdown()
+        }
+    }
+
+    private fun echoOneUnixByte(
+        sockPath: java.nio.file.Path,
+        value: Byte,
+    ) {
+        SocketChannel.open(UnixDomainSocketAddress.of(sockPath)).use { ch ->
+            val out = ByteBuffer.wrap(byteArrayOf(value))
+            ch.write(out)
+            val reply = ByteBuffer.allocate(1)
+            assertEquals(1, ch.read(reply))
+            reply.flip()
+            assertEquals(value, reply.get())
+        }
+    }
+
+    private fun probeIoUringSupported(
+        native: dev.mazewall.platform.engine.NativeEngine,
+        arch: Arch,
+    ): Boolean =
+        NativeArena.ofConfined().use { arena ->
+            val params = arena.allocate(IO_URING_PARAMS_BYTES, Long.SIZE_BYTES.toLong())
+            when (
+                val res =
+                    native.raw.syscall(
+                        arch[Syscall.IO_URING_SETUP].toLong(),
+                        NativeArg.LongArg(2L),
+                        NativeArg.LongArg(params.address()),
+                    )
+            ) {
+                is LinuxNative.SyscallResult.Success -> {
+                    native.raw.syscall(arch[Syscall.CLOSE].toLong(), NativeArg.LongArg(res.value))
+                    true
+                }
+                is LinuxNative.SyscallResult.Error ->
+                    if (res.errno == NativeConstants.ENOSYS || res.errno == NativeConstants.EPERM || res.errno == NativeConstants.EACCES) {
+                        false
+                    } else {
+                        error("Unexpected io_uring_setup failure: errno=${res.errno}")
+                    }
+            }
+        }
+
+    private fun setupAndMmapIoUringRing(
+        native: dev.mazewall.platform.engine.NativeEngine,
+        arch: Arch,
+    ) {
+        NativeArena.ofConfined().use { arena ->
+            val params = arena.allocate(IO_URING_PARAMS_BYTES, Long.SIZE_BYTES.toLong())
+            val setupRes =
+                native.raw.syscall(
+                    arch[Syscall.IO_URING_SETUP].toLong(),
+                    NativeArg.LongArg(2L),
+                    NativeArg.LongArg(params.address()),
+                )
+            check(setupRes is LinuxNative.SyscallResult.Success) { "io_uring_setup failed: $setupRes" }
+            val ringFd = setupRes.value
+            try {
+                val mmapRes =
+                    native.raw.syscall(
+                        arch[Syscall.MMAP].toLong(),
+                        NativeArg.LongArg(0L),
+                        NativeArg.LongArg(PAGE_BYTES),
+                        NativeArg.LongArg((PROT_READ or PROT_WRITE).toLong()),
+                        NativeArg.LongArg(MAP_SHARED.toLong()),
+                        NativeArg.LongArg(ringFd),
+                        NativeArg.LongArg(0L),
+                    )
+                check(mmapRes is LinuxNative.SyscallResult.Success) { "io_uring mmap failed: $mmapRes" }
+                native.raw.syscall(
+                    arch[Syscall.MUNMAP].toLong(),
+                    NativeArg.LongArg(mmapRes.value),
+                    NativeArg.LongArg(PAGE_BYTES),
+                )
+            } finally {
+                native.raw.syscall(arch[Syscall.CLOSE].toLong(), NativeArg.LongArg(ringFd))
+            }
         }
     }
 
@@ -619,5 +902,16 @@ class TestProfilerJvmEffectParityKernelTest : BaseIntegrationTest() {
                 pidfd.close(native.fileSystem)
             }
         }
+    }
+
+    private companion object {
+        private const val PAGE_BYTES = 4096L
+        private const val IO_URING_PARAMS_BYTES = 120L
+        private const val MAP_SHARED = 0x1
+        private const val MAP_PRIVATE = 0x2
+        private const val MAP_ANONYMOUS = 0x20
+        private const val PROT_READ = 0x1
+        private const val PROT_WRITE = 0x2
+        private const val PROT_EXEC = 0x4
     }
 }

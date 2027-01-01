@@ -91,7 +91,15 @@ internal class IoBoundaryEvaluator(
         if (obs.syscall != Syscall.MMAP || spec.allowFileBackedMmap) return
         if (isExemptDescendantRuntimeRead(obs, roles, writeLike)) return
         val path = obs.pathOperand ?: obs.fdMeta?.path
-        if (!IoBoundaryDiskFilter.isAllowedMmap(obs, path, allowedReadOnlyPrefixList, allowedReadWritePrefixList, spec.allowedGrantedDescriptors)) {
+        if (!IoBoundaryDiskFilter.isAllowedMmap(
+                obs,
+                path,
+                allowedReadOnlyPrefixList,
+                allowedReadWritePrefixList,
+                spec.allowedGrantedDescriptors,
+                allowIoUring = spec.allowIoUring,
+            )
+        ) {
             recordViolation(obs, ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP, "File-backed mmap(2) on ${path ?: "<unreadable-path>"}")
         }
     }

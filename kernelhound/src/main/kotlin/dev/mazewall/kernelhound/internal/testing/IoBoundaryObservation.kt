@@ -96,10 +96,11 @@ internal object IoBoundaryDiskFilter {
         allowedReadOnlyPrefixes: List<String>,
         allowedReadWritePrefixes: List<String>,
         allowedGrantedDescriptors: Set<GrantedDescriptorIdentity>,
+        allowIoUring: Boolean = false,
     ): Boolean {
         val flags = obs.eventMeta.mmapFlags
         val prot = obs.eventMeta.mmapProt
-        return BlindSpotRules.isExemptMmap(path, flags, prot) ||
+        return BlindSpotRules.isExemptMmap(path, flags, prot, allowIoUring) ||
             isAllowedReadWriteMmap(path, allowedReadWritePrefixes) ||
             isAllowedReadOnlyMmap(path, flags, prot, allowedReadOnlyPrefixes) ||
             isAllowedGrantedMmap(obs.fdMeta, prot, allowedGrantedDescriptors)
