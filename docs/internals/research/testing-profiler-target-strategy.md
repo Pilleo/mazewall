@@ -80,7 +80,7 @@ Existing observability ceilings remain unchanged: futex waits omit stacks, `io_u
 
 ## Using `KernelHound` as a Security-Vulnerability Oracle
 
-> **Updated (`last_verified: 2027-01-01`):** `TestProfiler` has graduated to `dev.mazewall:kernelhound` (`KernelHound`). Tiers 5–7 results live in [Tier 5](oss-bug-hunt-findings-tier5.md), [Tier 6](oss-bug-hunt-findings-tier6.md), and [Tier 7](oss-bug-hunt-findings-tier7.md).
+> **Updated (`last_verified: 2027-01-01`):** `TestProfiler` has graduated to `dev.mazewall:kernelhound` (`KernelHound`). Tiers 5–8 results live in [Tier 5](oss-bug-hunt-findings-tier5.md), [Tier 6](oss-bug-hunt-findings-tier6.md), [Tier 7](oss-bug-hunt-findings-tier7.md), and [Tier 8](oss-bug-hunt-findings-tier8.md).
 
 `KernelHound` is **not** a memory-corruption fuzzer (use AFL++/Jazzer/ASan for that) or a static taint engine. Its practical security niche is acting as a **kernel-level Security Oracle** around adversarial inputs, tests, or fuzz harnesses — catching real OS-boundary exploit effects that bytecode agents and mocks miss:
 
@@ -90,10 +90,15 @@ Existing observability ceilings remain unchanged: futex waits omit stacks, `io_u
 4. **Cross-Tenant State Bleed & DoS Oracle:** Combine `withBarrierControl`, `forbidConcurrentFdSharing(true)`, `forbidFdLeaks(true)`, `forbidOrphanedAsyncIo(true)`, and `withFault(ENOSPC/EIO/ECONNRESET/EPIPE)` to catch dirty pooled connections surviving cancellation, concurrent FD sharing, permanent FD leaks, and silent corruption.
 5. **Static Pre-Screening Oracle (`:sbob:core` X-Ray):** Run `DependencyXrayScanner` first to highlight `ENV_AND_NET_EXFIL_PAIR`, `ENV_AND_EXEC_PAIR`, `CLINIT_OS_SINK`, `SHADED_OR_UNIDENTIFIED_ARTIFACT`, and `NATIVE_OR_FFI_CODE` JARs so dynamic `KernelHound` probes focus on the highest-risk surfaces.
 
-### Honest Tiers 3–7 Security / CWE Summary (Non-RCE Availability, Isolation & Teardown Bugs)
+### Honest Tiers 3–8 Security / CWE Summary (Auth, SSRF, Archive, Availability & Isolation Bugs)
 
 | Finding | CWE Class | Security / Operational Impact |
 | --- | --- | --- |
+| `jsch:2.28.10` (Tier 8, `mwiede/jsch#1254` `OPEN`) | CWE-295 / CWE-299 | Accepts SSH host keys explicitly marked `@revoked` in `known_hosts` (`OK(0)`), defeating host-key revocation |
+| `flying-saucer-pdf:10.9.0`, `openhtmltopdf-pdfbox:1.5.8`, `fop:2.12` (Tier 8, default behavior) | CWE-918 / CWE-200 | Default HTML/FO rendering resolves arbitrary `http://` and local `file://` URLs (plus DNS via nscd/resolv.conf on `flying-saucer`) unless callers override URI resolution |
+| `zt-zip:1.18.4` (`#225` `OPEN`) & `plexus-archiver:4.16.1` (unfiled) (Tier 8) | CWE-706 / CWE-59 | `zt-zip` `Zips.process()` truncates source archive (`161 B → 22 B`) when destination aliases source; `plexus-archiver` leaves escaping symlinks on disk after rejecting traversal with `ArchiverException` |
+| `jeromq:0.6.0` (`#1029` `OPEN`), `hivemq-mqtt-client:1.4.2` (`#756` `OPEN`), `sshj:0.50.0` (`#986` `OPEN`; related `#510` `OPEN`, `#1090` `CLOSED`) (Tier 8) | CWE-833 / CWE-404 / CWE-400 | `jeromq` deadlocks `ZContext.close()` & leaks pipes; `hivemq` leaves zombie reconnects, `+2` sockets, and non-daemon threads; `sshj` stalls `SFTPClient.close()` `30 s` ignoring `timeout = 3 s` and spawns 1 `sshj-Heartbeater` thread per client |
+| `commons-net:3.13.0` (Tier 8, RFC 959 post-`CVE-2021-37533`) | CWE-918 (nuance) | Cross-IP PASV bounce is blocked (`3.9.0+`), but same-IP arbitrary-port redirection remains inherent to PASV (`sameIpTrapHits=1`) |
 | `junixsocket-core:2.11.1` (Tier 4, unfiled) | CWE-775 / CWE-403 | Permanent `+2` `AF_UNIX` FD leak per `AFUNIXSocketPair.open()` (`EMFILE` DoS); `accept4` `ENOSYS` fallback omits `FD_CLOEXEC` |
 | `commons-exec:1.6.0` & `zt-exec:1.13.0` (Tier 7, unfiled on GitHub) | CWE-404 / CWE-400 | `commons-exec` hangs `10–60 s` on pipe-holding grandchildren and returns false success on `SIGTERM`-ignoring children; `zt-exec` orphans grandchildren & `SIGTERM`-ignoring children past timeout |
 | `nuprocess:4.0.0` (Tier 4, unfiled) | CWE-403 / CWE-404 | `destroy(true)` orphans grandchildren past timeout; `epoll_create(1024)` omits `EPOLL_CLOEXEC` (masked under glibc 2.34+ `addclosefrom_np`) |
