@@ -103,8 +103,8 @@ class PerfReporterTest {
             )
         val caches =
             listOf(
-                ActionsCacheEntry(100L, "podman-runner-v2-${"a".repeat(64)}", "refs/heads/master", 9_000_000_000L, now.minusSeconds(7200), now.minusSeconds(7200)),
-                ActionsCacheEntry(101L, "podman-runner-v2-${"b".repeat(64)}", "refs/heads/master", 1_000_000_000L, now.minusSeconds(36000), now.minusSeconds(36000)),
+                ActionsCacheEntry(100L, "podman-runner-v3-${"a".repeat(64)}", "refs/heads/master", 9_000_000_000L, now.minusSeconds(7200), now.minusSeconds(7200)),
+                ActionsCacheEntry(101L, "podman-runner-v3-${"b".repeat(64)}", "refs/heads/master", 1_000_000_000L, now.minusSeconds(36000), now.minusSeconds(36000)),
             )
 
         val tsv =
@@ -267,7 +267,7 @@ class PerfReporterTest {
                 override fun listCaches(repo: String) =
                     Result.success(
                         listOf(
-                            ActionsCacheEntry(1L, "podman-runner-v2-${"a".repeat(64)}", "refs/heads/master", 500_000_000L, now.minusSeconds(3600), now.minusSeconds(3600)),
+                            ActionsCacheEntry(1L, "podman-runner-v3-${"a".repeat(64)}", "refs/heads/master", 500_000_000L, now.minusSeconds(3600), now.minusSeconds(3600)),
                         ),
                     )
 

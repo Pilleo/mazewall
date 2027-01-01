@@ -115,9 +115,9 @@ internal object MasterCachePruner {
         Regex("""^(gradle-(?:build-cache|transforms|dependencies|generated-gradle-jars|instrumented-jars|kotlin-dsl|groovy-dsl|wrapper-zips)-v2)-[0-9a-f]{32}$""")
 
     private val SINGLE_ACTIVE_PREFIXES = listOf(
-        "container-gradle-deps-v3-",
+        "container-gradle-deps-v4-",
         "confined-dependencies-v5-",
-        "podman-runner-v2-",
+        "podman-runner-v3-",
         "confined-image-v1-",
         "mazewall-ci-v1-",
         "native-ccache-v2-",
@@ -128,6 +128,8 @@ internal object MasterCachePruner {
     )
 
     private val RETIRED_PREFIXES = listOf(
+        "container-gradle-deps-v3-",
+        "podman-runner-v2-",
         "confined-dependencies-v4-",
         "confined-cc-v1-",
         "setup-go-",
