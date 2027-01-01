@@ -39,6 +39,17 @@ internal class ConfinedRealHookIntegrationTest {
     private fun runProof(mode: String) {
         val root = Files.createDirectories(Path.of("build/confined-hook-proof")).toAbsolutePath()
         val directory = Files.createTempDirectory(root, "proof-")
+        try {
+            runProofIn(directory, mode)
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
+    }
+
+    private fun runProofIn(
+        directory: Path,
+        mode: String,
+    ) {
         val token = UUID.randomUUID().toString()
         val command = buildOwnerCommand(directory, token, mode)
         println("REAL_HOOK_ARGV ${command.joinToString(" ")}")

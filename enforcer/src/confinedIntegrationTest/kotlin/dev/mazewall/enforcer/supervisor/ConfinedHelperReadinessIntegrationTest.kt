@@ -197,6 +197,17 @@ class ConfinedHelperReadinessIntegrationTest {
 
     private fun verifyManagedReadiness(case: ReadinessCase) {
         val directory = Files.createTempDirectory(Files.createDirectories(Path.of("build/confined-readiness-fixtures")), "managed-").toAbsolutePath()
+        try {
+            verifyManagedReadinessIn(case, directory)
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
+    }
+
+    private fun verifyManagedReadinessIn(
+        case: ReadinessCase,
+        directory: Path,
+    ) {
         val application = Files.createDirectory(directory.resolve("application"))
         val readable = Files.writeString(application.resolve("file"), "managed-confined-read")
         val forbidden = Files.writeString(directory.resolve("forbidden"), "outside")

@@ -123,6 +123,14 @@ class ConfinedHelperProcessIntegrationTest {
 
     private fun verifySharedMappedSupport() {
         val directory = Files.createTempDirectory(Files.createDirectories(Path.of("build/confined-helper-fixtures")), "mapped-support-")
+        try {
+            verifySharedMappedSupportIn(directory)
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
+    }
+
+    private fun verifySharedMappedSupportIn(directory: Path) {
         val file = Files.writeString(directory.resolve("mapped-file"), "mapped-support").toRealPath()
         val writable = Files.writeString(directory.resolve("writable-file"), "writable-support").toRealPath()
         FileChannel.open(file).use { channel ->
