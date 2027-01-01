@@ -56,6 +56,7 @@ internal data class RtaPassContext(
     val classToLibraryJar: Map<String, String> = emptyMap(),
     val libraryOriginsByJar: Map<String, LibraryJarOrigin> = emptyMap(),
     val sinkCatalog: SinkCatalogTable = SinkCatalog.DEFAULT,
+    val callEdgeCalleeFilter: ((MethodSignature) -> Boolean)? = null,
 )
 
 internal data class RtaPassOutput(
@@ -78,7 +79,7 @@ internal data class RtaPassOutput(
 internal fun seedVirtualRoot(
     root: MethodSignature,
     hierarchy: HierarchyIndex,
-    recordGraphDetails: Boolean,
+    shouldRecordCallEdge: (MethodSignature) -> Boolean,
     callEdges: MutableMap<MethodSignature, MutableSet<MethodSignature>>,
     enqueue: (MethodSignature, MethodSignature?) -> Unit,
     dispatch: (String, MethodSignature, MethodSignature?) -> Unit,
@@ -86,7 +87,7 @@ internal fun seedVirtualRoot(
     val resolved = hierarchy.resolveMethodHierarchy(root.owner, root.name, root.descriptor)
     val flags = hierarchy.methodFlagsOf(resolved ?: root) ?: 0
     enqueue(resolved ?: root, null)
-    if (resolved != null && resolved != root && recordGraphDetails) {
+    if (resolved != null && resolved != root && shouldRecordCallEdge(resolved)) {
         callEdges.computeIfAbsent(root) { LinkedHashSet() }.add(resolved)
     }
     val isVirtualCandidate =

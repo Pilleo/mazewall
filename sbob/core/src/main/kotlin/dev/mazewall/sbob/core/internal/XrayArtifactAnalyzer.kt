@@ -219,7 +219,15 @@ internal object XrayArtifactAnalyzer {
         jdkIndex: JdkRuntimeIndex,
         sinkCatalog: SinkCatalogTable,
     ): List<AnalyzedUnitOutcome> =
-        XrayParallelRunner.mapOrdered(units, options.parallelism) { unit ->
+        XrayParallelRunner.mapOrdered(
+            items = units,
+            requestedParallelism = options.parallelism,
+            workWeight = { unit ->
+                val sliceFactor = 1L + if (unit.isMultiRelease && pinnedTarget == null) unit.applicableMrVersions.size.toLong() else 0L
+                val classCount = unit.universe.allClassNames.size
+                classCount.toLong() * sliceFactor
+            },
+        ) { unit ->
             analyzeUnit(unit, pinnedTarget, options.maxWitnessesPerCategory, jdkIndex, sinkCatalog)
         }
 
@@ -360,19 +368,30 @@ internal object XrayArtifactAnalyzer {
         acc: ArtifactAccumulator,
     ) {
         val prefix = tagPrefix.orEmpty()
+        val hierarchy = HierarchyIndex(sliceUniverse, jdkIndex, sinkCatalog)
+        val edgeFilter = XrayUrlSinkClassifier.createUrlPropagationEdgeFilter(hierarchy)
         val outcome =
             RtaCallGraphEngine.analyzeSinglePassRaw(
                 universe = sliceUniverse,
                 jdkIndex = jdkIndex,
                 sinkCatalog = sinkCatalog,
-                recordGraphDetails = false,
+                hierarchy = hierarchy,
+                recordGraphDetails = true,
                 sortVisitedMethods = false,
+                callEdgeCalleeFilter = edgeFilter,
             )
         val envScan = EnvAndRuntimeContractScanner.scan(sliceUniverse, outcome)
-        val clinitOutput = RtaCallGraphEngine.analyzeClinitRaw(outcome.classHierarchy, sliceUniverse, jdkIndex, recordGraphDetails = false)
+        val clinitOutput =
+            RtaCallGraphEngine.analyzeClinitRaw(
+                hierarchy = hierarchy,
+                universe = sliceUniverse,
+                jdkIndex = jdkIndex,
+                recordGraphDetails = true,
+                callEdgeCalleeFilter = edgeFilter,
+            )
         val lazySliceUrlContext =
             lazy(LazyThreadSafetyMode.NONE) {
-                buildLazySliceUrlContext(sliceUniverse, jdkIndex, sinkCatalog, outcome.classHierarchy)
+                buildSliceUrlContext(outcome, clinitOutput, hierarchy)
             }
         val sliceUrlContextProvider: () -> XrayUrlSinkClassifier.SliceUrlContext = { lazySliceUrlContext.value }
         acc.ownedClasses.addAll(sliceUniverse.allClassNames)
@@ -388,7 +407,7 @@ internal object XrayArtifactAnalyzer {
         acc.requiresNativeAccess = acc.requiresNativeAccess || envScan.requiresNativeAccess
 
         recordSliceFindings(outcome, prefix, acc, sliceUrlContextProvider)
-        collectClinitEffects(clinitOutput, outcome.classHierarchy, prefix, acc, sliceUrlContextProvider)
+        collectClinitEffects(clinitOutput, hierarchy, prefix, acc, sliceUrlContextProvider)
         XrayBytecodeSweeper.sweepBytecodeSignals(
             outcome = outcome,
             ownedClasses = sliceUniverse.allClassNames,
@@ -400,38 +419,21 @@ internal object XrayArtifactAnalyzer {
         )
     }
 
-    private fun buildLazySliceUrlContext(
-        sliceUniverse: SnapshotUniverse,
-        jdkIndex: JdkRuntimeIndex,
-        sinkCatalog: SinkCatalogTable,
+    private fun buildSliceUrlContext(
+        outcome: RtaCallGraphEngine.AnalysisOutcome,
+        clinitOutput: RtaPassOutput?,
         hierarchy: HierarchyIndex,
     ): XrayUrlSinkClassifier.SliceUrlContext {
-        val graphOutcome =
-            RtaCallGraphEngine.analyzeSinglePassRaw(
-                universe = sliceUniverse,
-                jdkIndex = jdkIndex,
-                sinkCatalog = sinkCatalog,
-                hierarchy = hierarchy,
-                recordGraphDetails = true,
-                sortVisitedMethods = false,
-            )
-        val graphClinit =
-            RtaCallGraphEngine.analyzeClinitRaw(
-                hierarchy = hierarchy,
-                universe = sliceUniverse,
-                jdkIndex = jdkIndex,
-                recordGraphDetails = true,
-            )
         val allSliceMethods =
-            if (graphClinit != null) graphOutcome.callGraph.phaseAMethods + graphClinit.visitedMethods else graphOutcome.callGraph.phaseAMethods
+            if (clinitOutput != null) outcome.callGraph.phaseAMethods + clinitOutput.visitedMethods else outcome.callGraph.phaseAMethods
         val mergedEdges =
-            if (graphClinit != null) {
-                HashMap<MethodSignature, MutableSet<MethodSignature>>().apply {
-                    graphOutcome.callGraph.callEdges.forEach { (k, v) -> computeIfAbsent(k) { HashSet() }.addAll(v) }
-                    graphClinit.callEdges.forEach { (k, v) -> computeIfAbsent(k) { HashSet() }.addAll(v) }
+            if (clinitOutput != null && clinitOutput.callEdges.isNotEmpty()) {
+                HashMap<MethodSignature, MutableSet<MethodSignature>>(outcome.callGraph.callEdges.size + clinitOutput.callEdges.size).apply {
+                    outcome.callGraph.callEdges.forEach { (k, v) -> computeIfAbsent(k) { HashSet() }.addAll(v) }
+                    clinitOutput.callEdges.forEach { (k, v) -> computeIfAbsent(k) { HashSet() }.addAll(v) }
                 }
             } else {
-                graphOutcome.callGraph.callEdges
+                outcome.callGraph.callEdges
             }
         return XrayUrlSinkClassifier.buildSliceContext(allSliceMethods, mergedEdges, hierarchy)
     }
@@ -610,28 +612,16 @@ private fun collectClinitEffects(
     if (clinitOutput == null) return
     val filteredClinit = filterClinitMethodEffects(clinitOutput, hierarchy, acc, sliceUrlContextProvider)
     val parents = HashMap<MethodSignature, MethodSignature?>()
-    val queue = ArrayDeque<MethodSignature>()
     clinitOutput.visitedMethods
         .filter { it.name == "<clinit>" && it.descriptor == "()V" }
         .forEach { clinit ->
             parents[clinit] = null
-            queue.addLast(clinit)
+            recordClinitMethodEffects(clinit, filteredClinit, hierarchy, parents, prefix, acc)
         }
-    while (queue.isNotEmpty()) {
-        val cur = queue.removeFirst()
-        recordClinitMethodEffects(cur, filteredClinit, hierarchy, parents, prefix, acc)
-        for (callee in clinitOutput.callEdges[cur].orEmpty()) {
-            if (!parents.containsKey(callee)) {
-                parents[callee] = cur
-                queue.addLast(callee)
-            }
-        }
-    }
-    // Fallback for methods reached without callEdges (recordGraphDetails = false) or enqueued with caller = null.
-    val fallbackParents = if (clinitOutput.callEdges.isEmpty()) clinitOutput.witnessParents else parents
+    // callEdges on clinitOutput are filtered to URL-propagation edges; always use witnessParents for remaining chains.
     for (sig in filteredClinit.effectsByCaller.keys) {
         if (!parents.containsKey(sig)) {
-            recordClinitMethodEffects(sig, filteredClinit, hierarchy, fallbackParents, prefix, acc)
+            recordClinitMethodEffects(sig, filteredClinit, hierarchy, clinitOutput.witnessParents, prefix, acc)
         }
     }
 }

@@ -53,7 +53,7 @@ internal class RtaInvocationDispatcher(
                 runner.instantiateClass(owner, caller)
                 checkMethodHandleSinkAndEscapes(caller, target)
                 runner.hierarchy.resolveMethodHierarchy(owner, target.name, target.descriptor)?.let { resolved ->
-                    if (runner.recordGraphDetails) runner.callEdges.recordDispatchEdge(target, resolved)
+                    if (runner.shouldRecordCallEdge(resolved)) runner.callEdges.recordDispatchEdge(target, resolved)
                     runner.enqueueMethod(resolved, caller)
                 }
             }
@@ -62,7 +62,7 @@ internal class RtaInvocationDispatcher(
                 checkMethodHandleSinkAndEscapes(caller, target)
                 dispatchVirtual(owner, target, caller)
                 runner.hierarchy.resolveMethodHierarchy(owner, target.name, target.descriptor)?.let { resolved ->
-                    if (runner.recordGraphDetails) runner.callEdges.recordDispatchEdge(target, resolved)
+                    if (runner.shouldRecordCallEdge(resolved)) runner.callEdges.recordDispatchEdge(target, resolved)
                     runner.enqueueMethod(resolved, caller)
                 }
                 dispatchCallbacks(caller, target, emptyList(), -1)
@@ -70,7 +70,7 @@ internal class RtaInvocationDispatcher(
             Kind.STATIC, Kind.INTERFACE_STATIC, Kind.SPECIAL, Kind.INTERFACE_SPECIAL -> {
                 checkMethodHandleSinkAndEscapes(caller, target)
                 runner.hierarchy.resolveMethodHierarchy(owner, target.name, target.descriptor)?.let { resolved ->
-                    if (runner.recordGraphDetails) runner.callEdges.recordDispatchEdge(target, resolved)
+                    if (runner.shouldRecordCallEdge(resolved)) runner.callEdges.recordDispatchEdge(target, resolved)
                     runner.enqueueMethod(resolved, caller)
                 }
                 dispatchCallbacks(caller, target, emptyList(), -1)
@@ -143,7 +143,7 @@ internal class RtaInvocationDispatcher(
         checkSinkAndEscapes(caller, elements, index, callee, occ)
         if (el.opcode().name == "INVOKESTATIC" || el.opcode().name == "INVOKESPECIAL") {
             runner.hierarchy.resolveMethodHierarchy(owner, name, desc)?.let { resolved ->
-                if (runner.recordGraphDetails) runner.callEdges.recordDispatchEdge(callee, resolved)
+                if (runner.shouldRecordCallEdge(resolved)) runner.callEdges.recordDispatchEdge(callee, resolved)
                 runner.enqueueMethod(resolved, caller)
             }
         } else {
@@ -180,7 +180,7 @@ internal class RtaInvocationDispatcher(
         }
         val waitForOwner = runner.virtualWaitlist.computeIfAbsent(owner) { LinkedHashMap() }
         if (waitForOwner.containsKey(callee)) {
-            if (runner.recordGraphDetails && caller != null) {
+            if (caller != null && runner.shouldRecordCallEdge(callee)) {
                 runner.callEdges.computeIfAbsent(caller) { LinkedHashSet() }.add(callee)
             }
             return
@@ -203,7 +203,7 @@ internal class RtaInvocationDispatcher(
     ) {
         val resolved = runner.hierarchy.resolveMethodHierarchy(cls, declared.name, declared.descriptor)
         if (resolved != null) {
-            if (runner.recordGraphDetails) runner.callEdges.recordDispatchEdge(declared, resolved)
+            if (runner.shouldRecordCallEdge(resolved)) runner.callEdges.recordDispatchEdge(declared, resolved)
             runner.enqueueMethod(resolved, waitCaller)
         }
         val resolvedClassFlags = resolved?.let { runner.hierarchy.classFlagsOf(it.owner) } ?: 0

@@ -177,7 +177,7 @@ internal object IoBoundaryDiskFilter {
             spec.ignoreJdkRuntimeMetadataReads &&
                 JdkRuntimeMetadataPaths.isExemptRead(
                     path,
-                    followLeaf = AllowedWritePathGuard.followsLeafSymlink(obs, isSecondaryPath),
+                    followLeaf = AllowedWritePathGuard.followsLeafSymlink(obs, isSecondaryPath) || path?.endsWith('/') == true,
                 ) -> null
             !matchesReadPrefix -> displayPath
             else ->

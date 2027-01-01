@@ -60,6 +60,7 @@ internal class DiskBackedClassByteMap(
 
     companion object {
         internal const val INLINE_CLASS_BYTES_THRESHOLD: Long = 32L * 1024L * 1024L
+        internal const val AGGREGATE_INLINE_CLASS_BYTES_THRESHOLD: Long = 32L * 1024L * 1024L
         internal const val SINGLE_CLASS_CHUNK_BYTES: Int = 8 * 1024
     }
 }

@@ -35,6 +35,7 @@ internal object XrayParallelRunner {
     fun <T, R> mapOrdered(
         items: List<T>,
         requestedParallelism: Int,
+        workWeight: ((T) -> Long)? = null,
         transform: (T) -> R,
     ): List<R> {
         val workers = resolveWorkerCount(requestedParallelism, items.size)
@@ -51,8 +52,18 @@ internal object XrayParallelRunner {
                     .factory(),
             )
         return try {
-            val futures = items.map { item -> executor.submit(Callable { transform(item) }) }
-            futures.map(::awaitFuture)
+            val submissionOrder =
+                if (workWeight != null) {
+                    items.indices.sortedWith(compareByDescending<Int> { workWeight(items[it]) }.thenBy { it })
+                } else {
+                    items.indices.toList()
+                }
+            val futures = arrayOfNulls<Future<R>>(items.size)
+            for (idx in submissionOrder) {
+                val item = items[idx]
+                futures[idx] = executor.submit(Callable { transform(item) })
+            }
+            items.indices.map { idx -> awaitFuture(checkNotNull(futures[idx])) }
         } finally {
             shutdownAndAwait(executor)
         }

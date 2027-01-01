@@ -63,6 +63,7 @@ internal object JdkRuntimeMetadataPaths {
         )
 
     private val PSFONT_REGEX: Regex = Regex("^psfontj2d\\.properties(\\.[a-zA-Z0-9_-]+)?$")
+    private val JFR_CONFIG_REGEX: Regex = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]*\\.jfc\\z")
 
     fun isExemptRead(
         path: String?,
@@ -71,7 +72,7 @@ internal object JdkRuntimeMetadataPaths {
     ): Boolean =
         path != null &&
             isSyntacticallyAllowed(path, javaHomeRoots) &&
-            isResolvedTargetAllowed(path, javaHomeRoots, followLeaf)
+            isResolvedTargetAllowed(path, javaHomeRoots, followLeaf || path.endsWith('/'))
 
     private fun isSyntacticallyAllowed(
         path: String,
@@ -163,6 +164,7 @@ internal object JdkRuntimeMetadataPaths {
                 when {
                     rel.startsWith("conf/") -> true
                     rel.startsWith("lib/security/") -> true
+                    isAllowedJfrMetadata(rel) -> true
                     rel.startsWith("lib/") -> {
                         val libRel = rel.removePrefix("lib/")
                         '/' !in libRel && (libRel in JDK_LIB_EXACT_FILES || PSFONT_REGEX.matches(libRel))
@@ -173,6 +175,16 @@ internal object JdkRuntimeMetadataPaths {
         }
         return false
     }
+
+    private fun isAllowedJfrMetadata(rel: String): Boolean =
+        when {
+            rel == "lib/jfr" || rel == "lib/jfr/" -> true
+            rel.startsWith("lib/jfr/") -> {
+                val jfrRel = rel.removePrefix("lib/jfr/")
+                '/' !in jfrRel && JFR_CONFIG_REGEX.matches(jfrRel)
+            }
+            else -> false
+        }
 
     private fun computeJavaHomeRoots(): List<String> {
         val raw = System.getProperty("java.home")?.takeIf { it.isNotBlank() } ?: return emptyList()

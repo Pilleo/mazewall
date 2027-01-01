@@ -161,6 +161,7 @@ pitest {
             "dev.mazewall.sbob.core.XrayHtmlReportsTest",
             "dev.mazewall.sbob.core.DependencyXrayUrlSinkRegressionTest",
             "dev.mazewall.sbob.core.DependencyXrayUrlSinkRound3Test",
+            "dev.mazewall.sbob.core.XrayMonolithScalabilityRegressionTest",
             "dev.mazewall.sbob.core.EnforcementReadinessAnalyzerTest",
             "dev.mazewall.sbob.core.internal.IntegrityHardeningRegressionTest",
             "dev.mazewall.sbob.core.internal.SyscallEffectMapperParityTest",

@@ -95,6 +95,19 @@ internal object XrayDuplicateClassChecker {
         return targets.toList()
     }
 
+    private fun findDuplicateClassNames(slices: Array<SnapshotUniverse>): Set<String> {
+        val seenOnce = HashSet<String>()
+        val duplicateCandidates = HashSet<String>()
+        for (slice in slices) {
+            for (cls in slice.allClassNames) {
+                if (!seenOnce.add(cls)) {
+                    duplicateCandidates.add(cls)
+                }
+            }
+        }
+        return duplicateCandidates
+    }
+
     private fun inspectTarget(
         units: List<XrayArtifactLoader.LoadedArtifactUnit>,
         slices: Array<SnapshotUniverse>,
@@ -103,10 +116,15 @@ internal object XrayDuplicateClassChecker {
         samplesByClass: TreeMap<String, String>,
         collidingIds: MutableSet<String>,
     ) {
-        val firstBytesByClass = HashMap<String, ByteArray>()
+        val duplicateCandidates = findDuplicateClassNames(slices)
+        if (duplicateCandidates.isEmpty()) {
+            return
+        }
+        val firstBytesByClass = HashMap<String, ByteArray>(duplicateCandidates.size)
         val divergentClasses = TreeSet<String>()
         for (slice in slices) {
             for (cls in slice.allClassNames) {
+                if (cls !in duplicateCandidates || cls in divergentClasses) continue
                 val bytes = slice.findClassBytes(cls) ?: continue
                 val first = firstBytesByClass.putIfAbsent(cls, bytes)
                 if (first != null && !first.contentEquals(bytes)) {

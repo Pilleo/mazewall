@@ -45,6 +45,7 @@ internal object XrayArtifactLoader {
         val maxTotalUnpackedBytes: Long = MAX_TOTAL_UNPACKED_BYTES,
         val maxLooseClassBytes: Long = MAX_LOOSE_CLASS_BYTES,
         val maxClassPathEntries: Int = MAX_CLASS_PATH_ENTRIES,
+        val maxAggregateInlineClassBytes: Long = DiskBackedClassByteMap.AGGREGATE_INLINE_CLASS_BYTES_THRESHOLD,
     )
 
     internal data class LoadedArtifactUnit(
@@ -73,6 +74,7 @@ internal object XrayArtifactLoader {
         val launchJarLocation: String?,
         val budgets: LoaderBudgets = LoaderBudgets(),
         var totalUnpackedBytes: Long = 0L,
+        var totalInlineClassBytes: Long = 0L,
         val units: MutableList<LoadedArtifactUnit> = mutableListOf(),
         val globalGaps: MutableList<XrayGuaranteeGap> = mutableListOf(),
         val visitedClassPathFiles: MutableSet<Path> = HashSet(),
@@ -470,6 +472,9 @@ internal object XrayArtifactLoader {
         val (coords, moduleName) = XrayArtifactIdentityLoader.extractCoordinates(metadataEntries, mainAttrs, moduleNameFromInfo)
         val fallbackVersion = XrayArtifactIdentityLoader.extractFallbackVersion(mainAttrs, moduleVersionFromInfo)
         val useDiskMap = partition.spilledClasses && archivePath != null
+        if (!useDiskMap) {
+            ctx.totalInlineClassBytes += partition.inlineClassBytes
+        }
         val rootClassKeys = if (useDiskMap) partition.classSlices.keys.toSortedSet() else partition.classBytes.keys.toSortedSet()
         val classBytesMap: Map<String, ByteArray> = if (useDiskMap) DiskBackedClassByteMap(archivePath, partition.classSlices, location) else partition.classBytes
         val classNames = (rootClassKeys + partition.versionedClasses.keys).filterNot { it == "package-info" || it.endsWith("/package-info") }.toSet()
@@ -592,44 +597,6 @@ internal object XrayArtifactLoader {
         return prefixes.any { prefix -> name.startsWith(prefix) && !name.removePrefix(prefix).contains('/') }
     }
 
-    private fun oversizedMetadataGap(
-        subject: String,
-        paths: List<String>,
-    ): XrayGuaranteeGap =
-        XrayGuaranteeGap(
-            XrayGuaranteeGapCode.UNANALYZED_ARTIFACT,
-            XrayGuaranteeGapSeverity.INCOMPLETE,
-            subject,
-            "${paths.size} metadata resource(s) exceeded ${XrayStreamingPartition.MAX_METADATA_RESOURCE_BYTES} bytes and were not retained.",
-            "Coordinates, service registrations, logging config, or reflection metadata in oversized files may be incomplete.",
-            paths.take(MAX_SAMPLE_WITNESSES),
-        )
-
-    private fun springLoaderGap(
-        location: String,
-        skippedLoaderCount: Int,
-        mainClass: String,
-    ): XrayGuaranteeGap =
-        XrayGuaranteeGap(
-            XrayGuaranteeGapCode.NON_JVM_IMAGE_CONTENT_UNSCANNED,
-            XrayGuaranteeGapSeverity.LIMITATION,
-            location,
-            "Excluded $skippedLoaderCount Spring Boot loader classfile(s) for '$mainClass' from nested app unit.",
-            "Spring Boot launcher bootstrap bytecode was not included in the nested application unit.",
-        )
-
-    private fun zipHygieneFallbackGap(
-        subject: String,
-        fallbackWarning: String,
-    ): XrayGuaranteeGap =
-        XrayGuaranteeGap(
-            XrayGuaranteeGapCode.ZIP_HYGIENE_FALLBACK,
-            XrayGuaranteeGapSeverity.WARNING,
-            subject,
-            "Strict ZIP Central Directory hygiene rejected archive ($fallbackWarning); bounded ZipInputStream fallback succeeded.",
-            "Parser-differential duplicate or hidden archive entries cannot be ruled out.",
-        )
-
     internal fun unanalyzedArtifactGap(
         subject: String,
         why: String,
@@ -642,3 +609,41 @@ internal object XrayArtifactLoader {
             "No bytecode from this artifact could be analyzed.",
         )
 }
+
+private fun oversizedMetadataGap(
+    subject: String,
+    paths: List<String>,
+): XrayGuaranteeGap =
+    XrayGuaranteeGap(
+        XrayGuaranteeGapCode.UNANALYZED_ARTIFACT,
+        XrayGuaranteeGapSeverity.INCOMPLETE,
+        subject,
+        "${paths.size} metadata resource(s) exceeded ${XrayStreamingPartition.MAX_METADATA_RESOURCE_BYTES} bytes and were not retained.",
+        "Coordinates, service registrations, logging config, or reflection metadata in oversized files may be incomplete.",
+        paths.take(XrayArtifactLoader.MAX_SAMPLE_WITNESSES),
+    )
+
+private fun springLoaderGap(
+    location: String,
+    skippedLoaderCount: Int,
+    mainClass: String,
+): XrayGuaranteeGap =
+    XrayGuaranteeGap(
+        XrayGuaranteeGapCode.NON_JVM_IMAGE_CONTENT_UNSCANNED,
+        XrayGuaranteeGapSeverity.LIMITATION,
+        location,
+        "Excluded $skippedLoaderCount Spring Boot loader classfile(s) for '$mainClass' from nested app unit.",
+        "Spring Boot launcher bootstrap bytecode was not included in the nested application unit.",
+    )
+
+private fun zipHygieneFallbackGap(
+    subject: String,
+    fallbackWarning: String,
+): XrayGuaranteeGap =
+    XrayGuaranteeGap(
+        XrayGuaranteeGapCode.ZIP_HYGIENE_FALLBACK,
+        XrayGuaranteeGapSeverity.WARNING,
+        subject,
+        "Strict ZIP Central Directory hygiene rejected archive ($fallbackWarning); bounded ZipInputStream fallback succeeded.",
+        "Parser-differential duplicate or hidden archive entries cannot be ruled out.",
+    )

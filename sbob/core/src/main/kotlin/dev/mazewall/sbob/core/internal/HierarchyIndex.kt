@@ -30,11 +30,31 @@ internal class HierarchyIndex(
         val fieldKeys: Set<String>,
     )
 
+    private class CachedClassModel(
+        val model: ClassModel,
+    ) {
+        private var methodsByKey: Map<String, MethodModel>? = null
+
+        fun findMethod(key: String): MethodModel? {
+            val map =
+                methodsByKey ?: run {
+                    val methods = model.methods()
+                    HashMap<String, MethodModel>(methods.size).also { built ->
+                        for (m in methods) {
+                            built["${m.methodName().stringValue()}${m.methodType().stringValue()}"] = m
+                        }
+                        methodsByKey = built
+                    }
+                }
+            return map[key]
+        }
+    }
+
     private val classFile = ClassFile.of()
     private val headers = HashMap<String, IndexedClassHeader>()
-    private val modelCache: MutableMap<String, ClassModel> =
-        object : LinkedHashMap<String, ClassModel>(MODEL_CACHE_INITIAL_CAPACITY, CACHE_LOAD_FACTOR, true) {
-            override fun removeEldestEntry(eldest: Map.Entry<String, ClassModel>): Boolean = size > MAX_MODEL_CACHE_ENTRIES
+    private val modelCache: MutableMap<String, CachedClassModel> =
+        object : LinkedHashMap<String, CachedClassModel>(MODEL_CACHE_INITIAL_CAPACITY, CACHE_LOAD_FACTOR, true) {
+            override fun removeEldestEntry(eldest: Map.Entry<String, CachedClassModel>): Boolean = size > MAX_MODEL_CACHE_ENTRIES
         }
     private val subtypesMap = HashMap<String, MutableSet<String>>()
     private val jdkExpanded = HashSet<String>()
@@ -53,21 +73,11 @@ internal class HierarchyIndex(
     init {
         for (cls in universe.allClassNames) {
             val bytes = universe.findClassBytes(cls) ?: continue
-            val model = parseModel(cls, bytes)
+            val model = parseClassModel(classFile, cls, bytes)
             indexModel(cls, model)
-            modelCache[cls] = model
+            modelCache[cls] = CachedClassModel(model)
         }
     }
-
-    private fun parseModel(
-        cls: String,
-        bytes: ByteArray,
-    ): ClassModel =
-        try {
-            classFile.parse(bytes)
-        } catch (ex: IllegalArgumentException) {
-            throw SbobFailureException(ExitCode.ERR_INVALID_INPUT, "Corrupt classfile '$cls': ${ex.message.orEmpty()}", cause = ex)
-        }
 
     private fun indexModel(
         cls: String,
@@ -130,15 +140,23 @@ internal class HierarchyIndex(
 
     fun classFlagsOf(cls: String): Int? = headers[cls]?.classFlags
 
+    fun hasMethod(
+        cls: String,
+        name: String,
+        descriptor: String,
+    ): Boolean = headers[cls]?.methodFlagsByKey?.containsKey("$name$descriptor") == true
+
     fun methodFlagsOf(sig: MethodSignature): Int? = headers[sig.owner]?.methodFlagsByKey?.get("${sig.name}${sig.descriptor}")
 
-    fun modelOf(cls: String): ClassModel? {
+    private fun cachedEntryOf(cls: String): CachedClassModel? {
         if (cls !in headers) return null
         return modelCache[cls]
             ?: universe.findClassBytes(cls)?.let { bytes ->
-                parseModel(cls, bytes).also { modelCache[cls] = it }
+                CachedClassModel(parseClassModel(classFile, cls, bytes)).also { modelCache[cls] = it }
             }
     }
+
+    fun modelOf(cls: String): ClassModel? = cachedEntryOf(cls)?.model
 
     /**
      * Returns the validated `SourceFile` basename attribute for [internalName], or `null` if absent
@@ -152,10 +170,7 @@ internal class HierarchyIndex(
         return if (key !in header.methodFlagsByKey) {
             null
         } else {
-            modelOf(sig.owner)?.methods()?.lastOrNull { method ->
-                method.methodName().stringValue() == sig.name &&
-                    method.methodTypeSymbol().descriptorString() == sig.descriptor
-            }
+            cachedEntryOf(sig.owner)?.findMethod(key)
         }
     }
 
@@ -545,12 +560,23 @@ internal class HierarchyIndex(
     }
 }
 
+private fun parseClassModel(
+    classFile: ClassFile,
+    cls: String,
+    bytes: ByteArray,
+): ClassModel =
+    try {
+        classFile.parse(bytes)
+    } catch (ex: IllegalArgumentException) {
+        throw SbobFailureException(ExitCode.ERR_INVALID_INPUT, "Corrupt classfile '$cls': ${ex.message.orEmpty()}", cause = ex)
+    }
+
 private fun extractMethodFlags(model: ClassModel): Map<String, Int> {
     val methods = model.methods()
     if (methods.isEmpty()) return emptyMap()
     val map = LinkedHashMap<String, Int>(methods.size)
     for (m in methods) {
-        map["${m.methodName().stringValue()}${m.methodTypeSymbol().descriptorString()}"] = m.flags().flagsMask()
+        map["${m.methodName().stringValue()}${m.methodType().stringValue()}"] = m.flags().flagsMask()
     }
     return map
 }
@@ -560,7 +586,7 @@ private fun extractFieldKeys(model: ClassModel): Set<String> {
     if (fields.isEmpty()) return emptySet()
     val set = HashSet<String>(fields.size)
     for (f in fields) {
-        set.add("${f.fieldName().stringValue()}\u0000${f.fieldTypeSymbol().descriptorString()}")
+        set.add("${f.fieldName().stringValue()}\u0000${f.fieldType().stringValue()}")
     }
     return set
 }
