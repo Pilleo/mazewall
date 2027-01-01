@@ -147,6 +147,8 @@ public class NonBlockingSpec private constructor(
 
         /**
          * Allows `io_uring` submissions inside this scope; defaults to `false` (fail-closed blind-spot detection).
+         * When `enabled` is `true`, `anon_inode:[io_uring]` ring-buffer `mmap(2)` mappings are also exempted
+         * from `UNOBSERVABLE_FILE_BACKED_MMAP`.
          * Applies to threads matching [threadNameRegex] (and not [excludedThreadNameRegex]), including
          * scope-registered threads.
          */

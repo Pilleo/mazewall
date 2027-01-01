@@ -35,13 +35,9 @@ internal object TestProfilerBpfFilter {
     private const val FUTEX_CMD_MASK = 0x7f
     private const val FUTEX_WAIT = 0
     private const val FUTEX_WAIT_BITSET = 9
-    private const val MMAP_PROT_ARG_INDEX = 2
     private const val MMAP_FLAGS_ARG_INDEX = 3
     private const val MMAP_FD_ARG_INDEX = 4
-    private const val MAP_SHARED = 0x1
     private const val MAP_ANONYMOUS = 0x20
-    private const val PROT_WRITE = 0x2
-    private const val PROT_EXEC = 0x4
     private const val FD_NEGATIVE_SIGN_BIT = Int.MIN_VALUE
 
     fun compile(
@@ -120,20 +116,12 @@ internal object TestProfilerBpfFilter {
     private fun buildMmapRule(arch: Arch): BpfCustomRule? {
         val mmapNr = Syscall.MMAP.numberFor(arch)
         if (mmapNr < 0) return null
-        val protOffset = Layouts.SECCOMP_DATA_ARGS_OFFSET.toInt() + MMAP_PROT_ARG_INDEX * ARG_STRIDE_BYTES
         val flagsOffset = Layouts.SECCOMP_DATA_ARGS_OFFSET.toInt() + MMAP_FLAGS_ARG_INDEX * ARG_STRIDE_BYTES
         val fdOffset = Layouts.SECCOMP_DATA_ARGS_OFFSET.toInt() + MMAP_FD_ARG_INDEX * ARG_STRIDE_BYTES
         return BpfCustomRule(syscallNumbers = listOf(mmapNr), label = "test_mmap") {
-            val checkFdLabel = nextLabel("mmap_check_fd")
             val allowLabel = nextLabel("mmap_allow")
             loadAbsolute(flagsOffset)
             jumpIfSet(MAP_ANONYMOUS, jt = allowLabel)
-            loadAbsolute(protOffset)
-            jumpIfSet(PROT_EXEC, jf = checkFdLabel)
-            jumpIfSet(PROT_WRITE, jf = allowLabel)
-            loadAbsolute(flagsOffset)
-            jumpIfSet(MAP_SHARED, jf = allowLabel)
-            mark(checkFdLabel)
             loadAbsolute(fdOffset)
             jumpIfSet(FD_NEGATIVE_SIGN_BIT, jt = allowLabel)
             notifyUser()

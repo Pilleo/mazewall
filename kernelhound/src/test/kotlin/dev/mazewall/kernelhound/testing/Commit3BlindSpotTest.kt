@@ -56,6 +56,21 @@ class Commit3BlindSpotTest {
         assertTrue(BlindSpotRules.isExemptMmap("/tmp/hsperfdata_user/123", mapShared, protRead or protWrite or protExec))
         assertFalse(BlindSpotRules.isExemptMmap("/data/app.db", mapPrivate, protRead))
         assertFalse(BlindSpotRules.isExemptMmap(null, mapPrivate, protRead))
+
+        assertFalse(BlindSpotRules.isExemptMmap("anon_inode:[io_uring]", mapShared, protRead or protWrite, allowIoUring = false))
+        assertTrue(BlindSpotRules.isExemptMmap("anon_inode:[io_uring]", mapShared, protRead or protWrite, allowIoUring = true))
+        assertFalse(BlindSpotRules.isExemptMmap("/data/app.db", mapShared, protRead or protWrite, allowIoUring = true))
+        assertFalse(BlindSpotRules.isExemptMmap("/data/app.db", mapPrivate, protRead, allowIoUring = true))
+
+        assertFalse(BlindSpotRules.isExemptMmap("/tmp/app.so.json", mapPrivate, protRead))
+        assertFalse(BlindSpotRules.isExemptMmap("/opt/dir.so.1/secret.dat", mapPrivate, protRead))
+        assertFalse(BlindSpotRules.isExemptMmap("/usr/lib/../tmp/libfoo.so", mapPrivate, protRead))
+
+        assertTrue(BlindSpotRules.isExecutableFileBackedMmap(mapPrivate, protExec))
+        assertTrue(BlindSpotRules.isExecutableFileBackedMmap(mapShared, protRead or protExec))
+        assertFalse(BlindSpotRules.isExecutableFileBackedMmap(mapPrivate or mapAnon, protRead or protExec))
+        assertFalse(BlindSpotRules.isExecutableFileBackedMmap(mapPrivate, protRead or protWrite))
+        assertFalse(BlindSpotRules.isExecutableFileBackedMmap(mapShared, protRead))
     }
 
     @Test

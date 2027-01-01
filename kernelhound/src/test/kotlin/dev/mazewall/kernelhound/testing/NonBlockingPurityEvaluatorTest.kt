@@ -761,6 +761,63 @@ class NonBlockingPurityEvaluatorTest {
         }
     }
 
+    @Test
+    fun `allowIoUring exempts anon_inode io_uring mmap only when enabled and AF_UNIX honors O_NONBLOCK`() {
+        val ringMeta = fdMeta(fd = 20, kind = FdKind.OTHER, nonBlocking = false, path = "anon_inode:[io_uring]")
+        val allowEval = NonBlockingPurityEvaluator(NonBlockingSpec.builder().allowIoUring(true).build())
+        allowEval.evaluateSyscall(
+            NonBlockingObservation(
+                syscall = Syscall.MMAP,
+                syscallNumber = Syscall.MMAP.numberFor(Arch.current()),
+                fdMeta = ringMeta,
+                pathOperand = null,
+                pollHasNonZeroTimeout = false,
+                correlation = activeCarrier(),
+                eventMeta = NonBlockingEventMeta(mmapFlags = 0x1, mmapProt = 0x3),
+            ),
+        )
+        assertTrue(allowEval.violations().isEmpty(), "Expected io_uring ring mmap exempt when allowIoUring=true: ${allowEval.violations()}")
+
+        val denyEval = NonBlockingPurityEvaluator(NonBlockingSpec.builder().allowIoUring(false).build())
+        denyEval.evaluateSyscall(
+            NonBlockingObservation(
+                syscall = Syscall.MMAP,
+                syscallNumber = Syscall.MMAP.numberFor(Arch.current()),
+                fdMeta = ringMeta,
+                pathOperand = null,
+                pollHasNonZeroTimeout = false,
+                correlation = activeCarrier(),
+                eventMeta = NonBlockingEventMeta(mmapFlags = 0x1, mmapProt = 0x3),
+            ),
+        )
+        assertEquals(listOf(ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP), denyEval.violations().map { it.rule })
+
+        val unixPeer = NetworkEndpoint("unix:/tmp/docker.sock", null)
+        val blockingUnix =
+            NonBlockingObservation(
+                syscall = Syscall.READ,
+                syscallNumber = Syscall.READ.numberFor(Arch.current()),
+                fdMeta = fdMeta(fd = 21, kind = FdKind.EXTERNAL_NETWORK_SOCKET, nonBlocking = false, peer = unixPeer),
+                pathOperand = null,
+                pollHasNonZeroTimeout = false,
+                correlation = activeCarrier(),
+            )
+        val nonBlockingUnix =
+            NonBlockingObservation(
+                syscall = Syscall.READ,
+                syscallNumber = Syscall.READ.numberFor(Arch.current()),
+                fdMeta = fdMeta(fd = 22, kind = FdKind.EXTERNAL_NETWORK_SOCKET, nonBlocking = true, peer = unixPeer),
+                pathOperand = null,
+                pollHasNonZeroTimeout = false,
+                correlation = activeCarrier(),
+            )
+        val unixEval = NonBlockingPurityEvaluator(NonBlockingSpec.builder().build())
+        unixEval.evaluateSyscall(nonBlockingUnix)
+        assertTrue(unixEval.violations().isEmpty(), "Expected non-blocking AF_UNIX clean: ${unixEval.violations()}")
+        unixEval.evaluateSyscall(blockingUnix)
+        assertEquals(listOf(ViolationRule.BLOCKING_SOCKET_ON_NONBLOCKING_THREAD), unixEval.violations().map { it.rule })
+    }
+
     private fun awaitState(
         thread: Thread,
         expected: Thread.State,

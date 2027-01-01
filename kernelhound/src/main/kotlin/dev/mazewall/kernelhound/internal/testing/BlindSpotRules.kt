@@ -50,12 +50,37 @@ internal object BlindSpotRules {
         prot: Int,
     ): Boolean = (flags and MAP_SHARED) != 0 && (prot and PROT_WRITE) != 0
 
+    fun isExecutableFileBackedMmap(
+        flags: Int,
+        prot: Int,
+    ): Boolean = (flags and MAP_ANONYMOUS) == 0 && (prot and PROT_EXEC) != 0
+
+    fun executableMmapViolationReason(
+        path: String?,
+        javaHomeRoots: List<String>,
+    ): String? =
+        when {
+            path == null -> "unreadable path operand"
+            !path.startsWith('/') -> "relative path '$path'"
+            path.endsWith(" (deleted)") -> "deleted/unlinked mapping '$path'"
+            ".." in path.split('/') ->
+                if (JavaHomePathGuard.isSafeJavaHomeTraversal(path, javaHomeRoots)) {
+                    null
+                } else {
+                    "'..' traversal in '$path'"
+                }
+            !FdDescriptorTable.isUnderDirectoryRoot(path, javaHomeRoots) -> "outside java.home: $path"
+            else -> null
+        }
+
     fun isExemptMmap(
         path: String?,
         flags: Int,
         prot: Int,
+        allowIoUring: Boolean = false,
     ): Boolean {
         if ((flags and MAP_ANONYMOUS) != 0) return true
+        if (allowIoUring && path != null && ZeroCopySyscallInspector.isIoUringTarget(path)) return true
         val sharedWrite = isSharedWriteMmap(flags, prot)
         return when {
             sharedWrite -> path != null && path.startsWith("/tmp/hsperfdata_")
@@ -68,7 +93,7 @@ internal object BlindSpotRules {
 
     private fun isReadOnlyRuntimeMapping(path: String): Boolean {
         val isJavaHome = JAVA_HOME_PREFIX != null && path.startsWith(JAVA_HOME_PREFIX)
-        val isSharedObject = path.endsWith(".so") || ".so." in path
+        val isSharedObject = ".." !in path.split('/') && IoBoundaryEffectRules.isSharedLibraryPath(path)
         return isJavaHome ||
             isSharedObject ||
             path == "/etc/ld.so.cache" ||

@@ -87,7 +87,7 @@ class TestProfilerBpfFilterTest {
 
     @ParameterizedTest
     @MethodSource("arches")
-    fun `BPF filter allows anonymous, PROT_EXEC, and negative-fd mmap while trapping file-backed mmap`(arch: Arch) {
+    fun `BPF filter allows anonymous and negative-fd mmap while trapping all file-backed mmap including PROT_EXEC`(arch: Arch) {
         val prog = TestProfilerBpfFilter.compile(arch)
         val mmapNr = Syscall.MMAP.numberFor(arch)
         val notify = NativeConstants.SECCOMP_RET_USER_NOTIF
@@ -100,10 +100,11 @@ class TestProfilerBpfFilterTest {
         val mapAnonymous = 0x20L
 
         assertEquals(allow, BpfSimulator.simulate(prog.instructions, mmapNr, arch.audit, longArrayOf(0, 4096, protRead, mapPrivate or mapAnonymous, -1L, 0)))
-        assertEquals(allow, BpfSimulator.simulate(prog.instructions, mmapNr, arch.audit, longArrayOf(0, 4096, protRead or protExec, mapPrivate, 3L, 0)))
+        assertEquals(allow, BpfSimulator.simulate(prog.instructions, mmapNr, arch.audit, longArrayOf(0, 4096, protRead or protExec, mapPrivate or mapAnonymous, -1L, 0)))
         assertEquals(allow, BpfSimulator.simulate(prog.instructions, mmapNr, arch.audit, longArrayOf(0, 4096, protRead, mapShared, -1L, 0)))
-        assertEquals(allow, BpfSimulator.simulate(prog.instructions, mmapNr, arch.audit, longArrayOf(0, 4096, protRead or protWrite or protExec, mapPrivate, 3L, 0)))
         assertEquals(allow, BpfSimulator.simulate(prog.instructions, mmapNr, arch.audit, longArrayOf(0, 4096, protRead or protWrite or protExec, mapShared, -1L, 0)))
+        assertEquals(notify, BpfSimulator.simulate(prog.instructions, mmapNr, arch.audit, longArrayOf(0, 4096, protRead or protExec, mapPrivate, 3L, 0)))
+        assertEquals(notify, BpfSimulator.simulate(prog.instructions, mmapNr, arch.audit, longArrayOf(0, 4096, protRead or protWrite or protExec, mapPrivate, 3L, 0)))
         assertEquals(notify, BpfSimulator.simulate(prog.instructions, mmapNr, arch.audit, longArrayOf(0, 4096, protRead or protWrite or protExec, mapShared, 3L, 0)))
         assertEquals(notify, BpfSimulator.simulate(prog.instructions, mmapNr, arch.audit, longArrayOf(0, 4096, protWrite or protExec, mapShared, 3L, 0)))
         assertEquals(notify, BpfSimulator.simulate(prog.instructions, mmapNr, arch.audit, longArrayOf(0, 4096, protRead, mapShared, 3L, 0)))
