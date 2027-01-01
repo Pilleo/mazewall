@@ -1,6 +1,6 @@
 # `TestProfiler` Target Strategy & Blind-Spot Routing
 
-Status: research note (`last_verified: 2026-12-31`).
+Status: research note (`last_verified: 2027-01-01`).
 
 This note records where kernel-level `seccomp_unotify` testing (`TestProfiler`) provides unique evidence over bytecode agents, where it hits real kernel observability ceilings, and which peer tools should be recommended instead.
 
@@ -84,9 +84,9 @@ Existing observability ceilings remain unchanged: futex waits omit stacks, `io_u
 
 `KernelHound` is **not** a memory-corruption fuzzer (use AFL++/Jazzer/ASan for that) or a static taint engine. Its practical security niche is acting as a **kernel-level Security Oracle** around adversarial inputs, tests, or fuzz harnesses — catching real OS-boundary exploit effects that bytecode agents and mocks miss:
 
-1. **SSRF / XXE / OOB Exfiltration Oracle:** Combine `forbidExternalNetwork(true)`, `forbidDnsLookups(true)`, and `forbidUnixDomainSockets(true)` to verify adversarial XML/SVG/HTML/URL inputs trigger zero outbound TCP, UDP `:53`, or `/run/systemd/resolve` / `/var/run/nscd` lookups (demonstrated on `tika-core:4.3.0` in Tier 7 `T7-5A`).
+1. **SSRF / XXE / OOB Exfiltration Oracle:** Combine `forbidExternalNetwork(true)`, `forbidDnsLookups(true)`, and `forbidUnixDomainSockets(true)` to verify adversarial XML/SVG/HTML/URL inputs trigger zero outbound TCP, UDP `:53`, or `/run/systemd/resolve` / `/var/run/nscd` lookups (`tika-core:4.3.0` in Tier 7 `T7-5A` ran `forbidExternalNetwork(true)`, `forbidDnsLookups(true)`, `forbidProcessExec(true)`, `forbidDiskWritesOnly(true)`, and `forbidFdLeaks(true)`).
 2. **Zip-Slip / Path-Traversal / Arbitrary Write Oracle:** Combine `forbidDiskWritesOnly(true)` (with narrow `allowedReadWritePathPrefixes`) or `forbidDiskIo(true)` to catch escapes outside scratch dirs, ambient config reads (e.g., `sshd-core:2.21.0` reading `~/.ssh/config`), and hidden cache writes (e.g., `pdfbox:3.0.8` scanning 415 paths / writing `.pdfbox.cache`).
-3. **Command-Injection / CWE-403 / Native-Load Oracle:** Combine `forbidProcessExec(true)`, `forbidLeakedExecFds(true)`, `forbidNativeLibraryLoads(true)`, and `forbidOrphanedSubprocesses(true)` to catch unexpected `execve`, non-`O_CLOEXEC` FDs leaked across `execve`, grandchild timeout escapes (`nuprocess:4.0.0`, `zt-exec:1.13.0`), and non-`${java.home}/` native loads including executable `mmap(2)` (`jna*.tmp`, `/tmp/ffi* (deleted)`, `/tmp/jffi*.so (deleted)` since PR `#1051`).
+3. **Command-Injection / CWE-403 / Native-Load Oracle:** Combine `forbidProcessExec(true)`, `forbidLeakedExecFds(true)`, `forbidNativeLibraryLoads(true)`, and `forbidOrphanedSubprocesses(true)` (paired with `inspectDescendantProcesses(true)`) to catch unexpected `execve`, non-`O_CLOEXEC` FDs leaked across `execve`, grandchild timeout escapes (`nuprocess:4.0.0`, `zt-exec:1.13.0`), and non-`${java.home}/` native loads including executable `mmap(2)` (`jna*.tmp`, `/tmp/ffi* (deleted)`, `/tmp/jffi*.so` since PR `#1051`).
 4. **Cross-Tenant State Bleed & DoS Oracle:** Combine `withBarrierControl`, `forbidConcurrentFdSharing(true)`, `forbidFdLeaks(true)`, `forbidOrphanedAsyncIo(true)`, and `withFault(ENOSPC/EIO/ECONNRESET/EPIPE)` to catch dirty pooled connections surviving cancellation, concurrent FD sharing, permanent FD leaks, and silent corruption.
 5. **Static Pre-Screening Oracle (`:sbob:core` X-Ray):** Run `DependencyXrayScanner` first to highlight `ENV_AND_NET_EXFIL_PAIR`, `ENV_AND_EXEC_PAIR`, `CLINIT_OS_SINK`, `SHADED_OR_UNIDENTIFIED_ARTIFACT`, and `NATIVE_OR_FFI_CODE` JARs so dynamic `KernelHound` probes focus on the highest-risk surfaces.
 
@@ -95,9 +95,9 @@ Existing observability ceilings remain unchanged: futex waits omit stacks, `io_u
 | Finding | CWE Class | Security / Operational Impact |
 | --- | --- | --- |
 | `junixsocket-core:2.11.1` (Tier 4, unfiled) | CWE-775 / CWE-403 | Permanent `+2` `AF_UNIX` FD leak per `AFUNIXSocketPair.open()` (`EMFILE` DoS); `accept4` `ENOSYS` fallback omits `FD_CLOEXEC` |
-| `commons-exec:1.6.0` & `zt-exec:1.13.0` (Tier 7, unfiled) | CWE-404 / CWE-400 | `commons-exec` hangs `10–60 s` on pipe-holding grandchildren and returns false success on `SIGTERM`-ignoring children; `zt-exec` orphans grandchildren & `SIGTERM`-ignoring children past timeout |
+| `commons-exec:1.6.0` & `zt-exec:1.13.0` (Tier 7, unfiled on GitHub) | CWE-404 / CWE-400 | `commons-exec` hangs `10–60 s` on pipe-holding grandchildren and returns false success on `SIGTERM`-ignoring children; `zt-exec` orphans grandchildren & `SIGTERM`-ignoring children past timeout |
 | `nuprocess:4.0.0` (Tier 4, unfiled) | CWE-403 / CWE-404 | `destroy(true)` orphans grandchildren past timeout; `epoll_create(1024)` omits `EPOLL_CLOEXEC` (masked under glibc 2.34+ `addclosefrom_np`) |
 | `mcp-spring-webflux:2.1.1` (Tier 5, unfiled) | CWE-400 / CWE-775 | Zero-backoff, uncapped SSE reconnect storm (`13` accepts in `500 ms`); cancelled handshake leaks `inboundSubscription` + 2 sockets |
 | `amqp-client:5.39.0` (Tier 4, unfiled) | CWE-672 / CWE-404 | `AutorecoveringConnection` resurrects a closed connection (`isOpen: false → true`) after `close()`, bypassing teardown/revocation |
-| `Testcontainers 2.0.5` & `sshd-core:2.21.0` (Tiers 6–7, unfiled) | CWE-15 (Ambient Config) | Testcontainers ignores `-Ddocker.host` (`auto` falls back to `unix:///var/run/docker.sock`); SSHD reads `~/.ssh/config` despite explicit key/verifier overrides |
+| `Testcontainers 2.0.5` (Tier 6, unfiled) & `sshd-core:2.21.0` (Tier 7, documented default — `#622`) | CWE-15 (Ambient Config) | Testcontainers ignores `-Ddocker.host` (`auto` falls back to `unix:///var/run/docker.sock`); SSHD reads `~/.ssh/config` by default despite explicit key/verifier overrides (disable with `HostConfigEntryResolver.EMPTY`) |
 | `Agroal 3.3` (`AG-326`), `HikariCP 7.1.0` (`#2441`), `Jedis 8.1.0` (`#4722`/`#4873`) | CWE-362 / CWE-200 | Concurrent socket sharing or dirty-session pool return can mix wire frames or DB transaction/RLS state across tenants |
