@@ -123,9 +123,8 @@ internal object XrayDuplicateClassChecker {
         val firstBytesByClass = HashMap<String, ByteArray>(duplicateCandidates.size)
         val divergentClasses = TreeSet<String>()
         for (slice in slices) {
-            val sliceClasses = slice.allClassNames
-            for (cls in duplicateCandidates) {
-                if (cls !in sliceClasses || cls in divergentClasses) continue
+            for (cls in slice.allClassNames) {
+                if (cls !in duplicateCandidates || cls in divergentClasses) continue
                 val bytes = slice.findClassBytes(cls) ?: continue
                 val first = firstBytesByClass.putIfAbsent(cls, bytes)
                 if (first != null && !first.contentEquals(bytes)) {

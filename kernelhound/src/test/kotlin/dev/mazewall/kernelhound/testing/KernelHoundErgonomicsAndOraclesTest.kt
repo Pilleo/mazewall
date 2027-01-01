@@ -483,6 +483,7 @@ class KernelHoundErgonomicsAndOraclesTest {
             IoBoundarySpec
                 .builder()
                 .forbidDiskIo(true)
+                .ignoreJdkRuntimeMetadataReads(true)
                 .allowReadOnlyPaths(conf)
                 .build()
         val trailingSlashHit =

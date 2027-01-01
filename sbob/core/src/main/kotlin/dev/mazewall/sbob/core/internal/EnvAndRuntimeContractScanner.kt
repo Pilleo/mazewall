@@ -397,7 +397,7 @@ internal object EnvAndRuntimeContractScanner {
         when {
             call in fullEnvDumpCalls ->
                 acc.recordAccess(ConfigSourceKind.ENV_VAR, ConfigResolutionKind.FULL_MAP_DUMP, null, tier, caller)
-            call == Triple("java/lang/System", "getenv", "(Ljava/lang/String;)Ljava/lang/String;") ->
+            call == systemGetenvStringCall ->
                 acc.recordAccess(ConfigSourceKind.ENV_VAR, ConfigResolutionKind.UNRESOLVED_KEY, null, tier, caller)
             call in fullSysPropDumpCalls ->
                 acc.recordAccess(ConfigSourceKind.SYSTEM_PROPERTY, ConfigResolutionKind.FULL_MAP_DUMP, null, tier, caller)

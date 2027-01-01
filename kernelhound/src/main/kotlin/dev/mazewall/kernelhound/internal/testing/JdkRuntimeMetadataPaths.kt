@@ -63,7 +63,7 @@ internal object JdkRuntimeMetadataPaths {
         )
 
     private val PSFONT_REGEX: Regex = Regex("^psfontj2d\\.properties(\\.[a-zA-Z0-9_-]+)?$")
-    private val JFR_CONFIG_REGEX: Regex = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]*\\.jfc$")
+    private val JFR_CONFIG_REGEX: Regex = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]*\\.jfc\\z")
 
     fun isExemptRead(
         path: String?,
