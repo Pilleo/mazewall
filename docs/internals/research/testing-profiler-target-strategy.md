@@ -80,7 +80,7 @@ Existing observability ceilings remain unchanged: futex waits omit stacks, `io_u
 
 ## Using `KernelHound` as a Security-Vulnerability Oracle
 
-> **Updated (`last_verified: 2027-01-01`):** `TestProfiler` has graduated to `dev.mazewall:kernelhound` (`KernelHound`). Tiers 5–8 results live in [Tier 5](oss-bug-hunt-findings-tier5.md), [Tier 6](oss-bug-hunt-findings-tier6.md), [Tier 7](oss-bug-hunt-findings-tier7.md), and [Tier 8](oss-bug-hunt-findings-tier8.md).
+> **Updated (`last_verified: 2027-01-01`):** `TestProfiler` has graduated to `dev.mazewall:kernelhound` (`KernelHound`). Tiers 5–9 results live in [Tier 5](oss-bug-hunt-findings-tier5.md), [Tier 6](oss-bug-hunt-findings-tier6.md), [Tier 7](oss-bug-hunt-findings-tier7.md), [Tier 8](oss-bug-hunt-findings-tier8.md), and [Tier 9](oss-bug-hunt-findings-tier9.md).
 
 `KernelHound` is **not** a memory-corruption fuzzer (use AFL++/Jazzer/ASan for that) or a static taint engine. Its practical security niche is acting as a **kernel-level Security Oracle** around adversarial inputs, tests, or fuzz harnesses — catching real OS-boundary exploit effects that bytecode agents and mocks miss:
 
@@ -90,10 +90,13 @@ Existing observability ceilings remain unchanged: futex waits omit stacks, `io_u
 4. **Cross-Tenant State Bleed & DoS Oracle:** Combine `withBarrierControl`, `forbidConcurrentFdSharing(true)`, `forbidFdLeaks(true)`, `forbidOrphanedAsyncIo(true)`, and `withFault(ENOSPC/EIO/ECONNRESET/EPIPE)` to catch dirty pooled connections surviving cancellation, concurrent FD sharing, permanent FD leaks, and silent corruption.
 5. **Static Pre-Screening Oracle (`:sbob:core` X-Ray):** Run `DependencyXrayScanner` first to highlight `ENV_AND_NET_EXFIL_PAIR`, `ENV_AND_EXEC_PAIR`, `CLINIT_OS_SINK`, `SHADED_OR_UNIDENTIFIED_ARTIFACT`, and `NATIVE_OR_FFI_CODE` JARs so dynamic `KernelHound` probes focus on the highest-risk surfaces.
 
-### Honest Tiers 3–8 Security / CWE Summary (Auth, SSRF, Archive, Availability & Isolation Bugs)
+### Honest Tiers 3–9 Security / CWE Summary (Auth, SSRF, Archive, Availability & Isolation Bugs)
 
 | Finding | CWE Class | Security / Operational Impact |
 | --- | --- | --- |
+| `ant:1.10.18` (Tier 9, unfiled on GitHub) & `junrar:8.1.2` (Tier 9, `junrar/junrar#344` `OPEN`) | CWE-59 / CWE-22 | Pre-existing dangling leaf symlink bypasses `FileUtils.isLeadingPath` (`Expand`/`Untar`) and `LocalFolderExtractor.refuseWriteThroughSymlink`, creating arbitrary files outside the extraction directory |
+| `Saxon-HE:13.1` (Tier 9, documented default) | CWE-918 / CWE-200 / CWE-22 / CWE-611 | Default `Processor(false)` enables HTTP SSRF, `file://` LFI, `xsl:result-document` writes outside scratch, and external DTD fetch unless `ResourceResolver` is restricted |
+| `ant:1.10.18` `ExecuteWatchdog` (Tier 9, unfiled on GitHub) & `async-http-client:3.0.15` (Tier 9, related `#1412` `OPEN`) & `angus-mail:2.0.5` (Tier 9, default) | CWE-404 / CWE-400 | `ExecuteWatchdog` orphans spawned grandchildren past timeout (`rc=143`); `async-http-client` `close()` returns with 4 non-daemon Netty threads alive during `PT2S` quiet period; `angus-mail` defaults to infinite connect/read timeouts |
 | `jsch:2.28.10` (Tier 8, `mwiede/jsch#1254` `OPEN`) | CWE-295 / CWE-299 | Accepts SSH host keys explicitly marked `@revoked` in `known_hosts` (`OK(0)`), defeating host-key revocation |
 | `flying-saucer-pdf:10.9.0`, `openhtmltopdf-pdfbox:1.5.8`, `fop:2.12` (Tier 8, default behavior) | CWE-918 / CWE-200 | Default HTML/FO rendering resolves arbitrary `http://` and local `file://` URLs (plus DNS via nscd/resolv.conf on `flying-saucer`) unless callers override URI resolution |
 | `zt-zip:1.18.4` (`#225` `OPEN`) & `plexus-archiver:4.16.1` (unfiled) (Tier 8) | CWE-706 / CWE-59 | `zt-zip` `Zips.process()` truncates source archive (`161 B → 22 B`) when destination aliases source; `plexus-archiver` leaves escaping symlinks on disk after rejecting traversal with `ArchiverException` |
