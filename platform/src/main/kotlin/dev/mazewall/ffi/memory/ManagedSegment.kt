@@ -3,7 +3,11 @@ package dev.mazewall.ffi.memory
 import dev.mazewall.platform.lifecycle.MazewallInternal
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
+import java.lang.invoke.VarHandle
 import java.nio.ByteBuffer
+
+private val LONG_VH: VarHandle = ValueLayout.JAVA_LONG.varHandle()
+private val INT_VH: VarHandle = ValueLayout.JAVA_INT.varHandle()
 
 /**
  * Models ownership and confinement of a native memory segment.
@@ -185,6 +189,28 @@ public fun ManagedSegment.writeLongUnaligned(
     offset: Long,
     value: Long,
 ): Unit = this.native.writeLongUnaligned(offset, value)
+
+@MazewallInternal
+public fun ManagedSegment.readLongAcquire(offset: Long): Long = LONG_VH.getAcquire(this.native, offset) as Long
+
+@MazewallInternal
+public fun ManagedSegment.writeLongRelease(
+    offset: Long,
+    value: Long,
+) {
+    LONG_VH.setRelease(this.native, offset, value)
+}
+
+@MazewallInternal
+public fun ManagedSegment.readIntAcquire(offset: Long): Int = INT_VH.getAcquire(this.native, offset) as Int
+
+@MazewallInternal
+public fun ManagedSegment.writeIntRelease(
+    offset: Long,
+    value: Int,
+) {
+    INT_VH.setRelease(this.native, offset, value)
+}
 
 @MazewallInternal
 public fun ManagedSegment.fill(value: Byte) {

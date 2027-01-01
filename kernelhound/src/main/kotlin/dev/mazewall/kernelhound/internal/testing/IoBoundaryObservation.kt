@@ -8,27 +8,55 @@ import dev.mazewall.kernelhound.api.GrantedDescriptorIdentity
 import dev.mazewall.kernelhound.api.IoBoundarySpec
 import dev.mazewall.kernelhound.api.ObservedFdMetadata
 import dev.mazewall.platform.syscall.Syscall
+import java.nio.file.InvalidPathException
+import java.nio.file.Path
 
 // @ref: docs/architecture/proposal-testing-profiler.md
 
 internal object IoBoundaryDiskFilter {
+    fun effectiveSecondaryDiskPath(
+        syscall: Syscall,
+        primaryPath: String?,
+        secondaryPath: String?,
+    ): String? =
+        when {
+            secondaryPath == null -> null
+            syscall != Syscall.SYMLINK && syscall != Syscall.SYMLINKAT -> secondaryPath
+            secondaryPath.isEmpty() || secondaryPath.startsWith('/') || ".." in secondaryPath.split('/') -> secondaryPath
+            primaryPath == null || !primaryPath.startsWith('/') || ".." in primaryPath.split('/') -> secondaryPath
+            else ->
+                try {
+                    Path
+                        .of(primaryPath)
+                        .parent
+                        ?.resolve(secondaryPath)
+                        ?.normalize()
+                        ?.toString()
+                        ?: secondaryPath
+                } catch (_: InvalidPathException) {
+                    secondaryPath
+                }
+        }
+
     fun findForbiddenPath(
         obs: IoSyscallObservation,
         writeLike: Boolean,
         spec: IoBoundarySpec,
         allowedReadOnlyPrefixes: List<String>,
         allowedReadWritePrefixes: List<String> = emptyList(),
-    ): String? =
-        when {
+    ): String? {
+        val effectiveSecondary = effectiveSecondaryDiskPath(obs.syscall, obs.pathOperand, obs.secondaryPathOperand)
+        return when {
             isForbiddenDiskPath(obs.pathOperand, writeLike, spec, allowedReadOnlyPrefixes, allowedReadWritePrefixes) ->
                 obs.pathOperand ?: "<unreadable-path>"
             obs.syscall in ZeroCopySyscallInspector.DUAL_PATH_DISK_SYSCALLS && obs.secondaryPathOperand == null ->
                 "<unreadable-path>"
-            obs.secondaryPathOperand != null &&
-                isForbiddenDiskPath(obs.secondaryPathOperand, writeLike, spec, allowedReadOnlyPrefixes, allowedReadWritePrefixes) ->
+            effectiveSecondary != null &&
+                isForbiddenDiskPath(effectiveSecondary, writeLike, spec, allowedReadOnlyPrefixes, allowedReadWritePrefixes) ->
                 obs.secondaryPathOperand
             else -> null
         }
+    }
 
     fun findOffendingRole(
         obs: IoSyscallObservation,

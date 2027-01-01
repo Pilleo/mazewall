@@ -424,19 +424,22 @@ internal object IoBoundaryEffectRules {
     private fun findWrittenDiskPath(
         obs: IoSyscallObservation,
         allowedReadWritePrefixes: List<String>,
-    ): String? =
-        when {
+    ): String? {
+        val effectiveSecondary =
+            IoBoundaryDiskFilter.effectiveSecondaryDiskPath(obs.syscall, obs.pathOperand, obs.secondaryPathOperand)
+        return when {
             isDiskFileKind(FdDescriptorTable.classifyFilePath(obs.pathOperand)) &&
                 !IoBoundaryDiskFilter.isAllowedReadWritePath(obs.pathOperand, allowedReadWritePrefixes) ->
                 obs.pathOperand ?: "<unreadable-path>"
             obs.syscall in ZeroCopySyscallInspector.DUAL_PATH_DISK_SYSCALLS && obs.secondaryPathOperand == null ->
                 "<unreadable-path>"
-            obs.secondaryPathOperand != null &&
-                isDiskFileKind(FdDescriptorTable.classifyFilePath(obs.secondaryPathOperand)) &&
-                !IoBoundaryDiskFilter.isAllowedReadWritePath(obs.secondaryPathOperand, allowedReadWritePrefixes) ->
+            effectiveSecondary != null &&
+                isDiskFileKind(FdDescriptorTable.classifyFilePath(effectiveSecondary)) &&
+                !IoBoundaryDiskFilter.isAllowedReadWritePath(effectiveSecondary, allowedReadWritePrefixes) ->
                 obs.secondaryPathOperand
             else -> null
         }
+    }
 
     private fun evaluateUnixDomainSocket(obs: IoSyscallObservation): EffectViolation? =
         when {

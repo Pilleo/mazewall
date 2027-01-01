@@ -536,7 +536,8 @@ class ArchitectureTest {
                         input.name != "dev.mazewall.ffi.internal.SubprocessSyscallInvoker" &&
                         input.name != "dev.mazewall.ffi.internal.MemorySyscallInvoker" &&
                         input.name != "dev.mazewall.ffi.internal.ProcessSyscallInvoker" &&
-                        input.name != "dev.mazewall.ffi.internal.ExtendedAttributeSyscallInvoker"
+                        input.name != "dev.mazewall.ffi.internal.ExtendedAttributeSyscallInvoker" &&
+                        input.name != "dev.mazewall.ffi.internal.RawHandshakeSyscallInvoker"
                 }
             })
             .should()
