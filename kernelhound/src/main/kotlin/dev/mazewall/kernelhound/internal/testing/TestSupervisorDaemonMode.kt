@@ -759,13 +759,17 @@ internal class TestSupervisorDaemonMode(
                         -> TestProfilerRuntime.RULE_IO_BOUNDARY or TestProfilerRuntime.RULE_NON_BLOCKING
                         TestSyscallCategory.PROCESS_EXEC -> TestProfilerRuntime.RULE_IO_BOUNDARY
                         TestSyscallCategory.IO_URING ->
-                            TestProfilerRuntime.RULE_IO_BOUNDARY or TestProfilerRuntime.RULE_NON_BLOCKING or TestProfilerRuntime.RULE_BARRIER
+                            TestProfilerRuntime.RULE_IO_BOUNDARY or
+                                TestProfilerRuntime.RULE_NON_BLOCKING or
+                                TestProfilerRuntime.RULE_BARRIER or
+                                TestProfilerRuntime.RULE_BARRIER_READ
                         TestSyscallCategory.BLOCKING_SYNC,
                         TestSyscallCategory.SLEEP,
                         -> TestProfilerRuntime.RULE_NON_BLOCKING
                     }
                 if (TestSyscallCatalog.isWriteLike(entry)) mask = mask or TestProfilerRuntime.RULE_BARRIER
                 if (entry in PATH_OPEN_SYSCALLS) mask = mask or TestProfilerRuntime.RULE_BARRIER_OPEN
+                if (TestSyscallCatalog.isReadLike(entry)) mask = mask or TestProfilerRuntime.RULE_BARRIER_READ
                 map[nr] = mask
             }
             return map

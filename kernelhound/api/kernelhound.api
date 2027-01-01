@@ -192,9 +192,23 @@ public final class dev/mazewall/kernelhound/api/IoBoundaryHandle$DefaultImpls {
 	public static fun close (Ldev/mazewall/kernelhound/api/IoBoundaryHandle;)V
 }
 
+public final class dev/mazewall/kernelhound/api/IoBoundaryReport {
+	public final fun assertClean ()V
+	public final fun getScopeName ()Ljava/lang/String;
+	public final fun getValue ()Ljava/lang/Object;
+	public final fun getViolations ()Ljava/util/List;
+	public final fun hasRule (Ldev/mazewall/kernelhound/api/ViolationRule;)Z
+	public final fun isClean ()Z
+	public final fun isSkipped ()Z
+	public final fun violationsFor (Ldev/mazewall/kernelhound/api/ViolationRule;)Ljava/util/List;
+}
+
 public final class dev/mazewall/kernelhound/api/IoBoundarySpec {
 	public static final field Companion Ldev/mazewall/kernelhound/api/IoBoundarySpec$Companion;
 	public static final fun builder ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
+	public static final fun clientLifecycle (Ljava/util/Collection;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
+	public static final fun clientLifecycle ([I)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
+	public static final fun confinedScratch (Ljava/nio/file/Path;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun getAllowFileBackedMmap ()Z
 	public final fun getAllowIoUring ()Z
 	public final fun getAllowedGrantedDescriptors ()Ljava/util/Set;
@@ -214,12 +228,16 @@ public final class dev/mazewall/kernelhound/api/IoBoundarySpec {
 	public final fun getForbidFdLeaks ()Z
 	public final fun getForbidLeakedExecFds ()Z
 	public final fun getForbidNativeLibraryLoads ()Z
+	public final fun getForbidNonDaemonThreadLeaksOnly ()Z
 	public final fun getForbidOrphanedAsyncIo ()Z
 	public final fun getForbidOrphanedSubprocesses ()Z
 	public final fun getForbidProcessExec ()Z
+	public final fun getForbidThreadLeaks ()Z
 	public final fun getForbidUnixDomainSockets ()Z
 	public final fun getIgnoreClasspathJars ()Z
 	public final fun getIgnoreDescendantSystemRuntimeReads ()Z
+	public final fun getIgnoreJdkRuntimeMetadataReads ()Z
+	public final fun getIgnoredLeakedThreadNameRegex ()Lkotlin/text/Regex;
 	public final fun getInspectDescendantProcesses ()Z
 	public final fun getMaxActiveDbSockets ()Ljava/lang/Integer;
 	public final fun getMaxDbBytesTransferred ()Ljava/lang/Long;
@@ -227,6 +245,7 @@ public final class dev/mazewall/kernelhound/api/IoBoundarySpec {
 	public final fun getOnUnsupportedPlatform ()Ldev/mazewall/kernelhound/api/OnUnsupportedPlatform;
 	public final fun getOrphanWindow ()Ljava/time/Duration;
 	public final fun getScopeName ()Ljava/lang/String;
+	public static final fun pureComputation ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 }
 
 public final class dev/mazewall/kernelhound/api/IoBoundarySpec$Builder {
@@ -241,8 +260,12 @@ public final class dev/mazewall/kernelhound/api/IoBoundarySpec$Builder {
 	public static synthetic fun allowIoUring$default (Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun allowReadOnlyPathPrefixes (Ljava/util/Collection;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun allowReadOnlyPathPrefixes ([Ljava/lang/String;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
+	public final fun allowReadOnlyPaths (Ljava/util/Collection;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
+	public final fun allowReadOnlyPaths ([Ljava/nio/file/Path;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun allowReadWritePathPrefixes (Ljava/util/Collection;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun allowReadWritePathPrefixes ([Ljava/lang/String;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
+	public final fun allowReadWritePaths (Ljava/util/Collection;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
+	public final fun allowReadWritePaths ([Ljava/nio/file/Path;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun build ()Ldev/mazewall/kernelhound/api/IoBoundarySpec;
 	public final fun captureStackTraces ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun captureStackTraces (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
@@ -293,12 +316,21 @@ public final class dev/mazewall/kernelhound/api/IoBoundarySpec$Builder {
 	public final fun forbidProcessExec ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun forbidProcessExec (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public static synthetic fun forbidProcessExec$default (Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
+	public final fun forbidThreadLeaks ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
+	public final fun forbidThreadLeaks (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
+	public final fun forbidThreadLeaks (ZZ)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
+	public final fun forbidThreadLeaks (ZZLjava/lang/String;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
+	public final fun forbidThreadLeaks (ZZLkotlin/text/Regex;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
+	public static synthetic fun forbidThreadLeaks$default (Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;ZZLkotlin/text/Regex;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun forbidUnixDomainSockets ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun forbidUnixDomainSockets (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public static synthetic fun forbidUnixDomainSockets$default (Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun ignoreClasspathJars ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun ignoreClasspathJars (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public static synthetic fun ignoreClasspathJars$default (Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
+	public final fun ignoreJdkRuntimeMetadataReads ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
+	public final fun ignoreJdkRuntimeMetadataReads (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
+	public static synthetic fun ignoreJdkRuntimeMetadataReads$default (Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun inspectDescendantProcesses ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun inspectDescendantProcesses (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun inspectDescendantProcesses (ZZ)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
@@ -314,6 +346,10 @@ public final class dev/mazewall/kernelhound/api/IoBoundarySpec$Builder {
 
 public final class dev/mazewall/kernelhound/api/IoBoundarySpec$Companion {
 	public final fun builder ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
+	public final fun clientLifecycle (Ljava/util/Collection;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
+	public final fun clientLifecycle ([I)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
+	public final fun confinedScratch (Ljava/nio/file/Path;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
+	public final fun pureComputation ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 }
 
 public final class dev/mazewall/kernelhound/api/IoUringActivityKind : java/lang/Enum {
@@ -368,6 +404,8 @@ public final class dev/mazewall/kernelhound/api/KernelHound {
 	public static final fun enterTask (J)Ljava/lang/AutoCloseable;
 	public static synthetic fun enterTask$default (JILjava/lang/Object;)Ljava/lang/AutoCloseable;
 	public static final fun isUserNotifSupported ()Z
+	public static final fun observeIoBoundary (Ldev/mazewall/kernelhound/api/IoBoundarySpec;Ljava/util/concurrent/Callable;)Ldev/mazewall/kernelhound/api/IoBoundaryReport;
+	public static final fun observeIoBoundaryVoid (Ldev/mazewall/kernelhound/api/IoBoundarySpec;Ldev/mazewall/platform/function/ThrowingRunnable;)Ldev/mazewall/kernelhound/api/IoBoundaryReport;
 	public static final fun resetToIdle ()V
 	public static final fun runInTask (JLdev/mazewall/platform/function/ThrowingRunnable;)V
 	public static final fun runInTask (Ldev/mazewall/platform/function/ThrowingRunnable;)V
@@ -833,6 +871,12 @@ public final class dev/mazewall/kernelhound/api/SyscallMatchers {
 	public static synthetic fun fileWriteFromStack$default (Ljava/lang/Class;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
 	public static synthetic fun fileWriteFromStack$default (Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
 	public static final fun fileWritePathContaining (Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static final fun fsyncFromStack (Ljava/lang/Class;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static final fun fsyncFromStack (Ljava/lang/Class;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static final fun fsyncFromStack (Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static final fun fsyncFromStack (Ljava/lang/String;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static synthetic fun fsyncFromStack$default (Ljava/lang/Class;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static synthetic fun fsyncFromStack$default (Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
 	public static final fun nonStdioWriteFromStack (Ljava/lang/Class;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
 	public static final fun nonStdioWriteFromStack (Ljava/lang/Class;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
 	public static final fun nonStdioWriteFromStack (Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
@@ -845,6 +889,24 @@ public final class dev/mazewall/kernelhound/api/SyscallMatchers {
 	public static final fun openFromStack (Ljava/lang/String;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
 	public static synthetic fun openFromStack$default (Ljava/lang/Class;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
 	public static synthetic fun openFromStack$default (Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static final fun renameFromStack (Ljava/lang/Class;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static final fun renameFromStack (Ljava/lang/Class;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static final fun renameFromStack (Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static final fun renameFromStack (Ljava/lang/String;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static synthetic fun renameFromStack$default (Ljava/lang/Class;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static synthetic fun renameFromStack$default (Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static final fun socketReadFromStack (ILjava/lang/Class;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static final fun socketReadFromStack (ILjava/lang/Class;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static final fun socketReadFromStack (ILjava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static final fun socketReadFromStack (ILjava/lang/String;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static final fun socketReadFromStack (Ljava/lang/Class;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static final fun socketReadFromStack (Ljava/lang/Class;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static final fun socketReadFromStack (Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static final fun socketReadFromStack (Ljava/lang/String;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static synthetic fun socketReadFromStack$default (ILjava/lang/Class;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static synthetic fun socketReadFromStack$default (ILjava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static synthetic fun socketReadFromStack$default (Ljava/lang/Class;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+	public static synthetic fun socketReadFromStack$default (Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
 	public static final fun socketWriteContaining (ILjava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
 	public static final fun socketWriteFromStack (ILjava/lang/Class;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
 	public static final fun socketWriteFromStack (ILjava/lang/Class;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
@@ -897,6 +959,7 @@ public final class dev/mazewall/kernelhound/api/ViolationRule : java/lang/Enum {
 	public static final field MAX_DB_ROUNDTRIPS_EXCEEDED Ldev/mazewall/kernelhound/api/ViolationRule;
 	public static final field ORPHANED_ASYNC_IO Ldev/mazewall/kernelhound/api/ViolationRule;
 	public static final field ORPHANED_SUBPROCESS Ldev/mazewall/kernelhound/api/ViolationRule;
+	public static final field THREAD_LEAK_DETECTED Ldev/mazewall/kernelhound/api/ViolationRule;
 	public static final field UNCLOSED_PORTAL_HANDLE Ldev/mazewall/kernelhound/api/ViolationRule;
 	public static final field UNOBSERVABLE_FILE_BACKED_MMAP Ldev/mazewall/kernelhound/api/ViolationRule;
 	public static final field UNOBSERVABLE_IO_URING_BYPASS Ldev/mazewall/kernelhound/api/ViolationRule;

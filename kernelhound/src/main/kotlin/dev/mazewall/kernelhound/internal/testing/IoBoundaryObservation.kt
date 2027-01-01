@@ -13,6 +13,12 @@ import java.nio.file.Path
 
 // @ref: docs/architecture/proposal-testing-profiler.md
 
+internal data class PathEscapeMemoKey(
+    val path: String,
+    val isSecondaryPath: Boolean,
+    val readWriteOnly: Boolean,
+)
+
 internal object IoBoundaryDiskFilter {
     fun effectiveSecondaryDiskPath(
         syscall: Syscall,
@@ -44,6 +50,8 @@ internal object IoBoundaryDiskFilter {
         spec: IoBoundarySpec,
         allowedReadOnlyPrefixes: List<String>,
         allowedReadWritePrefixes: List<String> = emptyList(),
+        escapeMemo: MutableMap<PathEscapeMemoKey, Boolean>? = null,
+        combinedReadPrefixes: List<String>? = null,
     ): String? {
         val effectiveSecondary = effectiveSecondaryDiskPath(obs.syscall, obs.pathOperand, obs.secondaryPathOperand)
         val primaryViolation =
@@ -56,6 +64,8 @@ internal object IoBoundaryDiskFilter {
                 allowedReadOnlyPrefixes = allowedReadOnlyPrefixes,
                 allowedReadWritePrefixes = allowedReadWritePrefixes,
                 displayPath = obs.pathOperand ?: "<unreadable-path>",
+                escapeMemo = escapeMemo,
+                combinedReadPrefixes = combinedReadPrefixes,
             )
         if (primaryViolation != null) return primaryViolation
         if (obs.syscall in ZeroCopySyscallInspector.DUAL_PATH_DISK_SYSCALLS && obs.secondaryPathOperand == null) {
@@ -71,6 +81,8 @@ internal object IoBoundaryDiskFilter {
                 allowedReadOnlyPrefixes = allowedReadOnlyPrefixes,
                 allowedReadWritePrefixes = allowedReadWritePrefixes,
                 displayPath = obs.secondaryPathOperand ?: secondary,
+                escapeMemo = escapeMemo,
+                combinedReadPrefixes = combinedReadPrefixes,
             )
         }
     }
@@ -81,17 +93,66 @@ internal object IoBoundaryDiskFilter {
         isSecondaryPath: Boolean,
         allowedReadWritePrefixes: List<String>,
         displayPath: String = path ?: "<unreadable-path>",
+        escapeMemo: MutableMap<PathEscapeMemoKey, Boolean>? = null,
     ): String? {
         if (path == null || !isAllowedReadWritePath(path, allowedReadWritePrefixes)) {
             return displayPath
         }
         val escaped =
-            AllowedWritePathGuard.escapesAllowedPrefixes(
-                rawPath = path,
+            checkEscapeMemoized(
+                obs = obs,
+                path = path,
+                isSecondaryPath = isSecondaryPath,
                 allowedPrefixes = allowedReadWritePrefixes,
-                followLeaf = AllowedWritePathGuard.followsLeafSymlink(obs, isSecondaryPath),
+                readWriteOnly = true,
+                escapeMemo = escapeMemo,
             )
         return if (escaped) "$displayPath (symlink escapes allowedReadWritePathPrefixes)" else null
+    }
+
+    internal fun checkReadAllowedEscapeOrNull(
+        obs: IoSyscallObservation,
+        path: String,
+        isSecondaryPath: Boolean,
+        combinedReadPrefixes: List<String>,
+        displayPath: String = path,
+        escapeMemo: MutableMap<PathEscapeMemoKey, Boolean>? = null,
+    ): String? {
+        val escaped =
+            checkEscapeMemoized(
+                obs = obs,
+                path = path,
+                isSecondaryPath = isSecondaryPath,
+                allowedPrefixes = combinedReadPrefixes,
+                readWriteOnly = false,
+                escapeMemo = escapeMemo,
+            )
+        return if (escaped) "$displayPath (symlink escapes allowed read path prefixes)" else null
+    }
+
+    private fun checkEscapeMemoized(
+        obs: IoSyscallObservation,
+        path: String,
+        isSecondaryPath: Boolean,
+        allowedPrefixes: List<String>,
+        readWriteOnly: Boolean,
+        escapeMemo: MutableMap<PathEscapeMemoKey, Boolean>?,
+    ): Boolean {
+        val key = if (escapeMemo != null) PathEscapeMemoKey(path, isSecondaryPath, readWriteOnly) else null
+        if (key != null) {
+            val cached = escapeMemo?.get(key)
+            if (cached != null) return cached
+        }
+        val escaped =
+            AllowedWritePathGuard.escapesAllowedPrefixes(
+                rawPath = path,
+                allowedPrefixes = allowedPrefixes,
+                followLeaf = AllowedWritePathGuard.followsLeafSymlink(obs, isSecondaryPath),
+            )
+        if (key != null && escapeMemo != null) {
+            escapeMemo[key] = escaped
+        }
+        return escaped
     }
 
     private fun checkForbiddenPathOperand(
@@ -103,15 +164,27 @@ internal object IoBoundaryDiskFilter {
         allowedReadOnlyPrefixes: List<String>,
         allowedReadWritePrefixes: List<String>,
         displayPath: String,
+        escapeMemo: MutableMap<PathEscapeMemoKey, Boolean>?,
+        combinedReadPrefixes: List<String>?,
     ): String? {
         val forbiddenKind = isForbiddenDiskKind(FdDescriptorTable.classifyFilePath(path), writeLike, spec)
-        if (!forbiddenKind || isAllowedReadOnlyPath(path, writeLike, allowedReadOnlyPrefixes)) {
-            return null
-        }
+        val matchesReadPrefix =
+            path != null &&
+                (isAllowedReadOnlyPath(path, isWriteLike = false, allowedReadOnlyPrefixes) || isAllowedReadWritePath(path, allowedReadWritePrefixes))
         return when {
-            writeLike -> checkReadWriteEscapeOrNull(obs, path, isSecondaryPath, allowedReadWritePrefixes, displayPath)
-            isAllowedReadWritePath(path, allowedReadWritePrefixes) -> null
-            else -> displayPath
+            !forbiddenKind -> null
+            writeLike -> checkReadWriteEscapeOrNull(obs, path, isSecondaryPath, allowedReadWritePrefixes, displayPath, escapeMemo)
+            spec.ignoreJdkRuntimeMetadataReads && JdkRuntimeMetadataPaths.isExemptRead(path) -> null
+            !matchesReadPrefix -> displayPath
+            else ->
+                checkReadAllowedEscapeOrNull(
+                    obs,
+                    path,
+                    isSecondaryPath,
+                    combinedReadPrefixes ?: (allowedReadOnlyPrefixes + allowedReadWritePrefixes),
+                    displayPath,
+                    escapeMemo,
+                )
         }
     }
 
@@ -128,7 +201,9 @@ internal object IoBoundaryDiskFilter {
                 true
             } else {
                 val path = role.meta.path ?: if (roles.size == 1) obs.pathOperand else null
+                val exemptJdkMetadata = !role.isWriteRole && spec.ignoreJdkRuntimeMetadataReads && JdkRuntimeMetadataPaths.isExemptRead(path)
                 isForbiddenDiskKind(ZeroCopySyscallInspector.classifyDiskFdKind(obs.syscall, role.meta), role.isWriteRole, spec) &&
+                    !exemptJdkMetadata &&
                     !isAllowedReadWritePath(path, allowedReadWritePrefixes) &&
                     !isAllowedReadOnlyPath(path, role.isWriteRole, allowedReadOnlyPrefixes) &&
                     !isAllowedGrantedRead(role.meta, role.isWriteRole, allowedGrantedDescriptors)
@@ -208,6 +283,8 @@ internal object IoBoundaryDiskFilter {
         spec: IoBoundarySpec,
         allowedReadOnlyPrefixes: List<String>,
         allowedReadWritePrefixes: List<String>,
+        escapeMemo: MutableMap<PathEscapeMemoKey, Boolean>? = null,
+        combinedReadPrefixes: List<String>? = null,
     ): Pair<String, ObservedFdMetadata?>? =
         if (obs.syscall in ZeroCopySyscallInspector.PATH_DISK_SYSCALLS) {
             val isEmptyPathStat =
@@ -221,8 +298,15 @@ internal object IoBoundaryDiskFilter {
                 exempt -> null
                 isEmptyPathStat -> evaluateEmptyPathStat(obs, writeLike, spec, allowedReadOnlyPrefixes, allowedReadWritePrefixes)
                 else ->
-                    findForbiddenPath(obs, writeLike, spec, allowedReadOnlyPrefixes, allowedReadWritePrefixes)
-                        ?.let { "Disk I/O on $it" to obs.fdMeta }
+                    findForbiddenPath(
+                        obs = obs,
+                        writeLike = writeLike,
+                        spec = spec,
+                        allowedReadOnlyPrefixes = allowedReadOnlyPrefixes,
+                        allowedReadWritePrefixes = allowedReadWritePrefixes,
+                        escapeMemo = escapeMemo,
+                        combinedReadPrefixes = combinedReadPrefixes,
+                    )?.let { "Disk I/O on $it" to obs.fdMeta }
             }
         } else if (obs.syscall in ZeroCopySyscallInspector.FD_DISK_SYSCALLS) {
             findOffendingRole(obs, roles, spec, allowedReadOnlyPrefixes, allowedReadWritePrefixes, spec.allowedGrantedDescriptors)
@@ -242,8 +326,10 @@ internal object IoBoundaryDiskFilter {
         if (obs.eventMeta.effectMeta.hasUnreadableRemoteFd || meta == null) {
             return "Disk I/O on ${meta?.path ?: "<unreadable-path>"}" to meta
         }
+        val exemptJdkMetadata = !writeLike && spec.ignoreJdkRuntimeMetadataReads && JdkRuntimeMetadataPaths.isExemptRead(meta.path)
         val allowed =
             !isForbiddenDiskKind(meta.kind, writeLike, spec) ||
+                exemptJdkMetadata ||
                 isAllowedReadWritePath(meta.path, allowedReadWritePrefixes) ||
                 isAllowedReadOnlyPath(meta.path, writeLike, allowedReadOnlyPrefixes) ||
                 isAllowedGrantedRead(meta, writeLike, spec.allowedGrantedDescriptors)

@@ -11,6 +11,7 @@ import dev.mazewall.kernelhound.api.BarrierTimeoutException
 import dev.mazewall.kernelhound.api.FdKind
 import dev.mazewall.kernelhound.api.ObservedFdMetadata
 import dev.mazewall.kernelhound.api.PathOpenSyscallMatcher
+import dev.mazewall.kernelhound.api.ReadOnlySyscallMatcher
 import dev.mazewall.kernelhound.api.StackAwareSyscallMatcher
 import dev.mazewall.kernelhound.api.SyscallBarrier
 import dev.mazewall.kernelhound.api.SyscallMatchContext
@@ -91,6 +92,7 @@ internal object SyscallBarrierInspection {
     internal fun ruleMaskFor(matcher: SyscallMatcher): Int =
         when (matcher) {
             is WriteOnlySyscallMatcher -> TestProfilerRuntime.RULE_BARRIER
+            is ReadOnlySyscallMatcher -> TestProfilerRuntime.RULE_BARRIER_READ
             is PathOpenSyscallMatcher -> TestProfilerRuntime.RULE_BARRIER or TestProfilerRuntime.RULE_BARRIER_OPEN
             else -> TestProfilerRuntime.RULE_IO_BOUNDARY or TestProfilerRuntime.RULE_NON_BLOCKING
         }
@@ -101,6 +103,7 @@ internal object SyscallBarrierInspection {
     ): Boolean =
         when (matcher) {
             is WriteOnlySyscallMatcher -> isWriteLikeBarrier(syscall)
+            is ReadOnlySyscallMatcher -> TestSyscallCatalog.isReadLike(syscall)
             is PathOpenSyscallMatcher -> isWriteLikeBarrier(syscall) || syscall in PATH_SYSCALLS || syscall in OPEN_AND_SYNC_SYSCALLS
             else -> true
         }
@@ -111,7 +114,7 @@ internal object SyscallBarrierInspection {
     ): Boolean =
         when {
             fdMeta == null || fdMeta.kind !in SOCKET_FD_KINDS -> false
-            matcher is PathOpenSyscallMatcher -> false
+            matcher is PathOpenSyscallMatcher || matcher is ReadOnlySyscallMatcher -> false
             matcher is WriteOnlySyscallMatcher && matcher.targetPort != null -> fdMeta.peer?.port == matcher.targetPort
             else -> true
         }
@@ -331,7 +334,11 @@ internal object SyscallBarrierInspection {
         val preview =
             payload?.previewBytes?.takeIf { it.isNotEmpty() }?.let(ViolationDiagnostics::formatNearMissPreview)
                 ?: path?.let { "path=$it" }
-                ?: if (syscall == Syscall.CONNECT) fdMeta?.let { ViolationDiagnostics.formatFdTarget(it, null) } else null
+                ?: if (syscall == Syscall.CONNECT || matcher is ReadOnlySyscallMatcher) {
+                    fdMeta?.let { ViolationDiagnostics.formatFdTarget(it, null) }
+                } else {
+                    null
+                }
         val origin =
             if (matcher is StackAwareSyscallMatcher) {
                 StackTraceFormatter.firstUserFrame(matchCtx.stackTrace)?.let(StackTraceFormatter::formatFrame)
@@ -351,12 +358,31 @@ internal object SyscallBarrierInspection {
         when {
             syscall == Syscall.CONNECT && matcher !is WriteOnlySyscallMatcher ->
                 fdMeta?.peer != null || path != null || fdMeta?.path != null
+            matcher is ReadOnlySyscallMatcher -> isTargetPortOrSocket(matcher.targetPort, fdMeta)
             !isWriteIntent -> false
-            matcher is WriteOnlySyscallMatcher && matcher.targetPort != null -> fdMeta?.peer?.port == matcher.targetPort
-            matcher is WriteOnlySyscallMatcher ->
-                fdMeta != null && fdMeta.kind != FdKind.EVENT_LOOP_SELECTOR && fdMeta.kind != FdKind.OTHER
+            matcher is WriteOnlySyscallMatcher -> isWriteNearMiss(matcher.targetPort, fdMeta)
             matcher is PathOpenSyscallMatcher -> path != null || fdMeta?.path != null
             else -> fdMeta != null && fdMeta.kind in SOCKET_FD_KINDS
+        }
+
+    private fun isTargetPortOrSocket(
+        targetPort: Int?,
+        fdMeta: ObservedFdMetadata?,
+    ): Boolean =
+        if (targetPort != null) {
+            fdMeta?.peer?.port == targetPort
+        } else {
+            fdMeta != null && fdMeta.kind in SOCKET_FD_KINDS
+        }
+
+    private fun isWriteNearMiss(
+        targetPort: Int?,
+        fdMeta: ObservedFdMetadata?,
+    ): Boolean =
+        if (targetPort != null) {
+            fdMeta?.peer?.port == targetPort
+        } else {
+            fdMeta != null && fdMeta.kind != FdKind.EVENT_LOOP_SELECTOR && fdMeta.kind != FdKind.OTHER
         }
 
     internal fun startWatchdog(

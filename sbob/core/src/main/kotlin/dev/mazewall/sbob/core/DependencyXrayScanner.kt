@@ -108,5 +108,11 @@ public object DependencyXrayScanner {
                 "maxWitnessesPerCategory must be >= 1, got ${options.maxWitnessesPerCategory}",
             )
         }
+        if (options.parallelism < 0) {
+            throw SbobFailureException(
+                ExitCode.ERR_INVALID_CONFIGURATION,
+                "parallelism must be >= 0 (0 = auto), got ${options.parallelism}",
+            )
+        }
     }
 }

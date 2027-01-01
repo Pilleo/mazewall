@@ -334,8 +334,29 @@ public data class DependencyXrayOptions(
     public val entryClass: String? = null,
     public val appPackagePrefixes: List<String> = emptyList(),
     public val extraSinksPaths: List<Path> = emptyList(),
+    public val parallelism: Int = DEFAULT_PARALLELISM,
 ) {
-    /** Binary-compatible 4-argument constructor omitting app-reachability and extra sink catalog options. */
+    /** Binary-compatible 7-argument constructor omitting [parallelism]. */
+    public constructor(
+        platform: String?,
+        imageTag: String?,
+        maxWitnessesPerCategory: Int,
+        targetJdkHome: Path?,
+        entryClass: String?,
+        appPackagePrefixes: List<String>,
+        extraSinksPaths: List<Path>,
+    ) : this(
+        platform = platform,
+        imageTag = imageTag,
+        maxWitnessesPerCategory = maxWitnessesPerCategory,
+        targetJdkHome = targetJdkHome,
+        entryClass = entryClass,
+        appPackagePrefixes = appPackagePrefixes,
+        extraSinksPaths = extraSinksPaths,
+        parallelism = DEFAULT_PARALLELISM,
+    )
+
+    /** Binary-compatible 4-argument constructor omitting app-reachability, extra sink catalog, and parallelism options. */
     public constructor(
         platform: String?,
         imageTag: String?,
@@ -349,10 +370,14 @@ public data class DependencyXrayOptions(
         entryClass = null,
         appPackagePrefixes = emptyList(),
         extraSinksPaths = emptyList(),
+        parallelism = DEFAULT_PARALLELISM,
     )
 
     public companion object {
         /** Default maximum number of sample witnesses retained per effect/risk category per artifact. */
         public const val DEFAULT_MAX_WITNESSES: Int = 3
+
+        /** Auto-bounded parallelism (`0` = up to `min(4, availableProcessors)` workers for multi-artifact scans). */
+        public const val DEFAULT_PARALLELISM: Int = 0
     }
 }

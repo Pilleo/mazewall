@@ -1,6 +1,8 @@
 package dev.mazewall.kernelhound.api
 
 import dev.mazewall.kernelhound.internal.testing.GrantedDescriptorSupport
+import dev.mazewall.kernelhound.internal.testing.InternalSnapshotGuard
+import java.io.IOException
 import java.nio.file.Path
 import java.time.Duration
 import kotlin.time.toJavaDuration
@@ -32,6 +34,10 @@ internal data class IoBoundaryRules(
     val inspectDescendantProcesses: Boolean = false,
     val ignoreDescendantSystemRuntimeReads: Boolean = true,
     val forbidOrphanedSubprocesses: Boolean = false,
+    val forbidThreadLeaks: Boolean = false,
+    val forbidNonDaemonThreadLeaksOnly: Boolean = false,
+    val ignoredLeakedThreadNameRegex: Regex? = null,
+    val ignoreJdkRuntimeMetadataReads: Boolean = false,
 )
 
 internal data class IoBoundaryEffectRules(
@@ -51,7 +57,7 @@ internal data class IoBoundaryBudgets(
     val maxActiveDbSockets: Int? = null,
 )
 
-/** Immutable configuration for [KernelHound.assertIoBoundary]. */
+/** Immutable configuration for [KernelHound.assertIoBoundary] and [KernelHound.observeIoBoundary]. */
 public class IoBoundarySpec private constructor(
     public val scopeName: String,
     dbPorts: Set<Int>,
@@ -92,6 +98,10 @@ public class IoBoundarySpec private constructor(
     public val forbidConcurrentFdSharing: Boolean get() = rules.forbidConcurrentFdSharing
     public val forbidOrphanedAsyncIo: Boolean get() = rules.forbidOrphanedAsyncIo
     public val forbidFdLeaks: Boolean get() = rules.forbidFdLeaks
+    public val forbidThreadLeaks: Boolean get() = rules.forbidThreadLeaks
+    public val forbidNonDaemonThreadLeaksOnly: Boolean get() = rules.forbidNonDaemonThreadLeaksOnly
+    public val ignoredLeakedThreadNameRegex: Regex? get() = rules.ignoredLeakedThreadNameRegex
+    public val ignoreJdkRuntimeMetadataReads: Boolean get() = rules.ignoreJdkRuntimeMetadataReads
     public val allowIoUring: Boolean get() = rules.allowIoUring
     public val allowFileBackedMmap: Boolean get() = rules.allowFileBackedMmap
     public val inspectDescendantProcesses: Boolean get() = rules.inspectDescendantProcesses
@@ -125,6 +135,10 @@ public class IoBoundarySpec private constructor(
         private var forbidConcurrentFdSharing: Boolean = false
         private var forbidOrphanedAsyncIo: Boolean = false
         private var forbidFdLeaks: Boolean = false
+        private var forbidThreadLeaks: Boolean = false
+        private var forbidNonDaemonThreadLeaksOnly: Boolean = false
+        private var ignoredLeakedThreadNameRegex: Regex? = null
+        private var ignoreJdkRuntimeMetadataReads: Boolean = false
         private var allowIoUring: Boolean = false
         private var allowFileBackedMmap: Boolean = false
         private var inspectDescendantProcesses: Boolean = false
@@ -174,8 +188,14 @@ public class IoBoundarySpec private constructor(
          * Rejects blank entries, NUL bytes, relative paths, `"."` / `".."` segments, and bare root `"/"`
          * with [IllegalArgumentException]. Trailing slashes are normalized.
          *
-         * Path-based syscalls match against the raw path operand prior to kernel symlink resolution;
-         * subsequent FD syscalls inspect `/proc/self/fd/<fd>` after resolution.
+         * On read-only path syscalls (including `open*`, `newfstatat`, and `statx`),
+         * `AllowedWritePathGuard` walks existing parent directory symlinks at and below the matched
+         * allowed prefix and, when the syscall dereferences the leaf (honoring `O_NOFOLLOW` and
+         * `AT_SYMLINK_NOFOLLOW`, with trailing `/` or `/.` forcing follow), leaf/chained/dangling
+         * symlinks under `InternalSnapshotGuard` so symlink escapes outside the union of
+         * [allowReadOnlyPathPrefixes] and [allowReadWritePathPrefixes] fail closed (bounded to 16
+         * hops; unreadable/looping chains fail closed). Concurrent symlink swaps occurring after
+         * `seccomp_unotify` inspection remain an inherent kernel TOCTOU boundary.
          */
         public fun allowReadOnlyPathPrefixes(prefixes: Collection<String>): Builder =
             apply {
@@ -186,6 +206,15 @@ public class IoBoundarySpec private constructor(
 
         /** Vararg counterpart to [allowReadOnlyPathPrefixes]. */
         public fun allowReadOnlyPathPrefixes(vararg prefixes: String): Builder = allowReadOnlyPathPrefixes(prefixes.toList())
+
+        /**
+         * Convenience [Path] overload replacing [allowReadOnlyPathPrefixes] with each path's
+         * normalized absolute path and (when resolvable) `toRealPath()`.
+         */
+        public fun allowReadOnlyPaths(paths: Collection<Path>): Builder = allowReadOnlyPathPrefixes(expandNormalizedAndRealPaths(paths, "allowReadOnlyPaths"))
+
+        /** Vararg counterpart to [allowReadOnlyPaths]. */
+        public fun allowReadOnlyPaths(vararg paths: Path): Builder = allowReadOnlyPaths(paths.toList())
 
         /**
          * Configures absolute directory or file prefixes exempted from both read and write disk I/O
@@ -217,6 +246,15 @@ public class IoBoundarySpec private constructor(
 
         /** Vararg counterpart to [allowReadWritePathPrefixes]. */
         public fun allowReadWritePathPrefixes(vararg prefixes: String): Builder = allowReadWritePathPrefixes(prefixes.toList())
+
+        /**
+         * Convenience [Path] overload replacing [allowReadWritePathPrefixes] with each path's
+         * normalized absolute path and (when resolvable) `toRealPath()`.
+         */
+        public fun allowReadWritePaths(paths: Collection<Path>): Builder = allowReadWritePathPrefixes(expandNormalizedAndRealPaths(paths, "allowReadWritePaths"))
+
+        /** Vararg counterpart to [allowReadWritePaths]. */
+        public fun allowReadWritePaths(vararg paths: Path): Builder = allowReadWritePaths(paths.toList())
 
         /**
          * Configures Linux `(st_dev, st_ino)` identities exempted strictly for read-only descriptor
@@ -317,6 +355,48 @@ public class IoBoundarySpec private constructor(
 
         @JvmOverloads
         public fun forbidFdLeaks(enabled: Boolean = true): Builder = apply { this.forbidFdLeaks = enabled }
+
+        /**
+         * Fails scope close with [ViolationRule.THREAD_LEAK_DETECTED] if any newly created platform
+         * thread remains alive after the scope (and orphan window, if enabled) closes.
+         *
+         * Uses `Thread.getAllStackTraces()` under `InternalSnapshotGuard` while excluding built-in
+         * JVM housekeeping and KernelHound threads (never excluding user `Timer-*` threads).
+         * Parked/unmounted virtual threads are not enumerated by `Thread.getAllStackTraces()`.
+         */
+        @JvmOverloads
+        public fun forbidThreadLeaks(
+            enabled: Boolean = true,
+            nonDaemonOnly: Boolean = false,
+            excludeNameRegex: Regex? = null,
+        ): Builder =
+            apply {
+                this.forbidThreadLeaks = enabled
+                this.forbidNonDaemonThreadLeaksOnly = nonDaemonOnly
+                this.ignoredLeakedThreadNameRegex = excludeNameRegex
+            }
+
+        /** Java-friendly overload accepting a regex pattern string instead of `kotlin.text.Regex`. */
+        public fun forbidThreadLeaks(
+            enabled: Boolean,
+            nonDaemonOnly: Boolean,
+            excludeNamePattern: String?,
+        ): Builder =
+            forbidThreadLeaks(
+                enabled = enabled,
+                nonDaemonOnly = nonDaemonOnly,
+                excludeNameRegex = excludeNamePattern?.let(::Regex),
+            )
+
+        /**
+         * Opt-in narrow exemption (default `false`) ignoring read-only cold-JVM runtime metadata
+         * lookups under `${java.home}/conf/`, selected `${java.home}/lib/` data files,
+         * `/etc/java-*`, `/proc/self/{cgroup,mountinfo}`, `/proc/cgroups`, and enumerated
+         * `/sys/fs/cgroup` metric files. Never exempts writes, `/etc/hosts`, `/etc/resolv.conf`,
+         * `/etc/passwd`, or `..` traversals.
+         */
+        @JvmOverloads
+        public fun ignoreJdkRuntimeMetadataReads(enabled: Boolean = true): Builder = apply { this.ignoreJdkRuntimeMetadataReads = enabled }
 
         /**
          * Allows `io_uring` submissions inside this scope; defaults to `false` (fail-closed blind-spot detection).
@@ -447,6 +527,10 @@ public class IoBoundarySpec private constructor(
                         inspectDescendantProcesses = inspectDescendantProcesses,
                         ignoreDescendantSystemRuntimeReads = ignoreDescendantSystemRuntimeReads,
                         forbidOrphanedSubprocesses = forbidOrphanedSubprocesses,
+                        forbidThreadLeaks = forbidThreadLeaks,
+                        forbidNonDaemonThreadLeaksOnly = forbidNonDaemonThreadLeaksOnly,
+                        ignoredLeakedThreadNameRegex = ignoredLeakedThreadNameRegex,
+                        ignoreJdkRuntimeMetadataReads = ignoreJdkRuntimeMetadataReads,
                     ),
                 budgets = IoBoundaryBudgets(maxDbRoundtrips, maxDbBytesTransferred, maxActiveDbSockets),
                 captureStackTraces = captureStackTraces,
@@ -474,6 +558,29 @@ public class IoBoundarySpec private constructor(
         private const val DEFAULT_ORPHAN_WINDOW_MS = 50L
         private val REPEATED_SLASHES = Regex("/+")
 
+        internal fun expandNormalizedAndRealPaths(
+            paths: Collection<Path>,
+            label: String,
+        ): List<String> {
+            val out = LinkedHashSet<String>(paths.size * 2)
+            for (path in paths) {
+                val normalized = path.toAbsolutePath().normalize().toString()
+                out.add(normalizeAllowedPathPrefix(normalized, label))
+                val real =
+                    InternalSnapshotGuard.guarded {
+                        try {
+                            path.toRealPath().toString()
+                        } catch (_: IOException) {
+                            null
+                        }
+                    }
+                if (real != null) {
+                    out.add(normalizeAllowedPathPrefix(real, label))
+                }
+            }
+            return out.toList()
+        }
+
         internal fun normalizeAllowedPathPrefix(
             raw: String,
             label: String,
@@ -494,5 +601,55 @@ public class IoBoundarySpec private constructor(
 
         @JvmStatic
         public fun builder(): Builder = Builder()
+
+        /**
+         * Returns a pre-configured [Builder] for pure in-memory computation: forbids network,
+         * DNS, disk I/O (ignoring classpath JAR reads), process exec, native library loads,
+         * Unix/datagram/bind/accept sockets, FD leaks, and thread leaks.
+         */
+        @JvmStatic
+        public fun pureComputation(): Builder =
+            Builder()
+                .forbidExternalNetwork()
+                .forbidDnsLookups()
+                .forbidDiskIo(ignoreClasspathJars = true)
+                .forbidProcessExec()
+                .forbidNativeLibraryLoads()
+                .forbidUnixDomainSockets()
+                .forbidBindListen()
+                .forbidAccept()
+                .forbidDatagramSockets()
+                .forbidFdLeaks()
+                .forbidThreadLeaks()
+
+        /**
+         * Returns a pre-configured [Builder] starting from [pureComputation] plus read/write
+         * access strictly under [scratchDir] and [Builder.forbidOrphanedAsyncIo].
+         */
+        @JvmStatic
+        public fun confinedScratch(scratchDir: Path): Builder =
+            pureComputation()
+                .allowReadWritePaths(scratchDir)
+                .forbidOrphanedAsyncIo()
+
+        /**
+         * Returns a pre-configured [Builder] for verifying network/DB client lifecycles: allows
+         * only [allowedPorts], forbids external network, DNS, process exec, orphaned async I/O,
+         * FD leaks, and thread leaks.
+         */
+        @JvmStatic
+        public fun clientLifecycle(vararg allowedPorts: Int): Builder = clientLifecycle(allowedPorts.toList())
+
+        /** Collection counterpart to [clientLifecycle]. */
+        @JvmStatic
+        public fun clientLifecycle(allowedPorts: Collection<Int>): Builder =
+            Builder()
+                .dbPorts(allowedPorts)
+                .forbidExternalNetwork()
+                .forbidDnsLookups()
+                .forbidProcessExec()
+                .forbidOrphanedAsyncIo()
+                .forbidFdLeaks()
+                .forbidThreadLeaks()
     }
 }

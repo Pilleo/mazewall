@@ -9,6 +9,7 @@ import dev.mazewall.kernelhound.api.FaultNotTriggeredException
 import dev.mazewall.kernelhound.api.FdKind
 import dev.mazewall.kernelhound.api.ObservedFdMetadata
 import dev.mazewall.kernelhound.api.PathOpenSyscallMatcher
+import dev.mazewall.kernelhound.api.ReadOnlySyscallMatcher
 import dev.mazewall.kernelhound.api.StackAwareSyscallMatcher
 import dev.mazewall.kernelhound.api.SyscallFault
 import dev.mazewall.kernelhound.api.SyscallMatchContext
@@ -240,6 +241,7 @@ internal class SyscallFaultCoordinator(
 
         internal fun ruleMaskFor(matcher: SyscallMatcher): Int =
             when (matcher) {
+                is ReadOnlySyscallMatcher -> TestProfilerRuntime.RULE_BARRIER_READ
                 is WriteOnlySyscallMatcher, is PathOpenSyscallMatcher -> TestProfilerRuntime.RULE_IO_BOUNDARY
                 else -> TestProfilerRuntime.RULE_IO_BOUNDARY or TestProfilerRuntime.RULE_NON_BLOCKING
             }
@@ -306,6 +308,7 @@ internal class SyscallFaultCoordinator(
         ): Boolean =
             when (matcher) {
                 is WriteOnlySyscallMatcher -> TestSyscallCatalog.isWriteLike(syscall)
+                is ReadOnlySyscallMatcher -> TestSyscallCatalog.isReadLike(syscall)
                 is PathOpenSyscallMatcher ->
                     TestSyscallCatalog.isWriteLike(syscall) ||
                         syscall in ZeroCopySyscallInspector.PATH_DISK_SYSCALLS ||

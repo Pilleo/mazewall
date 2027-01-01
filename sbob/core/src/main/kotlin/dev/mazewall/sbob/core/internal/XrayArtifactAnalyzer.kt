@@ -18,6 +18,9 @@ import dev.mazewall.sbob.schema.JvmEffect
 import java.lang.constant.DirectMethodHandleDesc
 import java.util.TreeMap
 import java.util.TreeSet
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
 
 // @ref: docs/architecture/proposal-sbob-dependency-xray.md
 
@@ -29,6 +32,8 @@ internal object XrayArtifactAnalyzer {
     private const val BASE_JAVA_FEATURE = 8
     private const val MAX_SAMPLE_WITNESSES = 5
     private const val MAX_ENV_WITNESS_NAMES = 3
+    private const val MAX_AUTO_PARALLELISM = 4
+    private const val MIN_PARALLEL_UNITS = 4
     internal const val MAX_CONDY_DEPTH = 16
 
     private val highImpactEffects =
@@ -149,6 +154,26 @@ internal object XrayArtifactAnalyzer {
         val isHighImpact: Boolean,
     )
 
+    private data class AnalyzedUnitOutcome(
+        val entry: AnalyzedEntry,
+        val gaps: List<XrayGuaranteeGap>,
+    )
+
+    internal fun resolveWorkerCount(
+        requestedParallelism: Int,
+        unitCount: Int,
+        availableProcessors: Int = Runtime.getRuntime().availableProcessors(),
+    ): Int {
+        if (unitCount < MIN_PARALLEL_UNITS) return 1
+        val desired =
+            if (requestedParallelism <= 0) {
+                minOf(MAX_AUTO_PARALLELISM, availableProcessors.coerceAtLeast(1))
+            } else {
+                requestedParallelism
+            }
+        return desired.coerceIn(1, unitCount)
+    }
+
     fun analyze(
         subjectName: String,
         loadResult: XrayArtifactLoader.LoadResult,
@@ -165,7 +190,9 @@ internal object XrayArtifactAnalyzer {
                 else -> null
             }
         val allGaps = mutableListOf<XrayGuaranteeGap>().apply { addAll(loadResult.globalGaps) }
-        val analyzed = loadResult.units.map { analyzeUnit(it, pinnedTarget, options.maxWitnessesPerCategory, jdkIndex, sinkCatalog, allGaps) }
+        val unitOutcomes = analyzeUnits(loadResult.units, pinnedTarget, options, jdkIndex, sinkCatalog)
+        unitOutcomes.forEach { allGaps.addAll(it.gaps) }
+        val analyzed = unitOutcomes.map { it.entry }
         val divergence = XrayDuplicateClassChecker.check(loadResult.units, pinnedTarget)
         divergence.gap?.let(allGaps::add)
         val finalizedReports = applyCrossJarPass(analyzed, divergence.collidingUnitIds, allGaps)
@@ -199,25 +226,74 @@ internal object XrayArtifactAnalyzer {
         )
     }
 
+    private fun analyzeUnits(
+        units: List<XrayArtifactLoader.LoadedArtifactUnit>,
+        pinnedTarget: Int?,
+        options: DependencyXrayOptions,
+        jdkIndex: JdkRuntimeIndex,
+        sinkCatalog: SinkCatalogTable,
+    ): List<AnalyzedUnitOutcome> {
+        val workers = resolveWorkerCount(options.parallelism, units.size)
+        if (workers <= 1) {
+            return units.map { analyzeUnit(it, pinnedTarget, options.maxWitnessesPerCategory, jdkIndex, sinkCatalog) }
+        }
+        val executor =
+            Executors.newFixedThreadPool(
+                workers,
+                Thread
+                    .ofPlatform()
+                    .daemon(true)
+                    .name("mazewall-xray-worker-", 0)
+                    .factory(),
+            )
+        return try {
+            val futures =
+                units.map { unit ->
+                    executor.submit(
+                        Callable {
+                            analyzeUnit(unit, pinnedTarget, options.maxWitnessesPerCategory, jdkIndex, sinkCatalog)
+                        },
+                    )
+                }
+            futures.map { future ->
+                try {
+                    future.get()
+                } catch (ex: ExecutionException) {
+                    when (val cause = ex.cause) {
+                        is Error -> throw cause
+                        is RuntimeException -> throw cause
+                        else -> throw IllegalStateException("X-Ray artifact analysis failed", cause ?: ex)
+                    }
+                } catch (ex: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw IllegalStateException("X-Ray parallel artifact analysis interrupted", ex)
+                }
+            }
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
     private fun analyzeUnit(
         unit: XrayArtifactLoader.LoadedArtifactUnit,
         pinnedTarget: Int?,
         maxWitnesses: Int,
         jdkIndex: JdkRuntimeIndex,
         sinkCatalog: SinkCatalogTable,
-        allGaps: MutableList<XrayGuaranteeGap>,
-    ): AnalyzedEntry {
+    ): AnalyzedUnitOutcome {
         val acc = ArtifactAccumulator(unit, maxWitnesses)
         for ((tagPrefix, sliceUniverse) in selectSlices(unit, pinnedTarget)) analyzeSlice(sliceUniverse, tagPrefix, jdkIndex, sinkCatalog, acc)
         val riskFlags = computeRiskFlags(unit, acc)
         val unitGaps = buildUnitGaps(unit, riskFlags, acc)
-        allGaps.addAll(unitGaps)
         val bundledNative =
             unit.universe.nativeLibraryEntries
                 .map { it.entryPath }
                 .sorted()
         val isHighImpact = acc.effects.any { it in highImpactEffects } || acc.readsFullEnv || acc.hasDynamicEnv || bundledNative.isNotEmpty()
-        return AnalyzedEntry(buildArtifactReport(unit, acc, riskFlags, unitGaps, bundledNative), acc.ownedClasses, acc.externalClassRefs, isHighImpact)
+        return AnalyzedUnitOutcome(
+            entry = AnalyzedEntry(buildArtifactReport(unit, acc, riskFlags, unitGaps, bundledNative), acc.ownedClasses, acc.externalClassRefs, isHighImpact),
+            gaps = unitGaps,
+        )
     }
 
     private fun selectSlices(

@@ -19,6 +19,9 @@ internal class IoBoundarySessionHooks(
     val snapshotFds: () -> Set<DescriptorKey>,
     val openLayer1Handle: (IoBoundarySpec) -> ScopeHandle?,
     val scanPreExistingIoUring: () -> List<dev.mazewall.kernelhound.api.KernelViolation>,
+    val snapshotThreadIds: () -> Set<Long> = { emptySet() },
+    val findLeakedThreads: (beforeIds: Set<Long>, nonDaemonOnly: Boolean, excludeRegex: Regex?) -> List<LeakedThreadInfo> = { _, _, _ -> emptyList() },
+    val inspectLeakedDescriptors: (Set<DescriptorKey>, FdClassifierConfig) -> Map<DescriptorKey, dev.mazewall.kernelhound.api.ObservedFdMetadata> = { _, _ -> emptyMap() },
 )
 
 internal object IoBoundarySession {
@@ -63,6 +66,7 @@ internal object IoBoundarySession {
                 bindCleanup { InternalSnapshotGuard.guarded { layer1Handle.abort() } }
             }
             val beforeFds = if (spec.forbidFdLeaks) hooks.snapshotFds() else emptySet()
+            val beforeThreadIds = if (spec.forbidThreadLeaks) hooks.snapshotThreadIds() else emptySet()
             val activeScope = hooks.openScope(TestProfilerRuntime.RULE_IO_BOUNDARY, false, handler)
             var committed = false
             bindCleanup {
@@ -76,11 +80,13 @@ internal object IoBoundarySession {
             val handle =
                 ActiveIoBoundaryHandle(
                     spec = spec,
+                    classifierConfig = classifierConfig,
                     hooks = hooks,
                     scopeRegistration = scopeRegistration,
                     evaluator = evaluator,
                     layer1Handle = layer1Handle,
                     beforeFds = beforeFds,
+                    beforeThreadIds = beforeThreadIds,
                     activeScope = activeScope,
                     timing = timing,
                 )
@@ -109,6 +115,13 @@ internal object IoBoundarySession {
             snapshotFds = { TestProfilerRuntime.snapshotLiveDescriptors(ensureSession = true) },
             openLayer1Handle = { spec -> IoBoundaryEvaluator.openLayer1HandleIfNeeded(spec) },
             scanPreExistingIoUring = { ZeroCopySyscallInspector.scanPreExistingIoUringViolations() },
+            snapshotThreadIds = { ThreadLeakSnapshot.captureThreadIds() },
+            findLeakedThreads = { beforeIds, nonDaemonOnly, excludeRegex ->
+                ThreadLeakSnapshot.findLeakedThreads(beforeIds, nonDaemonOnly, excludeRegex)
+            },
+            inspectLeakedDescriptors = { leaked, config ->
+                TestProfilerRuntime.inspectLeakedDescriptors(leaked, config)
+            },
         )
 }
 
@@ -137,11 +150,13 @@ private enum class HandleState(
 
 private class ActiveIoBoundaryHandle(
     private val spec: IoBoundarySpec,
+    private val classifierConfig: FdClassifierConfig,
     private val hooks: IoBoundarySessionHooks,
     private val scopeRegistration: ScopeRegistration,
     private val evaluator: IoBoundaryEvaluator,
     private val layer1Handle: ScopeHandle?,
     private val beforeFds: Set<DescriptorKey>,
+    private val beforeThreadIds: Set<Long>,
     private val activeScope: ActiveRuntimeScopeHandle,
     private val timing: ScopeTiming,
 ) : IoBoundaryHandle {
@@ -192,18 +207,7 @@ private class ActiveIoBoundaryHandle(
                 } finally {
                     closeAttempted = true
                 }
-                val afterFds = if (spec.forbidFdLeaks) hooks.snapshotFds() else emptySet()
-                val tcpAccounting = IoBoundaryLayer1Bridge.finishTcpScope(layer1Handle, spec.dbPorts)
-                evaluator.finalizeScope(
-                    tcpBytesDelta = tcpAccounting.bytesDelta,
-                    beforeDescriptors = beforeFds,
-                    afterDescriptors = afterFds,
-                    unmeasurableByteReasons = tcpAccounting.unmeasurableReasons,
-                )
-                val recorded = evaluator.violations()
-                if (recorded.isNotEmpty()) {
-                    throw MazewallAssertionError(spec.scopeName, recorded)
-                }
+                finalizeAndAssert()
             },
             cleanup = {
                 if (!closeAttempted) {
@@ -216,5 +220,34 @@ private class ActiveIoBoundaryHandle(
                 attempt { ActiveTaskRegistry.removeScope(scopeId) }
             },
         )
+    }
+
+    private fun finalizeAndAssert() {
+        val afterFds = if (spec.forbidFdLeaks) hooks.snapshotFds() else emptySet()
+        val leakedFds = if (spec.forbidFdLeaks) afterFds - beforeFds else emptySet()
+        val leakedMeta = if (leakedFds.isNotEmpty()) hooks.inspectLeakedDescriptors(leakedFds, classifierConfig) else emptyMap()
+        val leakedThreads =
+            if (spec.forbidThreadLeaks) {
+                hooks.findLeakedThreads(
+                    beforeThreadIds,
+                    spec.forbidNonDaemonThreadLeaksOnly,
+                    spec.ignoredLeakedThreadNameRegex,
+                )
+            } else {
+                emptyList()
+            }
+        val tcpAccounting = IoBoundaryLayer1Bridge.finishTcpScope(layer1Handle, spec.dbPorts)
+        evaluator.finalizeScope(
+            tcpBytesDelta = tcpAccounting.bytesDelta,
+            beforeDescriptors = beforeFds,
+            afterDescriptors = afterFds,
+            unmeasurableByteReasons = tcpAccounting.unmeasurableReasons,
+            leakedFdMetadata = leakedMeta,
+            leakedThreads = leakedThreads,
+        )
+        val recorded = evaluator.violations()
+        if (recorded.isNotEmpty()) {
+            throw MazewallAssertionError(spec.scopeName, recorded)
+        }
     }
 }

@@ -5,121 +5,6 @@ import kotlin.time.toJavaDuration
 
 // @ref: docs/architecture/proposal-testing-profiler.md
 
-/** Release ordering once all expected parties reach a [SyscallBarrier]. */
-public enum class BarrierReleaseOrder {
-    SIMULTANEOUS,
-    FIFO_STAGGERED,
-}
-
-/** Read-only context supplied to a [SyscallMatcher] for one intercepted syscall notification. */
-public class SyscallMatchContext internal constructor(
-    public val syscallName: String,
-    public val isWriteLike: Boolean,
-    public val fdMetadata: ObservedFdMetadata?,
-    public val pathOperand: String?,
-    public val payloadPreview: String,
-    public val looksLikeTlsAppData: Boolean,
-    stackProvider: () -> List<StackTraceElement>,
-) {
-    /** Lazily captured Java stack frames so payload matchers avoid walking stacks unnecessarily. */
-    public val stackTrace: List<StackTraceElement> by lazy(LazyThreadSafetyMode.NONE) {
-        java.util.List.copyOf(stackProvider())
-    }
-}
-
-/** Predicate matching syscalls to hold inside a [SyscallBarrier]. */
-@FunctionalInterface
-public fun interface SyscallMatcher {
-    public fun matches(context: SyscallMatchContext): Boolean
-}
-
-/** Internal marker supplying a human-readable matcher description for [BarrierTimeoutException] diagnostics. */
-internal interface DiagnosticSyscallMatcher : SyscallMatcher {
-    fun describeForDiagnostics(): String
-}
-
-/** Internal marker for matchers inspecting live Java stacks, enabling matched-frame and near-miss origin diagnostics. */
-internal interface StackAwareSyscallMatcher : DiagnosticSyscallMatcher {
-    val stackClassPrefix: String?
-        get() = null
-
-    fun findMatchingFrame(stack: List<StackTraceElement>): StackTraceElement?
-}
-
-/** Internal marker allowing [SyscallBarrierCoordinator] to skip forwarding open/path syscalls for write-only matchers. */
-internal interface WriteOnlySyscallMatcher : DiagnosticSyscallMatcher {
-    val targetPort: Int?
-}
-
-/** Internal marker allowing [SyscallBarrierCoordinator] to forward write and path-open syscalls without forwarding unrelated syscalls. */
-internal interface PathOpenSyscallMatcher : DiagnosticSyscallMatcher
-
-/**
- * Manual-release handle supplied to [KernelHound.withBarrierControl] and
- * [KernelHound.withBarrierControlVoid].
- *
- * Once `parties` notifications commit, the coordinator enters `ArrivedHeld`, wakes [awaitParties]
- * callers, and keeps those threads frozen in `seccomp_unotify` until either [release] is called,
- * the scoped block exits, or the barrier's watchdog timeout elapses. If the watchdog timeout
- * elapses while already in `ArrivedHeld`, held notifications are released cleanly (transitioning
- * to `Released` rather than failing the test with [BarrierTimeoutException]) so tracees can never
- * remain permanently frozen.
- */
-public interface BarrierControl {
-    /** Number of committed barrier arrivals observed so far. */
-    public val arrivedCount: Int
-
-    /** Returns `true` once held notifications have been released (via [release], scope exit, or timeout). */
-    public val isReleased: Boolean
-
-    /**
-     * Blocks until `parties` committed arrivals are held (or the barrier times out / exits).
-     *
-     * Returns an immutable snapshot of committed [BarrierArrival] records. Throws
-     * [BarrierTimeoutException] if the barrier times out while still waiting for `parties`.
-     */
-    @Throws(InterruptedException::class)
-    public fun awaitParties(): List<BarrierArrival>
-
-    /**
-     * Blocks for up to [timeout] until `parties` committed arrivals are held.
-     *
-     * Throws [IllegalArgumentException] if [timeout] is zero or negative. Throws
-     * [BarrierTimeoutException] if [timeout] elapses while still waiting or if the barrier
-     * times out globally; held notifications remain owned by the barrier watchdog until release.
-     */
-    @Throws(InterruptedException::class)
-    public fun awaitParties(timeout: Duration): List<BarrierArrival>
-
-    /** Kotlin [kotlin.time.Duration] overload for [awaitParties]. */
-    @JvmSynthetic
-    public fun awaitParties(timeout: kotlin.time.Duration): List<BarrierArrival> = awaitParties(timeout.toJavaDuration())
-
-    /**
-     * Releases all currently held parties if the barrier has reached `ArrivedHeld`, honoring
-     * [SyscallBarrier.releaseOrder] and [SyscallBarrier.staggerDelay].
-     *
-     * Idempotent: if already released or timed out, returns committed arrivals without
-     * double-releasing. If still waiting with fewer than `parties` committed, performs no
-     * release and returns the currently committed arrivals.
-     */
-    public fun release(): List<BarrierArrival>
-}
-
-/** Value-returning callback invoked inside [KernelHound.withBarrierControl]. */
-@FunctionalInterface
-public fun interface BarrierControlCallable<T> {
-    @Throws(Exception::class)
-    public fun call(control: BarrierControl): T
-}
-
-/** Void callback invoked inside [KernelHound.withBarrierControlVoid]. */
-@FunctionalInterface
-public fun interface BarrierControlAction {
-    @Throws(Exception::class)
-    public fun run(control: BarrierControl)
-}
-
 /** Factory helpers for common [SyscallMatcher] predicates. */
 public object SyscallMatchers {
     /** Matches socket write-like syscalls (`write`, `writev`, `sendto`, `sendmsg`) targeting [port] whose wire preview contains [asciiSubstring]. */
@@ -459,6 +344,156 @@ public object SyscallMatchers {
         }
     }
 
+    /**
+     * Protocol-agnostic matcher matching durability sync syscalls (`fsync`, `fdatasync`) whose live
+     * Java stack trace contains a frame matching [classNamePrefix] (and optionally [methodName]).
+     *
+     * Intended for WAL/commit crash-consistency testing via [KernelHound.withFault] (`EIO`/`ENOSPC`)
+     * or deterministic hold points via [KernelHound.withBarrier].
+     */
+    @JvmStatic
+    @JvmOverloads
+    public fun fsyncFromStack(
+        classNamePrefix: String,
+        methodName: String? = null,
+    ): SyscallMatcher {
+        validateStackFilter(classNamePrefix, methodName)
+        return object : PathOpenSyscallMatcher, StackAwareSyscallMatcher {
+            override val stackClassPrefix: String = classNamePrefix
+
+            override fun findMatchingFrame(stack: List<StackTraceElement>): StackTraceElement? = findStackFrame(stack, classNamePrefix, methodName)
+
+            override fun matches(context: SyscallMatchContext): Boolean =
+                context.syscallName in FSYNC_SYSCALL_NAMES &&
+                    findMatchingFrame(context.stackTrace) != null
+
+            override fun describeForDiagnostics(): String = formatStackMatcher("fsyncFromStack", classNamePrefix, methodName)
+        }
+    }
+
+    /** Type-safe [Class] overload of [fsyncFromStack] matching frames starting with `callerClass.name`. */
+    @JvmStatic
+    @JvmOverloads
+    public fun fsyncFromStack(
+        callerClass: Class<*>,
+        methodName: String? = null,
+    ): SyscallMatcher = fsyncFromStack(requireStackClassName(callerClass), methodName)
+
+    /**
+     * Protocol-agnostic matcher matching atomic rename syscalls (`rename`, `renameat`, `renameat2`)
+     * whose live Java stack trace contains a frame matching [classNamePrefix] (and optionally [methodName]).
+     */
+    @JvmStatic
+    @JvmOverloads
+    public fun renameFromStack(
+        classNamePrefix: String,
+        methodName: String? = null,
+    ): SyscallMatcher {
+        validateStackFilter(classNamePrefix, methodName)
+        return object : PathOpenSyscallMatcher, StackAwareSyscallMatcher {
+            override val stackClassPrefix: String = classNamePrefix
+
+            override fun findMatchingFrame(stack: List<StackTraceElement>): StackTraceElement? = findStackFrame(stack, classNamePrefix, methodName)
+
+            override fun matches(context: SyscallMatchContext): Boolean =
+                context.syscallName in RENAME_SYSCALL_NAMES &&
+                    findMatchingFrame(context.stackTrace) != null
+
+            override fun describeForDiagnostics(): String = formatStackMatcher("renameFromStack", classNamePrefix, methodName)
+        }
+    }
+
+    /** Type-safe [Class] overload of [renameFromStack] matching frames starting with `callerClass.name`. */
+    @JvmStatic
+    @JvmOverloads
+    public fun renameFromStack(
+        callerClass: Class<*>,
+        methodName: String? = null,
+    ): SyscallMatcher = renameFromStack(requireStackClassName(callerClass), methodName)
+
+    /**
+     * Protocol-agnostic read-only matcher targeting socket read-like syscalls (`read`, `readv`,
+     * `recvfrom`, `recvmsg`, `recvmmsg`) connected to [port] whose live Java stack trace contains a
+     * frame matching [classNamePrefix] (and optionally [methodName]).
+     *
+     * Primarily intended for mid-response fault injection (`ECONNRESET`/`ETIMEDOUT`) and read-phase
+     * barrier holds without forwarding unrelated write or path syscalls.
+     */
+    @JvmStatic
+    @JvmOverloads
+    public fun socketReadFromStack(
+        port: Int,
+        classNamePrefix: String,
+        methodName: String? = null,
+    ): SyscallMatcher {
+        require(port in MIN_PORT..MAX_PORT) { "port out of range: $port" }
+        validateStackFilter(classNamePrefix, methodName)
+        return object : ReadOnlySyscallMatcher, StackAwareSyscallMatcher {
+            override val targetPort: Int = port
+            override val stackClassPrefix: String = classNamePrefix
+
+            override fun findMatchingFrame(stack: List<StackTraceElement>): StackTraceElement? = findStackFrame(stack, classNamePrefix, methodName)
+
+            override fun matches(context: SyscallMatchContext): Boolean =
+                context.syscallName in SOCKET_READ_SYSCALL_NAMES &&
+                    context.fdMetadata?.peer?.port == port &&
+                    findMatchingFrame(context.stackTrace) != null
+
+            override fun describeForDiagnostics(): String =
+                buildString {
+                    append("socketReadFromStack(port=").append(port)
+                    append(", classPrefix=\"").append(classNamePrefix).append('"')
+                    if (methodName != null) {
+                        append(", method=\"").append(methodName).append('"')
+                    }
+                    append(')')
+                }
+        }
+    }
+
+    /** Type-safe [Class] overload of port-filtered [socketReadFromStack]. */
+    @JvmStatic
+    @JvmOverloads
+    public fun socketReadFromStack(
+        port: Int,
+        callerClass: Class<*>,
+        methodName: String? = null,
+    ): SyscallMatcher = socketReadFromStack(port, requireStackClassName(callerClass), methodName)
+
+    /**
+     * Port-optional [socketReadFromStack] matching socket read-like syscalls on any network/DB/DNS
+     * socket FD whose live Java stack trace matches [classNamePrefix] (and optionally [methodName]).
+     */
+    @JvmStatic
+    @JvmOverloads
+    public fun socketReadFromStack(
+        classNamePrefix: String,
+        methodName: String? = null,
+    ): SyscallMatcher {
+        validateStackFilter(classNamePrefix, methodName)
+        return object : ReadOnlySyscallMatcher, StackAwareSyscallMatcher {
+            override val targetPort: Int? = null
+            override val stackClassPrefix: String = classNamePrefix
+
+            override fun findMatchingFrame(stack: List<StackTraceElement>): StackTraceElement? = findStackFrame(stack, classNamePrefix, methodName)
+
+            override fun matches(context: SyscallMatchContext): Boolean =
+                context.syscallName in SOCKET_READ_SYSCALL_NAMES &&
+                    context.fdMetadata?.kind in SOCKET_FD_KINDS &&
+                    findMatchingFrame(context.stackTrace) != null
+
+            override fun describeForDiagnostics(): String = formatStackMatcher("socketReadFromStack", classNamePrefix, methodName)
+        }
+    }
+
+    /** Type-safe [Class] overload of port-optional [socketReadFromStack]. */
+    @JvmStatic
+    @JvmOverloads
+    public fun socketReadFromStack(
+        callerClass: Class<*>,
+        methodName: String? = null,
+    ): SyscallMatcher = socketReadFromStack(requireStackClassName(callerClass), methodName)
+
     /** Matches syscalls invoked from a stack frame matching [classNamePrefix] and [methodName]. */
     @JvmStatic
     public fun stackFrameMatching(
@@ -484,81 +519,95 @@ public object SyscallMatchers {
         callerClass: Class<*>,
         methodName: String,
     ): SyscallMatcher = stackFrameMatching(requireStackClassName(callerClass), methodName)
-
-    private fun requireStackClassName(callerClass: Class<*>): String {
-        require(!callerClass.isPrimitive && !callerClass.isArray) {
-            "callerClass must be a non-array, non-primitive class: ${callerClass.name}"
-        }
-        return callerClass.name
-    }
-
-    private fun validateStackFilter(
-        classNamePrefix: String,
-        methodName: String?,
-    ) {
-        require(classNamePrefix.isNotBlank()) { "classNamePrefix must not be blank" }
-        require(methodName == null || methodName.isNotBlank()) { "methodName must not be blank when provided" }
-    }
-
-    private fun isRegularFileTarget(context: SyscallMatchContext): Boolean {
-        val meta = context.fdMetadata
-        return if (meta != null) {
-            meta.kind in REGULAR_FILE_KINDS
-        } else {
-            context.pathOperand != null
-        }
-    }
-
-    private fun formatStackMatcher(
-        factoryName: String,
-        classNamePrefix: String,
-        methodName: String?,
-    ): String =
-        buildString {
-            append(factoryName)
-            append("(classPrefix=\"")
-            append(classNamePrefix)
-            append('"')
-            if (methodName != null) {
-                append(", method=\"")
-                append(methodName)
-                append('"')
-            }
-            append(')')
-        }
-
-    private fun findStackFrame(
-        stack: List<StackTraceElement>,
-        classNamePrefix: String,
-        methodName: String?,
-    ): StackTraceElement? =
-        stack.firstOrNull { frame ->
-            frame.className.startsWith(classNamePrefix) &&
-                (methodName == null || frame.methodName == methodName)
-        }
-
-    private val REGULAR_FILE_KINDS: Set<FdKind> =
-        setOf(
-            FdKind.REGULAR_FILE_APP,
-            FdKind.REGULAR_FILE_TEMP,
-            FdKind.REGULAR_FILE_CLASSPATH,
-            FdKind.REGULAR_FILE_ETC_RESOLVER,
-        )
-
-    private val OPEN_LIKE_SYSCALL_NAMES: Set<String> =
-        setOf(
-            "open",
-            "openat",
-            "openat2",
-            "creat",
-            "socket",
-        )
-
-    private const val CONNECT_SYSCALL_NAME = "connect"
-    private const val STDERR_FD = 2
-    private const val MIN_PORT = 1
-    private const val MAX_PORT = 65_535
 }
+
+private fun requireStackClassName(callerClass: Class<*>): String {
+    require(!callerClass.isPrimitive && !callerClass.isArray) {
+        "callerClass must be a non-array, non-primitive class: ${callerClass.name}"
+    }
+    return callerClass.name
+}
+
+private fun validateStackFilter(
+    classNamePrefix: String,
+    methodName: String?,
+) {
+    require(classNamePrefix.isNotBlank()) { "classNamePrefix must not be blank" }
+    require(methodName == null || methodName.isNotBlank()) { "methodName must not be blank when provided" }
+}
+
+private fun isRegularFileTarget(context: SyscallMatchContext): Boolean {
+    val meta = context.fdMetadata
+    return if (meta != null) {
+        meta.kind in REGULAR_FILE_KINDS
+    } else {
+        context.pathOperand != null
+    }
+}
+
+private fun formatStackMatcher(
+    factoryName: String,
+    classNamePrefix: String,
+    methodName: String?,
+): String =
+    buildString {
+        append(factoryName)
+        append("(classPrefix=\"")
+        append(classNamePrefix)
+        append('"')
+        if (methodName != null) {
+            append(", method=\"")
+            append(methodName)
+            append('"')
+        }
+        append(')')
+    }
+
+private fun findStackFrame(
+    stack: List<StackTraceElement>,
+    classNamePrefix: String,
+    methodName: String?,
+): StackTraceElement? =
+    stack.firstOrNull { frame ->
+        frame.className.startsWith(classNamePrefix) &&
+            (methodName == null || frame.methodName == methodName)
+    }
+
+private val REGULAR_FILE_KINDS: Set<FdKind> =
+    setOf(
+        FdKind.REGULAR_FILE_APP,
+        FdKind.REGULAR_FILE_TEMP,
+        FdKind.REGULAR_FILE_CLASSPATH,
+        FdKind.REGULAR_FILE_ETC_RESOLVER,
+    )
+
+private val SOCKET_FD_KINDS: Set<FdKind> =
+    setOf(
+        FdKind.DB_SOCKET,
+        FdKind.DNS_SOCKET,
+        FdKind.EXTERNAL_NETWORK_SOCKET,
+    )
+
+private val FSYNC_SYSCALL_NAMES: Set<String> = setOf("fsync", "fdatasync")
+
+private val RENAME_SYSCALL_NAMES: Set<String> = setOf("rename", "renameat", "renameat2")
+
+private val SOCKET_READ_SYSCALL_NAMES: Set<String> =
+    setOf("read", "readv", "recvfrom", "recvmsg", "recvmmsg")
+
+private val OPEN_LIKE_SYSCALL_NAMES: Set<String> =
+    setOf(
+        "open",
+        "openat",
+        "openat2",
+        "creat",
+        "socket",
+    )
+
+private const val CONNECT_SYSCALL_NAME = "connect"
+private const val STDERR_FD = 2
+private const val MIN_PORT = 1
+private const val MAX_PORT = 65_535
 
 /** Immutable specification for a deterministic `seccomp_unotify` syscall barrier (Feature 4). */
 public class SyscallBarrier private constructor(
