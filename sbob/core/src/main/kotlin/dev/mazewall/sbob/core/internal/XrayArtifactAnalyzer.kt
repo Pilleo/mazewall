@@ -18,9 +18,6 @@ import dev.mazewall.sbob.schema.JvmEffect
 import java.lang.constant.DirectMethodHandleDesc
 import java.util.TreeMap
 import java.util.TreeSet
-import java.util.concurrent.Callable
-import java.util.concurrent.ExecutionException
-import java.util.concurrent.Executors
 
 // @ref: docs/architecture/proposal-sbob-dependency-xray.md
 
@@ -32,8 +29,6 @@ internal object XrayArtifactAnalyzer {
     private const val BASE_JAVA_FEATURE = 8
     private const val MAX_SAMPLE_WITNESSES = 5
     private const val MAX_ENV_WITNESS_NAMES = 3
-    private const val MAX_AUTO_PARALLELISM = 4
-    private const val MIN_PARALLEL_UNITS = 4
     internal const val MAX_CONDY_DEPTH = 16
 
     private val highImpactEffects =
@@ -163,16 +158,7 @@ internal object XrayArtifactAnalyzer {
         requestedParallelism: Int,
         unitCount: Int,
         availableProcessors: Int = Runtime.getRuntime().availableProcessors(),
-    ): Int {
-        if (unitCount < MIN_PARALLEL_UNITS) return 1
-        val desired =
-            if (requestedParallelism <= 0) {
-                minOf(MAX_AUTO_PARALLELISM, availableProcessors.coerceAtLeast(1))
-            } else {
-                requestedParallelism
-            }
-        return desired.coerceIn(1, unitCount)
-    }
+    ): Int = XrayParallelRunner.resolveWorkerCount(requestedParallelism, unitCount, availableProcessors)
 
     fun analyze(
         subjectName: String,
@@ -232,47 +218,10 @@ internal object XrayArtifactAnalyzer {
         options: DependencyXrayOptions,
         jdkIndex: JdkRuntimeIndex,
         sinkCatalog: SinkCatalogTable,
-    ): List<AnalyzedUnitOutcome> {
-        val workers = resolveWorkerCount(options.parallelism, units.size)
-        if (workers <= 1) {
-            return units.map { analyzeUnit(it, pinnedTarget, options.maxWitnessesPerCategory, jdkIndex, sinkCatalog) }
+    ): List<AnalyzedUnitOutcome> =
+        XrayParallelRunner.mapOrdered(units, options.parallelism) { unit ->
+            analyzeUnit(unit, pinnedTarget, options.maxWitnessesPerCategory, jdkIndex, sinkCatalog)
         }
-        val executor =
-            Executors.newFixedThreadPool(
-                workers,
-                Thread
-                    .ofPlatform()
-                    .daemon(true)
-                    .name("mazewall-xray-worker-", 0)
-                    .factory(),
-            )
-        return try {
-            val futures =
-                units.map { unit ->
-                    executor.submit(
-                        Callable {
-                            analyzeUnit(unit, pinnedTarget, options.maxWitnessesPerCategory, jdkIndex, sinkCatalog)
-                        },
-                    )
-                }
-            futures.map { future ->
-                try {
-                    future.get()
-                } catch (ex: ExecutionException) {
-                    when (val cause = ex.cause) {
-                        is Error -> throw cause
-                        is RuntimeException -> throw cause
-                        else -> throw IllegalStateException("X-Ray artifact analysis failed", cause ?: ex)
-                    }
-                } catch (ex: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    throw IllegalStateException("X-Ray parallel artifact analysis interrupted", ex)
-                }
-            }
-        } finally {
-            executor.shutdownNow()
-        }
-    }
 
     private fun analyzeUnit(
         unit: XrayArtifactLoader.LoadedArtifactUnit,

@@ -377,10 +377,11 @@ public class IoBoundarySpec private constructor(
             }
 
         /** Java-friendly overload accepting a regex pattern string instead of `kotlin.text.Regex`. */
-        public fun forbidThreadLeaks(
-            enabled: Boolean,
-            nonDaemonOnly: Boolean,
-            excludeNamePattern: String?,
+        @JvmOverloads
+        public fun forbidThreadLeaksExcludingPattern(
+            enabled: Boolean = true,
+            nonDaemonOnly: Boolean = false,
+            excludeNamePattern: String? = null,
         ): Builder =
             forbidThreadLeaks(
                 enabled = enabled,

@@ -319,9 +319,13 @@ public final class dev/mazewall/kernelhound/api/IoBoundarySpec$Builder {
 	public final fun forbidThreadLeaks ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun forbidThreadLeaks (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun forbidThreadLeaks (ZZ)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun forbidThreadLeaks (ZZLjava/lang/String;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun forbidThreadLeaks (ZZLkotlin/text/Regex;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public static synthetic fun forbidThreadLeaks$default (Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;ZZLkotlin/text/Regex;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
+	public final fun forbidThreadLeaksExcludingPattern ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
+	public final fun forbidThreadLeaksExcludingPattern (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
+	public final fun forbidThreadLeaksExcludingPattern (ZZ)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
+	public final fun forbidThreadLeaksExcludingPattern (ZZLjava/lang/String;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
+	public static synthetic fun forbidThreadLeaksExcludingPattern$default (Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;ZZLjava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun forbidUnixDomainSockets ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun forbidUnixDomainSockets (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public static synthetic fun forbidUnixDomainSockets$default (Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;

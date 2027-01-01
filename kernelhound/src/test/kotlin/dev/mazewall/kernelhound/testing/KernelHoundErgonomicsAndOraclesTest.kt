@@ -114,6 +114,42 @@ class KernelHoundErgonomicsAndOraclesTest {
                 combinedReadPrefixes = combined,
             ),
         )
+    }
+
+    @Test
+    fun `read-only symlink guard checks statx fstatat flags cross-prefix reads and memoization`() {
+        val roDir = Files.createDirectories(tempDir.resolve("ro"))
+        val rwDir = Files.createDirectories(tempDir.resolve("rw"))
+        val outsideDir = Files.createDirectories(tempDir.resolve("outside"))
+        val secretFile = outsideDir.resolve("secret.txt")
+        Files.writeString(secretFile, "secret")
+        val rwFile = rwDir.resolve("shared.txt")
+        Files.writeString(rwFile, "ok")
+
+        val escapeLink = roDir.resolve("escape.txt")
+        Files.createSymbolicLink(escapeLink, secretFile)
+        val crossLink = roDir.resolve("to-rw.txt")
+        Files.createSymbolicLink(crossLink, rwFile)
+        val rwToRoFile = roDir.resolve("ro-data.txt")
+        Files.writeString(rwToRoFile, "ro")
+        val rwToRoLink = rwDir.resolve("link-to-ro.txt")
+        Files.createSymbolicLink(rwToRoLink, rwToRoFile)
+
+        val roReal = roDir.toRealPath().toString()
+        val rwReal = rwDir.toRealPath().toString()
+        val spec =
+            IoBoundarySpec
+                .builder()
+                .forbidDiskIo(true)
+                .allowReadOnlyPaths(roDir)
+                .allowReadWritePaths(rwDir)
+                .build()
+        val combined = listOf(roReal, rwReal)
+        val openFollowPath = escapeLink.parent
+            .toRealPath()
+            .resolve("escape.txt")
+            .toString()
+        val openFollowObs = obs(Syscall.OPENAT, path = openFollowPath, openFlags = 0L)
 
         // statx without AT_SYMLINK_NOFOLLOW fails; statx WITH AT_SYMLINK_NOFOLLOW succeeds
         assertTrue(
@@ -341,10 +377,14 @@ class KernelHoundErgonomicsAndOraclesTest {
         assertTrue(confined.forbidOrphanedAsyncIo)
         assertTrue(confined.allowedReadWritePathPrefixes.contains(scratch.toRealPath().toString()))
 
-        val client = IoBoundarySpec.clientLifecycle(5432, 6379).forbidThreadLeaks(true, true, "^bg-.*").build()
+        val client = IoBoundarySpec.clientLifecycle(5432, 6379).forbidThreadLeaksExcludingPattern(true, true, "^bg-.*").build()
         assertEquals(setOf(5432, 6379), client.dbPorts)
         assertTrue(client.forbidNonDaemonThreadLeaksOnly)
         assertNotNull(client.ignoredLeakedThreadNameRegex)
+
+        val unambiguousNull = IoBoundarySpec.clientLifecycle(5432).forbidThreadLeaks(true, false, null).build()
+        assertTrue(unambiguousNull.forbidThreadLeaks)
+        assertNull(unambiguousNull.ignoredLeakedThreadNameRegex)
 
         val fakeJavaHome = listOf("/opt/jdk25")
         assertTrue(JdkRuntimeMetadataPaths.isExemptRead("/opt/jdk25/conf/net.properties", fakeJavaHome))
@@ -373,6 +413,32 @@ class KernelHoundErgonomicsAndOraclesTest {
         assertTrue(dirtyReport.hasRule(ViolationRule.THREAD_LEAK_DETECTED))
         assertEquals(1, dirtyReport.violationsFor(ViolationRule.THREAD_LEAK_DETECTED).size)
         assertThrows<MazewallAssertionError> { dirtyReport.assertClean() }
+    }
+
+    @Test
+    fun `JdkRuntimeMetadataPaths rejects escaping parent and dangling symlinks while allowing in-tree symlinks`() {
+        val jh = Files.createDirectories(tempDir.resolve("jdk"))
+        val conf = Files.createDirectories(jh.resolve("conf"))
+        val outside = Files.createDirectories(tempDir.resolve("outside"))
+        val secret = outside.resolve("secret.properties")
+        Files.writeString(secret, "secret")
+        val realProp = conf.resolve("real.properties")
+        Files.writeString(realProp, "ok")
+
+        val inTreeLink = conf.resolve("in-tree.properties")
+        Files.createSymbolicLink(inTreeLink, realProp)
+        val escapeLink = conf.resolve("escape.properties")
+        Files.createSymbolicLink(escapeLink, secret)
+        val danglingLink = conf.resolve("dangling.properties")
+        Files.createSymbolicLink(danglingLink, outside.resolve("missing.properties"))
+        val escapeParent = conf.resolve("sub")
+        Files.createSymbolicLink(escapeParent, outside)
+
+        val roots = listOf(jh.toRealPath().toString())
+        assertTrue(JdkRuntimeMetadataPaths.isExemptRead(inTreeLink.toString(), roots, followLeaf = true))
+        assertFalse(JdkRuntimeMetadataPaths.isExemptRead(escapeLink.toString(), roots, followLeaf = true))
+        assertFalse(JdkRuntimeMetadataPaths.isExemptRead(danglingLink.toString(), roots, followLeaf = true))
+        assertFalse(JdkRuntimeMetadataPaths.isExemptRead(escapeParent.resolve("secret.properties").toString(), roots, followLeaf = false))
     }
 
     private fun obs(

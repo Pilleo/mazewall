@@ -1,7 +1,9 @@
 package dev.mazewall.kernelhound.internal.testing
 
 import java.io.IOException
+import java.nio.file.Files
 import java.nio.file.InvalidPathException
+import java.nio.file.LinkOption
 import java.nio.file.Path
 
 // @ref: docs/architecture/proposal-testing-profiler.md
@@ -10,12 +12,16 @@ import java.nio.file.Path
  * Narrow opt-in read-only allowlist for cold-JVM runtime metadata reads when
  * `IoBoundarySpec.ignoreJdkRuntimeMetadataReads` is explicitly enabled (default `false`).
  *
- * Never exempts writes, `/etc/hosts`, `/etc/resolv.conf`, `/etc/nsswitch.conf`, `/etc/passwd`,
- * `/proc/self/environ`, or any path containing `..` segments.
+ * Re-validates resolved symlink targets under `InternalSnapshotGuard` so symlinks planted inside
+ * `${java.home}/conf/`, `${java.home}/lib/`, or `/etc/java-*` cannot escape to sensitive files
+ * (while permitting Debian/Ubuntu OpenJDK's standard links to `/etc/java-*` and
+ * `/etc/ssl/certs/java/cacerts`). Never exempts writes, `/etc/hosts`, `/etc/resolv.conf`,
+ * `/etc/nsswitch.conf`, `/etc/passwd`, `/proc/self/environ`, or any path containing `..` segments.
  */
 internal object JdkRuntimeMetadataPaths {
     private val ETC_JAVA_REGEX: Regex = Regex("^/etc/java-[0-9]+-[a-zA-Z0-9._-]+/.+$")
     private const val SYS_FS_CGROUP_PREFIX = "/sys/fs/cgroup/"
+    private const val DEBIAN_CACERTS_TARGET = "/etc/ssl/certs/java/cacerts"
     private val SELF_PID: String = ProcessHandle.current().pid().toString()
     private val JAVA_HOME_ROOTS: List<String> = computeJavaHomeRoots()
 
@@ -61,14 +67,82 @@ internal object JdkRuntimeMetadataPaths {
     fun isExemptRead(
         path: String?,
         javaHomeRoots: List<String> = JAVA_HOME_ROOTS,
+        followLeaf: Boolean = true,
+    ): Boolean =
+        path != null &&
+            isSyntacticallyAllowed(path, javaHomeRoots) &&
+            isResolvedTargetAllowed(path, javaHomeRoots, followLeaf)
+
+    private fun isSyntacticallyAllowed(
+        path: String,
+        javaHomeRoots: List<String>,
     ): Boolean {
-        if (path == null || !path.startsWith('/') || '\u0000' in path || "//" in path) return false
+        if (!path.startsWith('/') || '\u0000' in path || "//" in path) return false
         val segments = path.split('/')
         if ("." in segments || ".." in segments) return false
         return path in PROC_ALLOWED_EXACT ||
             isAllowedCgroupMetric(path) ||
             ETC_JAVA_REGEX.matches(path) ||
             isAllowedJavaHomeMetadata(path, javaHomeRoots)
+    }
+
+    private fun isSyntacticallyAllowedTarget(
+        path: String,
+        javaHomeRoots: List<String>,
+    ): Boolean = path == DEBIAN_CACERTS_TARGET || isSyntacticallyAllowed(path, javaHomeRoots)
+
+    private fun isResolvedTargetAllowed(
+        path: String,
+        javaHomeRoots: List<String>,
+        followLeaf: Boolean,
+    ): Boolean =
+        InternalSnapshotGuard.guarded {
+            try {
+                val p = Path.of(path)
+                val resolved =
+                    if (followLeaf) {
+                        resolveFollowingLeaf(p)
+                    } else {
+                        resolvePreservingLeaf(p)
+                    }
+                resolved != null && isSyntacticallyAllowedTarget(resolved, javaHomeRoots)
+            } catch (_: IOException) {
+                false
+            } catch (_: SecurityException) {
+                false
+            } catch (_: InvalidPathException) {
+                false
+            }
+        }
+
+    private fun resolveFollowingLeaf(p: Path): String? =
+        when {
+            Files.exists(p) -> p.toRealPath().toString()
+            Files.exists(p, LinkOption.NOFOLLOW_LINKS) -> null
+            else -> resolveViaNearestExistingAncestor(p)
+        }
+
+    private fun resolvePreservingLeaf(p: Path): String? {
+        val parent = p.parent
+        val fileName = p.fileName
+        val resolvedParent = if (parent != null && fileName != null) resolveViaNearestExistingAncestor(parent) else null
+        return resolvedParent?.let { Path.of(it).resolve(fileName).toString() }
+    }
+
+    private fun resolveViaNearestExistingAncestor(p: Path): String? {
+        val suffix = ArrayDeque<Path>()
+        var cursor: Path? = p
+        while (cursor != null && !Files.exists(cursor)) {
+            if (Files.exists(cursor, LinkOption.NOFOLLOW_LINKS)) return null
+            cursor.fileName?.let(suffix::addFirst)
+            cursor = cursor.parent
+        }
+        val base = cursor ?: return null
+        var resolved = base.toRealPath()
+        for (part in suffix) {
+            resolved = resolved.resolve(part)
+        }
+        return resolved.toString()
     }
 
     private fun isAllowedCgroupMetric(path: String): Boolean {

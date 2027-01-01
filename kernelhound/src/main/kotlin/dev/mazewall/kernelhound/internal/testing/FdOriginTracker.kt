@@ -12,7 +12,6 @@ import dev.mazewall.platform.syscall.Syscall
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 // @ref: docs/architecture/proposal-testing-profiler.md
@@ -49,10 +48,14 @@ internal data class StagedFdOrigin(
  * strictly for `forbidFdLeaks` diagnostics, committed only after `SECCOMP_IOCTL_NOTIF_ID_VALID`.
  */
 internal class FdOriginTracker {
+    private class SocketFallbackState(
+        val record: FdOriginRecord,
+        val count: Int,
+    )
+
     private val originsByDevIno = ConcurrentHashMap<Pair<Long, Long>, FdOriginRecord>()
     private val fileOpenOriginsByPath = ConcurrentHashMap<String, FdOriginRecord>()
-    private val lastSocketCreateOrigin = AtomicReference<FdOriginRecord?>(null)
-    private val socketCreateCount = AtomicInteger(0)
+    private val socketFallbackState = AtomicReference<SocketFallbackState?>(null)
 
     fun captureIfNew(
         obs: IoSyscallObservation,
@@ -106,8 +109,9 @@ internal class FdOriginTracker {
             entry.devIno?.let { originsByDevIno.putIfAbsent(it, entry.record) }
             entry.openPath?.let { fileOpenOriginsByPath.putIfAbsent(it, entry.record) }
             if (entry.isSocketCreate) {
-                lastSocketCreateOrigin.set(entry.record)
-                socketCreateCount.incrementAndGet()
+                socketFallbackState.updateAndGet { prev ->
+                    SocketFallbackState(entry.record, (prev?.count ?: 0) + 1)
+                }
             }
         }
     }
@@ -124,10 +128,10 @@ internal class FdOriginTracker {
 
     private fun lookupByLinkTarget(linkTarget: String): Pair<FdOriginRecord?, Boolean> {
         val byPath = fileOpenOriginsByPath[linkTarget] ?: fileOpenOriginsByPath[normalizePathOrSelf(linkTarget)]
-        val socketFallback = if (byPath == null && linkTarget.startsWith(SOCKET_LINK_PREFIX)) lastSocketCreateOrigin.get() else null
+        val socketFallback = if (byPath == null && linkTarget.startsWith(SOCKET_LINK_PREFIX)) socketFallbackState.get() else null
         return when {
             byPath != null -> byPath to false
-            socketFallback != null -> socketFallback to (socketCreateCount.get() > 1)
+            socketFallback != null -> socketFallback.record to (socketFallback.count > 1)
             else -> null to false
         }
     }

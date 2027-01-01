@@ -174,7 +174,11 @@ internal object IoBoundaryDiskFilter {
         return when {
             !forbiddenKind -> null
             writeLike -> checkReadWriteEscapeOrNull(obs, path, isSecondaryPath, allowedReadWritePrefixes, displayPath, escapeMemo)
-            spec.ignoreJdkRuntimeMetadataReads && JdkRuntimeMetadataPaths.isExemptRead(path) -> null
+            spec.ignoreJdkRuntimeMetadataReads &&
+                JdkRuntimeMetadataPaths.isExemptRead(
+                    path,
+                    followLeaf = AllowedWritePathGuard.followsLeafSymlink(obs, isSecondaryPath),
+                ) -> null
             !matchesReadPrefix -> displayPath
             else ->
                 checkReadAllowedEscapeOrNull(
