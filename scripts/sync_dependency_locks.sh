@@ -35,6 +35,8 @@ MANAGED_LOCKFILES=(
     "portals/runtime/gradle.lockfile"
     "portals/codegen/gradle.lockfile"
     "portals/worker/gradle.lockfile"
+    "portals/processor/gradle.lockfile"
+    "portals/testing/gradle.lockfile"
     "test-support/containers/gradle.lockfile"
     "test-support/shared/gradle.lockfile"
     "test-support/native-fixtures/gradle.lockfile"
@@ -43,6 +45,8 @@ MANAGED_LOCKFILES=(
     "demos/vulnerable-web-app/gradle.lockfile"
     "demos/agent-sandbox-demo/gradle.lockfile"
     "demos/sbob-demo/gradle.lockfile"
+    "demos/portal-document-parser/gradle.lockfile"
+    "demos/live-corridor-demo/gradle.lockfile"
     "sbob/annotations/gradle.lockfile"
     "sbob/schema/gradle.lockfile"
     "sbob/core/gradle.lockfile"
@@ -71,6 +75,8 @@ RESOLVE_TASKS=(
     :portals:runtime:resolveVerificationArtifacts
     :portals:codegen:resolveVerificationArtifacts
     :portals:worker:resolveVerificationArtifacts
+    :portals:processor:resolveVerificationArtifacts
+    :portals:testing:resolveVerificationArtifacts
     :test-support:containers:resolveVerificationArtifacts
     :test-support:shared:resolveVerificationArtifacts
     :test-support:native-fixtures:resolveVerificationArtifacts
@@ -79,6 +85,8 @@ RESOLVE_TASKS=(
     :demos:vulnerable-web-app:resolveVerificationArtifacts
     :demos:agent-sandbox-demo:resolveVerificationArtifacts
     :demos:sbob-demo:resolveVerificationArtifacts
+    :demos:portal-document-parser:resolveVerificationArtifacts
+    :demos:live-corridor-demo:resolveVerificationArtifacts
     :sbob:annotations:resolveVerificationArtifacts
     :sbob:schema:resolveVerificationArtifacts
     :sbob:core:resolveVerificationArtifacts

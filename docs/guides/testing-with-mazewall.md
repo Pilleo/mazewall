@@ -31,10 +31,19 @@ Mazewall inspects Linux syscalls and kernel socket state, complementing pure-JVM
 
 ## Setup, JVM Flags & Lifecycle
 
-Publish local `0.1.0-SNAPSHOT` artifacts to `~/.m2/repository` from a Mazewall checkout first (Maven Central is not yet published; `:kernelhound` depends on `:profiler`, while `:sbob:core`, `:sbob:schema`, and `:portals:testing` are optional `compileOnly` / `requires static` dependencies — add `dev.mazewall:sbob-core` when using `SbobKernelHound` and `dev.mazewall:portals-testing` when using `PortalKernelHound`):
+Publish local `0.1.0-SNAPSHOT` artifacts to `~/.m2/repository` from a Mazewall checkout first (Maven Central is not yet published; staging/release automation is prepared, and local snapshots remain the current install path until the first tagged release). Core `:kernelhound` publishes these five modules:
 
 ```bash
-./gradlew :platform:publishToMavenLocal :enforcer:publishToMavenLocal :sbob:annotations:publishToMavenLocal :sbob:schema:publishToMavenLocal :sbob:core:publishToMavenLocal :profiler:publishToMavenLocal :kernelhound:publishToMavenLocal
+./gradlew :platform:publishToMavenLocal :enforcer:publishToMavenLocal :sbob:schema:publishToMavenLocal :profiler:publishToMavenLocal :kernelhound:publishToMavenLocal
+```
+
+Optional bridges (`SbobKernelHound` and `PortalKernelHound`) use `compileOnly` / `requires static` dependencies — publish and add these only if you call those bridges:
+
+```bash
+# Optional: for SbobKernelHound (dev.mazewall:sbob-core)
+./gradlew :sbob:annotations:publishToMavenLocal :sbob:core:publishToMavenLocal
+# Optional: for PortalKernelHound (dev.mazewall:portals-testing)
+./gradlew :portals:runtime:publishToMavenLocal :portals:testing:publishToMavenLocal
 ```
 
 Pass `--enable-native-access=ALL-UNNAMED` on the classpath or `--enable-native-access=dev.mazewall.platform` on `--module-path` (see [GETTING_STARTED.md#installation](../../GETTING_STARTED.md#installation) for Linux/JDK prerequisites).
@@ -60,9 +69,11 @@ tasks.register<Test>("kernelVerifyTest") {
     classpath = testSourceSet.map { it.runtimeClasspath }.get()
     useJUnitPlatform { includeTags("mazewall-kernel") }
     jvmArgs("--enable-native-access=ALL-UNNAMED") // or dev.mazewall.platform on --module-path
-    forkEvery = 0 // or 1 for full per-class JVM isolation; call KernelHound.resetToIdle() between classes when reusing a fork
+    forkEvery = 1 // per-class JVM isolation; or forkEvery = 0 with KernelHound.resetToIdle() between classes
 }
 ```
+
+Use `OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX` (the default) to skip cleanly on macOS/Windows while failing closed on unsupported Linux hosts, or `OnUnsupportedPlatform.SKIP_ALWAYS` when running in unprivileged containers where `seccomp_unotify` / Landlock may be unavailable.
 
 Core Layer 1 (`ScopedProfiler`) and Layer 2 (`KernelHound`) APIs require no `@OptIn`. Kotlin test projects calling the optional experimental bridges (`SbobKernelHound` or `PortalKernelHound`) can opt in with `@OptIn(MazewallExperimental::class)` (or `-opt-in=dev.mazewall.enforcer.api.MazewallExperimental`).
 
@@ -78,7 +89,7 @@ Projects compiling `src/main` at Java 17 (such as Spring Boot apps) can compile 
 
 <dependency>
   <groupId>dev.mazewall</groupId>
-  <artifactId>testing</artifactId>
+  <artifactId>kernelhound</artifactId>
   <version>0.1.0-SNAPSHOT</version>
   <scope>test</scope>
 </dependency>
@@ -89,7 +100,7 @@ Projects compiling `src/main` at Java 17 (such as Spring Boot apps) can compile 
   <configuration>
     <argLine>--enable-native-access=ALL-UNNAMED</argLine> <!-- append @{argLine} if using JaCoCo -->
     <forkCount>1</forkCount>
-    <reuseForks>true</reuseForks> <!-- call KernelHound.resetToIdle() between classes; or set false for per-class isolation -->
+    <reuseForks>false</reuseForks> <!-- per-class isolation (like Gradle forkEvery = 1); or true with KernelHound.resetToIdle() between classes -->
   </configuration>
 </plugin>
 ```

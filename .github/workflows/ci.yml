@@ -861,6 +861,7 @@ jobs:
                   python3 scripts/test_confined_helper_ci.py
                   python3 scripts/test_normalize_git_mtimes.py
                   python3 scripts/test_upload_staged_maven.py
+                  python3 scripts/test_publish_central_portal.py
                   bash scripts/tests/ci_cache_key_test.sh
                   bash scripts/tests/git_hook_environment_test.sh
                   bash scripts/tests/containerized_runner_context_test.sh
