@@ -57,12 +57,13 @@ public object PortalKernelHound {
      *   [grantedCapabilities] remain permitted;
      * - when [allowScratchDir] is non-null, validates that the leaf directory exists, is a
      *   directory, and is not a symlink (via `NOFOLLOW_LINKS` under an internal snapshot guard;
-     *   intermediate ancestors and descendants are not checked) and adds both its normalized
-     *   absolute path and real path to [IoBoundarySpec.allowedReadWritePathPrefixes]. Because
-     *   path-based syscalls match raw path operands prior to kernel symlink resolution,
-     *   pre-existing symlinks inside [allowScratchDir] combined with `O_TRUNC` or metadata
-     *   mutations (`truncate`, `chmod`, `chown`, `openat(..., O_WRONLY|O_TRUNC)`) can traverse
-     *   outside the scratch prefix.
+     *   intermediate ancestors and descendants are not checked eagerly at registration time) and adds both its normalized
+     *   absolute path and real path to [IoBoundarySpec.allowedReadWritePathPrefixes]. At syscall
+     *   evaluation time, write-intent path syscalls run `AllowedWritePathGuard` under an internal
+     *   snapshot guard to reject pre-existing parent and (where dereferenced) leaf/chained/dangling
+     *   symlink escapes outside [allowScratchDir] (including 0-byte `O_CREAT`, `O_TRUNC`,
+     *   `truncate`, `chmod`, and `chown`). Concurrent symlink swaps occurring after
+     *   `seccomp_unotify` inspection remain an inherent kernel TOCTOU boundary.
      *
      * [configure] runs after all derived defaults so callers may customize `scopeName`,
      * `onUnsupportedPlatform`, or individual rules.

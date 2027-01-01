@@ -2,6 +2,7 @@
 
 package dev.mazewall.kernelhound.internal.testing
 
+import dev.mazewall.ffi.DecodedOpenFlags
 import dev.mazewall.ffi.Layouts
 import dev.mazewall.ffi.NativeConstants
 import dev.mazewall.ffi.memory.ManagedSegment
@@ -26,6 +27,9 @@ import dev.mazewall.profiler.internal.decoder.SockaddrDecoder
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
+import java.nio.file.InvalidPathException
+import java.nio.file.NotLinkException
+import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
@@ -343,6 +347,7 @@ private fun prewarmIoDiskAndEffectRules(
     val _ = IoBoundaryEffectRules.isSafeJavaHomeTraversal("$javaHome/../evil.so")
     val _ = IoBoundaryEffectRules.isSharedWriteDiskMmap("/tmp/prewarm.dat", PREWARM_MMAP_SHARED, PREWARM_MMAP_WRITE)
     val _ = IoBoundaryEffectRules.evaluate(roObs, emptyList(), writeLike = false, spec = allRulesSpec)
+    prewarmAllowedWritePathGuard(corr)
     val socketDgramObs =
         IoSyscallObservation(
             syscall = Syscall.SOCKET,
@@ -466,4 +471,46 @@ private fun prewarmIoSocketRotation() {
     state.commitAccess(2L, "t2", isWriteLike = true, isReadLike = false) { false }
     val _ = state.snapshotRoundtrips()
     val _ = PendingDbCommit(1L, 1L, "t1", isWriteLike = true, isReadLike = false, trackedInFlight = true)
+}
+
+private fun prewarmAllowedWritePathGuard(corr: TaskCorrelation) {
+    val rwWriteSpec =
+        IoBoundarySpec
+            .builder()
+            .forbidDiskWritesOnly(true)
+            .allowReadWritePathPrefixes(listOf("/opt/prewarm-rw"))
+            .build()
+    val rwObs =
+        IoSyscallObservation(
+            syscall = Syscall.OPENAT,
+            syscallNumber = 0,
+            fdMeta = null,
+            pathOperand = "/opt/prewarm-rw/file",
+            correlation = corr,
+            offsetMillis = 0.0,
+            afterScopeClose = false,
+            isScopeAffiliated = true,
+            eventMeta = IoEventMeta(effectMeta = IoEffectMeta(openFlags = 0L)),
+        )
+    val _ = AllowedWritePathGuard.hasAtSymlinkNoFollowFlag(Syscall.FCHOWNAT, LongArray(TestSupervisorProtocol.SYSCALL_ARGS_COUNT))
+    val _ = AllowedWritePathGuard.hasAtSymlinkFollowFlag(Syscall.LINKAT, LongArray(TestSupervisorProtocol.SYSCALL_ARGS_COUNT))
+    val _ = AllowedWritePathGuard.followsLeafSymlink(rwObs, isSecondaryPath = false)
+    val _ = AllowedWritePathGuard.escapesAllowedPrefixes("/opt/prewarm-rw/file", listOf("/opt/prewarm-rw"), followLeaf = true)
+    val _ =
+        AllowedWritePathGuard.escapesAllowedPrefixes(
+            "/opt/prewarm-rw/sub/link",
+            listOf("/opt/prewarm-rw", "/opt/prewarm-real"),
+            followLeaf = true,
+        ) { p ->
+            when (p.toString()) {
+                "/opt/prewarm-rw" -> SymlinkProbe.Link(Path.of("/opt/prewarm-real"))
+                "/opt/prewarm-real/sub/link" -> SymlinkProbe.Link(Path.of("../ok"))
+                "/opt/prewarm-real/ok" -> SymlinkProbe.Error
+                else -> SymlinkProbe.NotALink
+            }
+        }
+    val _ = NotLinkException::class.java
+    val _ = InvalidPathException::class.java
+    val _ = DecodedOpenFlags::class.java
+    val _ = IoBoundaryEffectRules.evaluate(rwObs, emptyList(), writeLike = true, spec = rwWriteSpec)
 }

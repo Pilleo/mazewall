@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -165,12 +166,60 @@ public abstract class AbstractSbobXrayMojo extends AbstractMojo {
         try {
             Path parent = classpathFile.getParent();
             if (parent != null) {
-                Files.createDirectories(parent);
+                ensureSafeOutputParent(parent);
             }
-            Files.writeString(classpathFile, content.toString(), StandardCharsets.UTF_8);
+            if (Files.isSymbolicLink(classpathFile)) {
+                throw new IOException("Refusing to overwrite symlinked classpath file: " + classpathFile);
+            }
+            Files.writeString(
+                    classpathFile,
+                    content.toString(),
+                    StandardCharsets.UTF_8,
+                    StandardOpenOption.CREATE,
+                    StandardOpenOption.TRUNCATE_EXISTING,
+                    StandardOpenOption.WRITE,
+                    LinkOption.NOFOLLOW_LINKS);
             return classpathFile;
         } catch (IOException ex) {
             throw new MojoExecutionException("Failed to write runtime classpath file " + classpathFile + ": " + ex.getMessage(), ex);
+        }
+    }
+
+    private void ensureSafeOutputParent(Path parent) throws IOException {
+        Path buildRoot = (project != null && project.getBuild() != null && isNonBlank(project.getBuild().getDirectory()))
+                ? Path.of(project.getBuild().getDirectory())
+                : Path.of("target");
+        if (Files.isSymbolicLink(buildRoot)) {
+            throw new IOException("Refusing to write classpath file under symlinked build directory: " + buildRoot);
+        }
+        if (Files.exists(buildRoot, LinkOption.NOFOLLOW_LINKS)
+                && !Files.isDirectory(buildRoot, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Build directory is not a non-symlink directory: " + buildRoot);
+        }
+        Files.createDirectories(buildRoot);
+        Path normRoot = buildRoot.toAbsolutePath().normalize();
+        Path normParent = parent.toAbsolutePath().normalize();
+        if (!normParent.startsWith(normRoot)) {
+            if (Files.isSymbolicLink(parent)) {
+                throw new IOException("Refusing to write classpath file under symlinked directory: " + parent);
+            }
+            Files.createDirectories(parent);
+            if (Files.isSymbolicLink(parent) || !Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("Classpath output parent is not a non-symlink directory: " + parent);
+            }
+            return;
+        }
+        Path current = normRoot;
+        for (Path segment : normRoot.relativize(normParent)) {
+            current = current.resolve(segment);
+            if (Files.isSymbolicLink(current)) {
+                throw new IOException("Refusing to write classpath file under symlinked directory: " + current);
+            }
+            if (!Files.exists(current, LinkOption.NOFOLLOW_LINKS)) {
+                Files.createDirectory(current);
+            } else if (!Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("Classpath output parent is not a non-symlink directory: " + current);
+            }
         }
     }
 

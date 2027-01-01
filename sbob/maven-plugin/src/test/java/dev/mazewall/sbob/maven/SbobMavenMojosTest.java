@@ -263,6 +263,29 @@ class SbobMavenMojosTest {
         assertThrows(MojoExecutionException.class, mojo::execute);
 
         Files.delete(cpDir.resolve("classpath.txt"));
+        Path danglingTarget = tempDir.resolve("must-not-exist.txt");
+        Files.createSymbolicLink(cpDir.resolve("classpath.txt"), danglingTarget);
+        assertThrows(MojoExecutionException.class, mojo::execute);
+        assertFalse(Files.exists(danglingTarget));
+
+        Files.delete(cpDir.resolve("classpath.txt"));
+        Files.delete(cpDir);
+        Path outsideParent = Files.createDirectories(tempDir.resolve("outside-cp-parent"));
+        Files.createSymbolicLink(cpDir, outsideParent);
+        assertThrows(MojoExecutionException.class, mojo::execute);
+        assertFalse(Files.exists(outsideParent.resolve("classpath.txt")));
+
+        Files.delete(cpDir);
+        Files.createDirectories(cpDir);
+        Path sbobDir = targetDir.resolve("sbob");
+        Files.delete(cpDir);
+        Files.delete(sbobDir);
+        Files.createSymbolicLink(sbobDir, outsideParent);
+        assertThrows(MojoExecutionException.class, mojo::execute);
+        assertFalse(Files.exists(outsideParent.resolve("xray/classpath.txt")));
+
+        Files.delete(sbobDir);
+        Files.createDirectories(cpDir);
         Set<Artifact> artifacts = new LinkedHashSet<>();
         artifacts.add(null);
         artifacts.add(artifact("org.x", "no-file", "1.0", "compile", null));

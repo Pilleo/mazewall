@@ -28,7 +28,9 @@ import java.lang.instrument.Instrumentation
 import java.lang.instrument.UnmodifiableClassException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import java.util.concurrent.Callable
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -483,8 +485,7 @@ public object SbobAgent {
         val hook =
             Thread.ofPlatform().name("sbob-observe-report-writer").unstarted {
                 try {
-                    reportPath.parent?.let { Files.createDirectories(it) }
-                    Files.writeString(reportPath, recorder.toReportJson(), StandardCharsets.UTF_8)
+                    writeObserveReportNoFollow(reportPath, recorder.toReportJson())
                 } catch (ex: IOException) {
                     System.err.println("[SBOB-AGENT OBSERVE] Failed to write observe report '$reportPath': ${ex.message.orEmpty()}")
                 }
@@ -493,6 +494,35 @@ public object SbobAgent {
         Runtime.getRuntime().addShutdownHook(hook)
         observeShutdownHookRef.set(hook)
         return hook
+    }
+
+    internal fun writeObserveReportNoFollow(
+        reportPath: Path,
+        reportJson: String,
+    ) {
+        reportPath.parent?.let(::ensureSafeReportParent)
+        if (Files.isSymbolicLink(reportPath)) {
+            throw IOException("Refusing to overwrite symlinked observe report: $reportPath")
+        }
+        Files.writeString(
+            reportPath,
+            reportJson,
+            StandardCharsets.UTF_8,
+            StandardOpenOption.CREATE,
+            StandardOpenOption.TRUNCATE_EXISTING,
+            StandardOpenOption.WRITE,
+            LinkOption.NOFOLLOW_LINKS,
+        )
+    }
+
+    private fun ensureSafeReportParent(parent: Path) {
+        if (Files.isSymbolicLink(parent)) {
+            throw IOException("Refusing to write observe report under symlinked directory: $parent")
+        }
+        Files.createDirectories(parent)
+        if (Files.isSymbolicLink(parent) || !Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS)) {
+            throw IOException("Observe report parent is not a non-symlink directory: $parent")
+        }
     }
 
     private fun removeRegisteredObserveHook() {

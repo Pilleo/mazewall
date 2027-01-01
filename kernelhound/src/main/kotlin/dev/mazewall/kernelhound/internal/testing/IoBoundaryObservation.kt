@@ -46,15 +46,72 @@ internal object IoBoundaryDiskFilter {
         allowedReadWritePrefixes: List<String> = emptyList(),
     ): String? {
         val effectiveSecondary = effectiveSecondaryDiskPath(obs.syscall, obs.pathOperand, obs.secondaryPathOperand)
+        val primaryViolation =
+            checkForbiddenPathOperand(
+                obs = obs,
+                path = obs.pathOperand,
+                isSecondaryPath = false,
+                writeLike = writeLike,
+                spec = spec,
+                allowedReadOnlyPrefixes = allowedReadOnlyPrefixes,
+                allowedReadWritePrefixes = allowedReadWritePrefixes,
+                displayPath = obs.pathOperand ?: "<unreadable-path>",
+            )
+        if (primaryViolation != null) return primaryViolation
+        if (obs.syscall in ZeroCopySyscallInspector.DUAL_PATH_DISK_SYSCALLS && obs.secondaryPathOperand == null) {
+            return "<unreadable-path>"
+        }
+        return effectiveSecondary?.let { secondary ->
+            checkForbiddenPathOperand(
+                obs = obs,
+                path = secondary,
+                isSecondaryPath = true,
+                writeLike = writeLike,
+                spec = spec,
+                allowedReadOnlyPrefixes = allowedReadOnlyPrefixes,
+                allowedReadWritePrefixes = allowedReadWritePrefixes,
+                displayPath = obs.secondaryPathOperand ?: secondary,
+            )
+        }
+    }
+
+    internal fun checkReadWriteEscapeOrNull(
+        obs: IoSyscallObservation,
+        path: String?,
+        isSecondaryPath: Boolean,
+        allowedReadWritePrefixes: List<String>,
+        displayPath: String = path ?: "<unreadable-path>",
+    ): String? {
+        if (path == null || !isAllowedReadWritePath(path, allowedReadWritePrefixes)) {
+            return displayPath
+        }
+        val escaped =
+            AllowedWritePathGuard.escapesAllowedPrefixes(
+                rawPath = path,
+                allowedPrefixes = allowedReadWritePrefixes,
+                followLeaf = AllowedWritePathGuard.followsLeafSymlink(obs, isSecondaryPath),
+            )
+        return if (escaped) "$displayPath (symlink escapes allowedReadWritePathPrefixes)" else null
+    }
+
+    private fun checkForbiddenPathOperand(
+        obs: IoSyscallObservation,
+        path: String?,
+        isSecondaryPath: Boolean,
+        writeLike: Boolean,
+        spec: IoBoundarySpec,
+        allowedReadOnlyPrefixes: List<String>,
+        allowedReadWritePrefixes: List<String>,
+        displayPath: String,
+    ): String? {
+        val forbiddenKind = isForbiddenDiskKind(FdDescriptorTable.classifyFilePath(path), writeLike, spec)
+        if (!forbiddenKind || isAllowedReadOnlyPath(path, writeLike, allowedReadOnlyPrefixes)) {
+            return null
+        }
         return when {
-            isForbiddenDiskPath(obs.pathOperand, writeLike, spec, allowedReadOnlyPrefixes, allowedReadWritePrefixes) ->
-                obs.pathOperand ?: "<unreadable-path>"
-            obs.syscall in ZeroCopySyscallInspector.DUAL_PATH_DISK_SYSCALLS && obs.secondaryPathOperand == null ->
-                "<unreadable-path>"
-            effectiveSecondary != null &&
-                isForbiddenDiskPath(effectiveSecondary, writeLike, spec, allowedReadOnlyPrefixes, allowedReadWritePrefixes) ->
-                obs.secondaryPathOperand
-            else -> null
+            writeLike -> checkReadWriteEscapeOrNull(obs, path, isSecondaryPath, allowedReadWritePrefixes, displayPath)
+            isAllowedReadWritePath(path, allowedReadWritePrefixes) -> null
+            else -> displayPath
         }
     }
 
@@ -213,17 +270,6 @@ internal object IoBoundaryDiskFilter {
             identity in allowedGrantedDescriptors
     }
 
-    private fun isForbiddenDiskPath(
-        path: String?,
-        isWriteLike: Boolean,
-        spec: IoBoundarySpec,
-        allowedReadOnlyPrefixes: List<String>,
-        allowedReadWritePrefixes: List<String>,
-    ): Boolean =
-        isForbiddenDiskKind(FdDescriptorTable.classifyFilePath(path), isWriteLike, spec) &&
-            !isAllowedReadWritePath(path, allowedReadWritePrefixes) &&
-            !isAllowedReadOnlyPath(path, isWriteLike, allowedReadOnlyPrefixes)
-
     private fun isAllowedReadOnlyPath(
         path: String?,
         isWriteLike: Boolean,
@@ -267,6 +313,8 @@ internal data class IoEffectMeta(
     val procSelfFdReopenIdentity: GrantedDescriptorIdentity? = null,
     val hasAtEmptyPathFlag: Boolean = false,
     val hasUnreadableRemoteFd: Boolean = false,
+    val hasAtSymlinkNoFollowFlag: Boolean = false,
+    val hasAtSymlinkFollowFlag: Boolean = false,
 )
 
 internal class IoEventMeta(

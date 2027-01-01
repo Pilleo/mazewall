@@ -195,6 +195,75 @@ class SbobArchiveExtractorTest {
         assertThrows(IOException.class, () -> extractor.extract(badChecksum, tempDir.resolve("t5")));
     }
 
+    @Test
+    void rejectsPreExistingSymlinksAndSymlinkedDestDir() throws IOException {
+        SbobArchiveExtractor extractor = new SbobArchiveExtractor();
+        Path outsideDir = Files.createDirectories(tempDir.resolve("outside"));
+        Path outsideLive = Files.writeString(outsideDir.resolve("live.txt"), "keep-me");
+        Path outsideDangling = outsideDir.resolve("dangling.txt");
+        Path outsideNestedDir = Files.createDirectories(outsideDir.resolve("nested"));
+
+        Path zipFile = tempDir.resolve("file.zip");
+        try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(zipFile))) {
+            writeZipEntry(zos, "entry.txt", "pwned");
+        }
+        Path zipDirArchive = tempDir.resolve("dir.zip");
+        try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(zipDirArchive))) {
+            zos.putNextEntry(new ZipEntry("sub/nested/"));
+            zos.closeEntry();
+            writeZipEntry(zos, "sub/nested/inside.txt", "pwned");
+        }
+        Path tarFile = singleTar("entry.txt", (byte) '0', "pwned".getBytes(StandardCharsets.UTF_8));
+        Path tarDirArchive = tempDir.resolve("dir.tar.gz");
+        try (GZIPOutputStream gzos = new GZIPOutputStream(Files.newOutputStream(tarDirArchive))) {
+            writeTarEntry(gzos, "sub/nested/", "", (byte) '5', new byte[0]);
+            writeTarEntry(gzos, "sub/nested/inside.txt", "", (byte) '0', "pwned".getBytes(StandardCharsets.UTF_8));
+            gzos.write(new byte[1024]);
+        }
+
+        // a) Pre-existing live leaf symlink (ZIP and TAR.GZ)
+        Path destZipLive = Files.createDirectories(tempDir.resolve("dest-zip-live"));
+        Files.createSymbolicLink(destZipLive.resolve("entry.txt"), outsideLive);
+        assertThrows(IOException.class, () -> extractor.extract(zipFile, destZipLive));
+        assertEquals("keep-me", Files.readString(outsideLive));
+
+        Path destTarLive = Files.createDirectories(tempDir.resolve("dest-tar-live"));
+        Files.createSymbolicLink(destTarLive.resolve("entry.txt"), outsideLive);
+        assertThrows(IOException.class, () -> extractor.extract(tarFile, destTarLive));
+        assertEquals("keep-me", Files.readString(outsideLive));
+
+        // b) Pre-existing dangling leaf symlink (ZIP and TAR.GZ)
+        Path destZipDangle = Files.createDirectories(tempDir.resolve("dest-zip-dangle"));
+        Files.createSymbolicLink(destZipDangle.resolve("entry.txt"), outsideDangling);
+        assertThrows(IOException.class, () -> extractor.extract(zipFile, destZipDangle));
+        assertFalse(Files.exists(outsideDangling));
+
+        Path destTarDangle = Files.createDirectories(tempDir.resolve("dest-tar-dangle"));
+        Files.createSymbolicLink(destTarDangle.resolve("entry.txt"), outsideDangling);
+        assertThrows(IOException.class, () -> extractor.extract(tarFile, destTarDangle));
+        assertFalse(Files.exists(outsideDangling));
+
+        // c) Pre-existing symlinked directory at a directory entry (ZIP and TAR.GZ)
+        Path destZipDir = Files.createDirectories(tempDir.resolve("dest-zip-dir"));
+        Files.createDirectories(destZipDir.resolve("sub"));
+        Files.createSymbolicLink(destZipDir.resolve("sub/nested"), outsideNestedDir);
+        assertThrows(IOException.class, () -> extractor.extract(zipDirArchive, destZipDir));
+        assertFalse(Files.exists(outsideNestedDir.resolve("inside.txt")));
+
+        Path destTarDir = Files.createDirectories(tempDir.resolve("dest-tar-dir"));
+        Files.createDirectories(destTarDir.resolve("sub"));
+        Files.createSymbolicLink(destTarDir.resolve("sub/nested"), outsideNestedDir);
+        assertThrows(IOException.class, () -> extractor.extract(tarDirArchive, destTarDir));
+        assertFalse(Files.exists(outsideNestedDir.resolve("inside.txt")));
+
+        // d) Symlinked destDir itself (ZIP and TAR.GZ)
+        Path linkedDest = tempDir.resolve("linked-dest");
+        Files.createSymbolicLink(linkedDest, outsideDir);
+        assertThrows(IOException.class, () -> extractor.extract(zipFile, linkedDest));
+        assertThrows(IOException.class, () -> extractor.extract(tarFile, linkedDest));
+        assertFalse(Files.exists(outsideDir.resolve("entry.txt")));
+    }
+
     private Path singleZip(String name, String content) throws IOException {
         Path file = tempDir.resolve("s-" + Math.abs(name.hashCode()) + ".zip");
         try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(file))) {

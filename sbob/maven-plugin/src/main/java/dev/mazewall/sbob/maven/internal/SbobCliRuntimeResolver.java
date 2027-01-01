@@ -410,9 +410,17 @@ public final class SbobCliRuntimeResolver {
     }
 
     private static void writeStreamBounded(InputStream body, Path destination, long maxBytes) throws IOException {
+        if (Files.isSymbolicLink(destination)) {
+            throw new IOException("Refusing to write downloaded sbob-cli archive over symbolic link: " + destination);
+        }
         long written = 0L;
         byte[] buffer = new byte[DOWNLOAD_BUFFER_SIZE];
-        try (OutputStream out = Files.newOutputStream(destination)) {
+        try (OutputStream out = Files.newOutputStream(
+                destination,
+                StandardOpenOption.CREATE,
+                StandardOpenOption.TRUNCATE_EXISTING,
+                StandardOpenOption.WRITE,
+                LinkOption.NOFOLLOW_LINKS)) {
             int read;
             while ((read = body.read(buffer)) >= 0) {
                 written += read;
