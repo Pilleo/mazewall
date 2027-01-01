@@ -439,6 +439,63 @@ class KernelHoundErgonomicsAndOraclesTest {
         assertFalse(JdkRuntimeMetadataPaths.isExemptRead(escapeLink.toString(), roots, followLeaf = true))
         assertFalse(JdkRuntimeMetadataPaths.isExemptRead(danglingLink.toString(), roots, followLeaf = true))
         assertFalse(JdkRuntimeMetadataPaths.isExemptRead(escapeParent.resolve("secret.properties").toString(), roots, followLeaf = false))
+
+        // lib/jfr directory and lib/jfr/*.jfc read-only metadata checks (including escaping/dangling symlinks).
+        val libDir = Files.createDirectories(jh.resolve("lib"))
+        val jfrDir = Files.createDirectories(libDir.resolve("jfr"))
+        val defaultJfc = jfrDir.resolve("default.jfc")
+        val profileJfc = jfrDir.resolve("profile.jfc")
+        Files.writeString(defaultJfc, "<configuration/>")
+        Files.writeString(profileJfc, "<configuration/>")
+        Files.writeString(jfrDir.resolve("other.txt"), "nope")
+        Files.writeString(jfrDir.resolve(".jfc"), "nope")
+        val jfrSub = Files.createDirectories(jfrDir.resolve("sub"))
+        Files.writeString(jfrSub.resolve("default.jfc"), "nope")
+        val outsideJfc = outside.resolve("secret.jfc")
+        Files.writeString(outsideJfc, "secret")
+        val escapeJfcLink = jfrDir.resolve("escape.jfc")
+        Files.createSymbolicLink(escapeJfcLink, outsideJfc)
+        val danglingJfcLink = jfrDir.resolve("dangling.jfc")
+        Files.createSymbolicLink(danglingJfcLink, outside.resolve("missing.jfc"))
+
+        assertTrue(JdkRuntimeMetadataPaths.isExemptRead(jfrDir.toString(), roots, followLeaf = true))
+        assertTrue(JdkRuntimeMetadataPaths.isExemptRead("$jfrDir/", roots, followLeaf = false))
+        assertTrue(JdkRuntimeMetadataPaths.isExemptRead(defaultJfc.toString(), roots, followLeaf = true))
+        assertTrue(JdkRuntimeMetadataPaths.isExemptRead(profileJfc.toString(), roots, followLeaf = true))
+        assertFalse(JdkRuntimeMetadataPaths.isExemptRead(jfrDir.resolve("other.txt").toString(), roots, followLeaf = true))
+        assertFalse(JdkRuntimeMetadataPaths.isExemptRead(jfrSub.resolve("default.jfc").toString(), roots, followLeaf = true))
+        assertFalse(JdkRuntimeMetadataPaths.isExemptRead(jfrDir.resolve(".jfc").toString(), roots, followLeaf = true))
+        assertFalse(JdkRuntimeMetadataPaths.isExemptRead(escapeJfcLink.toString(), roots, followLeaf = true))
+        assertFalse(JdkRuntimeMetadataPaths.isExemptRead(danglingJfcLink.toString(), roots, followLeaf = true))
+
+        // Trailing slash forces POSIX directory resolution even when AT_SYMLINK_NOFOLLOW is set.
+        assertFalse(JdkRuntimeMetadataPaths.isExemptRead("$escapeParent/", roots, followLeaf = false))
+        val altJh = Files.createDirectories(tempDir.resolve("jdk-alt"))
+        val altLib = Files.createDirectories(altJh.resolve("lib"))
+        val altJfrLink = altLib.resolve("jfr")
+        Files.createSymbolicLink(altJfrLink, outside)
+        assertFalse(JdkRuntimeMetadataPaths.isExemptRead(altJfrLink.toString(), listOf(altJh.toRealPath().toString()), followLeaf = true))
+        assertFalse(JdkRuntimeMetadataPaths.isExemptRead("$altJfrLink/", listOf(altJh.toRealPath().toString()), followLeaf = false))
+
+        // Verify IoBoundaryDiskFilter rejects a trailing-slash directory symlink escape even when STATX sets AT_SYMLINK_NOFOLLOW.
+        val roReal = conf.toRealPath().toString()
+        val roSpec =
+            IoBoundarySpec
+                .builder()
+                .forbidDiskIo(true)
+                .allowReadOnlyPaths(conf)
+                .build()
+        val trailingSlashHit =
+            IoBoundaryDiskFilter.findForbiddenPath(
+                obs = obs(Syscall.STATX, "${escapeParent.toAbsolutePath()}/", noFollow = true),
+                writeLike = false,
+                spec = roSpec,
+                allowedReadOnlyPrefixes = listOf(roReal),
+                allowedReadWritePrefixes = emptyList(),
+                combinedReadPrefixes = listOf(roReal),
+            )
+        assertNotNull(trailingSlashHit)
+        assertFalse(JdkRuntimeMetadataPaths.isExemptRead("$escapeParent/", roots, followLeaf = false))
     }
 
     private fun obs(

@@ -3,6 +3,7 @@ package dev.mazewall.sbob.core.internal
 import dev.mazewall.sbob.core.MethodSignature
 import dev.mazewall.sbob.schema.JvmEffect
 import java.lang.classfile.ClassFile
+import java.lang.classfile.MethodModel
 import java.lang.classfile.Opcode
 
 // @ref: docs/architecture/proposal-sbob-dependency-xray.md
@@ -213,6 +214,17 @@ internal object XrayUrlSinkClassifier {
         val queue: ArrayDeque<MethodSignature>,
     )
 
+    internal fun createUrlPropagationEdgeFilter(hierarchy: HierarchyIndex): (MethodSignature) -> Boolean {
+        val descriptorCache = HashMap<String, Boolean>()
+        return { callee ->
+            descriptorCache.getOrPut(callee.descriptor) {
+                acceptsUrlOrUriParam(callee.descriptor) ||
+                    returnsUrlOrUri(callee.descriptor) ||
+                    isContainerOrObjectReturn(callee.descriptor, hierarchy)
+            }
+        }
+    }
+
     fun buildSliceContext(
         methods: Set<MethodSignature>,
         callEdges: Map<MethodSignature, Set<MethodSignature>>,
@@ -222,23 +234,18 @@ internal object XrayUrlSinkClassifier {
         val nonLocalMethods = HashSet<MethodSignature>()
         val fieldReaders = HashMap<String, MutableSet<MethodSignature>>()
         val containerFieldReaders = HashMap<String, MutableSet<MethodSignature>>()
-        val reverseCallEdges = HashMap<MethodSignature, MutableSet<MethodSignature>>()
         val queue = ArrayDeque<MethodSignature>()
-
-        for ((caller, callees) in callEdges) {
-            for (callee in callees) {
-                reverseCallEdges.computeIfAbsent(callee) { HashSet() }.add(caller)
-            }
-        }
+        val methodsByOwner = HashMap<String, MutableList<MethodSignature>>()
         for (method in methods) {
-            val summary = summarizeMethod(method, hierarchy)
-            summaries[method] = summary
-            summary.readUrlFields.forEach { field -> fieldReaders.computeIfAbsent(field) { HashSet() }.add(method) }
-            summary.readContainerFields.forEach { field -> containerFieldReaders.computeIfAbsent(field) { HashSet() }.add(method) }
-            if (summary.hasDirectNetworkEvidence && nonLocalMethods.add(method)) {
-                queue.addLast(method)
-            }
+            methodsByOwner.computeIfAbsent(method.owner) { mutableListOf() }.add(method)
         }
+        for ((owner, ownerMethods) in methodsByOwner) {
+            indexOwnerMethods(owner, ownerMethods, hierarchy, summaries, fieldReaders, containerFieldReaders, nonLocalMethods, queue)
+        }
+        if (queue.isEmpty()) {
+            return SliceUrlContext(hierarchy, summaries, nonLocalMethods)
+        }
+        val reverseCallEdges = buildFilteredReverseCallEdges(callEdges, summaries, hierarchy)
         val state =
             PropagationState(
                 hierarchy,
@@ -252,6 +259,70 @@ internal object XrayUrlSinkClassifier {
             )
         propagateNonLocalUrls(state)
         return SliceUrlContext(hierarchy, summaries, nonLocalMethods)
+    }
+
+    private fun indexOwnerMethods(
+        owner: String,
+        ownerMethods: List<MethodSignature>,
+        hierarchy: HierarchyIndex,
+        summaries: MutableMap<MethodSignature, MethodUrlSummary>,
+        fieldReaders: MutableMap<String, MutableSet<MethodSignature>>,
+        containerFieldReaders: MutableMap<String, MutableSet<MethodSignature>>,
+        nonLocalMethods: MutableSet<MethodSignature>,
+        queue: ArrayDeque<MethodSignature>,
+    ) {
+        val classModel = hierarchy.modelOf(owner)
+        val modelsByKey =
+            if (classModel != null) {
+                val classMethods = classModel.methods()
+                HashMap<String, MethodModel>(classMethods.size).apply {
+                    for (m in classMethods) {
+                        this["${m.methodName().stringValue()}${m.methodType().stringValue()}"] = m
+                    }
+                }
+            } else {
+                emptyMap()
+            }
+        for (method in ownerMethods) {
+            val summary = summarizeMethodModel(method, modelsByKey["${method.name}${method.descriptor}"], hierarchy)
+            summaries[method] = summary
+            summary.readUrlFields.forEach { field -> fieldReaders.computeIfAbsent(field) { HashSet() }.add(method) }
+            summary.readContainerFields.forEach { field -> containerFieldReaders.computeIfAbsent(field) { HashSet() }.add(method) }
+            if (summary.hasDirectNetworkEvidence && nonLocalMethods.add(method)) {
+                queue.addLast(method)
+            }
+        }
+    }
+
+    private fun buildFilteredReverseCallEdges(
+        callEdges: Map<MethodSignature, Set<MethodSignature>>,
+        summaries: Map<MethodSignature, MethodUrlSummary>,
+        hierarchy: HierarchyIndex,
+    ): Map<MethodSignature, MutableSet<MethodSignature>> {
+        val containerReturnCache = HashMap<String, Boolean>()
+        val isContainerReturn: (String) -> Boolean = { desc ->
+            val ret = desc.substringAfter(')')
+            containerReturnCache.getOrPut(ret) { isContainerOrObjectReturn(desc, hierarchy) }
+        }
+        val reverseCallEdges = HashMap<MethodSignature, MutableSet<MethodSignature>>()
+        for ((caller, callees) in callEdges) {
+            val callerSummary = summaries[caller]
+            val callerReturnsDirectOrContainer =
+                returnsUrlOrUri(caller.descriptor) || isContainerReturn(caller.descriptor)
+            val callerHasFallbackSignal =
+                callerSummary != null && (callerSummary.hasUnmodeledUrlSource || callerSummary.readsUrlField)
+            val callerAcceptsContainerBackedge = callerReturnsDirectOrContainer || callerHasFallbackSignal
+            for (callee in callees) {
+                val calleeReturnsDirect = returnsUrlOrUri(callee.descriptor)
+                val keep =
+                    calleeReturnsDirect ||
+                        (callerAcceptsContainerBackedge && isContainerReturn(callee.descriptor))
+                if (keep) {
+                    reverseCallEdges.computeIfAbsent(callee) { HashSet() }.add(caller)
+                }
+            }
+        }
+        return reverseCallEdges
     }
 
     private fun propagateNonLocalUrls(state: PropagationState) {
@@ -410,9 +481,14 @@ internal object XrayUrlSinkClassifier {
     internal fun summarizeMethod(
         caller: MethodSignature,
         hierarchy: HierarchyIndex,
-    ): MethodUrlSummary {
-        val model = hierarchy.findMethod(caller)
-        return when {
+    ): MethodUrlSummary = summarizeMethodModel(caller, hierarchy.findMethod(caller), hierarchy)
+
+    private fun summarizeMethodModel(
+        caller: MethodSignature,
+        model: MethodModel?,
+        hierarchy: HierarchyIndex,
+    ): MethodUrlSummary =
+        when {
             model == null -> MISSING_BYTECODE_SUMMARY
             (model.flags().flagsMask() and ClassFile.ACC_ABSTRACT) != 0 -> EMPTY_SUMMARY
             else -> {
@@ -424,5 +500,4 @@ internal object XrayUrlSinkClassifier {
                     ?: MISSING_BYTECODE_SUMMARY
             }
         }
-    }
 }

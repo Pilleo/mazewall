@@ -12,6 +12,8 @@ import java.lang.classfile.ClassFile
 import java.lang.classfile.ClassModel
 import java.lang.classfile.CodeElement
 import java.lang.classfile.Label
+import java.lang.classfile.constantpool.InterfaceMethodRefEntry
+import java.lang.classfile.constantpool.MethodRefEntry
 import java.lang.classfile.instruction.ConstantInstruction
 import java.lang.classfile.instruction.InvokeDynamicInstruction
 import java.lang.classfile.instruction.InvokeInstruction
@@ -217,21 +219,30 @@ internal object EnvAndRuntimeContractScanner {
         }
     }
 
+    private val cf: ClassFile =
+        ClassFile.of(
+            ClassFile.LineNumbersOption.DROP_LINE_NUMBERS,
+            ClassFile.DebugElementsOption.DROP_DEBUG,
+        )
+
+    private val systemGetenvStringCall = Triple("java/lang/System", "getenv", "(Ljava/lang/String;)Ljava/lang/String;")
+
     fun scan(
         universe: ClasspathUniverse,
         outcome: RtaCallGraphEngine.AnalysisOutcome,
     ): ScanResult {
         val acc = Accumulator()
-        val cf = ClassFile.of()
         val methodsByOwner = outcome.callGraph.phaseAMethods.groupBy { it.owner }
         val reachableClasses = outcome.callGraph.reachableClasses
         for (owner in reachableClasses.sorted()) {
             val bytes = universe.findClassBytes(owner) ?: continue
             val model = cf.parse(bytes)
             acc.recordVersion(model.majorVersion(), model.minorVersion())
-            val methods = methodsByOwner[owner] ?: continue
-            val tier = if (owner in universe.appClassNames) SinkSiteTier.APPLICATION else SinkSiteTier.LIBRARY_INTERNAL
-            scanClassMethods(model, methods.toSet(), tier, acc)
+            val methods = methodsByOwner[owner]
+            if (methods != null && hasRelevantMethodRef(model)) {
+                val tier = if (owner in universe.appClassNames) SinkSiteTier.APPLICATION else SinkSiteTier.LIBRARY_INTERNAL
+                scanClassMethods(model, methods.toSet(), tier, acc)
+            }
         }
         val requiresNative =
             acc.callsJep472Restricted ||
@@ -259,6 +270,33 @@ internal object EnvAndRuntimeContractScanner {
         )
     }
 
+    private fun hasRelevantMethodRef(model: ClassModel): Boolean {
+        for (entry in model.constantPool()) {
+            if (entry !is MethodRefEntry && entry !is InterfaceMethodRefEntry) continue
+            val owner = entry.owner().asInternalName()
+            val name = entry.name().stringValue()
+            val desc = entry.type().stringValue()
+            if (isRelevantCall(owner, name, desc)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun isRelevantCall(
+        owner: String,
+        name: String,
+        desc: String,
+    ): Boolean {
+        val call = Triple(owner, name, desc)
+        return call in jep472RestrictedCalls ||
+            call in fullEnvDumpCalls ||
+            call == systemGetenvStringCall ||
+            call in fullSysPropDumpCalls ||
+            call in oneArgSysPropCalls ||
+            isTwoArgSysPropCall(owner, name, desc)
+    }
+
     private fun scanClassMethods(
         model: ClassModel,
         targetMethods: Set<MethodSignature>,
@@ -267,14 +305,17 @@ internal object EnvAndRuntimeContractScanner {
     ) {
         val owner = model.thisClass().asInternalName()
         for (method in model.methods()) {
-            val sig = MethodSignature(owner, method.methodName().stringValue(), method.methodTypeSymbol().descriptorString())
+            val sig = MethodSignature(owner, method.methodName().stringValue(), method.methodType().stringValue())
             if (sig !in targetMethods) continue
             val code = method.code().orElse(null) ?: continue
             val elements = code.elementList()
-            val jumpTargets = BytecodeLookupHelpers.collectJumpTargets(elements)
+            var jumpTargets: Set<Label>? = null
+            val jumpTargetsProvider = {
+                jumpTargets ?: BytecodeLookupHelpers.collectJumpTargets(elements).also { jumpTargets = it }
+            }
             for (idx in elements.indices) {
                 when (val el = elements[idx]) {
-                    is InvokeInstruction -> inspectInvoke(el, elements, idx, jumpTargets, sig, tier, acc)
+                    is InvokeInstruction -> inspectInvoke(el, elements, idx, jumpTargetsProvider, sig, tier, acc)
                     is InvokeDynamicInstruction -> inspectInvokeDynamic(el, sig, tier, acc)
                     is ConstantInstruction ->
                         (el.constantValue() as? DirectMethodHandleDesc)?.let { handle ->
@@ -290,7 +331,7 @@ internal object EnvAndRuntimeContractScanner {
         invoke: InvokeInstruction,
         elements: List<CodeElement>,
         idx: Int,
-        jumpTargets: Set<Label>,
+        jumpTargetsProvider: () -> Set<Label>,
         caller: MethodSignature,
         tier: SinkSiteTier,
         acc: Accumulator,
@@ -305,10 +346,10 @@ internal object EnvAndRuntimeContractScanner {
         when {
             call in fullEnvDumpCalls ->
                 acc.recordAccess(ConfigSourceKind.ENV_VAR, ConfigResolutionKind.FULL_MAP_DUMP, null, tier, caller)
-            call == Triple("java/lang/System", "getenv", "(Ljava/lang/String;)Ljava/lang/String;") ->
+            call == systemGetenvStringCall ->
                 recordLiteralOrUnresolved(
                     ConfigSourceKind.ENV_VAR,
-                    BytecodeLookupShared.findArgConstantValue(elements, idx, paramIndex = 0, jumpTargets) as? String,
+                    BytecodeLookupShared.findArgConstantValue(elements, idx, paramIndex = 0, jumpTargetsProvider()) as? String,
                     tier,
                     caller,
                     acc,
@@ -318,7 +359,7 @@ internal object EnvAndRuntimeContractScanner {
             call in oneArgSysPropCalls || isTwoArgSysPropCall(owner, name, desc) ->
                 recordLiteralOrUnresolved(
                     ConfigSourceKind.SYSTEM_PROPERTY,
-                    BytecodeLookupShared.findArgConstantValue(elements, idx, paramIndex = 0, jumpTargets) as? String,
+                    BytecodeLookupShared.findArgConstantValue(elements, idx, paramIndex = 0, jumpTargetsProvider()) as? String,
                     tier,
                     caller,
                     acc,

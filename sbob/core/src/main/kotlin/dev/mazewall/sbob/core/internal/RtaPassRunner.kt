@@ -33,6 +33,10 @@ internal class RtaPassRunner(
     private val dispatchRootVirtually: Boolean = false,
     private val excludeRootDispatchOwners: Set<String> = emptySet(),
 ) {
+    private val callEdgeCalleeFilter: ((MethodSignature) -> Boolean)? = ctx.callEdgeCalleeFilter
+
+    internal fun shouldRecordCallEdge(callee: MethodSignature): Boolean = recordGraphDetails && (callEdgeCalleeFilter == null || callEdgeCalleeFilter.invoke(callee))
+
     internal val hierarchy = ctx.hierarchy
     internal val jdkIndex = ctx.jdkIndex
     private val reachability = ctx.reachability
@@ -55,7 +59,7 @@ internal class RtaPassRunner(
     private var currentMethod: MethodSignature? = null
     private var replayingWaitlist: Boolean = false
     internal val callEdges = LinkedHashMap<MethodSignature, MutableSet<MethodSignature>>()
-    private val reachableClasses = sortedSetOf<String>()
+    private val reachableClasses = HashSet<String>()
     private val triggeredConditions = HashSet<String>()
     internal val instantiatedTypes = initialInstantiated.toMutableSet()
     private val clinitDone = HashSet<String>()
@@ -85,7 +89,7 @@ internal class RtaPassRunner(
         runInternal(sortVisitedMethods = true) {
             for (root in roots) {
                 if (dispatchRootVirtually) {
-                    seedVirtualRoot(root, hierarchy, recordGraphDetails, callEdges, ::enqueueMethod) { owner, sig, caller ->
+                    seedVirtualRoot(root, hierarchy, ::shouldRecordCallEdge, callEdges, ::enqueueMethod) { owner, sig, caller ->
                         dispatchVirtual(owner, sig, caller, excludeRootDispatchOwners)
                     }
                 } else {
@@ -131,14 +135,14 @@ internal class RtaPassRunner(
         }
         return RtaPassOutput(
             nativeMethods = nativeMethods,
-            reachableClasses = reachableClasses,
+            reachableClasses = if (sortVisitedMethods) reachableClasses.toSortedSet() else reachableClasses,
             visitedMethods = if (sortVisitedMethods) visited.toSortedSet() else visited,
-            instantiatedTypes = instantiatedTypes.toSortedSet(),
-            callEdges = if (recordGraphDetails) callEdges.mapValues { it.value.toSet() } else emptyMap(),
+            instantiatedTypes = if (sortVisitedMethods) instantiatedTypes.toSortedSet() else instantiatedTypes,
+            callEdges = if (recordGraphDetails) callEdges else emptyMap(),
             proxyTuples = proxyTuples,
             lambdaHosts = lambdaHosts,
             effects = effects,
-            methodEffects = methodEffects.mapValues { it.value.toSet() },
+            methodEffects = methodEffects,
             escapeFindings = escapeFindings,
             witnessParents = witnessParents,
             rawSinkSites = rawSinkSites,
@@ -152,7 +156,7 @@ internal class RtaPassRunner(
         caller: MethodSignature?,
     ) {
         initializeClass(sig.owner, caller)
-        if (recordGraphDetails && caller != null && caller != sig) {
+        if (caller != null && caller != sig && shouldRecordCallEdge(sig)) {
             callEdges.computeIfAbsent(caller) { LinkedHashSet() }.add(sig)
         }
         if (visited.add(sig)) {

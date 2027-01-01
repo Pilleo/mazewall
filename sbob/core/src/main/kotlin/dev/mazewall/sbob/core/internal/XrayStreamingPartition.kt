@@ -79,7 +79,9 @@ internal object XrayStreamingPartition {
             return
         }
         val entrySize = bytes.size.toLong()
-        if (slice != null && partition.inlineClassBytes + entrySize > DiskBackedClassByteMap.INLINE_CLASS_BYTES_THRESHOLD) {
+        val exceedsPerUnit = partition.inlineClassBytes + entrySize > DiskBackedClassByteMap.INLINE_CLASS_BYTES_THRESHOLD
+        val exceedsAggregate = ctx.totalInlineClassBytes + partition.inlineClassBytes + entrySize > ctx.budgets.maxAggregateInlineClassBytes
+        if (slice != null && (exceedsPerUnit || exceedsAggregate)) {
             partition.spilledClasses = true
             partition.classBytes.clear()
             partition.inlineClassBytes = 0L

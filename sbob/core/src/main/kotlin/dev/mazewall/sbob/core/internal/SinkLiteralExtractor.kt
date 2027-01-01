@@ -152,14 +152,23 @@ internal object SinkLiteralExtractor {
         elements: List<CodeElement>,
         callIndex: Int,
     ): StaticHoleArgument {
+        val isNet = isNetworkSink(callee)
+        val isFs = !isNet && callee.owner in fsOwners
+        val isExec =
+            !isNet &&
+                !isFs &&
+                callee.owner == "java/lang/Runtime" &&
+                callee.name == "exec" &&
+                callee.descriptor == RUNTIME_EXEC_STRING_DESC
+        if (!isNet && !isFs && !isExec) {
+            return StaticHoleArgument.Unresolved
+        }
         val jumpTargets = BytecodeLookupHelpers.collectJumpTargets(elements)
         val literal =
             when {
-                isNetworkSink(callee) -> extractNetworkLiteral(callee, elements, callIndex, jumpTargets)
-                callee.owner in fsOwners -> extractFsLiteral(callee, elements, callIndex, jumpTargets)
-                callee.owner == "java/lang/Runtime" && callee.name == "exec" && callee.descriptor == RUNTIME_EXEC_STRING_DESC ->
-                    extractImmediateString(elements, callIndex, jumpTargets)
-                else -> null
+                isNet -> extractNetworkLiteral(callee, elements, callIndex, jumpTargets)
+                isFs -> extractFsLiteral(callee, elements, callIndex, jumpTargets)
+                else -> extractImmediateString(elements, callIndex, jumpTargets)
             }
         return if (literal != null) StaticHoleArgument.StaticLiteral(literal) else StaticHoleArgument.Unresolved
     }

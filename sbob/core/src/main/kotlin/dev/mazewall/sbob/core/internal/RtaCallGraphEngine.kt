@@ -344,6 +344,7 @@ internal object RtaCallGraphEngine {
         hierarchy: HierarchyIndex = HierarchyIndex(universe, jdkIndex, sinkCatalog),
         recordGraphDetails: Boolean = true,
         sortVisitedMethods: Boolean = true,
+        callEdgeCalleeFilter: ((MethodSignature) -> Boolean)? = null,
     ): AnalysisOutcome {
         val ctx =
             RtaPassContext(
@@ -357,6 +358,7 @@ internal object RtaCallGraphEngine {
                 librarySummaries = LibraryCapabilityResolver.ResolvedLibrarySummaries.EMPTY,
                 disableBuiltinSuppressions = true,
                 sinkCatalog = sinkCatalog,
+                callEdgeCalleeFilter = callEdgeCalleeFilter,
             )
         val runner =
             RtaPassRunner(
@@ -410,12 +412,13 @@ internal object RtaCallGraphEngine {
         universe: ClasspathUniverse,
         jdkIndex: JdkRuntimeIndex,
         recordGraphDetails: Boolean = true,
+        callEdgeCalleeFilter: ((MethodSignature) -> Boolean)? = null,
     ): RtaPassOutput? {
         val clinitRoots = sortedSetOf<MethodSignature>()
         for (cls in universe.allClassNames) {
-            hierarchy
-                .methodSignaturesForClass(cls)
-                .filterTo(clinitRoots) { it.name == "<clinit>" && it.descriptor == "()V" }
+            if (hierarchy.hasMethod(cls, "<clinit>", "()V")) {
+                clinitRoots.add(MethodSignature(cls, "<clinit>", "()V"))
+            }
         }
         if (clinitRoots.isEmpty()) return null
         val ctx =
@@ -430,6 +433,7 @@ internal object RtaCallGraphEngine {
                 librarySummaries = LibraryCapabilityResolver.ResolvedLibrarySummaries.EMPTY,
                 disableBuiltinSuppressions = true,
                 sinkCatalog = hierarchy.sinkCatalog,
+                callEdgeCalleeFilter = callEdgeCalleeFilter,
             )
         return RtaPassRunner(
             ctx = ctx,
