@@ -80,7 +80,7 @@ Existing observability ceilings remain unchanged: futex waits omit stacks, `io_u
 
 ## Using `KernelHound` as a Security-Vulnerability Oracle
 
-> **Updated (`last_verified: 2027-01-01`):** `TestProfiler` has graduated to `dev.mazewall:kernelhound` (`KernelHound`). Tiers 5–9 results live in [Tier 5](oss-bug-hunt-findings-tier5.md), [Tier 6](oss-bug-hunt-findings-tier6.md), [Tier 7](oss-bug-hunt-findings-tier7.md), [Tier 8](oss-bug-hunt-findings-tier8.md), and [Tier 9](oss-bug-hunt-findings-tier9.md).
+> **Updated (`last_verified: 2027-01-01`):** `TestProfiler` has graduated to `dev.mazewall:kernelhound` (`KernelHound`). Tiers 5–10 results live in [Tier 5](oss-bug-hunt-findings-tier5.md), [Tier 6](oss-bug-hunt-findings-tier6.md), [Tier 7](oss-bug-hunt-findings-tier7.md), [Tier 8](oss-bug-hunt-findings-tier8.md), [Tier 9](oss-bug-hunt-findings-tier9.md), and [Tier 10](oss-bug-hunt-findings-tier10.md).
 
 `KernelHound` is **not** a memory-corruption fuzzer (use AFL++/Jazzer/ASan for that) or a static taint engine. Its practical security niche is acting as a **kernel-level Security Oracle** around adversarial inputs, tests, or fuzz harnesses — catching real OS-boundary exploit effects that bytecode agents and mocks miss:
 
@@ -90,10 +90,17 @@ Existing observability ceilings remain unchanged: futex waits omit stacks, `io_u
 4. **Cross-Tenant State Bleed & DoS Oracle:** Combine `withBarrierControl`, `forbidConcurrentFdSharing(true)`, `forbidFdLeaks(true)`, `forbidOrphanedAsyncIo(true)`, and `withFault(ENOSPC/EIO/ECONNRESET/EPIPE)` to catch dirty pooled connections surviving cancellation, concurrent FD sharing, permanent FD leaks, and silent corruption.
 5. **Static Pre-Screening Oracle (`:sbob:core` X-Ray):** Run `DependencyXrayScanner` first to highlight `ENV_AND_NET_EXFIL_PAIR`, `ENV_AND_EXEC_PAIR`, `CLINIT_OS_SINK`, `SHADED_OR_UNIDENTIFIED_ARTIFACT`, and `NATIVE_OR_FFI_CODE` JARs so dynamic `KernelHound` probes focus on the highest-risk surfaces.
 
-### Honest Tiers 3–9 Security / CWE Summary (Auth, SSRF, Archive, Availability & Isolation Bugs)
+*Harness hygiene lesson (Tier 10):* Close in-JVM mock-server sockets before exiting `assertIoBoundary` (and stall only targeted request counts) so server-owned sockets do not appear as client `FD_LEAK_DETECTED` false positives; likewise, rely on `FORBID_DISK_WRITE` byte writes rather than raw `openat(O_CREAT)` operands alone when testing pre-existing dangling symlinks (documented in [`IoBoundarySpec.kt`](../../../kernelhound/src/main/kotlin/dev/mazewall/kernelhound/api/IoBoundarySpec.kt#L198-L202)).
+
+### Honest Tiers 3–10 Security / CWE Summary (Auth, SSRF, Archive, Availability & Isolation Bugs)
 
 | Finding | CWE Class | Security / Operational Impact |
 | --- | --- | --- |
+| `swagger-parser:2.1.49` (Tier 10, `#2439` / `#2441` `OPEN`) | CWE-918 | `safelyResolveURL` / `PermittedUrlsChecker` is bypassed by HTTP `302` redirects on OAS3 (`RemoteUrl.urlToString` checks `i > 0` only and omits `setInstanceFollowRedirects(false)` on non-`TRUST_ALL` connections) and skipped on Swagger 2.0 remote `$ref`s |
+| `xalan:2.7.3` (Tier 10, unfiled on GitHub), `dom4j:2.2.0` (`#201` `OPEN`), `jdom2:2.0.6.1` (default) | CWE-918 / CWE-200 / CWE-22 / CWE-611 / CWE-94 | Default `TransformerFactoryImpl`, `new SAXReader()`, and `SAXBuilder()` expose SSRF, LFI, XXE (plus arbitrary write and Java extension RCE on Xalan); Xalan `FEATURE_SECURE_PROCESSING=true` still allows `document()` SSRF and `file://` LFI |
+| `jarchivelib:1.2.0`, `commons-io:2.22.0`, `logback:1.6.10` (Tier 10, `#1087` `OPEN`) | CWE-22 / CWE-59 / CWE-775 | `jarchivelib` allows Zip-Slip, Tar-Slip, and dangling-symlink writes; `commons-io` `writeStringToFile`/`copyDirectory` and `logback` `FileAppender` follow symlinks; `logback` leaks the open FD when an encoder footer throws |
+| `redisson:4.9.0` (`#6467` `OPEN`), `maven-shared-utils:3.5.0` (unfiled on GitHub), `paho:1.2.5` (`#399`/`#850` `OPEN`), `zookeeper:3.10.0` (unfiled on GitHub), `fabric8:8.0.0` (unfiled on GitHub) (Tier 10) | CWE-833 / CWE-404 / CWE-400 / CWE-775 | `redisson` deadlocks event loop on `onDisconnect` → `shutdown()`; `maven-shared-utils` orphans grandchildren/`SIGTERM`-ignoring children; `paho` leaks FDs and non-daemon `MQTT Con` threads; `zookeeper` `close(1000)` blocks `2.8–4.9 s`; `fabric8` `Vertx5HttpClient.doClose()` discards close `Future`s |
+| `mysql-connector-j:26.10.0` (Tier 10, opt-in) | CWE-73 / CWE-200 | Default `allowLoadLocalInfile=false` fails closed; opt-in `true` permits server-driven arbitrary local file exfiltration |
 | `ant:1.10.18` (Tier 9, unfiled on GitHub) & `junrar:8.1.2` (Tier 9, `junrar/junrar#344` `OPEN`) | CWE-59 / CWE-22 | Pre-existing dangling leaf symlink bypasses `FileUtils.isLeadingPath` (`Expand`/`Untar`) and `LocalFolderExtractor.refuseWriteThroughSymlink`, creating arbitrary files outside the extraction directory |
 | `Saxon-HE:13.1` (Tier 9, documented default) | CWE-918 / CWE-200 / CWE-22 / CWE-611 | Default `Processor(false)` enables HTTP SSRF, `file://` LFI, `xsl:result-document` writes outside scratch, and external DTD fetch unless `ResourceResolver` is restricted |
 | `ant:1.10.18` `ExecuteWatchdog` (Tier 9, unfiled on GitHub) & `async-http-client:3.0.15` (Tier 9, related `#1412` `OPEN`) & `angus-mail:2.0.5` (Tier 9, default) | CWE-404 / CWE-400 | `ExecuteWatchdog` orphans spawned grandchildren past timeout (`rc=143`); `async-http-client` `close()` returns with 4 non-daemon Netty threads alive during `PT2S` quiet period; `angus-mail` defaults to infinite connect/read timeouts |
