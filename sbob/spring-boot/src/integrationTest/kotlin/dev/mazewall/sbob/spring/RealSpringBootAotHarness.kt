@@ -215,17 +215,15 @@ internal object RealSpringBootAotHarness {
         )
     }
 
-    fun buildAndSealFatJar(
+    fun buildUnsealedFatJar(
         tmp: Path,
         appLibs: List<Path>,
         javaSources: Map<String, String>,
         mainClass: String,
         appName: String,
         aotArgs: List<String>,
-        options: GeneratorOptions,
-        sealedJarName: String = "$appName-sealed.jar",
         extraResources: Map<String, String> = emptyMap(),
-    ): SealedBuild {
+    ): Path {
         val srcDir = Files.createDirectories(tmp.resolve("app-src"))
         val classesDir = Files.createDirectories(tmp.resolve("app-classes"))
         val sources = javaSources.map { (rel, content) -> writeJava(srcDir, rel, content) }
@@ -246,11 +244,45 @@ internal object RealSpringBootAotHarness {
                 callback.library(Library(lib.toFile(), LibraryScope.RUNTIME))
             }
         }
+        return unsealedJar
+    }
 
-        val sealedJar = tmp.resolve(sealedJarName)
+    fun sealUnsealedFatJar(
+        unsealedJar: Path,
+        sealedJar: Path,
+        options: GeneratorOptions,
+    ): SealedBuild {
         val result = JarSealer.sealFatJar(inputJar = unsealedJar, outputJar = sealedJar, options = options)
         val verified = SealVerifier.loadVerifiedFatJar(sealedJar)
         return SealedBuild(sealedJar, verified, result.callGraph.reachableClasses, result.canonicalContentSha256)
+    }
+
+    fun buildAndSealFatJar(
+        tmp: Path,
+        appLibs: List<Path>,
+        javaSources: Map<String, String>,
+        mainClass: String,
+        appName: String,
+        aotArgs: List<String>,
+        options: GeneratorOptions,
+        sealedJarName: String = "$appName-sealed.jar",
+        extraResources: Map<String, String> = emptyMap(),
+    ): SealedBuild {
+        val unsealedJar =
+            buildUnsealedFatJar(
+                tmp = tmp,
+                appLibs = appLibs,
+                javaSources = javaSources,
+                mainClass = mainClass,
+                appName = appName,
+                aotArgs = aotArgs,
+                extraResources = extraResources,
+            )
+        return sealUnsealedFatJar(
+            unsealedJar = unsealedJar,
+            sealedJar = tmp.resolve(sealedJarName),
+            options = options,
+        )
     }
 
     fun verifyCommonProfileInvariants(

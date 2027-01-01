@@ -40,17 +40,28 @@ class MasterCachePrunerTest {
 
         val container =
             MasterCachePruner.classifyMasterCacheKey(
-                "container-gradle-build-cache-v2-Linux-X64-$k1-$hash64a-$hash64b-$sha40",
+                "container-gradle-build-cache-v3-Linux-X64-$hash64a-$hash64b-$sha40",
             )
         assertTrue(container is CacheFamily.Partitioned)
-        assertEquals("Linux-X64-$k1", (container as CacheFamily.Partitioned).bucketKey)
+        assertEquals("Linux-X64", (container as CacheFamily.Partitioned).bucketKey)
 
         val confined =
             MasterCachePruner.classifyMasterCacheKey(
-                "confined-task-outputs-v3-Linux-X64-sha256:$hash64a-$k1-$hash64b-$sha40",
+                "confined-task-outputs-v4-Linux-X64-sha256:$hash64a-$hash64b-$sha40",
             )
         assertTrue(confined is CacheFamily.Partitioned)
-        assertEquals("Linux-X64-sha256:$hash64a-$k1", (confined as CacheFamily.Partitioned).bucketKey)
+        assertEquals("Linux-X64-sha256:$hash64a", (confined as CacheFamily.Partitioned).bucketKey)
+
+        assertTrue(
+            MasterCachePruner.classifyMasterCacheKey(
+                "container-gradle-build-cache-v2-Linux-X64-$k1-$hash64a-$hash64b-$sha40",
+            ) is CacheFamily.Retired,
+        )
+        assertTrue(
+            MasterCachePruner.classifyMasterCacheKey(
+                "confined-task-outputs-v3-Linux-X64-sha256:$hash64a-$k1-$hash64b-$sha40",
+            ) is CacheFamily.Retired,
+        )
 
         assertEquals(2, MasterCachePruner.opaqueMinKeep("gradle-build-cache-v2"))
         assertEquals(2, MasterCachePruner.opaqueMinKeep("gradle-transforms-v2"))
@@ -131,10 +142,10 @@ class MasterCachePrunerTest {
 
         val caches =
             listOf(
-                // Container caches across 2 kernels + superseded old SHA
-                entry(1L, "container-gradle-build-cache-v2-Linux-X64-$k1-$h1-$h2-$shaOld", 400_000_000L, createdHoursAgo = 12, accessedHoursAgo = 8),
-                entry(2L, "container-gradle-build-cache-v2-Linux-X64-$k1-$h1-$h2-$shaNew", 410_000_000L, createdHoursAgo = 3, accessedHoursAgo = 3),
-                entry(3L, "container-gradle-build-cache-v2-Linux-X64-$k2-$h1-$h2-$shaNew", 405_000_000L, createdHoursAgo = 4, accessedHoursAgo = 4),
+                // Container caches across 2 OS/arch buckets + superseded old SHA
+                entry(1L, "container-gradle-build-cache-v3-Linux-X64-$h1-$h2-$shaOld", 400_000_000L, createdHoursAgo = 12, accessedHoursAgo = 8),
+                entry(2L, "container-gradle-build-cache-v3-Linux-X64-$h1-$h2-$shaNew", 410_000_000L, createdHoursAgo = 3, accessedHoursAgo = 3),
+                entry(3L, "container-gradle-build-cache-v3-Linux-ARM64-$h1-$h2-$shaNew", 405_000_000L, createdHoursAgo = 4, accessedHoursAgo = 4),
                 // 3 separate gradle-home-v2 jobs + old superseded core-quality (grace window uses createdAt)
                 entry(4L, "gradle-home-v2|Linux-X64|core-quality[b8a35c2f917259958c9abe8f2ff1b5ff]-$shaOld", 18_000_000L, createdHoursAgo = 20, accessedHoursAgo = 10).copy(
                     lastAccessedAt = now.minusSeconds(5L * 60L), // recent restore-keys hit must not immunize old createdAt
@@ -146,9 +157,9 @@ class MasterCachePrunerTest {
                 entry(6L, "gradle-home-v2|Linux-X64|core-quality[b8a35c2f917259958c9abe8f2ff1b5ff]-$shaNew", 18_000_000L, createdHoursAgo = 0, accessedHoursAgo = 0),
                 entry(7L, "gradle-home-v2|Linux-X64|integrations-and-consumers[b8a35c2f917259958c9abe8f2ff1b5ff]-$shaOld", 21_000_000L, createdHoursAgo = 15, accessedHoursAgo = 12),
                 entry(8L, "gradle-home-v2|Linux-X64|mutation-tests[b8a35c2f917259958c9abe8f2ff1b5ff]-$shaOld", 18_000_000L, createdHoursAgo = 15, accessedHoursAgo = 12),
-                // Confined outputs across 2 kernels + tie on created_at broken by id
-                entry(9L, "confined-task-outputs-v3-Linux-X64-$img-$k1-$h1-$shaOld", 137_000_000L, createdHoursAgo = 10, accessedHoursAgo = 10),
-                entry(10L, "confined-task-outputs-v3-Linux-X64-$img-$k1-$h1-$shaNew", 142_000_000L, createdHoursAgo = 10, accessedHoursAgo = 10),
+                // Confined outputs with tie on created_at broken by id + retired v3 key
+                entry(9L, "confined-task-outputs-v4-Linux-X64-$img-$h1-$shaOld", 137_000_000L, createdHoursAgo = 10, accessedHoursAgo = 10),
+                entry(10L, "confined-task-outputs-v4-Linux-X64-$img-$h1-$shaNew", 142_000_000L, createdHoursAgo = 10, accessedHoursAgo = 10),
                 entry(11L, "confined-task-outputs-v3-Linux-X64-$img-$k2-$h1-$shaNew", 140_000_000L, createdHoursAgo = 6, accessedHoursAgo = 6),
                 // Non-default ref cache must NEVER be deleted
                 entry(12L, "gradle-home-v2|Linux-X64|core-quality[b8a35c2f917259958c9abe8f2ff1b5ff]-$shaOld", 18_000_000L, createdHoursAgo = 50, accessedHoursAgo = 50, ref = "refs/pull/42/merge"),
@@ -170,7 +181,7 @@ class MasterCachePrunerTest {
         assertTrue(byId.getValue(8L).delete) // retires frozen read-only mutation-tests bucket
         assertTrue(byId.getValue(9L).delete) // lower id lost tie
         assertFalse(byId.getValue(10L).delete) // higher id won tie
-        assertFalse(byId.getValue(11L).delete)
+        assertTrue(byId.getValue(11L).delete) // retired v3 key evicted after grace
         assertFalse(12L in byId) // non-default ref untouched
         assertFalse(byId.getValue(13L).delete)
         assertEquals(listOf("unknown-v1-cache-key"), plan.unclassifiedKeys)
@@ -490,8 +501,8 @@ class MasterCachePrunerTest {
         val h2 = "4".repeat(64)
         val sampleCaches =
             listOf(
-                entry(1L, "container-gradle-build-cache-v2-Linux-X64-$k1-$h1-$h2-$shaOld", 400_000_000L),
-                entry(2L, "container-gradle-build-cache-v2-Linux-X64-$k1-$h1-$h2-$shaNew", 400_000_000L, createdHoursAgo = 1, accessedHoursAgo = 1),
+                entry(1L, "container-gradle-build-cache-v3-Linux-X64-$h1-$h2-$shaOld", 400_000_000L),
+                entry(2L, "container-gradle-build-cache-v3-Linux-X64-$h1-$h2-$shaNew", 400_000_000L, createdHoursAgo = 1, accessedHoursAgo = 1),
             )
 
         val deletedIds = mutableListOf<Long>()
@@ -589,19 +600,19 @@ class MasterCachePrunerTest {
         // Bucket k2 has idx=1 at 10m createdAt -> spared by 20m burst grace.
         val bigCaches =
             listOf(
-                entry(1L, "container-gradle-build-cache-v2-Linux-X64-$k1-$h1-$h2-$shaOld", 2_000_000_000L).copy(
+                entry(1L, "container-gradle-build-cache-v3-Linux-X64-$h1-$h2-$shaOld", 2_000_000_000L).copy(
                     createdAt = now.minusSeconds(25L * 60L),
                     lastAccessedAt = now.minusSeconds(5L * 60L),
                 ),
-                entry(2L, "container-gradle-build-cache-v2-Linux-X64-$k1-$h1-$h2-$shaNew", 2_000_000_000L).copy(
+                entry(2L, "container-gradle-build-cache-v3-Linux-X64-$h1-$h2-$shaNew", 2_000_000_000L).copy(
                     createdAt = now.minusSeconds(2L * 60L),
                     lastAccessedAt = now.minusSeconds(2L * 60L),
                 ),
-                entry(3L, "container-gradle-build-cache-v2-Linux-X64-$k2-$h1-$h2-$shaOld", 2_000_000_000L).copy(
+                entry(3L, "container-gradle-build-cache-v3-Linux-ARM64-$h1-$h2-$shaOld", 2_000_000_000L).copy(
                     createdAt = now.minusSeconds(10L * 60L),
                     lastAccessedAt = now.minusSeconds(10L * 60L),
                 ),
-                entry(4L, "container-gradle-build-cache-v2-Linux-X64-$k2-$h1-$h2-$shaNew", 2_000_000_000L).copy(
+                entry(4L, "container-gradle-build-cache-v3-Linux-ARM64-$h1-$h2-$shaNew", 2_000_000_000L).copy(
                     createdAt = now.minusSeconds(2L * 60L),
                     lastAccessedAt = now.minusSeconds(2L * 60L),
                 ),
@@ -668,11 +679,11 @@ class MasterCachePrunerTest {
         val h2 = "4".repeat(64)
         val caches =
             listOf(
-                entry(1L, "container-gradle-build-cache-v2-Linux-X64-$k1-$h1-$h2-$shaOld", 400_000_000L).copy(
+                entry(1L, "container-gradle-build-cache-v3-Linux-X64-$h1-$h2-$shaOld", 400_000_000L).copy(
                     createdAt = now.minusSeconds(5L * 60L),
                     lastAccessedAt = now.minusSeconds(5L * 60L),
                 ),
-                entry(2L, "container-gradle-build-cache-v2-Linux-X64-$k1-$h1-$h2-$shaNew", 400_000_000L).copy(
+                entry(2L, "container-gradle-build-cache-v3-Linux-X64-$h1-$h2-$shaNew", 400_000_000L).copy(
                     createdAt = now.minusSeconds(1L * 60L),
                     lastAccessedAt = now.minusSeconds(1L * 60L),
                 ),
