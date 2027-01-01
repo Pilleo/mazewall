@@ -6,6 +6,7 @@ import dev.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import dev.mazewall.ffi.NativeConstants
 import dev.mazewall.ffi.memory.ManagedSegment
 import dev.mazewall.ffi.memory.NativeArena
+import dev.mazewall.ffi.memory.SharedSegment
 import dev.mazewall.ffi.memory.readInt
 import dev.mazewall.ffi.memory.readLongAcquire
 import dev.mazewall.ffi.memory.writeInt
@@ -29,8 +30,6 @@ import dev.mazewall.seccomp.BpfProgram
 import dev.mazewall.seccomp.BpfStatus
 import java.io.File
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
@@ -53,25 +52,173 @@ internal object TwoStepTsyncInstaller {
     internal const val ERRNO_SLOT_OFFSET: Long = 8L
     internal const val GATE_WORD_OFFSET: Long = 12L
 
-    internal const val TSYNC_CMD_WAIT: Int = 0
-    internal const val TSYNC_CMD_PROCEED: Int = 1
-    internal const val TSYNC_CMD_ABORT: Int = 2
+    internal const val PREWARM_GATE_C2_ITERS: Int = 15_000
+    internal const val MIN_C2_TIER4_ITERS: Int = 10_000
     internal const val TSYNC_OUTCOME_OK: Long = 0L
 
     private const val SHARED_ARENA_BYTES: Long = HANDSHAKE_SEGMENT_BYTES * 2L
     private const val ALIGN_8: Long = 8L
     private const val PREWARM_SOCKET_ITERS: Int = 50
     private const val PREWARM_POST_STEP1_ITERS: Int = 300
-    private const val PREWARM_GATE_C2_ITERS: Int = 15_000
     private const val SECCOMP_NOTIFY_LINK_TARGET: String = "anon_inode:seccomp notify"
     private const val LINK_BUF_BYTES: Long = 256L
 
+    internal enum class HandshakeCommand {
+        WAIT,
+        PROCEED,
+        ABORT,
+    }
+
+    internal sealed interface PreStep1Phase {
+        data object Prewarming : PreStep1Phase
+
+        data object PrewarmDone : PreStep1Phase
+
+        data object SnapshotTaken : PreStep1Phase
+
+        data object Aborted : PreStep1Phase
+    }
+
+    internal sealed interface HandshakeSlot {
+        val segment: ManagedSegment
+    }
+
+    internal sealed interface PrewarmSlot {
+        val segment: ManagedSegment
+    }
+
+    private class HandshakeSlotImpl(
+        override val segment: SharedSegment,
+    ) : HandshakeSlot
+
+    private class PrewarmSlotImpl(
+        override val segment: SharedSegment,
+    ) : PrewarmSlot
+
+    internal class HandshakeBuffers private constructor(
+        val handshake: HandshakeSlot,
+        val prewarm: PrewarmSlot,
+    ) {
+        companion object {
+            fun allocate(arena: NativeArena): HandshakeBuffers {
+                val sharedBuf = arena.allocate(SHARED_ARENA_BYTES, ALIGN_8)
+                return fromSegments(
+                    sharedBuf.asSlice(0L, HANDSHAKE_SEGMENT_BYTES),
+                    sharedBuf.asSlice(HANDSHAKE_SEGMENT_BYTES, HANDSHAKE_SEGMENT_BYTES),
+                )
+            }
+
+            fun fromSegments(
+                handshake: ManagedSegment,
+                prewarm: ManagedSegment,
+            ): HandshakeBuffers {
+                require(handshake is SharedSegment) { "Handshake segment must be a SharedSegment" }
+                require(prewarm is SharedSegment) { "Prewarm segment must be a SharedSegment" }
+                val hSize = handshake.byteSize()
+                val pSize = prewarm.byteSize()
+                require(hSize >= HANDSHAKE_SEGMENT_BYTES) {
+                    "Handshake segment too small: $hSize < $HANDSHAKE_SEGMENT_BYTES"
+                }
+                require(pSize >= HANDSHAKE_SEGMENT_BYTES) {
+                    "Prewarm segment too small: $pSize < $HANDSHAKE_SEGMENT_BYTES"
+                }
+                val hStart = handshake.address()
+                val pStart = prewarm.address()
+                require(hStart != 0L && pStart != 0L) {
+                    "Handshake and prewarm segment addresses must be non-null"
+                }
+                val alignMask = ALIGN_8 - 1L
+                require((hStart and alignMask) == 0L && (pStart and alignMask) == 0L) {
+                    "Handshake and prewarm segments must be 8-byte aligned"
+                }
+                val cmp = java.lang.Long.compareUnsigned(hStart, pStart)
+                require(
+                    (cmp < 0 && java.lang.Long.compareUnsigned(pStart - hStart, hSize) >= 0) ||
+                        (cmp > 0 && java.lang.Long.compareUnsigned(hStart - pStart, pSize) >= 0),
+                ) {
+                    "Handshake and prewarm native segments must be disjoint"
+                }
+                return HandshakeBuffers(HandshakeSlotImpl(handshake), PrewarmSlotImpl(prewarm))
+            }
+        }
+    }
+
     internal class TsyncHandshakeState {
-        val prewarmDone: AtomicBoolean = AtomicBoolean(false)
-        val snapshotTaken: AtomicBoolean = AtomicBoolean(false)
-        val command: AtomicInteger = AtomicInteger(TSYNC_CMD_WAIT)
+        private val phaseRef: AtomicReference<PreStep1Phase> = AtomicReference(PreStep1Phase.Prewarming)
+        private val commandRef: AtomicReference<HandshakeCommand> = AtomicReference(HandshakeCommand.WAIT)
         val tsyncOutcome: AtomicLong = AtomicLong(Long.MIN_VALUE)
         val failure: AtomicReference<Throwable?> = AtomicReference(null)
+
+        val phase: PreStep1Phase
+            get() = phaseRef.get()
+
+        val command: HandshakeCommand
+            get() = commandRef.get()
+
+        fun markPrewarmDone() {
+            while (true) {
+                when (val cur = phaseRef.get()) {
+                    PreStep1Phase.Prewarming ->
+                        if (phaseRef.compareAndSet(cur, PreStep1Phase.PrewarmDone)) return
+                    PreStep1Phase.Aborted -> return
+                    PreStep1Phase.PrewarmDone,
+                    PreStep1Phase.SnapshotTaken,
+                    -> error("Invalid PreStep1Phase transition: $cur -> PrewarmDone")
+                }
+            }
+        }
+
+        fun markSnapshotTaken() {
+            while (true) {
+                when (val cur = phaseRef.get()) {
+                    PreStep1Phase.PrewarmDone ->
+                        if (phaseRef.compareAndSet(cur, PreStep1Phase.SnapshotTaken)) return
+                    PreStep1Phase.Aborted -> return
+                    PreStep1Phase.Prewarming ->
+                        error("Cannot snapshot /proc/self/fd before prewarm finishes")
+                    PreStep1Phase.SnapshotTaken ->
+                        error("Invalid PreStep1Phase transition: $cur -> SnapshotTaken")
+                }
+            }
+        }
+
+        fun transitionCommand(next: HandshakeCommand): Boolean {
+            require(next != HandshakeCommand.WAIT) { "Cannot transition handshake command back to WAIT" }
+            return when (next) {
+                HandshakeCommand.PROCEED -> transitionToProceed()
+                HandshakeCommand.ABORT -> transitionToAbort()
+                HandshakeCommand.WAIT -> error("unreachable")
+            }
+        }
+
+        private fun transitionToProceed(): Boolean {
+            while (true) {
+                when (val cur = commandRef.get()) {
+                    HandshakeCommand.WAIT ->
+                        if (commandRef.compareAndSet(cur, HandshakeCommand.PROCEED)) return true
+                    HandshakeCommand.PROCEED -> return true
+                    HandshakeCommand.ABORT ->
+                        error("Cannot transition handshake command from ABORT to PROCEED")
+                }
+            }
+        }
+
+        private fun transitionToAbort(): Boolean {
+            while (true) {
+                when (val cur = commandRef.get()) {
+                    HandshakeCommand.WAIT ->
+                        if (commandRef.compareAndSet(cur, HandshakeCommand.ABORT)) {
+                            phaseRef.set(PreStep1Phase.Aborted)
+                            return true
+                        }
+                    HandshakeCommand.ABORT -> {
+                        phaseRef.set(PreStep1Phase.Aborted)
+                        return true
+                    }
+                    HandshakeCommand.PROCEED -> return false
+                }
+            }
+        }
     }
 
     private sealed interface Step1Outcome {
@@ -111,9 +258,9 @@ internal object TwoStepTsyncInstaller {
         val seccompNotifFdSnapshot: () -> Set<Int>,
         val step1FastSpinMs: Long = STEP1_FAST_SPIN_MS,
         val handshakeTimeoutMs: Long = HANDSHAKE_TIMEOUT_MS,
-        val installerBody: ((ManagedSegment, TsyncHandshakeState, BpfProgram<BpfStatus.Verified>, BpfProgram<BpfStatus.Verified>) -> Unit)? = null,
+        val installerBody: ((HandshakeSlot, TsyncHandshakeState, BpfProgram<BpfStatus.Verified>, BpfProgram<BpfStatus.Verified>) -> Unit)? = null,
         val transferAndAck: (FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>, TsyncHandshakeState) -> Unit,
-        val wakeGate: (ManagedSegment, TsyncHandshakeState, Int) -> Unit,
+        val wakeGate: (HandshakeSlot, TsyncHandshakeState, HandshakeCommand) -> Unit,
     )
 
     internal fun runHandshakeCoordinator(
@@ -127,8 +274,8 @@ internal object TwoStepTsyncInstaller {
             HandshakeHooks(
                 seccompNotifFdSnapshot = { snapshotSeccompNotifFds(native) },
                 transferAndAck = { listenerFd, handshake -> transferListenerAndAwaitAck(native, clientFd, listenerFd, handshake) },
-                wakeGate = { handshakeSegment, handshake, cmd ->
-                    wakeHandshakeGate(native, Syscall.FUTEX.numberFor(arch).toLong(), handshake, handshakeSegment, cmd)
+                wakeGate = { handshakeSlot, handshake, cmd ->
+                    wakeHandshakeGate(native, Syscall.FUTEX.numberFor(arch).toLong(), handshake, handshakeSlot, cmd)
                 },
             ),
     ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
@@ -140,9 +287,9 @@ internal object TwoStepTsyncInstaller {
         val gateArena = NativeArena.ofShared()
         var installer: Thread? = null
         try {
-            val sharedBuf = gateArena.allocate(SHARED_ARENA_BYTES, ALIGN_8)
-            val handshakeSegment = sharedBuf.asSlice(0L, HANDSHAKE_SEGMENT_BYTES)
-            val prewarmSegment = sharedBuf.asSlice(HANDSHAKE_SEGMENT_BYTES, HANDSHAKE_SEGMENT_BYTES)
+            val buffers = HandshakeBuffers.allocate(gateArena)
+            val handshakeSegment = buffers.handshake.segment
+            val prewarmSegment = buffers.prewarm.segment
             handshakeSegment.writeInt(ERRNO_SLOT_OFFSET, 0)
             handshakeSegment.writeIntRelease(GATE_WORD_OFFSET, TestProfilerBpfFilter.HANDSHAKE_FUTEX_VAL)
             handshakeSegment.writeLongRelease(RESULT_SLOT_OFFSET, Long.MIN_VALUE)
@@ -159,9 +306,9 @@ internal object TwoStepTsyncInstaller {
                     .name("mazewall-test-tsync-installer")
                     .start {
                         if (installerHook != null) {
-                            installerHook(handshakeSegment, handshake, testFilter, dummyAllow)
+                            installerHook(buffers.handshake, handshake, testFilter, dummyAllow)
                         } else {
-                            runTwoStepTsyncInstaller(native, arch, handshake, handshakeSegment, prewarmSegment, testFilter, dummyAllow)
+                            runTwoStepTsyncInstaller(native, arch, handshake, buffers, testFilter, dummyAllow)
                         }
                     }
             installer = startedInstaller
@@ -170,7 +317,7 @@ internal object TwoStepTsyncInstaller {
                 when (
                     val outcome =
                         awaitStep1OrRescue(
-                            handshakeSegment = handshakeSegment,
+                            handshakeSlot = buffers.handshake,
                             handshake = handshake,
                             seccompNotifFdSnapshot = hooks.seccompNotifFdSnapshot,
                             step1FastSpinMs = hooks.step1FastSpinMs,
@@ -185,10 +332,10 @@ internal object TwoStepTsyncInstaller {
                     is Step1Outcome.Rescued -> {
                         val listenerFd = native.raw.adoptSeccompListenerFd(outcome.fd)
                         hooks.transferAndAck(listenerFd, handshake)
-                        awaitPublishedAfterRescue(handshakeSegment, handshake, outcome.fd, hooks.handshakeTimeoutMs)
+                        awaitPublishedAfterRescue(buffers.handshake, handshake, outcome.fd, hooks.handshakeTimeoutMs)
                     }
                 }
-                hooks.wakeGate(handshakeSegment, handshake, TSYNC_CMD_PROCEED)
+                hooks.wakeGate(buffers.handshake, handshake, HandshakeCommand.PROCEED)
                 startedInstaller.join(hooks.handshakeTimeoutMs)
                 if (startedInstaller.isAlive) {
                     firstJoinTimedOut = true
@@ -201,7 +348,7 @@ internal object TwoStepTsyncInstaller {
                 return clientFd
             } finally {
                 try {
-                    if (!committed) hooks.wakeGate(handshakeSegment, handshake, TSYNC_CMD_ABORT)
+                    if (!committed) hooks.wakeGate(buffers.handshake, handshake, HandshakeCommand.ABORT)
                 } finally {
                     if (!firstJoinTimedOut) startedInstaller.join(hooks.handshakeTimeoutMs)
                 }
@@ -243,8 +390,7 @@ internal object TwoStepTsyncInstaller {
         native: NativeEngine,
         arch: Arch,
         handshake: TsyncHandshakeState,
-        handshakeSegment: ManagedSegment,
-        prewarmSegment: ManagedSegment,
+        buffers: HandshakeBuffers,
         testFilter: BpfProgram<BpfStatus.Verified>,
         dummyAllow: BpfProgram<BpfStatus.Verified>,
     ) {
@@ -252,6 +398,7 @@ internal object TwoStepTsyncInstaller {
             check(!Thread.currentThread().isVirtual) {
                 "Two-step TSYNC seccomp installation must execute on a platform thread"
             }
+            val handshakeSegment = buffers.handshake.segment
             NativeArena.ofConfined().use { arena ->
                 val packedTest = with(arena) { native.memory.newSockFProg(testFilter.instructions) }
                 val packedDummy = with(arena) { native.memory.newSockFProg(dummyAllow.instructions) }
@@ -262,16 +409,19 @@ internal object TwoStepTsyncInstaller {
                 val modeArg = NativeArg.LongArg(modeVal)
                 val tsyncArg = NativeArg.LongArg(NativeConstants.SECCOMP_FILTER_FLAG_TSYNC.toLong())
                 val dummyProgArg = NativeArg.MemoryArg(packedDummy)
-                prewarmInstallerThread(native, arch, seccompNr, futexNr, modeArg, newListenerVal, tsyncArg, handshake, prewarmSegment)
-                handshake.prewarmDone.set(true)
-                while (!handshake.snapshotTaken.get() && handshake.command.get() != TSYNC_CMD_ABORT) {
+                prewarmInstallerThread(native, arch, seccompNr, futexNr, modeArg, newListenerVal, tsyncArg, handshake, buffers.prewarm)
+                handshake.markPrewarmDone()
+                while (handshake.phase != PreStep1Phase.SnapshotTaken &&
+                    handshake.phase != PreStep1Phase.Aborted &&
+                    handshake.command != HandshakeCommand.ABORT
+                ) {
                     Thread.sleep(1L)
                 }
-                if (handshake.command.get() != TSYNC_CMD_WAIT) return
+                if (handshake.command != HandshakeCommand.WAIT || handshake.phase == PreStep1Phase.Aborted) return
                 native.process
                     .prctl(PrctlCommand.SetNoNewPrivs(enabled = true))
                     .getOrThrow("prctl(PR_SET_NO_NEW_PRIVS)")
-                if (handshake.command.get() != TSYNC_CMD_WAIT) return
+                if (handshake.command != HandshakeCommand.WAIT || handshake.phase == PreStep1Phase.Aborted) return
                 native.raw.seccompNewListenerAndWaitGate(
                     seccompNr = seccompNr,
                     mode = modeVal,
@@ -284,10 +434,10 @@ internal object TwoStepTsyncInstaller {
                     futexBitset = TestProfilerBpfFilter.HANDSHAKE_FUTEX_BITSET.toLong(),
                 )
                 if (handshakeSegment.readLongAcquire(RESULT_SLOT_OFFSET) < 0L) {
-                    handshake.command.set(TSYNC_CMD_ABORT)
+                    val _ = handshake.transitionCommand(HandshakeCommand.ABORT)
                     return
                 }
-                if (handshake.command.get() == TSYNC_CMD_PROCEED) {
+                if (handshake.command == HandshakeCommand.PROCEED) {
                     handshake.tsyncOutcome.set(runRawTsync(native, seccompNr, modeArg, tsyncArg, dummyProgArg))
                 }
             }
@@ -308,9 +458,10 @@ internal object TwoStepTsyncInstaller {
         newListenerVal: Long,
         tsyncArg: NativeArg.LongArg,
         handshake: TsyncHandshakeState,
-        prewarmSegment: ManagedSegment,
+        prewarmSlot: PrewarmSlot,
     ) {
-        val _ = handshake.command.get()
+        val prewarmSegment = prewarmSlot.segment
+        val _ = handshake.command
         val _ = handshake.tsyncOutcome.get()
         handshake.tsyncOutcome.set(Long.MIN_VALUE)
         val socketNr = arch[Syscall.SOCKET].toLong()
@@ -330,7 +481,7 @@ internal object TwoStepTsyncInstaller {
             val _ = runRawTsync(native, seccompNr, modeArg, tsyncArg, NativeArg.NullArg)
             handshake.tsyncOutcome.set(Long.MIN_VALUE)
         }
-        // Keep prewarmSegment separate from handshakeSegment so host polling never observes prewarm writes.
+        // Keep PrewarmSlot separate from HandshakeSlot so host polling never observes prewarm writes.
         // Run past C2 Tier-4 threshold (~10k) so criticalSyscall3Raw -> writeInt -> writeLongRelease -> rawSyscall6
         // executes straight-line with no C1/interpreter safepoint poll before _thread_in_native futex sleep.
         prewarmSegment.writeIntRelease(GATE_WORD_OFFSET, 0)
@@ -370,11 +521,12 @@ internal object TwoStepTsyncInstaller {
         native: NativeEngine,
         futexNr: Long,
         handshake: TsyncHandshakeState,
-        handshakeSegment: ManagedSegment,
-        command: Int,
+        handshakeSlot: HandshakeSlot,
+        command: HandshakeCommand,
     ) {
-        // Publish command before clearing gateWord (release) so an early/spurious wakeup never observes TSYNC_CMD_WAIT.
-        handshake.command.set(command)
+        val handshakeSegment = handshakeSlot.segment
+        // Publish command before clearing gateWord (release) so an early/spurious wakeup never observes HandshakeCommand.WAIT.
+        val _ = handshake.transitionCommand(command)
         handshakeSegment.writeIntRelease(GATE_WORD_OFFSET, 0)
         val _ =
             native.raw.syscall(
@@ -415,7 +567,7 @@ internal object TwoStepTsyncInstaller {
         onListenerUnavailable: (String) -> Unit,
     ): FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned> {
         if (rawResult < 0L) {
-            handshake.command.set(TSYNC_CMD_ABORT)
+            val _ = handshake.transitionCommand(HandshakeCommand.ABORT)
             if (isListenerUnavailableErrno(errno)) {
                 val msg = formatListenerUnavailableMessage(errno)
                 onListenerUnavailable(msg)
@@ -432,26 +584,28 @@ internal object TwoStepTsyncInstaller {
                 listenerAcquired = true
             }
         } finally {
-            if (!listenerAcquired) handshake.command.set(TSYNC_CMD_ABORT)
+            if (!listenerAcquired) {
+                val _ = handshake.transitionCommand(HandshakeCommand.ABORT)
+            }
         }
     }
 
     private fun awaitStep1OrRescue(
-        handshakeSegment: ManagedSegment,
+        handshakeSlot: HandshakeSlot,
         handshake: TsyncHandshakeState,
         seccompNotifFdSnapshot: () -> Set<Int>,
         step1FastSpinMs: Long,
         handshakeTimeoutMs: Long,
     ): Step1Outcome {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(handshakeTimeoutMs)
-        val earlyPublished = awaitPrewarmReady(handshakeSegment, handshake, deadline)
+        val earlyPublished = awaitPrewarmReady(handshakeSlot, handshake, deadline)
         return if (earlyPublished != null) {
             earlyPublished
         } else {
             val preExistingNotifFds = seccompNotifFdSnapshot()
-            handshake.snapshotTaken.set(true)
+            handshake.markSnapshotTaken()
             awaitStep1AfterSnapshot(
-                handshakeSegment = handshakeSegment,
+                handshakeSlot = handshakeSlot,
                 handshake = handshake,
                 preExistingNotifFds = preExistingNotifFds,
                 seccompNotifFdSnapshot = seccompNotifFdSnapshot,
@@ -462,32 +616,40 @@ internal object TwoStepTsyncInstaller {
     }
 
     private fun awaitPrewarmReady(
-        handshakeSegment: ManagedSegment,
+        handshakeSlot: HandshakeSlot,
         handshake: TsyncHandshakeState,
         deadline: Long,
     ): Step1Outcome.Published? {
+        val handshakeSegment = handshakeSlot.segment
         while (true) {
             handshake.failure.get()?.let { throw IllegalStateException("Step 1 NEW_LISTENER failed", it) }
             val rawResult = handshakeSegment.readLongAcquire(RESULT_SLOT_OFFSET)
             if (rawResult != Long.MIN_VALUE) {
                 return Step1Outcome.Published(rawResult, handshakeSegment.readInt(ERRNO_SLOT_OFFSET))
             }
-            if (handshake.prewarmDone.get()) {
-                return null
+            val currentPhase = handshake.phase
+            when (currentPhase) {
+                PreStep1Phase.Prewarming -> {
+                    check(System.nanoTime() < deadline) { "Timed out waiting for Step 1 installer prewarm" }
+                    Thread.sleep(1L)
+                }
+                PreStep1Phase.PrewarmDone -> return null
+                PreStep1Phase.SnapshotTaken,
+                PreStep1Phase.Aborted,
+                -> error("Unexpected PreStep1Phase while awaiting prewarm: $currentPhase")
             }
-            check(System.nanoTime() < deadline) { "Timed out waiting for Step 1 installer prewarm" }
-            Thread.sleep(1L)
         }
     }
 
     private fun awaitStep1AfterSnapshot(
-        handshakeSegment: ManagedSegment,
+        handshakeSlot: HandshakeSlot,
         handshake: TsyncHandshakeState,
         preExistingNotifFds: Set<Int>,
         seccompNotifFdSnapshot: () -> Set<Int>,
         step1FastSpinMs: Long,
         deadline: Long,
     ): Step1Outcome {
+        val handshakeSegment = handshakeSlot.segment
         val fastSpinUntil = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(step1FastSpinMs)
         while (true) {
             handshake.failure.get()?.let { throw IllegalStateException("Step 1 NEW_LISTENER failed", it) }
@@ -515,11 +677,12 @@ internal object TwoStepTsyncInstaller {
     }
 
     private fun awaitPublishedAfterRescue(
-        handshakeSegment: ManagedSegment,
+        handshakeSlot: HandshakeSlot,
         handshake: TsyncHandshakeState,
         rescuedFd: Int,
         handshakeTimeoutMs: Long,
     ) {
+        val handshakeSegment = handshakeSlot.segment
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(handshakeTimeoutMs)
         while (true) {
             handshake.failure.get()?.let { throw IllegalStateException("Step 1 NEW_LISTENER failed after rescue", it) }
@@ -555,7 +718,7 @@ internal object TwoStepTsyncInstaller {
             committed = true
         } finally {
             if (!committed) {
-                handshake.command.set(TSYNC_CMD_ABORT)
+                val _ = handshake.transitionCommand(HandshakeCommand.ABORT)
                 if (listenerFd.isLiveForIo()) listenerFd.close(native.fileSystem)
             }
         }
