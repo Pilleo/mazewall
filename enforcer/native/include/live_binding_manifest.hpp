@@ -76,6 +76,32 @@ enum class TargetArch {
     return 0u;
 }
 
+[[nodiscard]] constexpr std::string_view expected_library_basename_for_binding(std::uint32_t binding) noexcept {
+    switch (binding) {
+        case kBindingOpen0:
+        case kBindingOpenat0:
+            return "libnio.so";
+        case kBindingFisOpen0:
+        case kBindingFosOpen0:
+        case kBindingRafOpen0:
+            return "libjava.so";
+        default:
+            return {};
+    }
+}
+
+[[nodiscard]] constexpr std::string_view path_basename(std::string_view path) noexcept {
+    const auto slash = path.find_last_of('/');
+    return slash == std::string_view::npos ? path : path.substr(slash + 1);
+}
+
+[[nodiscard]] constexpr bool is_primordial_bind_allowed(
+    std::uint32_t binding,
+    std::string_view dli_fname) noexcept {
+    const auto expected = expected_library_basename_for_binding(binding);
+    return !expected.empty() && !dli_fname.empty() && path_basename(dli_fname) == expected;
+}
+
 [[nodiscard]] constexpr LiveBindingKind binding_kind_for(std::uint32_t binding) noexcept {
     switch (binding) {
         case kBindingOpen0: return LiveBindingKind::unix_open0;

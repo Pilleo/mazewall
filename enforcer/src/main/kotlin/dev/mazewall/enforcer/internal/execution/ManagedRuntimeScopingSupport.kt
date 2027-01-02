@@ -337,6 +337,7 @@ internal fun captureLiveHelperForClaim(
         bootstrap.resources.native,
         parent.ancestry,
         helperCapture,
+        allowWriteTruncate = bootstrap.allowWriteTruncate,
     )
 }
 

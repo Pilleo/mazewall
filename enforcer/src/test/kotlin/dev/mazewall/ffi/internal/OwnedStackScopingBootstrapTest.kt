@@ -175,7 +175,10 @@ internal fun captureSynthetic257(
         resources,
         listOf(entry.declaringClass, boundary.declaringClass),
         listOf(entry, boundary),
-        listOf(listOf(boundary, entry)),
+        listOf(
+            dev.mazewall.ffi.enforcer.internal
+                .LiveCorridorRule(listOf(boundary, entry)),
+        ),
         dev.mazewall.enforcer.api.DefaultStacktraceScopingPolicy,
     )
     val preparation = runtime.admitScopingPreparation()

@@ -357,8 +357,13 @@ class LiveCorridorPlanTest {
                     listOf(openatCorridor),
                 )
             val resolved = LiveCorridorPlanResolver.resolve(LiveCorridorPlan.loadReviewed(plan.toJson(), plan.sha256()), appClass, loader)
-            assertEquals(1, resolved.corridors.size)
-            assertEquals(7, resolved.corridors.single().size)
+            assertEquals(1, resolved.corridorRules.size)
+            assertEquals(
+                7,
+                resolved.corridorRules
+                    .single()
+                    .frames.size,
+            )
             assertTrue(resolved.owners.map { it.name }.containsAll(LiveCorridorPlanResolver.workerTailClassNames()))
         }
     }
@@ -536,9 +541,124 @@ class LiveCorridorPlanTest {
         assertTrue("\"access\"" !in legacyReadJson)
         val legacyDecoded = LiveCorridorPlan.fromJson(legacyReadJson)
         assertEquals(LiveCorridorAccess.READ, legacyDecoded.corridors.single().access)
+        assertTrue(
+            legacyDecoded.corridors
+                .single()
+                .pathPrefixes
+                .isEmpty(),
+        )
         val explicitReadJson = legacyReadJson.replace("\"route\":\"OPEN0\"", "\"route\":\"OPEN0\",\"access\":\"READ\"")
         val explicitDecoded = LiveCorridorPlan.fromJson(explicitReadJson)
         assertEquals(LiveCorridorAccess.READ, explicitDecoded.corridors.single().access)
+    }
+
+    @Test
+    fun `append only route constraints pathPrefixes validation uniqueness and canonical JSON`() {
+        val entry = LiveCorridorFrame("com.example.AppOp", "call", "()Ljava/lang/Object;")
+        val fosAppend =
+            LiveCorridorEntry(
+                LiveCorridorRoute.FOS_OPEN0,
+                listOf(LiveCorridorRoute.FOS_OPEN0.boundaryFrame(), entry),
+                LiveCorridorAccess.APPEND_ONLY,
+                listOf("logs/", "audit.log"),
+            )
+        assertEquals(listOf("audit.log", "logs/"), fosAppend.pathPrefixes)
+        val open0Append =
+            LiveCorridorEntry(
+                LiveCorridorRoute.OPEN0,
+                listOf(LiveCorridorRoute.OPEN0.boundaryFrame(), entry),
+                LiveCorridorAccess.APPEND_ONLY,
+                listOf("events/"),
+            )
+        val openat0Append =
+            LiveCorridorEntry(
+                LiveCorridorRoute.OPENAT0,
+                listOf(LiveCorridorRoute.OPENAT0.boundaryFrame(), entry),
+                LiveCorridorAccess.APPEND_ONLY,
+                listOf("spool/"),
+            )
+
+        // Rejected routes for APPEND_ONLY
+        assertFailsWith<IllegalArgumentException> {
+            LiveCorridorEntry(LiveCorridorRoute.FIS_OPEN0, listOf(LiveCorridorRoute.FIS_OPEN0.boundaryFrame(), entry), LiveCorridorAccess.APPEND_ONLY)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            LiveCorridorEntry(LiveCorridorRoute.RAF_OPEN0, listOf(LiveCorridorRoute.RAF_OPEN0.boundaryFrame(), entry), LiveCorridorAccess.APPEND_ONLY)
+        }
+
+        // Invalid pathPrefixes
+        val invalidPrefixes =
+            listOf(
+                "",
+                "/",
+                "//",
+                "/abs/path",
+                "logs//sub",
+                "logs//",
+                "./logs",
+                "../logs",
+                "logs/../secret",
+                "logs/./a",
+                "logs/\u0000a",
+                "logs\\a",
+                "logs/\na",
+                "logs/\u007fa",
+                "a".repeat(4096),
+            )
+        for (bad in invalidPrefixes) {
+            assertFailsWith<IllegalArgumentException>("Expected rejection for prefix: '$bad'") {
+                LiveCorridorEntry(LiveCorridorRoute.OPEN0, listOf(LiveCorridorRoute.OPEN0.boundaryFrame(), entry), LiveCorridorAccess.READ, listOf(bad))
+            }
+        }
+        // Duplicates & > 64 entries rejected
+        assertFailsWith<IllegalArgumentException> {
+            LiveCorridorEntry(LiveCorridorRoute.OPEN0, listOf(LiveCorridorRoute.OPEN0.boundaryFrame(), entry), LiveCorridorAccess.READ, listOf("logs/", "logs/"))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            LiveCorridorEntry(
+                LiveCorridorRoute.OPEN0,
+                listOf(LiveCorridorRoute.OPEN0.boundaryFrame(), entry),
+                LiveCorridorAccess.READ,
+                (1..65).map { "dir$it/" },
+            )
+        }
+
+        // Uniqueness enforced on (route, frames, access) even with different pathPrefixes
+        val frames = listOf(LiveCorridorRoute.OPEN0.boundaryFrame(), entry)
+        assertFailsWith<IllegalArgumentException> {
+            LiveCorridorPlan(
+                provenance = LiveCorridorProvenance("unit-test", "advisory only"),
+                entry = entry,
+                pinnedArtifacts = listOf(PinnedPlanArtifact("app", "a".repeat(64))),
+                corridors =
+                    listOf(
+                        LiveCorridorEntry(LiveCorridorRoute.OPEN0, frames, LiveCorridorAccess.READ, listOf("a/")),
+                        LiveCorridorEntry(LiveCorridorRoute.OPEN0, frames, LiveCorridorAccess.READ, listOf("b/")),
+                    ),
+            )
+        }
+
+        // Canonical JSON emits APPEND_ONLY and sorted pathPrefixes, omits pathPrefixes when empty
+        val readNoPrefix = LiveCorridorEntry(LiveCorridorRoute.OPEN0, frames, LiveCorridorAccess.READ)
+        val plan =
+            LiveCorridorPlan(
+                provenance = LiveCorridorProvenance("unit-test", "advisory only"),
+                entry = entry,
+                pinnedArtifacts = listOf(PinnedPlanArtifact("app", "a".repeat(64))),
+                corridors = listOf(fosAppend, open0Append, openat0Append, readNoPrefix),
+            )
+        val json = plan.toJson()
+        assertTrue("\"access\":\"APPEND_ONLY\"" in json)
+        assertTrue("\"pathPrefixes\":[\"audit.log\",\"logs/\"]" in json)
+        val decoded = LiveCorridorPlan.fromJson(json)
+        assertEquals(plan.corridors, decoded.corridors)
+        assertEquals(json, decoded.toJson())
+        assertTrue(
+            decoded.corridors
+                .last()
+                .pathPrefixes
+                .isEmpty(),
+        )
     }
 
     private fun writeDuplicateEntryBridgeJar(path: Path): Path {

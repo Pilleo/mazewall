@@ -15,7 +15,7 @@ internal object LiveCorridorPlanJson {
     private val PINNED_REQUIRED_FIELDS = setOf("label", "sha256")
     private val PINNED_OPTIONAL_FIELDS = setOf("canonicalPath")
     private val CORRIDOR_REQUIRED_FIELDS = setOf("route", "frames")
-    private val CORRIDOR_OPTIONAL_FIELDS = setOf("access")
+    private val CORRIDOR_OPTIONAL_FIELDS = setOf("access", "pathPrefixes")
 
     fun encode(plan: LiveCorridorPlan): String =
         buildArtifactJsonObject {
@@ -112,8 +112,11 @@ internal object LiveCorridorPlanJson {
     private fun encodeCorridor(corridor: LiveCorridorEntry): ArtifactJson.Obj =
         buildArtifactJsonObject {
             put("route", corridor.route.name)
-            if (corridor.access == LiveCorridorAccess.WRITE) {
+            if (corridor.access != LiveCorridorAccess.READ) {
                 put("access", corridor.access.name)
+            }
+            if (corridor.pathPrefixes.isNotEmpty()) {
+                put("pathPrefixes", ArtifactJson.Arr(corridor.pathPrefixes.sorted().map(ArtifactJson::Str)))
             }
             put("frames", ArtifactJson.Arr(corridor.frames.map(::encodeFrame)))
         }
@@ -122,7 +125,8 @@ internal object LiveCorridorPlanJson {
         val checked = obj.fields(CORRIDOR_REQUIRED_FIELDS, CORRIDOR_OPTIONAL_FIELDS)
         val route = LiveCorridorRoute.valueOf(checked.getValue("route").stringValue())
         val access = checked["access"]?.stringValue()?.let(LiveCorridorAccess::valueOf) ?: LiveCorridorAccess.READ
+        val pathPrefixes = checked["pathPrefixes"]?.arrayValue()?.map { it.stringValue() }.orEmpty()
         val frames = checked.getValue("frames").arrayValue().map { item -> decodeFrame(item.objectValue()) }
-        return LiveCorridorEntry(route = route, frames = frames, access = access)
+        return LiveCorridorEntry(route = route, frames = frames, access = access, pathPrefixes = pathPrefixes)
     }
 }

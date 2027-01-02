@@ -53,6 +53,7 @@ public enum class LiveCorridorRoute(
 public enum class LiveCorridorAccess {
     READ,
     WRITE,
+    APPEND_ONLY,
 }
 
 /** Advisory provenance metadata carried with a [LiveCorridorPlan]; never grants authorization. */
@@ -208,8 +209,10 @@ public class LiveCorridorEntry
         public val route: LiveCorridorRoute,
         frames: List<LiveCorridorFrame>,
         public val access: LiveCorridorAccess = LiveCorridorAccess.READ,
+        pathPrefixes: List<String> = emptyList(),
     ) {
     public val frames: List<LiveCorridorFrame> = java.util.List.copyOf(frames)
+    public val pathPrefixes: List<String>
 
     init {
         require(this.frames.size in MIN_FRAMES..MAX_FRAMES) { "Corridor frame count must be in 2..128" }
@@ -222,34 +225,75 @@ public class LiveCorridorEntry
                     "FIS_OPEN0 corridor requires access=READ"
                 }
             LiveCorridorRoute.FOS_OPEN0 ->
-                require(access == LiveCorridorAccess.WRITE) {
-                    "FOS_OPEN0 corridor requires access=WRITE"
+                require(access == LiveCorridorAccess.WRITE || access == LiveCorridorAccess.APPEND_ONLY) {
+                    "FOS_OPEN0 corridor requires access=WRITE or APPEND_ONLY"
+                }
+            LiveCorridorRoute.RAF_OPEN0 ->
+                require(access == LiveCorridorAccess.READ || access == LiveCorridorAccess.WRITE) {
+                    "RAF_OPEN0 corridor requires access=READ or WRITE"
                 }
             LiveCorridorRoute.OPEN0,
             LiveCorridorRoute.OPENAT0,
-            LiveCorridorRoute.RAF_OPEN0,
             -> Unit
         }
+        this.pathPrefixes = normalizeAndValidatePathPrefixes(pathPrefixes)
     }
 
     override fun equals(other: Any?): Boolean =
         other is LiveCorridorEntry &&
             route == other.route &&
             frames == other.frames &&
-            access == other.access
+            access == other.access &&
+            pathPrefixes == other.pathPrefixes
 
     override fun hashCode(): Int {
         var result = route.hashCode()
         result = 31 * result + frames.hashCode()
         result = 31 * result + access.hashCode()
+        result = 31 * result + pathPrefixes.hashCode()
         return result
     }
 
-    override fun toString(): String = "LiveCorridorEntry(route=$route, access=$access, frames=$frames)"
+    override fun toString(): String = "LiveCorridorEntry(route=$route, access=$access, pathPrefixes=$pathPrefixes, frames=$frames)"
 
     private companion object {
         const val MIN_FRAMES = 2
         const val MAX_FRAMES = 128
+        const val MAX_PATH_PREFIXES = 64
+        const val MAX_PATH_PREFIX_BYTES = 4095
+        const val ASCII_CONTROL_LIMIT = 0x20
+        const val ASCII_DEL = 0x7F
+
+        private fun normalizeAndValidatePathPrefixes(raw: List<String>): List<String> {
+            require(raw.size <= MAX_PATH_PREFIXES) { "Corridor pathPrefixes count must be <= $MAX_PATH_PREFIXES" }
+            if (raw.isEmpty()) return emptyList()
+            val seen = HashSet<String>(raw.size)
+            for (prefix in raw) {
+                validateSinglePathPrefix(prefix)
+                require(seen.add(prefix)) { "Duplicate corridor pathPrefix: $prefix" }
+            }
+            return java.util.List.copyOf(raw.sorted())
+        }
+
+        private fun validateSinglePathPrefix(prefix: String) {
+            val utf8Bytes = prefix.encodeToByteArray(throwOnInvalidSequence = true).size
+            require(utf8Bytes in 1..MAX_PATH_PREFIX_BYTES) {
+                "Corridor pathPrefix UTF-8 length must be in 1..$MAX_PATH_PREFIX_BYTES: $prefix"
+            }
+            require(
+                prefix.none { ch ->
+                    ch == '\u0000' || ch == '\\' || ch.code < ASCII_CONTROL_LIMIT || ch.code == ASCII_DEL
+                },
+            ) {
+                "Corridor pathPrefix contains forbidden character"
+            }
+            val remainder = if (prefix.endsWith('/')) prefix.dropLast(1) else prefix
+            require(remainder.isNotEmpty()) { "Corridor pathPrefix must not be empty or '/'" }
+            val segments = remainder.split('/')
+            require(segments.none { it.isEmpty() || it == "." || it == ".." }) {
+                "Corridor pathPrefix contains empty, '.', or '..' segment: $prefix"
+            }
+        }
     }
 }
 
@@ -285,7 +329,14 @@ public class LiveCorridorPlan(
             "Duplicate pinned artifact label"
         }
         require(this.corridors.size in 1..MAX_CORRIDORS) { "Plan requires 1..128 corridors" }
-        require(this.corridors.distinct().size == this.corridors.size) { "Duplicate corridor entry" }
+        require(
+            this.corridors
+                .map { Triple(it.route, it.frames, it.access) }
+                .distinct()
+                .size == this.corridors.size,
+        ) {
+            "Duplicate corridor entry for (route, frames, access)"
+        }
         require(this.corridors.all { it.frames.last() == entry }) {
             "Every corridor last frame must match plan entry"
         }

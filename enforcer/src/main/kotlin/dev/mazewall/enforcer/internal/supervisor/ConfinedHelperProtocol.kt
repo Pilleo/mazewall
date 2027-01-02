@@ -70,7 +70,14 @@ internal data class HelperCapability(
     val purpose: HelperPurpose,
     val identity: HelperDescriptorIdentity,
     val contentDigest: String,
-)
+    val allowWriteTruncate: Boolean = true,
+) {
+    init {
+        if (purpose != HelperPurpose.ApplicationWrite) {
+            require(allowWriteTruncate) { "allowWriteTruncate=false is valid only for ApplicationWrite" }
+        }
+    }
+}
 
 internal data class ConfinedBinding(
     val owner: HelperBinding,
@@ -455,16 +462,7 @@ internal object ConfinedHelperProtocol {
         val frame = when (tag) {
             0x40 -> {
                 val ancestry = HelperAncestry.parse(input.text(MAX_ANCESTRY_LENGTH))
-                val count = input.u16()
-                require(count in 2..MAX_CAPABILITIES)
-                val capabilities = List(count) { _ ->
-                    val index = input.u16()
-                    val purpose = purpose(input.u8())
-                    val kindWire = input.u8()
-                    val kind = requireNotNull(HelperObjectKind.entries.find { it.wire == kindWire })
-                    val mount = input.int
-                    HelperCapability(index, purpose, HelperDescriptorIdentity(input.text(MAX_OBJECT_KEY_LENGTH), mount, kind), input.digest())
-                }
+                val capabilities = decodeCapabilities(input)
                 val manifest = ConfinedManifest.create(binding.owner, ancestry, capabilities)
                 require(manifest.binding == binding) { "Confined manifest digest mismatch" }
                 Frame.Setup(manifest, deadline)
@@ -496,6 +494,33 @@ internal object ConfinedHelperProtocol {
         // One serializer validates all locally constructed and received rows identically.
         require(encode(frame).contentEquals(bytes)) { "Noncanonical confined frame" }
         return frame
+    }
+
+    private fun decodeCapabilities(input: ByteBuffer): List<HelperCapability> {
+        val count = input.u16()
+        require(count in 2..MAX_CAPABILITIES)
+        return List(count) { _ ->
+            val index = input.u16()
+            val purpose = purpose(input.u8())
+            val kindWire = input.u8()
+            val kind = requireNotNull(HelperObjectKind.entries.find { it.wire == kindWire })
+            val mount = input.int
+            val key = input.text(MAX_OBJECT_KEY_LENGTH)
+            val contentDigest = input.digest()
+            val allowWriteTruncate =
+                when (purpose) {
+                    HelperPurpose.ApplicationWrite ->
+                        when (input.u8()) {
+                            0 -> false
+                            1 -> true
+                            else -> throw IllegalArgumentException("Invalid allowWriteTruncate flag")
+                        }
+                    HelperPurpose.Application,
+                    HelperPurpose.RuntimeSupport,
+                    -> true
+                }
+            HelperCapability(index, purpose, HelperDescriptorIdentity(key, mount, kind), contentDigest, allowWriteTruncate)
+        }
     }
 
     fun manifestPreimage(
@@ -534,6 +559,9 @@ internal object ConfinedHelperProtocol {
             writeInt(capability.identity.mountId)
             text(capability.identity.key, MAX_OBJECT_KEY_LENGTH)
             digest(capability.contentDigest)
+            if (capability.purpose == HelperPurpose.ApplicationWrite) {
+                writeByte(if (capability.allowWriteTruncate) 1 else 0)
+            }
         }
     }
 

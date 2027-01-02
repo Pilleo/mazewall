@@ -68,6 +68,15 @@ internal object LiveWriteOpenPolicy {
 
     fun isAllowedWriteOpenFlagsAnySupportedArch(rawFlags: Int): Boolean = isAllowedWriteOpenFlags(rawFlags, Arch.AMD64) || isAllowedWriteOpenFlags(rawFlags, Arch.AARCH64)
 
+    fun isAllowedAppendOnlyWriteOpenFlags(
+        rawFlags: Int,
+        arch: Arch = Arch.current(),
+    ): Boolean =
+        isAllowedWriteOpenFlags(rawFlags, arch) &&
+            (rawFlags and O_ACCMODE) == NativeConstants.O_WRONLY &&
+            (rawFlags and NativeConstants.O_APPEND) != 0 &&
+            (rawFlags and NativeConstants.O_TRUNC) == 0
+
     fun isAllowedReadOpenFlags(
         rawFlags: Int,
         arch: Arch = Arch.current(),

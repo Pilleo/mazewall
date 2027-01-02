@@ -2,7 +2,6 @@
 
 package dev.mazewall.ffi.enforcer.internal
 
-import dev.mazewall.enforcer.api.execution.LiveCorridorAccess
 import dev.mazewall.enforcer.api.execution.LiveCorridorFrame
 import dev.mazewall.enforcer.api.execution.LiveCorridorRoute
 import dev.mazewall.enforcer.api.execution.PinnedPlanArtifact
@@ -32,8 +31,7 @@ import java.util.zip.ZipInputStream
 internal data class ResolvedLiveCorridorEnrollment(
     val owners: List<Class<*>>,
     val methods: List<java.lang.reflect.Executable>,
-    val corridors: List<List<java.lang.reflect.Executable>>,
-    val corridorAccesses: List<LiveCorridorAccess> = corridors.map { LiveCorridorAccess.READ },
+    val corridorRules: List<LiveCorridorRule>,
 )
 
 /**
@@ -107,8 +105,7 @@ internal object LiveCorridorPlanResolver {
         val verifiedJarBytesByPath = HashMap<Path, ByteArray>()
         val loadedClasses = HashMap<String, Class<*>>()
 
-        val resolvedCorridors = ArrayList<List<java.lang.reflect.Executable>>(plan.corridors.size)
-        val resolvedAccesses = ArrayList<LiveCorridorAccess>(plan.corridors.size)
+        val resolvedRules = ArrayList<LiveCorridorRule>(plan.corridors.size)
         val ownerSet = LinkedHashSet<Class<*>>()
         val methodSet = LinkedHashSet<java.lang.reflect.Executable>()
 
@@ -146,8 +143,13 @@ internal object LiveCorridorPlanResolver {
                 "Resolved corridor entry declaring class ${resolvedFrames.last().declaringClass.name} " +
                     "does not match implementation class ${implementationClass.name}"
             }
-            resolvedCorridors.add(java.util.List.copyOf(resolvedFrames))
-            resolvedAccesses.add(corridor.access)
+            resolvedRules.add(
+                LiveCorridorRule(
+                    frames = java.util.List.copyOf(resolvedFrames),
+                    access = corridor.access,
+                    pathPrefixes = java.util.List.copyOf(corridor.pathPrefixes),
+                ),
+            )
         }
 
         ownerSet.add(implementationClass)
@@ -156,8 +158,7 @@ internal object LiveCorridorPlanResolver {
         return ResolvedLiveCorridorEnrollment(
             owners = java.util.List.copyOf(ownerSet),
             methods = java.util.List.copyOf(methodSet),
-            corridors = java.util.List.copyOf(resolvedCorridors),
-            corridorAccesses = java.util.List.copyOf(resolvedAccesses),
+            corridorRules = java.util.List.copyOf(resolvedRules),
         )
     }
 

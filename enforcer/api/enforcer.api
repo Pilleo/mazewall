@@ -1563,6 +1563,7 @@ public final class dev/mazewall/enforcer/api/execution/InvocationHandleCoroutine
 }
 
 public final class dev/mazewall/enforcer/api/execution/LiveCorridorAccess : java/lang/Enum {
+	public static final field APPEND_ONLY Ldev/mazewall/enforcer/api/execution/LiveCorridorAccess;
 	public static final field READ Ldev/mazewall/enforcer/api/execution/LiveCorridorAccess;
 	public static final field WRITE Ldev/mazewall/enforcer/api/execution/LiveCorridorAccess;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
@@ -1583,10 +1584,12 @@ public final class dev/mazewall/enforcer/api/execution/LiveCorridorBootstrap {
 public final class dev/mazewall/enforcer/api/execution/LiveCorridorEntry {
 	public fun <init> (Ldev/mazewall/enforcer/api/execution/LiveCorridorRoute;Ljava/util/List;)V
 	public fun <init> (Ldev/mazewall/enforcer/api/execution/LiveCorridorRoute;Ljava/util/List;Ldev/mazewall/enforcer/api/execution/LiveCorridorAccess;)V
-	public synthetic fun <init> (Ldev/mazewall/enforcer/api/execution/LiveCorridorRoute;Ljava/util/List;Ldev/mazewall/enforcer/api/execution/LiveCorridorAccess;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ldev/mazewall/enforcer/api/execution/LiveCorridorRoute;Ljava/util/List;Ldev/mazewall/enforcer/api/execution/LiveCorridorAccess;Ljava/util/List;)V
+	public synthetic fun <init> (Ldev/mazewall/enforcer/api/execution/LiveCorridorRoute;Ljava/util/List;Ldev/mazewall/enforcer/api/execution/LiveCorridorAccess;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAccess ()Ldev/mazewall/enforcer/api/execution/LiveCorridorAccess;
 	public final fun getFrames ()Ljava/util/List;
+	public final fun getPathPrefixes ()Ljava/util/List;
 	public final fun getRoute ()Ldev/mazewall/enforcer/api/execution/LiveCorridorRoute;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;

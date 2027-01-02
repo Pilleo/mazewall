@@ -682,6 +682,23 @@ void early_bind_phase() {
     assert(mazewall::live::binding_kind_for(mazewall::live::kBindingFosOpen0) == LiveBindingKind::fos_open0);
     assert(mazewall::live::binding_kind_for(mazewall::live::kBindingRafOpen0) == LiveBindingKind::raf_open0);
     assert(mazewall::live::binding_kind_for(99u) == LiveBindingKind::unsupported);
+    assert(mazewall::live::expected_library_basename_for_binding(mazewall::live::kBindingOpen0) == "libnio.so");
+    assert(mazewall::live::expected_library_basename_for_binding(mazewall::live::kBindingOpenat0) == "libnio.so");
+    assert(mazewall::live::expected_library_basename_for_binding(mazewall::live::kBindingFisOpen0) == "libjava.so");
+    assert(mazewall::live::expected_library_basename_for_binding(mazewall::live::kBindingFosOpen0) == "libjava.so");
+    assert(mazewall::live::expected_library_basename_for_binding(mazewall::live::kBindingRafOpen0) == "libjava.so");
+    assert(mazewall::live::expected_library_basename_for_binding(99u).empty());
+    assert(mazewall::live::is_primordial_bind_allowed(mazewall::live::kBindingOpen0, "/usr/lib/jvm/jdk-25/lib/libnio.so"));
+    assert(mazewall::live::is_primordial_bind_allowed(mazewall::live::kBindingOpenat0, "libnio.so"));
+    assert(mazewall::live::is_primordial_bind_allowed(mazewall::live::kBindingFisOpen0, "/usr/lib/jvm/jdk-25/lib/libjava.so"));
+    assert(mazewall::live::is_primordial_bind_allowed(mazewall::live::kBindingFosOpen0, "/usr/lib/jvm/jdk-25/lib/libjava.so"));
+    assert(mazewall::live::is_primordial_bind_allowed(mazewall::live::kBindingRafOpen0, "libjava.so"));
+    assert(!mazewall::live::is_primordial_bind_allowed(mazewall::live::kBindingOpen0, "/usr/lib/jvm/jdk-25/lib/libjava.so"));
+    assert(!mazewall::live::is_primordial_bind_allowed(mazewall::live::kBindingFisOpen0, "/usr/lib/jvm/jdk-25/lib/libnio.so"));
+    assert(!mazewall::live::is_primordial_bind_allowed(mazewall::live::kBindingOpen0, "/tmp/notlibnio.so"));
+    assert(!mazewall::live::is_primordial_bind_allowed(mazewall::live::kBindingOpen0, "/tmp/libnio.so.bak"));
+    assert(!mazewall::live::is_primordial_bind_allowed(mazewall::live::kBindingOpen0, ""));
+    assert(!mazewall::live::is_primordial_bind_allowed(99u, "/usr/lib/jvm/jdk-25/lib/libnio.so"));
 
     jvmtiInterface_1_ jvmti_table{};
     jvmti_table.GetPhase = mock_get_phase;
