@@ -10,6 +10,8 @@ import dev.mazewall.platform.engine.NativeEngine
 import dev.mazewall.platform.engine.asFd
 import dev.mazewall.platform.fd.close
 import dev.mazewall.platform.lifecycle.Pid
+import dev.mazewall.platform.process.ProcStatParser
+import dev.mazewall.platform.process.ProcStatResult
 import dev.mazewall.platform.syscall.Syscall
 import java.io.IOException
 import java.nio.file.Files
@@ -17,6 +19,14 @@ import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 
 // @ref: docs/architecture/proposal-testing-profiler.md
+
+internal sealed interface FdNonBlockingState {
+    data object Blocking : FdNonBlockingState
+
+    data object NonBlocking : FdNonBlockingState
+
+    data object Unknown : FdNonBlockingState
+}
 
 internal data class DescendantProcessRecord(
     val tgid: Int,
@@ -58,9 +68,13 @@ internal class DescendantProcessInspector(
         return InternalSnapshotGuard.guarded {
             val status = readProcStatusOrNull(tid) ?: return@guarded null
             if (isExcluded(status.tgid)) return@guarded null
-            affiliated[status.tgid]?.let { return@guarded it }
-            val spawnerStack = resolveParentSpawnerStack(status.ppid, scopeOpen, findSpawnerStack) ?: return@guarded null
             val stat = readProcStatOrNull(status.tgid) ?: return@guarded null
+            affiliated[status.tgid]?.let { existing ->
+                if (existing.startTimeTicks == stat.startTimeTicks) {
+                    return@guarded existing
+                }
+            }
+            val spawnerStack = resolveParentSpawnerStack(status.ppid, scopeOpen, findSpawnerStack) ?: return@guarded null
             val exe = readLinkOrNull(procRoot.resolve("${status.tgid}/exe"))
             val record =
                 DescendantProcessRecord(
@@ -71,7 +85,8 @@ internal class DescendantProcessInspector(
                     comm = stat.comm.ifEmpty { null },
                     spawnerStack = spawnerStack,
                 )
-            affiliated.putIfAbsent(status.tgid, record) ?: record
+            affiliated[status.tgid] = record
+            record
         }
     }
 
@@ -81,6 +96,7 @@ internal class DescendantProcessInspector(
         targetFd: Int,
         config: FdClassifierConfig,
         connectTarget: NetworkEndpoint?,
+        expectedStartTimeTicks: Long? = affiliated[tgid]?.startTimeTicks,
     ): FdDescriptorTable.ObservedFdMetadataResult? {
         if (tgid <= 0 || tid <= 0 || targetFd < 0) return null
         return InternalSnapshotGuard.guarded {
@@ -92,7 +108,7 @@ internal class DescendantProcessInspector(
                         null
                     }
                 is LinuxNative.SyscallResult.Success ->
-                    inspectViaPidfd(pidfdRes, tid, targetFd, config, connectTarget)
+                    inspectViaPidfd(pidfdRes, tgid, tid, targetFd, config, connectTarget, expectedStartTimeTicks)
             }
         }
     }
@@ -152,13 +168,21 @@ internal class DescendantProcessInspector(
 
     private fun inspectViaPidfd(
         pidfdRes: LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>,
+        tgid: Int,
         tid: Int,
         targetFd: Int,
         config: FdClassifierConfig,
         connectTarget: NetworkEndpoint?,
+        expectedStartTimeTicks: Long?,
     ): FdDescriptorTable.ObservedFdMetadataResult? {
         val pidfd = pidfdRes.asFd()
         try {
+            if (expectedStartTimeTicks != null) {
+                val stat = readProcStatOrNull(tgid)
+                if (stat == null || stat.startTimeTicks != expectedStartTimeTicks) {
+                    return null
+                }
+            }
             return when (val dupRes = native.process.pidfdGetFd(pidfd, targetFd, 0)) {
                 is LinuxNative.SyscallResult.Error ->
                     if (isFallbackErrno(dupRes.errno)) {
@@ -193,12 +217,24 @@ internal class DescendantProcessInspector(
     ): FdDescriptorTable.ObservedFdMetadataResult {
         val linkTarget = readLinkOrNull(procRoot.resolve("$tid/fd/$targetFd"))
         val fdinfo = readStringOrNull(procRoot.resolve("$tid/fdinfo/$targetFd"))
+        val nonBlockingState: FdNonBlockingState =
+            when (val rawFlags = fdinfo?.let(ExecFdLeakScanner::parseFdinfoFlagsOctal)) {
+                null -> FdNonBlockingState.Unknown
+                else ->
+                    if ((rawFlags and NativeConstants.O_NONBLOCK) != 0L) {
+                        FdNonBlockingState.NonBlocking
+                    } else {
+                        FdNonBlockingState.Blocking
+                    }
+            }
         val nonBlocking =
-            fdinfo
-                ?.let(ExecFdLeakScanner::parseFdinfoFlagsOctal)
-                ?.let { (it and NativeConstants.O_NONBLOCK) != 0L }
-                ?: false
-        return if (linkTarget == null) {
+            when (nonBlockingState) {
+                FdNonBlockingState.NonBlocking -> true
+                FdNonBlockingState.Blocking,
+                FdNonBlockingState.Unknown,
+                -> false
+            }
+        return if (linkTarget == null || nonBlockingState == FdNonBlockingState.Unknown) {
             FdDescriptorTable.ObservedFdMetadataResult.unreadableRemote(
                 fd = targetFd,
                 nonBlocking = nonBlocking,
@@ -285,7 +321,6 @@ internal class DescendantProcessInspector(
     companion object {
         private const val STATUS_TGID_PREFIX = "Tgid:"
         private const val STATUS_PPID_PREFIX = "PPid:"
-        private const val STAT_STARTTIME_INDEX = 19
         private const val STATE_ZOMBIE = 'Z'
         private const val STATE_DEAD_UPPER = 'X'
         private const val STATE_DEAD_LOWER = 'x'
@@ -343,6 +378,9 @@ internal class DescendantProcessInspector(
                 Syscall.PREADV2,
                 Syscall.STATX,
                 Syscall.FSTATAT,
+                Syscall.ACCESS,
+                Syscall.FACCESSAT,
+                Syscall.FACCESSAT2,
                 Syscall.GETDENTS64,
                 Syscall.MMAP,
             )
@@ -390,28 +428,18 @@ internal class DescendantProcessInspector(
             return if (resolvedTgid > 0 && resolvedPpid >= 0) ProcStatus(resolvedTgid, resolvedPpid) else null
         }
 
-        internal fun parseProcStat(line: String): ProcStat? {
-            val openParen = line.indexOf('(')
-            val closeParen = line.lastIndexOf(')')
-            return if (openParen < 0 || closeParen <= openParen) {
-                null
-            } else {
-                val comm = line.substring(openParen + 1, closeParen)
-                val tokens =
-                    line
-                        .substring(closeParen + 1)
-                        .trim()
-                        .split(' ')
-                        .filter { it.isNotEmpty() }
-                val state = if (tokens.size > STAT_STARTTIME_INDEX) tokens[0].singleOrNull() else null
-                val startTimeTicks = if (tokens.size > STAT_STARTTIME_INDEX) tokens[STAT_STARTTIME_INDEX].toLongOrNull() else null
-                if (state != null && startTimeTicks != null) {
-                    ProcStat(comm = comm, state = state, startTimeTicks = startTimeTicks)
-                } else {
-                    null
-                }
+        internal fun parseProcStat(line: String): ProcStat? =
+            when (val result = ProcStatParser.parse(line)) {
+                is ProcStatResult.Parsed ->
+                    ProcStat(
+                        comm = result.comm,
+                        state = result.state,
+                        startTimeTicks = result.startTimeTicks,
+                    )
+                ProcStatResult.Unavailable,
+                ProcStatResult.Malformed,
+                -> null
             }
-        }
 
         private fun parseBracketInode(linkTarget: String): Long {
             val open = linkTarget.indexOf('[')

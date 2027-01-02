@@ -15,6 +15,8 @@ internal data class LeakedThreadInfo(
     val isDaemon: Boolean,
     val state: Thread.State,
     val stackTrace: List<StackTraceElement>,
+    val threadGroupName: String? = null,
+    val threadClassName: String? = null,
 )
 
 /**
@@ -29,19 +31,23 @@ internal data class LeakedThreadInfo(
 internal object ThreadLeakSnapshot {
     private const val SYNTHETIC_SYSCALL_NUMBER = -1
     private const val VT_CARRIER_CLASS_NAME = "jdk.internal.misc.CarrierThread"
+    private const val SYSTEM_THREAD_GROUP = "system"
+    private const val INNOCUOUS_THREAD_GROUP = "InnocuousThreadGroup"
+    private const val FORK_JOIN_WORKER_CLASS_NAME = "java.util.concurrent.ForkJoinWorkerThread"
 
-    private val JVM_GLOBAL_HOUSEKEEPING_REGEX: Regex =
+    private val SYSTEM_HOUSEKEEPING_REGEX: Regex =
         Regex(
-            "^(ForkJoinPool\\.commonPool-worker-[0-9]+|VirtualThread-unparker|" +
+            "^(VirtualThread-unparker|" +
                 "MasterPoller|Read-Poller(-[0-9]+)?|Write-Poller(-[0-9]+)?|" +
                 "Common-Cleaner|Cleaner-[0-9]+|process reaper.*|" +
                 "Keep-Alive-Timer|Keep-Alive-SocketCleaner|DestroyJavaVM|" +
                 "Attach Listener|Notification Thread|Signal Dispatcher|Reference Handler|Finalizer|" +
                 "C1 CompilerThread.*|C2 CompilerThread.*|" +
                 "G1 .*|GC Thread.*|ZGC.*|Shenandoah.*|JFR .*|" +
-                "VM Thread.*|VM Periodic Task Thread|Service Thread|Monitor Deflation Thread|" +
-                "mazewall-.*|TestSupervisorDaemon.*)$",
+                "VM Thread.*|VM Periodic Task Thread|Service Thread|Monitor Deflation Thread)$",
         )
+
+    private val MAZEWALL_INTERNAL_REGEX: Regex = Regex("^(mazewall-.*|TestSupervisorDaemon.*)$")
 
     fun captureThreadIds(): Set<Long> =
         InternalSnapshotGuard.guarded {
@@ -77,6 +83,8 @@ internal object ThreadLeakSnapshot {
                             isDaemon = thread.isDaemon,
                             state = thread.state,
                             stackTrace = frames.toList(),
+                            threadGroupName = thread.threadGroup?.name,
+                            threadClassName = thread.javaClass.name,
                         )
                 }
             }
@@ -96,11 +104,39 @@ internal object ThreadLeakSnapshot {
                 info.id !in beforeIds &&
                     info.state != Thread.State.TERMINATED &&
                     (!nonDaemonOnly || !info.isDaemon) &&
-                    !isBuiltInHousekeeping(info.name) &&
+                    !isBuiltInHousekeeping(info) &&
                     (excludeRegex == null || !excludeRegex.matches(info.name))
             }.sortedWith(compareBy<LeakedThreadInfo> { it.name }.thenBy { it.id })
 
-    internal fun isBuiltInHousekeeping(name: String): Boolean = JVM_GLOBAL_HOUSEKEEPING_REGEX.matches(name) || LiveStackCorrelator.isHousekeepingComm(name)
+    internal fun isBuiltInHousekeeping(info: LeakedThreadInfo): Boolean {
+        val groupName = info.threadGroupName
+        val className = info.threadClassName
+        val isTrustedSystemGroup = groupName == SYSTEM_THREAD_GROUP || groupName == INNOCUOUS_THREAD_GROUP
+        val isCommonPoolWorker =
+            info.name.startsWith("ForkJoinPool.commonPool-worker-") &&
+                (className == null || className == FORK_JOIN_WORKER_CLASS_NAME || className == VT_CARRIER_CLASS_NAME)
+        val isSystemHousekeeping =
+            SYSTEM_HOUSEKEEPING_REGEX.matches(info.name) &&
+                (groupName == null || isTrustedSystemGroup)
+        val isMazewallThread =
+            MAZEWALL_INTERNAL_REGEX.matches(info.name) &&
+                info.isDaemon
+        return isCommonPoolWorker ||
+            isSystemHousekeeping ||
+            isMazewallThread ||
+            (isTrustedSystemGroup && LiveStackCorrelator.isHousekeepingComm(info.name))
+    }
+
+    internal fun isBuiltInHousekeeping(name: String): Boolean =
+        isBuiltInHousekeeping(
+            LeakedThreadInfo(
+                id = 0L,
+                name = name,
+                isDaemon = true,
+                state = Thread.State.RUNNABLE,
+                stackTrace = emptyList(),
+            ),
+        )
 
     fun buildLeakViolation(
         info: LeakedThreadInfo,

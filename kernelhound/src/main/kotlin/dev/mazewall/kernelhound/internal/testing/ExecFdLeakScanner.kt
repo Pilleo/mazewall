@@ -89,21 +89,40 @@ internal object ExecFdLeakScanner {
         getFdFlags: (Int) -> FdFlagProbe,
         selfProcFdText: String?,
     ): List<IoBoundaryEffectRules.ExecFdLeak> {
+        val useFdDelta = fdDir == PROC_SELF_FD && selfProcFdText != null
+        val fdsBeforeStream = if (useFdDelta) snapshotOpenFdNumbers(fdDir) else emptySet()
         val leaks = ArrayList<IoBoundaryEffectRules.ExecFdLeak>()
         Files.newDirectoryStream(fdDir).use { stream ->
             for (entry in stream) {
-                val fd = entry.fileName.toString().toIntOrNull()
-                if (fd != null && fd > STDERR_FD) {
-                    val target = readFdLinkTargetOrNull(entry, readLink)
-                    val isSelfDir = target != null && selfProcFdText != null && target == selfProcFdText
-                    if (!isSelfDir) {
-                        inspectExecFd(fd, target, getFdFlags(fd))?.let(leaks::add)
-                    }
-                }
+                inspectDirectoryEntry(entry, useFdDelta, fdsBeforeStream, readLink, getFdFlags, selfProcFdText)?.let(leaks::add)
             }
         }
         leaks.sortBy { it.fd }
         return leaks
+    }
+
+    private fun inspectDirectoryEntry(
+        entry: Path,
+        useFdDelta: Boolean,
+        fdsBeforeStream: Set<Int>,
+        readLink: (Path) -> Path,
+        getFdFlags: (Int) -> FdFlagProbe,
+        selfProcFdText: String?,
+    ): IoBoundaryEffectRules.ExecFdLeak? {
+        val fd = entry.fileName.toString().toIntOrNull()
+        if (fd == null || fd <= STDERR_FD || (useFdDelta && fd !in fdsBeforeStream)) return null
+        val target = readFdLinkTargetOrNull(entry, readLink)
+        val isSelfDir = !useFdDelta && target != null && selfProcFdText != null && target == selfProcFdText
+        return if (isSelfDir) null else inspectExecFd(fd, target, getFdFlags(fd))
+    }
+
+    private fun snapshotOpenFdNumbers(fdDir: Path): Set<Int> {
+        val names = fdDir.toFile().list() ?: return emptySet()
+        val out = HashSet<Int>(names.size)
+        for (name in names) {
+            name.toIntOrNull()?.let(out::add)
+        }
+        return out
     }
 
     private fun scanChildDirectory(

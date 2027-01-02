@@ -135,7 +135,7 @@ internal class FdDescriptorTable(
                 if (native.fileSystem.fstat(token, statBuf) !is LinuxNative.SyscallResult.Success) continue
                 val dev = statBuf.readLong(Layouts.STAT_DEV_OFFSET)
                 val ino = statBuf.readLong(Layouts.STAT_INO_OFFSET)
-                val target = ProcReadlink.read(native, arena, "/proc/self/fd/$fd", linkBuf)
+                val target = readLinkGrowing(native, arena, "/proc/self/fd/$fd", linkBuf)
                 result += DescriptorKey(fd, dev, ino, target)
             }
         }
@@ -214,7 +214,7 @@ internal class FdDescriptorTable(
                     !(fileType == NativeConstants.S_IFSOCK && existing.peer == null && forcePeerRefresh)
             if (canReuse) {
                 return if (fileType == NativeConstants.S_IFSOCK) {
-                    refreshSocketNonBlocking(fd, token, existing)
+                    refreshSocketNonBlocking(fd, token, devBefore, inoBefore, existing, buf)
                 } else {
                     existing
                 }
@@ -232,15 +232,26 @@ internal class FdDescriptorTable(
     private fun refreshSocketNonBlocking(
         fd: Int,
         token: FileDescriptor<*, FdState.Open, FdOwnership>,
+        devBefore: Long,
+        inoBefore: Long,
         existing: RawFdFacts,
-    ): RawFdFacts {
+        buf: InspectBuffers,
+    ): RawFdFacts? {
         val flRes = native.raw.fcntl(token, NativeConstants.F_GETFL, 0L)
-        if (flRes !is LinuxNative.SyscallResult.Success) return existing
-        val nonBlocking = (flRes.value and NativeConstants.O_NONBLOCK) != 0L
-        if (nonBlocking == existing.nonBlocking) return existing
-        val updated = existing.withNonBlocking(nonBlocking)
-        cache[fd] = updated
-        return updated
+        return if (!isStatStable(token, devBefore, inoBefore, buf)) {
+            cache.remove(fd)
+            lastObservedTarget.remove(fd)
+            null
+        } else if (flRes !is LinuxNative.SyscallResult.Success) {
+            existing
+        } else {
+            val nonBlocking = (flRes.value and NativeConstants.O_NONBLOCK) != 0L
+            if (nonBlocking == existing.nonBlocking) {
+                existing
+            } else {
+                existing.withNonBlocking(nonBlocking).also { cache[fd] = it }
+            }
+        }
     }
 
     private fun readFreshFactsUnCached(
@@ -287,7 +298,7 @@ internal class FdDescriptorTable(
             if (overrideLinkTarget) {
                 suppliedLinkTarget
             } else {
-                ProcReadlink.read(native, arena, "/proc/self/fd/$fd", buf.linkBuf)
+                readLinkGrowing(native, arena, "/proc/self/fd/$fd", buf.linkBuf)
             }
         var cookie = 0L
         var domain = -1
@@ -451,9 +462,32 @@ internal class FdDescriptorTable(
         private const val DNS_PORT = 53
         private const val UNIX_HOST_PREFIX = "unix:"
         private const val LINK_BUFFER_BYTES = 512L
+        private const val MAX_LINK_BUFFER_BYTES = 4096L
         private const val ALIGN_4 = 4L
         private const val ALIGN_8 = 8L
         private const val PORTAL_BLOB_MEMFD_TARGET = "/memfd:mazewall-portal-blob (deleted)"
+
+        private fun readLinkGrowing(
+            native: NativeEngine,
+            arena: NativeArena,
+            path: String,
+            initialBuf: ManagedSegment,
+        ): String? {
+            val initial = ProcReadlink.read(native, arena, path, initialBuf)
+            if (initial == null || initial.toByteArray(Charsets.UTF_8).size < initialBuf.byteSize()) {
+                return initial
+            }
+            var size = initialBuf.byteSize() * 2L
+            while (size <= MAX_LINK_BUFFER_BYTES) {
+                val larger = arena.allocate(size, 1L)
+                val grown = ProcReadlink.read(native, arena, path, larger)
+                if (grown == null || grown.toByteArray(Charsets.UTF_8).size < size) {
+                    return grown
+                }
+                size *= 2L
+            }
+            return initial
+        }
 
         private val DNS_UNIX_PREFIXES =
             listOf(
@@ -488,6 +522,47 @@ internal class FdDescriptorTable(
             System.getProperty("java.io.tmpdir", "/tmp").let { if (it.endsWith('/')) it else "$it/" }
 
         private val CLASSPATH_DIR_ROOTS: List<String> = discoverClasspathDirRoots()
+
+        private val CLASSPATH_JAR_FILES: Set<String> = discoverClasspathJarFiles()
+
+        private val JAVA_HOME_ROOTS: List<String> = JavaHomeRoots.roots()
+
+        internal fun discoverClasspathJarFiles(classpathProperty: String? = System.getProperty("java.class.path")): Set<String> {
+            if (classpathProperty.isNullOrBlank()) return emptySet()
+            val out = LinkedHashSet<String>()
+            for (rawEntry in classpathProperty.split(File.pathSeparatorChar)) {
+                addClasspathJarVariants(rawEntry, out)
+            }
+            return out
+        }
+
+        private fun addClasspathJarVariants(
+            rawEntry: String,
+            out: MutableSet<String>,
+        ) {
+            val path = parseExistingRegularPathOrNull(rawEntry) ?: return
+            val lower =
+                path.fileName
+                    ?.toString()
+                    ?.lowercase(Locale.ROOT)
+                    .orEmpty()
+            if (!lower.endsWith(".jar") && !lower.endsWith(".jmod")) return
+            out.add(path.toAbsolutePath().normalize().toString())
+            try {
+                out.add(path.toRealPath().toString())
+            } catch (_: IOException) {
+                // Keep normalized path if realpath fails.
+            }
+        }
+
+        private fun parseExistingRegularPathOrNull(rawEntry: String): Path? {
+            if (rawEntry.isBlank()) return null
+            return try {
+                Path.of(rawEntry).takeIf { Files.isRegularFile(it) }
+            } catch (_: InvalidPathException) {
+                null
+            }
+        }
 
         internal fun discoverClasspathDirRoots(
             classpathProperty: String? = System.getProperty("java.class.path"),
@@ -544,17 +619,20 @@ internal class FdDescriptorTable(
         fun classifyFilePath(
             path: String?,
             classpathDirRoots: List<String> = CLASSPATH_DIR_ROOTS,
+            javaHomeRoots: List<String> = JAVA_HOME_ROOTS,
+            classpathJarFiles: Set<String> = CLASSPATH_JAR_FILES,
         ): FdKind {
             if (path == null) return FdKind.REGULAR_FILE_APP
             val lower = path.lowercase(Locale.ROOT)
             return when {
                 lower in CHAR_DEVICE_PATHS -> FdKind.OTHER
                 lower in ETC_RESOLVER_PATHS -> FdKind.REGULAR_FILE_ETC_RESOLVER
-                lower.endsWith(".jar") ||
-                    lower.endsWith(".jmod") ||
-                    lower.endsWith(".class") ||
-                    "/lib/modules" in lower ||
-                    isUnderDirectoryRoot(path, classpathDirRoots) ->
+                isUnderDirectoryRoot(path, classpathDirRoots) ||
+                    path in classpathJarFiles ||
+                    (
+                        isUnderDirectoryRoot(path, javaHomeRoots) &&
+                            (lower.endsWith(".jar") || lower.endsWith(".jmod") || lower.endsWith(".class") || "/lib/modules" in lower)
+                    ) ->
                     FdKind.REGULAR_FILE_CLASSPATH
                 path.startsWith("/tmp/") || path.startsWith("/var/tmp/") || path.startsWith(TEMP_DIR_PREFIX) ->
                     FdKind.REGULAR_FILE_TEMP

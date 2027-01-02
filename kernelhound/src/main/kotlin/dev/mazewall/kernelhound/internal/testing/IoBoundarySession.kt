@@ -14,6 +14,63 @@ import java.util.concurrent.atomic.AtomicReference
 
 // @ref: docs/architecture/proposal-testing-profiler.md
 
+internal class ScopeSnapshotState(
+    val beforeFds: Set<DescriptorKey>,
+    val beforeThreadIds: Set<Long>,
+) {
+    fun finalizeAgainst(
+        spec: IoBoundarySpec,
+        classifierConfig: FdClassifierConfig,
+        afterFds: Set<DescriptorKey>,
+        inspectLeakedDescriptors: (Set<DescriptorKey>, FdClassifierConfig) -> Map<DescriptorKey, dev.mazewall.kernelhound.api.ObservedFdMetadata>,
+        findLeakedThreads: (Set<Long>, Boolean, Regex?) -> List<LeakedThreadInfo>,
+    ): FinalizedScopeSnapshots {
+        val leakedFds = if (spec.forbidFdLeaks) afterFds - beforeFds else emptySet()
+        val leakedMeta =
+            if (leakedFds.isNotEmpty()) {
+                inspectLeakedDescriptors(leakedFds, classifierConfig)
+            } else {
+                emptyMap()
+            }
+        val leakedThreads =
+            if (spec.forbidThreadLeaks) {
+                findLeakedThreads(
+                    beforeThreadIds,
+                    spec.forbidNonDaemonThreadLeaksOnly,
+                    spec.ignoredLeakedThreadNameRegex,
+                )
+            } else {
+                emptyList()
+            }
+        return FinalizedScopeSnapshots(
+            beforeFds = beforeFds,
+            afterFds = afterFds,
+            leakedFdMetadata = leakedMeta,
+            leakedThreads = leakedThreads,
+        )
+    }
+
+    internal companion object {
+        fun captureBefore(
+            forbidFdLeaks: Boolean,
+            forbidThreadLeaks: Boolean,
+            snapshotFds: () -> Set<DescriptorKey>,
+            snapshotThreadIds: () -> Set<Long>,
+        ): ScopeSnapshotState =
+            ScopeSnapshotState(
+                beforeFds = if (forbidFdLeaks) snapshotFds() else emptySet(),
+                beforeThreadIds = if (forbidThreadLeaks) snapshotThreadIds() else emptySet(),
+            )
+    }
+}
+
+internal class FinalizedScopeSnapshots(
+    val beforeFds: Set<DescriptorKey>,
+    val afterFds: Set<DescriptorKey>,
+    val leakedFdMetadata: Map<DescriptorKey, dev.mazewall.kernelhound.api.ObservedFdMetadata>,
+    val leakedThreads: List<LeakedThreadInfo>,
+)
+
 internal class IoBoundarySessionHooks(
     val openScope: (ruleMask: Int, forwardFutex: Boolean, handler: InspectedNotifHandler) -> ActiveRuntimeScopeHandle,
     val snapshotFds: () -> Set<DescriptorKey>,
@@ -65,8 +122,13 @@ internal object IoBoundarySession {
             if (layer1Handle != null) {
                 bindCleanup { InternalSnapshotGuard.guarded { layer1Handle.abort() } }
             }
-            val beforeFds = if (spec.forbidFdLeaks) hooks.snapshotFds() else emptySet()
-            val beforeThreadIds = if (spec.forbidThreadLeaks) hooks.snapshotThreadIds() else emptySet()
+            val snapshotState =
+                ScopeSnapshotState.captureBefore(
+                    forbidFdLeaks = spec.forbidFdLeaks,
+                    forbidThreadLeaks = spec.forbidThreadLeaks,
+                    snapshotFds = hooks.snapshotFds,
+                    snapshotThreadIds = hooks.snapshotThreadIds,
+                )
             val activeScope = hooks.openScope(TestProfilerRuntime.RULE_IO_BOUNDARY, false, handler)
             var committed = false
             bindCleanup {
@@ -85,8 +147,7 @@ internal object IoBoundarySession {
                     scopeRegistration = scopeRegistration,
                     evaluator = evaluator,
                     layer1Handle = layer1Handle,
-                    beforeFds = beforeFds,
-                    beforeThreadIds = beforeThreadIds,
+                    snapshotState = snapshotState,
                     activeScope = activeScope,
                     timing = timing,
                 )
@@ -155,8 +216,7 @@ private class ActiveIoBoundaryHandle(
     private val scopeRegistration: ScopeRegistration,
     private val evaluator: IoBoundaryEvaluator,
     private val layer1Handle: ScopeHandle?,
-    private val beforeFds: Set<DescriptorKey>,
-    private val beforeThreadIds: Set<Long>,
+    private val snapshotState: ScopeSnapshotState,
     private val activeScope: ActiveRuntimeScopeHandle,
     private val timing: ScopeTiming,
 ) : IoBoundaryHandle {
@@ -224,26 +284,22 @@ private class ActiveIoBoundaryHandle(
 
     private fun finalizeAndAssert() {
         val afterFds = if (spec.forbidFdLeaks) hooks.snapshotFds() else emptySet()
-        val leakedFds = if (spec.forbidFdLeaks) afterFds - beforeFds else emptySet()
-        val leakedMeta = if (leakedFds.isNotEmpty()) hooks.inspectLeakedDescriptors(leakedFds, classifierConfig) else emptyMap()
-        val leakedThreads =
-            if (spec.forbidThreadLeaks) {
-                hooks.findLeakedThreads(
-                    beforeThreadIds,
-                    spec.forbidNonDaemonThreadLeaksOnly,
-                    spec.ignoredLeakedThreadNameRegex,
-                )
-            } else {
-                emptyList()
-            }
+        val finalized =
+            snapshotState.finalizeAgainst(
+                spec = spec,
+                classifierConfig = classifierConfig,
+                afterFds = afterFds,
+                inspectLeakedDescriptors = hooks.inspectLeakedDescriptors,
+                findLeakedThreads = hooks.findLeakedThreads,
+            )
         val tcpAccounting = IoBoundaryLayer1Bridge.finishTcpScope(layer1Handle, spec.dbPorts)
         evaluator.finalizeScope(
             tcpBytesDelta = tcpAccounting.bytesDelta,
-            beforeDescriptors = beforeFds,
-            afterDescriptors = afterFds,
+            beforeDescriptors = finalized.beforeFds,
+            afterDescriptors = finalized.afterFds,
             unmeasurableByteReasons = tcpAccounting.unmeasurableReasons,
-            leakedFdMetadata = leakedMeta,
-            leakedThreads = leakedThreads,
+            leakedFdMetadata = finalized.leakedFdMetadata,
+            leakedThreads = finalized.leakedThreads,
         )
         val recorded = evaluator.violations()
         if (recorded.isNotEmpty()) {

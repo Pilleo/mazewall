@@ -20,9 +20,7 @@ import dev.mazewall.platform.engine.NativeEngine
 import dev.mazewall.platform.fd.FileDescriptor
 import dev.mazewall.platform.lifecycle.Tid
 import dev.mazewall.platform.syscall.Syscall
-import java.io.IOException
 import java.nio.file.Files
-import java.nio.file.InvalidPathException
 import java.nio.file.Path
 
 // @ref: docs/architecture/proposal-testing-profiler.md
@@ -53,7 +51,7 @@ internal object IoBoundaryEffectRules {
 
     private val PROC_SELF_FD: Path = Path.of("/proc/self/fd")
     private val SHARED_LIBRARY_BASENAME_REGEX: Regex = Regex("^.*\\.so(\\.[0-9]+)*$")
-    private val JAVA_HOME_ROOTS: List<String> = computeJavaHomeRoots()
+    private val JAVA_HOME_ROOTS: List<String> = JavaHomeRoots.roots()
     private val JDK_JSPAWNHELPER_PATHS: Set<String> = computeJdkJspawnhelperPaths(JAVA_HOME_ROOTS)
 
     private val UNIX_CHECK_SYSCALLS: Set<Syscall> =
@@ -86,7 +84,7 @@ internal object IoBoundaryEffectRules {
             Syscall.SENDMMSG,
         )
 
-    private val DATAGRAM_CHECK_SYSCALLS: Set<Syscall> = DATAGRAM_SOCKADDR_SYSCALLS + Syscall.SOCKET
+    private val DATAGRAM_CHECK_SYSCALLS: Set<Syscall> = DATAGRAM_SOCKADDR_SYSCALLS + Syscall.SOCKET + Syscall.SOCKETPAIR
 
     private val NATIVE_LIB_OPEN_SYSCALLS: Set<Syscall> =
         setOf(
@@ -549,6 +547,7 @@ internal object IoBoundaryEffectRules {
         when {
             obs.syscall !in DATAGRAM_CHECK_SYSCALLS -> null
             obs.syscall == Syscall.SOCKET -> evaluateSocketCreationDatagram(obs)
+            obs.syscall == Syscall.SOCKETPAIR -> evaluateSocketpairDatagram(obs)
             else -> evaluateSockaddrDatagram(obs)
         }
 
@@ -632,9 +631,33 @@ private fun evaluateNativeLibraryOpen(
                 ViolationRule.FORBID_NATIVE_LIBRARY_LOAD,
                 "Native library load outside java.home: $path (${obs.syscall.linuxName})",
             )
+        FdDescriptorTable.isUnderDirectoryRoot(path, javaHomeRoots) &&
+            AllowedWritePathGuard.escapesAllowedPrefixes(path, javaHomeRoots, followLeaf = true) ->
+            IoBoundaryEffectRules.EffectViolation(
+                ViolationRule.FORBID_NATIVE_LIBRARY_LOAD,
+                "Native library load symlink escapes java.home: $path (${obs.syscall.linuxName})",
+            )
         else -> null
     }
 }
+
+private fun evaluateSocketpairDatagram(obs: IoSyscallObservation): IoBoundaryEffectRules.EffectViolation? =
+    when (val domain = SocketFamily.fromRaw(obs.eventMeta.socketpairDomain)) {
+        SocketFamily.Unix,
+        SocketFamily.Netlink,
+        -> null
+        SocketFamily.Unspec,
+        is SocketFamily.Unknown,
+        ->
+            IoBoundaryEffectRules.EffectViolation(
+                ViolationRule.FORBID_DATAGRAM_SOCKET,
+                "Socket ${obs.syscall.linuxName} with unknown socket domain (${formatFamily(domain)}; fail-closed)",
+                obs.fdMeta,
+            )
+        SocketFamily.Inet,
+        SocketFamily.Inet6,
+        -> evaluateCreatedInetSocketType(obs, domain, obs.eventMeta.socketpairType)
+    }
 
 private fun evaluateSocketCreationDatagram(obs: IoSyscallObservation): IoBoundaryEffectRules.EffectViolation? =
     when (val domain = SocketFamily.fromRaw(obs.eventMeta.socketDomain)) {
@@ -651,14 +674,14 @@ private fun evaluateSocketCreationDatagram(obs: IoSyscallObservation): IoBoundar
             )
         SocketFamily.Inet,
         SocketFamily.Inet6,
-        -> evaluateCreatedInetSocketType(obs, domain)
+        -> evaluateCreatedInetSocketType(obs, domain, obs.eventMeta.socketType)
     }
 
 private fun evaluateCreatedInetSocketType(
     obs: IoSyscallObservation,
     domain: SocketFamily,
+    rawType: Int,
 ): IoBoundaryEffectRules.EffectViolation? {
-    val rawType = obs.eventMeta.socketType
     val decoded = DecodedSocketType.decode(rawType)
     return if (decoded.unknownFlagBits != 0) {
         val hexFlags = decoded.unknownFlagBits.toString(HEX_RADIX)
@@ -746,25 +769,7 @@ private fun formatFamily(domain: SocketFamily): String =
         is SocketFamily.Unknown -> "family=${domain.rawFamily}"
     }
 
-private fun resolvePathVariants(raw: String): List<String> =
-    try {
-        val path = Path.of(raw)
-        val real = try {
-            path.toRealPath().toString()
-        } catch (_: IOException) {
-            null
-        }
-        listOfNotNull(path.toAbsolutePath().normalize().toString(), real)
-    } catch (_: InvalidPathException) {
-        emptyList()
-    }
-
-private fun computeJavaHomeRoots(): List<String> {
-    val raw = System.getProperty("java.home")?.takeIf { it.isNotBlank() } ?: return emptyList()
-    return resolvePathVariants(raw).distinct()
-}
-
-private fun computeJdkJspawnhelperPaths(javaHomeRoots: List<String>): Set<String> = javaHomeRoots.flatMapTo(LinkedHashSet()) { root -> resolvePathVariants("$root/lib/jspawnhelper") }
+private fun computeJdkJspawnhelperPaths(javaHomeRoots: List<String>): Set<String> = javaHomeRoots.flatMapTo(LinkedHashSet()) { root -> JavaHomeRoots.resolvePathVariants("$root/lib/jspawnhelper") }
 
 private fun resolveExecFdLeaks(
     input: IoBoundaryEffectRules.ObservationBuildContext,

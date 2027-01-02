@@ -411,7 +411,7 @@ class SyscallFaultCoordinatorTest {
         val ignoreOn = SyscallFault.create(matcher, KernelFaultErrno.EMFILE, ignoreJvmAndClasspathReads = true)
         val ignoreOff = SyscallFault.create(matcher, KernelFaultErrno.EMFILE, ignoreJvmAndClasspathReads = false)
         val javaHomeModules = "${System.getProperty("java.home")}/lib/modules"
-        val jarPath = "/opt/app/lib/driver.jar"
+        val jarPath = "${System.getProperty("java.home")}/lib/jrt-fs.jar"
 
         try {
             ActiveTaskRegistry.runInScope { scopeId ->
