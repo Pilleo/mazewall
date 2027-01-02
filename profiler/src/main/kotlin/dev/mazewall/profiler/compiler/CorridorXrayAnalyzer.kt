@@ -116,8 +116,6 @@ internal object CorridorXrayAnalyzer {
 
     private val JVM_BOOTSTRAP_PATH_PREFIXES =
         listOf("/proc/", "/sys/", "/dev/", "/etc/ld.so", "/usr/lib/", "/lib/")
-    private val JVM_BOOTSTRAP_SUFFIXES =
-        listOf(".so", ".jar", ".jmod", ".class")
 
     private val LEGACY_JAVA_IO_OWNERS =
         setOf("java.io.FileInputStream", "java.io.FileOutputStream", "java.io.RandomAccessFile")
@@ -384,8 +382,7 @@ internal object CorridorXrayAnalyzer {
         !path.isNullOrBlank() &&
             (
                 (javaHome.isNotEmpty() && path.startsWith(javaHome)) ||
-                    JVM_BOOTSTRAP_PATH_PREFIXES.any { path.startsWith(it) } ||
-                    JVM_BOOTSTRAP_SUFFIXES.any { path.endsWith(it) }
+                    JVM_BOOTSTRAP_PATH_PREFIXES.any { path.startsWith(it) }
             )
 
     private fun detectMultiCallsiteAliasing(

@@ -23,8 +23,6 @@ import java.util.jar.Attributes
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 import java.util.jar.Manifest
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 import javax.tools.ToolProvider
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -92,19 +90,90 @@ class CorridorUpgradeCheckerTest {
             "package com.example.dup; public class One {}",
         )
         val bytes = Files.readAllBytes(classes.resolve("com/example/dup/One.class"))
-        // ZipOutputStream rejects duplicate names, so craft via raw local check by testing exact exception message on index
-        val goodJar = tempDir.resolve("good.jar")
-        ZipOutputStream(Files.newOutputStream(goodJar)).use { zos ->
-            zos.putNextEntry(ZipEntry("com/example/dup/One.class"))
-            zos.write(bytes)
-            zos.closeEntry()
+        writeDuplicateEntryZip(dupJar, "com/example/dup/One.class", bytes)
+
+        val err =
+            assertFailsWith<IllegalArgumentException> {
+                LiveCorridorClassIndex(listOf(PinnedJarSpec("dup", dupJar))).use { }
+            }
+        assertTrue(
+            err.message.orEmpty().contains("Duplicate classfile entry"),
+            "Expected duplicate classfile entry error, got: ${err.message}",
+        )
+    }
+
+    private fun writeDuplicateEntryZip(
+        target: Path,
+        entryName: String,
+        payload: ByteArray,
+    ) {
+        val nameBytes = entryName.toByteArray(StandardCharsets.UTF_8)
+        val crc =
+            java.util.zip
+                .CRC32()
+                .apply { update(payload) }
+                .value
+                .toInt()
+        val out = ByteArrayOutputStream()
+
+        fun writeLe16(v: Int) {
+            out.write(v and 0xFF)
+            out.write((v ushr 8) and 0xFF)
         }
-        LiveCorridorClassIndex(listOf(PinnedJarSpec("good", goodJar))).use { index ->
-            assertIs<ClassLookup.Found>(index.lookup("com.example.dup.One"))
+
+        fun writeLe32(v: Int) {
+            writeLe16(v and 0xFFFF)
+            writeLe16((v ushr 16) and 0xFFFF)
         }
-        assertFailsWith<IllegalArgumentException> {
-            LiveCorridorClassIndex(listOf(PinnedJarSpec("missing", dupJar)))
+
+        val offsets = ArrayList<Int>(2)
+        repeat(2) {
+            offsets.add(out.size())
+            writeLe32(0x04034B50) // local file header
+            writeLe16(20) // version needed
+            writeLe16(0) // flags
+            writeLe16(0) // STORE
+            writeLe16(0) // mod time
+            writeLe16(0) // mod date
+            writeLe32(crc)
+            writeLe32(payload.size)
+            writeLe32(payload.size)
+            writeLe16(nameBytes.size)
+            writeLe16(0) // extra len
+            out.write(nameBytes)
+            out.write(payload)
         }
+        val cdStart = out.size()
+        for (offset in offsets) {
+            writeLe32(0x02014B50) // central directory header
+            writeLe16(20) // version made by
+            writeLe16(20) // version needed
+            writeLe16(0) // flags
+            writeLe16(0) // STORE
+            writeLe16(0) // mod time
+            writeLe16(0) // mod date
+            writeLe32(crc)
+            writeLe32(payload.size)
+            writeLe32(payload.size)
+            writeLe16(nameBytes.size)
+            writeLe16(0) // extra len
+            writeLe16(0) // comment len
+            writeLe16(0) // disk start
+            writeLe16(0) // internal attrs
+            writeLe32(0) // external attrs
+            writeLe32(offset)
+            out.write(nameBytes)
+        }
+        val cdSize = out.size() - cdStart
+        writeLe32(0x06054B50) // EOCD
+        writeLe16(0)
+        writeLe16(0)
+        writeLe16(2)
+        writeLe16(2)
+        writeLe32(cdSize)
+        writeLe32(cdStart)
+        writeLe16(0)
+        Files.write(target, out.toByteArray())
     }
 
     @Test

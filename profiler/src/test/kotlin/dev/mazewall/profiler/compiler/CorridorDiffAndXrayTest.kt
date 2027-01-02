@@ -268,6 +268,8 @@ class CorridorDiffAndXrayTest {
                         UnattributedSyscallEvent("openat", UnattributedEventOrigin.AUXILIARY_MISMATCH, "/srv/aux"),
                         UnattributedSyscallEvent("openat", UnattributedEventOrigin.UNKNOWN, "/proc/self/stat"),
                         UnattributedSyscallEvent("openat", UnattributedEventOrigin.UNKNOWN, "/srv/secret/native-bypass.txt"),
+                        UnattributedSyscallEvent("openat", UnattributedEventOrigin.UNKNOWN, "/tmp/evil.so"),
+                        UnattributedSyscallEvent("openat", UnattributedEventOrigin.UNKNOWN, "/srv/plugins/backdoor.jar"),
                     ),
             )
         val profilePath = tempDir.resolve("xr-profile.json").also { Files.writeString(it, doc.toJson()) }
@@ -296,6 +298,8 @@ class CorridorDiffAndXrayTest {
         assertTrue(json.contains("AUXILIARY_MISMATCH"))
         assertTrue(json.contains("NATIVE_BYPASS_IO"))
         assertTrue(json.contains("/srv/secret/native-bypass.txt"))
+        assertTrue(json.contains("/tmp/evil.so"))
+        assertTrue(json.contains("/srv/plugins/backdoor.jar"))
         assertFalse(json.contains("/proc/self/stat"))
     }
 
