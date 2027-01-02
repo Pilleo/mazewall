@@ -77,6 +77,10 @@ public class ProcessPolicyBuilder private constructor(
     @IgnorableReturnValue
     public fun restrictSocketDomains(domains: Set<Int>): ProcessPolicyBuilder = apply { configuration.restrictSocketDomains(domains) }
 
+    /** Restricts `socket(domain, ...)` creation according to [policy]. */
+    @IgnorableReturnValue
+    public fun restrictSocketDomains(policy: SocketDomainPolicy): ProcessPolicyBuilder = apply { configuration.restrictSocketDomains(policy) }
+
     @IgnorableReturnValue
     public fun customViolationPhrase(phrase: String): ProcessPolicyBuilder = apply { configuration.customViolationPhrase(phrase) }
 
@@ -89,21 +93,18 @@ public class ProcessPolicyBuilder private constructor(
     @IgnorableReturnValue
     public fun customViolationRegex(pattern: java.util.regex.Pattern): ProcessPolicyBuilder = customViolationRegex(pattern.toRegex())
 
-    public fun build(): Policy<PolicyScope.ProcessWideSafe, Uncompiled> {
-        val definition = configuration.build()
-        definition.claimProcessScope()
-        return Policy(definition)
-    }
+    public fun build(): Policy<PolicyScope.ProcessWideSafe, Uncompiled> = Policy(configuration.build())
 
     public companion object {
         @JvmStatic
-        public fun denyList(): ProcessPolicyBuilder = ProcessPolicyBuilder(PolicyBuilder<PolicyScope.ProcessWideSafe>())
+        public fun denyList(): ProcessPolicyBuilder = ProcessPolicyBuilder(PolicyBuilder.process())
 
         /** Includes the canonical JVM coordination/read floor; workload permissions remain explicit. */
         @JvmStatic
         public fun allowList(): ProcessPolicyBuilder =
             ProcessPolicyBuilder(
-                PolicyBuilder<PolicyScope.ProcessWideSafe>()
+                PolicyBuilder
+                    .process()
                     .defaultAction(SeccompAction.ACT_ERRNO())
                     .apply { JvmFloorPresets.fullJvmFloor().forEach { allow(it) } },
             )
@@ -115,7 +116,7 @@ public class ProcessPolicyBuilder private constructor(
         public fun from(base: PolicyDefinition<PolicyScope.ProcessWideSafe>): ProcessPolicyBuilder {
             base.requireNoWorkerFilesystemIntent()
             return ProcessPolicyBuilder(
-                PolicyBuilder<PolicyScope.ProcessWideSafe>().apply {
+                PolicyBuilder.process().apply {
                     copyBaseFrom(base, adoptDefaultAction = true)
                 },
             )

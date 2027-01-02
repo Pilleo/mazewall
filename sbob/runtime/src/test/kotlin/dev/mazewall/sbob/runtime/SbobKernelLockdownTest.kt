@@ -3,6 +3,7 @@ package dev.mazewall.sbob.runtime
 import dev.mazewall.enforcer.api.KernelFeatureMatrix
 import dev.mazewall.enforcer.api.Policy
 import dev.mazewall.enforcer.api.PolicyScope
+import dev.mazewall.enforcer.api.SocketDomainPolicy
 import dev.mazewall.enforcer.api.Uncompiled
 import dev.mazewall.platform.syscall.SeccompAction
 import dev.mazewall.platform.syscall.Syscall
@@ -607,13 +608,19 @@ class SbobKernelLockdownTest {
                 drops = listOf(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP),
             )
         val k0 = SbobPolicyCompiler.compileStageK0(splitOutboundProfile)
-        assertEquals(setOf(2, 10, 16), k0.seccompPolicy.definition.allowedSocketDomains)
+        assertEquals(
+            SocketDomainPolicy.allow(2, 10, 16),
+            k0.seccompPolicy.definition.allowedSocketDomains,
+        )
         val k1 = SbobPolicyCompiler.compileStageK1(splitOutboundProfile)
         assertFalse(k1.seccompPolicy.isSyscallAllowed(Syscall.CONNECT))
         assertFalse(k1.seccompPolicy.isSyscallAllowed(Syscall.SENDMSG))
         assertFalse(k1.seccompPolicy.isSyscallAllowed(Syscall.SENDMMSG))
         assertFalse(k1.seccompPolicy.isSyscallAllowed(Syscall.SOCKET))
-        assertEquals(emptySet<Int>(), k1.seccompPolicy.definition.allowedSocketDomains)
+        assertEquals(
+            SocketDomainPolicy.DENY_ALL,
+            k1.seccompPolicy.definition.allowedSocketDomains,
+        )
 
         val enclaveEntry =
             SbobJvmProfile.ScopedEntrypoint(
@@ -629,7 +636,10 @@ class SbobKernelLockdownTest {
         assertFalse(enclavePolicy.isSyscallAllowed(Syscall.SENDMSG))
         assertFalse(enclavePolicy.isSyscallAllowed(Syscall.SENDMMSG))
         assertFalse(enclavePolicy.isSyscallAllowed(Syscall.SOCKET))
-        assertEquals(emptySet<Int>(), enclavePolicy.definition.allowedSocketDomains)
+        assertEquals(
+            SocketDomainPolicy.DENY_ALL,
+            enclavePolicy.definition.allowedSocketDomains,
+        )
 
         assertThrows<IllegalArgumentException> { SbobObservationRecorder(maxEntriesPerCategory = -1) }
         val recorder = SbobObservationRecorder(maxEntriesPerCategory = 4)

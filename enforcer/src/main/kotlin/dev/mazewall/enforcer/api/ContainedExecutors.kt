@@ -221,8 +221,8 @@ public object ContainedExecutors {
         policy: PolicyDefinition<PolicyScope.ProcessWideSafe>,
         environment: InstallationEnvironment,
     ): InstallationReceipt {
-        policy.claimProcessScope()
-        return ContainmentStateRegistry.withProcessWriteLock { installInternal(true, policy, environment = environment) }
+        val claimed = policy.withProcessScopeClaim()
+        return ContainmentStateRegistry.withProcessWriteLock { installInternal(true, claimed, environment = environment) }
     }
 
     /**

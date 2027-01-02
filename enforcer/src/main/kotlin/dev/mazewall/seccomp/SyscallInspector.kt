@@ -1,5 +1,6 @@
 package dev.mazewall.seccomp
 
+import dev.mazewall.enforcer.api.SocketDomainPolicy
 import dev.mazewall.ffi.NativeConstants
 import dev.mazewall.platform.syscall.Arch
 import dev.mazewall.platform.syscall.SeccompAction
@@ -15,7 +16,7 @@ internal data class InspectionContext(
     val allowMmapExec: Boolean,
     val allowNonThreadClone: Boolean,
     val allowUnsafePrctl: Boolean,
-    val allowedSocketDomains: Set<Int>? = null,
+    val allowedSocketDomains: SocketDomainPolicy = SocketDomainPolicy.Unrestricted,
 ) {
     /**
      * Resolves the effective action for a given syscall number, taking into account
@@ -238,14 +239,12 @@ internal class SocketAddressFamilyInspector : SyscallInspector {
 
         val socketNr = arch[Syscall.SOCKET]
         val effectiveAction = context.resolveEffectiveAction(socketNr)
-        val explicitDomains = context.allowedSocketDomains
         // Do not unconditionally punch an AF_UNIX hole under NO_NETWORK / PURE_COMPUTE:
         // OpenJDK UnixDispatcher uses socketpair(), not socket(). Callers that require AF_UNIX
         // socket() must opt in explicitly via allowedSocketDomains.
-        return if (explicitDomains != null) {
-            explicitDomainInspections(socketNr, effectiveAction, explicitDomains)
-        } else {
-            emptyList()
+        return when (val domainPolicy = context.allowedSocketDomains) {
+            SocketDomainPolicy.Unrestricted -> emptyList()
+            is SocketDomainPolicy.AllowDomains -> explicitDomainInspections(socketNr, effectiveAction, domainPolicy.domains)
         }
     }
 

@@ -161,7 +161,7 @@ class SeccompDifferentialVerdictTest : BaseIntegrationTest() {
     @Test
     fun `argument-inspection fuzz agrees with kernel for prctl and mprotect`() {
         val policy = ProcessPolicyBuilder.denyList().build()
-        val compiled = policy.compile(arch)
+        val compiled = policy.definition.compile(arch)
         val random = Random(0x4d415a45)
 
         ContainedExecutors.installOnCurrentThread(policy)
@@ -245,7 +245,7 @@ class SeccompDifferentialVerdictTest : BaseIntegrationTest() {
             .defaultAction(SeccompAction.ACT_ALLOW)
             .block(Syscall.CONNECT)
             .build()
-        val compiled = policy.compile(arch)
+        val compiled = policy.definition.compile(arch)
         val probes = SyscallProbeMatrix.structural(arch) +
             SyscallProbeMatrix.matched(
                 listOf(Syscall.CONNECT.numberFor(arch)),
@@ -298,7 +298,7 @@ class SeccompDifferentialVerdictTest : BaseIntegrationTest() {
             .defaultAction(SeccompAction.ACT_ALLOW)
             .addAction(SeccompAction.ACT_ERRNO(NativeConstants.EPERM), *blocked.toTypedArray())
             .build()
-        val compiled = policy.compile(arch)
+        val compiled = policy.definition.compile(arch)
 
         // Oracle: all structural probes allowed, all blocked NRs -> ERRNO|EPERM.
         for (probe in SyscallProbeMatrix.structural(arch)) {
@@ -438,7 +438,7 @@ class SeccompDifferentialVerdictTest : BaseIntegrationTest() {
             .defaultAction(SeccompAction.ACT_ALLOW)
             .addAction(SeccompAction.ACT_KILL_THREAD, victim)
             .build()
-        return policy.compile(arch).compiledFilters
+        return policy.definition.compile(arch).compiledFilters
     }
 
     @Test
@@ -496,8 +496,8 @@ class SeccompDifferentialVerdictTest : BaseIntegrationTest() {
             .addAction(SeccompAction.ACT_ERRNO(NativeConstants.EPERM), syscallA)
             .addAction(SeccompAction.ACT_ERRNO(NativeConstants.ENOENT), syscallB)
             .build()
-        val prog1 = firstPolicy.compile(arch).compiledFilters
-        val prog2 = secondPolicy.compile(arch).compiledFilters
+        val prog1 = firstPolicy.definition.compile(arch).compiledFilters
+        val prog2 = secondPolicy.definition.compile(arch).compiledFilters
 
         fun simulatedStacked(nr: Int): Int {
             var winning = NativeConstants.SECCOMP_RET_ALLOW
