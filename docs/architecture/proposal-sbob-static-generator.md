@@ -769,6 +769,6 @@ Multi-container/multi-workload payloads require `--container <name>` (via `SinkS
 * **Domain precedence & fail-closed reporting:**
   * Empty `eventFiles` marks all domains `UNRECORDED` (never clean).
   * **Resources:** `LEAK_DETECTED > INCOMPLETE_OVERFLOW > LEAK_CHECKED_CLEAN > EXERCISED_UNCHECKED > UNEXERCISED` (plus `AMBIGUOUS_SITE` when `bci = -1` matches multiple sibling sites), tracking `observedFaultErrnos` and `cleanOnHappyPathOnly`.
-  * **Transactions:** `FAULT_INJECTED_VIOLATION > FAULT_INJECTED_CLEAN` (requires root frame on dynamic stack, confirmed fault delivery, zero violations in `scopeId`, and non-truncated log) `> SLICE_SINK_FAULTED_ONLY > EXERCISED_HAPPY_PATH_ONLY > UNEXERCISED`.
+  * **Transactions:** `FAULT_INJECTED_VIOLATION > HAPPY_PATH_VIOLATION > FAULT_INJECTED_CLEAN` (requires root frame on dynamic stack, confirmed fault delivery, zero violations in `scopeId`, and non-truncated log) `> SLICE_SINK_FAULTED_ONLY > EXERCISED_HAPPY_PATH_ONLY > UNEXERCISED > UNRECORDED`.
   * **Concurrency & threads:** `ConcurrencySite` stays `STATIC_ONLY` or `UNEXERCISED`; suite-level `ThreadLeakSummary` reports `platformThreadCheck` and `nativeThreadCheck` (`LEAK_DETECTED | INCOMPLETE_OVERFLOW | CHECKED_CLEAN | UNCHECKED | UNRECORDED`).
   * Emits deterministic `ResilienceRecommendation` entries sorted by `(priorityRank ASC, domain ASC, siteId ASC)` and deterministic JSON/Markdown outputs.

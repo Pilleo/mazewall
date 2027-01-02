@@ -401,6 +401,82 @@ class ResilienceCoverageReconcilerTest {
         assertTrue(report.blindSpots.any { "scopeId=0" in it })
     }
 
+    @Test
+    fun `distinguishes HAPPY_PATH_VIOLATION from FAULT_INJECTED_VIOLATION with correct precedence`() {
+        val txHappyViolation = txBoundary("com/acme/Svc#txHappyViolation()V")
+        val txFaultViolation = txBoundary("com/acme/Svc#txFaultViolation()V")
+        val txBothViolations = txBoundary("com/acme/Svc#txBothViolations()V")
+        val txHappyViolationAndCleanFault = txBoundary("com/acme/Svc#txHappyViolationAndCleanFault()V")
+        val inventory =
+            ResilienceInventory(
+                jarName = "violations.jar",
+                profileName = "violations",
+                canonicalContentSha256 = "2".repeat(64),
+                transactionBoundaries = listOf(txHappyViolation, txFaultViolation, txBothViolations, txHappyViolationAndCleanFault),
+            )
+        val log = tempDir.resolve("happy-vs-fault-violation.jsonl")
+        Files.writeString(
+            log,
+            listOf(
+                // Scope 1: non-faulted violation on txHappyViolation -> HAPPY_PATH_VIOLATION
+                """{"schemaVersion":1,"type":"scope_open","policyEligibility":false,"scopeId":1,"scopeName":"happy-leak","forbidFdLeaks":true,"forbidThreadLeaks":false,"forbidNativeThreadLeaks":true}""",
+                """{"schemaVersion":1,"type":"observation","policyEligibility":false,"scopeId":1,"syscall":"openat","syscallNumber":257,"tid":1,"logicalThreadId":1,"isVirtual":false,"afterScopeClose":false,"stackTrace":[{"className":"com.acme.Svc","methodName":"txHappyViolation","descriptor":"()V"}]}""",
+                """{"schemaVersion":1,"type":"violation","policyEligibility":false,"scopeId":1,"rule":"NATIVE_THREAD_LEAK_DETECTED","syscall":"clone","syscallNumber":56,"tid":1,"afterScopeClose":false,"detail":"native-worker-1"}""",
+                """{"schemaVersion":1,"type":"scope_close","policyEligibility":false,"scopeId":1,"scopeName":"happy-leak"}""",
+                // Scope 2: faulted violation on txFaultViolation -> FAULT_INJECTED_VIOLATION
+                """{"schemaVersion":1,"type":"scope_open","policyEligibility":false,"scopeId":2,"scopeName":"fault-leak","forbidFdLeaks":true,"forbidThreadLeaks":false,"forbidNativeThreadLeaks":false}""",
+                """{"schemaVersion":1,"type":"fault_delivered","policyEligibility":false,"scopeId":2,"syscall":"openat","errno":24,"errnoName":"EMFILE","tid":2,"threadName":"main","isVirtual":false,"matchedFrame":"com/acme/Svc#txFaultViolation()V"}""",
+                """{"schemaVersion":1,"type":"violation","policyEligibility":false,"scopeId":2,"rule":"FD_LEAK_DETECTED","syscall":"openat","syscallNumber":257,"tid":2,"afterScopeClose":false,"detail":"fd 9 leaked"}""",
+                """{"schemaVersion":1,"type":"scope_close","policyEligibility":false,"scopeId":2,"scopeName":"fault-leak"}""",
+                // Scope 3 & 4: txBothViolations has happy-path violation AND faulted violation -> FAULT_INJECTED_VIOLATION
+                """{"schemaVersion":1,"type":"scope_open","policyEligibility":false,"scopeId":3,"scopeName":"both-happy","forbidFdLeaks":true,"forbidThreadLeaks":false,"forbidNativeThreadLeaks":false}""",
+                """{"schemaVersion":1,"type":"observation","policyEligibility":false,"scopeId":3,"syscall":"openat","syscallNumber":257,"tid":3,"logicalThreadId":3,"isVirtual":false,"afterScopeClose":false,"stackTrace":[{"className":"com.acme.Svc","methodName":"txBothViolations","descriptor":"()V"}]}""",
+                """{"schemaVersion":1,"type":"violation","policyEligibility":false,"scopeId":3,"rule":"FD_LEAK_DETECTED","syscall":"openat","syscallNumber":257,"tid":3,"afterScopeClose":false,"detail":"fd 10 leaked"}""",
+                """{"schemaVersion":1,"type":"scope_close","policyEligibility":false,"scopeId":3,"scopeName":"both-happy"}""",
+                """{"schemaVersion":1,"type":"scope_open","policyEligibility":false,"scopeId":4,"scopeName":"both-fault","forbidFdLeaks":true,"forbidThreadLeaks":false,"forbidNativeThreadLeaks":false}""",
+                """{"schemaVersion":1,"type":"fault_delivered","policyEligibility":false,"scopeId":4,"syscall":"connect","errno":111,"errnoName":"ECONNREFUSED","tid":4,"threadName":"main","isVirtual":false,"matchedFrame":"com/acme/Svc#txBothViolations()V"}""",
+                """{"schemaVersion":1,"type":"violation","policyEligibility":false,"scopeId":4,"rule":"FD_LEAK_DETECTED","syscall":"connect","syscallNumber":42,"tid":4,"afterScopeClose":false,"detail":"fd 11 leaked"}""",
+                """{"schemaVersion":1,"type":"scope_close","policyEligibility":false,"scopeId":4,"scopeName":"both-fault"}""",
+                // Scope 5 & 6: txHappyViolationAndCleanFault has happy-path violation AND clean faulted scope -> HAPPY_PATH_VIOLATION
+                """{"schemaVersion":1,"type":"scope_open","policyEligibility":false,"scopeId":5,"scopeName":"vc-happy","forbidFdLeaks":true,"forbidThreadLeaks":false,"forbidNativeThreadLeaks":false}""",
+                """{"schemaVersion":1,"type":"observation","policyEligibility":false,"scopeId":5,"syscall":"openat","syscallNumber":257,"tid":5,"logicalThreadId":5,"isVirtual":false,"afterScopeClose":false,"stackTrace":[{"className":"com.acme.Svc","methodName":"txHappyViolationAndCleanFault","descriptor":"()V"}]}""",
+                """{"schemaVersion":1,"type":"violation","policyEligibility":false,"scopeId":5,"rule":"FD_LEAK_DETECTED","syscall":"openat","syscallNumber":257,"tid":5,"afterScopeClose":false,"detail":"fd 12 leaked"}""",
+                """{"schemaVersion":1,"type":"scope_close","policyEligibility":false,"scopeId":5,"scopeName":"vc-happy"}""",
+                """{"schemaVersion":1,"type":"scope_open","policyEligibility":false,"scopeId":6,"scopeName":"vc-fault-clean","forbidFdLeaks":true,"forbidThreadLeaks":false,"forbidNativeThreadLeaks":false}""",
+                """{"schemaVersion":1,"type":"fault_delivered","policyEligibility":false,"scopeId":6,"syscall":"openat","errno":13,"errnoName":"EACCES","tid":6,"threadName":"main","isVirtual":false,"matchedFrame":"com/acme/Svc#txHappyViolationAndCleanFault()V"}""",
+                """{"schemaVersion":1,"type":"scope_close","policyEligibility":false,"scopeId":6,"scopeName":"vc-fault-clean"}""",
+                """{"schemaVersion":1,"type":"session_end","policyEligibility":false,"pid":402,"truncated":false,"droppedObservationCount":0}""",
+            ).joinToString("\n"),
+        )
+
+        val report = ResilienceCoverageReconciler.reconcile(inventory, listOf(log))
+        val txById = report.transactions.associateBy { it.siteId }
+
+        val happy = txById.getValue(txHappyViolation.id)
+        assertEquals(TransactionCoverageState.HAPPY_PATH_VIOLATION, happy.state)
+        assertTrue(happy.observedFaultErrnos.isEmpty())
+        assertEquals(setOf("NATIVE_THREAD_LEAK_DETECTED"), happy.violationRules)
+
+        val faulted = txById.getValue(txFaultViolation.id)
+        assertEquals(TransactionCoverageState.FAULT_INJECTED_VIOLATION, faulted.state)
+        assertEquals(setOf("EMFILE"), faulted.observedFaultErrnos)
+        assertEquals(setOf("FD_LEAK_DETECTED"), faulted.violationRules)
+
+        val both = txById.getValue(txBothViolations.id)
+        assertEquals(TransactionCoverageState.FAULT_INJECTED_VIOLATION, both.state)
+        assertEquals(setOf("ECONNREFUSED"), both.observedFaultErrnos)
+
+        val happyAndClean = txById.getValue(txHappyViolationAndCleanFault.id)
+        assertEquals(TransactionCoverageState.HAPPY_PATH_VIOLATION, happyAndClean.state)
+        assertEquals(setOf("EACCES"), happyAndClean.observedFaultErrnos)
+
+        val md = report.toMarkdown()
+        assertTrue(md.contains("HAPPY_PATH_VIOLATION"))
+        assertTrue(md.contains("FAULT_INJECTED_VIOLATION"))
+        assertTrue(report.recommendations.any { it.siteId == txHappyViolation.id && it.summary == "Fix violation on happy path" })
+        assertTrue(report.recommendations.any { it.siteId == txFaultViolation.id && it.summary == "Fix violation under fault injection" })
+    }
+
     private fun sampleInventory(): ResilienceInventory =
         ResilienceInventory(
             jarName = "sample.jar",

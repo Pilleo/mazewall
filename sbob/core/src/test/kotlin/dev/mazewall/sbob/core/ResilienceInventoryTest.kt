@@ -620,6 +620,51 @@ class ResilienceInventoryTest {
         )
     }
 
+    @Test
+    fun `non-transactional method calling this innerTx records POTENTIAL_PROXY_BYPASS_SELF_INVOCATION`() {
+        val jarPath = tempDir.resolve("self-invoke-non-tx.jar")
+        val appClass = "com/acme/SelfInvokeApp"
+        val springTxDesc = "Lorg/springframework/transaction/annotation/Transactional;"
+        val appBytes =
+            ClassFile.of().build(ClassDesc.ofInternalName(appClass)) { cb ->
+                cb.withFlags(ClassFile.ACC_PUBLIC)
+                cb.withMethodBody("<init>", MethodTypeDesc.of(ConstantDescs.CD_void), ClassFile.ACC_PUBLIC) { code ->
+                    code.aload(0)
+                    code.invokespecial(ConstantDescs.CD_Object, "<init>", MethodTypeDesc.of(ConstantDescs.CD_void))
+                    code.return_()
+                }
+                cb.withMethodBody(
+                    "main",
+                    MethodTypeDesc.of(ConstantDescs.CD_void, ClassDesc.ofDescriptor("[Ljava/lang/String;")),
+                    ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC,
+                ) { code ->
+                    code.new_(ClassDesc.ofInternalName(appClass))
+                    code.dup()
+                    code.invokespecial(ClassDesc.ofInternalName(appClass), "<init>", MethodTypeDesc.of(ConstantDescs.CD_void))
+                    code.invokevirtual(ClassDesc.ofInternalName(appClass), "nonTxCaller", MethodTypeDesc.of(ConstantDescs.CD_void))
+                    code.return_()
+                }
+                cb.withMethodBody("nonTxCaller", MethodTypeDesc.of(ConstantDescs.CD_void), ClassFile.ACC_PUBLIC) { code ->
+                    code.aload(0)
+                    code.invokevirtual(ClassDesc.ofInternalName(appClass), "innerTx", MethodTypeDesc.of(ConstantDescs.CD_void))
+                    code.return_()
+                }
+                cb.withMethod("innerTx", MethodTypeDesc.of(ConstantDescs.CD_void), ClassFile.ACC_PUBLIC) { mb ->
+                    mb.with(RuntimeVisibleAnnotationsAttribute.of(Annotation.of(ClassDesc.ofDescriptor(springTxDesc))))
+                    mb.withCode { code -> code.return_() }
+                }
+            }
+        writeJar(jarPath, "com.acme.SelfInvokeApp", mapOf("$appClass.class" to appBytes))
+
+        val inventory = SbobGenerator.resilienceInventory(FatJarUniverse.open(jarPath, PackagingLayout.FAT_JAR))
+        val callerTx = inventory.transactionBoundaries.firstOrNull { it.method.contains("#nonTxCaller(") }
+        assertNotNull(callerTx, "Expected non-transactional caller to be reported for self-invocation bypass")
+        assertTrue(TransactionRiskTag.POTENTIAL_PROXY_BYPASS_SELF_INVOCATION in callerTx!!.riskTags)
+        assertEquals(TransactionKind.DECLARATIVE_SPRING, callerTx.kind)
+        assertEquals(false, callerTx.sameEffectiveAttributes)
+        assertTrue(callerTx.selfInvocationTargets.any { it.contains("#innerTx(") })
+    }
+
     private fun writeJar(
         path: Path,
         mainClass: String,

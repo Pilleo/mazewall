@@ -2057,6 +2057,7 @@ public final class dev/mazewall/sbob/core/TransactionCoverageState : java/lang/E
 	public static final field EXERCISED_HAPPY_PATH_ONLY Ldev/mazewall/sbob/core/TransactionCoverageState;
 	public static final field FAULT_INJECTED_CLEAN Ldev/mazewall/sbob/core/TransactionCoverageState;
 	public static final field FAULT_INJECTED_VIOLATION Ldev/mazewall/sbob/core/TransactionCoverageState;
+	public static final field HAPPY_PATH_VIOLATION Ldev/mazewall/sbob/core/TransactionCoverageState;
 	public static final field SLICE_SINK_FAULTED_ONLY Ldev/mazewall/sbob/core/TransactionCoverageState;
 	public static final field UNEXERCISED Ldev/mazewall/sbob/core/TransactionCoverageState;
 	public static final field UNRECORDED Ldev/mazewall/sbob/core/TransactionCoverageState;
