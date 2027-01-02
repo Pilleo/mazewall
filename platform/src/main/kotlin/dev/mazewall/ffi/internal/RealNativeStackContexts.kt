@@ -46,7 +46,6 @@ import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.Linker
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.SymbolLookup
-import java.lang.foreign.ValueLayout.ADDRESS
 import java.lang.foreign.ValueLayout.JAVA_INT
 import java.lang.foreign.ValueLayout.JAVA_LONG
 import java.lang.invoke.MethodHandle
@@ -657,10 +656,9 @@ public class RealNativeStackContexts private constructor(
             val arena = Arena.global()
             val lookup = SymbolLookup.libraryLookup(agentArtifact, arena)
             val linker = Linker.nativeLinker()
-            val info = linker.downcallHandle(lookup.find("mazewall_live_info_v1").orElseThrow(), FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT))
-            val descriptor = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT)
-            val lifecycle = linker.downcallHandle(lookup.find("mazewall_live_lifecycle_v1").orElseThrow(), descriptor)
-            val copy = linker.downcallHandle(lookup.find("mazewall_live_copy_v1").orElseThrow(), descriptor)
+            val info = PlatformDowncallCatalog.MAZEWALL_LIVE_INFO_V1.bind(linker, lookup.find("mazewall_live_info_v1").orElseThrow())
+            val lifecycle = PlatformDowncallCatalog.MAZEWALL_LIVE_LIFECYCLE_V1.bind(linker, lookup.find("mazewall_live_lifecycle_v1").orElseThrow())
+            val copy = PlatformDowncallCatalog.MAZEWALL_LIVE_COPY_V1.bind(linker, lookup.find("mazewall_live_copy_v1").orElseThrow())
             val matchArguments = resolveOptionalMatchHandle(lookup) { symbol, fnDescriptor -> linker.downcallHandle(symbol, fnDescriptor) }
             val transport = MethodHandleLiveNativeTransport(info, lifecycle, copy, matchArguments)
             val binding = Binding(arena, lookup, transport)
@@ -725,8 +723,8 @@ public class RealNativeStackContexts private constructor(
             bind: (MemorySegment, FunctionDescriptor) -> MethodHandle,
         ): MethodHandle? =
             lookup
-                .find("mazewall_live_match_arguments_v1")
-                .map { symbol -> bind(symbol, FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT)) }
+                .find(PlatformDowncallCatalog.MAZEWALL_LIVE_MATCH_ARGUMENTS_V1.symbolName)
+                .map { symbol -> bind(symbol, PlatformDowncallCatalog.MAZEWALL_LIVE_MATCH_ARGUMENTS_V1.toFunctionDescriptor()) }
                 .orElse(null)
 
         private fun deploymentProcess(tuple: LongArray): ProcessIdentity = LiveStackProtocolCodec.deploymentProcess(tuple)

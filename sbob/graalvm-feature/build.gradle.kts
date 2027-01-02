@@ -55,6 +55,7 @@ dependencies {
     api(project(":sbob:core"))
     implementation(libs.kotlinxSerialization)
 
+    testImplementation(project(":platform"))
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.junit.jupiter.params)

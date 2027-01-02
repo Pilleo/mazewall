@@ -16,6 +16,7 @@ public data class DowncallRegistrationSpec(
     public val capturesErrno: Boolean = true,
     public val firstVariadicArg: Int? = null,
     public val optionalOnHost: Boolean = false,
+    public val critical: Boolean = false,
 )
 
 /**
@@ -43,7 +44,13 @@ public object MazewallDowncallCatalog {
     )
 
     @Serializable
+    private data class CriticalOption(
+        val allowHeapAccess: Boolean,
+    )
+
+    @Serializable
     private data class ForeignDowncallOptions(
+        val critical: CriticalOption? = null,
         val captureCallState: List<String>? = null,
         val firstVariadicArg: Int? = null,
     )
@@ -72,6 +79,7 @@ public object MazewallDowncallCatalog {
                 LAYOUT_LONG,
                 listOf(LAYOUT_LONG, LAYOUT_LONG, LAYOUT_LONG, LAYOUT_LONG),
                 firstVariadicArg = VARIADIC_INDEX_ONE,
+                critical = true,
             ),
             DowncallRegistrationSpec(
                 "syscall",
@@ -210,13 +218,14 @@ public object MazewallDowncallCatalog {
     public fun renderForeignReachabilityMetadataJson(): String {
         val entries =
             downcalls
-                .distinctBy { listOf(it.returnLayout, it.parameterLayouts, it.capturesErrno, it.firstVariadicArg) }
+                .distinctBy { listOf(it.returnLayout, it.parameterLayouts, it.capturesErrno, it.firstVariadicArg, it.critical) }
                 .map { spec ->
                     ForeignDowncallEntry(
                         returnType = toCTypeName(spec.returnLayout),
                         parameterTypes = spec.parameterLayouts.map(::toCTypeName),
                         options =
                             ForeignDowncallOptions(
+                                critical = if (spec.critical) CriticalOption(allowHeapAccess = false) else null,
                                 captureCallState = if (spec.capturesErrno) listOf("errno") else null,
                                 firstVariadicArg = spec.firstVariadicArg,
                             ),

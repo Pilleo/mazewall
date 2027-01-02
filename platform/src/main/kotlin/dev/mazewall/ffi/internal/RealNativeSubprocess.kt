@@ -20,180 +20,36 @@ import dev.mazewall.platform.lifecycle.MazewallInternal
 import dev.mazewall.platform.syscall.Arch
 import dev.mazewall.platform.syscall.NativeArg
 import dev.mazewall.platform.syscall.Syscall
-import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.Linker
-import java.lang.foreign.ValueLayout
 import java.lang.invoke.MethodHandle
 
 @MazewallInternal
 public object RealNativeSubprocess : NativeSubprocess {
-    private val POSIX_SPAWNATTR_INIT: MethodHandle =
-        RealNativeHelper.downcall(
-            "posix_spawnattr_init",
-            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
-        )
-    private val POSIX_SPAWNATTR_DESTROY: MethodHandle =
-        RealNativeHelper.downcall(
-            "posix_spawnattr_destroy",
-            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
-        )
-    private val POSIX_SPAWNATTR_SETFLAGS: MethodHandle =
-        RealNativeHelper.downcall(
-            "posix_spawnattr_setflags",
-            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_SHORT),
-        )
-    private val POSIX_SPAWNATTR_SETPGROUP: MethodHandle =
-        RealNativeHelper.downcall(
-            "posix_spawnattr_setpgroup",
-            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
-        )
-    private val POSIX_SPAWNATTR_SETSIGMASK: MethodHandle =
-        RealNativeHelper.downcall(
-            "posix_spawnattr_setsigmask",
-            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
-        )
-    private val POSIX_SPAWNATTR_SETSIGDEFAULT: MethodHandle =
-        RealNativeHelper.downcall(
-            "posix_spawnattr_setsigdefault",
-            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
-        )
-    private val POSIX_SPAWN_FILE_ACTIONS_INIT: MethodHandle =
-        RealNativeHelper.downcall(
-            "posix_spawn_file_actions_init",
-            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
-        )
-    private val POSIX_SPAWN_FILE_ACTIONS_DESTROY: MethodHandle =
-        RealNativeHelper.downcall(
-            "posix_spawn_file_actions_destroy",
-            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
-        )
-    private val POSIX_SPAWN_FILE_ACTIONS_ADDDUP2: MethodHandle =
-        RealNativeHelper.downcall(
-            "posix_spawn_file_actions_adddup2",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_INT,
-                ValueLayout.ADDRESS,
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-            ),
-        )
-    private val POSIX_SPAWN_FILE_ACTIONS_ADDCLOSE: MethodHandle =
-        RealNativeHelper.downcall(
-            "posix_spawn_file_actions_addclose",
-            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
-        )
+    private val POSIX_SPAWNATTR_INIT: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.POSIX_SPAWNATTR_INIT)
+    private val POSIX_SPAWNATTR_DESTROY: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.POSIX_SPAWNATTR_DESTROY)
+    private val POSIX_SPAWNATTR_SETFLAGS: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.POSIX_SPAWNATTR_SETFLAGS)
+    private val POSIX_SPAWNATTR_SETPGROUP: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.POSIX_SPAWNATTR_SETPGROUP)
+    private val POSIX_SPAWNATTR_SETSIGMASK: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.POSIX_SPAWNATTR_SETSIGMASK)
+    private val POSIX_SPAWNATTR_SETSIGDEFAULT: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.POSIX_SPAWNATTR_SETSIGDEFAULT)
+    private val POSIX_SPAWN_FILE_ACTIONS_INIT: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.POSIX_SPAWN_FILE_ACTIONS_INIT)
+    private val POSIX_SPAWN_FILE_ACTIONS_DESTROY: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.POSIX_SPAWN_FILE_ACTIONS_DESTROY)
+    private val POSIX_SPAWN_FILE_ACTIONS_ADDDUP2: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.POSIX_SPAWN_FILE_ACTIONS_ADDDUP2)
+    private val POSIX_SPAWN_FILE_ACTIONS_ADDCLOSE: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.POSIX_SPAWN_FILE_ACTIONS_ADDCLOSE)
     private val POSIX_SPAWN_FILE_ACTIONS_ADDCHDIR_NP: MethodHandle? =
-        optionalDowncall(
-            "posix_spawn_file_actions_addchdir_np",
-            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
-        )
+        optionalDowncall(PlatformDowncallCatalog.POSIX_SPAWN_FILE_ACTIONS_ADDCHDIR_NP)
     private val POSIX_SPAWN_FILE_ACTIONS_ADDCLOSEFROM_NP: MethodHandle? =
-        optionalDowncall(
-            "posix_spawn_file_actions_addclosefrom_np",
-            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
-        )
-    private val POSIX_SPAWN: MethodHandle =
-        RealNativeHelper.downcall(
-            "posix_spawn",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_INT,
-                ValueLayout.ADDRESS,
-                ValueLayout.ADDRESS,
-                ValueLayout.ADDRESS,
-                ValueLayout.ADDRESS,
-                ValueLayout.ADDRESS,
-                ValueLayout.ADDRESS,
-            ),
-        )
-    private val SIGEMPTYSET: MethodHandle =
-        RealNativeHelper.downcall(
-            "sigemptyset",
-            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val SIGADDSET: MethodHandle =
-        RealNativeHelper.downcall(
-            "sigaddset",
-            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val PIPE2: MethodHandle =
-        RealNativeHelper.downcall(
-            "pipe2",
-            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val EPOLL_CREATE1: MethodHandle =
-        RealNativeHelper.downcall(
-            "epoll_create1",
-            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val EPOLL_CTL: MethodHandle =
-        RealNativeHelper.downcall(
-            "epoll_ctl",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-                ValueLayout.ADDRESS,
-            ),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val EPOLL_WAIT: MethodHandle =
-        RealNativeHelper.downcall(
-            "epoll_wait",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-                ValueLayout.ADDRESS,
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-            ),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val WAITID: MethodHandle =
-        RealNativeHelper.downcall(
-            "waitid",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-                ValueLayout.ADDRESS,
-                ValueLayout.JAVA_INT,
-            ),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val PIDFD_SEND_SIGNAL: MethodHandle? =
-        optionalDowncall(
-            "pidfd_send_signal",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-                ValueLayout.ADDRESS,
-                ValueLayout.JAVA_INT,
-            ),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val CLOSE_RANGE: MethodHandle? =
-        optionalDowncall(
-            "close_range",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-            ),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val EVENTFD: MethodHandle =
-        RealNativeHelper.downcall(
-            "eventfd",
-            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
-            Linker.Option.captureCallState("errno"),
-        )
+        optionalDowncall(PlatformDowncallCatalog.POSIX_SPAWN_FILE_ACTIONS_ADDCLOSEFROM_NP)
+    private val POSIX_SPAWN: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.POSIX_SPAWN)
+    private val SIGEMPTYSET: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.SIGEMPTYSET)
+    private val SIGADDSET: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.SIGADDSET)
+    private val PIPE2: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.PIPE2)
+    private val EPOLL_CREATE1: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.EPOLL_CREATE1)
+    private val EPOLL_CTL: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.EPOLL_CTL)
+    private val EPOLL_WAIT: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.EPOLL_WAIT)
+    private val WAITID: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.WAITID)
+    private val PIDFD_SEND_SIGNAL: MethodHandle? = optionalDowncall(PlatformDowncallCatalog.PIDFD_SEND_SIGNAL)
+    private val CLOSE_RANGE: MethodHandle? = optionalDowncall(PlatformDowncallCatalog.CLOSE_RANGE)
+    private val EVENTFD: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.EVENTFD)
 
     private val CACHED_CAPABILITIES =
         SpawnCapabilities(
@@ -445,15 +301,11 @@ public object RealNativeSubprocess : NativeSubprocess {
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = SubprocessSyscallInvoker.eventfd(EVENTFD, initval, flags).recordDescriptorAcquisition()
 
     /** Probes libc's default lookup genuinely so absent `_np` or kernel wrappers return `null`. */
-    private fun optionalDowncall(
-        name: String,
-        descriptor: FunctionDescriptor,
-        vararg options: Linker.Option,
-    ): MethodHandle? =
+    private fun optionalDowncall(spec: PlatformDowncallSpec): MethodHandle? =
         try {
             val linker = Linker.nativeLinker()
-            linker.defaultLookup().find(name).orElse(null)?.let { symbol ->
-                linker.downcallHandle(symbol, descriptor, *options)
+            linker.defaultLookup().find(spec.symbolName).orElse(null)?.let { symbol ->
+                spec.bind(linker, symbol)
             }
         } catch (_: IllegalArgumentException) {
             null

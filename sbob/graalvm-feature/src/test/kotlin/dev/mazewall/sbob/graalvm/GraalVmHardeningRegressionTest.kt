@@ -3,6 +3,8 @@ package dev.mazewall.sbob.graalvm
 import com.oracle.graal.pointsto.meta.AnalysisType
 import com.oracle.graal.pointsto.meta.AnalysisUniverse
 import com.oracle.svm.hosted.FeatureImpl
+import dev.mazewall.ffi.internal.PlatformDowncallCatalog
+import dev.mazewall.platform.lifecycle.MazewallInternal
 import dev.mazewall.sbob.core.ClasspathUniverse
 import dev.mazewall.sbob.core.ExplodedAotUniverse
 import dev.mazewall.sbob.core.GeneratorOptions
@@ -22,7 +24,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.lang.classfile.ClassFile
@@ -33,6 +34,7 @@ import java.lang.constant.DynamicConstantDesc
 import java.lang.constant.MethodHandleDesc
 import java.lang.constant.MethodTypeDesc
 import java.lang.foreign.FunctionDescriptor
+import java.lang.foreign.Linker
 import java.lang.foreign.ValueLayout
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -63,54 +65,61 @@ class GraalVmHardeningRegressionTest {
         assertFalse(MazewallDowncallCatalog.downcalls.any { it.symbolName == "mazewall_live_match_v1" })
     }
 
+    @OptIn(MazewallInternal::class)
     @Test
-    fun `every platform FFM downcall shape is registered in MazewallDowncallCatalog`() {
-        val platformDir = locatePlatformInternalDir()
-        assumeTrue(platformDir != null && Files.isDirectory(platformDir), "platform module sources not found relative to cwd")
-        val catalogShapes =
-            MazewallDowncallCatalog.downcalls
-                .map { DowncallShape(it.returnLayout, it.parameterLayouts, it.capturesErrno, it.firstVariadicArg) }
-                .toSet()
-        val catalogSymbols = MazewallDowncallCatalog.downcalls.map { it.symbolName }.toSet()
-
-        val downcallRegex =
-            Regex("""(?:downcall|optionalDowncall)\(\s*"([^"]+)"\s*,\s*FunctionDescriptor\.of\(([^)]*)\)(.*?)\n\s*\)""", RegexOption.DOT_MATCHES_ALL)
-        val checkedCount =
-            listOf(
-                "RealNativeEngine.kt",
-                "RealNativeFileSystem.kt",
-                "RealNativeMemory.kt",
-                "RealNativeProcess.kt",
-                "RealNativeSubprocess.kt",
-            ).sumOf { fileName ->
-                val text = Files.readString(checkNotNull(platformDir).resolve(fileName), StandardCharsets.UTF_8)
-                var count = 0
-                for (match in downcallRegex.findAll(text)) {
-                    count++
-                    val symbol = match.groupValues[1]
-                    val layouts =
-                        Regex("""ValueLayout\.(JAVA_SHORT|JAVA_INT|JAVA_LONG|ADDRESS)""")
-                            .findAll(match.groupValues[2])
-                            .map { it.groupValues[1] }
-                            .toList()
-                    val opts = match.groupValues[3]
-                    val capturesErrno = opts.contains("captureCallState(\"errno\")")
-                    val firstVar =
-                        Regex("""firstVariadicArg\((\d+)\)""")
-                            .find(opts)
-                            ?.groupValues
-                            ?.get(1)
-                            ?.toInt()
-                    val shape = DowncallShape(layouts.first(), layouts.drop(1), capturesErrno, firstVar)
-                    assertTrue(symbol in catalogSymbols, "Missing symbol '$symbol' from $fileName in MazewallDowncallCatalog")
-                    assertTrue(shape in catalogShapes, "Missing shape $shape for '$symbol' from $fileName in MazewallDowncallCatalog")
-                }
-                count
+    fun `every platform FFM downcall spec matches MazewallDowncallCatalog exactly including critical option`() {
+        val catalogSpecs = MazewallDowncallCatalog.downcalls
+        val catalogBySymbolAndShape =
+            catalogSpecs.associateBy { spec ->
+                DowncallSpecKey(
+                    symbolName = spec.symbolName,
+                    returnLayout = spec.returnLayout,
+                    parameterLayouts = spec.parameterLayouts,
+                    capturesErrno = spec.capturesErrno,
+                    firstVariadicArg = spec.firstVariadicArg,
+                    critical = spec.critical,
+                    optionalOnHost = spec.optionalOnHost,
+                )
             }
-        assertTrue(checkedCount >= MIN_PLATFORM_DOWNCALLS, "Expected to inspect at least $MIN_PLATFORM_DOWNCALLS downcalls, saw $checkedCount")
-        for (liveSym in listOf("mazewall_live_info_v1", "mazewall_live_lifecycle_v1", "mazewall_live_copy_v1", "mazewall_live_match_arguments_v1")) {
-            assertTrue(liveSym in catalogSymbols, "Missing direct RealNativeStackContexts symbol '$liveSym' in MazewallDowncallCatalog")
+
+        assertTrue(
+            PlatformDowncallCatalog.all.size >= MIN_PLATFORM_DOWNCALLS,
+            "Expected at least $MIN_PLATFORM_DOWNCALLS specs in PlatformDowncallCatalog, saw ${PlatformDowncallCatalog.all.size}",
+        )
+        for (platformSpec in PlatformDowncallCatalog.all) {
+            val expectedKey =
+                DowncallSpecKey(
+                    symbolName = platformSpec.symbolName,
+                    returnLayout = platformSpec.returnLayout.token,
+                    parameterLayouts = platformSpec.parameterLayouts.map { it.token },
+                    capturesErrno = platformSpec.capturesErrno,
+                    firstVariadicArg = platformSpec.firstVariadicArg,
+                    critical = platformSpec.critical,
+                    optionalOnHost = platformSpec.optionalOnHost,
+                )
+            assertTrue(
+                expectedKey in catalogBySymbolAndShape,
+                "MazewallDowncallCatalog is missing exact match for PlatformDowncallCatalog entry: $expectedKey",
+            )
         }
+
+        val registered = mutableListOf<Pair<FunctionDescriptor, List<Linker.Option>>>()
+        ForeignDowncallRegistrar.registerAll { fd, opts -> registered.add(fd to opts.toList()) }
+        val criticalDescriptor =
+            FunctionDescriptor.of(
+                ValueLayout.JAVA_LONG,
+                ValueLayout.JAVA_LONG,
+                ValueLayout.JAVA_LONG,
+                ValueLayout.JAVA_LONG,
+                ValueLayout.JAVA_LONG,
+            )
+        val criticalCall = registered.find { (fd, opts) -> fd == criticalDescriptor && Linker.Option.critical(false) in opts }
+        assertTrue(criticalCall != null, "Expected CRITICAL_SYSCALL3 registered with Linker.Option.critical(false)")
+        assertTrue(Linker.Option.firstVariadicArg(1) in checkNotNull(criticalCall).second)
+        assertTrue(Linker.Option.captureCallState("errno") in criticalCall.second)
+
+        val json = MazewallDowncallCatalog.renderForeignReachabilityMetadataJson()
+        assertTrue(json.contains("\"allowHeapAccess\": false"), "Expected critical allowHeapAccess=false in JSON:\n$json")
     }
 
     @Test
@@ -506,18 +515,6 @@ class GraalVmHardeningRegressionTest {
         }
     }
 
-    private fun locatePlatformInternalDir(): Path? {
-        var dir: Path? = Path.of("").toAbsolutePath()
-        repeat(6) {
-            val candidate = dir?.resolve("platform/src/main/kotlin/dev/mazewall/ffi/internal")
-            if (candidate != null && Files.isDirectory(candidate)) {
-                return candidate
-            }
-            dir = dir?.parent
-        }
-        return null
-    }
-
     private fun emptyClass(internalName: String): ByteArray =
         ClassFile.of().build(ClassDesc.ofInternalName(internalName)) { cb ->
             cb.withVersion(69, 0)
@@ -718,11 +715,14 @@ class GraalVmHardeningRegressionTest {
             override fun validateHygiene() {}
         }
 
-    private data class DowncallShape(
+    private data class DowncallSpecKey(
+        val symbolName: String,
         val returnLayout: String,
-        val paramLayouts: List<String>,
+        val parameterLayouts: List<String>,
         val capturesErrno: Boolean,
         val firstVariadicArg: Int?,
+        val critical: Boolean,
+        val optionalOnHost: Boolean,
     )
 
     private companion object {
