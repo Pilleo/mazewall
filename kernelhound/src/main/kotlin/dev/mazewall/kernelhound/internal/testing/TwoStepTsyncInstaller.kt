@@ -479,6 +479,19 @@ internal object TwoStepTsyncInstaller {
                 futexExpectedVal = expectedVal,
                 futexBitset = bitset,
             )
+            // Warm rawSyscall6 != -1L branch (normal futex wakeup returning 0) so C2 does not emit
+            // an unstable_if uncommon trap at `if (callRes == -1L)` while seccomp is active.
+            native.raw.seccompNewListenerAndWaitGate(
+                seccompNr = getpidNr,
+                mode = 0L,
+                flags = 0L,
+                progAddr = 0L,
+                futexNr = getpidNr,
+                handshakeSegment = prewarmSegment,
+                futexWaitOp = 0L,
+                futexExpectedVal = expectedVal,
+                futexBitset = 0L,
+            )
         }
         prewarmSegment.writeInt(ERRNO_SLOT_OFFSET, 0)
         prewarmSegment.writeIntRelease(GATE_WORD_OFFSET, 0)
