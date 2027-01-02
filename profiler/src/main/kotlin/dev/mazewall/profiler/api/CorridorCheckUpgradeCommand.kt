@@ -12,7 +12,7 @@ import dev.mazewall.profiler.internal.corridor.CorridorCliFiles
 import java.io.PrintStream
 import java.nio.file.Path
 
-internal data class CorridorCheckUpgradeCliRequest(
+private data class CorridorCheckUpgradeCliRequest(
     val planPath: Path,
     val artifactsPath: Path?,
     val pinJars: List<PinnedJarSpec>,
@@ -75,7 +75,7 @@ public object CorridorCheckUpgradeCommand {
         }
     }
 
-    internal fun parseArgs(args: List<String>): CorridorCheckUpgradeCliRequest {
+    private fun parseArgs(args: List<String>): CorridorCheckUpgradeCliRequest {
         val singleValues = LinkedHashMap<String, String>()
         val rawPins = ArrayList<String>()
         var json = false

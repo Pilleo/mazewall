@@ -12,7 +12,7 @@ import dev.mazewall.profiler.internal.corridor.CorridorCliFiles
 import java.io.PrintStream
 import java.nio.file.Path
 
-internal data class CorridorDiffCliRequest(
+private data class CorridorDiffCliRequest(
     val baselinePath: Path,
     val candidatePath: Path?,
     val profilePath: Path?,
@@ -81,7 +81,7 @@ public object CorridorDiffCommand {
         return 0
     }
 
-    internal fun parseArgs(args: List<String>): CorridorDiffCliRequest {
+    private fun parseArgs(args: List<String>): CorridorDiffCliRequest {
         val singleValues = LinkedHashMap<String, String>()
         var allowDegraded = false
         var failOnExpansion = false

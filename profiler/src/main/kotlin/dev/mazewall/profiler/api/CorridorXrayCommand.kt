@@ -13,7 +13,7 @@ import dev.mazewall.profiler.internal.corridor.CorridorCliFiles
 import java.io.PrintStream
 import java.nio.file.Path
 
-internal data class CorridorXrayCliRequest(
+private data class CorridorXrayCliRequest(
     val profilePath: Path?,
     val planPath: Path?,
     val entrySpec: String?,
@@ -90,7 +90,7 @@ public object CorridorXrayCommand {
         return 0
     }
 
-    internal fun parseArgs(args: List<String>): CorridorXrayCliRequest {
+    private fun parseArgs(args: List<String>): CorridorXrayCliRequest {
         val singleValues = LinkedHashMap<String, String>()
         val rawPins = ArrayList<String>()
         val appRoles = LinkedHashSet<String>()
