@@ -248,6 +248,7 @@ class MazewallSelfDogfoodKernelTest : BaseIntegrationTest() {
         IoBoundarySpec
             .builder()
             .scopeName(scopeName)
+            .diskPolicy(DiskPolicy.Unrestricted(allowFileBackedMmap = true))
             .descendantPolicy(DescendantPolicy.InspectDescendants(forbidOrphanedSubprocesses = true, forbidLeakedExecFds = forbidLeakedExecFds))
             .forbidFdLeaks(true)
             .orphanWindow(Duration.ZERO)

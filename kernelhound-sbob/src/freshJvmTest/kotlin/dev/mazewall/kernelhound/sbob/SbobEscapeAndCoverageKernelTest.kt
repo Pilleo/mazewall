@@ -203,7 +203,7 @@ class SbobEscapeAndCoverageKernelTest : BaseIntegrationTest() {
     private companion object {
         const val AT_FDCWD = -100
         const val O_RDONLY = 0
-        const val CLASS_INTERNAL = "dev/mazewall/kernelhound/SbobEscapeAndCoverageKernelTest"
+        const val CLASS_INTERNAL = "dev/mazewall/kernelhound/sbob/SbobEscapeAndCoverageKernelTest"
         val DIGEST = "b".repeat(64)
     }
 }
