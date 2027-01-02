@@ -213,9 +213,67 @@ class MazewallSelfDogfoodSpecTest {
         val isolatedCount = Regex("""IsolatedProcessTester\.runIsolatedMethod\(javaClass\.name,\s*"[^"]+"\)""").findAll(kernelSource).count()
         val shutdownCount = Regex("""KernelHound\.shutdown\(\)""").findAll(kernelSource).count()
 
-        assertEquals(4, testCount, "Expected exactly 4 @Test audits in MazewallSelfDogfoodKernelTest")
-        assertEquals(4, isolatedCount, "Expected each @Test audit to dispatch via IsolatedProcessTester.runIsolatedMethod")
-        assertTrue(shutdownCount >= 4, "Expected KernelHound.shutdown() in finally of all 4 isolated methods, found $shutdownCount")
+        assertEquals(6, testCount, "Expected exactly 6 @Test audits in MazewallSelfDogfoodKernelTest")
+        assertEquals(6, isolatedCount, "Expected each @Test audit to dispatch via IsolatedProcessTester.runIsolatedMethod")
+        assertTrue(shutdownCount >= 6, "Expected KernelHound.shutdown() in finally of all 6 isolated methods, found $shutdownCount")
+    }
+
+    @Test
+    fun `audit 5 native thread and FD hygiene spec forbids native thread leaks, FD leaks, exec FD leaks, and orphans`() {
+        val strictSpec =
+            IoBoundarySpec
+                .builder()
+                .scopeName("dogfood-native-thread-and-fd-hygiene")
+                .forbidNativeThreadLeaks(true)
+                .forbidFdLeaks(true)
+                .forbidLeakedExecFds(true)
+                .inspectDescendantProcesses(true)
+                .forbidOrphanedSubprocesses(true)
+                .orphanWindow(Duration.ZERO)
+                .build()
+
+        assertEquals("dogfood-native-thread-and-fd-hygiene", strictSpec.scopeName)
+        assertTrue(strictSpec.forbidNativeThreadLeaks)
+        assertTrue(strictSpec.forbidFdLeaks)
+        assertTrue(strictSpec.forbidLeakedExecFds)
+        assertTrue(strictSpec.inspectDescendantProcesses)
+        assertTrue(strictSpec.forbidOrphanedSubprocesses)
+        assertEquals(Duration.ZERO, strictSpec.orphanWindow)
+    }
+
+    @Test
+    fun `audit 6 syscall fault fail-closed spec covers EIO and EMFILE with native thread and FD leak checks`() {
+        val spec =
+            IoBoundarySpec
+                .builder()
+                .scopeName("dogfood-syscall-fault-fail-closed")
+                .forbidNativeThreadLeaks(true)
+                .forbidFdLeaks(true)
+                .inspectDescendantProcesses(true)
+                .forbidOrphanedSubprocesses(true)
+                .orphanWindow(Duration.ZERO)
+                .build()
+        val eioFault =
+            SyscallFault
+                .builder()
+                .matcher(SyscallMatchers.writeFromStack("dev.mazewall.kernelhound.dogfood.ProxyWriteHelper", "writePayload"))
+                .errno(KernelFaultErrno.EIO)
+                .maxInjections(1)
+                .build()
+        val emfileFault =
+            SyscallFault
+                .builder()
+                .matcher(SyscallMatchers.openFromStack("dev.mazewall.kernelhound.dogfood.DogfoodCatalogReader", "readExactFile"))
+                .errno(KernelFaultErrno.EMFILE)
+                .maxInjections(1)
+                .build()
+
+        assertTrue(spec.forbidNativeThreadLeaks)
+        assertTrue(spec.forbidFdLeaks)
+        assertEquals(KernelFaultErrno.EIO.errno, eioFault.errno)
+        assertEquals("EIO", eioFault.errnoName)
+        assertEquals(KernelFaultErrno.EMFILE.errno, emfileFault.errno)
+        assertEquals("EMFILE", emfileFault.errnoName)
     }
 
     private fun resolveModuleSource(relativeToTestingModule: String): Path {

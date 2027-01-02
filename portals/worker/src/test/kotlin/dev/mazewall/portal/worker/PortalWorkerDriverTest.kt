@@ -29,10 +29,11 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.TestFactory
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.Arguments
+import org.junit.jupiter.params.provider.MethodSource
 import java.io.IOException
 import java.io.UncheckedIOException
 import java.lang.reflect.InvocationTargetException
@@ -146,54 +147,31 @@ class PortalWorkerDriverTest {
         assertEquals(PortalWorkerState.Stopped, driver.state)
     }
 
-    private data class FatalEscalationCase(
-        val label: String,
-        val sendFailure: Throwable,
-        val closeFailure: Throwable,
-        val expectSendPrimary: Boolean,
-    )
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("fatalEscalationCases")
+    fun `fatal transport errors prioritize first fatal throwable and suppress secondary`(
+        label: String,
+        sendFailure: Throwable,
+        closeFailure: Throwable,
+        expectSendPrimary: Boolean,
+    ) {
+        val transport = FakeTransport(
+            listOf(PortalWorkerReceive.Frame(request())),
+            sendFailure = sendFailure,
+            closeFailure = closeFailure,
+        )
+        val driver = PortalWorkerDriver(transport) { _, _, _ -> byteArrayOf(1) }
 
-    @TestFactory
-    fun `fatal transport errors prioritize first fatal throwable and suppress secondary`(): List<DynamicTest> =
-        listOf(
-            FatalEscalationCase(
-                label = "fatal reply failure remains primary and suppresses transport cleanup",
-                sendFailure = AssertionError("fatal reply write"),
-                closeFailure = IOException("transport cleanup"),
-                expectSendPrimary = true,
-            ),
-            FatalEscalationCase(
-                label = "fatal transport close outranks ordinary reply failure",
-                sendFailure = IOException("partial reply write"),
-                closeFailure = AssertionError("transport close invariant failed"),
-                expectSendPrimary = false,
-            ),
-            FatalEscalationCase(
-                label = "first fatal transport failure outranks a distinct fatal close failure",
-                sendFailure = AssertionError("reply write invariant failed"),
-                closeFailure = AssertionError("transport close invariant failed"),
-                expectSendPrimary = true,
-            ),
-        ).map { case ->
-            DynamicTest.dynamicTest(case.label) {
-                val transport = FakeTransport(
-                    listOf(PortalWorkerReceive.Frame(request())),
-                    sendFailure = case.sendFailure,
-                    closeFailure = case.closeFailure,
-                )
-                val driver = PortalWorkerDriver(transport) { _, _, _ -> byteArrayOf(1) }
+        val thrown = assertThrows(AssertionError::class.java) { driver.run() }
+        val expectedPrimary = if (expectSendPrimary) sendFailure else closeFailure
+        val expectedSuppressed = if (expectSendPrimary) closeFailure else sendFailure
 
-                val thrown = assertThrows(AssertionError::class.java) { driver.run() }
-                val expectedPrimary = if (case.expectSendPrimary) case.sendFailure else case.closeFailure
-                val expectedSuppressed = if (case.expectSendPrimary) case.closeFailure else case.sendFailure
-
-                assertSame(expectedPrimary, thrown)
-                assertEquals(listOf(expectedSuppressed), thrown.suppressed.toList())
-                assertEquals(1, transport.sendAttempts)
-                assertEquals(1, transport.closeAttempts)
-                assertEquals(PortalWorkerState.Stopped, driver.state)
-            }
-        }
+        assertSame(expectedPrimary, thrown, label)
+        assertEquals(listOf(expectedSuppressed), thrown.suppressed.toList(), label)
+        assertEquals(1, transport.sendAttempts, label)
+        assertEquals(1, transport.closeAttempts, label)
+        assertEquals(PortalWorkerState.Stopped, driver.state, label)
+    }
 
     @Test
     fun `idle timeout continues but partial frame timeout terminates`() {
@@ -290,7 +268,7 @@ class PortalWorkerDriverTest {
     }
 
     @Test
-    fun `maxConcurrency rejects values below one and parseMaxConcurrency validates flag`() {
+    fun `maxConcurrency rejects values below one and parseMaxConcurrency accepts valid args`() {
         val transport = FakeTransport(emptyList())
         assertThrows(IllegalArgumentException::class.java) {
             PortalWorkerDriver(transport, { _, _, _ -> ByteArray(0) }, maxConcurrency = 0)
@@ -300,16 +278,15 @@ class PortalWorkerDriverTest {
         }
         assertEquals(1, PortalWorkerMain.parseMaxConcurrency(arrayOf("/tmp/portal.sock")))
         assertEquals(8, PortalWorkerMain.parseMaxConcurrency(arrayOf("/tmp/portal.sock", PortalWorkerArgs.WORKER_MAX_CONCURRENCY, "8")))
-        listOf(
-            arrayOf("/tmp/portal.sock", PortalWorkerArgs.WORKER_MAX_CONCURRENCY),
-            arrayOf("/tmp/portal.sock", PortalWorkerArgs.WORKER_MAX_CONCURRENCY, "0"),
-            arrayOf("/tmp/portal.sock", PortalWorkerArgs.WORKER_MAX_CONCURRENCY, "-1"),
-            arrayOf("/tmp/portal.sock", PortalWorkerArgs.WORKER_MAX_CONCURRENCY, "08"),
-            arrayOf("/tmp/portal.sock", PortalWorkerArgs.WORKER_MAX_CONCURRENCY, "abc"),
-            arrayOf("/tmp/portal.sock", PortalWorkerArgs.WORKER_MAX_CONCURRENCY, "2", PortalWorkerArgs.WORKER_MAX_CONCURRENCY, "4"),
-        ).forEach { args ->
-            assertThrows(IllegalArgumentException::class.java) { PortalWorkerMain.parseMaxConcurrency(args) }
-        }
+    }
+
+    @ParameterizedTest(name = "invalid parseMaxConcurrency: {0}")
+    @MethodSource("invalidMaxConcurrencyArgs")
+    fun `parseMaxConcurrency rejects invalid flag arguments`(
+        label: String,
+        args: Array<String>,
+    ) {
+        assertThrows(IllegalArgumentException::class.java, { PortalWorkerMain.parseMaxConcurrency(args) }, label)
     }
 
     @Test
@@ -416,35 +393,24 @@ class PortalWorkerDriverTest {
         assertThrows(IllegalStateException::class.java) { capability.borrow { it.value } }
     }
 
-    @Test
+    @ParameterizedTest(name = "multiplexed escalates {0}")
+    @MethodSource("multiplexedEscalationFailures")
     fun `multiplexed driver escalates fatal error and malformed request while closing capabilities`(
+        label: String,
+        failure: Throwable,
         @TempDir directory: Path,
     ) {
-        Files.writeString(directory.resolve("grant1"), "x")
-        Files.writeString(directory.resolve("grant2"), "y")
-        val cap1 = openCapability(directory.resolve("grant1"))
-        val fatal = AssertionError("mux fatal")
-        val fatalTransport =
+        Files.writeString(directory.resolve("grant"), "x")
+        val cap = openCapability(directory.resolve("grant"))
+        val transport =
             ConcurrentFakeTransport(
-                listOf(PortalWorkerReceive.Frame(request(listOf(cap1)), listOf(cap1))),
+                listOf(PortalWorkerReceive.Frame(request(listOf(cap)), listOf(cap))),
             )
-        val fatalDriver = PortalWorkerDriver(fatalTransport, { _, _, _ -> throw fatal }, maxConcurrency = 2)
-        assertSame(fatal, assertThrows(AssertionError::class.java) { fatalDriver.run() })
-        assertEquals(0, fatalTransport.sent.size)
-        assertEquals(PortalWorkerState.Stopped, fatalDriver.state)
-        assertThrows(IllegalStateException::class.java) { cap1.borrow { it.value } }
-
-        val cap2 = openCapability(directory.resolve("grant2"))
-        val malformed = PortalMalformedPayloadException("bad mux input")
-        val malformedTransport =
-            ConcurrentFakeTransport(
-                listOf(PortalWorkerReceive.Frame(request(listOf(cap2)), listOf(cap2))),
-            )
-        val malformedDriver = PortalWorkerDriver(malformedTransport, { _, _, _ -> throw malformed }, maxConcurrency = 2)
-        assertSame(malformed, assertThrows(PortalMalformedPayloadException::class.java) { malformedDriver.run() })
-        assertEquals(0, malformedTransport.sent.size)
-        assertEquals(PortalWorkerState.Stopped, malformedDriver.state)
-        assertThrows(IllegalStateException::class.java) { cap2.borrow { it.value } }
+        val driver = PortalWorkerDriver(transport, { _, _, _ -> throw failure }, maxConcurrency = 2)
+        assertSame(failure, assertThrows(failure::class.java, { driver.run() }, label))
+        assertEquals(0, transport.sent.size, label)
+        assertEquals(PortalWorkerState.Stopped, driver.state, label)
+        assertThrows(IllegalStateException::class.java, { cap.borrow { it.value } }, label)
     }
 
     @Test
@@ -602,75 +568,133 @@ class PortalWorkerDriverTest {
         )
     }
 
-    @Test
-    fun `containment ExceptionInInitializerError and follow-up NoClassDefFoundError marshal as Error frame and keep worker alive`() {
-        val recordedInitError =
-            ExceptionInInitializerError(IOException("Operation not permitted")).apply {
-                stackTrace = arrayOf(StackTraceElement("com.example.FakeContainmentNet", "<clinit>", "FakeContainmentNet.java", 12))
-            }
-        val cachedHotspotFollowUp =
-            NoClassDefFoundError("Could not initialize class com.example.FakeContainmentNet").apply {
-                initCause(ExceptionInInitializerError("Exception java.lang.ExceptionInInitializerError [in thread \"main\"]"))
-            }
-        val cases: List<Throwable> =
-            listOf(
-                recordedInitError,
-                cachedHotspotFollowUp,
-                ExceptionInInitializerError(UncheckedIOException(IOException("socket EPERM"))),
-                ExceptionInInitializerError(SecurityException("seccomp denied")),
-                NoClassDefFoundError("Could not initialize class sun.nio.ch.Net").apply {
-                    initCause(ExceptionInInitializerError(IOException("Operation not permitted")))
-                },
+    @ParameterizedTest(name = "containment init error marshals as Error frame: {0}")
+    @MethodSource("containmentInitErrorCases")
+    fun `containment ExceptionInInitializerError and follow-up NoClassDefFoundError marshal as Error frame and keep worker alive`(
+        label: String,
+        failure: Throwable,
+    ) {
+        val transport =
+            FakeTransport(
+                listOf(
+                    PortalWorkerReceive.Frame(PortalFrame(PortalKind.Request, 1, PortalMethod.Echo, PortalPayload(ByteArray(0)), 0)),
+                    PortalWorkerReceive.Frame(PortalFrame(PortalKind.Request, 2, PortalMethod.Echo, PortalPayload(ByteArray(0)), 0)),
+                    PortalWorkerReceive.PeerClosed,
+                ),
             )
-        for (failure in cases) {
-            val transport =
-                FakeTransport(
-                    listOf(
-                        PortalWorkerReceive.Frame(PortalFrame(PortalKind.Request, 1, PortalMethod.Echo, PortalPayload(ByteArray(0)), 0)),
-                        PortalWorkerReceive.Frame(PortalFrame(PortalKind.Request, 2, PortalMethod.Echo, PortalPayload(ByteArray(0)), 0)),
-                        PortalWorkerReceive.PeerClosed,
-                    ),
-                )
-            var calls = 0
-            val driver =
-                PortalWorkerDriver(transport) { _, _, _ ->
-                    calls++
-                    if (calls == 1) throw InvocationTargetException(failure)
-                    byteArrayOf(7)
-                }
-            driver.run()
-            assertEquals(2, calls, "worker must survive $failure and serve next request")
-            assertEquals(2, transport.sent.size)
-            assertEquals(PortalKind.Error, transport.sent[0].kind)
-            val decoded = PortalRemoteFailureCodec.decode(transport.sent[0].payload.copyToByteArray())
-            assertEquals(failure::class.java.name, decoded.type)
-            assertTrue(decoded.message.isNotBlank(), "expected non-blank remote message for $failure")
-            assertEquals(PortalKind.Response, transport.sent[1].kind)
-            assertArrayEquals(byteArrayOf(7), transport.sent[1].payload.copyToByteArray())
-        }
+        var calls = 0
+        val driver =
+            PortalWorkerDriver(transport) { _, _, _ ->
+                calls++
+                if (calls == 1) throw InvocationTargetException(failure)
+                byteArrayOf(7)
+            }
+        driver.run()
+        assertEquals(2, calls, "worker must survive $label and serve next request")
+        assertEquals(2, transport.sent.size)
+        assertEquals(PortalKind.Error, transport.sent[0].kind)
+        val decoded = PortalRemoteFailureCodec.decode(transport.sent[0].payload.copyToByteArray())
+        assertEquals(failure::class.java.name, decoded.type)
+        assertTrue(decoded.message.isNotBlank(), "expected non-blank remote message for $label")
+        assertEquals(PortalKind.Response, transport.sent[1].kind)
+        assertArrayEquals(byteArrayOf(7), transport.sent[1].payload.copyToByteArray())
     }
 
-    @Test
-    fun `genuine VM errors and non-containment init errors still propagate fatally`() {
-        val fatals: List<Error> =
+    @ParameterizedTest(name = "fatal VM/init error propagates: {0}")
+    @MethodSource("genuineFatalErrorCases")
+    fun `genuine VM errors and non-containment init errors still propagate fatally`(
+        label: String,
+        fatal: Error,
+    ) {
+        val transport = FakeTransport(listOf(PortalWorkerReceive.Frame(request()), PortalWorkerReceive.PeerClosed))
+        val driver = PortalWorkerDriver(transport) { _, _, _ -> throw InvocationTargetException(fatal) }
+        val thrown = assertThrows(Error::class.java) { driver.run() }
+        assertSame(fatal, thrown, "genuine fatal error must propagate unchanged: $label")
+        assertEquals(0, transport.sendAttempts, "must not send error frame for fatal $label")
+        assertEquals(PortalWorkerState.Stopped, driver.state)
+    }
+
+    companion object {
+        @JvmStatic
+        fun fatalEscalationCases(): List<Arguments> =
             listOf(
-                OutOfMemoryError("oom"),
-                StackOverflowError("stack"),
-                AssertionError("bug"),
-                ExceptionInInitializerError(),
-                ExceptionInInitializerError(IllegalStateException("bad static init")),
-                ExceptionInInitializerError(OutOfMemoryError("oom in clinit")),
-                NoClassDefFoundError("com/example/MissingClass"),
-                NoClassDefFoundError("Could not initialize class com.example.UnrecordedFatalInit"),
+                Arguments.of(
+                    "fatal reply failure remains primary and suppresses transport cleanup",
+                    AssertionError("fatal reply write"),
+                    IOException("transport cleanup"),
+                    true,
+                ),
+                Arguments.of(
+                    "fatal transport close outranks ordinary reply failure",
+                    IOException("partial reply write"),
+                    AssertionError("transport close invariant failed"),
+                    false,
+                ),
+                Arguments.of(
+                    "first fatal transport failure outranks a distinct fatal close failure",
+                    AssertionError("reply write invariant failed"),
+                    AssertionError("transport close invariant failed"),
+                    true,
+                ),
             )
-        for (fatal in fatals) {
-            val transport = FakeTransport(listOf(PortalWorkerReceive.Frame(request()), PortalWorkerReceive.PeerClosed))
-            val driver = PortalWorkerDriver(transport) { _, _, _ -> throw InvocationTargetException(fatal) }
-            val thrown = assertThrows(Error::class.java) { driver.run() }
-            assertSame(fatal, thrown, "genuine fatal error must propagate unchanged: $fatal")
-            assertEquals(0, transport.sendAttempts, "must not send error frame for fatal $fatal")
-            assertEquals(PortalWorkerState.Stopped, driver.state)
+
+        @JvmStatic
+        fun invalidMaxConcurrencyArgs(): List<Arguments> =
+            listOf(
+                Arguments.of("missing value", arrayOf("/tmp/portal.sock", PortalWorkerArgs.WORKER_MAX_CONCURRENCY)),
+                Arguments.of("zero", arrayOf("/tmp/portal.sock", PortalWorkerArgs.WORKER_MAX_CONCURRENCY, "0")),
+                Arguments.of("negative", arrayOf("/tmp/portal.sock", PortalWorkerArgs.WORKER_MAX_CONCURRENCY, "-1")),
+                Arguments.of("leading zero", arrayOf("/tmp/portal.sock", PortalWorkerArgs.WORKER_MAX_CONCURRENCY, "08")),
+                Arguments.of("non-numeric", arrayOf("/tmp/portal.sock", PortalWorkerArgs.WORKER_MAX_CONCURRENCY, "abc")),
+                Arguments.of(
+                    "duplicate flag",
+                    arrayOf("/tmp/portal.sock", PortalWorkerArgs.WORKER_MAX_CONCURRENCY, "2", PortalWorkerArgs.WORKER_MAX_CONCURRENCY, "4"),
+                ),
+            )
+
+        @JvmStatic
+        fun multiplexedEscalationFailures(): List<Arguments> =
+            listOf(
+                Arguments.of("AssertionError", AssertionError("mux fatal")),
+                Arguments.of("PortalMalformedPayloadException", PortalMalformedPayloadException("bad mux input")),
+            )
+
+        @JvmStatic
+        fun containmentInitErrorCases(): List<Arguments> {
+            val recordedInitError =
+                ExceptionInInitializerError(IOException("Operation not permitted")).apply {
+                    stackTrace = arrayOf(StackTraceElement("com.example.FakeContainmentNet", "<clinit>", "FakeContainmentNet.java", 12))
+                }
+            val cachedHotspotFollowUp =
+                NoClassDefFoundError("Could not initialize class com.example.FakeContainmentNet").apply {
+                    initCause(ExceptionInInitializerError("Exception java.lang.ExceptionInInitializerError [in thread \"main\"]"))
+                }
+            return listOf(
+                Arguments.of("recordedInitError", recordedInitError),
+                Arguments.of("cachedHotspotFollowUp", cachedHotspotFollowUp),
+                Arguments.of("UncheckedIOException EPERM", ExceptionInInitializerError(UncheckedIOException(IOException("socket EPERM")))),
+                Arguments.of("SecurityException seccomp denied", ExceptionInInitializerError(SecurityException("seccomp denied"))),
+                Arguments.of(
+                    "sun.nio.ch.Net EPERM",
+                    NoClassDefFoundError("Could not initialize class sun.nio.ch.Net").apply {
+                        initCause(ExceptionInInitializerError(IOException("Operation not permitted")))
+                    },
+                ),
+            )
         }
+
+        @JvmStatic
+        fun genuineFatalErrorCases(): List<Arguments> =
+            listOf(
+                Arguments.of("OutOfMemoryError", OutOfMemoryError("oom")),
+                Arguments.of("StackOverflowError", StackOverflowError("stack")),
+                Arguments.of("AssertionError", AssertionError("bug")),
+                Arguments.of("bare ExceptionInInitializerError", ExceptionInInitializerError()),
+                Arguments.of("IllegalStateException in clinit", ExceptionInInitializerError(IllegalStateException("bad static init"))),
+                Arguments.of("OOM in clinit", ExceptionInInitializerError(OutOfMemoryError("oom in clinit"))),
+                Arguments.of("MissingClass", NoClassDefFoundError("com/example/MissingClass")),
+                Arguments.of("UnrecordedFatalInit", NoClassDefFoundError("Could not initialize class com.example.UnrecordedFatalInit")),
+            )
     }
 
     private fun request(capabilities: List<Capability.ReadFd> = emptyList()) = PortalFrame(PortalKind.Request, 7, PortalMethod.Echo, PortalPayload(ByteArray(0)), capabilities.size)

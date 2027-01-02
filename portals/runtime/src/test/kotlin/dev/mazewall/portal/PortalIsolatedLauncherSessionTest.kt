@@ -64,7 +64,10 @@ class PortalIsolatedLauncherSessionTest {
                         generation = request.generation,
                         workerSocket = delivered,
                         retireAction = { retired.set(true) },
-                    ).also { assertEquals(request.digest(), request.digest()) }
+                    ).also {
+                        assertEquals(request(registry).digest(), request.digest())
+                        assertTrue(request.copy(startupTimeoutMs = request.startupTimeoutMs + 1).digest() != request.digest())
+                    }
                 }
             }
         val server = RealSocketManager.createUnixServer(registry.socketPath.toString())

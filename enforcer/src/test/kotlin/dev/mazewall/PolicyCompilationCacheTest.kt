@@ -56,13 +56,14 @@ class PolicyCompilationCacheTest {
             .getOrCompile(d1, Arch.AMD64),
         )
         // Path-only variant: byte-identical program => same cached instance.
+        val c2 = dev.mazewall.enforcer.api.PolicyCompilationCache
+            .getOrCompile(d2, Arch.AMD64)
         assertSame(
             c1,
-            dev.mazewall.enforcer.api.PolicyCompilationCache
-                .getOrCompile(d2, Arch.AMD64),
+            c2,
             "Definitions differing only in FS paths must share one cache entry",
         )
-        assertEquals(c1.compiledFilters, c1.compiledFilters)
+        assertEquals(c1.compiledFilters, c2.compiledFilters)
     }
 
     @Test

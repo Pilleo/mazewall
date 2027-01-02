@@ -47,6 +47,21 @@ if has_profiler "jvm-enricher" && [[ ! -x "${JVM_ENRICHER_BIN}" ]]; then
   exit 1
 fi
 
+TMP_DIR=""
+CONTAINERS=()
+cleanup() {
+  for cid in "${CONTAINERS[@]}"; do
+    "${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" rm -f "${cid}" >/dev/null 2>&1 || true
+  done
+  if [[ -n "${MICROK8S_NS}" ]]; then
+    microk8s kubectl delete namespace "${MICROK8S_NS}" --ignore-not-found --wait=false >/dev/null 2>&1 || true
+  fi
+  if [[ -n "${TMP_DIR:-}" ]]; then
+    rm -rf "${TMP_DIR}"
+  fi
+}
+trap cleanup EXIT INT TERM
+
 TMP_DIR="$(mktemp -d "${REPO_ROOT}/build/cross-profiler-parity-XXXXXX")"
 SRC_DIR="${TMP_DIR}/src/com/acme/parity"
 CLASSES_DIR="${TMP_DIR}/classes"
@@ -70,18 +85,6 @@ if [[ "${WITH_MICROK8S}" == "true" ]]; then
     exit 1
   fi
 fi
-
-CONTAINERS=()
-cleanup() {
-  for cid in "${CONTAINERS[@]}"; do
-    "${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" rm -f "${cid}" >/dev/null 2>&1 || true
-  done
-  if [[ -n "${MICROK8S_NS}" ]]; then
-    microk8s kubectl delete namespace "${MICROK8S_NS}" --ignore-not-found --wait=false >/dev/null 2>&1 || true
-  fi
-  rm -rf "${TMP_DIR}"
-}
-trap cleanup EXIT INT TERM
 
 # Runs a privileged container without any host :rw bind mount. Output files written
 # to /mw-out inside the container's writable rootfs layer are copied out via

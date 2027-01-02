@@ -218,10 +218,38 @@ class ExecutionAcquisitionCoverage2Test : OwnedRuntimeTestBase() {
             .env("FOO", "BAR")
             .env("BAZ", "QUX")
             .build()
-        assertEquals(built, built)
-        assertEquals(built.hashCode(), built.hashCode())
+        val builtCopy = SealedCommandTemplate
+            .builder(exe)
+            .discardStdin()
+            .allowReadOnly(inFile)
+            .allowReadWrite(dirPath)
+            .allowExecutable(exe)
+            .env("FOO", "BAR")
+            .env("BAZ", "QUX")
+            .build()
+        val builtDifferent = SealedCommandTemplate
+            .builder(exe)
+            .discardStdin()
+            .allowReadOnly(inFile)
+            .allowReadWrite(dirPath)
+            .allowExecutable(exe)
+            .env("FOO", "OTHER")
+            .build()
+        assertEquals(built, builtCopy)
+        assertEquals(built.hashCode(), builtCopy.hashCode())
+        assertNotEquals(built, builtDifferent)
         assertTrue(built.toString().contains("bin"))
-        assertNotNull(built.toHelperCeilingSpec())
+        val ceiling = built.toHelperCeilingSpec()
+        assertEquals(listOf(exe.toString()), ceiling.command)
+        assertEquals(setOf(inFile), ceiling.readOnlyPaths)
+        assertEquals(setOf(dirPath), ceiling.readWritePaths)
+        assertEquals(setOf(exe), ceiling.extraExecutables)
+        assertEquals("BAR", ceiling.environment["FOO"])
+        assertEquals("QUX", ceiling.environment["BAZ"])
+        assertEquals(
+            setOf("PATH", "LANG", "HOME", "TMPDIR", "FOO", "BAZ"),
+            ceiling.environment.keys,
+        )
 
         assertFailsWith<IllegalArgumentException> {
             SealedCommandTemplate.builder(Path.of("relative/tool")).build()
