@@ -338,7 +338,12 @@ private fun prewarmBlindSpotRules() {
 private fun prewarmFaultCoordinatorPaths() {
     val _ = NotifDecision.FailWithErrno(PREWARM_FAULT_ERRNO)
     val _ = KernelFaultErrno.EIO
-    val fault = SyscallFault.create(SyscallMatchers.writeFromStack("prewarm"), KernelFaultErrno.EIO)
+    val fault =
+        SyscallFault
+            .builder()
+            .matcher(SyscallMatchers.writeFromStack("prewarm"))
+            .errno(KernelFaultErrno.EIO)
+            .build()
     val coordinator = SyscallFaultCoordinator(fault)
     val candidate = PendingFaultCandidate(0, "prewarm", false, "write", null, null)
     val _ = coordinator.tryReserveInjection(1L, candidate)

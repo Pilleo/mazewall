@@ -5,7 +5,8 @@ import dev.mazewall.kernelhound.internal.testing.InternalSnapshotGuard
 import java.io.IOException
 import java.nio.file.Path
 import java.time.Duration
-import kotlin.time.toJavaDuration
+import java.util.Objects
+import java.util.regex.Pattern
 
 // @ref: docs/architecture/proposal-testing-profiler.md
 
@@ -36,9 +37,53 @@ internal data class IoBoundaryRules(
     val forbidOrphanedSubprocesses: Boolean = false,
     val forbidThreadLeaks: Boolean = false,
     val forbidNonDaemonThreadLeaksOnly: Boolean = false,
-    val ignoredLeakedThreadNameRegex: Regex? = null,
+    val ignoredLeakedThreadNamePattern: Pattern? = null,
     val ignoreJdkRuntimeMetadataReads: Boolean = false,
-)
+) {
+    override fun equals(other: Any?): Boolean = this === other || (other is IoBoundaryRules && matchesCoreRules(other) && matchesLifecycleRules(other))
+
+    private fun matchesCoreRules(other: IoBoundaryRules): Boolean =
+        forbidExternalNetwork == other.forbidExternalNetwork &&
+            forbidDnsLookups == other.forbidDnsLookups &&
+            forbidDiskIo == other.forbidDiskIo &&
+            ignoreClasspathJars == other.ignoreClasspathJars &&
+            forbidConcurrentFdSharing == other.forbidConcurrentFdSharing &&
+            forbidOrphanedAsyncIo == other.forbidOrphanedAsyncIo &&
+            forbidFdLeaks == other.forbidFdLeaks &&
+            allowIoUring == other.allowIoUring
+
+    private fun matchesLifecycleRules(other: IoBoundaryRules): Boolean =
+        allowFileBackedMmap == other.allowFileBackedMmap &&
+            inspectDescendantProcesses == other.inspectDescendantProcesses &&
+            ignoreDescendantSystemRuntimeReads == other.ignoreDescendantSystemRuntimeReads &&
+            forbidOrphanedSubprocesses == other.forbidOrphanedSubprocesses &&
+            forbidThreadLeaks == other.forbidThreadLeaks &&
+            forbidNonDaemonThreadLeaksOnly == other.forbidNonDaemonThreadLeaksOnly &&
+            ignoredLeakedThreadNamePattern?.pattern() == other.ignoredLeakedThreadNamePattern?.pattern() &&
+            ignoredLeakedThreadNamePattern?.flags() == other.ignoredLeakedThreadNamePattern?.flags() &&
+            ignoreJdkRuntimeMetadataReads == other.ignoreJdkRuntimeMetadataReads
+
+    override fun hashCode(): Int =
+        Objects.hash(
+            forbidExternalNetwork,
+            forbidDnsLookups,
+            forbidDiskIo,
+            ignoreClasspathJars,
+            forbidConcurrentFdSharing,
+            forbidOrphanedAsyncIo,
+            forbidFdLeaks,
+            allowIoUring,
+            allowFileBackedMmap,
+            inspectDescendantProcesses,
+            ignoreDescendantSystemRuntimeReads,
+            forbidOrphanedSubprocesses,
+            forbidThreadLeaks,
+            forbidNonDaemonThreadLeaksOnly,
+            ignoredLeakedThreadNamePattern?.pattern(),
+            ignoredLeakedThreadNamePattern?.flags(),
+            ignoreJdkRuntimeMetadataReads,
+        )
+}
 
 internal data class IoBoundaryEffectRules(
     val forbidDiskWritesOnly: Boolean = false,
@@ -74,7 +119,52 @@ public class IoBoundarySpec private constructor(
         require(!rules.forbidOrphanedSubprocesses || rules.inspectDescendantProcesses) {
             "forbidOrphanedSubprocesses requires inspectDescendantProcesses to be enabled"
         }
+        require(!(rules.forbidDiskIo && effectRules.forbidDiskWritesOnly)) {
+            "forbidDiskIo and forbidDiskWritesOnly are mutually exclusive; forbidDiskIo(true) already forbids disk writes"
+        }
     }
+
+    override fun equals(other: Any?): Boolean =
+        this === other ||
+            (
+                other is IoBoundarySpec &&
+                    scopeName == other.scopeName &&
+                    dbPorts == other.dbPorts &&
+                    dbUnixPrefixes == other.dbUnixPrefixes &&
+                    orphanWindow == other.orphanWindow &&
+                    onUnsupportedPlatform == other.onUnsupportedPlatform &&
+                    rules == other.rules &&
+                    budgets == other.budgets &&
+                    captureStackTraces == other.captureStackTraces &&
+                    allowedReadOnlyPathPrefixes == other.allowedReadOnlyPathPrefixes &&
+                    allowedReadWritePathPrefixes == other.allowedReadWritePathPrefixes &&
+                    allowedGrantedDescriptors == other.allowedGrantedDescriptors &&
+                    effectRules == other.effectRules
+            )
+
+    override fun hashCode(): Int =
+        Objects.hash(
+            scopeName,
+            dbPorts,
+            dbUnixPrefixes,
+            orphanWindow,
+            onUnsupportedPlatform,
+            rules,
+            budgets,
+            captureStackTraces,
+            allowedReadOnlyPathPrefixes,
+            allowedReadWritePathPrefixes,
+            allowedGrantedDescriptors,
+            effectRules,
+        )
+
+    override fun toString(): String =
+        "IoBoundarySpec(scopeName=$scopeName, dbPorts=$dbPorts, dbUnixPrefixes=$dbUnixPrefixes, " +
+            "orphanWindow=$orphanWindow, onUnsupportedPlatform=$onUnsupportedPlatform, rules=$rules, " +
+            "budgets=$budgets, captureStackTraces=$captureStackTraces, " +
+            "allowedReadOnlyPathPrefixes=$allowedReadOnlyPathPrefixes, " +
+            "allowedReadWritePathPrefixes=$allowedReadWritePathPrefixes, " +
+            "allowedGrantedDescriptors=$allowedGrantedDescriptors, effectRules=$effectRules)"
 
     /** Defensive immutable copy of configured database TCP ports. */
     public val dbPorts: Set<Int> = java.util.Set.copyOf(dbPorts)
@@ -100,7 +190,7 @@ public class IoBoundarySpec private constructor(
     public val forbidFdLeaks: Boolean get() = rules.forbidFdLeaks
     public val forbidThreadLeaks: Boolean get() = rules.forbidThreadLeaks
     public val forbidNonDaemonThreadLeaksOnly: Boolean get() = rules.forbidNonDaemonThreadLeaksOnly
-    public val ignoredLeakedThreadNameRegex: Regex? get() = rules.ignoredLeakedThreadNameRegex
+    public val ignoredLeakedThreadNamePattern: Pattern? get() = rules.ignoredLeakedThreadNamePattern
     public val ignoreJdkRuntimeMetadataReads: Boolean get() = rules.ignoreJdkRuntimeMetadataReads
     public val allowIoUring: Boolean get() = rules.allowIoUring
     public val allowFileBackedMmap: Boolean get() = rules.allowFileBackedMmap
@@ -137,7 +227,7 @@ public class IoBoundarySpec private constructor(
         private var forbidFdLeaks: Boolean = false
         private var forbidThreadLeaks: Boolean = false
         private var forbidNonDaemonThreadLeaksOnly: Boolean = false
-        private var ignoredLeakedThreadNameRegex: Regex? = null
+        private var ignoredLeakedThreadNamePattern: Pattern? = null
         private var ignoreJdkRuntimeMetadataReads: Boolean = false
         private var allowIoUring: Boolean = false
         private var allowFileBackedMmap: Boolean = false
@@ -293,9 +383,6 @@ public class IoBoundarySpec private constructor(
                 this.orphanWindow = duration
             }
 
-        @JvmSynthetic
-        public fun orphanWindow(duration: kotlin.time.Duration): Builder = orphanWindow(duration.toJavaDuration())
-
         public fun onUnsupportedPlatform(policy: OnUnsupportedPlatform): Builder = apply { this.onUnsupportedPlatform = policy }
 
         @JvmOverloads
@@ -340,17 +427,13 @@ public class IoBoundarySpec private constructor(
 
         /**
          * Fails scope close with [ViolationRule.ORPHANED_SUBPROCESS] if any affiliated child or
-         * grandchild process remains alive (non-zombie, matching `starttime` ticks). Setting
-         * [enabled] to `true` automatically enables [inspectDescendantProcesses] without resetting
-         * a previously configured `ignoreSystemRuntimeReads` preference.
+         * grandchild process remains alive (non-zombie, matching `starttime` ticks). Requires
+         * [inspectDescendantProcesses] to be enabled explicitly before [build].
          */
         @JvmOverloads
         public fun forbidOrphanedSubprocesses(enabled: Boolean = true): Builder =
             apply {
                 this.forbidOrphanedSubprocesses = enabled
-                if (enabled) {
-                    this.inspectDescendantProcesses = true
-                }
             }
 
         @JvmOverloads
@@ -368,26 +451,13 @@ public class IoBoundarySpec private constructor(
         public fun forbidThreadLeaks(
             enabled: Boolean = true,
             nonDaemonOnly: Boolean = false,
-            excludeNameRegex: Regex? = null,
+            excludeNamePattern: Pattern? = null,
         ): Builder =
             apply {
                 this.forbidThreadLeaks = enabled
                 this.forbidNonDaemonThreadLeaksOnly = nonDaemonOnly
-                this.ignoredLeakedThreadNameRegex = excludeNameRegex
+                this.ignoredLeakedThreadNamePattern = excludeNamePattern
             }
-
-        /** Java-friendly overload accepting a regex pattern string instead of `kotlin.text.Regex`. */
-        @JvmOverloads
-        public fun forbidThreadLeaksExcludingPattern(
-            enabled: Boolean = true,
-            nonDaemonOnly: Boolean = false,
-            excludeNamePattern: String? = null,
-        ): Builder =
-            forbidThreadLeaks(
-                enabled = enabled,
-                nonDaemonOnly = nonDaemonOnly,
-                excludeNameRegex = excludeNamePattern?.let(::Regex),
-            )
 
         /**
          * Opt-in narrow exemption (default `false`) ignoring read-only cold-JVM runtime metadata
@@ -530,7 +600,7 @@ public class IoBoundarySpec private constructor(
                         forbidOrphanedSubprocesses = forbidOrphanedSubprocesses,
                         forbidThreadLeaks = forbidThreadLeaks,
                         forbidNonDaemonThreadLeaksOnly = forbidNonDaemonThreadLeaksOnly,
-                        ignoredLeakedThreadNameRegex = ignoredLeakedThreadNameRegex,
+                        ignoredLeakedThreadNamePattern = ignoredLeakedThreadNamePattern,
                         ignoreJdkRuntimeMetadataReads = ignoreJdkRuntimeMetadataReads,
                     ),
                 budgets = IoBoundaryBudgets(maxDbRoundtrips, maxDbBytesTransferred, maxActiveDbSockets),

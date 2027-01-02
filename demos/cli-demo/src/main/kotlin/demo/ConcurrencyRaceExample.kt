@@ -62,11 +62,12 @@ internal fun runConcurrencyRaceDemo(): ConcurrencyRaceDemoOutcome {
         repeat(barrierRuns) {
             walletServer.resetBalance(100)
             val barrier =
-                SyscallBarrier.create(
-                    parties = 2,
-                    timeout = Duration.ofSeconds(3),
-                    matcher = SyscallMatchers.socketWriteContaining(walletServer.port, "UPDATE wallet SET balance="),
-                )
+                SyscallBarrier
+                    .builder()
+                    .parties(2)
+                    .timeout(Duration.ofSeconds(3))
+                    .matcher(SyscallMatchers.socketWriteContaining(walletServer.port, "UPDATE wallet SET balance="))
+                    .build()
             val results =
                 KernelHound.withBarrier(barrier) {
                     runTwoWithdrawals(loopback, walletServer.port, amount = 80)

@@ -608,7 +608,7 @@ class TestProfilerJvmEffectParityKernelTest : BaseIntegrationTest() {
                 NonBlockingSpec
                     .builder()
                     .scopeName("kernel-unix-nb-blocking")
-                    .threadNameRegex("^nb-unix-block-1$")
+                    .threadNamePattern("^nb-unix-block-1$")
                     .includeUnboundMatchingThreads(true)
                     .build()
             val workerErr = AtomicReference<Throwable?>(null)
@@ -637,7 +637,7 @@ class TestProfilerJvmEffectParityKernelTest : BaseIntegrationTest() {
                 NonBlockingSpec
                     .builder()
                     .scopeName("kernel-unix-nb-vt")
-                    .threadNameRegex("^(vt-unix-nb|ForkJoinPool-\\d+-worker-\\d+)$")
+                    .threadNamePattern("^(vt-unix-nb|ForkJoinPool-\\d+-worker-\\d+)$")
                     .includeUnboundMatchingThreads(true)
                     .build()
             val vtErr = AtomicReference<Throwable?>(null)

@@ -99,7 +99,6 @@ class PortalCapabilityBoundaryTest {
                 .builder()
                 .scopeName("granted-fd")
                 .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
-                .forbidDiskWritesOnly(true)
                 .allowFileBackedMmap(false)
                 .allowGrantedDescriptorIdentities(listOf(grantedId))
                 .build()
@@ -139,7 +138,15 @@ class PortalCapabilityBoundaryTest {
         assertFlagged(spec, ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP, obs(Syscall.MMAP, corr, fdMeta = grantedMeta, mmapFlags = MAP_PRIVATE, mmapProt = PROT_WRITE))
         assertFlagged(spec, ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP, obs(Syscall.MMAP, corr, fdMeta = grantedMeta, mmapFlags = MAP_PRIVATE, mmapProt = PROT_READ or PROT_WRITE))
         assertFlagged(spec, ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP, obs(Syscall.MMAP, corr, fdMeta = grantedMeta, mmapFlags = MAP_SHARED, mmapProt = PROT_READ or PROT_WRITE))
-        assertFlagged(spec, ViolationRule.FORBID_DISK_WRITE, obs(Syscall.MMAP, corr, fdMeta = grantedMeta, mmapFlags = MAP_SHARED, mmapProt = PROT_READ or PROT_WRITE))
+        val writeOnlyGrantedSpec =
+            IoBoundarySpec
+                .builder()
+                .scopeName("granted-fd-write-only")
+                .forbidDiskWritesOnly(true)
+                .allowFileBackedMmap(false)
+                .allowGrantedDescriptorIdentities(listOf(grantedId))
+                .build()
+        assertFlagged(writeOnlyGrantedSpec, ViolationRule.FORBID_DISK_WRITE, obs(Syscall.MMAP, corr, fdMeta = grantedMeta, mmapFlags = MAP_SHARED, mmapProt = PROT_READ or PROT_WRITE))
         assertFlagged(spec, ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP, obs(Syscall.MMAP, corr, fdMeta = ambientMeta, mmapFlags = MAP_PRIVATE, mmapProt = PROT_READ))
 
         // /proc/self/fd/<N> reopen must fail closed for null/write/unknown flags, unreadable openat2, wrong PID, and ungranted/missing identity.
@@ -258,7 +265,6 @@ class PortalCapabilityBoundaryTest {
                 .builder()
                 .scopeName("rw-scratch")
                 .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
-                .forbidDiskWritesOnly(true)
                 .allowFileBackedMmap(false)
                 .allowReadOnlyPathPrefixes("/opt/ro/")
                 .allowReadWritePathPrefixes("/tmp//scratch///")
@@ -295,18 +301,28 @@ class PortalCapabilityBoundaryTest {
                 obs(Syscall.SYMLINK, corr, path = "/tmp/scratch/rel-sym", secondaryPath = "../outside.txt"),
                 obs(Syscall.SYMLINKAT, corr, path = "/tmp/scratch/rel-sym2", secondaryPath = "sub/../escape.txt"),
             )
+        val writeOnlySpec =
+            IoBoundarySpec
+                .builder()
+                .scopeName("rw-scratch-write-only")
+                .forbidDiskWritesOnly(true)
+                .allowFileBackedMmap(false)
+                .allowReadOnlyPathPrefixes("/opt/ro/")
+                .allowReadWritePathPrefixes("/tmp//scratch///")
+                .allowGrantedDescriptorIdentities(listOf(grantedId))
+                .build()
         for (caseObs in crossBoundaryPaths) {
             assertFlagged(spec, ViolationRule.FORBID_DISK_IO, caseObs)
-            assertFlagged(spec, ViolationRule.FORBID_DISK_WRITE, caseObs)
+            assertFlagged(writeOnlySpec, ViolationRule.FORBID_DISK_WRITE, caseObs)
         }
 
         // Zero-copy dual-FD cross-boundary must fail closed.
         assertFlagged(spec, ViolationRule.FORBID_DISK_IO, obs(Syscall.SENDFILE, corr, zeroCopyFds = ZeroCopyFdMetadata(ambientMeta, scratchMeta)))
         assertFlagged(spec, ViolationRule.FORBID_DISK_IO, obs(Syscall.SENDFILE, corr, zeroCopyFds = ZeroCopyFdMetadata(grantedMeta, outsideMeta)))
-        assertFlagged(spec, ViolationRule.FORBID_DISK_WRITE, obs(Syscall.SENDFILE, corr, zeroCopyFds = ZeroCopyFdMetadata(grantedMeta, outsideMeta)))
+        assertFlagged(writeOnlySpec, ViolationRule.FORBID_DISK_WRITE, obs(Syscall.SENDFILE, corr, zeroCopyFds = ZeroCopyFdMetadata(grantedMeta, outsideMeta)))
         assertFlagged(spec, ViolationRule.FORBID_DISK_IO, obs(Syscall.COPY_FILE_RANGE, corr, zeroCopyFds = ZeroCopyFdMetadata(ambientMeta, scratchMeta)))
         assertFlagged(spec, ViolationRule.FORBID_DISK_IO, obs(Syscall.COPY_FILE_RANGE, corr, zeroCopyFds = ZeroCopyFdMetadata(grantedMeta, outsideMeta)))
-        assertFlagged(spec, ViolationRule.FORBID_DISK_WRITE, obs(Syscall.COPY_FILE_RANGE, corr, zeroCopyFds = ZeroCopyFdMetadata(grantedMeta, outsideMeta)))
+        assertFlagged(writeOnlySpec, ViolationRule.FORBID_DISK_WRITE, obs(Syscall.COPY_FILE_RANGE, corr, zeroCopyFds = ZeroCopyFdMetadata(grantedMeta, outsideMeta)))
 
         // MAP_SHARED | PROT_WRITE mmap under read-only prefix or outside scratch must still fail closed.
         assertFlagged(
@@ -315,7 +331,7 @@ class PortalCapabilityBoundaryTest {
             obs(Syscall.MMAP, corr, path = "/opt/ro/data.bin", mmapFlags = MAP_SHARED, mmapProt = PROT_READ or PROT_WRITE),
         )
         assertFlagged(
-            spec,
+            writeOnlySpec,
             ViolationRule.FORBID_DISK_WRITE,
             obs(Syscall.MMAP, corr, path = "/opt/ro/data.bin", mmapFlags = MAP_SHARED, mmapProt = PROT_READ or PROT_WRITE),
         )
@@ -327,7 +343,7 @@ class PortalCapabilityBoundaryTest {
                 obs(Syscall.MMAP, corr, fdMeta = ambientMeta, mmapFlags = MAP_SHARED, mmapProt = execProt),
             )
             assertFlagged(
-                spec,
+                writeOnlySpec,
                 ViolationRule.FORBID_DISK_WRITE,
                 obs(Syscall.MMAP, corr, fdMeta = ambientMeta, mmapFlags = MAP_SHARED, mmapProt = execProt),
             )
@@ -337,7 +353,7 @@ class PortalCapabilityBoundaryTest {
                 obs(Syscall.MMAP, corr, fdMeta = grantedMeta, mmapFlags = MAP_SHARED, mmapProt = execProt),
             )
             assertFlagged(
-                spec,
+                writeOnlySpec,
                 ViolationRule.FORBID_DISK_WRITE,
                 obs(Syscall.MMAP, corr, fdMeta = grantedMeta, mmapFlags = MAP_SHARED, mmapProt = execProt),
             )
@@ -346,7 +362,7 @@ class PortalCapabilityBoundaryTest {
             assertTrue(scratchExec.violations().isEmpty(), "Expected scratch MAP_SHARED|PROT_WRITE|PROT_EXEC allowed, got: ${scratchExec.violations()}")
         }
         assertFlagged(
-            spec,
+            writeOnlySpec,
             ViolationRule.FORBID_DISK_WRITE,
             obs(Syscall.WRITE, corr, fdMeta = outsideMeta),
         )
@@ -355,7 +371,7 @@ class PortalCapabilityBoundaryTest {
         for (sc in listOf(Syscall.RENAMEAT, Syscall.LINKAT, Syscall.SYMLINK, Syscall.SYMLINKAT)) {
             val nullSecondary = obs(sc, corr, path = "/tmp/scratch/a", secondaryPath = null)
             assertFlagged(spec, ViolationRule.FORBID_DISK_IO, nullSecondary)
-            assertFlagged(spec, ViolationRule.FORBID_DISK_WRITE, nullSecondary)
+            assertFlagged(writeOnlySpec, ViolationRule.FORBID_DISK_WRITE, nullSecondary)
         }
     }
 
@@ -386,7 +402,7 @@ class PortalCapabilityBoundaryTest {
                 assertTrue(spec.forbidProcessExec)
                 assertTrue(spec.forbidNativeLibraryLoads)
                 assertTrue(spec.forbidDiskIo)
-                assertTrue(spec.forbidDiskWritesOnly)
+                assertFalse(spec.forbidDiskWritesOnly)
                 assertTrue(spec.forbidFdLeaks)
                 assertFalse(spec.allowIoUring)
                 assertFalse(spec.allowFileBackedMmap)

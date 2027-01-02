@@ -124,8 +124,18 @@ class SyscallFaultCoordinatorTest {
         val payloadReader = PayloadMemoryReader(TraceeMemoryReader.captured(realNative))
         val fds = FaultTestFdHarness().apply { setFile(fd = 25, ino = 250L, path = "/tmp/fault-nested.dat") }
         val config = FdClassifierConfig()
-        val outerFault = SyscallFault.create(SyscallMatchers.writeFromStack(this::class.java.name), KernelFaultErrno.ECONNRESET)
-        val innerFault = SyscallFault.create(SyscallMatchers.writeFromStack(this::class.java.name), KernelFaultErrno.ENOSPC)
+        val outerFault =
+            SyscallFault
+                .builder()
+                .matcher(SyscallMatchers.writeFromStack(this::class.java.name))
+                .errno(KernelFaultErrno.ECONNRESET)
+                .build()
+        val innerFault =
+            SyscallFault
+                .builder()
+                .matcher(SyscallMatchers.writeFromStack(this::class.java.name))
+                .errno(KernelFaultErrno.ENOSPC)
+                .build()
         val outerCoord = SyscallFaultCoordinator(outerFault)
         val innerCoord = SyscallFaultCoordinator(innerFault)
         val runtimeCoords = RuntimeScopeCoordinator()
@@ -353,7 +363,12 @@ class SyscallFaultCoordinatorTest {
         val payloadReader = PayloadMemoryReader(TraceeMemoryReader.captured(realNative))
         val fds = FaultTestFdHarness().apply { setFile(fd = 55, ino = 550L, path = "/tmp/unbound-write.dat") }
         val config = FdClassifierConfig()
-        val scopedFault = SyscallFault.create(SyscallMatchers.fileWriteFromStack(this::class.java.name), KernelFaultErrno.ENOSPC)
+        val scopedFault =
+            SyscallFault
+                .builder()
+                .matcher(SyscallMatchers.fileWriteFromStack(this::class.java.name))
+                .errno(KernelFaultErrno.ENOSPC)
+                .build()
         val unboundFault =
             SyscallFault
                 .builder()
@@ -408,8 +423,20 @@ class SyscallFaultCoordinatorTest {
         val fds = FaultTestFdHarness()
         val config = FdClassifierConfig()
         val matcher = SyscallMatchers.openFromStack(this::class.java.name)
-        val ignoreOn = SyscallFault.create(matcher, KernelFaultErrno.EMFILE, ignoreJvmAndClasspathReads = true)
-        val ignoreOff = SyscallFault.create(matcher, KernelFaultErrno.EMFILE, ignoreJvmAndClasspathReads = false)
+        val ignoreOn =
+            SyscallFault
+                .builder()
+                .matcher(matcher)
+                .errno(KernelFaultErrno.EMFILE)
+                .ignoreJvmAndClasspathReads(true)
+                .build()
+        val ignoreOff =
+            SyscallFault
+                .builder()
+                .matcher(matcher)
+                .errno(KernelFaultErrno.EMFILE)
+                .ignoreJvmAndClasspathReads(false)
+                .build()
         val javaHomeModules = "${System.getProperty("java.home")}/lib/modules"
         val jarPath = "${System.getProperty("java.home")}/lib/jrt-fs.jar"
 
@@ -544,8 +571,20 @@ class SyscallFaultCoordinatorTest {
         val payloadReader = PayloadMemoryReader(TraceeMemoryReader.captured(realNative))
         val fds = FaultTestFdHarness().apply { setFile(fd = 60, ino = 600L, path = "/tmp/zc-source.dat") }
         val config = FdClassifierConfig()
-        val fileFault = SyscallFault.create(SyscallMatchers.fileWriteFromStack(this::class.java.name), KernelFaultErrno.ENOSPC, maxInjections = 4)
-        val openFault = SyscallFault.create(SyscallMatchers.openFromStack(this::class.java.name), KernelFaultErrno.EMFILE, maxInjections = 2)
+        val fileFault =
+            SyscallFault
+                .builder()
+                .matcher(SyscallMatchers.fileWriteFromStack(this::class.java.name))
+                .errno(KernelFaultErrno.ENOSPC)
+                .maxInjections(4)
+                .build()
+        val openFault =
+            SyscallFault
+                .builder()
+                .matcher(SyscallMatchers.openFromStack(this::class.java.name))
+                .errno(KernelFaultErrno.EMFILE)
+                .maxInjections(2)
+                .build()
 
         try {
             ActiveTaskRegistry.runInScope { scopeId ->
@@ -872,7 +911,12 @@ class SyscallFaultCoordinatorTest {
         val config = FdClassifierConfig()
 
         fun runNearMiss(prefix: String): String {
-            val fault = SyscallFault.create(SyscallMatchers.fileWriteFromStack(prefix), KernelFaultErrno.EIO)
+            val fault =
+                SyscallFault
+                    .builder()
+                    .matcher(SyscallMatchers.fileWriteFromStack(prefix))
+                    .errno(KernelFaultErrno.EIO)
+                    .build()
             val coord = SyscallFaultCoordinator(fault)
             ActiveTaskRegistry.runInScope { scopeId ->
                 NativeArena.ofConfined().use { arena ->
@@ -900,7 +944,12 @@ class SyscallFaultCoordinatorTest {
             val qualifiedMsg = runNearMiss("com.example.Compressor")
             assertFalse(qualifiedMsg.contains("has no package qualifier ('.')"), qualifiedMsg)
 
-            val zeroMissFault = SyscallFault.create(SyscallMatchers.fileWriteFromStack("Compressor"), KernelFaultErrno.EIO)
+            val zeroMissFault =
+                SyscallFault
+                    .builder()
+                    .matcher(SyscallMatchers.fileWriteFromStack("Compressor"))
+                    .errno(KernelFaultErrno.EIO)
+                    .build()
             val zeroMissCoord = SyscallFaultCoordinator(zeroMissFault)
             val zeroMissEx =
                 org.junit.jupiter.api.Assertions.assertThrows(dev.mazewall.kernelhound.api.FaultNotTriggeredException::class.java) {

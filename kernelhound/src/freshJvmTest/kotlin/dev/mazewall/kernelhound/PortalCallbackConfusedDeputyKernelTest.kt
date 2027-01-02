@@ -49,7 +49,6 @@ class PortalCallbackConfusedDeputyKernelTest : BaseIntegrationTest() {
                 .builder()
                 .scopeName("portal-host-callback")
                 .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
-                .forbidDiskWritesOnly(true)
                 .forbidExternalNetwork(true)
                 .forbidDnsLookups(true)
                 .forbidProcessExec(true)

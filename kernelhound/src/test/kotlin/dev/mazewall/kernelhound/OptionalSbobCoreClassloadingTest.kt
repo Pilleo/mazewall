@@ -137,7 +137,12 @@ public class OptionalSbobCoreProbe : Runnable {
         check(nbSpec.scopeName.isNotBlank()) { "Expected non-blank NonBlockingSpec scopeName" }
         val connectMatcher = SyscallMatchers.connectToPort(PROBE_PORT)
         check(connectMatcher.toString().isNotEmpty()) { "Expected non-empty matcher description" }
-        val fault = SyscallFault.create(SyscallMatchers.openFromStack("probe"), KernelFaultErrno.EIO)
+        val fault =
+            SyscallFault
+                .builder()
+                .matcher(SyscallMatchers.openFromStack("probe"))
+                .errno(KernelFaultErrno.EIO)
+                .build()
         check(fault.errno == KernelFaultErrno.EIO.errno) { "Expected EIO fault errno" }
         val budget = ContentionBudgetSpec.builder().build()
         check(budget.workers >= 1) { "Expected positive default workers" }

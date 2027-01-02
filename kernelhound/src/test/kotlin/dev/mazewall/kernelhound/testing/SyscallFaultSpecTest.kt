@@ -122,7 +122,12 @@ class SyscallFaultSpecTest {
         assertEquals(1, knownRaw.maxInjections)
         assertEquals(OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX, knownRaw.onUnsupportedPlatform)
 
-        val created = SyscallFault.create(matcher = matcher, errno = KernelFaultErrno.ENOSPC)
+        val created =
+            SyscallFault
+                .builder()
+                .matcher(matcher)
+                .errno(KernelFaultErrno.ENOSPC)
+                .build()
         assertEquals(28, created.errno)
         assertEquals("ENOSPC", created.errnoName)
         assertTrue(created.onlyWithinScopeTasks)

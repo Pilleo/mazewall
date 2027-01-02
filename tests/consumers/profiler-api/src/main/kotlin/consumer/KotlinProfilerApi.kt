@@ -103,11 +103,12 @@ internal fun probeIoBoundaryAndNonBlocking(): Boolean {
 
 internal fun probeBarrierAndFault(): Boolean {
     val barrier =
-        SyscallBarrier.create(
-            parties = 2,
-            timeout = Duration.ofSeconds(1),
-            matcher = SyscallMatchers.socketWriteFromStack(5432, "consumer.KotlinProfilerApi", "probeBarrierAndFault"),
-        )
+        SyscallBarrier
+            .builder()
+            .parties(2)
+            .timeout(Duration.ofSeconds(1))
+            .matcher(SyscallMatchers.socketWriteFromStack(5432, "consumer.KotlinProfilerApi", "probeBarrierAndFault"))
+            .build()
     val barrierValue: String? = KernelHound.withBarrier(barrier) { "ok" }
     KernelHound.withBarrierVoid(barrier) {}
 
@@ -132,11 +133,12 @@ internal fun probeBarrierAndFault(): Boolean {
             .build()
     val parsedErrno = KernelFaultErrno.fromErrno(KernelFaultErrno.ENOSPC.errno) ?: KernelFaultErrno.EMFILE
     val openFault =
-        SyscallFault.create(
-            matcher = SyscallMatchers.openFromStack("consumer.KotlinProfilerApi"),
-            errno = parsedErrno,
-            onUnsupportedPlatform = OnUnsupportedPlatform.SKIP_ALWAYS,
-        )
+        SyscallFault
+            .builder()
+            .matcher(SyscallMatchers.openFromStack("consumer.KotlinProfilerApi"))
+            .errno(parsedErrno)
+            .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
+            .build()
     val result: FaultInjectionResult<String>? = KernelHound.withFault(fileFault) { "ok" }
     val destructured = result?.let { (value, injected) -> value.isNotEmpty() && injected.isNotEmpty() } ?: false
     val rawArrivals: List<FaultInjectionArrival>? = KernelHound.withFaultVoid(rawFault) {}
@@ -165,14 +167,6 @@ internal fun probeContentionAndWrappers(
             .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
             .build()
     val r1: ContentionBudgetResult? = KernelHound.assertContentionBudget(spec) { _ -> }
-    val r2: ContentionBudgetResult? =
-        KernelHound.assertContentionBudget(
-            workers = 2,
-            warmupIterations = 1,
-            measuredIterations = 1,
-            maxFutexWaits = 2L,
-            onUnsupportedPlatform = OnUnsupportedPlatform.SKIP_ALWAYS,
-        ) { _ -> }
     val wrappedExec: Executor = KernelHound.wrap(executor)
     val pinnedExec: Executor = KernelHound.wrap(executor, 1L)
     val wrappedSvc: ExecutorService = KernelHound.wrap(executorService)
@@ -183,7 +177,7 @@ internal fun probeContentionAndWrappers(
     val pinnedRunnable: Runnable = KernelHound.wrapRunnable(runnable, 1L)
     val wrappedCallable: Callable<String> = KernelHound.wrapCallable(callable)
     val pinnedCallable: Callable<String> = KernelHound.wrapCallable(callable, 1L)
-    return r1 == r2 &&
+    return r1 == null &&
         wrappedExec !== pinnedExec &&
         wrappedSvc !== pinnedSvc &&
         wrappedFactory !== pinnedFactory &&

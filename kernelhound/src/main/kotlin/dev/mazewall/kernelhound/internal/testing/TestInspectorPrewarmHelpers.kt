@@ -83,8 +83,8 @@ internal fun prewarmNonBlockingEvaluatorPaths(
     val spec =
         NonBlockingSpec
             .builder()
-            .threadNameRegex(Regex(".*"))
-            .excludedThreadNameRegex(Regex("^$"))
+            .threadNamePattern(".*")
+            .excludedThreadNamePattern("^$")
             .includeUnboundMatchingThreads(true)
             .forbidContendedFutex(true)
             .allowBlockingCallsInside(TestInspectorBridge::class.java, "prewarmNonBlockingEvaluatorPaths")

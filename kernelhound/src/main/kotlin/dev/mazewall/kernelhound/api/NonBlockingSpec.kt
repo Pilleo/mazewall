@@ -1,5 +1,8 @@
 package dev.mazewall.kernelhound.api
 
+import java.util.Objects
+import java.util.regex.Pattern
+
 // @ref: docs/architecture/proposal-testing-profiler.md
 
 /**
@@ -20,8 +23,8 @@ internal data class NonBlockingBlindSpotOptions(
 
 public class NonBlockingSpec private constructor(
     public val scopeName: String,
-    public val threadNameRegex: Regex,
-    public val excludedThreadNameRegex: Regex,
+    public val threadNamePattern: Pattern,
+    public val excludedThreadNamePattern: Pattern,
     public val ignoreClasspathJars: Boolean,
     public val forbidContendedFutex: Boolean,
     public val includeUnboundMatchingThreads: Boolean,
@@ -32,6 +35,44 @@ public class NonBlockingSpec private constructor(
 ) {
     public val allowIoUring: Boolean get() = blindSpots.allowIoUring
     public val allowFileBackedMmap: Boolean get() = blindSpots.allowFileBackedMmap
+
+    override fun equals(other: Any?): Boolean =
+        this === other ||
+            (
+                other is NonBlockingSpec &&
+                    scopeName == other.scopeName &&
+                    patternEquals(threadNamePattern, other.threadNamePattern) &&
+                    patternEquals(excludedThreadNamePattern, other.excludedThreadNamePattern) &&
+                    ignoreClasspathJars == other.ignoreClasspathJars &&
+                    forbidContendedFutex == other.forbidContendedFutex &&
+                    includeUnboundMatchingThreads == other.includeUnboundMatchingThreads &&
+                    captureStackTraces == other.captureStackTraces &&
+                    allowedBlockingCalls == other.allowedBlockingCalls &&
+                    onUnsupportedPlatform == other.onUnsupportedPlatform &&
+                    blindSpots == other.blindSpots
+            )
+
+    override fun hashCode(): Int =
+        Objects.hash(
+            scopeName,
+            patternHashCode(threadNamePattern),
+            patternHashCode(excludedThreadNamePattern),
+            ignoreClasspathJars,
+            forbidContendedFutex,
+            includeUnboundMatchingThreads,
+            captureStackTraces,
+            allowedBlockingCalls,
+            onUnsupportedPlatform,
+            blindSpots,
+        )
+
+    override fun toString(): String =
+        "NonBlockingSpec(scopeName=$scopeName, threadNamePattern=${threadNamePattern.pattern()}, " +
+            "excludedThreadNamePattern=${excludedThreadNamePattern.pattern()}, " +
+            "ignoreClasspathJars=$ignoreClasspathJars, forbidContendedFutex=$forbidContendedFutex, " +
+            "includeUnboundMatchingThreads=$includeUnboundMatchingThreads, captureStackTraces=$captureStackTraces, " +
+            "allowedBlockingCalls=$allowedBlockingCalls, onUnsupportedPlatform=$onUnsupportedPlatform, " +
+            "allowIoUring=$allowIoUring, allowFileBackedMmap=$allowFileBackedMmap)"
 
     /**
      * Immutable allowlist entry matching a Java call site by binary class name and method name.
@@ -64,8 +105,8 @@ public class NonBlockingSpec private constructor(
 
     public class Builder internal constructor() {
         private var scopeName: String = "non-blocking"
-        private var threadNameRegex: Regex = DEFAULT_THREAD_NAME_REGEX
-        private var excludedThreadNameRegex: Regex = DEFAULT_EXCLUDED_THREAD_NAME_REGEX
+        private var threadNamePattern: Pattern = DEFAULT_THREAD_NAME_PATTERN
+        private var excludedThreadNamePattern: Pattern = DEFAULT_EXCLUDED_THREAD_NAME_PATTERN
         private var ignoreClasspathJars: Boolean = true
         private var forbidContendedFutex: Boolean = false
         private var includeUnboundMatchingThreads: Boolean = false
@@ -81,13 +122,13 @@ public class NonBlockingSpec private constructor(
                 this.scopeName = name
             }
 
-        public fun threadNameRegex(regex: Regex): Builder = apply { this.threadNameRegex = regex }
+        public fun threadNamePattern(pattern: Pattern): Builder = apply { this.threadNamePattern = pattern }
 
-        public fun threadNameRegex(pattern: String): Builder = apply { this.threadNameRegex = Regex(pattern) }
+        public fun threadNamePattern(pattern: String): Builder = apply { this.threadNamePattern = Pattern.compile(pattern) }
 
-        public fun excludedThreadNameRegex(regex: Regex): Builder = apply { this.excludedThreadNameRegex = regex }
+        public fun excludedThreadNamePattern(pattern: Pattern): Builder = apply { this.excludedThreadNamePattern = pattern }
 
-        public fun excludedThreadNameRegex(pattern: String): Builder = apply { this.excludedThreadNameRegex = Regex(pattern) }
+        public fun excludedThreadNamePattern(pattern: String): Builder = apply { this.excludedThreadNamePattern = Pattern.compile(pattern) }
 
         @JvmOverloads
         public fun ignoreClasspathJars(enabled: Boolean = true): Builder = apply { this.ignoreClasspathJars = enabled }
@@ -166,8 +207,8 @@ public class NonBlockingSpec private constructor(
         public fun build(): NonBlockingSpec =
             NonBlockingSpec(
                 scopeName = scopeName,
-                threadNameRegex = threadNameRegex,
-                excludedThreadNameRegex = excludedThreadNameRegex,
+                threadNamePattern = threadNamePattern,
+                excludedThreadNamePattern = excludedThreadNamePattern,
                 ignoreClasspathJars = ignoreClasspathJars,
                 forbidContendedFutex = forbidContendedFutex,
                 includeUnboundMatchingThreads = includeUnboundMatchingThreads,
@@ -179,16 +220,16 @@ public class NonBlockingSpec private constructor(
     }
 
     public companion object {
-        public val DEFAULT_THREAD_NAME_REGEX: Regex =
-            Regex(
+        public val DEFAULT_THREAD_NAME_PATTERN: Pattern =
+            Pattern.compile(
                 "^(ForkJoinPool-\\d+-worker-\\d+|ForkJoinPool-\\d+-|reactor-http-.*|" +
                     "nioEventLoopGroup-.*|nioEventLoopGro|epollEventLoopGroup-.*|epollEventLoopG|" +
                     "ioUringEventLoopGroup-.*|ioUringEventLoop|iou-wrk-.*|" +
                     "vert\\.x-eventloop.*|vert\\.x-eventloo|DefaultDispatcher-worker-\\d+|DefaultDispatch)$",
             )
 
-        public val DEFAULT_EXCLUDED_THREAD_NAME_REGEX: Regex =
-            Regex(
+        public val DEFAULT_EXCLUDED_THREAD_NAME_PATTERN: Pattern =
+            Pattern.compile(
                 "^(Read-Poller.*|Write-Poller.*|Poller.*|G1.*|GC Thread.*|ZGC.*|Shenandoah.*|" +
                     "C1 Compiler.*|C2 Compiler.*|VM Thread.*|Service Thread.*|Monitor Deflat.*|JFR.*|" +
                     "Reference Handl.*|Finalizer|Common-Cleaner.*|Signal Dispatch.*|Notification Th.*|Attach Listener.*|mazewall-.*)$",
@@ -196,5 +237,17 @@ public class NonBlockingSpec private constructor(
 
         @JvmStatic
         public fun builder(): Builder = Builder()
+
+        private fun patternEquals(
+            a: Pattern?,
+            b: Pattern?,
+        ): Boolean = a === b || (a != null && b != null && a.pattern() == b.pattern() && a.flags() == b.flags())
+
+        private fun patternHashCode(pattern: Pattern?): Int =
+            if (pattern == null) {
+                0
+            } else {
+                Objects.hash(pattern.pattern(), pattern.flags())
+            }
     }
 }

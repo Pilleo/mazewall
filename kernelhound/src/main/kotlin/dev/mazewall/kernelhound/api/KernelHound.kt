@@ -316,12 +316,14 @@ public object KernelHound {
     /** Void counterpart to [observeIoBoundary]. */
     @JvmStatic
     @Throws(Exception::class)
+    @Suppress("ForbiddenVoid") // SUPPRESSION-RATIONALE: [java-interop] Exposes IoBoundaryReport<Void?> instead of kotlin.Unit to Java callers.
     public fun observeIoBoundaryVoid(
         spec: IoBoundarySpec,
         block: ThrowingRunnable,
-    ): IoBoundaryReport<Unit> =
-        observeIoBoundary(spec) {
+    ): IoBoundaryReport<Void?> =
+        observeIoBoundary<Void?>(spec) {
             block.run()
+            null
         }
 
     /**
@@ -484,29 +486,6 @@ public object KernelHound {
         } else {
             ContentionBudgetRunner.execute(spec, work)
         }
-
-    /** Convenience overload for [assertContentionBudget]. */
-    @JvmStatic
-    @JvmOverloads
-    @Throws(Exception::class)
-    public fun assertContentionBudget(
-        workers: Int = 4,
-        warmupIterations: Int = 2,
-        measuredIterations: Int = 1,
-        maxFutexWaits: Long,
-        onUnsupportedPlatform: OnUnsupportedPlatform = OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX,
-        work: IntThrowingConsumer,
-    ): ContentionBudgetResult? =
-        assertContentionBudget(
-            ContentionBudgetSpec.create(
-                workers = workers,
-                warmupIterations = warmupIterations,
-                measuredIterations = measuredIterations,
-                maxFutexWaits = maxFutexWaits,
-                onUnsupportedPlatform = onUnsupportedPlatform,
-            ),
-            work,
-        )
 
     /**
      * Resets the active supervisor session back to idle pass-through mode so subsequent test classes

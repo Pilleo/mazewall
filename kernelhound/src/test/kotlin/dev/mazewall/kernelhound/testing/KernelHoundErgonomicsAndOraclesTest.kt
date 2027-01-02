@@ -3,11 +3,16 @@
 package dev.mazewall.kernelhound.testing
 
 import dev.mazewall.ffi.NativeConstants
+import dev.mazewall.kernelhound.api.ContentionBudgetSpec
 import dev.mazewall.kernelhound.api.FdKind
 import dev.mazewall.kernelhound.api.IoBoundaryReport
 import dev.mazewall.kernelhound.api.IoBoundarySpec
+import dev.mazewall.kernelhound.api.KernelFaultErrno
 import dev.mazewall.kernelhound.api.MazewallAssertionError
+import dev.mazewall.kernelhound.api.NonBlockingSpec
 import dev.mazewall.kernelhound.api.ObservedFdMetadata
+import dev.mazewall.kernelhound.api.SyscallBarrier
+import dev.mazewall.kernelhound.api.SyscallFault
 import dev.mazewall.kernelhound.api.SyscallMatchContext
 import dev.mazewall.kernelhound.api.SyscallMatchers
 import dev.mazewall.kernelhound.api.ViolationRule
@@ -41,6 +46,7 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 
 class KernelHoundErgonomicsAndOraclesTest {
     @TempDir
@@ -377,14 +383,22 @@ class KernelHoundErgonomicsAndOraclesTest {
         assertTrue(confined.forbidOrphanedAsyncIo)
         assertTrue(confined.allowedReadWritePathPrefixes.contains(scratch.toRealPath().toString()))
 
-        val client = IoBoundarySpec.clientLifecycle(5432, 6379).forbidThreadLeaksExcludingPattern(true, true, "^bg-.*").build()
+        val client =
+            IoBoundarySpec
+                .clientLifecycle(5432, 6379)
+                .forbidThreadLeaks(
+                    true,
+                    true,
+                    java.util.regex.Pattern
+                    .compile("^bg-.*"),
+                ).build()
         assertEquals(setOf(5432, 6379), client.dbPorts)
         assertTrue(client.forbidNonDaemonThreadLeaksOnly)
-        assertNotNull(client.ignoredLeakedThreadNameRegex)
+        assertNotNull(client.ignoredLeakedThreadNamePattern)
 
         val unambiguousNull = IoBoundarySpec.clientLifecycle(5432).forbidThreadLeaks(true, false, null).build()
         assertTrue(unambiguousNull.forbidThreadLeaks)
-        assertNull(unambiguousNull.ignoredLeakedThreadNameRegex)
+        assertNull(unambiguousNull.ignoredLeakedThreadNamePattern)
 
         val fakeJavaHome = listOf("/opt/jdk25")
         assertTrue(JdkRuntimeMetadataPaths.isExemptRead("/opt/jdk25/conf/net.properties", fakeJavaHome))
@@ -539,6 +553,122 @@ class KernelHoundErgonomicsAndOraclesTest {
                         ),
                 ),
         )
+
+    @Test
+    fun `public spec and report types enforce contradictory rule validation and implement value equality`() {
+        assertThrows<IllegalArgumentException> {
+            IoBoundarySpec
+                .builder()
+                .forbidDiskIo(true)
+                .forbidDiskWritesOnly(true)
+                .build()
+        }
+        assertThrows<IllegalArgumentException> {
+            IoBoundarySpec
+                .builder()
+                .forbidOrphanedSubprocesses(true)
+                .build()
+        }
+
+        val ioA =
+            IoBoundarySpec
+                .builder()
+                .scopeName("eq-io")
+                .forbidThreadLeaks(
+                    true,
+                    false,
+                    java.util.regex.Pattern
+                    .compile("^worker-\\d+$"),
+                ).build()
+        val ioB =
+            IoBoundarySpec
+                .builder()
+                .scopeName("eq-io")
+                .forbidThreadLeaks(
+                    true,
+                    false,
+                    java.util.regex.Pattern
+                    .compile("^worker-\\d+$"),
+                ).build()
+        val ioC =
+            IoBoundarySpec
+                .builder()
+                .scopeName("eq-io-other")
+                .build()
+        assertEquals(ioA, ioB)
+        assertEquals(ioA.hashCode(), ioB.hashCode())
+        assertTrue(ioA.toString().contains("eq-io"))
+        assertFalse(ioA == ioC)
+
+        val nbA =
+            NonBlockingSpec
+                .builder()
+                .scopeName("eq-nb")
+                .threadNamePattern("^ev-\\d+$")
+                .excludedThreadNamePattern("^ignore-.*$")
+                .build()
+        val nbB =
+            NonBlockingSpec
+                .builder()
+                .scopeName("eq-nb")
+                .threadNamePattern("^ev-\\d+$")
+                .excludedThreadNamePattern("^ignore-.*$")
+                .build()
+        assertEquals(nbA, nbB)
+        assertEquals(nbA.hashCode(), nbB.hashCode())
+        assertTrue(nbA.toString().contains("eq-nb"))
+
+        val budgetA = ContentionBudgetSpec
+            .builder()
+            .scopeName("eq-budget")
+            .maxFutexWaits(3L)
+            .build()
+        val budgetB = ContentionBudgetSpec
+            .builder()
+            .scopeName("eq-budget")
+            .maxFutexWaits(3L)
+            .build()
+        assertEquals(budgetA, budgetB)
+        assertEquals(budgetA.hashCode(), budgetB.hashCode())
+        assertTrue(budgetA.toString().contains("eq-budget"))
+
+        val matcher = SyscallMatchers.socketWriteToPort(5432)
+        val barrierA = SyscallBarrier
+            .builder()
+            .parties(2)
+            .timeout(Duration.ofSeconds(1))
+            .matcher(matcher)
+            .build()
+        val barrierB = SyscallBarrier
+            .builder()
+            .parties(2)
+            .timeout(Duration.ofSeconds(1))
+            .matcher(matcher)
+            .build()
+        assertEquals(barrierA, barrierB)
+        assertEquals(barrierA.hashCode(), barrierB.hashCode())
+        assertTrue(barrierA.toString().contains("parties=2"))
+
+        val faultA = SyscallFault
+            .builder()
+            .matcher(matcher)
+            .errno(KernelFaultErrno.EIO)
+            .build()
+        val faultB = SyscallFault
+            .builder()
+            .matcher(matcher)
+            .errno(KernelFaultErrno.EIO)
+            .build()
+        assertEquals(faultA, faultB)
+        assertEquals(faultA.hashCode(), faultB.hashCode())
+        assertTrue(faultA.toString().contains("EIO"))
+
+        val reportA = IoBoundaryReport<Void?>("eq-report", value = null, violations = emptyList(), isSkipped = true)
+        val reportB = IoBoundaryReport<Void?>("eq-report", value = null, violations = emptyList(), isSkipped = true)
+        assertEquals(reportA, reportB)
+        assertEquals(reportA.hashCode(), reportB.hashCode())
+        assertTrue(reportA.toString().contains("eq-report"))
+    }
 
     private fun IoSyscallObservation.copyWithPath(newPath: String): IoSyscallObservation =
         IoSyscallObservation(

@@ -273,8 +273,8 @@ class NonBlockingPurityEvaluatorTest {
             NonBlockingSpec
                 .builder()
                 .scopeName("allowlist-no-stack")
-                .threadNameRegex(Regex(".*"))
-                .excludedThreadNameRegex(Regex("^never-match$"))
+                .threadNamePattern(".*")
+                .excludedThreadNamePattern("^never-match$")
                 .includeUnboundMatchingThreads(true)
                 .captureStackTraces(false)
                 .allowBlockingCallsInside(NonBlockingPurityEvaluatorTest::class.java, "invokeAllowlistedSleep")
@@ -312,8 +312,8 @@ class NonBlockingPurityEvaluatorTest {
                     NonBlockingSpec
                         .builder()
                         .scopeName("unallowlisted-no-stack")
-                        .threadNameRegex(Regex(".*"))
-                        .excludedThreadNameRegex(Regex("^never-match$"))
+                        .threadNamePattern(".*")
+                        .excludedThreadNamePattern("^never-match$")
                         .includeUnboundMatchingThreads(true)
                         .captureStackTraces(false)
                         .allowBlockingCallsInside("com.example.Never", "never")
@@ -451,8 +451,8 @@ class NonBlockingPurityEvaluatorTest {
             NonBlockingSpec
                 .builder()
                 .scopeName("nb-snapshot-guard")
-                .threadNameRegex(Regex(".*"))
-                .excludedThreadNameRegex(Regex("^never-match$"))
+                .threadNamePattern(".*")
+                .excludedThreadNamePattern("^never-match$")
                 .captureStackTraces(false)
                 .build()
         val evaluator = NonBlockingPurityEvaluator(spec)
@@ -519,7 +519,7 @@ class NonBlockingPurityEvaluatorTest {
             NonBlockingSpec
                 .builder()
                 .scopeName("nb-custom-regex")
-                .threadNameRegex("payment-worker-\\d+")
+                .threadNamePattern("payment-worker-\\d+")
                 .includeUnboundMatchingThreads(true)
                 .captureStackTraces(false)
                 .build()
@@ -562,7 +562,7 @@ class NonBlockingPurityEvaluatorTest {
 
             val comm = LiveStackCorrelator.readOsThreadComm(sleepingTid.get())
             assertEquals("payment-worker-", comm)
-            assertTrue(LiveStackCorrelator.hasMatchingUnboundThreadPrefix("payment-worker-", spec.threadNameRegex))
+            assertTrue(LiveStackCorrelator.hasMatchingUnboundThreadPrefix("payment-worker-", spec.threadNamePattern.toRegex()))
 
             val epollCtx =
                 InspectedNotifContext(
@@ -609,18 +609,18 @@ class NonBlockingPurityEvaluatorTest {
     }
 
     @Test
-    fun `DEFAULT_THREAD_NAME_REGEX matches Netty epoll and Vertx full and 15-char truncated event loop names`() {
-        val regex = NonBlockingSpec.DEFAULT_THREAD_NAME_REGEX
-        assertTrue(regex.matches("epollEventLoopGroup-1-1"))
-        assertTrue(regex.matches("epollEventLoopG"))
-        assertTrue(regex.matches("vert.x-eventloop-thread-0"))
-        assertTrue(regex.matches("vert.x-eventloo"))
-        assertTrue(regex.matches("nioEventLoopGroup-1-1"))
-        assertTrue(regex.matches("nioEventLoopGro"))
-        assertTrue(regex.matches("DefaultDispatcher-worker-1"))
-        assertTrue(regex.matches("DefaultDispatch"))
-        assertFalse(regex.matches("main"))
-        assertFalse(regex.matches("payment-worker-1"))
+    fun `DEFAULT_THREAD_NAME_PATTERN matches Netty epoll and Vertx full and 15-char truncated event loop names`() {
+        val pattern = NonBlockingSpec.DEFAULT_THREAD_NAME_PATTERN
+        assertTrue(pattern.matcher("epollEventLoopGroup-1-1").matches())
+        assertTrue(pattern.matcher("epollEventLoopG").matches())
+        assertTrue(pattern.matcher("vert.x-eventloop-thread-0").matches())
+        assertTrue(pattern.matcher("vert.x-eventloo").matches())
+        assertTrue(pattern.matcher("nioEventLoopGroup-1-1").matches())
+        assertTrue(pattern.matcher("nioEventLoopGro").matches())
+        assertTrue(pattern.matcher("DefaultDispatcher-worker-1").matches())
+        assertTrue(pattern.matcher("DefaultDispatch").matches())
+        assertFalse(pattern.matcher("main").matches())
+        assertFalse(pattern.matcher("payment-worker-1").matches())
     }
 
     @Test
@@ -669,7 +669,7 @@ class NonBlockingPurityEvaluatorTest {
                 NonBlockingSpec
                     .builder()
                     .scopeName("concurrent-15-char-fail-closed")
-                    .threadNameRegex(Regex("payment-conc-w-\\d+"))
+                    .threadNamePattern("payment-conc-w-\\d+")
                     .includeUnboundMatchingThreads(true)
                     .captureStackTraces(false)
                     .build()

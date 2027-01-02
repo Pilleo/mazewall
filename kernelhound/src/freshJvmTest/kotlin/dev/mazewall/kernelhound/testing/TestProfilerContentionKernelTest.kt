@@ -6,6 +6,7 @@ import dev.mazewall.enforcer.api.BaseIntegrationTest
 import dev.mazewall.enforcer.api.IsolatedProcessTester
 import dev.mazewall.enforcer.api.NeedsFreshJvm
 import dev.mazewall.kernelhound.api.ContentionBudgetResult
+import dev.mazewall.kernelhound.api.ContentionBudgetSpec
 import dev.mazewall.kernelhound.api.KernelHound
 import dev.mazewall.kernelhound.api.MazewallAssertionError
 import dev.mazewall.kernelhound.api.ViolationRule
@@ -38,10 +39,13 @@ class TestProfilerContentionKernelTest : BaseIntegrationTest() {
             val adder = LongAdder()
             val clean =
                 KernelHound.assertContentionBudget(
-                    workers = 8,
-                    warmupIterations = 2,
-                    measuredIterations = 1,
-                    maxFutexWaits = budget,
+                    ContentionBudgetSpec
+                        .builder()
+                        .workers(8)
+                        .warmupIterations(2)
+                        .measuredIterations(1)
+                        .maxFutexWaits(budget)
+                        .build(),
                 ) { _ ->
                     repeat(200) {
                         adder.increment()
@@ -83,10 +87,13 @@ class TestProfilerContentionKernelTest : BaseIntegrationTest() {
         val burstIterations = 200
         val holdNanos = 50_000L
         return KernelHound.assertContentionBudget(
-            workers = 8,
-            warmupIterations = 2,
-            measuredIterations = 1,
-            maxFutexWaits = budget,
+            ContentionBudgetSpec
+                .builder()
+                .workers(8)
+                .warmupIterations(2)
+                .measuredIterations(1)
+                .maxFutexWaits(budget)
+                .build(),
         ) { _ ->
             repeat(burstIterations) {
                 lock.lock()

@@ -8,13 +8,14 @@ on:
     workflow_dispatch:
         inputs:
             shard:
-                description: 'Mutation shard to run (all, core, portals, or sbob)'
+                description: 'Mutation shard to run (all, core, kernelhound, portals, or sbob)'
                 required: false
                 default: 'all'
                 type: choice
                 options:
                     - all
                     - core
+                    - kernelhound
                     - portals
                     - sbob
 
@@ -34,7 +35,7 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                shard: ['core', 'portals', 'sbob']
+                shard: ['core', 'kernelhound', 'portals', 'sbob']
         steps:
             - name: Select Mutation Shard
               id: shard_filter
@@ -44,7 +45,7 @@ jobs:
               run: |
                   set -euo pipefail
                   case "$INPUT_SHARD" in
-                      all|core|portals|sbob) ;;
+                      all|core|kernelhound|portals|sbob) ;;
                       *)
                           echo "ERROR: Unexpected shard input: $INPUT_SHARD" >&2
                           exit 1
@@ -57,6 +58,9 @@ jobs:
                   case "$SHARD" in
                       core)
                           tasks=":platform:pitest :enforcer:pitest :profiler:pitest"
+                          ;;
+                      kernelhound)
+                          tasks=":kernelhound:pitest"
                           ;;
                       portals)
                           tasks=":portals:runtime:pitest :portals:worker:pitest :sbob:schema:pitest"
@@ -94,7 +98,7 @@ jobs:
                   fi
                   for task in "${tasks[@]}"; do
                       case "$task" in
-                          :platform:pitest|:enforcer:pitest|:profiler:pitest|:portals:runtime:pitest|:portals:worker:pitest|:sbob:schema:pitest|:sbob:core:pitest|:sbob:runtime:pitest|:sbob:agent:pitest) ;;
+                          :platform:pitest|:enforcer:pitest|:profiler:pitest|:kernelhound:pitest|:portals:runtime:pitest|:portals:worker:pitest|:sbob:schema:pitest|:sbob:core:pitest|:sbob:runtime:pitest|:sbob:agent:pitest) ;;
                           *)
                               echo "ERROR: Unexpected PIT task token: $task" >&2
                               exit 1
@@ -152,7 +156,7 @@ jobs:
                               "",
                               "Reproduce locally:",
                               "```bash",
-                              "./gradlew :platform:pitest :enforcer:pitest :profiler:pitest :portals:runtime:pitest :portals:worker:pitest :sbob:schema:pitest :sbob:core:pitest :sbob:runtime:pitest :sbob:agent:pitest",
+                              "./gradlew :platform:pitest :enforcer:pitest :profiler:pitest :kernelhound:pitest :portals:runtime:pitest :portals:worker:pitest :sbob:schema:pitest :sbob:core:pitest :sbob:runtime:pitest :sbob:agent:pitest",
                               "```",
                           ].join("\n");
                           if (existing) {
