@@ -10,7 +10,6 @@ import dev.mazewall.enforcer.api.ProcessSandboxSpec
 import dev.mazewall.enforcer.api.SandboxedProcess
 import dev.mazewall.enforcer.api.UnsupportedPlatformException
 import dev.mazewall.enforcer.state.ContainmentStateRegistry
-import dev.mazewall.ffi.NativeConstants
 import dev.mazewall.platform.engine.LinuxNative
 import dev.mazewall.platform.engine.NativeEngine
 import dev.mazewall.platform.engine.NativeSyscallException
@@ -29,6 +28,7 @@ import dev.mazewall.platform.seccomp.UserNotifValidation
 import dev.mazewall.platform.subprocess.ChildCloseStrategy
 import dev.mazewall.platform.subprocess.Dup2Binding
 import dev.mazewall.platform.subprocess.ExtraChildCloseSink
+import dev.mazewall.platform.subprocess.FdFlags
 import dev.mazewall.platform.subprocess.SubprocessEpollPoller
 import dev.mazewall.platform.subprocess.SubprocessFileActionsPlan
 import dev.mazewall.platform.subprocess.SubprocessReaper
@@ -273,8 +273,8 @@ public object SubprocessObservedLauncher {
                     val dupedExtra =
                         ResourceRetirement.runWithRollback(
                             action = {
-                                engine.raw
-                                    .fcntl(extraChildFd, NativeConstants.F_DUPFD_CLOEXEC, effectiveMinUnreservedFd.toLong())
+                                FdFlags
+                                    .dupFdCloexec(engine.raw, extraChildFd, effectiveMinUnreservedFd)
                                     .getFdOrThrow("fcntl(F_DUPFD_CLOEXEC, extraChildFd)", FileDescriptorRole.Generic)
                             },
                             rollback = { SubprocessLauncher.closeDescriptorsQuietly(engine, baseStdio.allOwnedFds()) },

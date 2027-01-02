@@ -62,15 +62,16 @@ internal object SubprocessProfileRunner {
         return StackSlotShmSession.create(engine).use { shmSession ->
             val targetChildFd = SubprocessObservedLauncher.reservedExtraChildFdFor(spec.networkPolicy)
             val effectiveSpec = spec.withPrependedArg("-agentpath:${agentPath.toRealPath()}=shm_fd=$targetChildFd")
-            val reader = JvmtiStackSlotReader(shmMapping = shmSession.mapping)
-            StackSlotClassFileLineResolver(options.jvmtiStackSlotClasspath).use { resolver ->
-                val activeResolver = resolver.takeIf { options.jvmtiStackSlotClasspath.isNotEmpty() }
-                runInternal(
-                    effectiveSpec,
-                    options,
-                    StackSlotSession(reader, activeResolver, shmSession),
-                    providedEngine = engine,
-                )
+            JvmtiStackSlotReader(shmMapping = shmSession.mapping).use { reader ->
+                StackSlotClassFileLineResolver(options.jvmtiStackSlotClasspath).use { resolver ->
+                    val activeResolver = resolver.takeIf { options.jvmtiStackSlotClasspath.isNotEmpty() }
+                    runInternal(
+                        effectiveSpec,
+                        options,
+                        StackSlotSession(reader, activeResolver, shmSession),
+                        providedEngine = engine,
+                    )
+                }
             }
         }
     }

@@ -234,3 +234,11 @@ public fun ManagedSegment.readString(offset: Long): String = this.native.getStri
 /** Returns a read-only [ByteBuffer] view over this segment without exposing FFM types. */
 @MazewallInternal
 public fun ManagedSegment.asReadOnlyByteBuffer(): ByteBuffer = this.native.asReadOnly().asByteBuffer()
+
+/** Returns a read-only [ManagedSegment] view over this segment without exposing FFM types. */
+@MazewallInternal
+public fun ManagedSegment.asReadOnly(): ManagedSegment =
+    when (this) {
+        is ConfinedSegment -> ConfinedSegment(this.native.asReadOnly())
+        is SharedSegment -> SharedSegment(this.native.asReadOnly())
+    }

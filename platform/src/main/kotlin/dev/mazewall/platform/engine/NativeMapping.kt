@@ -2,9 +2,8 @@ package dev.mazewall.platform.engine
 
 import dev.mazewall.ffi.memory.ManagedSegment
 import dev.mazewall.ffi.memory.NativeArena
-import dev.mazewall.ffi.memory.SharedSegment
+import dev.mazewall.ffi.memory.asReadOnly
 import dev.mazewall.ffi.memory.asReadOnlyByteBuffer
-import dev.mazewall.ffi.memory.native
 import dev.mazewall.platform.engine.LinuxNative.SyscallResult
 import dev.mazewall.platform.fd.FdOwnership
 import dev.mazewall.platform.fd.FdState
@@ -86,7 +85,7 @@ public class NativeMapping(
      * reads throw [IllegalStateException] instead of dereferencing unmapped memory.
      */
     @Synchronized
-    public fun asReadOnlySegment(): ManagedSegment = SharedSegment(getOrCreateViewingSegment().native.asReadOnly())
+    public fun asReadOnlySegment(): ManagedSegment = getOrCreateViewingSegment().asReadOnly()
 
     private fun getOrCreateViewingSegment(): ManagedSegment =
         when (val current = state) {

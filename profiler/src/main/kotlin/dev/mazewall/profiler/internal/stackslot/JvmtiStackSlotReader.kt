@@ -24,7 +24,7 @@ internal class JvmtiStackSlotReader internal constructor(
     private val starttimeProvider: (Int) -> Long? = StackSlotBootstrapCodec::readProcStarttimeTicks,
     private val taskExistsProvider: (Int, Int) -> Boolean = StackSlotBootstrapCodec::procTaskExists,
     private val shmMapping: NativeMapping? = null,
-) {
+) : AutoCloseable {
     internal sealed interface BootstrapReadOutcome {
         data class Bytes(
             val data: ByteArray,
@@ -75,7 +75,16 @@ internal class JvmtiStackSlotReader internal constructor(
     private val pendingBootstrapReads = AtomicInteger(0)
     private val slotIndexByTid = ConcurrentHashMap<Int, Int>()
     private val dictCache = StackSlotDictCache()
-    private val shmSlotReader: ShmSlotReader? = shmMapping?.let { ShmSlotReader(it, slotIndexByTid) }
+    private val shmSlotReader: ShmSlotReader? = shmMapping?.let { ShmSlotReader(it::asReadOnlySegment, slotIndexByTid) }
+
+    override fun close() {
+        val mapping = shmMapping ?: return
+        try {
+            mapping.close()
+        } catch (_: IllegalStateException) {
+            // Mapping may already be closed by the owning StackSlotShmSession.
+        }
+    }
 
     constructor(
         bootstrapPath: Path,

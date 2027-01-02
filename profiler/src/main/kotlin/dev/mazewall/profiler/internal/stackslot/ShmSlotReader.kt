@@ -4,7 +4,6 @@ import dev.mazewall.ffi.memory.ManagedSegment
 import dev.mazewall.ffi.memory.memoryLoadLoadFence
 import dev.mazewall.ffi.memory.readIntAcquire
 import dev.mazewall.ffi.memory.readLongAcquire
-import dev.mazewall.platform.engine.NativeMapping
 import dev.mazewall.platform.lifecycle.Tid
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -18,7 +17,7 @@ import java.util.concurrent.ConcurrentHashMap
  * (`24 B` entry + `<= 4096 B` string slices). Never bulk-copies the 16 MiB string pool.
  */
 internal class ShmSlotReader(
-    private val mapping: NativeMapping,
+    private val segmentProvider: () -> ManagedSegment,
     private val slotIndexByTid: ConcurrentHashMap<Int, Int>,
 ) {
     @Volatile
@@ -29,7 +28,7 @@ internal class ShmSlotReader(
 
     fun readFinalSaturationStats(): StackSlotSaturationStats? =
         try {
-            val seg = mapping.asReadOnlySegment()
+            val seg = segmentProvider()
             if (seg.readIntAcquire(ShmRegionLayout.HDR_READY_OFF) != 1) null else readSaturationStats(seg)
         } catch (_: IllegalStateException) {
             null
@@ -41,7 +40,7 @@ internal class ShmSlotReader(
         onPending: () -> Unit,
     ): StackSlotReadResult =
         try {
-            val seg = mapping.asReadOnlySegment()
+            val seg = segmentProvider()
             when {
                 !validated && seg.readIntAcquire(ShmRegionLayout.HDR_READY_OFF) == 0 -> {
                     onPending()

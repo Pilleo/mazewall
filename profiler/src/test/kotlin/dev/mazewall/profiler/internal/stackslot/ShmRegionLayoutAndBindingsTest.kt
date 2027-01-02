@@ -1,8 +1,12 @@
 package dev.mazewall.profiler.internal.stackslot
 
+import dev.mazewall.ffi.memory.ManagedSegment
 import dev.mazewall.ffi.memory.NativeArena
-import dev.mazewall.ffi.memory.readIntAcquire
+import dev.mazewall.ffi.memory.writeInt
 import dev.mazewall.ffi.memory.writeIntRelease
+import dev.mazewall.ffi.memory.writeLong
+import dev.mazewall.ffi.memory.writeLongRelease
+import dev.mazewall.platform.lifecycle.Tid
 import dev.mazewall.platform.seccomp.SeccompNotification
 import dev.mazewall.platform.syscall.Arch
 import dev.mazewall.platform.syscall.Syscall
@@ -16,8 +20,11 @@ import dev.mazewall.profiler.api.UnattributedSyscallEvent
 import dev.mazewall.profiler.internal.engine.StackSlotBindingCompatibility
 import org.junit.jupiter.api.Test
 import java.lang.foreign.Arena
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -155,14 +162,157 @@ class ShmRegionLayoutAndBindingsTest {
         assertEquals(populatedEvents, decoded.behavior.unattributedEvents)
     }
 
+    private fun writeValidHeader(
+        seg: ManagedSegment,
+        pid: Int = 1234,
+        ready: Int = 1,
+    ) {
+        seg.writeInt(ShmRegionLayout.HDR_MAGIC_OFF, ShmRegionLayout.MAGIC)
+        seg.writeInt(ShmRegionLayout.HDR_VERSION_OFF, ShmRegionLayout.VERSION)
+        seg.writeLong(ShmRegionLayout.HDR_TOTAL_BYTES_OFF, ShmRegionLayout.TOTAL_BYTES)
+        seg.writeInt(ShmRegionLayout.HDR_MAX_SLOTS_OFF, ShmRegionLayout.MAX_SLOTS)
+        seg.writeInt(ShmRegionLayout.HDR_MAX_DICT_ENTRIES_OFF, ShmRegionLayout.MAX_DICT_ENTRIES)
+        seg.writeInt(ShmRegionLayout.HDR_MAX_DICT_STRING_BYTES_OFF, ShmRegionLayout.MAX_DICT_STRING_BYTES.toInt())
+        seg.writeInt(ShmRegionLayout.HDR_TIDS_DIR_OFF, ShmRegionLayout.TIDS_DIR_OFF.toInt())
+        seg.writeInt(ShmRegionLayout.HDR_SLOTS_OFF, ShmRegionLayout.SLOTS_OFF.toInt())
+        seg.writeInt(ShmRegionLayout.HDR_DICT_HDR_OFF, ShmRegionLayout.DICT_HDR_OFF.toInt())
+        seg.writeInt(ShmRegionLayout.HDR_DICT_ENTRIES_OFF, ShmRegionLayout.DICT_ENTRIES_OFF.toInt())
+        seg.writeInt(ShmRegionLayout.HDR_DICT_STRINGS_OFF, ShmRegionLayout.DICT_STRINGS_OFF.toInt())
+        seg.writeInt(ShmRegionLayout.HDR_SLOT_STRIDE_OFF, ShmRegionLayout.SLOT_STRIDE)
+        seg.writeInt(ShmRegionLayout.HDR_DICT_ENTRY_STRIDE_OFF, ShmRegionLayout.DICT_ENTRY_STRIDE)
+        seg.writeLong(ShmRegionLayout.HDR_RESERVED0_OFF, 0L)
+        seg.writeInt(ShmRegionLayout.HDR_PID_OFF, pid)
+        seg.writeIntRelease(ShmRegionLayout.HDR_READY_OFF, ready)
+    }
+
+    private fun writeDictEntry(
+        seg: ManagedSegment,
+        id: Int,
+        owner: String,
+        name: String,
+        desc: String,
+        stringOff: Int,
+    ): Int {
+        val ownerBytes = owner.toByteArray(StandardCharsets.UTF_8)
+        val nameBytes = name.toByteArray(StandardCharsets.UTF_8)
+        val descBytes = desc.toByteArray(StandardCharsets.UTF_8)
+        var cursor = stringOff
+        ManagedSegment.copy(ownerBytes, 0, seg, ShmRegionLayout.DICT_STRINGS_OFF + cursor.toLong(), ownerBytes.size)
+        val ownerOff = cursor
+        cursor += ownerBytes.size
+        ManagedSegment.copy(nameBytes, 0, seg, ShmRegionLayout.DICT_STRINGS_OFF + cursor.toLong(), nameBytes.size)
+        val nameOff = cursor
+        cursor += nameBytes.size
+        ManagedSegment.copy(descBytes, 0, seg, ShmRegionLayout.DICT_STRINGS_OFF + cursor.toLong(), descBytes.size)
+        val descOff = cursor
+        cursor += descBytes.size
+
+        val entryOff = ShmRegionLayout.DICT_ENTRIES_OFF + id.toLong() * ShmRegionLayout.DICT_ENTRY_STRIDE.toLong()
+        seg.writeInt(entryOff + 0L, ownerOff)
+        seg.writeInt(entryOff + 4L, ownerBytes.size and 0xFFFF)
+        seg.writeInt(entryOff + 8L, nameOff)
+        seg.writeInt(entryOff + 12L, (nameBytes.size and 0xFFFF) or ((descBytes.size and 0xFFFF) shl 16))
+        seg.writeInt(entryOff + 16L, descOff)
+        seg.writeIntRelease(ShmRegionLayout.DICT_HDR_OFF + JvmtiStackSlotReader.DICT_STRING_BYTES_USED_OFFSET, cursor)
+        seg.writeIntRelease(ShmRegionLayout.DICT_HDR_OFF + JvmtiStackSlotReader.DICT_ENTRY_COUNT_OFFSET, id + 1)
+        return cursor
+    }
+
     @Test
-    fun `ShmRegionLayout validates header fields cleanly via NativeArena`() {
+    fun `ShmRegionLayout validates complete header and rejects tampering`() {
         NativeArena.ofConfined().use { arena ->
-            val seg = arena.allocate(128L, 64L)
+            val seg = arena.allocate(ShmRegionLayout.TOTAL_BYTES, 64L)
+            writeValidHeader(seg, pid = 1234, ready = 1)
+            assertNull(ShmRegionLayout.validateHeader(seg, expectedPid = 1234))
+            assertNotNull(ShmRegionLayout.validateHeader(seg, expectedPid = 9999))
+
+            seg.writeIntRelease(ShmRegionLayout.HDR_READY_OFF, 0)
+            assertNotNull(ShmRegionLayout.validateHeader(seg, expectedPid = 1234))
             seg.writeIntRelease(ShmRegionLayout.HDR_READY_OFF, 1)
-            assertNull(
-                if (seg.readIntAcquire(ShmRegionLayout.HDR_READY_OFF) == 1) null else "bad",
+
+            seg.writeInt(ShmRegionLayout.HDR_PID_OFF, 0)
+            assertNotNull(ShmRegionLayout.validateHeader(seg, expectedPid = null))
+            seg.writeInt(ShmRegionLayout.HDR_PID_OFF, 1234)
+
+            seg.writeInt(ShmRegionLayout.HDR_MAGIC_OFF, 0)
+            assertNotNull(ShmRegionLayout.validateHeader(seg, expectedPid = 1234))
+            writeValidHeader(seg, pid = 1234, ready = 1)
+
+            seg.writeInt(ShmRegionLayout.HDR_DICT_STRINGS_OFF, 123)
+            assertNotNull(ShmRegionLayout.validateHeader(seg, expectedPid = 1234))
+        }
+    }
+
+    @Test
+    fun `ShmSlotReader decodes captured slot, caches dict entries, handles virtual thread and odd seq, and reads saturation stats`() {
+        NativeArena.ofConfined().use { arena ->
+            val seg = arena.allocate(ShmRegionLayout.TOTAL_BYTES, 64L)
+            val cache = ConcurrentHashMap<Int, Int>()
+            val reader = ShmSlotReader({ seg }, cache)
+            var pending = 0
+
+            // Pending before ready=1
+            assertEquals(StackSlotReadResult.Unknown, reader.read(Tid(77), 1234) { pending++ })
+            assertEquals(1, pending)
+            assertNull(reader.readFinalSaturationStats())
+
+            // Valid header + dict entry + saturation stats
+            writeValidHeader(seg, pid = 1234, ready = 1)
+            writeDictEntry(seg, id = 0, owner = "Lcom/example/App;", name = "openFile", desc = "()V", stringOff = 0)
+            seg.writeInt(ShmRegionLayout.DICT_HDR_OFF + JvmtiStackSlotReader.DICT_SLOT_OVERFLOW_OFFSET, 2)
+            seg.writeInt(ShmRegionLayout.DICT_HDR_OFF + JvmtiStackSlotReader.DICT_TRUNCATED_FRAME_OFFSET, 5)
+
+            // Unknown tid when high_water_slot == 0
+            assertEquals(StackSlotReadResult.Unknown, reader.read(Tid(77), 1234) {})
+
+            // Publish captured slot for tid 77 at index 0
+            seg.writeInt(ShmRegionLayout.TIDS_DIR_OFF + JvmtiStackSlotReader.TID_DIR_HIGH_WATER_OFFSET, 1)
+            seg.writeIntRelease(ShmRegionLayout.TIDS_DIR_OFF + JvmtiStackSlotReader.TID_DIR_TIDS_OFFSET, 77)
+            val slotOff = ShmRegionLayout.SLOTS_OFF
+            seg.writeLongRelease(slotOff + JvmtiStackSlotReader.SLOT_SEQ_OFFSET, 2L)
+            seg.writeIntRelease(slotOff + JvmtiStackSlotReader.SLOT_TID_OFFSET, 77)
+            seg.writeInt(slotOff + JvmtiStackSlotReader.SLOT_FLAGS_OFFSET, JvmtiStackSlotReader.MW_SLOT_FLAG_ACTIVE)
+            seg.writeLong(slotOff + JvmtiStackSlotReader.SLOT_INVOCATION_ID_OFFSET, 9L)
+            seg.writeLong(slotOff + JvmtiStackSlotReader.SLOT_PRIMARY_OPERAND_OFFSET, 0x1234L)
+            seg.writeInt(slotOff + JvmtiStackSlotReader.SLOT_BINDING_KIND_OFFSET, SlotBindingKind.RAW_SYMLINK0)
+            seg.writeInt(slotOff + JvmtiStackSlotReader.SLOT_DEPTH_OFFSET, 1)
+            seg.writeInt(slotOff + JvmtiStackSlotReader.SLOT_FRAMES_OFFSET, 0)
+            seg.writeInt(slotOff + JvmtiStackSlotReader.SLOT_FRAMES_OFFSET + 4L, 12)
+
+            val captured = assertIs<StackSlotReadResult.Captured>(reader.read(Tid(77), 1234) {})
+            assertEquals(9L, captured.invocationId)
+            assertEquals(SlotBindingKind.Symlink0, captured.bindingKind)
+            assertEquals(0x1234L, captured.primaryOperand)
+            assertEquals(1, captured.frames.size)
+            assertEquals("com.example.App", captured.frames[0].owner)
+            assertEquals("openFile", captured.frames[0].name)
+            assertEquals(12, captured.frames[0].bci)
+
+            // Second read hits cached slot index and cached dict entry
+            assertIs<StackSlotReadResult.Captured>(reader.read(Tid(77), 1234) {})
+
+            // Virtual thread flag returns VirtualThreadUnsupported
+            seg.writeInt(
+                slotOff + JvmtiStackSlotReader.SLOT_FLAGS_OFFSET,
+                JvmtiStackSlotReader.MW_SLOT_FLAG_ACTIVE or JvmtiStackSlotReader.MW_SLOT_FLAG_VIRTUAL_THREAD,
             )
+            assertEquals(StackSlotReadResult.VirtualThreadUnsupported, reader.read(Tid(77), 1234) {})
+
+            // Capture failed flag returns TornOrUnavailable
+            seg.writeInt(
+                slotOff + JvmtiStackSlotReader.SLOT_FLAGS_OFFSET,
+                JvmtiStackSlotReader.MW_SLOT_FLAG_ACTIVE or JvmtiStackSlotReader.MW_SLOT_FLAG_CAPTURE_FAILED,
+            )
+            assertIs<StackSlotReadResult.TornOrUnavailable>(reader.read(Tid(77), 1234) {})
+
+            // Odd seqlock retries and returns TornOrUnavailable
+            seg.writeLongRelease(slotOff + JvmtiStackSlotReader.SLOT_SEQ_OFFSET, 3L)
+            assertIs<StackSlotReadResult.TornOrUnavailable>(reader.read(Tid(77), 1234) {})
+
+            // Saturation stats read cleanly
+            val stats = assertNotNull(reader.readFinalSaturationStats())
+            assertEquals(2L, stats.slotOverflows)
+            assertEquals(5L, stats.truncatedFrames)
         }
     }
 }

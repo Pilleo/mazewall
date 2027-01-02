@@ -25,4 +25,12 @@ public object FdFlags {
                 raw.fcntl(fd, NativeConstants.F_SETFL, next)
             }
         }
+
+    /** Duplicates [fd] to the lowest available descriptor `>= minFd` with `FD_CLOEXEC` set. */
+    public fun dupFdCloexec(
+        raw: RawSyscallOperations,
+        fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+        minFd: Int,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+        raw.fcntl(fd, NativeConstants.F_DUPFD_CLOEXEC, minFd.toLong())
 }
