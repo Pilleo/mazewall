@@ -5,9 +5,11 @@ package dev.mazewall.kernelhound.testing
 import dev.mazewall.enforcer.api.BaseIntegrationTest
 import dev.mazewall.enforcer.api.IsolatedProcessTester
 import dev.mazewall.enforcer.api.NeedsFreshJvm
+import dev.mazewall.kernelhound.api.DiskPolicy
 import dev.mazewall.kernelhound.api.IoBoundarySpec
 import dev.mazewall.kernelhound.api.KernelHound
 import dev.mazewall.kernelhound.api.MazewallAssertionError
+import dev.mazewall.kernelhound.api.NetworkPolicy
 import dev.mazewall.kernelhound.api.NonBlockingSpec
 import dev.mazewall.kernelhound.api.ViolationRule
 import org.junit.jupiter.api.Assertions.assertNull
@@ -50,8 +52,8 @@ class TestProfilerZeroCopyKernelTest : BaseIntegrationTest() {
             IoBoundarySpec
                 .builder()
                 .scopeName("zero-copy-io-boundary")
-                .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
-                .forbidExternalNetwork(true)
+                .diskPolicy(DiskPolicy.Forbidden(ignoreClasspathJars = true))
+                .networkPolicy(NetworkPolicy.Restricted(forbidExternalTcp = true))
                 .orphanWindow(Duration.ZERO)
                 .build()
         val nbSpec =

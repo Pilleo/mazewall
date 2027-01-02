@@ -7,6 +7,7 @@ import dev.mazewall.enforcer.api.IsolatedProcessTester
 import dev.mazewall.enforcer.api.IsolatedTestRunner
 import dev.mazewall.enforcer.api.NeedsFreshJvm
 import dev.mazewall.ffi.NativeConstants
+import dev.mazewall.kernelhound.api.DiskPolicy
 import dev.mazewall.kernelhound.api.IoBoundarySpec
 import dev.mazewall.kernelhound.api.KernelHound
 import dev.mazewall.kernelhound.api.MazewallAssertionError
@@ -97,7 +98,7 @@ class TestProfilerBlindSpotKernelTest : BaseIntegrationTest() {
             IoBoundarySpec
                 .builder()
                 .scopeName("parity-io-allowed")
-                .allowFileBackedMmap(true)
+                .diskPolicy(DiskPolicy.Unrestricted(allowFileBackedMmap = true))
                 .orphanWindow(Duration.ZERO)
                 .build()
         KernelHound.assertIoBoundary(ioAllowed) { mapOnce() }
@@ -216,7 +217,7 @@ class TestProfilerBlindSpotKernelTest : BaseIntegrationTest() {
                 IoBoundarySpec
                     .builder()
                     .scopeName("mmap-allowed")
-                    .allowFileBackedMmap(true)
+                    .diskPolicy(DiskPolicy.Unrestricted(allowFileBackedMmap = true))
                     .orphanWindow(Duration.ZERO)
                     .build()
             KernelHound.assertIoBoundary(allowedSpec) {
@@ -232,8 +233,7 @@ class TestProfilerBlindSpotKernelTest : BaseIntegrationTest() {
                 IoBoundarySpec
                     .builder()
                     .scopeName("mmap-exec-bypass-denied")
-                    .forbidDiskIo(true)
-                    .allowReadOnlyPaths(roAllowedDir)
+                    .diskPolicy(DiskPolicy.Forbidden(allowedReadOnlyPathPrefixes = setOf(roAllowedDir.toRealPath().toString())))
                     .orphanWindow(Duration.ZERO)
                     .build()
             val native = LinuxNative.snapshot()

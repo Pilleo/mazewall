@@ -4,13 +4,17 @@ import dev.mazewall.enforcer.api.BaseIntegrationTest
 import dev.mazewall.enforcer.api.IsolatedProcessTester
 import dev.mazewall.enforcer.api.IsolatedTestRunner
 import dev.mazewall.enforcer.api.NeedsFreshJvm
+import dev.mazewall.kernelhound.api.DiskPolicy
+import dev.mazewall.kernelhound.api.FaultErrno
 import dev.mazewall.kernelhound.api.IoBoundarySpec
-import dev.mazewall.kernelhound.api.KernelFaultErrno
 import dev.mazewall.kernelhound.api.KernelHound
 import dev.mazewall.kernelhound.api.MazewallAssertionError
+import dev.mazewall.kernelhound.api.StackFrameFilter
 import dev.mazewall.kernelhound.api.SyscallBarrier
 import dev.mazewall.kernelhound.api.SyscallFault
-import dev.mazewall.kernelhound.api.SyscallMatchers
+import dev.mazewall.kernelhound.api.SyscallMatcher
+import dev.mazewall.kernelhound.api.SyscallTarget
+import dev.mazewall.kernelhound.api.ThreadLeakPolicy
 import dev.mazewall.kernelhound.api.ViolationRule
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -91,8 +95,7 @@ class KernelHoundErgonomicsAndOraclesKernelTest : BaseIntegrationTest() {
                 IoBoundarySpec
                     .builder()
                     .scopeName("ro-symlink-guard")
-                    .forbidDiskIo(true)
-                    .allowReadOnlyPaths(allowedDir)
+                    .diskPolicy(DiskPolicy.Forbidden(allowedReadOnlyPathPrefixes = setOf(allowedDir.toRealPath().toString())))
                     .build()
 
             // Normal read inside allowedDir and AT_SYMLINK_NOFOLLOW isSymbolicLink must pass
@@ -107,7 +110,7 @@ class KernelHoundErgonomicsAndOraclesKernelTest : BaseIntegrationTest() {
 
             // 0-byte metadata check via Files.size (follows symlink via statx without AT_SYMLINK_NOFOLLOW) must fail
             val statReport =
-                KernelHound.observeIoBoundaryVoid(spec) {
+                KernelHound.observeIoBoundary(spec) {
                     Files.size(escapeLink)
                 }
             assertTrue(
@@ -121,14 +124,14 @@ class KernelHoundErgonomicsAndOraclesKernelTest : BaseIntegrationTest() {
 
             // openat read through symlink must fail
             val openReport =
-                KernelHound.observeIoBoundaryVoid(spec) {
+                KernelHound.observeIoBoundary(spec) {
                     Files.readString(escapeLink)
                 }
             assertTrue(openReport.hasRule(ViolationRule.FORBID_DISK_IO))
 
             // 0-byte existence oracle via Files.exists (access/faccessat/faccessat2) must fail closed under allowReadOnlyPaths
             val existsRoReport =
-                KernelHound.observeIoBoundaryVoid(spec) {
+                KernelHound.observeIoBoundary(spec) {
                     Files.exists(escapeLink)
                 }
             assertTrue(
@@ -145,11 +148,10 @@ class KernelHoundErgonomicsAndOraclesKernelTest : BaseIntegrationTest() {
                 IoBoundarySpec
                     .builder()
                     .scopeName("rw-symlink-guard")
-                    .forbidDiskIo(true)
-                    .allowReadWritePaths(allowedDir)
+                    .diskPolicy(DiskPolicy.Forbidden(allowedReadWritePathPrefixes = setOf(allowedDir.toRealPath().toString())))
                     .build()
             val existsRwReport =
-                KernelHound.observeIoBoundaryVoid(rwSpec) {
+                KernelHound.observeIoBoundary(rwSpec) {
                     Files.exists(escapeLink)
                 }
             assertTrue(
@@ -193,7 +195,7 @@ class KernelHoundErgonomicsAndOraclesKernelTest : BaseIntegrationTest() {
                         .clientLifecycle(port)
                         .scopeName("fd-leak-attr")
                         .forbidOrphanedAsyncIo(false)
-                        .forbidThreadLeaks(false)
+                        .threadLeakPolicy(ThreadLeakPolicy.Ignore)
                         .build()
                 val report =
                     KernelHound.observeIoBoundary(spec) {
@@ -230,10 +232,10 @@ class KernelHoundErgonomicsAndOraclesKernelTest : BaseIntegrationTest() {
                 IoBoundarySpec
                     .builder()
                     .scopeName("thread-leak-check")
-                    .forbidThreadLeaks(true)
+                    .threadLeakPolicy(ThreadLeakPolicy.forbidPlatform())
                     .build()
             val leakReport =
-                KernelHound.observeIoBoundaryVoid(spec) {
+                KernelHound.observeIoBoundary(spec) {
                     val t =
                         Thread
                             .ofPlatform()
@@ -252,7 +254,7 @@ class KernelHoundErgonomicsAndOraclesKernelTest : BaseIntegrationTest() {
 
             // Virtual thread finishing cleanly + CarrierThread laziness must NOT trip forbidThreadLeaks
             val cleanVtReport =
-                KernelHound.observeIoBoundaryVoid(spec) {
+                KernelHound.observeIoBoundary(spec) {
                     val vt = Thread.ofVirtual().name("kh-clean-vt").start { Thread.yield() }
                     vt.join(2_000L)
                 }
@@ -278,13 +280,13 @@ class KernelHoundErgonomicsAndOraclesKernelTest : BaseIntegrationTest() {
             val fsyncFault =
                 SyscallFault
                     .builder()
-                    .errno(KernelFaultErrno.EIO)
-                    .matcher(SyscallMatchers.fsyncFromStack(javaClass, "forceWal"))
+                    .errno(FaultErrno.Standard.EIO)
+                    .matcher(SyscallMatcher.on(SyscallTarget.Fsync(), StackFrameFilter.Matching.of(javaClass, "forceWal")))
                     .requireMatched(true)
                     .build()
             val fsyncEx =
                 assertThrows<IOException> {
-                    KernelHound.withFaultVoid(fsyncFault) {
+                    KernelHound.withFault(fsyncFault) {
                         forceWal(wal)
                     }
                 }
@@ -294,12 +296,12 @@ class KernelHoundErgonomicsAndOraclesKernelTest : BaseIntegrationTest() {
             val renameFault =
                 SyscallFault
                     .builder()
-                    .errno(KernelFaultErrno.ENOSPC)
-                    .matcher(SyscallMatchers.renameFromStack(javaClass, "atomicSwap"))
+                    .errno(FaultErrno.Standard.ENOSPC)
+                    .matcher(SyscallMatcher.on(SyscallTarget.Rename(), StackFrameFilter.Matching.of(javaClass, "atomicSwap")))
                     .requireMatched(true)
                     .build()
             assertThrows<IOException> {
-                KernelHound.withFaultVoid(renameFault) {
+                KernelHound.withFault(renameFault) {
                     atomicSwap(srcA, dstA)
                 }
             }
@@ -310,10 +312,10 @@ class KernelHoundErgonomicsAndOraclesKernelTest : BaseIntegrationTest() {
                     .builder()
                     .parties(2)
                     .timeout(Duration.ofSeconds(3))
-                    .matcher(SyscallMatchers.renameFromStack(javaClass, "atomicSwap"))
+                    .matcher(SyscallMatcher.on(SyscallTarget.Rename(), StackFrameFilter.Matching.of(javaClass, "atomicSwap")))
                     .build()
             Executors.newFixedThreadPool(2).use { pool ->
-                KernelHound.withBarrierVoid(renameBarrier) {
+                KernelHound.withBarrier(renameBarrier) {
                     val f1 = pool.submit { atomicSwap(srcA, dstA) }
                     val f2 = pool.submit { atomicSwap(srcB, dstB) }
                     f1.get(3L, TimeUnit.SECONDS)
@@ -340,13 +342,13 @@ class KernelHoundErgonomicsAndOraclesKernelTest : BaseIntegrationTest() {
                     val readFault =
                         SyscallFault
                             .builder()
-                            .errno(KernelFaultErrno.ECONNRESET)
-                            .matcher(SyscallMatchers.socketReadFromStack(port, javaClass, "readGreeting"))
+                            .errno(FaultErrno.Standard.ECONNRESET)
+                            .matcher(SyscallMatcher.on(SyscallTarget.SocketRead(port = port), StackFrameFilter.Matching.of(javaClass, "readGreeting")))
                             .requireMatched(true)
                             .build()
                     val readEx =
                         assertThrows<IOException> {
-                            KernelHound.withFaultVoid(readFault) {
+                            KernelHound.withFault(readFault) {
                                 readGreeting(port)
                             }
                         }
@@ -388,7 +390,7 @@ class KernelHoundErgonomicsAndOraclesKernelTest : BaseIntegrationTest() {
                 IoBoundarySpec
                     .pureComputation()
                     .scopeName("observe-non-throwing")
-                    .forbidThreadLeaks(false)
+                    .threadLeakPolicy(ThreadLeakPolicy.Ignore)
                     .forbidFdLeaks(false)
                     .build()
             val report =

@@ -8,7 +8,8 @@ import dev.mazewall.enforcer.api.NeedsFreshJvm
 import dev.mazewall.kernelhound.api.BarrierTimeoutException
 import dev.mazewall.kernelhound.api.KernelHound
 import dev.mazewall.kernelhound.api.SyscallBarrier
-import dev.mazewall.kernelhound.api.SyscallMatchers
+import dev.mazewall.kernelhound.api.SyscallMatcher
+import dev.mazewall.kernelhound.api.SyscallTarget
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -46,7 +47,7 @@ class TestProfilerBarrierKernelTest : BaseIntegrationTest() {
                         .builder()
                         .parties(2)
                         .timeout(Duration.ofSeconds(3))
-                        .matcher(SyscallMatchers.socketWriteContaining(walletServer.port, "UPDATE wallet SET balance="))
+                        .matcher(SyscallMatcher.on(SyscallTarget.SocketWrite(port = walletServer.port, payloadSubstring = "UPDATE wallet SET balance=")))
                         .build()
                 val results =
                     KernelHound.withBarrier(barrier) {
@@ -68,11 +69,11 @@ class TestProfilerBarrierKernelTest : BaseIntegrationTest() {
                     .builder()
                     .parties(2)
                     .timeout(Duration.ofMillis(250L))
-                    .matcher(SyscallMatchers.socketWriteContaining(walletServer.port, "UPDATE wallet SET balance="))
+                    .matcher(SyscallMatcher.on(SyscallTarget.SocketWrite(port = walletServer.port, payloadSubstring = "UPDATE wallet SET balance=")))
                     .build()
             val timeoutEx =
                 assertThrows<BarrierTimeoutException> {
-                    KernelHound.withBarrierVoid(timeoutBarrier) {
+                    KernelHound.withBarrier(timeoutBarrier) {
                         Executors.newVirtualThreadPerTaskExecutor().use { pool ->
                             val a = pool.submit<Boolean> { singlePoolClient.withdrawIfSufficient(30) }
                             val b = pool.submit<Boolean> { singlePoolClient.withdrawIfSufficient(30) }

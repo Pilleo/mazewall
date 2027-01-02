@@ -1,15 +1,16 @@
 @file:OptIn(dev.mazewall.enforcer.api.MazewallExperimental::class)
 
-package dev.mazewall.kernelhound
+package dev.mazewall.kernelhound.sbob
 
 import dev.mazewall.enforcer.api.BaseIntegrationTest
 import dev.mazewall.enforcer.api.IsolatedProcessTester
 import dev.mazewall.enforcer.api.NeedsFreshJvm
+import dev.mazewall.kernelhound.api.DiskPolicy
 import dev.mazewall.kernelhound.api.IoBoundarySpec
 import dev.mazewall.kernelhound.api.KernelHound
 import dev.mazewall.kernelhound.api.OnUnsupportedPlatform
-import dev.mazewall.kernelhound.api.SbobEscapeAssertionError
-import dev.mazewall.kernelhound.api.SbobKernelHound
+import dev.mazewall.kernelhound.sbob.api.SbobEscapeAssertionError
+import dev.mazewall.kernelhound.sbob.api.SbobKernelHound
 import dev.mazewall.sbob.core.AttributionRoot
 import dev.mazewall.sbob.core.AttributionRootKind
 import dev.mazewall.sbob.core.SinkOriginKind
@@ -49,7 +50,7 @@ class SbobEscapeAndCoverageKernelTest : BaseIntegrationTest() {
             IoBoundarySpec
                 .builder()
                 .scopeName("kernel-sbob-reconcile")
-                .allowFileBackedMmap(true)
+                .diskPolicy(DiskPolicy.Unrestricted(allowFileBackedMmap = true))
                 .orphanWindow(Duration.ZERO)
                 .onUnsupportedPlatform(OnUnsupportedPlatform.FAIL_ALWAYS)
                 .build()

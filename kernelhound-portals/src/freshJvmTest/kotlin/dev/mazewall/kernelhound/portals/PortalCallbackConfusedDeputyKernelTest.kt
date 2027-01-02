@@ -1,16 +1,19 @@
 @file:OptIn(dev.mazewall.enforcer.api.MazewallExperimental::class)
 
-package dev.mazewall.kernelhound
+package dev.mazewall.kernelhound.portals
 
 import dev.mazewall.enforcer.api.BaseIntegrationTest
 import dev.mazewall.enforcer.api.EnabledIfLinuxAndSupported
 import dev.mazewall.enforcer.api.IsolatedProcessTester
 import dev.mazewall.enforcer.api.NeedsFreshJvm
+import dev.mazewall.kernelhound.api.DescendantPolicy
+import dev.mazewall.kernelhound.api.DiskPolicy
 import dev.mazewall.kernelhound.api.IoBoundarySpec
 import dev.mazewall.kernelhound.api.KernelHound
 import dev.mazewall.kernelhound.api.MazewallAssertionError
-import dev.mazewall.kernelhound.api.PortalKernelHound
+import dev.mazewall.kernelhound.api.NetworkPolicy
 import dev.mazewall.kernelhound.api.ViolationRule
+import dev.mazewall.kernelhound.portals.api.PortalKernelHound
 import dev.mazewall.portal.Capability
 import dev.mazewall.portal.PortalCallback
 import dev.mazewall.portal.PortalHandle
@@ -48,13 +51,15 @@ class PortalCallbackConfusedDeputyKernelTest : BaseIntegrationTest() {
             IoBoundarySpec
                 .builder()
                 .scopeName("portal-host-callback")
-                .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
-                .forbidExternalNetwork(true)
-                .forbidDnsLookups(true)
-                .forbidProcessExec(true)
+                .diskPolicy(
+                    DiskPolicy.Forbidden(
+                        allowedReadOnlyPathPrefixes = setOf(catalogDir.toString()),
+                        ignoreClasspathJars = true,
+                        allowFileBackedMmap = false,
+                    ),
+                ).networkPolicy(NetworkPolicy.Restricted(forbidExternalTcp = true, forbidDns = true))
+                .descendantPolicy(DescendantPolicy.ForbidExec)
                 .allowIoUring(false)
-                .allowFileBackedMmap(false)
-                .allowReadOnlyPathPrefixes(catalogDir.toString())
                 .orphanWindow(Duration.ZERO)
                 .build()
 
@@ -101,7 +106,7 @@ class PortalCallbackConfusedDeputyKernelTest : BaseIntegrationTest() {
             }
         assertEquals("granted-worker-input|catalog-public-item", result)
 
-        PortalKernelHound.assertTwoDomainIoBoundaryVoid(
+        PortalKernelHound.assertTwoDomainIoBoundary(
             harness = harness,
             hostCallbackSpec = hostCallbackSpec,
             workerConfigure = { it.orphanWindow(Duration.ZERO) },
@@ -185,7 +190,7 @@ class PortalCallbackConfusedDeputyKernelTest : BaseIntegrationTest() {
             )
         val err =
             assertThrows<MazewallAssertionError> {
-                PortalKernelHound.assertTwoDomainIoBoundaryVoid(
+                PortalKernelHound.assertTwoDomainIoBoundary(
                     harness = harness,
                     hostCallbackSpec = hostCallbackSpec,
                     workerConfigure = { it.orphanWindow(Duration.ZERO) },
@@ -214,7 +219,7 @@ class PortalCallbackConfusedDeputyKernelTest : BaseIntegrationTest() {
     ) {
         val err =
             assertThrows<MazewallAssertionError> {
-                PortalKernelHound.assertTwoDomainIoBoundaryVoid(
+                PortalKernelHound.assertTwoDomainIoBoundary(
                     harness = harness,
                     hostCallbackSpec = hostCallbackSpec,
                     forbidUnclosedPortalHandles = true,

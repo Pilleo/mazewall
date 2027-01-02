@@ -5,12 +5,15 @@ package dev.mazewall.kernelhound.testing
 import dev.mazewall.enforcer.api.BaseIntegrationTest
 import dev.mazewall.enforcer.api.IsolatedProcessTester
 import dev.mazewall.enforcer.api.NeedsFreshJvm
+import dev.mazewall.kernelhound.api.DiskPolicy
+import dev.mazewall.kernelhound.api.FaultErrno
 import dev.mazewall.kernelhound.api.FaultNotTriggeredException
 import dev.mazewall.kernelhound.api.IoBoundarySpec
-import dev.mazewall.kernelhound.api.KernelFaultErrno
 import dev.mazewall.kernelhound.api.KernelHound
+import dev.mazewall.kernelhound.api.StackFrameFilter
 import dev.mazewall.kernelhound.api.SyscallFault
-import dev.mazewall.kernelhound.api.SyscallMatchers
+import dev.mazewall.kernelhound.api.SyscallMatcher
+import dev.mazewall.kernelhound.api.SyscallTarget
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -68,12 +71,12 @@ class TestProfilerFaultInjectionKernelTest : BaseIntegrationTest() {
         val fault =
             SyscallFault
                 .builder()
-                .matcher(SyscallMatchers.socketWriteFromStack(port, TcpRetryClient::class.java.name, "writeOnce"))
-                .errno(KernelFaultErrno.ECONNRESET)
+                .matcher(SyscallMatcher.on(SyscallTarget.SocketWrite(port = port), StackFrameFilter.Matching.of(TcpRetryClient::class.java.name, "writeOnce")))
+                .errno(FaultErrno.Standard.ECONNRESET)
                 .maxInjections(1)
                 .build()
         val result =
-            KernelHound.withFault(fault) {
+            KernelHound.withFaultValue(fault) {
                 var firstFailure: IOException? = null
                 var response: String? = null
                 try {
@@ -89,8 +92,8 @@ class TestProfilerFaultInjectionKernelTest : BaseIntegrationTest() {
             } ?: error("Expected live Linux seccomp_unotify support")
         assertEquals("PONG", result.value)
         assertEquals(1, result.injected.size)
-        assertEquals(KernelFaultErrno.ECONNRESET.errno, result.injected[0].errno)
-        assertEquals("ECONNRESET", result.injected[0].errnoName)
+        assertEquals(FaultErrno.Standard.ECONNRESET, result.injected[0].errno)
+        assertEquals("ECONNRESET", result.injected[0].errno.displayName)
         assertTrue(
             result.injected[0].syscallName in setOf("write", "writev", "sendto", "sendmsg", "sendmmsg"),
             "Unexpected TCP write syscall: ${result.injected[0].syscallName}",
@@ -102,8 +105,8 @@ class TestProfilerFaultInjectionKernelTest : BaseIntegrationTest() {
         val fault =
             SyscallFault
                 .builder()
-                .matcher(SyscallMatchers.fileWriteFromStack(DiskWriter::class.java.name, "writeAndForce"))
-                .errno(KernelFaultErrno.ENOSPC)
+                .matcher(SyscallMatcher.on(SyscallTarget.FileWrite(), StackFrameFilter.Matching.of(DiskWriter::class.java.name, "writeAndForce")))
+                .errno(FaultErrno.Standard.ENOSPC)
                 .maxInjections(1)
                 .build()
         val arrivals =
@@ -114,7 +117,7 @@ class TestProfilerFaultInjectionKernelTest : BaseIntegrationTest() {
                     StandardOpenOption.WRITE,
                     StandardOpenOption.TRUNCATE_EXISTING,
                 ).use { channel ->
-                    KernelHound.withFaultVoid(fault) {
+                    KernelHound.withFault(fault) {
                         val failure = assertThrows<IOException> { DiskWriter.writeAndForce(channel, "fault-payload") }
                         assertTrue(
                             failure.message.orEmpty().contains("space", ignoreCase = true) ||
@@ -124,7 +127,7 @@ class TestProfilerFaultInjectionKernelTest : BaseIntegrationTest() {
                     } ?: error("Expected live Linux seccomp_unotify support")
                 }
         assertEquals(1, arrivals.size)
-        assertEquals(KernelFaultErrno.ENOSPC.errno, arrivals[0].errno)
+        assertEquals(FaultErrno.Standard.ENOSPC, arrivals[0].errno)
         assertTrue(
             arrivals[0].syscallName in setOf("write", "writev", "pwrite64", "pwritev", "pwritev2", "fsync", "fdatasync"),
             "Expected write/fsync syscall (not openat), got: ${arrivals[0].syscallName}",
@@ -136,18 +139,18 @@ class TestProfilerFaultInjectionKernelTest : BaseIntegrationTest() {
         val fault =
             SyscallFault
                 .builder()
-                .matcher(SyscallMatchers.openFromStack(ResourceOpener::class.java.name))
-                .errno(KernelFaultErrno.EMFILE)
+                .matcher(SyscallMatcher.on(SyscallTarget.Open(), StackFrameFilter.Matching.of(ResourceOpener::class.java.name)))
+                .errno(FaultErrno.Standard.EMFILE)
                 .maxInjections(1)
                 .ignoreJvmAndClasspathReads(true)
                 .build()
         val result =
-            KernelHound.withFault(fault) {
+            KernelHound.withFaultValue(fault) {
                 ResourceOpener.loadAndOpenForWrite(openTarget)
             } ?: error("Expected live Linux seccomp_unotify support")
         assertEquals("loaded-ok", result.value)
         assertEquals(1, result.injected.size)
-        assertEquals(KernelFaultErrno.EMFILE.errno, result.injected[0].errno)
+        assertEquals(FaultErrno.Standard.EMFILE, result.injected[0].errno)
         assertTrue(
             result.injected[0].syscallName in setOf("open", "openat", "openat2", "creat"),
             "Expected open-like syscall, got: ${result.injected[0].syscallName}",
@@ -159,13 +162,13 @@ class TestProfilerFaultInjectionKernelTest : BaseIntegrationTest() {
         val fault =
             SyscallFault
                 .builder()
-                .matcher(SyscallMatchers.socketWriteFromStack(1, "dev.mazewall.nonexistent.NeverMatches"))
-                .errno(KernelFaultErrno.ETIMEDOUT)
+                .matcher(SyscallMatcher.on(SyscallTarget.SocketWrite(port = 1), StackFrameFilter.Matching.of("dev.mazewall.nonexistent.NeverMatches")))
+                .errno(FaultErrno.Standard.ETIMEDOUT)
                 .requireMatched(true)
                 .build()
         val ex =
             assertThrows<FaultNotTriggeredException> {
-                KernelHound.withFaultVoid(fault) {
+                KernelHound.withFault(fault) {
                     val sum = (1..8).sum()
                     assertEquals(36, sum)
                 }
@@ -180,15 +183,15 @@ class TestProfilerFaultInjectionKernelTest : BaseIntegrationTest() {
             IoBoundarySpec
                 .builder()
                 .scopeName("fault-fd-hygiene")
-                .forbidDiskIo(enabled = false)
+                .diskPolicy(DiskPolicy.Unrestricted())
                 .forbidFdLeaks(true)
                 .orphanWindow(Duration.ZERO)
                 .build()
         val fault =
             SyscallFault
                 .builder()
-                .matcher(SyscallMatchers.fileWriteFromStack(DiskWriter::class.java.name, "writeAndForce"))
-                .errno(KernelFaultErrno.ENOSPC)
+                .matcher(SyscallMatcher.on(SyscallTarget.FileWrite(), StackFrameFilter.Matching.of(DiskWriter::class.java.name, "writeAndForce")))
+                .errno(FaultErrno.Standard.ENOSPC)
                 .maxInjections(1)
                 .build()
         KernelHound.assertIoBoundary(ioSpec) {
@@ -200,7 +203,7 @@ class TestProfilerFaultInjectionKernelTest : BaseIntegrationTest() {
                         StandardOpenOption.WRITE,
                         StandardOpenOption.TRUNCATE_EXISTING,
                     ).use { channel ->
-                        KernelHound.withFaultVoid(fault) {
+                        KernelHound.withFault(fault) {
                             assertThrows<IOException> { DiskWriter.writeAndForce(channel, "nested-recovery") }
                         } ?: error("Expected live Linux seccomp_unotify support")
                     }

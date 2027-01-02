@@ -6,14 +6,17 @@ import dev.mazewall.enforcer.api.BaseIntegrationTest
 import dev.mazewall.enforcer.api.EnabledIfLinuxAndSupported
 import dev.mazewall.enforcer.api.IsolatedProcessTester
 import dev.mazewall.enforcer.api.NeedsFreshJvm
+import dev.mazewall.kernelhound.api.DiskPolicy
+import dev.mazewall.kernelhound.api.FaultErrno
 import dev.mazewall.kernelhound.api.IoBoundarySpec
-import dev.mazewall.kernelhound.api.KernelFaultErrno
 import dev.mazewall.kernelhound.api.KernelHound
 import dev.mazewall.kernelhound.api.MazewallAssertionError
+import dev.mazewall.kernelhound.api.NetworkPolicy
+import dev.mazewall.kernelhound.api.StackFrameFilter
 import dev.mazewall.kernelhound.api.SyscallBarrier
 import dev.mazewall.kernelhound.api.SyscallFault
 import dev.mazewall.kernelhound.api.SyscallMatcher
-import dev.mazewall.kernelhound.api.SyscallMatchers
+import dev.mazewall.kernelhound.api.SyscallTarget
 import dev.mazewall.kernelhound.api.ViolationRule
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -73,7 +76,7 @@ class TestProfilerMidSyscallCancelKernelTest : BaseIntegrationTest() {
                 runCancelIteration(
                     server = server,
                     label = "connect-leak-$idx",
-                    matcher = SyscallMatchers.connectFromStack(ConnectWorker::class.java.name, "connectAndMaybeLeak", server.port),
+                    matcher = SyscallMatcher.on(SyscallTarget.Connect(port = server.port), StackFrameFilter.Matching.of(ConnectWorker::class.java.name, "connectAndMaybeLeak")),
                     expectedSyscall = "connect",
                     leakOnCancel = true,
                 ) { cancelled, leaked ->
@@ -82,7 +85,7 @@ class TestProfilerMidSyscallCancelKernelTest : BaseIntegrationTest() {
                 runCancelIteration(
                     server = server,
                     label = "connect-clean-$idx",
-                    matcher = SyscallMatchers.connectFromStack(ConnectWorker::class.java.name, "connectAndMaybeLeak", server.port),
+                    matcher = SyscallMatcher.on(SyscallTarget.Connect(port = server.port), StackFrameFilter.Matching.of(ConnectWorker::class.java.name, "connectAndMaybeLeak")),
                     expectedSyscall = "connect",
                     leakOnCancel = false,
                 ) { cancelled, leaked ->
@@ -91,7 +94,7 @@ class TestProfilerMidSyscallCancelKernelTest : BaseIntegrationTest() {
                 runCancelIteration(
                     server = server,
                     label = "write-leak-$idx",
-                    matcher = SyscallMatchers.socketWriteFromStack(server.port, WriteWorker::class.java.name, "writeAndMaybeLeak"),
+                    matcher = SyscallMatcher.on(SyscallTarget.SocketWrite(port = server.port), StackFrameFilter.Matching.of(WriteWorker::class.java.name, "writeAndMaybeLeak")),
                     expectedSyscall = null,
                     leakOnCancel = true,
                 ) { cancelled, leaked ->
@@ -100,7 +103,7 @@ class TestProfilerMidSyscallCancelKernelTest : BaseIntegrationTest() {
                 runCancelIteration(
                     server = server,
                     label = "write-clean-$idx",
-                    matcher = SyscallMatchers.socketWriteFromStack(server.port, WriteWorker::class.java.name, "writeAndMaybeLeak"),
+                    matcher = SyscallMatcher.on(SyscallTarget.SocketWrite(port = server.port), StackFrameFilter.Matching.of(WriteWorker::class.java.name, "writeAndMaybeLeak")),
                     expectedSyscall = null,
                     leakOnCancel = false,
                 ) { cancelled, leaked ->
@@ -124,13 +127,13 @@ class TestProfilerMidSyscallCancelKernelTest : BaseIntegrationTest() {
             val jdkFault =
                 SyscallFault
                     .builder()
-                    .matcher(SyscallMatchers.connectFromStack(FaultConnectWorker::class.java.name, "openAndConnect", server.port))
-                    .errno(KernelFaultErrno.ETIMEDOUT)
+                    .matcher(SyscallMatcher.on(SyscallTarget.Connect(port = server.port), StackFrameFilter.Matching.of(FaultConnectWorker::class.java.name, "openAndConnect")))
+                    .errno(FaultErrno.Standard.ETIMEDOUT)
                     .maxInjections(1)
                     .build()
             KernelHound.assertIoBoundary(ioSpec) {
                 val result =
-                    KernelHound.withFault(jdkFault) {
+                    KernelHound.withFaultValue(jdkFault) {
                         val ioEx =
                             assertThrows<IOException> {
                                 FaultConnectWorker.openAndConnect(loopback, server.port, leakedChannel)
@@ -144,8 +147,8 @@ class TestProfilerMidSyscallCancelKernelTest : BaseIntegrationTest() {
                     } ?: error("Expected live Linux seccomp_unotify support")
                 assertEquals(1, result.injected.size)
                 assertEquals("connect", result.injected[0].syscallName)
-                assertEquals(KernelFaultErrno.ETIMEDOUT.errno, result.injected[0].errno)
-                assertEquals("ETIMEDOUT", result.injected[0].errnoName)
+                assertEquals(FaultErrno.Standard.ETIMEDOUT, result.injected[0].errno)
+                assertEquals("ETIMEDOUT", result.injected[0].errno.displayName)
                 assertTrue(!result.injected[0].matchedFrame.isNullOrBlank(), "Expected matchedFrame on JDK connect fault")
                 assertFalse(leakedChannel.get()?.isOpen ?: true, "Expected JDK 25 SocketChannel to auto-close on connect failure")
             }
@@ -154,22 +157,22 @@ class TestProfilerMidSyscallCancelKernelTest : BaseIntegrationTest() {
             val nativeFault =
                 SyscallFault
                     .builder()
-                    .matcher(SyscallMatchers.connectFromStack(NativeConnectLeakWorker::class.java.name, "openAndConnectLeakingFd", server.port))
-                    .errno(KernelFaultErrno.ETIMEDOUT)
+                    .matcher(SyscallMatcher.on(SyscallTarget.Connect(port = server.port), StackFrameFilter.Matching.of(NativeConnectLeakWorker::class.java.name, "openAndConnectLeakingFd")))
+                    .errno(FaultErrno.Standard.ETIMEDOUT)
                     .maxInjections(1)
                     .build()
             val assertion =
                 assertThrows<MazewallAssertionError> {
                     KernelHound.assertIoBoundary(ioSpec) {
                         val result =
-                            KernelHound.withFault(nativeFault) {
+                            KernelHound.withFaultValue(nativeFault) {
                                 val err = NativeConnectLeakWorker.openAndConnectLeakingFd(server.port, leakedRawFd)
-                                assertEquals(KernelFaultErrno.ETIMEDOUT.errno, err, "Expected ETIMEDOUT from FFM connect(2)")
+                                assertEquals(FaultErrno.Standard.ETIMEDOUT.code, err, "Expected ETIMEDOUT from FFM connect(2)")
                             } ?: error("Expected live Linux seccomp_unotify support")
                         assertEquals(1, result.injected.size)
                         assertEquals("connect", result.injected[0].syscallName)
-                        assertEquals(KernelFaultErrno.ETIMEDOUT.errno, result.injected[0].errno)
-                        assertEquals("ETIMEDOUT", result.injected[0].errnoName)
+                        assertEquals(FaultErrno.Standard.ETIMEDOUT, result.injected[0].errno)
+                        assertEquals("ETIMEDOUT", result.injected[0].errno.displayName)
                         assertTrue(!result.injected[0].matchedFrame.isNullOrBlank(), "Expected matchedFrame on FFM connect fault")
                     }
                 }
@@ -246,7 +249,7 @@ class TestProfilerMidSyscallCancelKernelTest : BaseIntegrationTest() {
         workerError: AtomicReference<Throwable?>,
         workerTask: (AtomicBoolean, AtomicReference<Socket?>) -> Unit,
     ) {
-        KernelHound.withBarrierControlVoid(barrier) { control ->
+        KernelHound.withBarrierControl(barrier) { control ->
             Executors.newSingleThreadExecutor().use { rawPool ->
                 val pool = KernelHound.wrap(rawPool)
                 val workerDone = CountDownLatch(1)
@@ -290,8 +293,8 @@ class TestProfilerMidSyscallCancelKernelTest : BaseIntegrationTest() {
         IoBoundarySpec
             .builder()
             .scopeName(scopeName)
-            .forbidExternalNetwork(false)
-            .forbidDiskIo(false)
+            .networkPolicy(NetworkPolicy.Unrestricted())
+            .diskPolicy(DiskPolicy.Unrestricted())
             .forbidFdLeaks(true)
             .orphanWindow(Duration.ZERO)
             .build()

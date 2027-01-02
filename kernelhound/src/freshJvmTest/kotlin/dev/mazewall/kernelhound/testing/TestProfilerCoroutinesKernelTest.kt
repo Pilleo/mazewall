@@ -6,6 +6,7 @@ import dev.mazewall.enforcer.api.BaseIntegrationTest
 import dev.mazewall.enforcer.api.IsolatedProcessTester
 import dev.mazewall.enforcer.api.IsolatedTestRunner
 import dev.mazewall.enforcer.api.NeedsFreshJvm
+import dev.mazewall.kernelhound.api.DiskPolicy
 import dev.mazewall.kernelhound.api.IoBoundarySpec
 import dev.mazewall.kernelhound.api.KernelHound
 import dev.mazewall.kernelhound.api.MazewallAssertionError
@@ -54,7 +55,7 @@ class TestProfilerCoroutinesKernelTest : BaseIntegrationTest() {
                 IoBoundarySpec
                     .builder()
                     .scopeName("coro-disk-io")
-                    .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
+                    .diskPolicy(DiskPolicy.Forbidden(ignoreClasspathJars = true))
                     .orphanWindow(Duration.ZERO)
                     .build()
             val diskErr =

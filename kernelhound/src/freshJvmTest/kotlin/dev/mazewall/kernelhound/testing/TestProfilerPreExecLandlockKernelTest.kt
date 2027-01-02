@@ -11,6 +11,7 @@ import dev.mazewall.enforcer.api.PlatformProvider
 import dev.mazewall.enforcer.api.SeccompMode
 import dev.mazewall.enforcer.api.YamaPtraceScope
 import dev.mazewall.ffi.NativeConstants
+import dev.mazewall.kernelhound.api.DiskPolicy
 import dev.mazewall.kernelhound.api.IoBoundarySpec
 import dev.mazewall.kernelhound.api.KernelHound
 import dev.mazewall.kernelhound.internal.testing.TestSupervisorDaemonMain
@@ -103,7 +104,7 @@ class TestProfilerPreExecLandlockKernelTest : BaseIntegrationTest() {
             IoBoundarySpec
                 .builder()
                 .scopeName("daemon-status-witness")
-                .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
+                .diskPolicy(DiskPolicy.Forbidden(ignoreClasspathJars = true))
                 .orphanWindow(Duration.ZERO)
                 .build()
         try {
@@ -157,7 +158,7 @@ class TestProfilerPreExecLandlockKernelTest : BaseIntegrationTest() {
                     IoBoundarySpec
                         .builder()
                         .scopeName("landlock-abi-v$abi-seam")
-                        .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
+                        .diskPolicy(DiskPolicy.Forbidden(ignoreClasspathJars = true))
                         .orphanWindow(Duration.ZERO)
                         .build()
                 KernelHound.assertIoBoundary(spec) {

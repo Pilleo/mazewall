@@ -71,6 +71,7 @@ dependencies {
     compileOnly(libs.jetbrains.annotations)
 
     testImplementation(project(":test-support:shared"))
+    testImplementation(project(":test-support:enforcer-fixtures"))
     testImplementation(kotlin("test"))
     testImplementation(libs.junit.jupiter.api)
     testImplementation(libs.junit.jupiter.params)

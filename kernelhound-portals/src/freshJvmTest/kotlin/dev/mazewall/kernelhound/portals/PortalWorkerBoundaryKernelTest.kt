@@ -1,14 +1,14 @@
 @file:OptIn(dev.mazewall.enforcer.api.MazewallExperimental::class)
 
-package dev.mazewall.kernelhound
+package dev.mazewall.kernelhound.portals
 
 import dev.mazewall.enforcer.api.BaseIntegrationTest
 import dev.mazewall.enforcer.api.IsolatedProcessTester
 import dev.mazewall.enforcer.api.NeedsFreshJvm
 import dev.mazewall.kernelhound.api.KernelHound
 import dev.mazewall.kernelhound.api.MazewallAssertionError
-import dev.mazewall.kernelhound.api.PortalKernelHound
 import dev.mazewall.kernelhound.api.ViolationRule
+import dev.mazewall.kernelhound.portals.api.PortalKernelHound
 import dev.mazewall.portal.Capability
 import dev.mazewall.portal.testing.PortalLoopbackHarness
 import org.junit.jupiter.api.Assertions.assertEquals

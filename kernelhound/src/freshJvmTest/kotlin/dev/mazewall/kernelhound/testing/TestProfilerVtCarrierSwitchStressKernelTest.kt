@@ -8,6 +8,7 @@ import dev.mazewall.enforcer.api.NeedsFreshJvm
 import dev.mazewall.kernelhound.api.IoBoundarySpec
 import dev.mazewall.kernelhound.api.KernelHound
 import dev.mazewall.kernelhound.api.MazewallAssertionError
+import dev.mazewall.kernelhound.api.NetworkPolicy
 import dev.mazewall.kernelhound.api.ViolationRule
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -55,7 +56,7 @@ class TestProfilerVtCarrierSwitchStressKernelTest : BaseIntegrationTest() {
             IoBoundarySpec
                 .builder()
                 .scopeName("D_LC1_vt_carrier_switch_stress")
-                .dbPorts(setOf(mockDb.port))
+                .networkPolicy(NetworkPolicy.Unrestricted(trackedPorts = setOf(mockDb.port)))
                 .forbidConcurrentFdSharing(true)
                 .forbidOrphanedAsyncIo(true)
                 .orphanWindow(Duration.ofMillis(ORPHAN_WINDOW_MS))

@@ -11,9 +11,12 @@ import dev.mazewall.ffi.memory.ManagedSegment
 import dev.mazewall.ffi.memory.NativeArena
 import dev.mazewall.ffi.memory.SigInfoSegment
 import dev.mazewall.ffi.memory.readInt
+import dev.mazewall.kernelhound.api.DescendantPolicy
+import dev.mazewall.kernelhound.api.DiskPolicy
 import dev.mazewall.kernelhound.api.IoBoundarySpec
 import dev.mazewall.kernelhound.api.KernelHound
 import dev.mazewall.kernelhound.api.MazewallAssertionError
+import dev.mazewall.kernelhound.api.NetworkPolicy
 import dev.mazewall.kernelhound.api.NonBlockingSpec
 import dev.mazewall.kernelhound.api.ViolationRule
 import dev.mazewall.platform.engine.LinuxNative
@@ -114,8 +117,7 @@ class TestProfilerJvmEffectParityKernelTest : BaseIntegrationTest() {
                 IoBoundarySpec
                     .builder()
                     .scopeName("kernel-disk-writes-only")
-                    .forbidDiskWritesOnly(true)
-                    .allowFileBackedMmap(true)
+                    .diskPolicy(DiskPolicy.ReadOnly(allowFileBackedMmap = true))
                     .orphanWindow(Duration.ZERO)
                     .build()
 
@@ -164,7 +166,7 @@ class TestProfilerJvmEffectParityKernelTest : BaseIntegrationTest() {
                 IoBoundarySpec
                     .builder()
                     .scopeName("kernel-forbid-exec")
-                    .forbidProcessExec(true)
+                    .descendantPolicy(DescendantPolicy.ForbidExec)
                     .orphanWindow(Duration.ZERO)
                     .build()
             val execErr =
@@ -179,7 +181,7 @@ class TestProfilerJvmEffectParityKernelTest : BaseIntegrationTest() {
                 IoBoundarySpec
                     .builder()
                     .scopeName("kernel-leaked-exec-fd")
-                    .forbidLeakedExecFds(true)
+                    .descendantPolicy(DescendantPolicy.InspectDescendants(forbidLeakedExecFds = true))
                     .orphanWindow(Duration.ZERO)
                     .build()
             val native = LinuxNative.snapshot()
@@ -240,8 +242,7 @@ class TestProfilerJvmEffectParityKernelTest : BaseIntegrationTest() {
                     IoBoundarySpec
                         .builder()
                         .scopeName("kernel-jspawn-leaked-$inspectDescendants")
-                        .forbidLeakedExecFds(true)
-                        .inspectDescendantProcesses(enabled = inspectDescendants)
+                        .descendantPolicy(DescendantPolicy.InspectDescendants(forbidLeakedExecFds = true))
                         .orphanWindow(Duration.ZERO)
                         .build()
 
@@ -272,7 +273,7 @@ class TestProfilerJvmEffectParityKernelTest : BaseIntegrationTest() {
                 IoBoundarySpec
                     .builder()
                     .scopeName("kernel-jspawn-forbid-exec")
-                    .forbidProcessExec(true)
+                    .descendantPolicy(DescendantPolicy.ForbidExec)
                     .orphanWindow(Duration.ZERO)
                     .build()
             val execErr =
@@ -302,7 +303,7 @@ class TestProfilerJvmEffectParityKernelTest : BaseIntegrationTest() {
                 IoBoundarySpec
                     .builder()
                     .scopeName("kernel-unix")
-                    .forbidUnixDomainSockets(true)
+                    .networkPolicy(NetworkPolicy.Restricted(forbidUnixSockets = true))
                     .orphanWindow(Duration.ZERO)
                     .build()
             val unixErr =
@@ -319,7 +320,7 @@ class TestProfilerJvmEffectParityKernelTest : BaseIntegrationTest() {
                 IoBoundarySpec
                     .builder()
                     .scopeName("kernel-bind-listen")
-                    .forbidBindListen(true)
+                    .networkPolicy(NetworkPolicy.Restricted(forbidBindListen = true))
                     .orphanWindow(Duration.ZERO)
                     .build()
             val bindErr =
@@ -340,7 +341,7 @@ class TestProfilerJvmEffectParityKernelTest : BaseIntegrationTest() {
                     IoBoundarySpec
                         .builder()
                         .scopeName("kernel-accept")
-                        .forbidAccept(true)
+                        .networkPolicy(NetworkPolicy.Restricted(forbidAccept = true))
                         .orphanWindow(Duration.ZERO)
                         .build()
                 val connectorError = java.util.concurrent.atomic
@@ -393,7 +394,7 @@ class TestProfilerJvmEffectParityKernelTest : BaseIntegrationTest() {
             IoBoundarySpec
                 .builder()
                 .scopeName("kernel-dgram")
-                .forbidDatagramSockets(true)
+                .networkPolicy(NetworkPolicy.Restricted(forbidDatagrams = true))
                 .orphanWindow(Duration.ZERO)
                 .build()
         val dgramErr =
@@ -523,10 +524,7 @@ class TestProfilerJvmEffectParityKernelTest : BaseIntegrationTest() {
             IoBoundarySpec
                 .builder()
                 .scopeName("kernel-negative-sockfd-probe")
-                .forbidDatagramSockets(true)
-                .forbidUnixDomainSockets(true)
-                .forbidExternalNetwork(true)
-                .forbidBindListen(true)
+                .networkPolicy(NetworkPolicy.Restricted(forbidDatagrams = true, forbidUnixSockets = true, forbidExternalTcp = true, forbidBindListen = true))
                 .orphanWindow(Duration.ZERO)
                 .build()
         try {
@@ -674,7 +672,7 @@ class TestProfilerJvmEffectParityKernelTest : BaseIntegrationTest() {
                     .builder()
                     .scopeName("kernel-iouring-mmap-deny")
                     .allowIoUring(false)
-                    .forbidDiskWritesOnly(true)
+                    .diskPolicy(DiskPolicy.ReadOnly())
                     .orphanWindow(Duration.ZERO)
                     .build()
             val denyErr =
@@ -698,7 +696,7 @@ class TestProfilerJvmEffectParityKernelTest : BaseIntegrationTest() {
                     .builder()
                     .scopeName("kernel-iouring-mmap-allow")
                     .allowIoUring(true)
-                    .forbidDiskWritesOnly(true)
+                    .diskPolicy(DiskPolicy.ReadOnly())
                     .orphanWindow(Duration.ZERO)
                     .build()
             KernelHound.assertIoBoundary(allowSpec) {

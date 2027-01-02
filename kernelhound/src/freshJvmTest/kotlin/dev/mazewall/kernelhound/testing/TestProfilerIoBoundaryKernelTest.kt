@@ -5,11 +5,14 @@ package dev.mazewall.kernelhound.testing
 import dev.mazewall.enforcer.api.BaseIntegrationTest
 import dev.mazewall.enforcer.api.IsolatedProcessTester
 import dev.mazewall.enforcer.api.NeedsFreshJvm
+import dev.mazewall.kernelhound.api.DiskPolicy
 import dev.mazewall.kernelhound.api.IoBoundarySpec
 import dev.mazewall.kernelhound.api.KernelHound
 import dev.mazewall.kernelhound.api.MazewallAssertionError
+import dev.mazewall.kernelhound.api.NetworkPolicy
 import dev.mazewall.kernelhound.api.SyscallBarrier
-import dev.mazewall.kernelhound.api.SyscallMatchers
+import dev.mazewall.kernelhound.api.SyscallMatcher
+import dev.mazewall.kernelhound.api.SyscallTarget
 import dev.mazewall.kernelhound.api.ViolationRule
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -59,8 +62,7 @@ class TestProfilerIoBoundaryKernelTest : BaseIntegrationTest() {
                 KernelHound.beginIoBoundary { builder ->
                     builder
                         .scopeName("non-lexical-ro-read")
-                        .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
-                        .allowReadOnlyPathPrefixes(roDir.toString())
+                        .diskPolicy(DiskPolicy.Forbidden(allowedReadOnlyPathPrefixes = setOf(roDir.toString()), ignoreClasspathJars = true))
                         .orphanWindow(Duration.ZERO)
                 }
             assertTrue(!readHandle.isSkipped)
@@ -75,8 +77,7 @@ class TestProfilerIoBoundaryKernelTest : BaseIntegrationTest() {
                 IoBoundarySpec
                     .builder()
                     .scopeName("non-lexical-ro-write")
-                    .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
-                    .allowReadOnlyPathPrefixes(roDir.toString())
+                    .diskPolicy(DiskPolicy.Forbidden(allowedReadOnlyPathPrefixes = setOf(roDir.toString()), ignoreClasspathJars = true))
                     .orphanWindow(Duration.ZERO)
                     .build()
             val writeHandle = KernelHound.beginIoBoundary(roSpec)
@@ -120,7 +121,7 @@ class TestProfilerIoBoundaryKernelTest : BaseIntegrationTest() {
                 IoBoundarySpec
                     .builder()
                     .scopeName("disk-and-fd-combined")
-                    .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
+                    .diskPolicy(DiskPolicy.Forbidden(ignoreClasspathJars = true))
                     .forbidFdLeaks(true)
                     .orphanWindow(Duration.ZERO)
                     .build()
@@ -201,8 +202,7 @@ class TestProfilerIoBoundaryKernelTest : BaseIntegrationTest() {
                 IoBoundarySpec
                     .builder()
                     .scopeName("clean-tx")
-                    .dbPorts(setOf(mockDb.port))
-                    .forbidExternalNetwork(true)
+                    .networkPolicy(NetworkPolicy.Restricted(trackedPorts = setOf(mockDb.port), forbidExternalTcp = true))
                     .forbidConcurrentFdSharing(true)
                     .maxDbRoundtrips(2)
                     .maxDbBytesTransferred(4096L)
@@ -228,8 +228,7 @@ class TestProfilerIoBoundaryKernelTest : BaseIntegrationTest() {
                 IoBoundarySpec
                     .builder()
                     .scopeName("leaky-tx")
-                    .dbPorts(setOf(mockDb.port))
-                    .forbidExternalNetwork(true)
+                    .networkPolicy(NetworkPolicy.Restricted(trackedPorts = setOf(mockDb.port), forbidExternalTcp = true))
                     .forbidOrphanedAsyncIo(true)
                     .orphanWindow(Duration.ofMillis(120L))
                     .build()
@@ -272,7 +271,7 @@ class TestProfilerIoBoundaryKernelTest : BaseIntegrationTest() {
                 IoBoundarySpec
                     .builder()
                     .scopeName("shared-fd-tx")
-                    .dbPorts(setOf(mockDb.port))
+                    .networkPolicy(NetworkPolicy.Unrestricted(trackedPorts = setOf(mockDb.port)))
                     .forbidConcurrentFdSharing(true)
                     .orphanWindow(Duration.ofMillis(20L))
                     .build()
@@ -322,8 +321,7 @@ class TestProfilerIoBoundaryKernelTest : BaseIntegrationTest() {
             IoBoundarySpec
                 .builder()
                 .scopeName("nested-outer-tx")
-                .dbPorts(setOf(dbPort))
-                .forbidExternalNetwork(true)
+                .networkPolicy(NetworkPolicy.Restricted(trackedPorts = setOf(dbPort), forbidExternalTcp = true))
                 .orphanWindow(Duration.ZERO)
                 .build()
         val innerBarrier =
@@ -331,12 +329,12 @@ class TestProfilerIoBoundaryKernelTest : BaseIntegrationTest() {
                 .builder()
                 .parties(1)
                 .timeout(Duration.ofSeconds(3L))
-                .matcher(SyscallMatchers.socketWriteContaining(dbPort, "NESTED"))
+                .matcher(SyscallMatcher.on(SyscallTarget.SocketWrite(port = dbPort, payloadSubstring = "NESTED")))
                 .build()
         val err =
             assertThrows<MazewallAssertionError> {
                 KernelHound.assertIoBoundary(outerSpec) {
-                    KernelHound.withBarrierVoid(innerBarrier) {
+                    KernelHound.withBarrier(innerBarrier) {
                         Socket(java.net.Proxy.NO_PROXY).use { db ->
                             db.connect(InetSocketAddress(loopback, dbPort), 5_000)
                             roundtrip(db.getOutputStream(), db.getInputStream(), "NESTED\n")
@@ -359,15 +357,15 @@ class TestProfilerIoBoundaryKernelTest : BaseIntegrationTest() {
             IoBoundarySpec
                 .builder()
                 .scopeName("outer-forbid-disk")
-                .dbPorts(setOf(dbPort))
-                .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
+                .networkPolicy(NetworkPolicy.Unrestricted(trackedPorts = setOf(dbPort)))
+                .diskPolicy(DiskPolicy.Forbidden(ignoreClasspathJars = true))
                 .orphanWindow(Duration.ZERO)
                 .build()
         val innerByteBudget =
             IoBoundarySpec
                 .builder()
                 .scopeName("inner-layer1-bytes")
-                .dbPorts(setOf(dbPort))
+                .networkPolicy(NetworkPolicy.Unrestricted(trackedPorts = setOf(dbPort)))
                 .maxDbBytesTransferred(1_000_000L)
                 .orphanWindow(Duration.ZERO)
                 .build()
@@ -388,10 +386,10 @@ class TestProfilerIoBoundaryKernelTest : BaseIntegrationTest() {
                 .builder()
                 .parties(2)
                 .timeout(Duration.ofSeconds(3L))
-                .matcher(SyscallMatchers.fileWritePathContaining(tempFile.fileName.toString()))
+                .matcher(SyscallMatcher.on(SyscallTarget.FileWrite(pathSubstring = tempFile.fileName.toString())))
                 .build()
         val readFinished = AtomicInteger(0)
-        KernelHound.withBarrierVoid(barrier) {
+        KernelHound.withBarrier(barrier) {
             val t1 =
                 Thread.ofPlatform().name("file-race-1").start {
                     assertEquals("seed", Files.readString(tempFile))
