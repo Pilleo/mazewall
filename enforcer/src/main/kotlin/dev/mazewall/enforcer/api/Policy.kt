@@ -3,23 +3,21 @@ package dev.mazewall.enforcer.api
 import dev.mazewall.enforcer.engine.JvmFloorPresets
 import dev.mazewall.enforcer.internal.seccomp.BpfFilter
 import dev.mazewall.platform.lifecycle.SandboxedPath
-import dev.mazewall.platform.seccomp.BpfInstruction
 import dev.mazewall.platform.syscall.Arch
 import dev.mazewall.platform.syscall.SeccompAction
 import dev.mazewall.platform.syscall.Syscall
 import dev.mazewall.seccomp.SyscallInspectionPipeline
 
 /**
- * Marker interfaces for policy states.
+ * Marker interface for policy states.
+ *
+ * Compiled BPF artifacts live exclusively in internal `CompiledSandbox`, not on [Policy].
  */
 public sealed interface PolicyState {
     public interface Uncompiled : PolicyState
-
-    public interface Compiled : PolicyState
 }
 
 public typealias Uncompiled = PolicyState.Uncompiled
-public typealias Compiled = PolicyState.Compiled
 
 /**
  * A kernel-enforced security policy defining permitted system calls and filesystem paths.
@@ -40,12 +38,13 @@ public typealias Compiled = PolicyState.Compiled
  */
 public class Policy<out S : PolicyScope, out State : PolicyState> internal constructor(
     public val definition: PolicyDefinition<S>,
-    private val compiledFiltersField: List<BpfInstruction>? = null,
 ) {
     public val defaultAction: SeccompAction get() = definition.defaultAction
     public val syscallActions: Map<Syscall, SeccompAction> get() = definition.syscallActions
     public val allowMmapExec: Boolean get() = definition.allowMmapExec
     public val allowNonThreadClone: Boolean get() = definition.allowNonThreadClone
+    public val lockIntelCet: Boolean get() = definition.lockIntelCet
+    public val hasSupervisedSyscalls: Boolean get() = definition.hasSupervisedSyscalls
 
     /** Inspectable argument-inspection flags (JIT vs W^X, clone, prctl). */
     public val argumentRules: PolicyArgumentRules get() = PolicyArgumentRules.of(definition)
@@ -75,12 +74,10 @@ public class Policy<out S : PolicyScope, out State : PolicyState> internal const
     public val allowedFsExecutePaths: Set<SandboxedPath> get() = definition.allowedFsExecutePaths
     public val tcpConnectPolicy: TcpPortPolicy get() = definition.tcpConnectPolicy
     public val tcpBindPolicy: TcpPortPolicy get() = definition.tcpBindPolicy
+    public val allowedSocketDomains: SocketDomainPolicy get() = definition.allowedSocketDomains
     internal val enforceLandlock: Boolean get() = definition.enforceLandlock
     public val customViolationPhrases: List<String> get() = definition.customViolationPhrases
     public val customViolationRegexes: List<Regex> get() = definition.customViolationRegexes
-
-    internal val compiledFilters: List<BpfInstruction>
-        get() = checkNotNull(compiledFiltersField) { "Policy is not compiled yet" }
 
     /** Returns true if the given [syscall] is unconditionally allowed by this policy. */
     public fun isSyscallAllowed(syscall: Syscall): Boolean = definition.isSyscallAllowed(syscall)
@@ -118,24 +115,7 @@ public class Policy<out S : PolicyScope, out State : PolicyState> internal const
 
         @JvmStatic
         public fun combine(vararg policies: Policy<*, Uncompiled>): Policy<*, Uncompiled> = Policy(PolicyDefinition.combineAllClaimingScope(policies.map { it.definition }))
-
-        internal fun <S : PolicyScope> compile(
-            policy: Policy<S, Uncompiled>,
-            filters: List<BpfInstruction>,
-        ): Policy<S, Compiled> =
-            Policy<S, Compiled>(
-            definition = policy.definition,
-            compiledFiltersField = filters,
-        )
     }
-}
-
-/**
- * Compiles the high-level policy into kernel-ready BPF instructions for the given [arch].
- */
-internal fun <S : PolicyScope> Policy<S, Uncompiled>.compile(arch: Arch): Policy<S, Compiled> {
-    val program = BpfFilter.build(arch, this.definition)
-    return Policy.compile(this, program.instructions)
 }
 
 /**

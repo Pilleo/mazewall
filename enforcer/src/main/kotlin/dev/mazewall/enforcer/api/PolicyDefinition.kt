@@ -13,9 +13,9 @@ import java.util.TreeMap
  * This class represents the immutable data model of security rules (syscalls, paths, flags)
  * as part of the decoupled Policy architecture. It adheres to the Single Responsibility Principle (SRP)
  * by focusing exclusively on rule representation and algebraic composition, delegating
- * construction to [PolicyBuilder] and compilation artifacts to [CompiledSandbox].
+ * construction to [ProcessPolicyBuilder] or [WorkerPolicyBuilder] and compilation artifacts to [CompiledSandbox].
  */
-public class PolicyDefinition<out S : PolicyScope>(
+public class PolicyDefinition<out S : PolicyScope> internal constructor(
     public val defaultAction: SeccompAction = SeccompAction.ACT_ALLOW,
     syscallActions: Map<Syscall, SeccompAction> = emptyMap(),
     public val allowMmapExec: Boolean = true,
@@ -30,49 +30,28 @@ public class PolicyDefinition<out S : PolicyScope>(
     public val lockIntelCet: Boolean = false,
     allowedFsReadPaths: Set<SandboxedPath> = emptySet(),
     allowedFsWritePaths: Set<SandboxedPath> = emptySet(),
-    enforceLandlock: Boolean = false,
+    internal val enforceFilesystemLandlock: Boolean = false,
     customViolationPhrases: List<String> = emptyList(),
     customViolationRegexes: List<Regex> = emptyList(),
+    allowedFsExecutePaths: Set<SandboxedPath> = emptySet(),
+    public val tcpConnectPolicy: TcpPortPolicy = TcpPortPolicy.Unrestricted,
+    public val tcpBindPolicy: TcpPortPolicy = TcpPortPolicy.Unrestricted,
+    internal val allowIoUringWithKernelRestriction: Boolean = false,
+    public val allowedSocketDomains: SocketDomainPolicy = SocketDomainPolicy.Unrestricted,
+    private val processScopeClaimed: Boolean = false,
 ) {
-    internal val enforceFilesystemLandlock: Boolean = enforceLandlock
-    public val syscallActions: Map<Syscall, SeccompAction> = java.util.Map.copyOf(syscallActions)
-    public val allowedFsReadPaths: Set<SandboxedPath> = java.util.Set.copyOf(allowedFsReadPaths)
-    public val allowedFsWritePaths: Set<SandboxedPath> = java.util.Set.copyOf(allowedFsWritePaths)
-    public val customViolationPhrases: List<String> = java.util.List.copyOf(customViolationPhrases)
-    public val customViolationRegexes: List<Regex> = java.util.List.copyOf(customViolationRegexes)
-
-    @Volatile
-    private var extendedState: ExtendedState = ExtendedState.DEFAULT
-
-    public val allowedFsExecutePaths: Set<SandboxedPath>
-        get() = extendedState.allowedFsExecutePaths
-
-    public val tcpConnectPolicy: TcpPortPolicy
-        get() = extendedState.tcpConnectPolicy
-
-    public val tcpBindPolicy: TcpPortPolicy
-        get() = extendedState.tcpBindPolicy
-
-    public val allowedSocketDomains: Set<Int>?
-        get() = extendedState.allowedSocketDomains
-
-    internal constructor(
-        defaultAction: SeccompAction,
-        syscallActions: Map<Syscall, SeccompAction>,
-        allowMmapExec: Boolean,
-        allowNonThreadClone: Boolean,
-        allowUnsafePrctl: Boolean,
-        lockIntelCet: Boolean,
-        allowedFsReadPaths: Set<SandboxedPath>,
-        allowedFsWritePaths: Set<SandboxedPath>,
-        enforceFilesystemLandlock: Boolean,
-        customViolationPhrases: List<String>,
-        customViolationRegexes: List<Regex>,
-        allowedFsExecutePaths: Set<SandboxedPath>,
-        tcpConnectPolicy: TcpPortPolicy,
-        tcpBindPolicy: TcpPortPolicy,
-        allowIoUringWithKernelRestriction: Boolean = false,
-        allowedSocketDomains: Set<Int>? = null,
+    public constructor(
+        defaultAction: SeccompAction = SeccompAction.ACT_ALLOW,
+        syscallActions: Map<Syscall, SeccompAction> = emptyMap(),
+        allowMmapExec: Boolean = true,
+        allowNonThreadClone: Boolean = false,
+        allowUnsafePrctl: Boolean = false,
+        lockIntelCet: Boolean = false,
+        allowedFsReadPaths: Set<SandboxedPath> = emptySet(),
+        allowedFsWritePaths: Set<SandboxedPath> = emptySet(),
+        enforceLandlock: Boolean = false,
+        customViolationPhrases: List<String> = emptyList(),
+        customViolationRegexes: List<Regex> = emptyList(),
     ) : this(
         defaultAction = defaultAction,
         syscallActions = syscallActions,
@@ -82,44 +61,29 @@ public class PolicyDefinition<out S : PolicyScope>(
         lockIntelCet = lockIntelCet,
         allowedFsReadPaths = allowedFsReadPaths,
         allowedFsWritePaths = allowedFsWritePaths,
-        enforceLandlock = enforceFilesystemLandlock,
+        enforceFilesystemLandlock = enforceLandlock,
         customViolationPhrases = customViolationPhrases,
         customViolationRegexes = customViolationRegexes,
-    ) {
-        extendedState =
-            ExtendedState(
-                allowedFsExecutePaths = java.util.Set.copyOf(allowedFsExecutePaths),
-                tcpConnectPolicy = tcpConnectPolicy,
-                tcpBindPolicy = tcpBindPolicy,
-                allowIoUringWithKernelRestriction = allowIoUringWithKernelRestriction,
-                allowedSocketDomains = allowedSocketDomains?.let { java.util.Set.copyOf(it) },
-            )
-    }
+        allowedFsExecutePaths = emptySet(),
+        tcpConnectPolicy = TcpPortPolicy.Unrestricted,
+        tcpBindPolicy = TcpPortPolicy.Unrestricted,
+        allowIoUringWithKernelRestriction = false,
+        allowedSocketDomains = SocketDomainPolicy.Unrestricted,
+        processScopeClaimed = false,
+    )
 
-    private class ExtendedState(
-        val allowedFsExecutePaths: Set<SandboxedPath>,
-        val tcpConnectPolicy: TcpPortPolicy,
-        val tcpBindPolicy: TcpPortPolicy,
-        val allowIoUringWithKernelRestriction: Boolean = false,
-        val allowedSocketDomains: Set<Int>? = null,
-    ) {
-        companion object {
-            val DEFAULT = ExtendedState(emptySet(), TcpPortPolicy.Unrestricted, TcpPortPolicy.Unrestricted, false, null)
-        }
-    }
-
-    internal val allowIoUringWithKernelRestriction: Boolean
-        get() = extendedState.allowIoUringWithKernelRestriction
+    public val syscallActions: Map<Syscall, SeccompAction> = java.util.Map.copyOf(syscallActions)
+    public val allowedFsReadPaths: Set<SandboxedPath> = java.util.Set.copyOf(allowedFsReadPaths)
+    public val allowedFsWritePaths: Set<SandboxedPath> = java.util.Set.copyOf(allowedFsWritePaths)
+    public val allowedFsExecutePaths: Set<SandboxedPath> = java.util.Set.copyOf(allowedFsExecutePaths)
+    public val customViolationPhrases: List<String> = java.util.List.copyOf(customViolationPhrases)
+    public val customViolationRegexes: List<Regex> = java.util.List.copyOf(customViolationRegexes)
 
     internal val requiresLandlockNet: Boolean
         get() = tcpConnectPolicy !is TcpPortPolicy.Unrestricted || tcpBindPolicy !is TcpPortPolicy.Unrestricted
 
     internal val enforceLandlock: Boolean
         get() = enforceFilesystemLandlock || requiresLandlockNet
-
-    /** Set only by process construction. Not part of equality: the type argument is not a runtime witness. */
-    @Volatile
-    private var scopeClaim: ScopeClaim = ScopeClaim.UNSTATED
 
     public operator fun component1(): SeccompAction = defaultAction
 
@@ -137,7 +101,7 @@ public class PolicyDefinition<out S : PolicyScope>(
 
     public operator fun component8(): Set<SandboxedPath> = allowedFsWritePaths
 
-    internal operator fun component9(): Boolean = enforceFilesystemLandlock
+    public operator fun component9(): Boolean = enforceFilesystemLandlock
 
     public operator fun component10(): List<String> = customViolationPhrases
 
@@ -170,6 +134,41 @@ public class PolicyDefinition<out S : PolicyScope>(
             customViolationRegexes = customViolationRegexes,
         )
 
+    public fun copy(
+        defaultAction: SeccompAction = this.defaultAction,
+        syscallActions: Map<Syscall, SeccompAction> = this.syscallActions,
+        allowMmapExec: Boolean = this.allowMmapExec,
+        allowNonThreadClone: Boolean = this.allowNonThreadClone,
+        allowUnsafePrctl: Boolean = this.allowUnsafePrctl,
+        lockIntelCet: Boolean = this.lockIntelCet,
+        allowedFsReadPaths: Set<SandboxedPath> = this.allowedFsReadPaths,
+        allowedFsWritePaths: Set<SandboxedPath> = this.allowedFsWritePaths,
+        enforceLandlock: Boolean = this.enforceFilesystemLandlock,
+        customViolationPhrases: List<String> = this.customViolationPhrases,
+        customViolationRegexes: List<Regex> = this.customViolationRegexes,
+        allowedFsExecutePaths: Set<SandboxedPath> = this.allowedFsExecutePaths,
+        tcpConnectPolicy: TcpPortPolicy = this.tcpConnectPolicy,
+        tcpBindPolicy: TcpPortPolicy = this.tcpBindPolicy,
+        allowedSocketDomains: SocketDomainPolicy = this.allowedSocketDomains,
+    ): PolicyDefinition<S> =
+        copyExtended(
+            defaultAction = defaultAction,
+            syscallActions = syscallActions,
+            allowMmapExec = allowMmapExec,
+            allowNonThreadClone = allowNonThreadClone,
+            allowUnsafePrctl = allowUnsafePrctl,
+            lockIntelCet = lockIntelCet,
+            allowedFsReadPaths = allowedFsReadPaths,
+            allowedFsWritePaths = allowedFsWritePaths,
+            enforceFilesystemLandlock = enforceLandlock,
+            customViolationPhrases = customViolationPhrases,
+            customViolationRegexes = customViolationRegexes,
+            allowedFsExecutePaths = allowedFsExecutePaths,
+            tcpConnectPolicy = tcpConnectPolicy,
+            tcpBindPolicy = tcpBindPolicy,
+            allowedSocketDomains = allowedSocketDomains,
+        )
+
     internal fun copyExtended(
         defaultAction: SeccompAction = this.defaultAction,
         syscallActions: Map<Syscall, SeccompAction> = this.syscallActions,
@@ -186,7 +185,8 @@ public class PolicyDefinition<out S : PolicyScope>(
         tcpConnectPolicy: TcpPortPolicy = this.tcpConnectPolicy,
         tcpBindPolicy: TcpPortPolicy = this.tcpBindPolicy,
         allowIoUringWithKernelRestriction: Boolean = this.allowIoUringWithKernelRestriction,
-        allowedSocketDomains: Set<Int>? = this.allowedSocketDomains,
+        allowedSocketDomains: SocketDomainPolicy = this.allowedSocketDomains,
+        processScopeClaimed: Boolean = this.processScopeClaimed,
     ): PolicyDefinition<S> {
         val copied =
             PolicyDefinition<S>(
@@ -206,23 +206,18 @@ public class PolicyDefinition<out S : PolicyScope>(
                 tcpBindPolicy = tcpBindPolicy,
                 allowIoUringWithKernelRestriction = allowIoUringWithKernelRestriction,
                 allowedSocketDomains = allowedSocketDomains,
+                processScopeClaimed = processScopeClaimed,
             )
-        copied.adoptProcessClaimFrom(this)
+        if (processScopeClaimed) copied.requireNoWorkerFilesystemIntent()
         return copied
     }
 
-    internal fun claimProcessScope() {
+    internal fun withProcessScopeClaim(): PolicyDefinition<S> {
         requireNoWorkerFilesystemIntent()
-        scopeClaim = ScopeClaim.PROCESS
+        return if (processScopeClaimed) this else copyExtended(processScopeClaimed = true)
     }
 
-    internal fun isProcessClaimed(): Boolean = scopeClaim == ScopeClaim.PROCESS
-
-    private fun adoptProcessClaimFrom(source: PolicyDefinition<*>) {
-        if (source.scopeClaim == ScopeClaim.PROCESS) claimProcessScope()
-    }
-
-    private enum class ScopeClaim { UNSTATED, PROCESS }
+    internal fun isProcessClaimed(): Boolean = processScopeClaimed
 
     override fun equals(other: Any?): Boolean = this === other || (other is PolicyDefinition<*> && hasSameScalarRules(other) && hasSameCollections(other))
 
@@ -277,7 +272,7 @@ public class PolicyDefinition<out S : PolicyScope>(
             "enforceFilesystemLandlock=$enforceFilesystemLandlock, " +
             "tcpConnectPolicy=$tcpConnectPolicy, tcpBindPolicy=$tcpBindPolicy, " +
             "allowIoUringWithKernelRestriction=$allowIoUringWithKernelRestriction, " +
-            "allowedSocketDomains=${allowedSocketDomains ?: "default"}, " +
+            "allowedSocketDomains=$allowedSocketDomains, " +
             "customViolationPhrases=$customViolationPhrases, " +
             "customViolationRegexes=$customViolationRegexes)"
 
@@ -320,8 +315,7 @@ public class PolicyDefinition<out S : PolicyScope>(
 
         internal fun <S : PolicyScope> combineAllClaimingScope(policies: List<PolicyDefinition<S>>): PolicyDefinition<S> {
             val combined: PolicyDefinition<S> = combineDefinitions(policies)
-            if (policies.all { it.isProcessClaimed() }) combined.claimProcessScope()
-            return combined
+            return if (policies.all { it.isProcessClaimed() }) combined.withProcessScopeClaim() else combined
         }
 
         internal fun combineAsThreadLocal(vararg policies: PolicyDefinition<*>): PolicyDefinition<PolicyScope.ThreadLocalOnly> = combineDefinitions(policies.asList())
@@ -358,8 +352,8 @@ public class PolicyDefinition<out S : PolicyScope>(
             val combinedTcpBind = policies.map { it.tcpBindPolicy }.reduce(TcpPortPolicy::intersect)
             val combinedSocketDomains =
                 policies
-                    .mapNotNull { it.allowedSocketDomains }
-                    .reduceOrNull { acc, next -> acc.intersect(next) }
+                    .map { it.allowedSocketDomains }
+                    .reduce(SocketDomainPolicy::intersect)
 
             val combinedPhrases = policies.flatMap { it.customViolationPhrases }.distinct()
             val combinedRegexes = policies.flatMap { it.customViolationRegexes }.distinctBy { it.pattern to it.options }
@@ -500,11 +494,8 @@ internal fun PolicyDefinition<*>.requireNoWorkerFilesystemIntent() {
 }
 
 /** Process installation must call this before Landlock or any other effect. */
-internal fun acceptedProcessDefinition(definitions: List<PolicyDefinition<PolicyScope.ProcessWideSafe>>): PolicyDefinition<PolicyScope.ProcessWideSafe> {
-    val combined = PolicyDefinition.combineAll(definitions)
-    combined.claimProcessScope()
-    return combined
-}
+internal fun acceptedProcessDefinition(definitions: List<PolicyDefinition<PolicyScope.ProcessWideSafe>>): PolicyDefinition<PolicyScope.ProcessWideSafe> =
+    PolicyDefinition.combineAll(definitions).withProcessScopeClaim()
 
 internal fun <S : PolicyScope> PolicyDefinition<S>.frozenCopy(): PolicyDefinition<S> =
     copyExtended(
@@ -515,6 +506,16 @@ internal fun <S : PolicyScope> PolicyDefinition<S>.frozenCopy(): PolicyDefinitio
         customViolationPhrases = java.util.List.copyOf(customViolationPhrases),
         customViolationRegexes = java.util.List.copyOf(customViolationRegexes),
     )
+
+internal fun SocketDomainPolicy.intersect(other: SocketDomainPolicy): SocketDomainPolicy =
+    when (this) {
+        SocketDomainPolicy.Unrestricted -> other
+        is SocketDomainPolicy.AllowDomains ->
+            when (other) {
+                SocketDomainPolicy.Unrestricted -> this
+                is SocketDomainPolicy.AllowDomains -> SocketDomainPolicy.AllowDomains(domains.intersect(other.domains))
+            }
+    }
 
 /**
  * Compiles the high-level policy into kernel-ready BPF instructions for the given [arch].

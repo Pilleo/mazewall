@@ -452,20 +452,22 @@ class ContainedExecutorsStateTest {
     }
 
     @Test
-    fun `installOnCurrentThread accepts both process-wide and thread-local policies`() {
-        val threadLocalPolicy: Policy<PolicyScope.ThreadLocalOnly, Compiled> =
+    fun `compiled sandbox accepts both process-wide and thread-local definitions`() {
+        val threadLocalSandbox: dev.mazewall.enforcer.api.CompiledSandbox<PolicyScope.ThreadLocalOnly> =
             WorkerPolicyBuilder
                 .denyList()
                 .allowFsRead("/tmp")
                 .build()
+                .definition
                 .compile(Arch.current())
-        val processWidePolicy: Policy<PolicyScope.ProcessWideSafe, Compiled> =
+        val processWideSandbox: dev.mazewall.enforcer.api.CompiledSandbox<PolicyScope.ProcessWideSafe> =
             ProcessPolicyBuilder
                 .denyList()
                 .build()
+                .definition
                 .compile(Arch.current())
 
-        val list = listOf<Policy<*, Compiled>>(threadLocalPolicy, processWidePolicy)
+        val list = listOf<dev.mazewall.enforcer.api.CompiledSandbox<*>>(threadLocalSandbox, processWideSandbox)
         assertEquals(2, list.size)
     }
 

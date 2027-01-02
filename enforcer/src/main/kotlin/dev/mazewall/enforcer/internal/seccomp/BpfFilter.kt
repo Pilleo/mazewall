@@ -136,7 +136,7 @@ public object BpfFilter {
      * options like PR_SET_MM or PR_SET_NAME can point to memory regions that are concurrently mutated by sibling threads
      * after the seccomp check but before kernel execution.
      * @param profilingMode When true, rewrites `ACT_ERRNO` verdicts to `ACT_NOTIFY` for profiling.
-     * @param allowedSocketDomains Allowed Linux socket address families when non-null (empty blocks all).
+     * @param allowedSocketDomains Policy controlling allowed Linux socket address families.
      */
     internal fun buildFromActions(
         arch: Arch,
@@ -147,7 +147,7 @@ public object BpfFilter {
         allowNonThreadClone: Boolean = false,
         allowUnsafePrctl: Boolean = false,
         profilingMode: Boolean = false,
-        allowedSocketDomains: Set<Int>? = null,
+        allowedSocketDomains: dev.mazewall.enforcer.api.SocketDomainPolicy = dev.mazewall.enforcer.api.SocketDomainPolicy.Unrestricted,
     ): BpfProgram<BpfStatus.Unverified> {
         if (!profilingMode) {
             validateNotifyActions(arch, syscallActions, defaultAction)

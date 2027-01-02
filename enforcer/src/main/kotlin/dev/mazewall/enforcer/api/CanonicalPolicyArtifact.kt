@@ -20,13 +20,8 @@ public sealed class CanonicalPolicyArtifact {
     public class Process internal constructor(
         definition: PolicyDefinition<PolicyScope.ProcessWideSafe>,
     ) : CanonicalPolicyArtifact() {
-        override val definition: PolicyDefinition<PolicyScope.ProcessWideSafe> = definition.frozenCopy()
+        override val definition: PolicyDefinition<PolicyScope.ProcessWideSafe> = definition.frozenCopy().withProcessScopeClaim()
         public val policy: Policy<PolicyScope.ProcessWideSafe, Uncompiled> get() = Policy(definition)
-
-        init {
-            this.definition.requireNoWorkerFilesystemIntent()
-            this.definition.claimProcessScope()
-        }
     }
 
     public companion object {

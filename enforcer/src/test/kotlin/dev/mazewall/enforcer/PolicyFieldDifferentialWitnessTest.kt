@@ -3,6 +3,7 @@ package dev.mazewall.enforcer
 import dev.mazewall.enforcer.api.PolicyCompilationCache
 import dev.mazewall.enforcer.api.PolicyDefinition
 import dev.mazewall.enforcer.api.PolicyScope
+import dev.mazewall.enforcer.api.SocketDomainPolicy
 import dev.mazewall.enforcer.api.TcpPortPolicy
 import dev.mazewall.enforcer.api.frozenCopy
 import dev.mazewall.platform.lifecycle.SandboxedPath
@@ -128,12 +129,12 @@ class PolicyFieldDifferentialWitnessTest {
         FieldWitness(
             fieldName = "allowedSocketDomains",
             affectsBpf = true,
-            mutate = { it.copyExtended(allowedSocketDomains = setOf(1, 2)) },
-            assertCombined = { combined, _ -> assertEquals(setOf(1, 2), combined.allowedSocketDomains) },
+            mutate = { it.copyExtended(allowedSocketDomains = SocketDomainPolicy.allow(1, 2)) },
+            assertCombined = { combined, _ -> assertEquals(SocketDomainPolicy.allow(1, 2), combined.allowedSocketDomains) },
         ),
     )
 
-    private val internalPlumbingFields = setOf("scopeClaim", "extendedState")
+    private val internalPlumbingFields = setOf("processScopeClaimed")
 
     @AfterEach
     fun clearCache() {
@@ -141,15 +142,63 @@ class PolicyFieldDifferentialWitnessTest {
     }
 
     @Test
-    fun `every non-synthetic PolicyDefinition and ExtendedState field has a registered witness`() {
-        val discovered =
-            instanceFieldsOf("dev/mazewall/enforcer/api/PolicyDefinition.class") +
-                instanceFieldsOf("dev/mazewall/enforcer/api/PolicyDefinition\$ExtendedState.class")
+    fun `every non-synthetic PolicyDefinition field has a registered witness`() {
+        val discovered = instanceFieldsOf("dev/mazewall/enforcer/api/PolicyDefinition.class")
         val uncovered = discovered - internalPlumbingFields - witnesses.map { it.fieldName }.toSet()
         assertTrue(
             uncovered.isEmpty(),
             "Unwitnessed PolicyDefinition field(s): $uncovered. Register a FieldWitness in PolicyFieldDifferentialWitnessTest.",
         )
+    }
+
+    @Test
+    fun `copy preserves extended fields and destructuring exposes all 11 core components`() {
+        val populated =
+            PolicyDefinition<PolicyScope.ThreadLocalOnly>(
+                allowedFsExecutePaths = setOf(sampleExec),
+                tcpConnectPolicy = TcpPortPolicy.AllowPorts(setOf(443)),
+                tcpBindPolicy = TcpPortPolicy.AllowPorts(setOf(8080)),
+                allowIoUringWithKernelRestriction = true,
+                allowedSocketDomains = SocketDomainPolicy.allow(1, 2),
+                enforceFilesystemLandlock = true,
+            )
+
+        val copiedCore = populated.copy(allowMmapExec = false)
+        assertEquals(setOf(sampleExec), copiedCore.allowedFsExecutePaths)
+        assertEquals(TcpPortPolicy.AllowPorts(setOf(443)), copiedCore.tcpConnectPolicy)
+        assertEquals(TcpPortPolicy.AllowPorts(setOf(8080)), copiedCore.tcpBindPolicy)
+        assertEquals(true, copiedCore.allowIoUringWithKernelRestriction)
+        assertEquals(SocketDomainPolicy.allow(1, 2), copiedCore.allowedSocketDomains)
+        assertEquals(false, copiedCore.allowMmapExec)
+
+        val copiedExtended = populated.copy(allowedSocketDomains = SocketDomainPolicy.DENY_ALL)
+        assertEquals(SocketDomainPolicy.DENY_ALL, copiedExtended.allowedSocketDomains)
+        assertEquals(true, copiedExtended.allowIoUringWithKernelRestriction)
+
+        val (
+            defaultAction,
+            syscallActions,
+            allowMmapExec,
+            allowNonThreadClone,
+            allowUnsafePrctl,
+            lockIntelCet,
+            reads,
+            writes,
+            enforceFs,
+            phrases,
+            regexes,
+        ) = populated
+        assertEquals(populated.defaultAction, defaultAction)
+        assertEquals(populated.syscallActions, syscallActions)
+        assertEquals(populated.allowMmapExec, allowMmapExec)
+        assertEquals(populated.allowNonThreadClone, allowNonThreadClone)
+        assertEquals(populated.allowUnsafePrctl, allowUnsafePrctl)
+        assertEquals(populated.lockIntelCet, lockIntelCet)
+        assertEquals(populated.allowedFsReadPaths, reads)
+        assertEquals(populated.allowedFsWritePaths, writes)
+        assertEquals(true, enforceFs)
+        assertEquals(populated.customViolationPhrases, phrases)
+        assertEquals(populated.customViolationRegexes, regexes)
     }
 
     @Test

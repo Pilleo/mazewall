@@ -445,7 +445,7 @@ class BpfFilterTest {
                 defaultAction = SeccompAction.ACT_ALLOW,
                 pipeline = BpfFilter.getSyscallInspectionPipeline(),
                 profilingMode = true,
-                allowedSocketDomains = setOf(1),
+                allowedSocketDomains = SocketDomainPolicy.allow(1),
             ).instructions
         assertEquals(
             NativeConstants.SECCOMP_RET_USER_NOTIF,
