@@ -81,13 +81,17 @@ internal object ContainmentRegistryEffectInterpreter {
 
             is ContainmentRegistryEffect.EngineStateUpdated ->
                 if (effect.processWide) {
-                    ContainmentStateRegistry.updateProcessState { it.withEngineState(effect.state) }
+                    ContainmentStateRegistry.updateProcessState { current ->
+                        current.withEngineState(InstallationMachine.selectMonotonic(current.engineState, effect.state))
+                    }
                     // TSYNC applies the filter to the calling thread as well as every peer thread.
+                    val currentThread = ContainmentStateRegistry.threadState
                     ContainmentStateRegistry.threadState =
-                        ContainmentStateRegistry.threadState.withEngineState(effect.state)
+                        currentThread.withEngineState(InstallationMachine.selectMonotonic(currentThread.engineState, effect.state))
                 } else {
+                    val currentThread = ContainmentStateRegistry.threadState
                     ContainmentStateRegistry.threadState =
-                        ContainmentStateRegistry.threadState.withEngineState(effect.state)
+                        currentThread.withEngineState(InstallationMachine.selectMonotonic(currentThread.engineState, effect.state))
                 }
 
             is ContainmentRegistryEffect.InstallationFailed ->

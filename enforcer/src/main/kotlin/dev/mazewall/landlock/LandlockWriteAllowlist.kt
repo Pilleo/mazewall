@@ -307,11 +307,10 @@ internal object LandlockWriteAllowlist {
                 tcpConnectPolicy = connectPolicy,
                 tcpBindPolicy = bindPolicy,
             )
-        if (tsync) {
-            ContainmentStateRegistry.updateProcessState { it.withLandlockPolicy(marker) }
-        } else {
-            ContainmentStateRegistry.threadState = ContainmentStateRegistry.threadState.withLandlockPolicy(marker)
-        }
+        ContainmentStateRegistry.apply(
+            dev.mazewall.enforcer.state.ContainmentRegistryEffect
+                .LandlockApplied(processWide = tsync, policy = marker),
+        )
     }
 
     context(arena: NativeArena)

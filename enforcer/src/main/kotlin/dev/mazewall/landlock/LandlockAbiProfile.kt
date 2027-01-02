@@ -263,7 +263,8 @@ internal object LandlockApplier {
     }
 
     /**
-     * Executes create -> [populate] -> enforce with rollback-safe ruleset FD closure.
+     * Executes fail-fast capability checks -> create -> [populate] -> enforce with rollback-safe
+     * ruleset FD closure.
      */
     fun apply(
         plan: LandlockPlan,
@@ -271,8 +272,18 @@ internal object LandlockApplier {
         fallback: Platform.FallbackBehavior = Platform.FallbackBehavior.FAIL,
         onRestrictionApplied: () -> Unit = {},
         populate: context(NativeArena) (LandlockRuleset<RulesetState.Building>) -> Unit,
-    ): LandlockApplyResult =
-        NativeArena.ofConfined().use { arena ->
+    ): LandlockApplyResult {
+        if (!plan.profile.isSupported) {
+            return Landlock.handleUnsupportedLandlockOutcome(fallback)
+        }
+        if (plan.processWide && !plan.profile.supportsTsync) {
+            return LandlockApplyResult.Rejected(
+                "Process-wide Landlock (${plan.description}) requires ABI v${LandlockAbiProfile.ABI_TSYNC} " +
+                    "(LANDLOCK_RESTRICT_SELF_TSYNC); kernel supports ABI v${plan.profile.abi}.",
+                unsupportedFeature = true,
+            )
+        }
+        return NativeArena.ofConfined().use { arena ->
             with(arena) {
                 when (val created = createRuleset(plan.profile, plan.handledFs, plan.handledNet, plan.ipcScope, native)) {
                     is LandlockFdOutcome.Err ->
@@ -282,6 +293,7 @@ internal object LandlockApplier {
                 }
             }
         }
+    }
 
     context(arena: NativeArena)
     private fun populateAndEnforce(

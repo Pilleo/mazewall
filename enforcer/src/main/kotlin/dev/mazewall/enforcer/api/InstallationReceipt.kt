@@ -30,6 +30,10 @@ public class InstallationReceipt private constructor(
     internal val outcome: Outcome,
     private var supervisorRegistration: AutoCloseable?,
 ) : AutoCloseable {
+    @Deprecated(
+        message = "Use typed InstallationReceipt.installed / failed / bypassed factories instead of flag-bag constructor.",
+        level = DeprecationLevel.WARNING,
+    )
     @MazewallInternal
     public constructor(
         processWide: Boolean,

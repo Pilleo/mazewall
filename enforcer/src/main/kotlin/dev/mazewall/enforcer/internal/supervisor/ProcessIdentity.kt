@@ -1,6 +1,8 @@
 package dev.mazewall.enforcer.internal.supervisor
 
 import dev.mazewall.platform.lifecycle.Pid
+import dev.mazewall.platform.process.ProcStatParser
+import dev.mazewall.platform.process.ProcStatResult
 import java.io.File
 import java.io.IOException
 
@@ -31,13 +33,10 @@ internal class ProcProcessIdentityResolver(
     private fun parse(
         pid: Pid,
         stat: String,
-    ): ProcessIdentity? {
-        val open = stat.indexOf('(')
-        val close = stat.lastIndexOf(')')
-        if (open < 1 || close <= open || stat.substring(0, open).trim().toIntOrNull() != pid.value) return null
-        // comm (field 2) can contain spaces and parentheses. Field 22 is index 19 after comm.
-        val fields = stat.substring(close + 1).trim().split(Regex("\\s+"))
-        val startTime = fields.getOrNull(19)?.toLongOrNull()?.takeIf { it >= 0 } ?: return null
-        return ProcessIdentity(pid, startTime)
-    }
+    ): ProcessIdentity? =
+        when (val result = ProcStatParser.parse(stat)) {
+            is ProcStatResult.Parsed ->
+                if (result.pid == pid.value) ProcessIdentity(pid, result.startTimeTicks) else null
+            ProcStatResult.Unavailable, ProcStatResult.Malformed -> null
+        }
 }

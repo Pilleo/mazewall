@@ -5,7 +5,6 @@ import dev.mazewall.enforcer.api.MockPlatformProvider
 import dev.mazewall.enforcer.api.Platform
 import dev.mazewall.enforcer.api.ProcessPolicyBuilder
 import dev.mazewall.enforcer.api.execution.ManagedRuntime
-import dev.mazewall.enforcer.state.ContainerState
 import dev.mazewall.enforcer.state.ContainmentStateRegistry
 import dev.mazewall.platform.engine.LinuxNative
 import dev.mazewall.platform.syscall.PrctlCommand
@@ -25,7 +24,6 @@ fun <T> withMockManagedRuntime(block: (ManagedRuntime) -> T): T {
     } finally {
         LinuxNative.resetToDefault()
         Platform.resetToDefault()
-        ContainmentStateRegistry.threadState = ContainerState()
-        ContainmentStateRegistry.processState = ContainerState()
+        ContainmentStateRegistry.resetForTesting()
     }
 }

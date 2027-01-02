@@ -148,7 +148,12 @@ process reaping use non-pinning `epoll`/`pidfd` channels.
   with zero tracee memory reads and closed immediately when `posix_spawn`
   returns (0 steady-state FDs). If `seccomp(NEW_LISTENER)` returns `EBUSY`,
   `STRICT` throws `UnsupportedKernelFeatureException` and `BEST_EFFORT_LINUX`
-  degrades to static cBPF with a warning.
+  degrades to static cBPF with a warning. Note the dynamic-loader boundary:
+  granting `LANDLOCK_ACCESS_FS_EXECUTE` to `PT_INTERP` (`ld-linux`) prevents
+  direct `/bin/sh` `execve`, but user-space `ld-linux` (`openat` +
+  `mmap PROT_EXEC`) and `dlopen` can still load readable `0644` ELFs from
+  allowed paths; enable `denyChildProcessFork(true)` when running a binary
+  (such as `java`) that could otherwise re-exec itself.
 - **Optional delegated cgroup v2 limits (`cgroupLimits`):** Pass
   `ProcessCgroupLimits(delegatedRoot, pidsMax, memoryMaxBytes)` to bound child
   threads/processes and memory via `:platform`'s `CgroupV2Controller`; teardown
