@@ -3,7 +3,10 @@
 package dev.mazewall.profiler.jvmtiebpf.tools
 
 import dev.mazewall.enforcer.api.execution.PinnedArtifactsManifest
+import dev.mazewall.profiler.api.CorridorCheckUpgradeCommand
+import dev.mazewall.profiler.api.CorridorDiffCommand
 import dev.mazewall.profiler.api.CorridorSeedCommand
+import dev.mazewall.profiler.api.CorridorXrayCommand
 import dev.mazewall.profiler.jvmtiebpf.api.AgentCollectionMode
 import dev.mazewall.profiler.jvmtiebpf.api.AgentOptions
 import dev.mazewall.profiler.jvmtiebpf.api.JvmtiEbpfProfiler
@@ -44,6 +47,14 @@ private const val USAGE: String =
         "--target-main <Main> --target-agent <abs-so> --probe-agent <abs-so> [--out-dir <abs>] [--source <label>] " +
         "[--target-arg <arg>]... [--witness <cls=role>]... [--java <abs>] [--review-file <abs>] " +
         "[--sha256-file <abs>] [--dry-run]" +
+        " | corridor-check-upgrade --plan <plan.json> (--artifacts <new-pinned-artifacts.json> | --pin-jar <[label=]jar>...) " +
+        "[--old-artifacts <old-pinned-artifacts.json>] [--java-home <abs>] [--target-jdk-feature <int>] [--json]" +
+        " | corridor-diff --baseline <plan.json> (--candidate <plan.json> | --profile <staging-profile.json> " +
+        "--artifacts <pinned-artifacts.json> [--allow-degraded-stack-slots]) [--fail-on-expansion] [--fail-on-additions] " +
+        "[--fail-on-write-additions] [--fail-on-unmediated-drift] [--json]" +
+        " | corridor-xray (--profile <doc.json> | --plan <plan.json> | --entry <owner#name(desc)ret>) " +
+        "(--artifacts <pinned-artifacts.json> | --pin-jar <[label=]jar>...) [--app-role <role>]... " +
+        "[--include-jvm-baseline] [--fail-on-native-bypass] [--fail-on-aliasing] [--json]" +
         " | version" +
         " | fixture-run-env <repo> <out-dir>"
 
@@ -54,6 +65,9 @@ public fun main(args: Array<String>) {
         "corridor-seed" -> runCorridorSeedCommand(args.drop(1))
         "corridor-plan" -> runCorridorPlanCommand(args.drop(1))
         "corridor-seal" -> runCorridorSealCommand(args.drop(1))
+        "corridor-check-upgrade" -> runCliAction { CorridorCheckUpgradeCommand.execute(args.drop(1)) }
+        "corridor-diff" -> runCliAction { CorridorDiffCommand.execute(args.drop(1)) }
+        "corridor-xray" -> runCliAction { CorridorXrayCommand.execute(args.drop(1)) }
         "version" -> {
             if (args.size != 1) failUsage()
             println("jvmti-ebpf-tools-1")

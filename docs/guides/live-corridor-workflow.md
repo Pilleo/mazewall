@@ -2,7 +2,7 @@
 
 This guide walks through the end-to-end 4-step operator CLI workflow for **Live Corridor** using a single pinned-JAR manifest (`pinned-artifacts.json`, schema `mazewall-artifacts/v1`). It pairs unprivileged **Architecture B** observation (`libmazewall_stack_slot.so` + `USER_NOTIF`) with offline `ADR-008` verification, review-receipt approval, and fail-closed Live Corridor enforcement (`libmazewall_live_stack.so`).
 
-The zero-eBPF corridor CLI (`artifacts-lock`, `corridor-seed`, `corridor-plan`, `corridor-seal`, `version`) is published directly in `:profiler` as `dev.mazewall.profiler.api.LiveCorridorCli` — no `-PincludeJvmtiEbpfProfiler=true` build flag is required:
+The zero-eBPF corridor CLI (`artifacts-lock`, `corridor-seed`, `corridor-plan`, `corridor-seal`, `corridor-check-upgrade`, `corridor-diff`, `corridor-xray`, `version`) is published directly in `:profiler` as `dev.mazewall.profiler.api.LiveCorridorCli` — no `-PincludeJvmtiEbpfProfiler=true` build flag is required:
 
 ```bash
 java -cp /path/to/profiler-and-runtime-jars dev.mazewall.profiler.api.LiveCorridorCli <subcommand> [options]
@@ -149,3 +149,59 @@ Re-run without `--dry-run` to execute the probe JVM (`dev.mazewall.enforcer.api.
 ```
 
 Any missing or mismatched JAR digest, tampered `review.txt`, short or mismatched `--approve-review`, unapproved corridor, symlink traversal, or virtual-thread entry (`ADR-003`) fails closed.
+
+## 5. Post-Seal Lifecycle Commands
+
+### Upgrade Check (`corridor-check-upgrade`)
+
+100% offline compatibility check verifying an existing `live-corridors.json` against candidate pinned JARs and/or a target JDK `jrt:` image (exit `0` intact, `1` broken). Reports `ARTIFACT_SHA_CHANGED` as informational (re-seal required) without failing the structural check, and compares per-class `.class` SHA-256 digests when `--old-artifacts` is supplied:
+
+```bash
+java -cp /path/to/profiler-and-runtime-jars dev.mazewall.profiler.api.LiveCorridorCli corridor-check-upgrade \
+  --plan /abs/path/to/live-corridors.json \
+  --artifacts /abs/path/to/new-pinned-artifacts.json \
+  --old-artifacts /abs/path/to/old-pinned-artifacts.json \
+  --json
+```
+
+Supports `--pin-jar <[label=]jar>...`, `--java-home <abs>`, `--target-jdk-feature <int>` (for Multi-Release JAR resolution), and `--json`.
+
+### Directional Diff (`corridor-diff`)
+
+Capability-lattice directional diff keyed strictly on `(route, frames)` (`READ < APPEND_ONLY < WRITE` and `pathPrefixes` subsumption), comparing either two plans (`--candidate`) or a baseline plan against an observed staging profile (`--profile` + `--artifacts`):
+
+```bash
+java -cp /path/to/profiler-and-runtime-jars dev.mazewall.profiler.api.LiveCorridorCli corridor-diff \
+  --baseline /abs/path/to/baseline-plan.json \
+  --candidate /abs/path/to/candidate-plan.json \
+  --fail-on-expansion \
+  --fail-on-write-additions \
+  --json
+```
+
+Exit `1` when any requested policy gate fires:
+- `--fail-on-expansion` / `--fail-on-additions`: `ADDED`, `SCOPE_WIDENED`, `SCOPE_SHIFTED`, or `ENTRY_CHANGED`.
+- `--fail-on-write-additions`: any `WRITE` or `APPEND_ONLY` addition, widening, or shift.
+- `--fail-on-unmediated-drift`: observed non-open syscalls in `--profile` mode (fails closed on degraded stack-slot warnings unless `--allow-degraded-stack-slots` is passed).
+
+### X-Ray Audit (`corridor-xray`)
+
+Audits runtime profiles (`--profile`), sealed plans (`--plan`), or pre-flight entry points (`--entry`) without loading user code:
+
+```bash
+# Runtime native-bypass and shadow-dependency audit
+java -cp /path/to/profiler-and-runtime-jars dev.mazewall.profiler.api.LiveCorridorCli corridor-xray \
+  --profile /abs/path/to/profile.json \
+  --artifacts /abs/path/to/pinned-artifacts.json \
+  --fail-on-native-bypass \
+  --json
+
+# Plan MULTI_CALLSITE_ALIASING and pre-flight blocker scan
+java -cp /path/to/profiler-and-runtime-jars dev.mazewall.profiler.api.LiveCorridorCli corridor-xray \
+  --plan /abs/path/to/live-corridors.json \
+  --artifacts /abs/path/to/pinned-artifacts.json \
+  --fail-on-aliasing \
+  --json
+```
+
+In profile mode, `unattributedEvents` are mapped strictly by origin (`UNKNOWN` → `NATIVE_BYPASS_IO`, filtering JVM bootstrap noise unless `--include-jvm-baseline`; `TORN_OR_UNAVAILABLE` → `DEGRADED_TELEMETRY`, never `NATIVE_BYPASS_IO`; `VIRTUAL_THREAD_UNSUPPORTED` → `VIRTUAL_THREAD_UNATTRIBUTED`; `AUXILIARY_MISMATCH` → `AUXILIARY_MISMATCH`), and captured stacks use secondary `jrt:/modules/*` lookup to separate `JDK_MODULE` from `UNPINNED_CLASS_IO`, `DEPENDENCY_SHADOW_IO` (with full JAR chain), and `DIRECT_APP_IO`. In plan/pre-flight mode, `MULTI_CALLSITE_ALIASING` flags caller→callee edges with `>= 2` invoke sites and reports exact line numbers, while bounded static BFS flags `invokedynamic`/reflection opaque frontiers, `<clinit>`, legacy `java.io` non-ASCII (`NestedOrCallback`), and `Thread.ofVirtual()` (`ADR-003`).

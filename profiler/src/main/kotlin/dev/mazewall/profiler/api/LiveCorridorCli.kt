@@ -10,7 +10,8 @@ import kotlin.system.exitProcess
 
 /**
  * Zero-eBPF CLI entrypoint for the live-corridor workflow:
- * `artifacts-lock`, `corridor-seed`, `corridor-plan`, `corridor-seal`, and `version`.
+ * `artifacts-lock`, `corridor-seed`, `corridor-plan`, `corridor-seal`,
+ * `corridor-check-upgrade`, `corridor-diff`, `corridor-xray`, and `version`.
  */
 @MazewallExperimental
 public object LiveCorridorCli {
@@ -28,7 +29,7 @@ public object LiveCorridorCli {
             "--out <abs-profile.json> -- <abs-executable> [args...]" +
             " | corridor-plan --profile <doc.json> " +
             "(--artifacts <pinned-artifacts.json> | --entry <owner#name(desc)ret> --pin-jar <[label=]jar>... [--read-root <dir>] [--write-root <dir>]) " +
-            "[--no-canonical-path] --out <plan.json>" +
+            "[--no-canonical-path] [--allow-degraded-stack-slots] --out <plan.json>" +
             " | corridor-plan --verify <plan.json> " +
             "(--artifacts <pinned-artifacts.json> [--sha256 <hex> | --sha256-file <abs>] " +
             "| (--sha256 <hex> | --sha256-file <abs>) --pin-jar <[label=]jar>...) " +
@@ -37,6 +38,14 @@ public object LiveCorridorCli {
             "--target-main <Main> --target-agent <abs-so> --probe-agent <abs-so> [--out-dir <abs>] [--source <label>] " +
             "[--target-arg <arg>]... [--witness <cls=role>]... [--java <abs>] [--review-file <abs>] " +
             "[--sha256-file <abs>] [--dry-run]" +
+            " | corridor-check-upgrade --plan <plan.json> (--artifacts <new-pinned-artifacts.json> | --pin-jar <[label=]jar>...) " +
+            "[--old-artifacts <old-pinned-artifacts.json>] [--java-home <abs>] [--target-jdk-feature <int>] [--json]" +
+            " | corridor-diff --baseline <plan.json> (--candidate <plan.json> | --profile <staging-profile.json> " +
+            "--artifacts <pinned-artifacts.json> [--allow-degraded-stack-slots]) [--fail-on-expansion] [--fail-on-additions] " +
+            "[--fail-on-write-additions] [--fail-on-unmediated-drift] [--json]" +
+            " | corridor-xray (--profile <doc.json> | --plan <plan.json> | --entry <owner#name(desc)ret>) " +
+            "(--artifacts <pinned-artifacts.json> | --pin-jar <[label=]jar>...) [--app-role <role>]... " +
+            "[--include-jvm-baseline] [--fail-on-native-bypass] [--fail-on-aliasing] [--json]" +
             " | version"
 
     @JvmStatic
@@ -55,6 +64,9 @@ public object LiveCorridorCli {
                 "corridor-seed" -> CorridorSeedCommand.execute(args.drop(1), stdout, stderr)
                 "corridor-plan" -> CorridorPlanCommand.execute(args.drop(1), stdout, stderr)
                 "corridor-seal" -> CorridorSealCommand.execute(args.drop(1), stdout, stderr)
+                "corridor-check-upgrade" -> CorridorCheckUpgradeCommand.execute(args.drop(1), stdout, stderr)
+                "corridor-diff" -> CorridorDiffCommand.execute(args.drop(1), stdout, stderr)
+                "corridor-xray" -> CorridorXrayCommand.execute(args.drop(1), stdout, stderr)
                 "version" -> {
                     if (args.size != 1) {
                         stderr.println(USAGE)
