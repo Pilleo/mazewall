@@ -409,11 +409,14 @@ internal class TestInspectorBridge(
         val syscall = syscallByNr[event.nr]
         val w = pollerState.pollerRef.get()?.wakeupFd
         val isInternalWakeupWrite =
-            syscall == Syscall.WRITE &&
-                event.args.isNotEmpty() &&
-                w != null &&
-                w.isLiveForIo() &&
-                event.args[0] == w.value.toLong()
+            isInternalWakeupWrite(
+                syscall = syscall,
+                args = event.args,
+                wakeupFd = w?.value,
+                wakeupFdLive = w != null && w.isLiveForIo(),
+                tid = event.pid,
+                isExternalChild = IoBoundaryEffectRules::isExternalChildProcess,
+            )
         val decision =
             when {
                 isInternalWakeupWrite -> NotifDecision.ContinueUnstaged
@@ -540,7 +543,7 @@ internal class TestInspectorBridge(
         val wakeupFd: FileDescriptor<FileDescriptorRole.Generic, FdState.Open, FdOwnership.Owned>,
     )
 
-    private companion object {
+    internal companion object {
         private const val STARTUP_READY_TIMEOUT_SEC = 30L
         private const val INSPECTOR_POLL_MS = 2
         private const val STOPPED_DRAIN_TIMEOUT_MS = 500L
@@ -551,5 +554,20 @@ internal class TestInspectorBridge(
         private const val INSPECTOR_JOIN_MS = 2_000L
         private const val IO_BUFFER_BYTES = 16_384L
         private const val ALIGN_8 = 8L
+
+        internal fun isInternalWakeupWrite(
+            syscall: Syscall?,
+            args: LongArray,
+            wakeupFd: Int?,
+            wakeupFdLive: Boolean,
+            tid: Int,
+            isExternalChild: (Int) -> Boolean,
+        ): Boolean =
+            syscall == Syscall.WRITE &&
+                args.isNotEmpty() &&
+                wakeupFd != null &&
+                wakeupFdLive &&
+                args[0] == wakeupFd.toLong() &&
+                !isExternalChild(tid)
     }
 }

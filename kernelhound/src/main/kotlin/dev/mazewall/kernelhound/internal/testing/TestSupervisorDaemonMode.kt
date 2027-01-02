@@ -149,8 +149,8 @@ internal class TestSupervisorDaemonMode(
     }
 
     private fun onClientDisconnected(ctx: LoopContext) {
-        ctx.io.closeSocket()
-        ctx.config.enterPassThrough()
+        ctx.config.onClientDisconnected()
+        ctx.io.clearWriteQueue()
         releaseAll(ctx, ctx.ledger.drainAll())
         ctx.notifyEnterPassThroughOnce()
     }
@@ -194,7 +194,7 @@ internal class TestSupervisorDaemonMode(
                 ctx.ledger.incrementFutex(pid)
                 sendContinue(ctx, id)
             }
-            !interested || !ctx.io.socketOpen -> sendContinue(ctx, id)
+            !interested || !ctx.config.socketOpen -> sendContinue(ctx, id)
             jimageTracker.shouldBypassPread64(nr, pid, notif.readLong(Layouts.SECCOMP_NOTIF_ARGS_OFFSET)) -> sendContinue(ctx, id)
             else -> forwardForInspection(ctx, id, pid, nr)
         }
@@ -243,7 +243,7 @@ internal class TestSupervisorDaemonMode(
 
     context(arena: NativeArena)
     private fun processDecodedCommands(ctx: LoopContext) {
-        while (ctx.io.socketOpen) {
+        while (ctx.config.socketOpen) {
             val frame = ctx.io.decoder.nextFrame() ?: break
             val command = TestSupervisorProtocol.decodeCommand(frame.type, frame.payload)
             applyCommand(ctx, command)
@@ -366,14 +366,14 @@ internal class TestSupervisorDaemonMode(
         ctx: LoopContext,
         frame: ByteArray,
     ) {
-        when (ctx.io.enqueue(frame)) {
+        when (ctx.io.enqueue(frame, ctx.config.socketOpen)) {
             SupervisorEnqueueOutcome.Enqueued -> flushWrites(ctx)
             SupervisorEnqueueOutcome.RejectedSocketClosed -> Unit
         }
     }
 
     private fun flushWrites(ctx: LoopContext) {
-        while (ctx.io.socketOpen && ctx.io.hasPendingWrites()) {
+        while (ctx.config.socketOpen && ctx.io.hasPendingWrites()) {
             val head = ctx.io.peekHead() ?: break
             val remaining = head.size - ctx.io.headOffset
             val writeCap =
@@ -417,10 +417,15 @@ internal class TestSupervisorDaemonMode(
         }
         releaseAll(ctx, expired.silentInFlight)
         releaseAll(ctx, expired.heldBarriers)
-        if (expired.failClosedInFlight.isNotEmpty() && ctx.io.socketOpen) {
+        if (expired.failClosedInFlight.isNotEmpty() && ctx.config.socketOpen) {
             var anyEnqueued = false
             for (item in expired.failClosedInFlight) {
-                when (ctx.io.enqueue(TestSupervisorProtocol.encodeEvent(SupervisorEvent.InspectionExpired(item.notifId, item.pid, item.nr)))) {
+                when (
+                    ctx.io.enqueue(
+                        TestSupervisorProtocol.encodeEvent(SupervisorEvent.InspectionExpired(item.notifId, item.pid, item.nr)),
+                        ctx.config.socketOpen,
+                    )
+                ) {
                     SupervisorEnqueueOutcome.Enqueued -> anyEnqueued = true
                     SupervisorEnqueueOutcome.RejectedSocketClosed -> Unit
                 }
@@ -449,7 +454,7 @@ internal class TestSupervisorDaemonMode(
     private fun preparePollFds(ctx: LoopContext): Long {
         val pfds = ctx.buffers.pollFds
         writePollEntry(pfds, LISTENER_SLOT, ctx.listenerFd.value, NativeConstants.POLLIN)
-        return if (ctx.io.socketOpen) {
+        return if (ctx.config.socketOpen) {
             val sockEvents =
                 if (ctx.io.hasPendingWrites()) {
                     (NativeConstants.POLLIN.toInt() or NativeConstants.POLLOUT.toInt()).toShort()
@@ -489,12 +494,13 @@ internal class TestSupervisorDaemonMode(
         slot: Int,
     ): Boolean = pfds.readShort(slot * Layouts.POLLFD_SIZE + Layouts.POLLFD_REVENTS_OFFSET).toInt() != 0
 
-    private class ModeConfig {
+    internal class ModeConfig {
         private var phase: SupervisorReactorPhase = SupervisorReactorMachine.initialPhase()
 
         val ruleMask: Int get() = SupervisorReactorMachine.ruleMaskOf(phase)
         val forwardFutex: Boolean get() = SupervisorReactorMachine.forwardFutexOf(phase)
         val passThrough: Boolean get() = SupervisorReactorMachine.isPassThrough(phase)
+        val socketOpen: Boolean get() = SupervisorReactorMachine.isSocketOpen(phase)
 
         fun update(
             mask: Int,
@@ -506,9 +512,13 @@ internal class TestSupervisorDaemonMode(
         fun enterPassThrough() {
             phase = SupervisorReactorMachine.onEnterPassThrough(phase)
         }
+
+        fun onClientDisconnected() {
+            phase = SupervisorReactorMachine.onClientDisconnected()
+        }
     }
 
-    private class InFlightEntry(
+    internal class InFlightEntry(
         val pid: Int,
         val nr: Int,
         val preRead: NotifValidated.PreRead,
@@ -516,19 +526,19 @@ internal class TestSupervisorDaemonMode(
         val failClosedOnExpiry: Boolean,
     )
 
-    private class ExpiredInFlight(
+    internal class ExpiredInFlight(
         val notifId: Long,
         val pid: Int,
         val nr: Int,
     )
 
-    private class ExpiredNotifs(
+    internal class ExpiredNotifs(
         val failClosedInFlight: List<ExpiredInFlight>,
         val silentInFlight: List<Long>,
         val heldBarriers: List<Long>,
     )
 
-    private class NotificationLedger(
+    internal class NotificationLedger(
         initialBypassTids: Set<Int>,
     ) {
         private val bypassTids = HashSet(initialBypassTids)
@@ -549,16 +559,9 @@ internal class TestSupervisorDaemonMode(
             futexWaits[tid] = (futexWaits[tid] ?: 0L) + 1L
         }
 
-        fun clearFutexCounts() {
-            futexWaits.clear()
-        }
+        fun clearFutexCounts() = futexWaits.clear()
 
-        fun snapshotFutex(tids: List<Int>): Map<Int, Long> =
-            if (tids.isEmpty()) {
-                LinkedHashMap(futexWaits)
-            } else {
-                tids.associateWith { futexWaits[it] ?: 0L }
-            }
+        fun snapshotFutex(tids: List<Int>): Map<Int, Long> = if (tids.isEmpty()) LinkedHashMap(futexWaits) else tids.associateWith { futexWaits[it] ?: 0L }
 
         fun markInFlight(
             id: Long,
@@ -578,10 +581,15 @@ internal class TestSupervisorDaemonMode(
             deadlineNanos: Long,
         ): SupervisorHoldBarrierOutcome {
             val outcome = SupervisorReactorMachine.evaluateHoldBarrier(inFlight.remove(id) != null)
-            if (outcome == SupervisorHoldBarrierOutcome.Held) {
-                heldBarriers[id] = deadlineNanos
-            }
+            if (outcome == SupervisorHoldBarrierOutcome.Held) heldBarriers[id] = deadlineNanos
             return outcome
+        }
+
+        fun recordHeldBarrier(
+            id: Long,
+            deadlineNanos: Long,
+        ) {
+            heldBarriers[id] = deadlineNanos
         }
 
         fun remove(id: Long): Boolean {
@@ -591,13 +599,10 @@ internal class TestSupervisorDaemonMode(
         }
 
         fun earliestDeadlineNanos(): Long? {
-            val minHeld = heldBarriers.values.minOrNull()
-            val minFlight = inFlight.values.minOfOrNull { it.deadlineNanos }
-            return when {
-                minHeld == null -> minFlight
-                minFlight == null -> minHeld
-                else -> minOf(minHeld, minFlight)
-            }
+            var earliest: Long? = null
+            for (deadline in heldBarriers.values) earliest = earliest?.let { earlierDeadline(it, deadline) } ?: deadline
+            for (entry in inFlight.values) earliest = earliest?.let { earlierDeadline(it, entry.deadlineNanos) } ?: entry.deadlineNanos
+            return earliest
         }
 
         fun drainExpired(nowNanos: Long): ExpiredNotifs {
@@ -607,7 +612,7 @@ internal class TestSupervisorDaemonMode(
             val iter = inFlight.entries.iterator()
             while (iter.hasNext()) {
                 val entry = iter.next()
-                if (nowNanos >= entry.value.deadlineNanos) {
+                if (isDeadlineReached(nowNanos, entry.value.deadlineNanos)) {
                     if (entry.value.failClosedOnExpiry) {
                         failClosed += ExpiredInFlight(entry.key, entry.value.pid, entry.value.nr)
                     } else {
@@ -638,7 +643,7 @@ internal class TestSupervisorDaemonMode(
             val iter = map.entries.iterator()
             while (iter.hasNext()) {
                 val entry = iter.next()
-                if (nowNanos >= deadlineOf(entry.value)) {
+                if (isDeadlineReached(nowNanos, deadlineOf(entry.value))) {
                     out += entry.key
                     iter.remove()
                 }
@@ -646,14 +651,16 @@ internal class TestSupervisorDaemonMode(
         }
     }
 
-    private class SocketChannelState {
+    internal class SocketChannelState {
         val decoder = TestSupervisorProtocol.FrameStreamDecoder()
         private val writeQueue = ArrayDeque<ByteArray>()
         var headOffset: Int = 0
-        var socketOpen: Boolean = true
         var droppedOutboundFrames: Long = 0L
 
-        fun enqueue(frame: ByteArray): SupervisorEnqueueOutcome =
+        fun enqueue(
+            frame: ByteArray,
+            socketOpen: Boolean,
+        ): SupervisorEnqueueOutcome =
             when (val outcome = SupervisorReactorMachine.evaluateEnqueue(socketOpen)) {
                 SupervisorEnqueueOutcome.Enqueued -> {
                     writeQueue.addLast(frame)
@@ -683,8 +690,7 @@ internal class TestSupervisorDaemonMode(
             }
         }
 
-        fun closeSocket() {
-            socketOpen = false
+        fun clearWriteQueue() {
             writeQueue.clear()
             headOffset = 0
         }
@@ -742,25 +748,20 @@ internal class TestSupervisorDaemonMode(
         private val FUTEX_IN_FLIGHT_MAX_NANOS = TimeUnit.MILLISECONDS.toNanos(25L)
 
         private val PATH_OPEN_SYSCALLS =
-            setOf(
-                Syscall.OPEN,
-                Syscall.OPENAT,
-                Syscall.OPENAT2,
-                Syscall.CREAT,
-                Syscall.UNLINK,
-                Syscall.UNLINKAT,
-                Syscall.RENAME,
-                Syscall.RENAMEAT,
-                Syscall.RENAMEAT2,
-                Syscall.MKDIR,
-                Syscall.MKDIRAT,
-                Syscall.RMDIR,
-                Syscall.TRUNCATE,
-                Syscall.SOCKET,
-                Syscall.CONNECT,
-                Syscall.FSYNC,
-                Syscall.FDATASYNC,
-            )
+            setOf(Syscall.OPEN, Syscall.OPENAT, Syscall.OPENAT2, Syscall.CREAT, Syscall.UNLINK) +
+                setOf(Syscall.UNLINKAT, Syscall.RENAME, Syscall.RENAMEAT, Syscall.RENAMEAT2, Syscall.MKDIR) +
+                setOf(Syscall.MKDIRAT, Syscall.RMDIR, Syscall.TRUNCATE, Syscall.SOCKET) +
+                setOf(Syscall.CONNECT, Syscall.FSYNC, Syscall.FDATASYNC)
+
+        internal fun isDeadlineReached(
+            nowNanos: Long,
+            deadlineNanos: Long,
+        ): Boolean = nowNanos - deadlineNanos >= 0L
+
+        internal fun earlierDeadline(
+            a: Long,
+            b: Long,
+        ): Long = if (a - b <= 0L) a else b
 
         internal fun buildForwardRuleMaskByNr(arch: Arch): Map<Int, Int> {
             val map = HashMap<Int, Int>()
