@@ -3,6 +3,7 @@ package dev.mazewall.profiler.internal.stackslot
 import dev.mazewall.ffi.NativeConstants
 import dev.mazewall.ffi.memory.NativeArena
 import dev.mazewall.platform.engine.NativeEngine
+import dev.mazewall.platform.engine.NativeMapping
 import dev.mazewall.platform.engine.NativeSyscallException
 import dev.mazewall.platform.lifecycle.Tid
 import dev.mazewall.platform.syscall.Arch
@@ -13,15 +14,16 @@ import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
-/** Unprivileged, read-only reader for the Architecture B JVMTI seqlock TLS slot table (ABI v3). */
+/** Unprivileged, read-only reader for the Architecture B JVMTI seqlock TLS slot table (ABI v3 & v4). */
 internal class JvmtiStackSlotReader internal constructor(
-    private val bootstrapPath: Path,
-    private val memoryReader: ProfilerMemoryReader,
+    private val bootstrapPath: Path?,
+    private val memoryReader: ProfilerMemoryReader?,
     private val nativeEngine: NativeEngine? = null,
     private val arch: Arch = Arch.current(),
     private val bootstrapBytesProvider: (() -> BootstrapReadOutcome)? = null,
     private val starttimeProvider: (Int) -> Long? = StackSlotBootstrapCodec::readProcStarttimeTicks,
     private val taskExistsProvider: (Int, Int) -> Boolean = StackSlotBootstrapCodec::procTaskExists,
+    private val shmMapping: NativeMapping? = null,
 ) {
     internal sealed interface BootstrapReadOutcome {
         data class Bytes(
@@ -73,6 +75,7 @@ internal class JvmtiStackSlotReader internal constructor(
     private val pendingBootstrapReads = AtomicInteger(0)
     private val slotIndexByTid = ConcurrentHashMap<Int, Int>()
     private val dictCache = StackSlotDictCache()
+    private val shmSlotReader: ShmSlotReader? = shmMapping?.let { ShmSlotReader(it, slotIndexByTid) }
 
     constructor(
         bootstrapPath: Path,
@@ -80,7 +83,20 @@ internal class JvmtiStackSlotReader internal constructor(
         nativeEngine: NativeEngine,
     ) : this(bootstrapPath, memoryReader, nativeEngine, Arch.current())
 
-    fun wasBootstrapLoaded(): Boolean = bootstrap != null
+    constructor(
+        shmMapping: NativeMapping,
+        taskExistsProvider: (Int, Int) -> Boolean = StackSlotBootstrapCodec::procTaskExists,
+    ) : this(
+        bootstrapPath = null,
+        memoryReader = null,
+        nativeEngine = null,
+        taskExistsProvider = taskExistsProvider,
+        shmMapping = shmMapping,
+    )
+
+    fun isShmMode(): Boolean = shmSlotReader != null
+
+    fun wasBootstrapLoaded(): Boolean = shmSlotReader?.validated ?: (bootstrap != null)
 
     fun bootstrapPendingCount(): Int = pendingBootstrapReads.get()
 
@@ -100,8 +116,17 @@ internal class JvmtiStackSlotReader internal constructor(
                 targetPid != null && !taskExistsProvider(targetPid, tid.value) -> StackSlotReadResult.Unknown
                 else -> verifyBoundStarttimeReason()?.let(StackSlotReadResult::TornOrUnavailable)
             }
-        return precheckFailure ?: readWithHeader(tid)
+        if (precheckFailure != null) return precheckFailure
+        val reader = shmSlotReader
+        return reader?.read(tid, targetPid) { pendingBootstrapReads.incrementAndGet() } ?: readWithHeader(tid)
     }
+
+    /**
+     * Reads monotonic saturation counters directly from the ABI v4 shared-memory mapping after the
+     * tracee exits (valid until the supervisor closes [shmMapping]). Returns `null` in ABI v3 mode
+     * or if the mapping has already been closed.
+     */
+    fun readFinalSaturationStats(): StackSlotSaturationStats? = shmSlotReader?.readFinalSaturationStats()
 
     context(arena: NativeArena)
     private fun readWithHeader(tid: Tid): StackSlotReadResult {
@@ -121,6 +146,9 @@ internal class JvmtiStackSlotReader internal constructor(
 
     context(arena: NativeArena)
     fun readSaturationStats(tid: Tid): StackSlotSaturationStats? {
+        if (shmMapping != null) {
+            return readFinalSaturationStats()
+        }
         val targetPid = targetBinding?.pid
         val header = bootstrap
         if (header == null || (targetPid != null && !taskExistsProvider(targetPid, tid.value)) || verifyBoundStarttimeReason() != null) {
@@ -150,10 +178,11 @@ internal class JvmtiStackSlotReader internal constructor(
 
     private fun loadBootstrap(): BootstrapLoadOutcome {
         val engine = nativeEngine
+        val path = bootstrapPath
         val readOutcome =
             bootstrapBytesProvider?.invoke()
-                ?: if (engine != null) {
-                    StackSlotBootstrapCodec.readBootstrapViaNativeEngine(engine, arch, bootstrapPath)
+                ?: if (engine != null && path != null) {
+                    StackSlotBootstrapCodec.readBootstrapViaNativeEngine(engine, arch, path)
                 } else {
                     BootstrapReadOutcome.Rejected("bootstrap_engine_unavailable")
                 }
@@ -188,9 +217,10 @@ internal class JvmtiStackSlotReader internal constructor(
         tid: Tid,
         remoteAddr: Long,
         len: Int,
-    ): VmReadOutcome =
-        try {
-            val bytes = memoryReader.readBytes(tid, remoteAddr, len)
+    ): VmReadOutcome {
+        val reader = memoryReader ?: return VmReadOutcome.Failed("memory_reader_unavailable")
+        return try {
+            val bytes = reader.readBytes(tid, remoteAddr, len)
             if (bytes == null) VmReadOutcome.Unavailable else VmReadOutcome.Data(bytes)
         } catch (ex: NativeSyscallException) {
             val detail = ex.message ?: ex.errno
@@ -202,6 +232,7 @@ internal class JvmtiStackSlotReader internal constructor(
         } catch (ex: IllegalStateException) {
             VmReadOutcome.Failed("vm_read_failed: ${ex.message ?: "IllegalStateException"}")
         }
+    }
 
     context(arena: NativeArena)
     private fun findSlotForTid(

@@ -3,6 +3,14 @@ package dev.mazewall.profiler.internal
 import kotlinx.serialization.Serializable
 
 @Serializable
+internal class UnattributedSyscallEventDto(
+    val syscallName: String,
+    val origin: String,
+    val path: String? = null,
+    val reason: String? = null,
+)
+
+@Serializable
 internal class BillOfBehaviorDto(
     val opens: Set<String> = emptySet(),
     val fsWritePaths: Set<String> = emptySet(),
@@ -12,6 +20,7 @@ internal class BillOfBehaviorDto(
     val ioUringOps: Set<String> = emptySet(),
     val stackProfile: List<StackProfileEntryDto> = emptyList(),
     val sbobEvidence: SbobObservationEvidenceDto? = null,
+    val unattributedEvents: List<UnattributedSyscallEventDto>? = null,
 )
 
 @Serializable

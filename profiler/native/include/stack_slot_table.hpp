@@ -192,10 +192,29 @@ inline bool write_all_fd(int fd, const void* data, std::size_t len) noexcept {
     return true;
 }
 
+struct ExternalShmBacking {
+    mw_stack_tid_dir_v3* tids_dir{nullptr};
+    mw_stack_slot_v1* slots{nullptr};
+    mw_stack_dict_header_v4* dict_hdr{nullptr};
+    mw_stack_dict_entry_v1* dict_entries{nullptr};
+    char* dict_strings{nullptr};
+    uint32_t max_slots{kMaxSlotsV4};
+    uint32_t max_dict_entries{kMaxDictEntriesV4};
+    uint32_t max_dict_string_bytes{kMaxDictStringBytesV4};
+};
+
 class StackSlotTable final {
 public:
+    // ABI v3 constructor: private anonymous slots mapping + embedded 4096 / 1 MiB dictionary.
     explicit StackSlotTable(mw_stack_tid_dir_v3* external_tids_dir = nullptr) noexcept
-        : tids_dir_ptr_(external_tids_dir != nullptr ? external_tids_dir : &tids_dir_) {
+        : tids_dir_ptr_(external_tids_dir != nullptr ? external_tids_dir : &tids_dir_),
+          dict_hdr_(reinterpret_cast<mw_stack_dict_header_v4*>(&dict_)),
+          dict_entries_(dict_.entries),
+          dict_strings_(dict_.strings),
+          max_slots_(kMaxSlots),
+          max_dict_entries_(kMaxDictEntries),
+          max_dict_string_bytes_(kMaxDictStringBytes),
+          owns_slots_mapping_(true) {
         void* mapped = ::mmap(
             nullptr,
             kSlotsMappingBytes,
@@ -214,16 +233,28 @@ public:
         for (uint32_t i = 0; i < kMaxSlots; ++i) {
             tids_dir_ptr_->tids[i].store(0, std::memory_order_relaxed);
         }
-        dict_.entry_count.store(0u, std::memory_order_relaxed);
-        dict_.string_bytes_used.store(0u, std::memory_order_relaxed);
-        dict_.slot_overflow_count.store(0u, std::memory_order_relaxed);
-        dict_.dict_entry_overflow_count.store(0u, std::memory_order_relaxed);
-        dict_.dict_string_overflow_count.store(0u, std::memory_order_relaxed);
-        dict_.truncated_frame_count.store(0u, std::memory_order_relaxed);
+        dict_hdr_->entry_count.store(0u, std::memory_order_relaxed);
+        dict_hdr_->string_bytes_used.store(0u, std::memory_order_relaxed);
+        dict_hdr_->slot_overflow_count.store(0u, std::memory_order_relaxed);
+        dict_hdr_->dict_entry_overflow_count.store(0u, std::memory_order_relaxed);
+        dict_hdr_->dict_string_overflow_count.store(0u, std::memory_order_relaxed);
+        dict_hdr_->truncated_frame_count.store(0u, std::memory_order_relaxed);
     }
 
+    // ABI v4 constructor: sparse memfd backing (ZERO-RSS: never memset or zero-loop arrays).
+    explicit StackSlotTable(const ExternalShmBacking& backing) noexcept
+        : slots_(backing.slots),
+          tids_dir_ptr_(backing.tids_dir),
+          dict_hdr_(backing.dict_hdr),
+          dict_entries_(backing.dict_entries),
+          dict_strings_(backing.dict_strings),
+          max_slots_(backing.max_slots),
+          max_dict_entries_(backing.max_dict_entries),
+          max_dict_string_bytes_(backing.max_dict_string_bytes),
+          owns_slots_mapping_(false) {}
+
     ~StackSlotTable() noexcept {
-        if (slots_ != nullptr) {
+        if (owns_slots_mapping_ && slots_ != nullptr) {
             ::munmap(slots_, kSlotsMappingBytes);
             slots_ = nullptr;
         }
@@ -232,24 +263,42 @@ public:
     StackSlotTable(const StackSlotTable&) = delete;
     StackSlotTable& operator=(const StackSlotTable&) = delete;
 
-    [[nodiscard]] bool is_valid() const noexcept { return slots_ != nullptr; }
+    [[nodiscard]] bool is_valid() const noexcept {
+        return slots_ != nullptr &&
+               tids_dir_ptr_ != nullptr &&
+               dict_hdr_ != nullptr &&
+               dict_entries_ != nullptr &&
+               dict_strings_ != nullptr &&
+               max_slots_ > 0u &&
+               max_slots_ <= kMaxSlots &&
+               max_dict_entries_ > 0u &&
+               max_dict_string_bytes_ > 0u;
+    }
     [[nodiscard]] mw_stack_slot_v1* slots() noexcept { return slots_; }
     [[nodiscard]] const mw_stack_slot_v1* slots() const noexcept { return slots_; }
     [[nodiscard]] mw_stack_tid_dir_v3* tids_dir() noexcept { return tids_dir_ptr_; }
     [[nodiscard]] const mw_stack_tid_dir_v3* tids_dir() const noexcept { return tids_dir_ptr_; }
     [[nodiscard]] mw_stack_dict_v1* dict() noexcept { return &dict_; }
     [[nodiscard]] const mw_stack_dict_v1* dict() const noexcept { return &dict_; }
+    [[nodiscard]] mw_stack_dict_header_v4* dict_hdr() noexcept { return dict_hdr_; }
+    [[nodiscard]] const mw_stack_dict_header_v4* dict_hdr() const noexcept { return dict_hdr_; }
+    [[nodiscard]] mw_stack_dict_entry_v1* dict_entries() noexcept { return dict_entries_; }
+    [[nodiscard]] const mw_stack_dict_entry_v1* dict_entries() const noexcept { return dict_entries_; }
+    [[nodiscard]] const char* dict_strings() const noexcept { return dict_strings_; }
+    [[nodiscard]] uint32_t max_slots() const noexcept { return max_slots_; }
+    [[nodiscard]] uint32_t max_dict_entries() const noexcept { return max_dict_entries_; }
+    [[nodiscard]] uint32_t max_dict_string_bytes() const noexcept { return max_dict_string_bytes_; }
 
     [[nodiscard]] mw_stack_slot_v1* slot_at(uint32_t index) noexcept {
-        if (slots_ == nullptr || index >= kMaxSlots) {
+        if (slots_ == nullptr || index >= max_slots_) {
             return nullptr;
         }
         return &slots_[index];
     }
 
     [[nodiscard]] uint32_t index_of(const mw_stack_slot_v1* slot) const noexcept {
-        if (slots_ == nullptr || slot == nullptr || slot < slots_ || slot >= slots_ + kMaxSlots) {
-            return kMaxSlots;
+        if (slots_ == nullptr || slot == nullptr || slot < slots_ || slot >= slots_ + max_slots_) {
+            return max_slots_;
         }
         return static_cast<uint32_t>(slot - slots_);
     }
@@ -279,7 +328,7 @@ public:
     }
 
     void record_truncated_frame() noexcept {
-        dict_.truncated_frame_count.fetch_add(1u, std::memory_order_relaxed);
+        dict_hdr_->truncated_frame_count.fetch_add(1u, std::memory_order_relaxed);
     }
 
     [[nodiscard]] mw_stack_slot_bootstrap_v1 make_bootstrap(uint32_t pid) const noexcept {
@@ -373,7 +422,7 @@ public:
                 return &slots_[i];
             }
         }
-        dict_.slot_overflow_count.fetch_add(1u, std::memory_order_relaxed);
+        dict_hdr_->slot_overflow_count.fetch_add(1u, std::memory_order_relaxed);
         return nullptr;
     }
 
@@ -506,39 +555,81 @@ public:
                 return it->second;
             }
 
-            const uint32_t id = dict_.entry_count.load(std::memory_order_relaxed);
-            if (id >= kMaxDictEntries) {
-                dict_.dict_entry_overflow_count.fetch_add(1u, std::memory_order_relaxed);
+            const uint32_t id = dict_hdr_->entry_count.load(std::memory_order_relaxed);
+            if (id >= max_dict_entries_) {
+                dict_hdr_->dict_entry_overflow_count.fetch_add(1u, std::memory_order_relaxed);
                 if (overflow_out != nullptr) {
                     *overflow_out = true;
                 }
                 return std::nullopt;
             }
 
-            const uint32_t used = dict_.string_bytes_used.load(std::memory_order_relaxed);
-            const std::size_t needed = owner.size() + name.size() + desc.size();
-            if (needed > kMaxDictStringBytes || used > (kMaxDictStringBytes - static_cast<uint32_t>(needed))) {
-                dict_.dict_string_overflow_count.fetch_add(1u, std::memory_order_relaxed);
+            // Compute exact bytes needed after process-private substring interning.
+            const uint32_t used = dict_hdr_->string_bytes_used.load(std::memory_order_relaxed);
+            uint32_t cursor = used;
+            auto plan_string = [&](std::string_view s, std::optional<uint32_t>& cached_off, bool& needs_write) -> bool {
+                cached_off.reset();
+                needs_write = false;
+                if (s.empty()) {
+                    return true;
+                }
+                const std::string s_key(s);
+                if (const auto pit = string_pool_.find(s_key); pit != string_pool_.end()) {
+                    cached_off = pit->second;
+                    return true;
+                }
+                if (s.size() > max_dict_string_bytes_ || cursor > (max_dict_string_bytes_ - static_cast<uint32_t>(s.size()))) {
+                    return false;
+                }
+                needs_write = true;
+                cursor += static_cast<uint32_t>(s.size());
+                return true;
+            };
+
+            std::optional<uint32_t> owner_cached, name_cached, desc_cached;
+            bool owner_new = false, name_new = false, desc_new = false;
+            // Handle duplicate substrings within the same (owner, name, desc) triple.
+            const bool name_dup_owner = (!name.empty() && name == owner);
+            const bool desc_dup_owner = (!desc.empty() && desc == owner);
+            const bool desc_dup_name = (!desc.empty() && !desc_dup_owner && desc == name);
+
+            bool fits = plan_string(owner, owner_cached, owner_new);
+            if (fits && !name_dup_owner) {
+                fits = plan_string(name, name_cached, name_new);
+            }
+            if (fits && !desc_dup_owner && !desc_dup_name) {
+                fits = plan_string(desc, desc_cached, desc_new);
+            }
+            if (!fits) {
+                dict_hdr_->dict_string_overflow_count.fetch_add(1u, std::memory_order_relaxed);
                 if (overflow_out != nullptr) {
                     *overflow_out = true;
                 }
                 return std::nullopt;
             }
 
-            const uint32_t owner_off = used;
-            const uint32_t name_off = owner_off + static_cast<uint32_t>(owner.size());
-            const uint32_t desc_off = name_off + static_cast<uint32_t>(name.size());
-            const uint32_t new_end = desc_off + static_cast<uint32_t>(desc.size());
+            uint32_t write_off = used;
+            auto materialize = [&](std::string_view s, std::optional<uint32_t> cached_off, bool is_new) -> uint32_t {
+                if (s.empty()) {
+                    return write_off;
+                }
+                if (cached_off.has_value()) {
+                    return *cached_off;
+                }
+                if (!is_new) {
+                    return write_off;
+                }
+                const uint32_t off = write_off;
+                std::memcpy(dict_strings_ + off, s.data(), s.size());
+                write_off += static_cast<uint32_t>(s.size());
+                string_pool_.emplace(std::string(s), off);
+                return off;
+            };
 
-            if (!owner.empty()) {
-                std::memcpy(dict_.strings + owner_off, owner.data(), owner.size());
-            }
-            if (!name.empty()) {
-                std::memcpy(dict_.strings + name_off, name.data(), name.size());
-            }
-            if (!desc.empty()) {
-                std::memcpy(dict_.strings + desc_off, desc.data(), desc.size());
-            }
+            const uint32_t owner_off = materialize(owner, owner_cached, owner_new);
+            const uint32_t name_off = name_dup_owner ? owner_off : materialize(name, name_cached, name_new);
+            const uint32_t desc_off =
+                desc_dup_owner ? owner_off : (desc_dup_name ? name_off : materialize(desc, desc_cached, desc_new));
 
             mw_stack_dict_entry_v1 entry{};
             entry.owner_off = owner_off;
@@ -549,11 +640,11 @@ public:
             entry.desc_len = static_cast<uint16_t>(desc.size());
             entry.desc_off = desc_off;
             entry.reserved = 0u;
-            dict_.entries[id] = entry;
+            dict_entries_[id] = entry;
 
             // Publish string extent first, then entry_count with release semantics.
-            dict_.string_bytes_used.store(new_end, std::memory_order_release);
-            dict_.entry_count.store(id + 1u, std::memory_order_release);
+            dict_hdr_->string_bytes_used.store(write_off, std::memory_order_release);
+            dict_hdr_->entry_count.store(id + 1u, std::memory_order_release);
 
             dict_index_.emplace(std::move(key), id);
             return id;
@@ -727,15 +818,24 @@ private:
     mw_stack_slot_v1* slots_{nullptr};
     alignas(64) mw_stack_tid_dir_v3 tids_dir_{};
     mw_stack_tid_dir_v3* tids_dir_ptr_{&tids_dir_};
-    // Process-private sidecar outside slots_[] (invisible to process_vm_readv).
+    // Process-private sidecar outside slots_[] (invisible to process_vm_readv / memfd).
     SlotNestingMeta slot_meta_[kMaxSlots]{};
+    // Embedded ABI v3 dictionary (unused when backed by ABI v4 ExternalShmBacking).
     mw_stack_dict_v1 dict_{};
+    mw_stack_dict_header_v4* dict_hdr_{nullptr};
+    mw_stack_dict_entry_v1* dict_entries_{nullptr};
+    char* dict_strings_{nullptr};
+    uint32_t max_slots_{kMaxSlots};
+    uint32_t max_dict_entries_{kMaxDictEntries};
+    uint32_t max_dict_string_bytes_{kMaxDictStringBytes};
+    bool owns_slots_mapping_{true};
     std::atomic<uint64_t> invocation_counter_{0u};
     std::atomic<uint64_t> symbol_generation_{1u};
     std::atomic<bool> symbol_generation_invalidated_{false};
     std::atomic<uint64_t> odd_seq_bailouts_{0u};
     std::mutex dict_mutex_;
     std::unordered_map<std::string, uint32_t> dict_index_;
+    std::unordered_map<std::string, uint32_t> string_pool_;
 };
 
 }  // namespace mazewall::stack_slot

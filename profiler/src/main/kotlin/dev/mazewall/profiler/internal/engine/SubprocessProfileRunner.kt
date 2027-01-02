@@ -6,7 +6,6 @@ import dev.mazewall.enforcer.api.Platform
 import dev.mazewall.enforcer.api.ProcessSandboxSpec
 import dev.mazewall.enforcer.subprocess.ListenerFdSlot
 import dev.mazewall.enforcer.subprocess.SubprocessObservedLauncher
-import dev.mazewall.ffi.memory.TraceeMemoryReader
 import dev.mazewall.platform.engine.LinuxNative
 import dev.mazewall.platform.engine.NativeEngine
 import dev.mazewall.platform.subprocess.UninterruptibleWait
@@ -22,15 +21,13 @@ import dev.mazewall.profiler.api.SubprocessProfileOptions
 import dev.mazewall.profiler.compiler.BobCompiler
 import dev.mazewall.profiler.internal.stackslot.JvmtiStackSlotReader
 import dev.mazewall.profiler.internal.stackslot.StackSlotClassFileLineResolver
+import dev.mazewall.profiler.internal.stackslot.StackSlotShmSession
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.lang.ProcessBuilder.Redirect
-import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.attribute.PosixFilePermissions
-import java.util.Comparator
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -45,7 +42,6 @@ internal object SubprocessProfileRunner {
     private const val SPAWNER_JOIN_MS = 5000L
     private const val STOP_JOIN_MS = 2000L
     private const val IO_JOIN_MS = 2000L
-    private const val TEMP_DIR_PERMS = "rwx------"
     private val runCounter = AtomicLong(0L)
 
     fun run(
@@ -62,26 +58,20 @@ internal object SubprocessProfileRunner {
         agentPath: Path,
     ): ProfilingResult<SandboxedProcessOutcome> {
         val engine = LinuxNative.snapshot()
-        val tempDir =
-            Files.createTempDirectory(
-                "mazewall-stack-slot-",
-                PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString(TEMP_DIR_PERMS)),
-            )
-        try {
-            val bootstrapPath = tempDir.resolve("bootstrap.mwss")
-            val effectiveSpec = spec.withPrependedArg("-agentpath:${agentPath.toRealPath()}=bootstrap=$bootstrapPath")
-            val reader =
-                JvmtiStackSlotReader(
-                    bootstrapPath = bootstrapPath,
-                    memoryReader = EngineBackedMemoryReader(TraceeMemoryReader.captured(engine)),
-                    nativeEngine = engine,
-                )
-            return StackSlotClassFileLineResolver(options.jvmtiStackSlotClasspath).use { resolver ->
+        // Fail closed: any memfd/ftruncate/seal/mmap failure throws IOException (never silently downgrades to ABI v3).
+        return StackSlotShmSession.create(engine).use { shmSession ->
+            val targetChildFd = SubprocessObservedLauncher.reservedExtraChildFdFor(spec.networkPolicy)
+            val effectiveSpec = spec.withPrependedArg("-agentpath:${agentPath.toRealPath()}=shm_fd=$targetChildFd")
+            val reader = JvmtiStackSlotReader(shmMapping = shmSession.mapping)
+            StackSlotClassFileLineResolver(options.jvmtiStackSlotClasspath).use { resolver ->
                 val activeResolver = resolver.takeIf { options.jvmtiStackSlotClasspath.isNotEmpty() }
-                runInternal(effectiveSpec, options, StackSlotSession(reader, activeResolver), providedEngine = engine)
+                runInternal(
+                    effectiveSpec,
+                    options,
+                    StackSlotSession(reader, activeResolver, shmSession),
+                    providedEngine = engine,
+                )
             }
-        } finally {
-            deleteDirectoryQuietly(tempDir)
         }
     }
 
@@ -93,6 +83,7 @@ internal object SubprocessProfileRunner {
     internal class StackSlotSession(
         val reader: JvmtiStackSlotReader,
         val lineResolver: StackSlotClassFileLineResolver?,
+        val shmSession: StackSlotShmSession? = null,
     ) {
         private val bindLock = Any()
         private var boundProcess: BoundProcess? = null
@@ -177,13 +168,19 @@ internal object SubprocessProfileRunner {
         val startedCollector = startCollectorThread(ctx, runId)
         ctx.handles = ctx.handles.copy(collectorThread = startedCollector)
         val launch =
-            SubprocessObservedLauncher.startWithUserNotif(
-                spec = spec,
-                filterProgram = filterProgram,
-                listenerSlot = ctx.listenerSlot,
-                engine = ctx.engine,
-                arch = arch,
-            )
+            try {
+                SubprocessObservedLauncher.startWithUserNotif(
+                    spec = spec,
+                    filterProgram = filterProgram,
+                    listenerSlot = ctx.listenerSlot,
+                    engine = ctx.engine,
+                    arch = arch,
+                    extraChildFd = stackSlotSession?.shmSession?.fdForSpawn(),
+                )
+            } finally {
+                // Close supervisor's memfd handle immediately after spawn; NativeMapping stays valid.
+                stackSlotSession?.shmSession?.closeMemfd()
+            }
         val process = launch.process
         ctx.launchedProcessRef.set(process)
         ctx.handles = ctx.handles.copy(spawnerThread = launch.spawnerThread, launchedProcess = process)
@@ -322,25 +319,6 @@ internal object SubprocessProfileRunner {
         return true
     }
 
-    private fun deleteDirectoryQuietly(dir: Path) {
-        try {
-            if (!Files.exists(dir)) return
-            Files.walk(dir).use { stream ->
-                stream
-                    .sorted(Comparator.reverseOrder())
-                    .forEach { path ->
-                        try {
-                            Files.deleteIfExists(path)
-                        } catch (_: IOException) {
-                            // Best-effort cleanup of ephemeral stack-slot directory.
-                        }
-                    }
-            }
-        } catch (_: IOException) {
-            // Best-effort cleanup of ephemeral stack-slot directory.
-        }
-    }
-
     private fun cleanupAfterRun(ctx: RunContext) {
         val h = ctx.handles
         val cleanup =
@@ -470,7 +448,7 @@ internal object SubprocessProfileRunner {
         val bob =
             BobCompiler
                 .compileObservations(collection.observations, allowIncompleteOpenFlags = true)
-                .withStackProfile(collection.stackProfile)
+                .withStackProfile(collection.stackProfile, collection.unattributedEvents)
         val environment =
             ProfileEnvironment(
                 kernelRelease =

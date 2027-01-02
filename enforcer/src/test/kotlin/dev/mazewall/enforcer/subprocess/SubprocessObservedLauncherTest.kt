@@ -35,6 +35,18 @@ import java.util.concurrent.CountDownLatch
 
 class SubprocessObservedLauncherTest {
     @Test
+    fun `reservedExtraChildFdFor is contiguous with network policy`() {
+        assertEquals(3, SubprocessObservedLauncher.reservedExtraChildFdFor(ProcessNetworkPolicy.DenyAll))
+        assertEquals(3, SubprocessObservedLauncher.reservedExtraChildFdFor(ProcessNetworkPolicy.Unrestricted))
+        assertEquals(
+            4,
+            SubprocessObservedLauncher.reservedExtraChildFdFor(
+                ProcessNetworkPolicy.PreConnectedProxy.UnixSocket(Path.of("/tmp/proxy.sock")),
+            ),
+        )
+    }
+
+    @Test
     fun `ListenerFdSlot delivers claims once and closes unclaimed FDs on abort`() {
         val engine = MockNativeEngine()
         val closed = mutableListOf<Int>()

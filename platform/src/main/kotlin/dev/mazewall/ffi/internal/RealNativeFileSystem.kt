@@ -191,4 +191,14 @@ public object RealNativeFileSystem : NativeFileSystem {
 
     override fun fcntlGetSeals(fd: FileDescriptor<*, FdState.Open, FdOwnership>): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
         RealNativeEngine.fcntl(fd, FcntlCommand.GET_SEALS.cmd, 0L)
+
+    override fun ftruncate(
+        fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+        length: Long,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+        require(length >= 0L) { "ftruncate length must be non-negative: $length" }
+        fd.ebadfUnlessLive()?.let { return it }
+        val nr = Arch.current()[Syscall.FTRUNCATE].toLong()
+        return RealNativeEngine.invokeValidatedSyscall2(nr, fd.value.toLong(), length)
+    }
 }

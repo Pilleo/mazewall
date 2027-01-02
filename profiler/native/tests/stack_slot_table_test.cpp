@@ -431,13 +431,25 @@ void test_dictionary_dedup_and_bounds() {
     assert(overflow);
     assert(table.dict()->dict_entry_overflow_count.load(std::memory_order_acquire) == 1u);
 
-    // Verify string pool overflow returns nullopt + increments counter.
+    // Verify repeated owner/desc strings are interned once via substring pool.
+    StackSlotTable intern_table;
+    std::string shared_owner(60000u, 'o');
+    for (uint32_t i = 0; i < 30u; ++i) {
+        auto id = intern_table.intern_method(shared_owner, "m" + std::to_string(i), "()V");
+        assert(id.has_value());
+    }
+    assert(intern_table.dict()->string_bytes_used.load(std::memory_order_acquire) < 65536u);
+    assert(intern_table.dict()->entries[0].owner_off == intern_table.dict()->entries[29].owner_off);
+    assert(intern_table.dict()->entries[0].desc_off == intern_table.dict()->entries[29].desc_off);
+
+    // Verify string pool overflow returns nullopt + increments counter with unique strings.
     StackSlotTable str_table;
     std::string chunk(60000u, 'x');
     bool saw_overflow = false;
     for (uint32_t i = 0; i < 30u; ++i) {
         bool str_ov = false;
-        if (!str_table.intern_method(chunk, "m" + std::to_string(i), "()V", 0u, &str_ov).has_value()) {
+        std::string unique_owner = std::to_string(i) + "_" + chunk;
+        if (!str_table.intern_method(unique_owner, "m" + std::to_string(i), "()V", 0u, &str_ov).has_value()) {
             assert(str_ov);
             saw_overflow = true;
             break;
@@ -445,6 +457,53 @@ void test_dictionary_dedup_and_bounds() {
     }
     assert(saw_overflow);
     assert(str_table.dict()->dict_string_overflow_count.load(std::memory_order_acquire) == 1u);
+}
+
+void test_abi4_memfd_large_dict_and_interning() {
+    const int fd = static_cast<int>(::syscall(SYS_memfd_create, "mw-abi4-test", MFD_CLOEXEC | MFD_ALLOW_SEALING));
+    assert(fd >= 0);
+    assert(::ftruncate(fd, static_cast<off_t>(kShmTotalBytesV4)) == 0);
+    const int required_seals = F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL;
+    assert(::fcntl(fd, F_ADD_SEALS, required_seals) == 0);
+    assert((::fcntl(fd, F_GET_SEALS) & required_seals) == required_seals);
+
+    void* mapping = ::mmap(nullptr, kShmTotalBytesV4, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    ::close(fd);
+    assert(mapping != MAP_FAILED);
+
+    auto* base = static_cast<uint8_t*>(mapping);
+    ExternalShmBacking backing{};
+    backing.tids_dir = reinterpret_cast<mw_stack_tid_dir_v3*>(base + kShmTidsDirOffV4);
+    backing.slots = reinterpret_cast<mw_stack_slot_v1*>(base + kShmSlotsOffV4);
+    backing.dict_hdr = reinterpret_cast<mw_stack_dict_header_v4*>(base + kShmDictHdrOffV4);
+    backing.dict_entries = reinterpret_cast<mw_stack_dict_entry_v1*>(base + kShmDictEntriesOffV4);
+    backing.dict_strings = reinterpret_cast<char*>(base + kShmDictStringsOffV4);
+    backing.max_slots = kMaxSlotsV4;
+    backing.max_dict_entries = kMaxDictEntriesV4;
+    backing.max_dict_string_bytes = kMaxDictStringBytesV4;
+
+    {
+        StackSlotTable table(backing);
+        assert(table.is_valid());
+        assert(table.max_dict_entries() == 65536u);
+        assert(table.max_dict_string_bytes() == 16u * 1024u * 1024u);
+
+        // Insert > 5,000 entries and > 1 MiB of unique string bytes without overflow.
+        const std::string pad(256u, 'a');
+        for (uint32_t i = 0; i < 5200u; ++i) {
+            bool ov = false;
+            std::string owner = "Lpkg/C" + std::to_string(i) + "_" + pad + ";";
+            auto id = table.intern_method(owner, "m" + std::to_string(i), "()V", 0u, &ov);
+            assert(id.has_value() && *id == i);
+            assert(!ov);
+        }
+        assert(backing.dict_hdr->entry_count.load(std::memory_order_acquire) == 5200u);
+        assert(backing.dict_hdr->string_bytes_used.load(std::memory_order_acquire) > kMaxDictStringBytes);
+        assert(backing.dict_hdr->dict_entry_overflow_count.load(std::memory_order_acquire) == 0u);
+        assert(backing.dict_hdr->dict_string_overflow_count.load(std::memory_order_acquire) == 0u);
+    }
+
+    ::munmap(mapping, kShmTotalBytesV4);
 }
 
 void test_bootstrap_path_and_atomic_write() {
@@ -858,6 +917,14 @@ void test_jdk_dynsym_symbols(const std::string& jdk_lib_dir) {
         "Java_java_io_FileInputStream_open0",
         "Java_java_io_FileOutputStream_open0",
         "Java_java_io_RandomAccessFile_open0",
+        "Java_java_io_RandomAccessFile_setLength0",
+        "Java_java_io_UnixFileSystem_createFileExclusively0",
+        "Java_java_io_UnixFileSystem_delete0",
+        "Java_java_io_UnixFileSystem_createDirectory0",
+        "Java_java_io_UnixFileSystem_rename0",
+        "Java_java_io_UnixFileSystem_setPermission0",
+        "Java_java_io_UnixFileSystem_setLastModifiedTime0",
+        "Java_java_io_UnixFileSystem_setReadOnly0",
     };
     const std::vector<std::string_view> libnio_syms{
         "Java_sun_nio_fs_UnixNativeDispatcher_open0",
@@ -869,10 +936,22 @@ void test_jdk_dynsym_symbols(const std::string& jdk_lib_dir) {
         "Java_sun_nio_fs_UnixNativeDispatcher_rename0",
         "Java_sun_nio_fs_UnixNativeDispatcher_renameat0",
         "Java_sun_nio_fs_UnixNativeDispatcher_chmod0",
+        "Java_sun_nio_fs_UnixNativeDispatcher_link0",
+        "Java_sun_nio_fs_UnixNativeDispatcher_symlink0",
+        "Java_sun_nio_fs_UnixNativeDispatcher_chown0",
+        "Java_sun_nio_fs_UnixNativeDispatcher_lchown0",
+        "Java_sun_nio_fs_UnixNativeDispatcher_fchown0",
+        "Java_sun_nio_fs_UnixNativeDispatcher_fchmod0",
+        "Java_sun_nio_fs_UnixNativeDispatcher_fchmodat0",
+        "Java_sun_nio_fs_UnixNativeDispatcher_futimens0",
+        "Java_sun_nio_fs_UnixNativeDispatcher_utimensat0",
+        "Java_sun_nio_ch_UnixFileDispatcherImpl_truncate0",
         "Java_sun_nio_ch_Net_connect0",
         "Java_sun_nio_ch_Net_bind0",
+        "Java_sun_nio_ch_Net_socket0",
         "Java_sun_nio_ch_UnixDomainSockets_connect0",
         "Java_sun_nio_ch_UnixDomainSockets_bind0",
+        "Java_sun_nio_ch_UnixDomainSockets_socket0",
     };
     assert(check_elf_dynsym(jdk_lib_dir + "/libjava.so", libjava_syms));
     assert(check_elf_dynsym(jdk_lib_dir + "/libnio.so", libnio_syms));
@@ -889,6 +968,7 @@ int main(int argc, char** argv) {
     test_virtual_thread_flag();
     test_seqlock_concurrent_no_torn_reads();
     test_dictionary_dedup_and_bounds();
+    test_abi4_memfd_large_dict_and_interning();
     test_bootstrap_path_and_atomic_write();
     test_nested_slot_scope_save_restore_2_and_3_levels();
     test_nested_generation_bump_and_invalidation_latch_and_shutdown();

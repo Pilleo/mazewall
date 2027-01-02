@@ -2,7 +2,9 @@ package dev.mazewall.platform.engine
 
 import dev.mazewall.ffi.memory.ManagedSegment
 import dev.mazewall.ffi.memory.NativeArena
+import dev.mazewall.ffi.memory.SharedSegment
 import dev.mazewall.ffi.memory.asReadOnlyByteBuffer
+import dev.mazewall.ffi.memory.native
 import dev.mazewall.platform.engine.LinuxNative.SyscallResult
 import dev.mazewall.platform.fd.FdOwnership
 import dev.mazewall.platform.fd.FdState
@@ -75,33 +77,42 @@ public class NativeMapping(
     @Synchronized
     public fun asReadOnlyByteBuffer(): ByteBuffer {
         require(length in 0L..Int.MAX_VALUE.toLong()) { "Mapping length $length exceeds ByteBuffer limit" }
-        val segment =
-            when (val current = state) {
-                is MappingState.Viewing -> current.segment
-                MappingState.Open -> {
-                    // SUPPRESSION-RATIONALE: [cleanup-boundary] Owned by MappingState.Viewing and closed in NativeMapping.close() (or finally on init failure).
-                    @Suppress("MissingUseCall")
-                    val arena = NativeArena.ofShared()
-                    var committed = false
-                    try {
-                        val created = ManagedSegment.ofAddress(address, length, arena)
+        return getOrCreateViewingSegment().asReadOnlyByteBuffer()
+    }
 
-                        // SUPPRESSION-RATIONALE: [cleanup-boundary] Stored in `state` and closed deterministically in NativeMapping.close().
-                        @Suppress("MissingUseCall")
-                        val viewing = MappingState.Viewing(arena, created)
-                        state = viewing
-                        committed = true
-                        created
-                    } finally {
-                        if (!committed) {
-                            arena.close()
-                        }
+    /**
+     * Returns a read-only [ManagedSegment] view bound to the closeable shared [NativeArena] owned
+     * by this mapping. [close] closes that arena before calling `munmap(2)` so subsequent segment
+     * reads throw [IllegalStateException] instead of dereferencing unmapped memory.
+     */
+    @Synchronized
+    public fun asReadOnlySegment(): ManagedSegment = SharedSegment(getOrCreateViewingSegment().native.asReadOnly())
+
+    private fun getOrCreateViewingSegment(): ManagedSegment =
+        when (val current = state) {
+            is MappingState.Viewing -> current.segment
+            MappingState.Open -> {
+                // SUPPRESSION-RATIONALE: [cleanup-boundary] Owned by MappingState.Viewing and closed in NativeMapping.close() (or finally on init failure).
+                @Suppress("MissingUseCall")
+                val arena = NativeArena.ofShared()
+                var committed = false
+                try {
+                    val created = ManagedSegment.ofAddress(address, length, arena)
+
+                    // SUPPRESSION-RATIONALE: [cleanup-boundary] Stored in `state` and closed deterministically in NativeMapping.close().
+                    @Suppress("MissingUseCall")
+                    val viewing = MappingState.Viewing(arena, created)
+                    state = viewing
+                    committed = true
+                    created
+                } finally {
+                    if (!committed) {
+                        arena.close()
                     }
                 }
-                is MappingState.Closing, MappingState.ClosingReady, MappingState.Unmapped -> error("NativeMapping is closed")
             }
-        return segment.asReadOnlyByteBuffer()
-    }
+            is MappingState.Closing, MappingState.ClosingReady, MappingState.Unmapped -> error("NativeMapping is closed")
+        }
 
     @Synchronized
     override fun close() {

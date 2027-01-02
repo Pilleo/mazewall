@@ -213,6 +213,11 @@ public fun ManagedSegment.writeIntRelease(
 }
 
 @MazewallInternal
+public fun memoryLoadLoadFence() {
+    VarHandle.loadLoadFence()
+}
+
+@MazewallInternal
 public fun ManagedSegment.fill(value: Byte) {
     this.native.fill(value)
 }
