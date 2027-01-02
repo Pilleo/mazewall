@@ -90,9 +90,11 @@ on existing and future threads. The filter is irreversible. Abort startup if
 installation throws. The filter leaves authorized file and network access,
 already-running child processes, and open descriptors in place. See the
 [Enforcer guide](enforcer/README.md#process-wide-lockdown-at-startup) and
-[threat model](docs/architecture/security-model.md). Inside Kubernetes or hardened
-container runtimes, `RuntimeDefault` may block nested `seccomp`/`landlock_*` setup;
-use an explicit `Localhost` seccomp profile permitting them (see [threat model](docs/architecture/security-model.md)).
+[threat model](docs/architecture/security-model.md). Modern Docker, `containerd >= 1.6`,
+and CRI-O/Podman default seccomp profiles permit `seccomp`, `landlock_*`, and
+`close_range`; an explicit `Localhost` seccomp profile is needed only on older
+runtimes (`containerd < 1.6`/`< 1.5`) or hardened/custom profiles that restrict
+them (see [threat model](docs/architecture/security-model.md)).
 
 ## Quickstart: Confine an external subprocess (`MazewallProcess`, experimental)
 
@@ -155,7 +157,7 @@ Try it end-to-end with:
 | **Tier 1 `ProcessLockdown.Preset.MAZEWALL` mutual exclusion** | Fails closed once any Mazewall Seccomp filter is installed on the host JVM (`ContainmentChildLaunch.requireUnfiltered`). |
 | **No `prlimit64` / `setrlimit` resource quotas** | Linux `rlimits` share/affect same-UID state (`RLIMIT_NPROC`) or break runtimes (`RLIMIT_AS`); use outer container/VM limits or delegated cgroup v2. |
 | **L4 port rules only (no L7 SSRF filtering)** | `AllowTcpConnect(ports)` filters TCP ports on Landlock ABI v4+ (Linux 6.7+) and blocks UDP DNS. It does not inspect hostnames or IPs (localhost/IMDS); pair `DenyAll` or an external egress proxy for L7 control. |
-| **Linux / glibc / static `PT_INTERP` bounds** | Linux `x86_64` qualified; `STRICT` requires `glibc >= 2.34` (`posix_spawn_file_actions_addclosefrom_np`) and outer container profiles allowing `close_range`. `#!` shebang scripts are rejected. |
+| **Linux / glibc / static `PT_INTERP` bounds** | Linux `x86_64` qualified; `STRICT` requires `glibc >= 2.34` (`posix_spawn_file_actions_addclosefrom_np`) and outer container profiles allowing `close_range`. `#!` shebang scripts are rejected. Granting `LANDLOCK_ACCESS_FS_EXECUTE` to `PT_INTERP` (`ld-linux`) blocks direct `/bin/sh` `execve`, but user-space `ld-linux` (`openat` + `mmap PROT_EXEC`) / `dlopen` can still load readable `0644` ELFs inside allowed paths (and a confined `java` binary can re-exec unless `denyChildProcessFork(true)` is enabled). |
 | **Threat scope (OS vs. application layer)** | Enforces OS syscall/VFS blast-radius bounds, not prompt injection, RAG/cache leaks, or authorized API misuse. See [AI agent threat coverage](docs/internals/research/ai-agent-threat-coverage-and-strategy.md). |
 
 ## Quickstart: Profile a workload in tests

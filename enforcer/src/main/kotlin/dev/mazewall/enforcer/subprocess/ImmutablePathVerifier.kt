@@ -211,7 +211,7 @@ internal object ImmutablePathVerifier {
         val gid = (attrs.getValue("gid") as Number).toInt()
         when {
             uid in identity.uids ->
-                rejectMutable("Path component is owned by host UID ($uid) and mutable across NO_EXEC_HOTSPOT: $component")
+                rejectMutable("Path component is owned by host UID ($uid) and mutable across ProcessLockdown.Preset.MAZEWALL: $component")
             (mode and WORLD_WRITE_BIT) != 0 ->
                 rejectMutable("Path component is world-writable: $component")
             (mode and GROUP_WRITE_BIT) != 0 && gid in identity.gids ->

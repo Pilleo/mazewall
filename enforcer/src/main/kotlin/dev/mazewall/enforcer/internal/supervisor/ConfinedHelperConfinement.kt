@@ -13,8 +13,8 @@ import dev.mazewall.ffi.memory.NativeArena
 import dev.mazewall.landlock.Landlock
 import dev.mazewall.landlock.LandlockAbiProfile
 import dev.mazewall.landlock.LandlockApplier
-import dev.mazewall.landlock.LandlockFdOutcome
-import dev.mazewall.landlock.LandlockRestrictOutcome
+import dev.mazewall.landlock.LandlockApplyResult
+import dev.mazewall.landlock.LandlockPlan
 import dev.mazewall.landlock.LandlockRuleset
 import dev.mazewall.landlock.RulesetState
 import dev.mazewall.platform.engine.NativeEngine
@@ -76,43 +76,44 @@ internal class ConfinedHelperConfinement(
         }
         // Resolve the exact reopen/metadata/health path while all proc observations are still permitted.
         health(manifest)
-        NativeArena.ofConfined().use { arena ->
-            with(arena) {
-                val ruleset = when (val created = LandlockApplier.createRuleset(profile, profile.fullFsAccessMask(), native = native)) {
-                    is LandlockFdOutcome.Ok -> created.fd
-                    is LandlockFdOutcome.Err -> throw ConfinedHelperRejection(ConfinedRejectReason.Permission, created.errno)
-                }
-                SupervisorOwnedFd(ruleset, native.fileSystem).retireAfter {
-                    val rules = LandlockRuleset<RulesetState.Building>(ruleset, native)
+        val plan =
+            LandlockPlan(
+                profile = profile,
+                handledFs = profile.fullFsAccessMask(),
+                processWide = true,
+                description = "confined helper Landlock",
+            )
+        // Owner watching uses pidfd_open + epoll/poll (zero /proc/<ppid>/stat reads),
+        // so LANDLOCK_RESTRICT_SELF_TSYNC is required and enforced process-wide (ABI v8+).
+        when (
+            val applied =
+                LandlockApplier.apply(plan, native, Platform.FallbackBehavior.FAIL) { rules ->
                     addRules(rules, manifest)
                     observations.requireRuntimeInventory(
                         manifest,
-                        roots.map { owner -> owner.handle.value }.toSet() + setOf(proc.descriptor.value, channelFd, ruleset.value) + extraAllowedFds,
+                        roots.map { owner -> owner.handle.value }.toSet() + setOf(proc.descriptor.value, channelFd, rules.fd.value) + extraAllowedFds,
                         native,
                     )
                     recheckAncestry()
                     deadline.remainingNanos(ConfinedDeadline.now(native))
-                    // Owner watching uses pidfd_open + epoll/poll (zero /proc/<ppid>/stat reads),
-                    // so LANDLOCK_RESTRICT_SELF_TSYNC is required and enforced process-wide (ABI v8+).
-                    when (val installed = LandlockApplier.enforce(rules, profile, processWide = true)) {
-                        is LandlockRestrictOutcome.Ok -> Unit
-                        is LandlockRestrictOutcome.Err -> throw ConfinedHelperRejection(ConfinedRejectReason.Permission, installed.errno)
-                    }
-                    // Lock PR_SET_DUMPABLE=0 strictly after recheckAncestry() so mutual /proc/<pid>/task/<tid>/ns/*
-                    // observation never hits EACCES, then seal all sibling threads via TSYNC Seccomp + attestation.
-                    DaemonSecurityAttestation.lockAndInstall(
-                        engine = native,
-                        arch = Arch.current(),
-                        role = UserNotifDaemonRole.SocketHelperConfined,
-                        hostTargetPid = hostTarget?.tgid,
-                        hostTargetPgid = hostTarget?.pgid,
-                        installReadOnlyLandlock = false,
-                        lockNonDumpable = true,
-                        verifyProcTaskStatus = false,
-                    )
                 }
-            }
+        ) {
+            is LandlockApplyResult.Applied -> Unit
+            is LandlockApplyResult.Bypassed -> throw ConfinedHelperRejection(ConfinedRejectReason.Permission, null)
+            is LandlockApplyResult.Rejected -> throw ConfinedHelperRejection(ConfinedRejectReason.Permission, applied.errno)
         }
+        // Lock PR_SET_DUMPABLE=0 strictly after recheckAncestry() so mutual /proc/<pid>/task/<tid>/ns/*
+        // observation never hits EACCES, then seal all sibling threads via TSYNC Seccomp + attestation.
+        DaemonSecurityAttestation.lockAndInstall(
+            engine = native,
+            arch = Arch.current(),
+            role = UserNotifDaemonRole.SocketHelperConfined,
+            hostTargetPid = hostTarget?.tgid,
+            hostTargetPgid = hostTarget?.pgid,
+            installReadOnlyLandlock = false,
+            lockNonDumpable = true,
+            verifyProcTaskStatus = false,
+        )
         health(manifest)
         deadline.remainingNanos(ConfinedDeadline.now(native))
         sealed = true

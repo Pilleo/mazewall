@@ -2,7 +2,8 @@ package dev.mazewall.seccomp
 
 import dev.mazewall.ffi.enforcer.ScopedBpfProgram
 import dev.mazewall.enforcer.state.ContainmentRegistryEffect
-import dev.mazewall.enforcer.state.ContainmentRegistryEffectInterpreter
+import dev.mazewall.enforcer.state.ContainmentStateRegistry
+import dev.mazewall.enforcer.state.InstallationMachine
 import dev.mazewall.enforcer.diagnostics.requirePlatformThread
 
 import dev.mazewall.platform.engine.LinuxNative
@@ -127,23 +128,27 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
             Class.forName(cls.name)
         }
 
-        updateState(SeccompInstallationState.Uninitialized, useTsync)
+        var currentPhase: InstallationMachine.Phase = InstallationMachine.Phase.Uninitialized
         ResourceRetirement.runWithFailureRollback(
             action = {
                 ScopedBpfProgram.withProgram(policy.program, native) { program ->
                     val built = SeccompInstallationState.FilterBuilt(program)
+                    currentPhase = advancePhase(currentPhase, InstallationMachine.Event.BuildFilter)
                     updateState(built, useTsync)
                     val locked = built.lockPrivileges(native, isLinux)
+                    currentPhase = advancePhase(currentPhase, InstallationMachine.Event.LockPrivileges)
                     updateState(locked, useTsync)
                     val applied = locked.applyFilter(arch, mode, native)
                     onApplied()
+                    currentPhase = advancePhase(currentPhase, InstallationMachine.Event.ApplyFilter)
                     updateState(applied, useTsync)
                     val verified = applied.verify(policy.definition, native)
+                    currentPhase = advancePhase(currentPhase, InstallationMachine.Event.Verify)
                     updateState(verified, useTsync)
                 }
             },
             rollback = { failure ->
-                val stepName = getStepName()
+                val stepName = InstallationMachine.stepNameForFailure(currentPhase)
                 if (failure is Error) {
                     logger.log(
                         Level.SEVERE,
@@ -181,22 +186,20 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
         installInternal(policy, mode, native, isLinux, arch, onApplied, isSubstrateVm)
     }
 
-    private fun getStepName(): String {
-        return when (ContainerState.resolveCurrentState().engineState) {
-            is SeccompInstallationState.PrivilegesLocked -> "installFilter"
-            is SeccompInstallationState.SystemCallApplied -> "verifyInstallation"
-            is SeccompInstallationState.FallbackPrctlApplied -> "verifyInstallation"
-            is SeccompInstallationState.FilterBuilt -> "setNoNewPrivs"
-            is SeccompInstallationState.Uninitialized -> "buildFilter"
-            is SeccompInstallationState.Verified -> "verified"
-            is SeccompInstallationState.Failed -> "failed"
+    private fun advancePhase(
+        current: InstallationMachine.Phase,
+        event: InstallationMachine.Event,
+    ): InstallationMachine.Phase =
+        when (val result = InstallationMachine.transition(current, event)) {
+            is InstallationMachine.Transition.Allowed -> result.next
+            is InstallationMachine.Transition.Rejected ->
+                error(result.reason)
         }
-    }
 
     private fun getErrno(e: Throwable): Int = (e as? NativeSyscallException)?.errno ?: -1
 
     private fun updateState(next: SeccompInstallationState, useTsync: Boolean) {
-        ContainmentRegistryEffectInterpreter.apply(
+        ContainmentStateRegistry.apply(
             ContainmentRegistryEffect.EngineStateUpdated(processWide = useTsync, state = next),
         )
     }

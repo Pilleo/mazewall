@@ -1,12 +1,13 @@
 package dev.mazewall.enforcer.internal.supervisor
 
+import dev.mazewall.platform.process.ProcStatParser
+import dev.mazewall.platform.process.ProcStatResult
+
 /**
  * Procfs inspection helpers extracted from [SupervisorSessionHandler] (issue-20260823-171956,
  * slice 1 of the decomposition). Pure /proc reading with conservative fallbacks; no engine state.
  */
 internal object ProcFsInspector {
-    private const val PPID_FIELD_AFTER_COMM = 1
-
     internal sealed interface PidObservation {
         data class Observed(
             val value: Int,
@@ -42,13 +43,12 @@ internal object ProcFsInspector {
         }
     }
 
-    internal fun parsePpid(content: String): PidObservation {
-        val close = content.lastIndexOf(')')
-        if (close < 0) return PidObservation.Malformed
-        val parts = content.substring(close + 1).trim().split(Regex("\\s+"))
-        val ppid = parts.getOrNull(PPID_FIELD_AFTER_COMM)?.toIntOrNull() ?: return PidObservation.Malformed
-        return PidObservation.Observed(ppid)
-    }
+    internal fun parsePpid(content: String): PidObservation =
+        when (val result = ProcStatParser.parse(content)) {
+            is ProcStatResult.Parsed -> PidObservation.Observed(result.ppid)
+            ProcStatResult.Unavailable -> PidObservation.Unavailable
+            ProcStatResult.Malformed -> PidObservation.Malformed
+        }
 
     private fun readStatusLine(
         tid: Int,

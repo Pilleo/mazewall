@@ -62,13 +62,25 @@ public object ContainmentStateRegistry {
      */
     public var processState: ContainerState
         get() = processStateRef.get()
-        set(value) = processStateRef.set(value)
+        internal set(value) = processStateRef.set(value)
 
     /**
      * Atomically updates the global security state.
      */
     public fun updateProcessState(block: (ContainerState) -> ContainerState) {
         processStateRef.updateAndGet { block(it) }
+    }
+
+    /** Applies a [ContainmentRegistryEffect] monotonically to process or thread state. */
+    internal fun apply(effect: ContainmentRegistryEffect) {
+        ContainmentRegistryEffectInterpreter.apply(effect)
+    }
+
+    /** Resets process and calling-thread registry state for test isolation only. */
+    @MazewallInternal
+    public fun resetForTesting() {
+        processState = ContainerState()
+        threadState = ContainerState()
     }
 
     // -------------------------------------------------------------------------
@@ -95,7 +107,7 @@ public object ContainmentStateRegistry {
      */
     public var threadState: ContainerState
         get() = threadHolder.state
-        set(value) {
+        internal set(value) {
             val h = threadHolder
             h.state = value
             h.cachedMergedState = null

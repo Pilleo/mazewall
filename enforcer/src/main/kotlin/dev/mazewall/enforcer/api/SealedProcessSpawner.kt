@@ -9,7 +9,7 @@ import java.nio.file.Path
 
 /**
  * Opt-in pre-lockdown binary-catalog spawner for [MazewallProcess] workloads on host JVMs locked
- * down with [ProcessLockdown.install] (`NO_EXEC_HOTSPOT`).
+ * down with [ProcessLockdown.install] (`ProcessLockdown.Preset.MAZEWALL`).
  *
  * Must be opened **before** [ProcessLockdown.install]; concurrent/subsequent lockdown snapshots
  * record `spawnerChannelOpen = true` on [ProcessLockdown.Installation]. Because an attacker with

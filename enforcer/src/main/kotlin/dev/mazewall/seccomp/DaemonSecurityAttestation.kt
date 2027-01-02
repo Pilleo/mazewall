@@ -1,19 +1,19 @@
 package dev.mazewall.seccomp
 
+import dev.mazewall.enforcer.api.Platform
 import dev.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import dev.mazewall.ffi.NativeConstants
 import dev.mazewall.ffi.memory.NativeArena
 import dev.mazewall.landlock.Landlock
 import dev.mazewall.landlock.LandlockAbiProfile
 import dev.mazewall.landlock.LandlockApplier
-import dev.mazewall.landlock.LandlockFdOutcome
-import dev.mazewall.landlock.LandlockRestrictOutcome
+import dev.mazewall.landlock.LandlockApplyResult
+import dev.mazewall.landlock.LandlockPlan
 import dev.mazewall.landlock.LandlockRuleset
 import dev.mazewall.landlock.RulesetState
 import dev.mazewall.platform.engine.LinuxNative
 import dev.mazewall.platform.engine.NativeEngine
 import dev.mazewall.platform.engine.getFdOrThrow
-import dev.mazewall.platform.fd.FileDescriptor
 import dev.mazewall.platform.fd.FileDescriptorRole
 import dev.mazewall.platform.fd.use
 import dev.mazewall.platform.lifecycle.MazewallInternal
@@ -101,52 +101,55 @@ public object DaemonSecurityAttestation {
     ) {
         val profile = LandlockAbiProfile(abi)
         require(profile.isSupported) { "Landlock ABI must be >= ${LandlockAbiProfile.ABI_MIN} (got $abi)" }
-        NativeArena.ofConfined().use { arena ->
-            with(arena) {
-                val rulesetFd =
-                    when (val created = LandlockApplier.createRuleset(profile, profile.fullFsAccessMask(), native = engine)) {
-                        is LandlockFdOutcome.Ok -> created.fd
-                        is LandlockFdOutcome.Err -> error("Daemon read-only landlock_create_ruleset failed (errno=${created.errno})")
-                    }
-                rulesetFd.use(engine.fileSystem) { ruleset ->
-                    val rootFd =
-                        engine.fileSystem
-                            .open(
-                                arena.allocateFrom("/"),
-                                OpenFlags(NativeConstants.O_PATH or NativeConstants.O_CLOEXEC),
-                            ).getFdOrThrow("open(/) for daemon read-only Landlock", FileDescriptorRole.OPath)
-                    rootFd.use(engine.fileSystem) { root ->
-                        enforceReadOnlyRoot(engine, ruleset, root, profile)
-                    }
-                }
-            }
-        }
-    }
-
-    context(arena: NativeArena)
-    private fun enforceReadOnlyRoot(
-        engine: NativeEngine,
-        ruleset: FileDescriptor<FileDescriptorRole.Ruleset, dev.mazewall.platform.fd.FdState.Open, dev.mazewall.platform.fd.FdOwnership.Owned>,
-        root: FileDescriptor<FileDescriptorRole.OPath, dev.mazewall.platform.fd.FdState.Open, dev.mazewall.platform.fd.FdOwnership.Owned>,
-        profile: LandlockAbiProfile,
-    ) {
-        val rules = LandlockRuleset<RulesetState.Building>(ruleset, engine)
-        val readOnly = profile.readOnlyMask(directory = true)
-        when (val added = Landlock.addRuleToRuleset(rules, root, readOnly)) {
-            Landlock.AddRuleResult.Success -> Unit
-            is Landlock.AddRuleResult.Error ->
-                error("Daemon read-only landlock_add_rule(/) failed (errno=${added.errno})")
-        }
         if (!profile.supportsTsync) {
             throw UnsupportedKernelFeatureException(
                 "Daemon read-only Landlock requires ABI v${LandlockAbiProfile.ABI_TSYNC} (LANDLOCK_RESTRICT_SELF_TSYNC); " +
                     "kernel supports ABI v${profile.abi}.",
             )
         }
-        when (val enforced = LandlockApplier.enforce(rules, profile, processWide = true)) {
-            is LandlockRestrictOutcome.Ok -> Unit
-            is LandlockRestrictOutcome.Err ->
-                error("Daemon read-only landlock_restrict_self failed (errno=${enforced.errno})")
+        val plan =
+            LandlockPlan(
+                profile = profile,
+                handledFs = profile.fullFsAccessMask(),
+                processWide = true,
+                description = "daemon read-only Landlock",
+            )
+        when (
+            val result =
+                LandlockApplier.apply(plan, engine, Platform.FallbackBehavior.FAIL) { rules ->
+                    addReadOnlyRootRule(engine, rules, profile)
+                }
+        ) {
+            is LandlockApplyResult.Applied -> Unit
+            is LandlockApplyResult.Bypassed -> error("Unexpected bypass for daemon read-only Landlock")
+            is LandlockApplyResult.Rejected -> {
+                if (result.unsupportedFeature) {
+                    throw UnsupportedKernelFeatureException(result.reason)
+                }
+                error("Daemon read-only Landlock failed: ${result.reason}")
+            }
+        }
+    }
+
+    context(arena: NativeArena)
+    private fun addReadOnlyRootRule(
+        engine: NativeEngine,
+        rules: LandlockRuleset<RulesetState.Building>,
+        profile: LandlockAbiProfile,
+    ) {
+        val rootFd =
+            engine.fileSystem
+                .open(
+                    arena.allocateFrom("/"),
+                    OpenFlags(NativeConstants.O_PATH or NativeConstants.O_CLOEXEC),
+                ).getFdOrThrow("open(/) for daemon read-only Landlock", FileDescriptorRole.OPath)
+        rootFd.use(engine.fileSystem) { root ->
+            val readOnly = profile.readOnlyMask(directory = true)
+            when (val added = Landlock.addRuleToRuleset(rules, root, readOnly)) {
+                Landlock.AddRuleResult.Success -> Unit
+                is Landlock.AddRuleResult.Error ->
+                    error("Daemon read-only landlock_add_rule(/) failed (errno=${added.errno})")
+            }
         }
     }
 
