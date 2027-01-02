@@ -33,6 +33,7 @@ internal class RtaPassRunner(
     private val dispatchRootVirtually: Boolean = false,
     private val excludeRootDispatchOwners: Set<String> = emptySet(),
 ) {
+    private val resilienceScanner: ResilienceBytecodeScanner? = ctx.resilienceScanner
     private val callEdgeCalleeFilter: ((MethodSignature) -> Boolean)? = ctx.callEdgeCalleeFilter
 
     internal fun shouldRecordCallEdge(callee: MethodSignature): Boolean = recordGraphDetails && (callEdgeCalleeFilter == null || callEdgeCalleeFilter.invoke(callee))
@@ -415,6 +416,9 @@ internal class RtaPassRunner(
                 model.code().orElse(null)
             } ?: return
         val elements = code.elementList()
+        if (!steadyStateNativeOnly && resilienceScanner != null) {
+            resilienceScanner.scanMethod(sig, model, elements, hierarchy)
+        }
         val cursor = MethodLocationCursor()
         currentCursor = cursor
         currentMethod = sig

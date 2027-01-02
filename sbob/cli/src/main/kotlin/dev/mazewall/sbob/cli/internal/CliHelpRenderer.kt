@@ -338,6 +338,24 @@ Exit codes:
                     flags = listOf("--output-json <file>  Write benchmark JSON report to file"),
                     examples = listOf("sbob benchmark-graalvm --jar app.jar --output-json bench.json"),
                 ),
+            "resilience-inventory" to
+                CommandHelp(
+                    usage =
+                        "sbob resilience-inventory (--target <jar|dir> | --jar <path> | --extracted-root <dir> | " +
+                            "--classpath-dir <dir>) [--format json|text] [--output <file>]",
+                    summary = "Emit an advisory-only static resilience inventory (policyEligibility=false).",
+                    usesSharedGeneratorOptions = true,
+                    flags =
+                        listOf(
+                            "--target <path>    JAR archive or classpath directory to scan",
+                            "--format json|text Output format (default: json)",
+                            "--output <file>    Write inventory report to file",
+                        ),
+                    examples =
+                        listOf(
+                            "sbob resilience-inventory --target build/libs/app.jar --output build/resilience.json",
+                        ),
+                ),
             "print-jlink" to
                 CommandHelp(
                     usage = "sbob print-jlink (--jar <path> | --sbob-jvm <file>) [--jlink-output <dir>]",
@@ -404,6 +422,7 @@ Exit codes:
             appendLine("  verify-digest      (--jar <path> | --extracted-root <dir> [--require-readonly-mount] |")
             appendLine("                     --classpath-dir <dir> [--require-readonly-mount] | --native-binary <elf> [--detached-seal <file>])")
             appendLine("  benchmark-graalvm  (--jar <path> | --extracted-root <dir> | --classpath-dir <dir> | --classes-dir <dir> [--dependency-jar <jar>] --entry-class <cls>) [--output-json <file>]")
+            appendLine("  resilience-inventory (--target <jar|dir> | --jar <path> | --extracted-root <dir> | --classpath-dir <dir>) [--format json|text] [--output <file>]")
             appendLine("  print-jlink        (--jar <path> | --sbob-jvm <file>) [--jlink-output <dir>]")
             appendLine()
             append(EXIT_CODES_BLOCK.trimIndent())

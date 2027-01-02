@@ -112,6 +112,7 @@ internal object RtaCallGraphEngine {
         logging: LoggingConfigAnalyzer.LoggingAnalysisResult,
         waivers: SbobWaivers,
         librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries = LibraryCapabilityResolver.ResolvedLibrarySummaries.EMPTY,
+        resilienceScanner: ResilienceBytecodeScanner? = null,
     ): AnalysisOutcome {
         val snapshot = universe as? SnapshotUniverse
         val hierarchy = HierarchyIndex(universe, jdkIndex)
@@ -140,9 +141,11 @@ internal object RtaCallGraphEngine {
                 reflectiveLookupWrappers = appGraph.reflectiveLookupWrappers,
                 classToLibraryJar = snapshot?.classToLibraryJar.orEmpty(),
                 libraryOriginsByJar = snapshot?.libraryOriginsByJar.orEmpty(),
+                resilienceScanner = resilienceScanner,
             )
 
         val phaseARoots = UniversalEntrypointExtractor.collectPhaseARoots(appGraph, logging, hierarchy)
+        resilienceScanner?.reset()
         val passA =
             RtaPassRunner(
                 ctx,

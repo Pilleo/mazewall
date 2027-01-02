@@ -57,6 +57,7 @@ internal data class RtaPassContext(
     val libraryOriginsByJar: Map<String, LibraryJarOrigin> = emptyMap(),
     val sinkCatalog: SinkCatalogTable = SinkCatalog.DEFAULT,
     val callEdgeCalleeFilter: ((MethodSignature) -> Boolean)? = null,
+    val resilienceScanner: ResilienceBytecodeScanner? = null,
 )
 
 internal data class RtaPassOutput(
