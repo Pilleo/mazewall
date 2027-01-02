@@ -16,8 +16,13 @@ internal object BlindSpotRules {
     private const val MAP_SHARED = 0x1
     private const val MAP_ANONYMOUS = 0x20
 
-    private val JAVA_HOME_PREFIX: String? =
-        System.getProperty("java.home")?.takeIf { it.isNotBlank() }?.let { if (it.endsWith('/')) it else "$it/" }
+    private val SYSTEM_LIBRARY_PREFIXES: List<String> =
+        listOf(
+            "/lib/",
+            "/lib64/",
+            "/usr/lib/",
+            "/usr/lib64/",
+        )
 
     fun fdArgFor(
         syscall: Syscall,
@@ -70,7 +75,35 @@ internal object BlindSpotRules {
                     "'..' traversal in '$path'"
                 }
             !FdDescriptorTable.isUnderDirectoryRoot(path, javaHomeRoots) -> "outside java.home: $path"
+            AllowedWritePathGuard.escapesAllowedPrefixes(path, javaHomeRoots, followLeaf = true) ->
+                "symlink escapes java.home: $path"
             else -> null
+        }
+
+    fun classifyMmap(
+        path: String?,
+        flags: Int,
+        prot: Int,
+        allowIoUring: Boolean = false,
+        javaHomeRoots: List<String> = JavaHomeRoots.roots(),
+    ): MmapDisposition =
+        when {
+            (flags and MAP_ANONYMOUS) != 0 -> MmapDisposition.Exempt
+            allowIoUring && path != null && ZeroCopySyscallInspector.isIoUringTarget(path) -> MmapDisposition.Exempt
+            isSharedWriteMmap(flags, prot) ->
+                if (path != null && path.startsWith("/tmp/hsperfdata_")) {
+                    MmapDisposition.Exempt
+                } else {
+                    MmapDisposition.ForbiddenSharedWrite("shared writable file-backed mmap(2) on ${path ?: "<unreadable-path>"}")
+                }
+            (prot and PROT_EXEC) != 0 -> {
+                val reason = executableMmapViolationReason(path, javaHomeRoots)
+                if (reason == null) MmapDisposition.Exempt else MmapDisposition.ForbiddenExecutable(reason)
+            }
+            path == null -> MmapDisposition.RequireAllowedPath("unreadable path operand")
+            path.startsWith("/tmp/hsperfdata_") -> MmapDisposition.Exempt
+            isReadOnlyRuntimeMapping(path, javaHomeRoots) -> MmapDisposition.Exempt
+            else -> MmapDisposition.RequireAllowedPath("file-backed mmap(2) on $path")
         }
 
     fun isExemptMmap(
@@ -78,24 +111,29 @@ internal object BlindSpotRules {
         flags: Int,
         prot: Int,
         allowIoUring: Boolean = false,
-    ): Boolean {
-        if ((flags and MAP_ANONYMOUS) != 0) return true
-        if (allowIoUring && path != null && ZeroCopySyscallInspector.isIoUringTarget(path)) return true
-        val sharedWrite = isSharedWriteMmap(flags, prot)
-        return when {
-            sharedWrite -> path != null && path.startsWith("/tmp/hsperfdata_")
-            (prot and PROT_EXEC) != 0 -> true
-            path == null -> false
-            path.startsWith("/tmp/hsperfdata_") -> true
-            else -> isReadOnlyRuntimeMapping(path)
+        javaHomeRoots: List<String> = JavaHomeRoots.roots(),
+    ): Boolean =
+        when (classifyMmap(path, flags, prot, allowIoUring, javaHomeRoots)) {
+            MmapDisposition.Exempt -> true
+            is MmapDisposition.RequireAllowedPath,
+            is MmapDisposition.ForbiddenExecutable,
+            is MmapDisposition.ForbiddenSharedWrite,
+            -> false
         }
-    }
 
-    private fun isReadOnlyRuntimeMapping(path: String): Boolean {
-        val isJavaHome = JAVA_HOME_PREFIX != null && path.startsWith(JAVA_HOME_PREFIX)
-        val isSharedObject = ".." !in path.split('/') && IoBoundaryEffectRules.isSharedLibraryPath(path)
+    private fun isReadOnlyRuntimeMapping(
+        path: String,
+        javaHomeRoots: List<String>,
+    ): Boolean {
+        if (!path.startsWith('/') || ".." in path.split('/')) return false
+        val isJavaHome =
+            FdDescriptorTable.isUnderDirectoryRoot(path, javaHomeRoots) &&
+                !AllowedWritePathGuard.escapesAllowedPrefixes(path, javaHomeRoots, followLeaf = true)
+        val isSystemSharedObject =
+            SYSTEM_LIBRARY_PREFIXES.any { path.startsWith(it) } &&
+                IoBoundaryEffectRules.isSharedLibraryPath(path)
         return isJavaHome ||
-            isSharedObject ||
+            isSystemSharedObject ||
             path == "/etc/ld.so.cache" ||
             path.startsWith("/usr/lib/locale/") ||
             path.startsWith("/usr/share/zoneinfo/")

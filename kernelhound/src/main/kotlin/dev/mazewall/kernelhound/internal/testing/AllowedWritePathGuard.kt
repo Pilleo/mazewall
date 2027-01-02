@@ -15,6 +15,14 @@ import java.nio.file.Path
 
 // @ref: docs/architecture/proposal-testing-profiler.md
 
+internal sealed interface SymlinkFlagPolicy {
+    data object Follow : SymlinkFlagPolicy
+
+    data object NoFollow : SymlinkFlagPolicy
+
+    data object UnknownFailClosed : SymlinkFlagPolicy
+}
+
 internal sealed interface SymlinkProbe {
     data class Link(
         val target: Path,
@@ -38,57 +46,50 @@ internal sealed interface SymlinkProbe {
 internal object AllowedWritePathGuard {
     private const val MAX_SYMLINK_HOPS = 16
     private const val STATX_FLAGS_ARG_INDEX = 2
+    private const val FACCESSAT2_FLAGS_ARG_INDEX = 3
     private const val FCHMODAT2_FLAGS_ARG_INDEX = 3
     private const val FSTATAT_FLAGS_ARG_INDEX = 3
     private const val FCHOWNAT_FLAGS_ARG_INDEX = 4
     private const val LINKAT_FLAGS_ARG_INDEX = 4
+    private const val AT_EACCESS: Int = 0x200
     private const val AT_NO_AUTOMOUNT: Int = 0x800
     private const val AT_STATX_SYNC_TYPE: Int = 0x6000
     internal const val AT_SYMLINK_FOLLOW: Int = 0x400
     private val REPEATED_SLASHES: Regex = Regex("/+")
 
-    private val NON_FOLLOWING_PRIMARY_SYSCALLS: Set<Syscall> =
-        setOf(
-            Syscall.UNLINK,
-            Syscall.UNLINKAT,
-            Syscall.LCHOWN,
-            Syscall.MKDIR,
-            Syscall.MKDIRAT,
-            Syscall.RMDIR,
-            Syscall.RENAME,
-            Syscall.RENAMEAT,
-            Syscall.RENAMEAT2,
-            Syscall.LINK,
-            Syscall.SYMLINK,
-            Syscall.SYMLINKAT,
-        )
-
-    private val ALWAYS_FOLLOWING_PRIMARY_SYSCALLS: Set<Syscall> =
-        setOf(
-            Syscall.CREAT,
-            Syscall.TRUNCATE,
-            Syscall.CHMOD,
-            Syscall.FCHMODAT,
-            Syscall.CHOWN,
-        )
-
-    fun hasAtSymlinkNoFollowFlag(
+    fun symlinkFlagPolicyFor(
         syscall: Syscall,
         args: LongArray,
-    ): Boolean {
+    ): SymlinkFlagPolicy {
         val noFollow = dev.mazewall.ffi.NativeConstants.AT_SYMLINK_NOFOLLOW
         val emptyPath = dev.mazewall.ffi.NativeConstants.AT_EMPTY_PATH
         val (flagIdx, allowedMask) =
             when (syscall) {
+                Syscall.FACCESSAT2 -> FACCESSAT2_FLAGS_ARG_INDEX to (noFollow or AT_EACCESS or emptyPath)
                 Syscall.FCHMODAT2 -> FCHMODAT2_FLAGS_ARG_INDEX to noFollow
                 Syscall.FCHOWNAT -> FCHOWNAT_FLAGS_ARG_INDEX to (noFollow or emptyPath)
                 Syscall.FSTATAT -> FSTATAT_FLAGS_ARG_INDEX to (noFollow or emptyPath or AT_NO_AUTOMOUNT)
                 Syscall.STATX -> STATX_FLAGS_ARG_INDEX to (noFollow or emptyPath or AT_NO_AUTOMOUNT or AT_STATX_SYNC_TYPE)
-                else -> return false
+                else -> return SymlinkFlagPolicy.Follow
             }
         val flags = args.getOrElse(flagIdx) { 0L }.toInt()
-        return (flags and noFollow) != 0 && (flags and allowedMask.inv()) == 0
+        return when {
+            (flags and allowedMask.inv()) != 0 -> SymlinkFlagPolicy.UnknownFailClosed
+            (flags and noFollow) != 0 -> SymlinkFlagPolicy.NoFollow
+            else -> SymlinkFlagPolicy.Follow
+        }
     }
+
+    fun hasAtSymlinkNoFollowFlag(
+        syscall: Syscall,
+        args: LongArray,
+    ): Boolean =
+        when (symlinkFlagPolicyFor(syscall, args)) {
+            SymlinkFlagPolicy.NoFollow -> true
+            SymlinkFlagPolicy.Follow,
+            SymlinkFlagPolicy.UnknownFailClosed,
+            -> false
+        }
 
     fun hasAtSymlinkFollowFlag(
         syscall: Syscall,
@@ -115,6 +116,16 @@ internal object AllowedWritePathGuard {
         obs: IoSyscallObservation,
         arch: Arch,
     ): Boolean =
+        when (primaryLeafSymlinkPolicy(obs, arch)) {
+            SymlinkFlagPolicy.Follow -> true
+            SymlinkFlagPolicy.NoFollow -> false
+            SymlinkFlagPolicy.UnknownFailClosed -> true
+        }
+
+    private fun primaryLeafSymlinkPolicy(
+        obs: IoSyscallObservation,
+        arch: Arch,
+    ): SymlinkFlagPolicy =
         when (obs.syscall) {
             Syscall.OPEN, Syscall.OPENAT, Syscall.OPENAT2 -> {
                 val flags = obs.eventMeta.openFlags
@@ -122,14 +133,37 @@ internal object AllowedWritePathGuard {
                     !obs.eventMeta.openFlagsUnreadable &&
                         flags != null &&
                         OpenFlagBit.NOFOLLOW in DecodedOpenFlags.decode(flags, arch).flags
-                !hasNoFollow
+                if (hasNoFollow) SymlinkFlagPolicy.NoFollow else SymlinkFlagPolicy.Follow
             }
-            in ALWAYS_FOLLOWING_PRIMARY_SYSCALLS -> true
-            Syscall.FCHMODAT2, Syscall.FCHOWNAT, Syscall.FSTATAT, Syscall.STATX ->
-                !obs.eventMeta.effectMeta.hasAtSymlinkNoFollowFlag
-            Syscall.LINKAT -> obs.eventMeta.effectMeta.hasAtSymlinkFollowFlag
-            in NON_FOLLOWING_PRIMARY_SYSCALLS -> false
-            else -> true
+            Syscall.CREAT,
+            Syscall.ACCESS,
+            Syscall.FACCESSAT,
+            Syscall.TRUNCATE,
+            Syscall.CHMOD,
+            Syscall.FCHMODAT,
+            Syscall.CHOWN,
+            -> SymlinkFlagPolicy.Follow
+            Syscall.FACCESSAT2,
+            Syscall.FCHMODAT2,
+            Syscall.FCHOWNAT,
+            Syscall.FSTATAT,
+            Syscall.STATX,
+            -> if (obs.eventMeta.effectMeta.hasAtSymlinkNoFollowFlag) SymlinkFlagPolicy.NoFollow else SymlinkFlagPolicy.Follow
+            Syscall.LINKAT -> if (obs.eventMeta.effectMeta.hasAtSymlinkFollowFlag) SymlinkFlagPolicy.Follow else SymlinkFlagPolicy.NoFollow
+            Syscall.UNLINK,
+            Syscall.UNLINKAT,
+            Syscall.LCHOWN,
+            Syscall.MKDIR,
+            Syscall.MKDIRAT,
+            Syscall.RMDIR,
+            Syscall.RENAME,
+            Syscall.RENAMEAT,
+            Syscall.RENAMEAT2,
+            Syscall.LINK,
+            Syscall.SYMLINK,
+            Syscall.SYMLINKAT,
+            -> SymlinkFlagPolicy.NoFollow
+            else -> SymlinkFlagPolicy.UnknownFailClosed
         }
 
     fun escapesAllowedPrefixes(
@@ -154,7 +188,7 @@ internal object AllowedWritePathGuard {
         return walkPendingSegments(state)
     }
 
-    private fun forcesDirectoryFollow(rawPath: String): Boolean = rawPath.endsWith('/') || rawPath.split('/').lastOrNull { it.isNotEmpty() } == "."
+    internal fun forcesDirectoryFollow(rawPath: String): Boolean = rawPath.endsWith('/') || rawPath.split('/').lastOrNull { it.isNotEmpty() } == "."
 
     private class WalkState(
         val allowedRoots: List<String>,

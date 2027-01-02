@@ -670,7 +670,7 @@ class JvmEffectParityEvaluatorTest {
         cleanNetlink.evaluateSyscall(obs(Syscall.BIND, corr, fdMeta = netlinkMeta))
         cleanNetlink.evaluateSyscall(obs(Syscall.LISTEN, corr, fdMeta = netlinkMeta))
         cleanNetlink.evaluateSyscall(obs(Syscall.SENDTO, corr, fdMeta = netlinkMeta, sockType = NativeConstants.SOCK_RAW))
-        cleanNetlink.evaluateSyscall(obs(Syscall.SOCKETPAIR, corr, socketpairDomain = NativeConstants.AF_INET))
+        cleanNetlink.evaluateSyscall(obs(Syscall.SOCKETPAIR, corr, socketpairDomain = NativeConstants.AF_INET, socketpairType = NativeConstants.SOCK_STREAM))
         assertTrue(cleanNetlink.violations().isEmpty(), "Expected netlink allowed, got: ${cleanNetlink.violations()}")
 
         val failClosed = IoBoundaryEvaluator(spec)
@@ -685,8 +685,8 @@ class JvmEffectParityEvaluatorTest {
         val rules = failClosed.violations().map { it.rule }
         assertTrue(ViolationRule.FORBID_NETWORK_BIND_LISTEN in rules)
         assertTrue(ViolationRule.FORBID_UNIX_DOMAIN_SOCKET in rules)
-        // Includes Syscall.BIND with unknown domain (Bug #111) plus the 5 SENDTO fail-closed cases.
-        assertEquals(6, rules.count { it == ViolationRule.FORBID_DATAGRAM_SOCKET })
+        // Includes Syscall.BIND with unknown domain (Bug #111), Syscall.SOCKETPAIR with unknown domain, plus the 5 SENDTO fail-closed cases.
+        assertEquals(7, rules.count { it == ViolationRule.FORBID_DATAGRAM_SOCKET })
     }
 
     @Test
@@ -935,6 +935,7 @@ class JvmEffectParityEvaluatorTest {
         sockType: Int = -1,
         sockaddrFamily: Int = -1,
         socketpairDomain: Int = -1,
+        socketpairType: Int = -1,
         execFdLeaks: List<IoBoundaryEffectRules.ExecFdLeak> = emptyList(),
     ): IoSyscallObservation =
         IoSyscallObservation(
@@ -955,13 +956,7 @@ class JvmEffectParityEvaluatorTest {
                     secondaryPathOperand = secondaryPath,
                     zeroCopyFds = zeroCopyFds,
                     effectMeta =
-                        IoEffectMeta(
-                            sockDomain = sockDomain,
-                            sockType = sockType,
-                            sockaddrFamily = sockaddrFamily,
-                            socketpairDomain = socketpairDomain,
-                            execFdLeaks = execFdLeaks,
-                        ),
+                        IoEffectMeta(sockDomain, sockType, sockaddrFamily, socketpairDomain = socketpairDomain, socketpairType = socketpairType, execFdLeaks = execFdLeaks),
                 ),
         )
 

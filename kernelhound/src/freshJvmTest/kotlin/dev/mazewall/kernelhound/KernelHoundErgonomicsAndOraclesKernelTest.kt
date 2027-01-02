@@ -125,6 +125,41 @@ class KernelHoundErgonomicsAndOraclesKernelTest : BaseIntegrationTest() {
                     Files.readString(escapeLink)
                 }
             assertTrue(openReport.hasRule(ViolationRule.FORBID_DISK_IO))
+
+            // 0-byte existence oracle via Files.exists (access/faccessat/faccessat2) must fail closed under allowReadOnlyPaths
+            val existsRoReport =
+                KernelHound.observeIoBoundaryVoid(spec) {
+                    Files.exists(escapeLink)
+                }
+            assertTrue(
+                existsRoReport.hasRule(ViolationRule.FORBID_DISK_IO),
+                "Expected FORBID_DISK_IO on Files.exists(escapeLink) under allowReadOnlyPaths, got: ${existsRoReport.violations}",
+            )
+            assertTrue(
+                existsRoReport.violations.any { it.detail.contains("symlink escapes allowed read path prefixes") },
+                "Expected symlink escape detail on Files.exists(escapeLink), got: ${existsRoReport.violations}",
+            )
+
+            // 0-byte existence oracle via Files.exists must also fail closed under allowReadWritePaths
+            val rwSpec =
+                IoBoundarySpec
+                    .builder()
+                    .scopeName("rw-symlink-guard")
+                    .forbidDiskIo(true)
+                    .allowReadWritePaths(allowedDir)
+                    .build()
+            val existsRwReport =
+                KernelHound.observeIoBoundaryVoid(rwSpec) {
+                    Files.exists(escapeLink)
+                }
+            assertTrue(
+                existsRwReport.hasRule(ViolationRule.FORBID_DISK_IO),
+                "Expected FORBID_DISK_IO on Files.exists(escapeLink) under allowReadWritePaths, got: ${existsRwReport.violations}",
+            )
+            assertTrue(
+                existsRwReport.violations.any { it.detail.contains("symlink escapes allowed read path prefixes") },
+                "Expected symlink escape detail on Files.exists(escapeLink) under allowReadWritePaths, got: ${existsRwReport.violations}",
+            )
         } finally {
             Files.deleteIfExists(escapeLink)
             Files.deleteIfExists(insideFile)

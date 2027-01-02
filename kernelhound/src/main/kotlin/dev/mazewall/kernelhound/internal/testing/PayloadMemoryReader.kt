@@ -117,12 +117,7 @@ internal class PayloadMemoryReader(
                 Syscall.PWRITEV2,
                 -> readIovecArray(tid, args.getOrElse(1) { 0L }, args.getOrElse(2) { 0L }, limit)
                 Syscall.SENDMSG -> readSendmsgPayload(tid, args.getOrElse(1) { 0L }, limit)
-            Syscall.SENDMMSG ->
-                if (args.getOrElse(2) { 0L }.toInt() != 0) {
-                    readSendmsgPayload(tid, args.getOrElse(1) { 0L }, limit)
-                } else {
-                    null
-                }
+                Syscall.SENDMMSG -> readSendmmsgPayload(tid, args.getOrElse(1) { 0L }, args.getOrElse(2) { 0L }, limit)
                 else -> null
             } ?: return null
         return PayloadSample(raw, looksLikeTlsAppData(raw))
@@ -154,6 +149,7 @@ internal class PayloadMemoryReader(
         when (syscall) {
             Syscall.OPEN,
             Syscall.CREAT,
+            Syscall.ACCESS,
             Syscall.UNLINK,
             Syscall.RENAME,
             Syscall.MKDIR,
@@ -167,6 +163,8 @@ internal class PayloadMemoryReader(
             -> args.getOrElse(0) { 0L }
             Syscall.OPENAT,
             Syscall.OPENAT2,
+            Syscall.FACCESSAT,
+            Syscall.FACCESSAT2,
             Syscall.STATX,
             Syscall.FSTATAT,
             Syscall.UNLINKAT,
@@ -215,14 +213,58 @@ internal class PayloadMemoryReader(
             Syscall.SENDTO ->
                 args.getOrElse(SENDTO_ADDR_ARG_INDEX) { 0L } to args.getOrElse(SENDTO_ADDRLEN_ARG_INDEX) { 0L }.toInt()
             Syscall.SENDMSG -> readSendmsgTargetPointer(tid, args.getOrElse(1) { 0L })
-            Syscall.SENDMMSG ->
-                if (args.getOrElse(2) { 0L }.toInt() != 0) {
-                    readSendmsgTargetPointer(tid, args.getOrElse(1) { 0L })
-                } else {
-                    null
-                }
+            Syscall.SENDMMSG -> readSendmmsgTargetPointer(tid, args.getOrElse(1) { 0L }, args.getOrElse(2) { 0L })
             else -> null
         }
+
+    context(arena: NativeArena)
+    private fun readSendmmsgTargetPointer(
+        tid: Tid,
+        msgvecPtr: Long,
+        rawVlen: Long,
+    ): Pair<Long, Int>? {
+        val vlen = rawVlen.toInt()
+        if (msgvecPtr == 0L || vlen <= 0 || vlen > MAX_SENDMMSG_BATCH) return null
+        val stride = MMSGHDR_STRIDE
+        var first: Pair<Long, Int>? = null
+        for (idx in 0 until vlen) {
+            val hdrPtr = msgvecPtr + idx * stride
+            val target = readSendmsgTargetPointer(tid, hdrPtr)
+            if (target != null && first == null) {
+                first = target
+            }
+        }
+        return first
+    }
+
+    context(arena: NativeArena)
+    private fun readSendmmsgPayload(
+        tid: Tid,
+        msgvecPtr: Long,
+        rawVlen: Long,
+        maxBytes: Int,
+    ): ByteArray? {
+        val vlen = rawVlen.toInt()
+        if (msgvecPtr == 0L || vlen <= 0 || vlen > MAX_SENDMMSG_BATCH) return null
+        val stride = MMSGHDR_STRIDE
+        val out = ByteArray(maxBytes)
+        var written = 0
+        for (idx in 0 until vlen) {
+            val hdrPtr = msgvecPtr + idx * stride
+            val hdr = readMsghdrBytes(tid, hdrPtr) ?: return null
+            if (written < maxBytes) {
+                val iovPtr = hdr.getLong(Layouts.MSGHDR_IOV_OFFSET.toInt())
+                val iovLen = hdr.getLong(Layouts.MSGHDR_IOVLEN_OFFSET.toInt())
+                val chunk = readIovecArray(tid, iovPtr, iovLen, maxBytes - written)
+                if (chunk != null) {
+                    val copied = chunk.size.coerceAtMost(maxBytes - written)
+                    System.arraycopy(chunk, 0, out, written, copied)
+                    written += copied
+                }
+            }
+        }
+        return if (written == 0) null else out.copyOf(written)
+    }
 
     context(arena: NativeArena)
     private fun readSendmsgTargetPointer(
@@ -478,6 +520,8 @@ internal class PayloadMemoryReader(
         private const val SOCKADDR_FAMILY_MASK = 0xFFFF
         private const val HARD_MAX_PAYLOAD_BYTES = 4096
         private const val MAX_IOV_SEGMENTS = 64
+        private const val MAX_SENDMMSG_BATCH = 64
+        private val MMSGHDR_STRIDE: Long = (TestingFfiLayouts.MSGHDR_SIZE + Int.SIZE_BYTES + 7L) and 7L.inv()
         private const val MIN_SOCKADDR_LEN = 2
         private const val TIMESPEC_SIZE_BYTES = 16
         private const val SENDTO_ADDR_ARG_INDEX = 4

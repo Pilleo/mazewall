@@ -78,7 +78,7 @@ class NonBlockingPurityEvaluatorTest {
                 syscall = Syscall.OPENAT,
                 syscallNumber = 257,
                 fdMeta = null,
-                pathOperand = "/opt/app/lib/demo.jar",
+                pathOperand = "${System.getProperty("java.home")}/lib/jrt-fs.jar",
                 pollHasNonZeroTimeout = false,
                 correlation = activeCarrier(),
             ),

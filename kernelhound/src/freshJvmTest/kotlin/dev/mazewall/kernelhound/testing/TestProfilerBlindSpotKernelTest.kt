@@ -225,6 +225,59 @@ class TestProfilerBlindSpotKernelTest : BaseIntegrationTest() {
                     assertEquals(0x42.toByte(), buf.get(0))
                 }
             }
+
+            // Executable file-backed mmap(PROT_READ|PROT_EXEC) outside java.home must NOT bypass UNOBSERVABLE_FILE_BACKED_MMAP
+            val roAllowedDir = tempFile.parent
+            val execMmapSpec =
+                IoBoundarySpec
+                    .builder()
+                    .scopeName("mmap-exec-bypass-denied")
+                    .forbidDiskIo(true)
+                    .allowReadOnlyPaths(roAllowedDir)
+                    .orphanWindow(Duration.ZERO)
+                    .build()
+            val native = LinuxNative.snapshot()
+            val mmapNr = Syscall.MMAP.numberFor(Arch.current()).toLong()
+            val execErr =
+                assertThrows<MazewallAssertionError> {
+                    KernelHound.assertIoBoundary(execMmapSpec) {
+                        val openatNr = Syscall.OPENAT.numberFor(Arch.current()).toLong()
+                        val fdInt =
+                            dev.mazewall.ffi.memory.NativeArena.ofConfined().use { arena ->
+                                val res =
+                                    native.raw.syscall(
+                                        openatNr,
+                                        NativeArg.LongArg(NativeConstants.AT_FDCWD.toLong()),
+                                        NativeArg.LongArg(arena.allocateFrom(tempFile.toString()).address()),
+                                        NativeArg.LongArg(NativeConstants.O_RDONLY.toLong()),
+                                        NativeArg.LongArg(0L),
+                                    )
+                                if (res is LinuxNative.SyscallResult.Success) res.value.toInt() else -1
+                            }
+                        if (fdInt >= 0) {
+                            try {
+                                native.raw.syscall(
+                                    mmapNr,
+                                    NativeArg.LongArg(0L),
+                                    NativeArg.LongArg(4096L),
+                                    NativeArg.LongArg((NativeConstants.PROT_READ or 0x4).toLong()),
+                                    NativeArg.LongArg(2L),
+                                    NativeArg.LongArg(fdInt.toLong()),
+                                    NativeArg.LongArg(0L),
+                                )
+                            } finally {
+                                native.raw.syscall(
+                                    Syscall.CLOSE.numberFor(Arch.current()).toLong(),
+                                    NativeArg.LongArg(fdInt.toLong()),
+                                )
+                            }
+                        }
+                    }
+                }
+            assertTrue(
+                execErr.violations.any { it.rule == ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP },
+                "Expected UNOBSERVABLE_FILE_BACKED_MMAP on PROT_READ|PROT_EXEC outside java.home, got: ${execErr.violations}",
+            )
         } finally {
             Files.deleteIfExists(tempFile)
         }

@@ -246,7 +246,7 @@ class KernelHoundErgonomicsAndOraclesTest {
                 combinedReadPrefixes = combined,
             )
         assertNotNull(memoHit)
-        assertEquals(true, memo[PathEscapeMemoKey(openFollowPath, isSecondaryPath = false, readWriteOnly = false)])
+        assertEquals(true, memo[PathEscapeMemoKey(openFollowPath, isSecondaryPath = false, readWriteOnly = false, followLeaf = true)])
     }
 
     @Test

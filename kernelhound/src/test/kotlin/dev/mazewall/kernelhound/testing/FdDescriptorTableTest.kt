@@ -143,10 +143,15 @@ class FdDescriptorTableTest {
         state.linkTarget = "/etc/resolv.conf"
         assertEquals(FdKind.REGULAR_FILE_ETC_RESOLVER, table.inspect(fd = 12, config = config)!!.kind)
 
-        // Classpath JAR
+        // Classpath JAR (must reside under java.home or canonical classpath roots)
         state.ino = 401L
-        state.linkTarget = "/opt/app/lib/postgresql-42.7.jar"
+        state.linkTarget = "${System.getProperty("java.home")}/lib/jrt-fs.jar"
         assertEquals(FdKind.REGULAR_FILE_CLASSPATH, table.inspect(fd = 12, config = config)!!.kind)
+
+        // Arbitrary .jar outside classpath / java.home is treated as app file (fail-closed)
+        state.ino = 402L
+        state.linkTarget = "/opt/app/lib/postgresql-42.7.jar"
+        assertEquals(FdKind.REGULAR_FILE_APP, table.inspect(fd = 12, config = config)!!.kind)
 
         // Event loop selector (anon_inode:[eventpoll])
         state.mode = 0

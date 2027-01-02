@@ -539,13 +539,14 @@ class IoBoundaryEvaluatorTest {
                 inode = 25L,
             )
 
+        val demoJarPath = "${System.getProperty("java.home")}/lib/jrt-fs.jar"
         // Read-only / stat syscalls on REGULAR_FILE_CLASSPATH are ignored when ignoreClasspathJars = true.
         evaluator.evaluateSyscall(
             IoSyscallObservation(
                 syscall = Syscall.FSTATAT,
                 syscallNumber = 262,
                 fdMeta = null,
-                pathOperand = "/app/lib/demo.jar",
+                pathOperand = demoJarPath,
                 correlation = corr,
                 offsetMillis = 1.0,
                 afterScopeClose = false,
@@ -557,7 +558,7 @@ class IoBoundaryEvaluatorTest {
                 syscall = Syscall.OPENAT,
                 syscallNumber = 257,
                 fdMeta = null,
-                pathOperand = "/app/lib/demo.jar",
+                pathOperand = demoJarPath,
                 correlation = corr,
                 offsetMillis = 2.0,
                 afterScopeClose = false,
@@ -656,7 +657,7 @@ class IoBoundaryEvaluatorTest {
 
         try {
             NativeArena.ofConfined().use { arena ->
-                val jarPathBytes = "/opt/app/lib/demo.jar\u0000".toByteArray(StandardCharsets.UTF_8)
+                val jarPathBytes = "${System.getProperty("java.home")}/lib/jrt-fs.jar\u0000".toByteArray(StandardCharsets.UTF_8)
                 val jarPathSeg = arena.allocate(jarPathBytes.size.toLong())
                 ManagedSegment.copy(jarPathBytes, 0, jarPathSeg, 0L, jarPathBytes.size)
                 val openHowReadOnly =

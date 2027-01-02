@@ -8,6 +8,7 @@ import dev.mazewall.kernelhound.api.ViolationRule
 import dev.mazewall.kernelhound.api.ViolationThread
 import dev.mazewall.kernelhound.api.ViolationTiming
 import dev.mazewall.kernelhound.internal.testing.BlindSpotRules
+import dev.mazewall.kernelhound.internal.testing.MmapDisposition
 import dev.mazewall.kernelhound.internal.testing.ViolationDiagnostics
 import dev.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -39,11 +40,15 @@ class Commit3BlindSpotTest {
         val javaHome = System.getProperty("java.home")
 
         assertTrue(BlindSpotRules.isExemptMmap("/data/app.db", mapPrivate or mapAnon, protRead))
-        assertTrue(BlindSpotRules.isExemptMmap("/data/app.so", mapPrivate, protRead or protExec))
+        assertFalse(BlindSpotRules.isExemptMmap("/data/app.so", mapPrivate, protRead or protExec))
+        assertTrue(BlindSpotRules.classifyMmap("/data/app.so", mapPrivate, protRead or protExec) is MmapDisposition.ForbiddenExecutable)
+        assertTrue(BlindSpotRules.classifyMmap("/tmp/evil.bin", mapPrivate, protRead or protExec) is MmapDisposition.ForbiddenExecutable)
+        assertTrue(BlindSpotRules.classifyMmap("$javaHome/lib/modules", mapPrivate, protRead or protExec) == MmapDisposition.Exempt)
         assertTrue(BlindSpotRules.isExemptMmap("/tmp/hsperfdata_user/123", mapShared, protRead or protWrite))
         assertTrue(BlindSpotRules.isExemptMmap("$javaHome/lib/modules", mapPrivate, protRead))
         assertTrue(BlindSpotRules.isExemptMmap("/etc/ld.so.cache", mapPrivate, protRead))
         assertTrue(BlindSpotRules.isExemptMmap("/usr/lib/x86_64-linux-gnu/libc.so.6", mapPrivate, protRead))
+        assertFalse(BlindSpotRules.isExemptMmap("/data/app.so", mapPrivate, protRead))
         assertTrue(BlindSpotRules.isExemptMmap("/usr/lib/locale/locale-archive", mapPrivate, protRead))
         assertTrue(BlindSpotRules.isExemptMmap("/usr/share/zoneinfo/UTC", mapPrivate, protRead))
 

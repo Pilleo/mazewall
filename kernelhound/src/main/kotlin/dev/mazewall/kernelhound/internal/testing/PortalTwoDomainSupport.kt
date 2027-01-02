@@ -60,7 +60,7 @@ internal object PortalTwoDomainSupport {
 
     private class TwoDomainOutcome<T>(
         val handleOutcome: HandleOutcome<T>,
-        val beforeFds: Set<DescriptorKey>,
+        val snapshotState: ScopeSnapshotState,
         val afterFds: Set<DescriptorKey>,
     )
 
@@ -352,12 +352,14 @@ internal object PortalTwoDomainSupport {
         block: () -> T,
     ): TwoDomainOutcome<T> {
         val checkFdLeaks = context.workerSpec.forbidFdLeaks || context.hostCallbackSpec.forbidFdLeaks
-        val beforeFds =
-            if (checkFdLeaks) {
-                TestProfilerRuntime.snapshotLiveDescriptors(ensureSession = true)
-            } else {
-                emptySet()
-            }
+        val checkThreadLeaks = context.workerSpec.forbidThreadLeaks || context.hostCallbackSpec.forbidThreadLeaks
+        val snapshotState =
+            ScopeSnapshotState.captureBefore(
+                forbidFdLeaks = checkFdLeaks,
+                forbidThreadLeaks = checkThreadLeaks,
+                snapshotFds = { TestProfilerRuntime.snapshotLiveDescriptors(ensureSession = true) },
+                snapshotThreadIds = { ThreadLeakSnapshot.captureThreadIds() },
+            )
         val maxOrphanWindowMs = computeMaxOrphanWindowMs(context.workerSpec, context.hostCallbackSpec)
         val handleOutcome =
             TestProfilerRuntime.withActiveHandler(
@@ -377,7 +379,7 @@ internal object PortalTwoDomainSupport {
                 }
             }
         val afterFds = if (checkFdLeaks) TestProfilerRuntime.snapshotLiveDescriptors() else emptySet()
-        return TwoDomainOutcome(handleOutcome, beforeFds, afterFds)
+        return TwoDomainOutcome(handleOutcome, snapshotState, afterFds)
     }
 
     private fun <T> finalizeAndAssert(
@@ -391,8 +393,10 @@ internal object PortalTwoDomainSupport {
         val hostTcp = accountTcpForSpec(bill, context.hostCallbackSpec)
         val workerReportsFdLeaks = context.workerSpec.forbidFdLeaks
         val hostReportsFdLeaks = !workerReportsFdLeaks && context.hostCallbackSpec.forbidFdLeaks
-        finalizeEvaluator(context.workerEvaluator, workerTcp, workerReportsFdLeaks, outcome)
-        finalizeEvaluator(context.hostCallbackEvaluator, hostTcp, hostReportsFdLeaks, outcome)
+        val workerReportsThreadLeaks = context.workerSpec.forbidThreadLeaks
+        val hostReportsThreadLeaks = !workerReportsThreadLeaks && context.hostCallbackSpec.forbidThreadLeaks
+        finalizeEvaluator(context.workerEvaluator, context.workerSpec, context.workerClassifier, workerTcp, workerReportsFdLeaks, workerReportsThreadLeaks, outcome)
+        finalizeEvaluator(context.hostCallbackEvaluator, context.hostCallbackSpec, context.hostClassifier, hostTcp, hostReportsFdLeaks, hostReportsThreadLeaks, outcome)
         val combined =
             combineViolations(
                 workerViolations = context.workerEvaluator.violations(),
@@ -418,15 +422,28 @@ internal object PortalTwoDomainSupport {
 
     private fun <T> finalizeEvaluator(
         evaluator: IoBoundaryEvaluator,
+        spec: IoBoundarySpec,
+        classifierConfig: FdClassifierConfig,
         tcp: TcpScopeAccounting,
         reportsFdLeaks: Boolean,
+        reportsThreadLeaks: Boolean,
         outcome: TwoDomainOutcome<T>,
     ) {
+        val finalized =
+            outcome.snapshotState.finalizeAgainst(
+                spec = spec,
+                classifierConfig = classifierConfig,
+                afterFds = if (reportsFdLeaks) outcome.afterFds else emptySet(),
+                inspectLeakedDescriptors = TestProfilerRuntime::inspectLeakedDescriptors,
+                findLeakedThreads = ThreadLeakSnapshot::findLeakedThreads,
+            )
         evaluator.finalizeScope(
             tcpBytesDelta = tcp.bytesDelta,
-            beforeDescriptors = if (reportsFdLeaks) outcome.beforeFds else emptySet(),
-            afterDescriptors = if (reportsFdLeaks) outcome.afterFds else emptySet(),
+            beforeDescriptors = if (reportsFdLeaks) finalized.beforeFds else emptySet(),
+            afterDescriptors = if (reportsFdLeaks) finalized.afterFds else emptySet(),
             unmeasurableByteReasons = tcp.unmeasurableReasons,
+            leakedFdMetadata = if (reportsFdLeaks) finalized.leakedFdMetadata else emptyMap(),
+            leakedThreads = if (reportsThreadLeaks) finalized.leakedThreads else emptyList(),
         )
     }
 

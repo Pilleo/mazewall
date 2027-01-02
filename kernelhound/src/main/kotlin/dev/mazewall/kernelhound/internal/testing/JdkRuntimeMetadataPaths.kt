@@ -4,7 +4,9 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
 
 // @ref: docs/architecture/proposal-testing-profiler.md
 
@@ -18,12 +20,56 @@ import java.nio.file.Path
  * `/etc/ssl/certs/java/cacerts`). Never exempts writes, `/etc/hosts`, `/etc/resolv.conf`,
  * `/etc/nsswitch.conf`, `/etc/passwd`, `/proc/self/environ`, or any path containing `..` segments.
  */
+internal interface MetadataPathResolver {
+    fun existsNoFollow(path: Path): Boolean
+
+    fun isSymlink(path: Path): Boolean
+
+    fun realPathOrNull(path: Path): Path?
+}
+
+private object DefaultMetadataPathResolver : MetadataPathResolver {
+    override fun existsNoFollow(path: Path): Boolean =
+        try {
+            val _ = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+            true
+        } catch (_: NoSuchFileException) {
+            false
+        } catch (_: IOException) {
+            true
+        } catch (_: SecurityException) {
+            true
+        }
+
+    override fun isSymlink(path: Path): Boolean =
+        try {
+            Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).isSymbolicLink
+        } catch (_: NoSuchFileException) {
+            false
+        } catch (_: IOException) {
+            true
+        } catch (_: SecurityException) {
+            true
+        }
+
+    override fun realPathOrNull(path: Path): Path? =
+        try {
+            path.toRealPath()
+        } catch (_: IOException) {
+            null
+        } catch (_: SecurityException) {
+            null
+        } catch (_: InvalidPathException) {
+            null
+        }
+}
+
 internal object JdkRuntimeMetadataPaths {
     private val ETC_JAVA_REGEX: Regex = Regex("^/etc/java-[0-9]+-[a-zA-Z0-9._-]+/.+$")
     private const val SYS_FS_CGROUP_PREFIX = "/sys/fs/cgroup/"
     private const val DEBIAN_CACERTS_TARGET = "/etc/ssl/certs/java/cacerts"
     private val SELF_PID: String = ProcessHandle.current().pid().toString()
-    private val JAVA_HOME_ROOTS: List<String> = computeJavaHomeRoots()
+    private val JAVA_HOME_ROOTS: List<String> = JavaHomeRoots.roots()
 
     private val PROC_ALLOWED_EXACT: Set<String> =
         setOf(
@@ -69,10 +115,11 @@ internal object JdkRuntimeMetadataPaths {
         path: String?,
         javaHomeRoots: List<String> = JAVA_HOME_ROOTS,
         followLeaf: Boolean = true,
+        resolver: MetadataPathResolver = DefaultMetadataPathResolver,
     ): Boolean =
         path != null &&
             isSyntacticallyAllowed(path, javaHomeRoots) &&
-            isResolvedTargetAllowed(path, javaHomeRoots, followLeaf || path.endsWith('/'))
+            isResolvedTargetAllowed(path, javaHomeRoots, followLeaf || path.endsWith('/'), resolver)
 
     private fun isSyntacticallyAllowed(
         path: String,
@@ -96,15 +143,16 @@ internal object JdkRuntimeMetadataPaths {
         path: String,
         javaHomeRoots: List<String>,
         followLeaf: Boolean,
+        resolver: MetadataPathResolver,
     ): Boolean =
         InternalSnapshotGuard.guarded {
             try {
                 val p = Path.of(path)
                 val resolved =
                     if (followLeaf) {
-                        resolveFollowingLeaf(p)
+                        resolveFollowingLeaf(p, resolver)
                     } else {
-                        resolvePreservingLeaf(p)
+                        resolvePreservingLeaf(p, resolver)
                     }
                 resolved != null && isSyntacticallyAllowedTarget(resolved, javaHomeRoots)
             } catch (_: IOException) {
@@ -116,30 +164,37 @@ internal object JdkRuntimeMetadataPaths {
             }
         }
 
-    private fun resolveFollowingLeaf(p: Path): String? =
+    private fun resolveFollowingLeaf(
+        p: Path,
+        resolver: MetadataPathResolver,
+    ): String? =
         when {
-            Files.exists(p) -> p.toRealPath().toString()
-            Files.exists(p, LinkOption.NOFOLLOW_LINKS) -> null
-            else -> resolveViaNearestExistingAncestor(p)
+            resolver.existsNoFollow(p) -> resolver.realPathOrNull(p)?.toString()
+            else -> resolveViaNearestExistingAncestor(p, resolver)
         }
 
-    private fun resolvePreservingLeaf(p: Path): String? {
+    private fun resolvePreservingLeaf(
+        p: Path,
+        resolver: MetadataPathResolver,
+    ): String? {
         val parent = p.parent
         val fileName = p.fileName
-        val resolvedParent = if (parent != null && fileName != null) resolveViaNearestExistingAncestor(parent) else null
+        val resolvedParent = if (parent != null && fileName != null) resolveViaNearestExistingAncestor(parent, resolver) else null
         return resolvedParent?.let { Path.of(it).resolve(fileName).toString() }
     }
 
-    private fun resolveViaNearestExistingAncestor(p: Path): String? {
+    private fun resolveViaNearestExistingAncestor(
+        p: Path,
+        resolver: MetadataPathResolver,
+    ): String? {
         val suffix = ArrayDeque<Path>()
         var cursor: Path? = p
-        while (cursor != null && !Files.exists(cursor)) {
-            if (Files.exists(cursor, LinkOption.NOFOLLOW_LINKS)) return null
+        while (cursor != null && !resolver.existsNoFollow(cursor)) {
             cursor.fileName?.let(suffix::addFirst)
             cursor = cursor.parent
         }
         val base = cursor ?: return null
-        var resolved = base.toRealPath()
+        var resolved = resolver.realPathOrNull(base) ?: return null
         for (part in suffix) {
             resolved = resolved.resolve(part)
         }
@@ -185,21 +240,4 @@ internal object JdkRuntimeMetadataPaths {
             }
             else -> false
         }
-
-    private fun computeJavaHomeRoots(): List<String> {
-        val raw = System.getProperty("java.home")?.takeIf { it.isNotBlank() } ?: return emptyList()
-        val roots = LinkedHashSet<String>()
-        try {
-            val p = Path.of(raw)
-            roots.add(p.toAbsolutePath().normalize().toString())
-            try {
-                roots.add(p.toRealPath().toString())
-            } catch (_: IOException) {
-                // Keep normalized java.home if realpath lookup fails.
-            }
-        } catch (_: InvalidPathException) {
-            return emptyList()
-        }
-        return roots.toList()
-    }
 }

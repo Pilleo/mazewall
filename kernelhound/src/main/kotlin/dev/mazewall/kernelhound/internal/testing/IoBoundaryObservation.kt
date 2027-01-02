@@ -17,6 +17,7 @@ internal data class PathEscapeMemoKey(
     val path: String,
     val isSecondaryPath: Boolean,
     val readWriteOnly: Boolean,
+    val followLeaf: Boolean = false,
 )
 
 internal object IoBoundaryDiskFilter {
@@ -138,7 +139,10 @@ internal object IoBoundaryDiskFilter {
         readWriteOnly: Boolean,
         escapeMemo: MutableMap<PathEscapeMemoKey, Boolean>?,
     ): Boolean {
-        val key = if (escapeMemo != null) PathEscapeMemoKey(path, isSecondaryPath, readWriteOnly) else null
+        val followLeaf =
+            AllowedWritePathGuard.followsLeafSymlink(obs, isSecondaryPath) ||
+                AllowedWritePathGuard.forcesDirectoryFollow(path)
+        val key = if (escapeMemo != null) PathEscapeMemoKey(path, isSecondaryPath, readWriteOnly, followLeaf) else null
         if (key != null) {
             val cached = escapeMemo?.get(key)
             if (cached != null) return cached
@@ -147,7 +151,7 @@ internal object IoBoundaryDiskFilter {
             AllowedWritePathGuard.escapesAllowedPrefixes(
                 rawPath = path,
                 allowedPrefixes = allowedPrefixes,
-                followLeaf = AllowedWritePathGuard.followsLeafSymlink(obs, isSecondaryPath),
+                followLeaf = followLeaf,
             )
         if (key != null && escapeMemo != null) {
             escapeMemo[key] = escaped
@@ -264,10 +268,16 @@ internal object IoBoundaryDiskFilter {
     ): Boolean {
         val flags = obs.eventMeta.mmapFlags
         val prot = obs.eventMeta.mmapProt
-        return BlindSpotRules.isExemptMmap(path, flags, prot, allowIoUring) ||
-            isAllowedReadWriteMmap(path, allowedReadWritePrefixes) ||
-            isAllowedReadOnlyMmap(path, flags, prot, allowedReadOnlyPrefixes) ||
-            isAllowedGrantedMmap(obs.fdMeta, prot, allowedGrantedDescriptors)
+        return when (BlindSpotRules.classifyMmap(path, flags, prot, allowIoUring)) {
+            MmapDisposition.Exempt -> true
+            is MmapDisposition.ForbiddenExecutable -> false
+            is MmapDisposition.ForbiddenSharedWrite ->
+                isAllowedReadWriteMmap(path, allowedReadWritePrefixes)
+            is MmapDisposition.RequireAllowedPath ->
+                isAllowedReadWriteMmap(path, allowedReadWritePrefixes) ||
+                    isAllowedReadOnlyMmap(path, flags, prot, allowedReadOnlyPrefixes) ||
+                    isAllowedGrantedMmap(obs.fdMeta, prot, allowedGrantedDescriptors)
+        }
     }
 
     fun isAllowedGrantedEmptyPathStat(

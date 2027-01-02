@@ -105,11 +105,17 @@ internal class NonBlockingPurityEvaluator(
                     "io_uring submission syscall ${obs.syscall.linuxName} bypasses seccomp_unotify inspection"
             !spec.allowFileBackedMmap && obs.syscall == Syscall.MMAP -> {
                 val path = obs.pathOperand ?: obs.fdMeta?.path
-                if (BlindSpotRules.isExemptMmap(path, obs.eventMeta.mmapFlags, obs.eventMeta.mmapProt, allowIoUring = spec.allowIoUring)) {
-                    null
-                } else {
-                    ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP to
-                        "File-backed mmap(2) on ${path ?: "<unreadable-path>"}"
+                when (val disposition = BlindSpotRules.classifyMmap(path, obs.eventMeta.mmapFlags, obs.eventMeta.mmapProt, allowIoUring = spec.allowIoUring)) {
+                    MmapDisposition.Exempt -> null
+                    is MmapDisposition.RequireAllowedPath ->
+                        ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP to
+                            "File-backed mmap(2) on ${path ?: "<unreadable-path>"}"
+                    is MmapDisposition.ForbiddenSharedWrite ->
+                        ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP to
+                            "Writable shared file-backed mmap(2) on ${path ?: "<unreadable-path>"}"
+                    is MmapDisposition.ForbiddenExecutable ->
+                        ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP to
+                            "Executable file-backed mmap(2) (${disposition.reason})"
                 }
             }
             else -> null
