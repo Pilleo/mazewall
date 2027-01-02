@@ -679,6 +679,94 @@ class IoBoundaryHandleAndReadPrefixesTest {
         )
     }
 
+    @Test
+    fun `beginIoBoundary emits positive scopeId scope_open and idempotent scope_close and enforces forbidNativeThreadLeaks`() {
+        val tempDir =
+            java.nio.file.Files
+                .createTempDirectory("mazewall-session-recorder-")
+        try {
+            val recorder =
+                dev.mazewall.kernelhound.internal.testing.ResilienceSuiteRecorder
+                    .fromBasePath(tempDir.resolve("events").toString(), pid = 4242L)
+            val snapshotCalls = AtomicInteger(0)
+            val leakedTask =
+                dev.mazewall.kernelhound.internal.testing.NativeTaskEntry(
+                    key =
+                        dev.mazewall.kernelhound.internal.testing
+                            .NativeTaskKey(tid = 9001, startTimeTicks = 12345L),
+                    comm = "native-leaker",
+                )
+            val baseHarness = SessionHarness()
+            val hooks =
+                IoBoundarySessionHooks(
+                    openScope = baseHarness.hooks.openScope,
+                    snapshotFds = baseHarness.hooks.snapshotFds,
+                    openLayer1Handle = baseHarness.hooks.openLayer1Handle,
+                    scanPreExistingIoUring = baseHarness.hooks.scanPreExistingIoUring,
+                    snapshotNativeTasks = { spec ->
+                        if (!spec.forbidNativeThreadLeaks) {
+                            null
+                        } else if (snapshotCalls.getAndIncrement() == 0) {
+                            emptyMap()
+                        } else {
+                            mapOf(leakedTask.key to leakedTask)
+                        }
+                    },
+                    resilienceRecorder = recorder,
+                )
+            val nativeSpec =
+                IoBoundarySpec
+                    .builder()
+                    .scopeName("begin-native-leak")
+                    .forbidNativeThreadLeaks(true)
+                    .orphanWindow(Duration.ZERO)
+                    .build()
+
+            val endHandle = IoBoundarySession.begin(nativeSpec, hooks)
+            val endScopeId = endHandle.scopeId
+            assertTrue(endScopeId > 0L)
+            val err = assertThrows<MazewallAssertionError> { endHandle.end() }
+            assertTrue(
+                err.violations.any { it.rule == ViolationRule.NATIVE_THREAD_LEAK_DETECTED },
+                "Expected NATIVE_THREAD_LEAK_DETECTED, got: ${err.violations}",
+            )
+
+            // Also verify abort() emits scope_close idempotently
+            val abortSpec =
+                IoBoundarySpec
+                    .builder()
+                    .scopeName("begin-abort-scope")
+                    .orphanWindow(Duration.ZERO)
+                    .build()
+            val abortHandle = IoBoundarySession.begin(abortSpec, hooks)
+            val abortScopeId = abortHandle.scopeId
+            assertTrue(abortScopeId > endScopeId)
+            abortHandle.abort()
+
+            assertTrue(recorder.flush())
+            val lines =
+                java.nio.file.Files
+                    .readAllLines(recorder.resolvedOutputPath!!)
+                    .filter(String::isNotBlank)
+            val opens = lines.filter { it.contains("\"type\":\"scope_open\"") }
+            val closes = lines.filter { it.contains("\"type\":\"scope_close\"") }
+            assertEquals(2, opens.size)
+            assertEquals(2, closes.size)
+            assertTrue(
+                opens.any {
+                    it.contains("\"scopeId\":$endScopeId") &&
+                        it.contains("\"scopeName\":\"begin-native-leak\"") &&
+                        it.contains("\"forbidNativeThreadLeaks\":true")
+                },
+            )
+            assertTrue(closes.any { it.contains("\"scopeId\":$endScopeId") && it.contains("\"scopeName\":\"begin-native-leak\"") })
+            assertTrue(opens.any { it.contains("\"scopeId\":$abortScopeId") && it.contains("\"scopeName\":\"begin-abort-scope\"") })
+            assertTrue(closes.any { it.contains("\"scopeId\":$abortScopeId") && it.contains("\"scopeName\":\"begin-abort-scope\"") })
+        } finally {
+            tempDir.toFile().deleteRecursively()
+        }
+    }
+
     private fun assertFlagged(
         spec: IoBoundarySpec,
         expectedRule: ViolationRule,

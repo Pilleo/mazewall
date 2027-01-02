@@ -477,7 +477,59 @@ class ResilienceSuiteRecorderTest {
         val lines = readLines(recorder.resolvedOutputPath!!)
         assertEquals(2, lines.size) // real observation + session_end
         assertTrue(lines[0].contains("/tmp/real"))
-        assertFalse(lines.any { it.contains("synthetic") || it.contains("suppressed") || it.contains("prewarm") })
+        assertFalse(lines.dropLast(1).any { it.contains("synthetic") || it.contains("suppressed") || it.contains("prewarm") })
+    }
+
+    @Test
+    fun `fromBasePath resolves trailing slash and existing directory to resilience-events-pid jsonl`() {
+        val trailingSlashDir = tempDir.resolve("out-dir").toString() + "/"
+        val trailingRecorder = ResilienceSuiteRecorder.fromBasePath(trailingSlashDir, pid = 7001L)
+        assertEquals(tempDir.resolve("out-dir/resilience-events-7001.jsonl"), trailingRecorder.resolvedOutputPath)
+
+        val existingDir = Files.createDirectories(tempDir.resolve("existing-out-dir"))
+        val dirRecorder = ResilienceSuiteRecorder.fromBasePath(existingDir.toString(), pid = 7002L)
+        assertEquals(existingDir.resolve("resilience-events-7002.jsonl"), dirRecorder.resolvedOutputPath)
+
+        val prefixPath = tempDir.resolve("custom-prefix")
+        val prefixRecorder = ResilienceSuiteRecorder.fromBasePath(prefixPath.toString(), pid = 7003L)
+        assertEquals(tempDir.resolve("custom-prefix-7003.jsonl"), prefixRecorder.resolvedOutputPath)
+    }
+
+    @Test
+    fun `dedupViolations suppresses repeated scope rule syscall path tuples and reports count in session_end`() {
+        val dedupRecorder =
+            ResilienceSuiteRecorder.fromBasePath(
+                basePath = tempDir.resolve("dedup-on").toString(),
+                pid = 8001L,
+                dedupViolations = true,
+            )
+        dedupRecorder.recordViolation(10L, sampleViolation(detail = "first /a", path = "/tmp/a"))
+        dedupRecorder.recordViolation(10L, sampleViolation(detail = "dup /a", path = "/tmp/a"))
+        dedupRecorder.recordViolation(10L, sampleViolation(detail = "distinct path /b", path = "/tmp/b"))
+        dedupRecorder.recordViolation(10L, sampleViolation(detail = "distinct rule", rule = ViolationRule.FORBID_DISK_WRITE, path = "/tmp/a"))
+        dedupRecorder.recordViolation(11L, sampleViolation(detail = "distinct scope", path = "/tmp/a"))
+        dedupRecorder.recordScopeClose(10L, "s10")
+        dedupRecorder.recordScopeClose(10L, "s10") // duplicate scope_close must be idempotent
+        assertTrue(dedupRecorder.flush())
+
+        val dedupLines = readLines(dedupRecorder.resolvedOutputPath!!)
+        assertEquals(4, dedupLines.count { it.contains("\"type\":\"violation\"") })
+        assertEquals(1, dedupLines.count { it.contains("\"type\":\"scope_close\"") })
+        assertTrue(dedupLines.last().contains("\"suppressedDuplicateViolationCount\":1"))
+
+        val defaultRecorder =
+            ResilienceSuiteRecorder.fromBasePath(
+                basePath = tempDir.resolve("dedup-off").toString(),
+                pid = 8002L,
+                dedupViolations = false,
+            )
+        defaultRecorder.recordViolation(10L, sampleViolation(detail = "first /a", path = "/tmp/a"))
+        defaultRecorder.recordViolation(10L, sampleViolation(detail = "dup /a", path = "/tmp/a"))
+        assertTrue(defaultRecorder.flush())
+
+        val defaultLines = readLines(defaultRecorder.resolvedOutputPath!!)
+        assertEquals(2, defaultLines.count { it.contains("\"type\":\"violation\"") })
+        assertTrue(defaultLines.last().contains("\"suppressedDuplicateViolationCount\":0"))
     }
 
     private fun IoSyscallObservation.withTid(tid: Int): IoSyscallObservation =
@@ -496,14 +548,28 @@ class ResilienceSuiteRecorderTest {
     private fun sampleViolation(
         detail: String = "forbidden",
         tid: Int = 101,
+        rule: ViolationRule = ViolationRule.FORBID_DISK_IO,
+        path: String? = null,
     ): KernelViolation =
         KernelViolation(
-            rule = ViolationRule.FORBID_DISK_IO,
+            rule = rule,
             syscallName = "openat",
             syscallNumber = 257,
             thread = ViolationThread(tid = tid, logicalThreadId = 11L, threadName = "worker", isVirtualThread = false),
             timing = ViolationTiming(offsetMillis = 1.0, afterScopeClose = false),
-            fdMetadata = null,
+            fdMetadata =
+                path?.let {
+                    ObservedFdMetadata(
+                        fd = 4,
+                        kind = FdKind.REGULAR_FILE_TEMP,
+                        nonBlocking = false,
+                        path = it,
+                        peer = null,
+                        soCookie = 0L,
+                        device = 0L,
+                        inode = 0L,
+                    )
+                },
             detail = detail,
             stackTrace = emptyList(),
         )

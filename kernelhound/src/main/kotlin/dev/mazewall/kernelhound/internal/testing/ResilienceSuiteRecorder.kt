@@ -2,6 +2,7 @@ package dev.mazewall.kernelhound.internal.testing
 
 import dev.mazewall.kernelhound.api.FaultInjectionArrival
 import dev.mazewall.kernelhound.api.KernelViolation
+import dev.mazewall.kernelhound.api.ViolationRule
 import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -42,6 +43,46 @@ internal fun StringBuilder.appendJsonString(value: String) {
     append('"')
 }
 
+private data class RecorderState(
+    val phase: ResilienceRecorderPhase,
+    val seq: Long = 0L,
+    val droppedObservationCount: Long = 0L,
+    val suppressedDuplicateViolationCount: Long = 0L,
+)
+
+private class RecorderDedupState {
+    private val closedScopes: MutableSet<ScopeCloseKey> = HashSet()
+    private val seenViolations: MutableSet<ViolationDedupKey> = HashSet()
+
+    fun tryMarkScopeClosed(
+        scopeId: Long,
+        scopeName: String,
+    ): Boolean = closedScopes.add(ScopeCloseKey(scopeId, scopeName))
+
+    fun tryAcceptViolation(
+        enabled: Boolean,
+        scopeId: Long,
+        rule: ViolationRule,
+        syscallName: String,
+        path: String?,
+    ): Boolean {
+        if (!enabled) return true
+        return seenViolations.add(ViolationDedupKey(scopeId, rule, syscallName, path))
+    }
+
+    private data class ScopeCloseKey(
+        val scopeId: Long,
+        val scopeName: String,
+    )
+
+    private data class ViolationDedupKey(
+        val scopeId: Long,
+        val rule: ViolationRule,
+        val syscallName: String,
+        val path: String?,
+    )
+}
+
 /**
  * Passive, opt-in JSONL suite event recorder for `:kernelhound` resilience telemetry.
  *
@@ -60,13 +101,18 @@ internal class ResilienceSuiteRecorder internal constructor(
         outputPath: Path?,
         pid: Long,
         maxObservations: Int = ResilienceRecorderMachine.MAX_OBSERVATIONS,
-    ) : this(ResilienceRecorderConfig(outputPath, pid, maxObservations))
+        dedupViolations: Boolean = false,
+    ) : this(ResilienceRecorderConfig(outputPath, pid, maxObservations, dedupViolations))
 
     private val lock = Any()
     private val pendingByNotif = ConcurrentHashMap<Long, String>()
+    private val dedupState = RecorderDedupState()
     private val buffer =
         RecorderBuffer(
-            phase = if (config.outputPath != null) ResilienceRecorderPhase.Active else ResilienceRecorderPhase.Disabled,
+            state =
+                RecorderState(
+                    phase = if (config.outputPath != null) ResilienceRecorderPhase.Active else ResilienceRecorderPhase.Disabled,
+                ),
         )
 
     init {
@@ -118,7 +164,17 @@ internal class ResilienceSuiteRecorder internal constructor(
                 appendJsonString(scopeName)
                 append('}')
             }
-        appendStructural(json)
+        synchronized(lock) {
+            if (!dedupState.tryMarkScopeClosed(scopeId, scopeName)) return
+            when (ResilienceRecorderMachine.evaluateStructuralRecord(buffer.state.phase)) {
+                StructuralRecordDecision.Accept -> {
+                    val nextSeq = buffer.state.seq + 1L
+                    buffer.state = buffer.state.copy(seq = nextSeq)
+                    buffer.structuralRecords.add(SequencedJsonLine(seq = nextSeq, json = json))
+                }
+                StructuralRecordDecision.Ignore -> Unit
+            }
+        }
     }
 
     internal fun recordObservation(
@@ -216,7 +272,31 @@ internal class ResilienceSuiteRecorder internal constructor(
                 appendJsonString(violation.detail)
                 append('}')
             }
-        appendStructural(json)
+        synchronized(lock) {
+            when (ResilienceRecorderMachine.evaluateStructuralRecord(buffer.state.phase)) {
+                StructuralRecordDecision.Accept -> {
+                    val accepted =
+                        dedupState.tryAcceptViolation(
+                            enabled = config.dedupViolations,
+                            scopeId = scopeId,
+                            rule = violation.rule,
+                            syscallName = violation.syscallName,
+                            path = violation.fdMetadata?.path,
+                        )
+                    if (!accepted) {
+                        buffer.state =
+                            buffer.state.copy(
+                                suppressedDuplicateViolationCount = buffer.state.suppressedDuplicateViolationCount + 1L,
+                            )
+                        return
+                    }
+                    val nextSeq = buffer.state.seq + 1L
+                    buffer.state = buffer.state.copy(seq = nextSeq)
+                    buffer.structuralRecords.add(SequencedJsonLine(seq = nextSeq, json = json))
+                }
+                StructuralRecordDecision.Ignore -> Unit
+            }
+        }
     }
 
     /**
@@ -233,13 +313,15 @@ internal class ResilienceSuiteRecorder internal constructor(
 
     private fun snapshotAndMarkFlushed(): FlushSnapshot? =
         synchronized(lock) {
-            if (!ResilienceRecorderMachine.canFlush(buffer.phase)) return null
-            buffer.phase = ResilienceRecorderMachine.flush(buffer.phase)
+            if (!ResilienceRecorderMachine.canFlush(buffer.state.phase)) return null
+            val nextPhase = ResilienceRecorderMachine.flush(buffer.state.phase)
+            buffer.state = buffer.state.copy(phase = nextPhase)
             pendingByNotif.clear()
             FlushSnapshot(
                 structural = buffer.structuralRecords.toList(),
                 observations = buffer.observations.toList(),
-                droppedObservationCount = buffer.droppedObservationCount,
+                droppedObservationCount = buffer.state.droppedObservationCount,
+                suppressedDuplicateViolationCount = buffer.state.suppressedDuplicateViolationCount,
             )
         }
 
@@ -275,6 +357,8 @@ internal class ResilienceSuiteRecorder internal constructor(
             .append(snapshot.droppedObservationCount > 0L)
             .append(",\"droppedObservationCount\":")
             .append(snapshot.droppedObservationCount)
+            .append(",\"suppressedDuplicateViolationCount\":")
+            .append(snapshot.suppressedDuplicateViolationCount)
             .append("}\n")
         return out.toString()
     }
@@ -295,9 +379,12 @@ internal class ResilienceSuiteRecorder internal constructor(
 
     private fun appendStructural(json: String) {
         synchronized(lock) {
-            when (ResilienceRecorderMachine.evaluateStructuralRecord(buffer.phase)) {
-                StructuralRecordDecision.Accept ->
-                    buffer.structuralRecords.add(SequencedJsonLine(seq = ++buffer.seqCounter, json = json))
+            when (ResilienceRecorderMachine.evaluateStructuralRecord(buffer.state.phase)) {
+                StructuralRecordDecision.Accept -> {
+                    val nextSeq = buffer.state.seq + 1L
+                    buffer.state = buffer.state.copy(seq = nextSeq)
+                    buffer.structuralRecords.add(SequencedJsonLine(seq = nextSeq, json = json))
+                }
                 StructuralRecordDecision.Ignore -> Unit
             }
         }
@@ -305,17 +392,24 @@ internal class ResilienceSuiteRecorder internal constructor(
 
     private fun appendObservation(json: String) {
         synchronized(lock) {
-            val decision = ResilienceRecorderMachine.evaluateObservation(buffer.phase, buffer.observations.size, config.maxObservations)
-            buffer.phase = ResilienceRecorderMachine.nextPhaseAfterObservation(buffer.phase, decision)
+            val current = buffer.state
+            val decision = ResilienceRecorderMachine.evaluateObservation(current.phase, buffer.observations.size, config.maxObservations)
+            val nextPhase = ResilienceRecorderMachine.nextPhaseAfterObservation(current.phase, decision)
             when (decision) {
-                ObservationRecordDecision.Accept ->
-                    buffer.observations.add(SequencedJsonLine(seq = ++buffer.seqCounter, json = json))
+                ObservationRecordDecision.Accept -> {
+                    val nextSeq = current.seq + 1L
+                    buffer.state = current.copy(phase = nextPhase, seq = nextSeq)
+                    buffer.observations.add(SequencedJsonLine(seq = nextSeq, json = json))
+                }
                 ObservationRecordDecision.OverflowAndDrop ->
-                    buffer.droppedObservationCount++
+                    buffer.state = current.copy(phase = nextPhase, droppedObservationCount = current.droppedObservationCount + 1L)
                 ObservationRecordDecision.Drop ->
-                    if (ResilienceRecorderMachine.isTruncated(buffer.phase)) {
-                        buffer.droppedObservationCount++
-                    }
+                    buffer.state =
+                        if (ResilienceRecorderMachine.isTruncated(nextPhase)) {
+                            current.copy(phase = nextPhase, droppedObservationCount = current.droppedObservationCount + 1L)
+                        } else {
+                            current.copy(phase = nextPhase)
+                        }
             }
         }
     }
@@ -324,14 +418,13 @@ internal class ResilienceSuiteRecorder internal constructor(
         val outputPath: Path?,
         val pid: Long,
         val maxObservations: Int,
+        val dedupViolations: Boolean = false,
     )
 
     private class RecorderBuffer(
-        var phase: ResilienceRecorderPhase,
-        var seqCounter: Long = 0L,
+        var state: RecorderState,
         val structuralRecords: ArrayList<SequencedJsonLine> = ArrayList(),
         val observations: ArrayList<SequencedJsonLine> = ArrayList(),
-        var droppedObservationCount: Long = 0L,
     )
 
     private class SequencedJsonLine(
@@ -343,6 +436,7 @@ internal class ResilienceSuiteRecorder internal constructor(
         val structural: List<SequencedJsonLine>,
         val observations: List<SequencedJsonLine>,
         val droppedObservationCount: Long,
+        val suppressedDuplicateViolationCount: Long,
     )
 
     private fun encodeObservationJson(
@@ -402,6 +496,7 @@ internal class ResilienceSuiteRecorder internal constructor(
 
     internal companion object {
         const val OUTPUT_PROPERTY: String = "mazewall.kernelhound.resilience.out"
+        const val DEDUP_VIOLATIONS_PROPERTY: String = "mazewall.kernelhound.resilience.dedupViolations"
         const val SCHEMA_VERSION: Int = 1
         private const val MAX_OBSERVATION_FRAMES: Int = 32
         private const val IMMEDIATE_OBSERVATION_FRAMES: Int = 4
@@ -486,20 +581,31 @@ internal class ResilienceSuiteRecorder internal constructor(
             basePath: String,
             pid: Long = ProcessHandle.current().pid(),
             maxObservations: Int = ResilienceRecorderMachine.MAX_OBSERVATIONS,
-        ): ResilienceSuiteRecorder =
-            ResilienceSuiteRecorder(
-                outputPath = Path.of("$basePath-$pid.jsonl"),
+            dedupViolations: Boolean = System.getProperty(DEDUP_VIOLATIONS_PROPERTY).equals("true", ignoreCase = true),
+        ): ResilienceSuiteRecorder {
+            val path = Path.of(basePath)
+            val outputPath =
+                if (basePath.endsWith("/") || Files.isDirectory(path)) {
+                    path.resolve("resilience-events-$pid.jsonl")
+                } else {
+                    Path.of("$basePath-$pid.jsonl")
+                }
+            return ResilienceSuiteRecorder(
+                outputPath = outputPath,
                 pid = pid,
                 maxObservations = maxObservations,
+                dedupViolations = dedupViolations,
             )
+        }
 
         internal fun createFromSystemProperty(
             basePath: String? = System.getProperty(OUTPUT_PROPERTY),
             pid: Long = ProcessHandle.current().pid(),
+            dedupViolations: Boolean = System.getProperty(DEDUP_VIOLATIONS_PROPERTY).equals("true", ignoreCase = true),
         ): ResilienceSuiteRecorder? {
             val trimmed = basePath?.trim().orEmpty()
             if (trimmed.isEmpty()) return null
-            return fromBasePath(trimmed, pid)
+            return fromBasePath(trimmed, pid, dedupViolations = dedupViolations)
         }
 
         internal fun flushIfConfigured(): Boolean = activeOrNull?.flush() ?: false

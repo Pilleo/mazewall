@@ -13,6 +13,8 @@ import dev.mazewall.kernelhound.api.ViolationRule
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.channels.FileChannel
@@ -32,19 +34,19 @@ class TestProfilerTsyncSafepointAndSymlinkKernelTest : BaseIntegrationTest() {
         runIsolated("tsyncUnderSafepointPressureBody")
     }
 
-    @Test
-    fun `cold Two-Step TSYNC install completes cleanly across repeated SafepointALot forced 1ms safepoint storms`() {
-        repeat(3) {
-            runIsolated(
-                methodName = "tsyncUnderSafepointPressureBody",
-                extraJvmArgs =
-                    listOf(
-                        "-XX:+UnlockDiagnosticVMOptions",
-                        "-XX:+SafepointALot",
-                        "-XX:GuaranteedSafepointInterval=1",
-                    ),
-            )
-        }
+    @ParameterizedTest(name = "SafepointALot storm #{0}")
+    @ValueSource(ints = [1, 2, 3])
+    fun `cold Two-Step TSYNC install completes cleanly across SafepointALot forced 1ms safepoint storms`(iteration: Int) {
+        assertTrue(iteration in 1..3)
+        runIsolated(
+            methodName = "tsyncUnderSafepointPressureBody",
+            extraJvmArgs =
+                listOf(
+                    "-XX:+UnlockDiagnosticVMOptions",
+                    "-XX:+SafepointALot",
+                    "-XX:GuaranteedSafepointInterval=1",
+                ),
+        )
     }
 
     @Test
