@@ -137,9 +137,11 @@ class SingleFlightSessionStarterTest {
         assertEquals("live-session", starter.ensureStarted { "live-session" })
         val first = starter.beginShutdownIfStarted()
         assertInstanceOf(SingleFlightSessionStarter.ShutdownAttempt.Started::class.java, first)
-        assertEquals("live-session", (first as SingleFlightSessionStarter.ShutdownAttempt.Started).session)
+        val started = first as SingleFlightSessionStarter.ShutdownAttempt.Started
+        assertEquals("live-session", started.session)
+        starter.completeShutdown(started)
 
-        assertTrue(starter.beginShutdownIfStarted() is SingleFlightSessionStarter.ShutdownAttempt.NotStarted)
+        assertTrue(starter.beginShutdownIfStarted() is SingleFlightSessionStarter.ShutdownAttempt.AlreadyHandled)
         val failure =
             org.junit.jupiter.api.assertThrows<IllegalStateException> {
                 gate.ensureUsable()

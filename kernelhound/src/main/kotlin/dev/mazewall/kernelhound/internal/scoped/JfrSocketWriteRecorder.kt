@@ -46,48 +46,76 @@ internal object JfrSocketWriteRecorder {
         ModuleLayer.boot().findModule("jdk.jfr").isPresent
     }
 
-    @Volatile
-    private var backend: JfrBackend? = null
+    private sealed interface JfrRecorderState {
+        data object Uninitialized : JfrRecorderState
+
+        data class Active(
+            val backend: JfrBackend,
+        ) : JfrRecorderState
+
+        data object Failed : JfrRecorderState
+
+        data object Retired : JfrRecorderState
+    }
 
     @Volatile
-    private var startupFailed: Boolean = false
+    private var state: JfrRecorderState = JfrRecorderState.Uninitialized
 
     fun isAvailable(): Boolean = jfrModulePresent && ensureStarted()
 
     @Synchronized
-    fun ensureStarted(): Boolean {
-        if (!jfrModulePresent || startupFailed) return false
-        if (backend == null) {
-            backend = try {
-                createJfrBackend()
-            } catch (_: IllegalStateException) {
-                startupFailed = true
-                null
-            } catch (_: UnsupportedOperationException) {
-                startupFailed = true
-                null
+    fun ensureStarted(): Boolean =
+        if (!jfrModulePresent) {
+            false
+        } else {
+            when (state) {
+                is JfrRecorderState.Active -> true
+                JfrRecorderState.Failed,
+                JfrRecorderState.Retired,
+                -> false
+                JfrRecorderState.Uninitialized -> {
+                    val created =
+                        try {
+                            createJfrBackend()
+                        } catch (_: IllegalStateException) {
+                            null
+                        } catch (_: UnsupportedOperationException) {
+                            null
+                        }
+                    state = if (created != null) JfrRecorderState.Active(created) else JfrRecorderState.Failed
+                    created != null
+                }
             }
         }
-        return backend != null
-    }
+
+    private fun activeBackendOrNull(): JfrBackend? = (state as? JfrRecorderState.Active)?.backend
 
     fun enterScope(scopeSeq: Long) {
-        backend?.enterScope(scopeSeq)
+        activeBackendOrNull()?.enterScope(scopeSeq)
     }
 
     fun markScopeEnd(scopeSeq: Long) {
-        backend?.markScopeEnd(scopeSeq)
+        activeBackendOrNull()?.markScopeEnd(scopeSeq)
     }
 
     fun dumpCount(): Long = totalDumps.get()
 
     fun dumpScope(scopeSeq: Long): JfrWindowDump? {
-        val active = backend ?: return null
+        val active = activeBackendOrNull() ?: return null
         totalDumps.incrementAndGet()
         return active.dumpScope(scopeSeq)
     }
 
     fun releaseScope() {
-        backend?.releaseScope()
+        activeBackendOrNull()?.releaseScope()
+    }
+
+    @Synchronized
+    fun retire() {
+        val previous = state
+        state = JfrRecorderState.Retired
+        if (previous is JfrRecorderState.Active) {
+            previous.backend.retire()
+        }
     }
 }

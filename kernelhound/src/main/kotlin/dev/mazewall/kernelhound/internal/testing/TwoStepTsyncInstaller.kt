@@ -63,21 +63,9 @@ internal object TwoStepTsyncInstaller {
     private const val SECCOMP_NOTIFY_LINK_TARGET: String = "anon_inode:seccomp notify"
     private const val LINK_BUF_BYTES: Long = 256L
 
-    internal enum class HandshakeCommand {
-        WAIT,
-        PROCEED,
-        ABORT,
-    }
+    internal typealias HandshakeCommand = TsyncHandshakeCommand
 
-    internal sealed interface PreStep1Phase {
-        data object Prewarming : PreStep1Phase
-
-        data object PrewarmDone : PreStep1Phase
-
-        data object SnapshotTaken : PreStep1Phase
-
-        data object Aborted : PreStep1Phase
-    }
+    internal typealias PreStep1Phase = TsyncPreStep1Phase
 
     internal sealed interface HandshakeSlot {
         val segment: ManagedSegment
@@ -144,78 +132,51 @@ internal object TwoStepTsyncInstaller {
     }
 
     internal class TsyncHandshakeState {
-        private val phaseRef: AtomicReference<PreStep1Phase> = AtomicReference(PreStep1Phase.Prewarming)
-        private val commandRef: AtomicReference<HandshakeCommand> = AtomicReference(HandshakeCommand.WAIT)
+        private val snapshotRef: AtomicReference<TsyncHandshakeSnapshot> = AtomicReference(TsyncHandshakeSnapshot.Initial)
         val tsyncOutcome: AtomicLong = AtomicLong(Long.MIN_VALUE)
         val failure: AtomicReference<Throwable?> = AtomicReference(null)
 
-        val phase: PreStep1Phase
-            get() = phaseRef.get()
+        val snapshot: TsyncHandshakeSnapshot
+            get() = snapshotRef.get()
 
-        val command: HandshakeCommand
-            get() = commandRef.get()
+        val phase: TsyncPreStep1Phase
+            get() = snapshotRef.get().phase
+
+        val command: TsyncHandshakeCommand
+            get() = snapshotRef.get().command
 
         fun markPrewarmDone() {
             while (true) {
-                when (val cur = phaseRef.get()) {
-                    PreStep1Phase.Prewarming ->
-                        if (phaseRef.compareAndSet(cur, PreStep1Phase.PrewarmDone)) return
-                    PreStep1Phase.Aborted -> return
-                    PreStep1Phase.PrewarmDone,
-                    PreStep1Phase.SnapshotTaken,
-                    -> error("Invalid PreStep1Phase transition: $cur -> PrewarmDone")
+                val cur = snapshotRef.get()
+                when (val result = TsyncHandshakeMachine.markPrewarmDone(cur)) {
+                    is TsyncTransitionResult.Updated ->
+                        if (result.snapshot == cur || snapshotRef.compareAndSet(cur, result.snapshot)) return
+                    is TsyncTransitionResult.Invalid -> error(result.reason)
                 }
             }
         }
 
         fun markSnapshotTaken() {
             while (true) {
-                when (val cur = phaseRef.get()) {
-                    PreStep1Phase.PrewarmDone ->
-                        if (phaseRef.compareAndSet(cur, PreStep1Phase.SnapshotTaken)) return
-                    PreStep1Phase.Aborted -> return
-                    PreStep1Phase.Prewarming ->
-                        error("Cannot snapshot /proc/self/fd before prewarm finishes")
-                    PreStep1Phase.SnapshotTaken ->
-                        error("Invalid PreStep1Phase transition: $cur -> SnapshotTaken")
+                val cur = snapshotRef.get()
+                when (val result = TsyncHandshakeMachine.markSnapshotTaken(cur)) {
+                    is TsyncTransitionResult.Updated ->
+                        if (result.snapshot == cur || snapshotRef.compareAndSet(cur, result.snapshot)) return
+                    is TsyncTransitionResult.Invalid -> error(result.reason)
                 }
             }
         }
 
-        fun transitionCommand(next: HandshakeCommand): Boolean {
-            require(next != HandshakeCommand.WAIT) { "Cannot transition handshake command back to WAIT" }
-            return when (next) {
-                HandshakeCommand.PROCEED -> transitionToProceed()
-                HandshakeCommand.ABORT -> transitionToAbort()
-                HandshakeCommand.WAIT -> error("unreachable")
-            }
-        }
-
-        private fun transitionToProceed(): Boolean {
+        fun transitionCommand(next: TsyncHandshakeCommand): Boolean {
+            require(next != TsyncHandshakeCommand.WAIT) { "Cannot transition handshake command back to WAIT" }
             while (true) {
-                when (val cur = commandRef.get()) {
-                    HandshakeCommand.WAIT ->
-                        if (commandRef.compareAndSet(cur, HandshakeCommand.PROCEED)) return true
-                    HandshakeCommand.PROCEED -> return true
-                    HandshakeCommand.ABORT ->
-                        error("Cannot transition handshake command from ABORT to PROCEED")
-                }
-            }
-        }
-
-        private fun transitionToAbort(): Boolean {
-            while (true) {
-                when (val cur = commandRef.get()) {
-                    HandshakeCommand.WAIT ->
-                        if (commandRef.compareAndSet(cur, HandshakeCommand.ABORT)) {
-                            phaseRef.set(PreStep1Phase.Aborted)
-                            return true
+                val cur = snapshotRef.get()
+                when (val result = TsyncHandshakeMachine.transitionCommand(cur, next)) {
+                    is TsyncTransitionResult.Updated ->
+                        if (result.snapshot == cur || snapshotRef.compareAndSet(cur, result.snapshot)) {
+                            return result.applied
                         }
-                    HandshakeCommand.ABORT -> {
-                        phaseRef.set(PreStep1Phase.Aborted)
-                        return true
-                    }
-                    HandshakeCommand.PROCEED -> return false
+                    is TsyncTransitionResult.Invalid -> error(result.reason)
                 }
             }
         }
@@ -411,17 +372,14 @@ internal object TwoStepTsyncInstaller {
                 val dummyProgArg = NativeArg.MemoryArg(packedDummy)
                 prewarmInstallerThread(native, arch, seccompNr, futexNr, modeArg, newListenerVal, tsyncArg, handshake, buffers.prewarm)
                 handshake.markPrewarmDone()
-                while (handshake.phase != PreStep1Phase.SnapshotTaken &&
-                    handshake.phase != PreStep1Phase.Aborted &&
-                    handshake.command != HandshakeCommand.ABORT
-                ) {
+                while (handshake.snapshot.isWaitingForSnapshot) {
                     Thread.sleep(1L)
                 }
-                if (handshake.command != HandshakeCommand.WAIT || handshake.phase == PreStep1Phase.Aborted) return
+                if (!handshake.snapshot.canProceedToStep1) return
                 native.process
                     .prctl(PrctlCommand.SetNoNewPrivs(enabled = true))
                     .getOrThrow("prctl(PR_SET_NO_NEW_PRIVS)")
-                if (handshake.command != HandshakeCommand.WAIT || handshake.phase == PreStep1Phase.Aborted) return
+                if (!handshake.snapshot.canProceedToStep1) return
                 native.raw.seccompNewListenerAndWaitGate(
                     seccompNr = seccompNr,
                     mode = modeVal,
@@ -627,16 +585,19 @@ internal object TwoStepTsyncInstaller {
             if (rawResult != Long.MIN_VALUE) {
                 return Step1Outcome.Published(rawResult, handshakeSegment.readInt(ERRNO_SLOT_OFFSET))
             }
-            val currentPhase = handshake.phase
-            when (currentPhase) {
-                PreStep1Phase.Prewarming -> {
+            val currentSnapshot = handshake.snapshot
+            when (val currentPhase = currentSnapshot.phase) {
+                TsyncPreStep1Phase.Prewarming -> {
                     check(System.nanoTime() < deadline) { "Timed out waiting for Step 1 installer prewarm" }
                     Thread.sleep(1L)
                 }
-                PreStep1Phase.PrewarmDone -> return null
-                PreStep1Phase.SnapshotTaken,
-                PreStep1Phase.Aborted,
-                -> error("Unexpected PreStep1Phase while awaiting prewarm: $currentPhase")
+                TsyncPreStep1Phase.PrewarmDone -> return null
+                TsyncPreStep1Phase.Aborted -> {
+                    handshake.failure.get()?.let { throw IllegalStateException("Step 1 handshake aborted during prewarm", it) }
+                    error("Step 1 handshake aborted while awaiting prewarm")
+                }
+                TsyncPreStep1Phase.SnapshotTaken ->
+                    error("Unexpected PreStep1Phase while awaiting prewarm: $currentPhase")
             }
         }
     }
@@ -692,6 +653,10 @@ internal object TwoStepTsyncInstaller {
                     "Rescued seccomp listener fd=$rescuedFd did not match installer-published result=$published"
                 }
                 return
+            }
+            if (handshake.snapshot.isAborted) {
+                handshake.failure.get()?.let { throw IllegalStateException("Step 1 handshake aborted after rescue", it) }
+                error("Step 1 handshake aborted while awaiting publication of rescued listener fd=$rescuedFd")
             }
             check(System.nanoTime() < deadline) {
                 "Timed out waiting for installer to publish rescued listener fd=$rescuedFd"

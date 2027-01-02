@@ -227,7 +227,15 @@ internal object ContentionBudgetRunner {
             expected: BurstPhase,
             next: BurstPhase,
         ) {
-            val _ = phase.compareAndSet(expected, next)
+            while (true) {
+                val current = phase.get()
+                if (current is BurstPhase.Aborted) return
+                if (current === expected) {
+                    if (phase.compareAndSet(expected, next)) return
+                } else {
+                    error("Invalid BurstPhase transition: expected=$expected, actual=$current, target=$next")
+                }
+            }
         }
 
         fun awaitPhase(target: BurstPhase): Boolean {
@@ -267,7 +275,11 @@ internal object ContentionBudgetRunner {
                 Thread.onSpinWait()
             }
             if (phase.get() is BurstPhase.Aborted) return
-            check(counter.get() >= workers) { "Timed out waiting for $phaseName (${counter.get()}/$workers workers)" }
+            if (counter.get() < workers) {
+                val timeoutError = IllegalStateException("Timed out waiting for $phaseName (${counter.get()}/$workers workers)")
+                recordFailure(timeoutError)
+                throw timeoutError
+            }
         }
     }
 }

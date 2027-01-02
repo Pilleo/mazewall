@@ -109,23 +109,34 @@ private class JfrBackendImpl(
 ) : JfrBackend {
     private val lock = Any()
     private val activeScopes = AtomicInteger(0)
+    private val inFlightDumps = AtomicInteger(0)
     private val dumpsSinceRotation = AtomicInteger(0)
+    private var retired: Boolean = false
     private var lastEventCount: Int = 0
     private var recording: Recording = startNewRecording()
 
     override fun enterScope(scopeSeq: Long) {
         synchronized(lock) {
+            if (retired) return
             activeScopes.incrementAndGet()
             emitFence(scopeSeq, JfrFenceFilter.PHASE_BEGIN)
         }
     }
 
     override fun markScopeEnd(scopeSeq: Long) {
-        emitFence(scopeSeq, JfrFenceFilter.PHASE_END)
+        synchronized(lock) {
+            if (retired) return
+            emitFence(scopeSeq, JfrFenceFilter.PHASE_END)
+        }
     }
 
     override fun dumpScope(scopeSeq: Long): JfrWindowDump? {
-        val current = synchronized(lock) { recording }
+        val current =
+            synchronized(lock) {
+                if (retired) return null
+                inFlightDumps.incrementAndGet()
+                recording
+            }
         val tmpDir = tmpDirSupplier()
         var tmp: Path? = null
         return try {
@@ -149,14 +160,27 @@ private class JfrBackendImpl(
                     // Best-effort temp file cleanup.
                 }
             }
+            val oldAfterDump: Recording? =
+                synchronized(lock) {
+                    val remainingDumps = inFlightDumps.decrementAndGet()
+                    if (remainingDumps == 0 && activeScopes.get() == 0 && !retired) {
+                        rotateLocked()
+                    } else {
+                        null
+                    }
+                }
+            oldAfterDump?.use { it.stop() }
         }
     }
 
     override fun releaseScope() {
         val old: Recording? =
             synchronized(lock) {
-                val remaining = activeScopes.decrementAndGet().coerceAtLeast(0)
-                if (remaining == 0) {
+                if (retired) return
+                val current = activeScopes.get()
+                check(current > 0) { "JfrBackendImpl.releaseScope() called with no active scope (double release)" }
+                val remaining = activeScopes.decrementAndGet()
+                if (remaining == 0 && inFlightDumps.get() == 0) {
                     rotateLocked()
                 } else {
                     null
@@ -216,9 +240,13 @@ private class JfrBackendImpl(
         }
 
     override fun retire() {
-        synchronized(lock) {
-            recording.close()
-        }
+        val toClose: Recording =
+            synchronized(lock) {
+                if (retired) return
+                retired = true
+                recording
+            }
+        toClose.close()
     }
 
     private fun readRawEvents(file: Path): List<RawJfrEvent> {

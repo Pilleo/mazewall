@@ -33,6 +33,8 @@ internal class ActiveRuntimeScopeHandle internal constructor(
 internal class RuntimeLifecycleGate {
     private val shutdownAfterInstall = AtomicBoolean(false)
 
+    fun isShutdown(): Boolean = shutdownAfterInstall.get()
+
     fun markShutdown(hadSession: Boolean) {
         if (hadSession) {
             shutdownAfterInstall.set(true)
@@ -59,7 +61,7 @@ internal class RuntimeScopeCoordinator {
     private val monitor = Any()
     private val nextFrameId = AtomicLong(1L)
     private val stack = ArrayDeque<ScopeFrame>()
-    private val waiters = ArrayDeque<CountDownLatch>()
+    private val waiters = ArrayDeque<OwnerWaiter>()
     private var ownerThread: Thread? = null
 
     // SUPPRESSION-RATIONALE: [cleanup-safety] Preserve primary block exception while guaranteeing handler and mode restoration.
@@ -220,15 +222,26 @@ internal class RuntimeScopeCoordinator {
         resetFutexCounts: Boolean,
         applyMode: (Int, Boolean, Boolean) -> Unit,
     ) {
+        val current = Thread.currentThread()
         val composed =
             synchronized(monitor) {
                 val top = stack.lastOrNull()
-                if (top != null) {
-                    top.ruleMask = ruleMask
-                    top.forwardFutex = forwardFutex
-                    composeLocked()
-                } else {
-                    ComposedScope(handler = null, ruleMask = ruleMask, forwardFutex = forwardFutex)
+                when (
+                    val decision =
+                        ScopeCoordinatorMachine.evaluateUpdateMode(
+                            ownerThreadName = ownerThread?.name,
+                            ownerMatchesCurrent = ownerThread === current,
+                            currentThreadName = current.name,
+                            hasTopFrame = top != null,
+                        )
+                ) {
+                    ScopeModeUpdateDecision.UpdateTopFrame -> {
+                        val frame = requireNotNull(top)
+                        frame.ruleMask = ruleMask
+                        frame.forwardFutex = forwardFutex
+                        composeLocked()
+                    }
+                    is ScopeModeUpdateDecision.Rejected -> error(decision.reason)
                 }
             }
         applyMode(composed.ruleMask, composed.forwardFutex, resetFutexCounts)
@@ -370,37 +383,65 @@ internal class RuntimeScopeCoordinator {
 
     private fun acquireOwnership(current: Thread) {
         var interrupted = false
-        while (true) {
-            val waitLatch =
-                synchronized(monitor) {
-                    if (ownerThread == null || ownerThread == current) {
+        val waiter: OwnerWaiter? =
+            synchronized(monitor) {
+                when (
+                    ScopeCoordinatorMachine.evaluateAcquire(
+                        ownerThreadId = ownerThread?.threadId(),
+                        currentThreadId = current.threadId(),
+                        hasWaiters = waiters.isNotEmpty(),
+                    )
+                ) {
+                    ScopeAcquireDecision.Granted -> {
                         ownerThread = current
                         null
-                    } else {
-                        CountDownLatch(1).also { waiters.addLast(it) }
                     }
-                } ?: break
-            try {
-                waitLatch.await()
-            } catch (_: InterruptedException) {
-                interrupted = true
+                    ScopeAcquireDecision.Reentrant -> null
+                    ScopeAcquireDecision.EnqueueWaiter -> OwnerWaiter(current, CountDownLatch(1)).also { waiters.addLast(it) }
+                }
+            }
+        if (waiter != null) {
+            while (true) {
+                try {
+                    waiter.latch.await()
+                    break
+                } catch (_: InterruptedException) {
+                    interrupted = true
+                }
             }
         }
         if (interrupted) current.interrupt()
     }
 
     private fun releaseOwnership(current: Thread) {
-        val toWake =
+        val toWake: OwnerWaiter? =
             synchronized(monitor) {
-                if (stack.isEmpty() && ownerThread == current) {
-                    ownerThread = null
-                    waiters.toList().also { waiters.clear() }
-                } else {
-                    emptyList()
+                when (
+                    ScopeCoordinatorMachine.evaluateRelease(
+                        stackEmpty = stack.isEmpty(),
+                        ownerMatchesCurrent = ownerThread === current,
+                        hasWaiters = waiters.isNotEmpty(),
+                    )
+                ) {
+                    ScopeReleaseDecision.KeptOwned -> null
+                    ScopeReleaseDecision.ReleasedIdle -> {
+                        ownerThread = null
+                        null
+                    }
+                    ScopeReleaseDecision.HandoffToHeadWaiter -> {
+                        val next = waiters.removeFirst()
+                        ownerThread = next.thread
+                        next
+                    }
                 }
             }
-        toWake.forEach { it.countDown() }
+        toWake?.latch?.countDown()
     }
+
+    private class OwnerWaiter(
+        val thread: Thread,
+        val latch: CountDownLatch,
+    )
 
     private class ScopeFrame(
         val id: Long,

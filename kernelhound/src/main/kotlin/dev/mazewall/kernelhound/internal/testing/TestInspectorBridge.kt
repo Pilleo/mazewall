@@ -45,7 +45,7 @@ internal class TestInspectorBridge(
     private val outbound = ConcurrentLinkedQueue<ByteArray>()
     private val tidReady = CompletableFuture<Int>()
     private val loopStart = CountDownLatch(1)
-    private val loopState = AtomicReference<InspectorLoopState>(InspectorLoopState.Running)
+    private val loopState = AtomicReference<InspectorLoopState>(InspectorBridgeMachine.initialState())
     private val socketRef = AtomicReference<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>?>(null)
     private val pollerState = PollerState()
     private val faultInjectedNotifs = ConcurrentHashMap.newKeySet<Long>()
@@ -54,6 +54,7 @@ internal class TestInspectorBridge(
     private var thread: Thread? = null
 
     fun startAndCaptureTid(): Int {
+        loopState.updateAndGet(InspectorBridgeMachine::onStartRequested)
         val t =
             Thread
                 .ofPlatform()
@@ -95,10 +96,11 @@ internal class TestInspectorBridge(
         return future
     }
 
-    fun isStopped(): Boolean = loopState.get() !is InspectorLoopState.Running
+    fun isStopped(): Boolean = InspectorBridgeMachine.isStopped(loopState.get())
 
     fun stopAndJoin(): Boolean {
-        val transitioned = loopState.compareAndSet(InspectorLoopState.Running, InspectorLoopState.Stopped)
+        val prev = loopState.getAndUpdate(InspectorBridgeMachine::onStopRequested)
+        val transitioned = InspectorBridgeMachine.isActiveOrStarting(prev)
         val t = thread
         if (transitioned && t != null && t.isAlive && Thread.currentThread() !== t) {
             writeWakeupFd()
@@ -120,13 +122,13 @@ internal class TestInspectorBridge(
             closePollerFds()
             faultInjectedNotifs.clear()
         }
-        pendingQueries.values.forEach { it.complete(emptyMap()) }
-        pendingQueries.clear()
+        val failure = terminalFailureOrNull() ?: IllegalStateException("mazewall-test-inspector loop is stopped")
+        failPendingQueries(failure)
         return stopped
     }
 
     internal fun failLoopStateForTest(cause: Throwable) {
-        recordFailure(cause)
+        loopState.updateAndGet { current -> InspectorBridgeMachine.onFailed(current, cause) }
         failPendingQueries(cause)
     }
 
@@ -134,31 +136,24 @@ internal class TestInspectorBridge(
     @Suppress("TooGenericExceptionCaught")
     private fun runLoop() {
         try {
+            val entered = loopState.updateAndGet(InspectorBridgeMachine::onLoopEntered)
+            if (!InspectorBridgeMachine.isRunning(entered)) {
+                val err = InspectorBridgeMachine.terminalFailureOrNull(entered) ?: IllegalStateException("mazewall-test-inspector loop is stopped")
+                tidReady.completeExceptionally(err)
+                return
+            }
             prewarmInspectionClasses()
+            if (!isRunning()) {
+                val err = terminalFailureOrNull() ?: IllegalStateException("mazewall-test-inspector loop is stopped")
+                tidReady.completeExceptionally(err)
+                return
+            }
             // Open epoll + eventfd before tidReady so they exist prior to any IoBoundary beforeFds snapshot.
             openPollerFds()
-            pollerState.pollerRef.get()?.let { poller ->
-                prewarmPollerFds(native, poller.epfd, poller.wakeupFd)
-            }
+            pollerState.pollerRef.get()?.let { poller -> prewarmPollerFds(native, poller.epfd, poller.wakeupFd) }
             tidReady.complete(native.process.gettid().value)
             awaitStart()
-            val clientFd = socketRef.get() ?: return
-            val poller = pollerState.pollerRef.get() ?: return
-            registerClientFd(poller.epfd, clientFd)
-            val decoder = TestSupervisorProtocol.FrameStreamDecoder()
-            NativeArena.ofConfined().use { arena ->
-                val events = EpollEventSegment.allocateArray(arena, EPOLL_EVENT_CAPACITY)
-                val wakeupBuf = arena.allocate(Long.SIZE_BYTES.toLong(), ALIGN_8)
-                val readBuf = arena.allocate(IO_BUFFER_BYTES, ALIGN_8)
-                val writeBuf = arena.allocate(IO_BUFFER_BYTES, ALIGN_8)
-                val writePfd = arena.allocate(Layouts.POLLFD_SIZE, ALIGN_8)
-                while (isRunning()) {
-                    pollerState.wakeupPending.set(false)
-                    drainOutbound(clientFd, writeBuf, writePfd)
-                    waitAndDispatch(poller.epfd, clientFd, events, wakeupBuf, readBuf, writeBuf, writePfd, decoder)
-                }
-                drainOutbound(clientFd, writeBuf, writePfd, allowWhenStopped = true)
-            }
+            if (isRunning()) driveActiveLoop()
         } catch (t: Error) {
             failLoop(t)
             throw t
@@ -167,8 +162,28 @@ internal class TestInspectorBridge(
         }
     }
 
+    private fun driveActiveLoop() {
+        val clientFd = socketRef.get() ?: return
+        val poller = pollerState.pollerRef.get() ?: return
+        registerClientFd(poller.epfd, clientFd)
+        val decoder = TestSupervisorProtocol.FrameStreamDecoder()
+        NativeArena.ofConfined().use { arena ->
+            val events = EpollEventSegment.allocateArray(arena, EPOLL_EVENT_CAPACITY)
+            val wakeupBuf = arena.allocate(Long.SIZE_BYTES.toLong(), ALIGN_8)
+            val readBuf = arena.allocate(IO_BUFFER_BYTES, ALIGN_8)
+            val writeBuf = arena.allocate(IO_BUFFER_BYTES, ALIGN_8)
+            val writePfd = arena.allocate(Layouts.POLLFD_SIZE, ALIGN_8)
+            while (isRunning()) {
+                pollerState.wakeupPending.set(false)
+                drainOutbound(clientFd, writeBuf, writePfd)
+                waitAndDispatch(poller.epfd, clientFd, events, wakeupBuf, readBuf, writeBuf, writePfd, decoder)
+            }
+            drainOutbound(clientFd, writeBuf, writePfd, allowWhenStopped = true)
+        }
+    }
+
     private fun failLoop(cause: Throwable) {
-        recordFailure(cause)
+        loopState.updateAndGet { current -> InspectorBridgeMachine.onFailed(current, cause) }
         tidReady.completeExceptionally(cause)
         System.err.println("mazewall-test-inspector failed: ${cause.javaClass.simpleName}: ${cause.message.orEmpty()}")
         failPendingQueries(cause)
@@ -185,26 +200,13 @@ internal class TestInspectorBridge(
         }
     }
 
-    private fun isRunning(): Boolean = loopState.get() is InspectorLoopState.Running
+    private fun isRunning(): Boolean = InspectorBridgeMachine.isRunning(loopState.get())
 
     private fun requestStop() {
-        loopState.compareAndSet(InspectorLoopState.Running, InspectorLoopState.Stopped)
+        loopState.updateAndGet(InspectorBridgeMachine::onStopRequested)
     }
 
-    private fun recordFailure(cause: Throwable) {
-        while (true) {
-            val current = loopState.get()
-            if (current is InspectorLoopState.Failed) return
-            if (loopState.compareAndSet(current, InspectorLoopState.Failed(cause))) return
-        }
-    }
-
-    private fun terminalFailureOrNull(): Throwable? =
-        when (val current = loopState.get()) {
-            InspectorLoopState.Running -> null
-            InspectorLoopState.Stopped -> IllegalStateException("mazewall-test-inspector loop is stopped")
-            is InspectorLoopState.Failed -> current.cause
-        }
+    private fun terminalFailureOrNull(): Throwable? = InspectorBridgeMachine.terminalFailureOrNull(loopState.get())
 
     private fun failPendingQueries(cause: Throwable) {
         val iterator = pendingQueries.entries.iterator()
@@ -279,9 +281,11 @@ internal class TestInspectorBridge(
     }
 
     private fun closePollerFds() {
-        val poller = pollerState.pollerRef.getAndSet(null) ?: return
-        if (poller.wakeupFd.isLiveForIo()) poller.wakeupFd.close(native.fileSystem)
-        if (poller.epfd.isLiveForIo()) poller.epfd.close(native.fileSystem)
+        synchronized(pollerState.ioLock) {
+            val poller = pollerState.pollerRef.getAndSet(null) ?: return
+            if (poller.wakeupFd.isLiveForIo()) poller.wakeupFd.close(native.fileSystem)
+            if (poller.epfd.isLiveForIo()) poller.epfd.close(native.fileSystem)
+        }
     }
 
     private fun signalWakeupIfExternal() {
@@ -289,7 +293,7 @@ internal class TestInspectorBridge(
         val shouldSignal =
             t != null &&
                 Thread.currentThread() !== t &&
-                loopState.get() is InspectorLoopState.Running &&
+                InspectorBridgeMachine.isRunning(loopState.get()) &&
                 t.isAlive &&
                 pollerState.wakeupPending.compareAndSet(false, true)
         if (shouldSignal) {
@@ -298,12 +302,14 @@ internal class TestInspectorBridge(
     }
 
     private fun writeWakeupFd() {
-        val w = pollerState.pollerRef.get()?.wakeupFd ?: return
-        if (!w.isLiveForIo()) return
-        NativeArena.ofConfined().use { arena ->
-            val buf = arena.allocate(Long.SIZE_BYTES.toLong(), ALIGN_8)
-            buf.writeLong(0L, 1L)
-            val _ = native.memory.write(w, buf, Long.SIZE_BYTES.toLong())
+        synchronized(pollerState.ioLock) {
+            val w = pollerState.pollerRef.get()?.wakeupFd ?: return
+            if (!w.isLiveForIo()) return
+            NativeArena.ofConfined().use { arena ->
+                val buf = arena.allocate(Long.SIZE_BYTES.toLong(), ALIGN_8)
+                buf.writeLong(0L, 1L)
+                val _ = native.memory.write(w, buf, Long.SIZE_BYTES.toLong())
+            }
         }
     }
 
@@ -524,6 +530,7 @@ internal class TestInspectorBridge(
     }
 
     private class PollerState {
+        val ioLock = Any()
         val wakeupPending = AtomicBoolean(false)
         val pollerRef = AtomicReference<PollerFds?>(null)
     }
@@ -532,16 +539,6 @@ internal class TestInspectorBridge(
         val epfd: FileDescriptor<FileDescriptorRole.Epoll, FdState.Open, FdOwnership.Owned>,
         val wakeupFd: FileDescriptor<FileDescriptorRole.Generic, FdState.Open, FdOwnership.Owned>,
     )
-
-    private sealed interface InspectorLoopState {
-        data object Running : InspectorLoopState
-
-        data object Stopped : InspectorLoopState
-
-        class Failed(
-            val cause: Throwable,
-        ) : InspectorLoopState
-    }
 
     private companion object {
         private const val STARTUP_READY_TIMEOUT_SEC = 30L

@@ -16,6 +16,7 @@ internal class SelectedCandidate<E>(
     val candidate: VirtualCandidate<E>,
     val preCapturedStack: List<StackTraceElement>?,
     val sampledScore: Int? = null,
+    val ambiguousTie: Boolean = false,
 )
 
 internal object VirtualCandidatePicker {
@@ -56,16 +57,23 @@ internal object VirtualCandidatePicker {
     ): SelectedCandidate<E> {
         var best: SelectedCandidate<E>? = null
         var bestScore = -1
+        var tiedCount = 0
         for (candidate in candidates) {
             val stack = stackSampler(threadOf(candidate.entry), CANDIDATE_PROBE_TIMEOUT_MS)
             val score = ActiveTaskRegistry.VirtualStackScoring.stackActivityScore(stack)
             if (score > bestScore) {
                 bestScore = score
-                best = SelectedCandidate(candidate, stack, score)
-                if (score == ActiveTaskRegistry.VirtualStackScoring.SCORE_NATIVE_SYSCALL) break
+                best = SelectedCandidate(candidate, stack, score, ambiguousTie = false)
+                tiedCount = 1
+            } else if (score == bestScore) {
+                tiedCount++
             }
         }
-        return best ?: SelectedCandidate(candidates.first(), emptyList(), null)
+        return when {
+            best == null -> SelectedCandidate(candidates.first(), emptyList(), null, ambiguousTie = candidates.size > 1)
+            tiedCount > 1 -> SelectedCandidate(best.candidate, best.preCapturedStack, best.sampledScore, ambiguousTie = true)
+            else -> best
+        }
     }
 
     private fun <E> selectUnmappedCandidate(
@@ -95,7 +103,9 @@ internal object VirtualCandidatePicker {
         val carrier = selected.candidate.carrierName ?: return
         if (osName == null) return
         if (osName == carrier) {
-            carriers.record(tid, carrier)
+            if (!selected.ambiguousTie) {
+                carriers.record(tid, carrier)
+            }
         } else if (
             matchCount == 1 &&
             selected.sampledScore == ActiveTaskRegistry.VirtualStackScoring.SCORE_NATIVE_SYSCALL &&

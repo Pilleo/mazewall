@@ -47,16 +47,19 @@ internal class SyscallFaultCoordinator(
     private val startNanos: Long = clockNanos()
     private val stagedPending = HashMap<Long, PendingFaultCandidate>()
     private val injectedArrivals = ArrayList<FaultInjectionArrival>()
+    private var phase: FaultCoordinatorPhase = FaultCoordinatorPhase.Active
     private var telemetry: FaultTelemetry = FaultTelemetry()
 
     fun recordCandidateSyscall() {
         synchronized(lock) {
+            if (phase is FaultCoordinatorPhase.Closed) return
             telemetry = telemetry.copy(observedCandidateSyscalls = telemetry.observedCandidateSyscalls + 1)
         }
     }
 
     fun recordIoUringSubmission() {
         synchronized(lock) {
+            if (phase is FaultCoordinatorPhase.Closed) return
             telemetry = telemetry.copy(ioUringSubmissionsObserved = telemetry.ioUringSubmissionsObserved + 1)
         }
     }
@@ -66,6 +69,7 @@ internal class SyscallFaultCoordinator(
         origin: String?,
     ) {
         synchronized(lock) {
+            if (phase is FaultCoordinatorPhase.Closed) return
             telemetry =
                 telemetry.copy(
                     nonMatchingNearMisses = telemetry.nonMatchingNearMisses + 1,
@@ -80,14 +84,22 @@ internal class SyscallFaultCoordinator(
         candidate: PendingFaultCandidate,
     ): Boolean =
         synchronized(lock) {
-            when {
-                telemetry.skippedOccurrences < fault.skipOccurrences -> {
+            when (
+                SyscallFaultMachine.evaluateReservation(
+                    phase = phase,
+                    skippedOccurrences = telemetry.skippedOccurrences,
+                    skipTarget = fault.skipOccurrences,
+                    committedCount = injectedArrivals.size,
+                    stagedCount = stagedPending.size,
+                    maxInjections = fault.maxInjections,
+                )
+            ) {
+                FaultReservationDecision.SkipOccurrence -> {
                     telemetry = telemetry.copy(skippedOccurrences = telemetry.skippedOccurrences + 1)
                     false
                 }
-                injectedArrivals.size + telemetry.reservedInjections >= fault.maxInjections -> false
-                else -> {
-                    telemetry = telemetry.copy(reservedInjections = telemetry.reservedInjections + 1)
+                FaultReservationDecision.ExhaustedOrClosed -> false
+                FaultReservationDecision.Reserve -> {
                     stagedPending[notifId] = candidate
                     true
                 }
@@ -101,7 +113,6 @@ internal class SyscallFaultCoordinator(
     ) {
         synchronized(lock) {
             val candidate = stagedPending.remove(notifId) ?: return
-            val nextReserved = (telemetry.reservedInjections - 1).coerceAtLeast(0)
             if (valid && abortedByFault) {
                 injectedArrivals +=
                     FaultInjectionArrival(
@@ -116,13 +127,8 @@ internal class SyscallFaultCoordinator(
                         target = candidate.target,
                         matchedFrame = candidate.matchedFrame,
                     )
-                telemetry = telemetry.copy(reservedInjections = nextReserved)
-            } else {
-                telemetry =
-                    telemetry.copy(
-                        reservedInjections = nextReserved,
-                        staleDrops = if (!valid) telemetry.staleDrops + 1 else telemetry.staleDrops,
-                    )
+            } else if (!valid) {
+                telemetry = telemetry.copy(staleDrops = telemetry.staleDrops + 1)
             }
         }
     }
@@ -136,11 +142,9 @@ internal class SyscallFaultCoordinator(
         val ctx = formatInspectionExpiredContext(tid, syscallNr, syscallName)
         val sample = ctx?.let { "notif=$notifId, $it" }
         synchronized(lock) {
-            val hadStaged = stagedPending.remove(notifId) != null
-            val nextReserved = if (hadStaged) (telemetry.reservedInjections - 1).coerceAtLeast(0) else telemetry.reservedInjections
+            val _ = stagedPending.remove(notifId)
             telemetry =
                 telemetry.copy(
-                    reservedInjections = nextReserved,
                     inspectionExpiredCount = telemetry.inspectionExpiredCount + 1,
                     firstExpiredSample = telemetry.firstExpiredSample ?: sample,
                 )
@@ -148,7 +152,11 @@ internal class SyscallFaultCoordinator(
     }
 
     fun <T> resultOrThrow(value: T): FaultInjectionResult<T> {
-        val (arrivals, snapshot) = synchronized(lock) { injectedArrivals.toList() to telemetry }
+        val (arrivals, snapshot) =
+            synchronized(lock) {
+                phase = SyscallFaultMachine.close(phase)
+                injectedArrivals.toList() to telemetry
+            }
         if (snapshot.inspectionExpiredCount > 0) {
             throw buildInspectionTimeoutAssertion("withFault", snapshot.inspectionExpiredCount, snapshot.firstExpiredSample)
         }
@@ -219,7 +227,6 @@ internal class SyscallFaultCoordinator(
 
     private data class FaultTelemetry(
         val skippedOccurrences: Int = 0,
-        val reservedInjections: Int = 0,
         val staleDrops: Int = 0,
         val observedCandidateSyscalls: Int = 0,
         val nonMatchingNearMisses: Int = 0,
