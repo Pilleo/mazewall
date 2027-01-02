@@ -130,6 +130,9 @@ pitest {
             "dev.mazewall.sbob.core.internal.UnsoundnessGuard*",
             "dev.mazewall.sbob.core.internal.ResilienceBytecodeScanner*",
             "dev.mazewall.sbob.core.internal.ResilienceInventoryBuilder*",
+            "dev.mazewall.sbob.core.internal.ResilienceEventLogParser*",
+            "dev.mazewall.sbob.core.internal.FrameMatchingSupport*",
+            "dev.mazewall.sbob.core.ResilienceCoverageReconciler*",
         ),
     )
     targetTests.set(
@@ -169,6 +172,7 @@ pitest {
             "dev.mazewall.sbob.core.internal.SyscallEffectMapperParityTest",
             "dev.mazewall.sbob.core.internal.UnsoundnessGuardPitestTest",
             "dev.mazewall.sbob.core.ResilienceInventoryTest",
+            "dev.mazewall.sbob.core.ResilienceCoverageReconcilerTest",
         ),
     )
     timeoutConstInMillis.set(2000)

@@ -123,6 +123,20 @@ public final class dev/mazewall/sbob/core/CloseHygieneHint$Companion {
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
+public final class dev/mazewall/sbob/core/ConcurrencyCoverageState : java/lang/Enum {
+	public static final field Companion Ldev/mazewall/sbob/core/ConcurrencyCoverageState$Companion;
+	public static final field STATIC_ONLY Ldev/mazewall/sbob/core/ConcurrencyCoverageState;
+	public static final field UNEXERCISED Ldev/mazewall/sbob/core/ConcurrencyCoverageState;
+	public static final field UNRECORDED Ldev/mazewall/sbob/core/ConcurrencyCoverageState;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Ldev/mazewall/sbob/core/ConcurrencyCoverageState;
+	public static fun values ()[Ldev/mazewall/sbob/core/ConcurrencyCoverageState;
+}
+
+public final class dev/mazewall/sbob/core/ConcurrencyCoverageState$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
 public final class dev/mazewall/sbob/core/ConcurrencyHygieneTag : java/lang/Enum {
 	public static final field Companion Ldev/mazewall/sbob/core/ConcurrencyHygieneTag$Companion;
 	public static final field DAEMON_UNSET Ldev/mazewall/sbob/core/ConcurrencyHygieneTag;
@@ -202,6 +216,44 @@ public final synthetic class dev/mazewall/sbob/core/ConcurrencySite$$serializer 
 }
 
 public final class dev/mazewall/sbob/core/ConcurrencySite$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/mazewall/sbob/core/ConcurrencySiteCoverage {
+	public static final field Companion Ldev/mazewall/sbob/core/ConcurrencySiteCoverage$Companion;
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ldev/mazewall/sbob/core/ConcurrencyKind;Ldev/mazewall/sbob/core/ConcurrencyCoverageState;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ldev/mazewall/sbob/core/ConcurrencyKind;Ldev/mazewall/sbob/core/ConcurrencyCoverageState;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ldev/mazewall/sbob/core/ConcurrencyKind;
+	public final fun component5 ()Ldev/mazewall/sbob/core/ConcurrencyCoverageState;
+	public final fun component6 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ldev/mazewall/sbob/core/ConcurrencyKind;Ldev/mazewall/sbob/core/ConcurrencyCoverageState;Ljava/util/List;)Ldev/mazewall/sbob/core/ConcurrencySiteCoverage;
+	public static synthetic fun copy$default (Ldev/mazewall/sbob/core/ConcurrencySiteCoverage;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ldev/mazewall/sbob/core/ConcurrencyKind;Ldev/mazewall/sbob/core/ConcurrencyCoverageState;Ljava/util/List;ILjava/lang/Object;)Ldev/mazewall/sbob/core/ConcurrencySiteCoverage;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCalleeMethod ()Ljava/lang/String;
+	public final fun getCallerMethod ()Ljava/lang/String;
+	public final fun getHygieneTags ()Ljava/util/List;
+	public final fun getKind ()Ldev/mazewall/sbob/core/ConcurrencyKind;
+	public final fun getSiteId ()Ljava/lang/String;
+	public final fun getState ()Ldev/mazewall/sbob/core/ConcurrencyCoverageState;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/mazewall/sbob/core/ConcurrencySiteCoverage$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/mazewall/sbob/core/ConcurrencySiteCoverage$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/mazewall/sbob/core/ConcurrencySiteCoverage;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/mazewall/sbob/core/ConcurrencySiteCoverage;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/mazewall/sbob/core/ConcurrencySiteCoverage$Companion {
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
@@ -947,6 +999,84 @@ public final class dev/mazewall/sbob/core/ReflectiveLookupWrapper {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class dev/mazewall/sbob/core/ResilienceCoverageReconciler {
+	public static final field INSTANCE Ldev/mazewall/sbob/core/ResilienceCoverageReconciler;
+	public final fun reconcile (Ldev/mazewall/sbob/core/ResilienceInventory;Ljava/util/List;)Ldev/mazewall/sbob/core/ResilienceCoverageReport;
+}
+
+public final class dev/mazewall/sbob/core/ResilienceCoverageReport {
+	public static final field CURRENT_SCHEMA_VERSION I
+	public static final field Companion Ldev/mazewall/sbob/core/ResilienceCoverageReport$Companion;
+	public fun <init> (IZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;IZLdev/mazewall/sbob/core/WitnessSummary;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ldev/mazewall/sbob/core/ThreadLeakSummary;Ljava/util/List;Ljava/util/List;)V
+	public synthetic fun <init> (IZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;IZLdev/mazewall/sbob/core/WitnessSummary;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ldev/mazewall/sbob/core/ThreadLeakSummary;Ljava/util/List;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()I
+	public final fun component10 ()Ljava/util/List;
+	public final fun component11 ()Ljava/util/List;
+	public final fun component12 ()Ldev/mazewall/sbob/core/ThreadLeakSummary;
+	public final fun component13 ()Ljava/util/List;
+	public final fun component14 ()Ljava/util/List;
+	public final fun component2 ()Z
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Ljava/lang/String;
+	public final fun component6 ()I
+	public final fun component7 ()Z
+	public final fun component8 ()Ldev/mazewall/sbob/core/WitnessSummary;
+	public final fun component9 ()Ljava/util/List;
+	public final fun copy (IZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;IZLdev/mazewall/sbob/core/WitnessSummary;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ldev/mazewall/sbob/core/ThreadLeakSummary;Ljava/util/List;Ljava/util/List;)Ldev/mazewall/sbob/core/ResilienceCoverageReport;
+	public static synthetic fun copy$default (Ldev/mazewall/sbob/core/ResilienceCoverageReport;IZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;IZLdev/mazewall/sbob/core/WitnessSummary;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ldev/mazewall/sbob/core/ThreadLeakSummary;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Ldev/mazewall/sbob/core/ResilienceCoverageReport;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBlindSpots ()Ljava/util/List;
+	public final fun getCanonicalContentSha256 ()Ljava/lang/String;
+	public final fun getConcurrency ()Ljava/util/List;
+	public final fun getEventFileCount ()I
+	public final fun getJarName ()Ljava/lang/String;
+	public final fun getPolicyEligibility ()Z
+	public final fun getProfileName ()Ljava/lang/String;
+	public final fun getRecommendations ()Ljava/util/List;
+	public final fun getResources ()Ljava/util/List;
+	public final fun getSchemaVersion ()I
+	public final fun getThreadLeakSummary ()Ldev/mazewall/sbob/core/ThreadLeakSummary;
+	public final fun getTransactions ()Ljava/util/List;
+	public final fun getTruncated ()Z
+	public final fun getWitnessSummary ()Ldev/mazewall/sbob/core/WitnessSummary;
+	public fun hashCode ()I
+	public final fun toJson ()Ljava/lang/String;
+	public final fun toMarkdown ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/mazewall/sbob/core/ResilienceCoverageReport$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/mazewall/sbob/core/ResilienceCoverageReport$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/mazewall/sbob/core/ResilienceCoverageReport;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/mazewall/sbob/core/ResilienceCoverageReport;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/mazewall/sbob/core/ResilienceCoverageReport$Companion {
+	public final fun fromJson (Ljava/lang/String;)Ldev/mazewall/sbob/core/ResilienceCoverageReport;
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/mazewall/sbob/core/ResilienceDomain : java/lang/Enum {
+	public static final field CONCURRENCY Ldev/mazewall/sbob/core/ResilienceDomain;
+	public static final field Companion Ldev/mazewall/sbob/core/ResilienceDomain$Companion;
+	public static final field RESOURCE Ldev/mazewall/sbob/core/ResilienceDomain;
+	public static final field THREAD_LEAK Ldev/mazewall/sbob/core/ResilienceDomain;
+	public static final field TRANSACTION Ldev/mazewall/sbob/core/ResilienceDomain;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Ldev/mazewall/sbob/core/ResilienceDomain;
+	public static fun values ()[Ldev/mazewall/sbob/core/ResilienceDomain;
+}
+
+public final class dev/mazewall/sbob/core/ResilienceDomain$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
 public final class dev/mazewall/sbob/core/ResilienceInventory {
 	public static final field CURRENT_SCHEMA_VERSION I
 	public static final field Companion Ldev/mazewall/sbob/core/ResilienceInventory$Companion;
@@ -1000,6 +1130,75 @@ public final class dev/mazewall/sbob/core/ResilienceInventory$Companion {
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
+public final class dev/mazewall/sbob/core/ResilienceRecommendation {
+	public static final field Companion Ldev/mazewall/sbob/core/ResilienceRecommendation$Companion;
+	public fun <init> (ILdev/mazewall/sbob/core/ResilienceDomain;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()I
+	public final fun component2 ()Ldev/mazewall/sbob/core/ResilienceDomain;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Ljava/lang/String;
+	public final fun copy (ILdev/mazewall/sbob/core/ResilienceDomain;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ldev/mazewall/sbob/core/ResilienceRecommendation;
+	public static synthetic fun copy$default (Ldev/mazewall/sbob/core/ResilienceRecommendation;ILdev/mazewall/sbob/core/ResilienceDomain;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/sbob/core/ResilienceRecommendation;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDomain ()Ldev/mazewall/sbob/core/ResilienceDomain;
+	public final fun getPriorityRank ()I
+	public final fun getRationale ()Ljava/lang/String;
+	public final fun getSiteId ()Ljava/lang/String;
+	public final fun getSummary ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/mazewall/sbob/core/ResilienceRecommendation$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/mazewall/sbob/core/ResilienceRecommendation$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/mazewall/sbob/core/ResilienceRecommendation;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/mazewall/sbob/core/ResilienceRecommendation;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/mazewall/sbob/core/ResilienceRecommendation$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/mazewall/sbob/core/ResilienceWitnessKind : java/lang/Enum {
+	public static final field Companion Ldev/mazewall/sbob/core/ResilienceWitnessKind$Companion;
+	public static final field JDK_IMPLICIT_PLUMBING Ldev/mazewall/sbob/core/ResilienceWitnessKind;
+	public static final field OUT_OF_MODEL_ESCAPE Ldev/mazewall/sbob/core/ResilienceWitnessKind;
+	public static final field SCOPED_WITNESS Ldev/mazewall/sbob/core/ResilienceWitnessKind;
+	public static final field SHARED_ASYNC_WITNESS Ldev/mazewall/sbob/core/ResilienceWitnessKind;
+	public static final field UNATTRIBUTED_AMBIENT Ldev/mazewall/sbob/core/ResilienceWitnessKind;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Ldev/mazewall/sbob/core/ResilienceWitnessKind;
+	public static fun values ()[Ldev/mazewall/sbob/core/ResilienceWitnessKind;
+}
+
+public final class dev/mazewall/sbob/core/ResilienceWitnessKind$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/mazewall/sbob/core/ResourceCoverageState : java/lang/Enum {
+	public static final field AMBIGUOUS_SITE Ldev/mazewall/sbob/core/ResourceCoverageState;
+	public static final field Companion Ldev/mazewall/sbob/core/ResourceCoverageState$Companion;
+	public static final field EXERCISED_UNCHECKED Ldev/mazewall/sbob/core/ResourceCoverageState;
+	public static final field INCOMPLETE_OVERFLOW Ldev/mazewall/sbob/core/ResourceCoverageState;
+	public static final field LEAK_CHECKED_CLEAN Ldev/mazewall/sbob/core/ResourceCoverageState;
+	public static final field LEAK_DETECTED Ldev/mazewall/sbob/core/ResourceCoverageState;
+	public static final field UNEXERCISED Ldev/mazewall/sbob/core/ResourceCoverageState;
+	public static final field UNRECORDED Ldev/mazewall/sbob/core/ResourceCoverageState;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Ldev/mazewall/sbob/core/ResourceCoverageState;
+	public static fun values ()[Ldev/mazewall/sbob/core/ResourceCoverageState;
+}
+
+public final class dev/mazewall/sbob/core/ResourceCoverageState$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
 public final class dev/mazewall/sbob/core/ResourceSite {
 	public static final field Companion Ldev/mazewall/sbob/core/ResourceSite$Companion;
 	public fun <init> (Ljava/lang/String;Ldev/mazewall/sbob/core/SinkSiteTier;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Integer;Ljava/util/List;Ldev/mazewall/sbob/core/CloseHygieneHint;Ljava/lang/String;)V
@@ -1041,6 +1240,48 @@ public final synthetic class dev/mazewall/sbob/core/ResourceSite$$serializer : k
 }
 
 public final class dev/mazewall/sbob/core/ResourceSite$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/mazewall/sbob/core/ResourceSiteCoverage {
+	public static final field Companion Ldev/mazewall/sbob/core/ResourceSiteCoverage$Companion;
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ldev/mazewall/sbob/core/ResourceCoverageState;Ljava/util/List;Ljava/util/Set;ZLjava/util/List;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ldev/mazewall/sbob/core/ResourceCoverageState;Ljava/util/List;Ljava/util/Set;ZLjava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ldev/mazewall/sbob/core/ResourceCoverageState;
+	public final fun component5 ()Ljava/util/List;
+	public final fun component6 ()Ljava/util/Set;
+	public final fun component7 ()Z
+	public final fun component8 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ldev/mazewall/sbob/core/ResourceCoverageState;Ljava/util/List;Ljava/util/Set;ZLjava/util/List;)Ldev/mazewall/sbob/core/ResourceSiteCoverage;
+	public static synthetic fun copy$default (Ldev/mazewall/sbob/core/ResourceSiteCoverage;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ldev/mazewall/sbob/core/ResourceCoverageState;Ljava/util/List;Ljava/util/Set;ZLjava/util/List;ILjava/lang/Object;)Ldev/mazewall/sbob/core/ResourceSiteCoverage;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAmbiguousSiblingSiteIds ()Ljava/util/List;
+	public final fun getCalleeMethod ()Ljava/lang/String;
+	public final fun getCallerMethod ()Ljava/lang/String;
+	public final fun getCleanOnHappyPathOnly ()Z
+	public final fun getObservedFaultErrnos ()Ljava/util/Set;
+	public final fun getSiteId ()Ljava/lang/String;
+	public final fun getState ()Ldev/mazewall/sbob/core/ResourceCoverageState;
+	public final fun getWitnessKinds ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/mazewall/sbob/core/ResourceSiteCoverage$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/mazewall/sbob/core/ResourceSiteCoverage$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/mazewall/sbob/core/ResourceSiteCoverage;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/mazewall/sbob/core/ResourceSiteCoverage;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/mazewall/sbob/core/ResourceSiteCoverage$Companion {
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
@@ -1668,6 +1909,54 @@ public final class dev/mazewall/sbob/core/StaticHoleArgument$Unresolved : dev/ma
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class dev/mazewall/sbob/core/ThreadCheckStatus : java/lang/Enum {
+	public static final field CHECKED_CLEAN Ldev/mazewall/sbob/core/ThreadCheckStatus;
+	public static final field Companion Ldev/mazewall/sbob/core/ThreadCheckStatus$Companion;
+	public static final field INCOMPLETE_OVERFLOW Ldev/mazewall/sbob/core/ThreadCheckStatus;
+	public static final field LEAK_DETECTED Ldev/mazewall/sbob/core/ThreadCheckStatus;
+	public static final field UNCHECKED Ldev/mazewall/sbob/core/ThreadCheckStatus;
+	public static final field UNRECORDED Ldev/mazewall/sbob/core/ThreadCheckStatus;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Ldev/mazewall/sbob/core/ThreadCheckStatus;
+	public static fun values ()[Ldev/mazewall/sbob/core/ThreadCheckStatus;
+}
+
+public final class dev/mazewall/sbob/core/ThreadCheckStatus$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/mazewall/sbob/core/ThreadLeakSummary {
+	public static final field Companion Ldev/mazewall/sbob/core/ThreadLeakSummary$Companion;
+	public fun <init> (Ldev/mazewall/sbob/core/ThreadCheckStatus;Ldev/mazewall/sbob/core/ThreadCheckStatus;Ljava/util/List;)V
+	public synthetic fun <init> (Ldev/mazewall/sbob/core/ThreadCheckStatus;Ldev/mazewall/sbob/core/ThreadCheckStatus;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ldev/mazewall/sbob/core/ThreadCheckStatus;
+	public final fun component2 ()Ldev/mazewall/sbob/core/ThreadCheckStatus;
+	public final fun component3 ()Ljava/util/List;
+	public final fun copy (Ldev/mazewall/sbob/core/ThreadCheckStatus;Ldev/mazewall/sbob/core/ThreadCheckStatus;Ljava/util/List;)Ldev/mazewall/sbob/core/ThreadLeakSummary;
+	public static synthetic fun copy$default (Ldev/mazewall/sbob/core/ThreadLeakSummary;Ldev/mazewall/sbob/core/ThreadCheckStatus;Ldev/mazewall/sbob/core/ThreadCheckStatus;Ljava/util/List;ILjava/lang/Object;)Ldev/mazewall/sbob/core/ThreadLeakSummary;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLeakedThreadNames ()Ljava/util/List;
+	public final fun getNativeThreadCheck ()Ldev/mazewall/sbob/core/ThreadCheckStatus;
+	public final fun getPlatformThreadCheck ()Ldev/mazewall/sbob/core/ThreadCheckStatus;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/mazewall/sbob/core/ThreadLeakSummary$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/mazewall/sbob/core/ThreadLeakSummary$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/mazewall/sbob/core/ThreadLeakSummary;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/mazewall/sbob/core/ThreadLeakSummary;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/mazewall/sbob/core/ThreadLeakSummary$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
 public final class dev/mazewall/sbob/core/TransactionBoundary {
 	public static final field Companion Ldev/mazewall/sbob/core/TransactionBoundary$Companion;
 	public fun <init> (Ljava/lang/String;Ldev/mazewall/sbob/core/SinkSiteTier;Ljava/lang/String;Ldev/mazewall/sbob/core/TransactionKind;ZLjava/lang/String;Ldev/mazewall/sbob/core/ProxyModeHint;Ljava/util/List;Ljava/util/List;Ljava/lang/String;Ljava/util/List;Ljava/lang/Boolean;)V
@@ -1715,6 +2004,68 @@ public final synthetic class dev/mazewall/sbob/core/TransactionBoundary$$seriali
 }
 
 public final class dev/mazewall/sbob/core/TransactionBoundary$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/mazewall/sbob/core/TransactionBoundaryCoverage {
+	public static final field Companion Ldev/mazewall/sbob/core/TransactionBoundaryCoverage$Companion;
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ldev/mazewall/sbob/core/TransactionKind;Ldev/mazewall/sbob/core/TransactionCoverageState;Ljava/util/List;Ljava/util/Set;Ljava/util/Set;Ljava/util/List;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ldev/mazewall/sbob/core/TransactionKind;Ldev/mazewall/sbob/core/TransactionCoverageState;Ljava/util/List;Ljava/util/Set;Ljava/util/Set;Ljava/util/List;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ldev/mazewall/sbob/core/TransactionKind;
+	public final fun component4 ()Ldev/mazewall/sbob/core/TransactionCoverageState;
+	public final fun component5 ()Ljava/util/List;
+	public final fun component6 ()Ljava/util/Set;
+	public final fun component7 ()Ljava/util/Set;
+	public final fun component8 ()Ljava/util/List;
+	public final fun component9 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ldev/mazewall/sbob/core/TransactionKind;Ldev/mazewall/sbob/core/TransactionCoverageState;Ljava/util/List;Ljava/util/Set;Ljava/util/Set;Ljava/util/List;Ljava/util/List;)Ldev/mazewall/sbob/core/TransactionBoundaryCoverage;
+	public static synthetic fun copy$default (Ldev/mazewall/sbob/core/TransactionBoundaryCoverage;Ljava/lang/String;Ljava/lang/String;Ldev/mazewall/sbob/core/TransactionKind;Ldev/mazewall/sbob/core/TransactionCoverageState;Ljava/util/List;Ljava/util/Set;Ljava/util/Set;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Ldev/mazewall/sbob/core/TransactionBoundaryCoverage;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAmbiguousSiblingSiteIds ()Ljava/util/List;
+	public final fun getKind ()Ldev/mazewall/sbob/core/TransactionKind;
+	public final fun getMethod ()Ljava/lang/String;
+	public final fun getObservedFaultErrnos ()Ljava/util/Set;
+	public final fun getRiskTags ()Ljava/util/List;
+	public final fun getSiteId ()Ljava/lang/String;
+	public final fun getState ()Ldev/mazewall/sbob/core/TransactionCoverageState;
+	public final fun getViolationRules ()Ljava/util/Set;
+	public final fun getWitnessKinds ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/mazewall/sbob/core/TransactionBoundaryCoverage$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/mazewall/sbob/core/TransactionBoundaryCoverage$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/mazewall/sbob/core/TransactionBoundaryCoverage;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/mazewall/sbob/core/TransactionBoundaryCoverage;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/mazewall/sbob/core/TransactionBoundaryCoverage$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/mazewall/sbob/core/TransactionCoverageState : java/lang/Enum {
+	public static final field AMBIGUOUS_SITE Ldev/mazewall/sbob/core/TransactionCoverageState;
+	public static final field Companion Ldev/mazewall/sbob/core/TransactionCoverageState$Companion;
+	public static final field EXERCISED_HAPPY_PATH_ONLY Ldev/mazewall/sbob/core/TransactionCoverageState;
+	public static final field FAULT_INJECTED_CLEAN Ldev/mazewall/sbob/core/TransactionCoverageState;
+	public static final field FAULT_INJECTED_VIOLATION Ldev/mazewall/sbob/core/TransactionCoverageState;
+	public static final field SLICE_SINK_FAULTED_ONLY Ldev/mazewall/sbob/core/TransactionCoverageState;
+	public static final field UNEXERCISED Ldev/mazewall/sbob/core/TransactionCoverageState;
+	public static final field UNRECORDED Ldev/mazewall/sbob/core/TransactionCoverageState;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Ldev/mazewall/sbob/core/TransactionCoverageState;
+	public static fun values ()[Ldev/mazewall/sbob/core/TransactionCoverageState;
+}
+
+public final class dev/mazewall/sbob/core/TransactionCoverageState$Companion {
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
@@ -1802,6 +2153,43 @@ public final class dev/mazewall/sbob/core/VerifiedSealBundle {
 	public final fun getSealManifest ()Ldev/mazewall/sbob/schema/SbobSealManifest;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/mazewall/sbob/core/WitnessSummary {
+	public static final field Companion Ldev/mazewall/sbob/core/WitnessSummary$Companion;
+	public fun <init> ()V
+	public fun <init> (IIIII)V
+	public synthetic fun <init> (IIIIIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()I
+	public final fun component2 ()I
+	public final fun component3 ()I
+	public final fun component4 ()I
+	public final fun component5 ()I
+	public final fun copy (IIIII)Ldev/mazewall/sbob/core/WitnessSummary;
+	public static synthetic fun copy$default (Ldev/mazewall/sbob/core/WitnessSummary;IIIIIILjava/lang/Object;)Ldev/mazewall/sbob/core/WitnessSummary;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getJdkImplicitPlumbingCount ()I
+	public final fun getOutOfModelEscapeCount ()I
+	public final fun getScopedWitnessCount ()I
+	public final fun getSharedAsyncWitnessCount ()I
+	public final fun getUnattributedAmbientCount ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/mazewall/sbob/core/WitnessSummary$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/mazewall/sbob/core/WitnessSummary$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/mazewall/sbob/core/WitnessSummary;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/mazewall/sbob/core/WitnessSummary;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/mazewall/sbob/core/WitnessSummary$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
 public final class dev/mazewall/sbob/core/XrayArtifactDiff {

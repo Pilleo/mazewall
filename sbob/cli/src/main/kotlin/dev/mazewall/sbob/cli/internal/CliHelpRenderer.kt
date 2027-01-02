@@ -356,6 +356,24 @@ Exit codes:
                             "sbob resilience-inventory --target build/libs/app.jar --output build/resilience.json",
                         ),
                 ),
+            "resilience-coverage" to
+                CommandHelp(
+                    usage =
+                        "sbob resilience-coverage --inventory <json> [--events <jsonl>]... " +
+                            "[--format json|markdown] [--output <file>]",
+                    summary = "Reconcile a static ResilienceInventory against KernelHound event logs (policyEligibility=false).",
+                    flags =
+                        listOf(
+                            "--inventory <json>     Static ResilienceInventory JSON file",
+                            "--events <jsonl>       Repeatable KernelHound resilience event JSONL file",
+                            "--format json|markdown Output format (default: json)",
+                            "--output <file>        Write coverage report to file",
+                        ),
+                    examples =
+                        listOf(
+                            "sbob resilience-coverage --inventory build/resilience.json --events build/kernelhound-resilience-events-123.jsonl --format markdown",
+                        ),
+                ),
             "print-jlink" to
                 CommandHelp(
                     usage = "sbob print-jlink (--jar <path> | --sbob-jvm <file>) [--jlink-output <dir>]",
@@ -423,6 +441,7 @@ Exit codes:
             appendLine("                     --classpath-dir <dir> [--require-readonly-mount] | --native-binary <elf> [--detached-seal <file>])")
             appendLine("  benchmark-graalvm  (--jar <path> | --extracted-root <dir> | --classpath-dir <dir> | --classes-dir <dir> [--dependency-jar <jar>] --entry-class <cls>) [--output-json <file>]")
             appendLine("  resilience-inventory (--target <jar|dir> | --jar <path> | --extracted-root <dir> | --classpath-dir <dir>) [--format json|text] [--output <file>]")
+            appendLine("  resilience-coverage --inventory <json> [--events <jsonl>]... [--format json|markdown] [--output <file>]")
             appendLine("  print-jlink        (--jar <path> | --sbob-jvm <file>) [--jlink-output <dir>]")
             appendLine()
             append(EXIT_CODES_BLOCK.trimIndent())

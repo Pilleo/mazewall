@@ -2,6 +2,7 @@ package dev.mazewall.sbob.core
 
 import dev.mazewall.sbob.core.internal.AdmissionDraftSynthesizer
 import dev.mazewall.sbob.core.internal.CorridorCompilationAdvisor
+import dev.mazewall.sbob.core.internal.FrameMatchingSupport
 import dev.mazewall.sbob.core.internal.IgStackEventParser
 import dev.mazewall.sbob.core.internal.JdkImplicitPlumbingCatalog
 import dev.mazewall.sbob.core.internal.JvmEnricherDocumentParser
@@ -166,7 +167,6 @@ public data class SinkSiteReconciliationReport(
  * against a static [SinkSiteManifest].
  */
 public object SinkSiteReconciler {
-    private val jdkPrefixes = listOf("java/", "javax/", "jdk/", "sun/", "com/sun/")
     private val higherOrderDispatchers =
         listOf("java/util/", "java/lang/invoke/", "java/lang/reflect/", "jdk/internal/reflect/")
     private val nativeLibOpenSyscalls = setOf("open", "openat", "openat2")
@@ -660,16 +660,13 @@ public object SinkSiteReconciler {
         }
     }
 
-    private fun isJdkFrame(frame: RuntimeStackFrame): Boolean {
-        val norm = normalizeClass(frame.className)
-        return jdkPrefixes.any(norm::startsWith)
-    }
+    private fun isJdkFrame(frame: RuntimeStackFrame): Boolean = FrameMatchingSupport.isJdkFrame(frame)
 
-    private fun frameKey(frame: RuntimeStackFrame): String = "${normalizeClass(frame.className)}#${frame.methodName}"
+    private fun frameKey(frame: RuntimeStackFrame): String = FrameMatchingSupport.frameKey(frame)
 
-    private fun fullFrameSignature(frame: RuntimeStackFrame): String? = frame.descriptor?.takeIf(String::isNotBlank)?.let { "${frameKey(frame)}$it" }
+    private fun fullFrameSignature(frame: RuntimeStackFrame): String? = FrameMatchingSupport.fullFrameSignature(frame)
 
-    private fun methodKey(sig: String): String = sig.substringBefore('(')
+    private fun methodKey(sig: String): String = FrameMatchingSupport.methodKey(sig)
 
-    private fun normalizeClass(raw: String): String = raw.replace('.', '/')
+    private fun normalizeClass(raw: String): String = FrameMatchingSupport.normalizeClass(raw)
 }
