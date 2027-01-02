@@ -27,6 +27,8 @@ internal class IoBoundaryEvaluator(
     private val spec: IoBoundarySpec,
     internal val observationRecorder: TestObservationRecorder? = null,
     internal val descendantInspector: DescendantProcessInspector? = null,
+    private val scopeId: Long = 0L,
+    internal val resilienceRecorder: ResilienceSuiteRecorder? = ResilienceSuiteRecorder.activeOrNull,
     private val isOwnerTaskActive: (Long) -> Boolean = { true },
 ) {
     private val allowedReadOnlyPrefixList: List<String> = spec.allowedReadOnlyPathPrefixes.toList()
@@ -48,6 +50,7 @@ internal class IoBoundaryEvaluator(
         }
         if (!obs.isScopeAffiliated) return
         observationRecorder?.record(obs)
+        resilienceRecorder?.recordObservation(scopeId, obs)
         recordScopedSyscallState(obs, roles, fdKeys)
         val writeLike = isObsWriteLike(obs)
         val escapeMemo = createEscapeMemoIfNeeded()
@@ -126,6 +129,7 @@ internal class IoBoundaryEvaluator(
     internal fun recordIoUringBypass(obs: IoSyscallObservation) {
         if (!obs.afterScopeClose && obs.isScopeAffiliated) {
             observationRecorder?.record(obs)
+            resilienceRecorder?.recordObservation(scopeId, obs)
         }
         if (spec.allowIoUring) {
             if (obs.afterScopeClose && spec.forbidOrphanedAsyncIo) {
@@ -152,6 +156,10 @@ internal class IoBoundaryEvaluator(
 
     internal fun recordPreExistingIoUringViolations(found: List<KernelViolation>) {
         violations.addAll(found)
+        val rec = resilienceRecorder ?: return
+        for (violation in found) {
+            rec.recordViolation(scopeId, violation)
+        }
     }
 
     fun onCommit(
@@ -160,6 +168,7 @@ internal class IoBoundaryEvaluator(
         abortedByFault: Boolean = false,
     ) {
         observationRecorder?.onCommit(notifId, valid, abortedByFault)
+        resilienceRecorder?.onCommit(notifId, valid, abortedByFault)
         val staged = pendingByNotif.remove(notifId) ?: return
         for (commit in staged.dbCommits.values) {
             val state = socketStates.computeIfAbsent(commit.fdKey) { IoSocketState() }
@@ -180,6 +189,12 @@ internal class IoBoundaryEvaluator(
         if (valid) {
             touchedFds.addAll(staged.touchedFdKeys)
             violations.addAll(staged.violations)
+            val rec = resilienceRecorder
+            if (rec != null) {
+                for (violation in staged.violations) {
+                    rec.recordViolation(scopeId, violation)
+                }
+            }
             if (!abortedByFault && staged.fdOrigins.isNotEmpty()) {
                 fdOriginTracker?.commit(staged.fdOrigins)
             }
@@ -193,14 +208,23 @@ internal class IoBoundaryEvaluator(
         syscallName: String? = null,
     ) {
         observationRecorder?.onInspectionExpired(notifId)
+        resilienceRecorder?.onInspectionExpired(notifId)
         val staged = pendingByNotif.remove(notifId)
         for (commit in staged?.dbCommits?.values.orEmpty()) {
             if (commit.trackedInFlight) socketStates[commit.fdKey]?.decrementInFlight()
         }
-        violations.add(buildInspectionExpiredViolation(notifId, tid, syscallNr, syscallName))
+        val violation = buildInspectionExpiredViolation(notifId, tid, syscallNr, syscallName)
+        violations.add(violation)
+        resilienceRecorder?.recordViolation(scopeId, violation)
     }
 
-    internal fun hasPending(notifId: Long): Boolean = notifId > 0L && (pendingByNotif.containsKey(notifId) || observationRecorder?.hasPending(notifId) == true)
+    internal fun hasPending(notifId: Long): Boolean =
+        notifId > 0L &&
+            (
+                pendingByNotif.containsKey(notifId) ||
+                    observationRecorder?.hasPending(notifId) == true ||
+                    resilienceRecorder?.hasPending(notifId) == true
+            )
 
     private fun pendingState(notifId: Long): PendingNotifState = pendingByNotif.computeIfAbsent(notifId) { PendingNotifState() }
 
@@ -243,14 +267,19 @@ internal class IoBoundaryEvaluator(
         }
         if (spec.forbidThreadLeaks) {
             for (info in leakedThreads) {
-                violations.add(ThreadLeakSnapshot.buildLeakViolation(info, spec.scopeName))
+                val violation = ThreadLeakSnapshot.buildLeakViolation(info, spec.scopeName)
+                violations.add(violation)
+                resilienceRecorder?.recordViolation(scopeId, violation)
             }
         }
         if (spec.forbidOrphanedSubprocesses && descendantInspector != null) {
             for (orphan in descendantInspector.findLiveOrphans()) {
-                violations.add(DescendantProcessInspector.buildOrphanedViolation(orphan, spec.scopeName))
+                val violation = DescendantProcessInspector.buildOrphanedViolation(orphan, spec.scopeName)
+                violations.add(violation)
+                resilienceRecorder?.recordViolation(scopeId, violation)
             }
         }
+        resilienceRecorder?.recordScopeClose(scopeId, spec.scopeName)
     }
 
     private fun evaluateOrphan(
@@ -454,7 +483,9 @@ internal class IoBoundaryEvaluator(
         val tracker = fdOriginTracker
         for (key in leaked) {
             if (tracker != null) {
-                violations.add(tracker.buildLeakViolation(key, leakedFdMetadata[key]))
+                val violation = tracker.buildLeakViolation(key, leakedFdMetadata[key])
+                violations.add(violation)
+                resilienceRecorder?.recordViolation(scopeId, violation)
             } else {
                 val desc = key.linkTarget ?: "ino=${key.ino}"
                 addSyntheticViolation(ViolationRule.FD_LEAK_DETECTED, "Descriptor fd=${key.fd} ($desc) remained open after scope closed")
@@ -489,6 +520,7 @@ internal class IoBoundaryEvaluator(
             pendingState(obs.eventMeta.notifId).violations.add(violation)
         } else {
             violations.add(violation)
+            resilienceRecorder?.recordViolation(scopeId, violation)
         }
     }
 
@@ -496,7 +528,9 @@ internal class IoBoundaryEvaluator(
         rule: ViolationRule,
         detail: String,
     ) {
-        violations.add(buildSyntheticScopeViolation(rule, detail))
+        val violation = buildSyntheticScopeViolation(rule, detail)
+        violations.add(violation)
+        resilienceRecorder?.recordViolation(scopeId, violation)
     }
 
     private fun socketIdentityKey(meta: ObservedFdMetadata): Long =

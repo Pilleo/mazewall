@@ -142,7 +142,15 @@ internal object IoBoundaryCompanionInspection {
                     isOwnerTaskActive = { ownerId -> ActiveTaskRegistry.isLogicalThreadActiveInScope(scopeId, ownerId) },
                     observationRecorder = observationRecorder,
                     descendantInspector = createDescendantInspectorIfNeeded(spec),
+                    scopeId = scopeId,
                 )
+            evaluator.resilienceRecorder?.recordScopeOpen(
+                scopeId = scopeId,
+                scopeName = spec.scopeName,
+                forbidFdLeaks = spec.forbidFdLeaks,
+                forbidThreadLeaks = spec.forbidThreadLeaks,
+                forbidNativeThreadLeaks = false,
+            )
             if (!spec.allowIoUring) {
                 evaluator.recordPreExistingIoUringViolations(ZeroCopySyscallInspector.scanPreExistingIoUringViolations())
             }

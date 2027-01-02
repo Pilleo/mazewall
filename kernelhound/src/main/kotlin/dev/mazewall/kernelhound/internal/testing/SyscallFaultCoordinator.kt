@@ -42,7 +42,19 @@ internal class UnanimousPoolMatch(
 internal class SyscallFaultCoordinator(
     private val fault: SyscallFault,
     private val clockNanos: () -> Long = System::nanoTime,
+    private val scopeId: Long = 0L,
+    private val onFaultDelivered: (Long, FaultInjectionArrival) -> Unit = ResilienceSuiteRecorder.activeSink,
 ) {
+    internal constructor(
+        fault: SyscallFault,
+        scopeId: Long,
+        resilienceRecorder: ResilienceSuiteRecorder,
+    ) : this(
+        fault = fault,
+        scopeId = scopeId,
+        onFaultDelivered = resilienceRecorder::recordFaultDelivered,
+    )
+
     private val lock = Any()
     private val startNanos: Long = clockNanos()
     private val stagedPending = HashMap<Long, PendingFaultCandidate>()
@@ -111,25 +123,34 @@ internal class SyscallFaultCoordinator(
         valid: Boolean,
         abortedByFault: Boolean,
     ) {
-        synchronized(lock) {
-            val candidate = stagedPending.remove(notifId) ?: return
-            if (valid && abortedByFault) {
-                injectedArrivals +=
-                    FaultInjectionArrival(
-                        injectionIndex = injectedArrivals.size + 1,
-                        elapsedMillis = ((clockNanos() - startNanos).coerceAtLeast(0L)) / NANOS_PER_MILLI,
-                        tid = candidate.tid,
-                        threadName = candidate.threadName,
-                        isVirtualThread = candidate.isVirtualThread,
-                        syscallName = candidate.syscallName,
-                        errno = fault.errno,
-                        errnoName = fault.errnoName,
-                        target = candidate.target,
-                        matchedFrame = candidate.matchedFrame,
-                    )
-            } else if (!valid) {
-                telemetry = telemetry.copy(staleDrops = telemetry.staleDrops + 1)
+        val delivered =
+            synchronized(lock) {
+                val candidate = stagedPending.remove(notifId) ?: return
+                if (valid && abortedByFault) {
+                    val arrival =
+                        FaultInjectionArrival(
+                            injectionIndex = injectedArrivals.size + 1,
+                            elapsedMillis = ((clockNanos() - startNanos).coerceAtLeast(0L)) / NANOS_PER_MILLI,
+                            tid = candidate.tid,
+                            threadName = candidate.threadName,
+                            isVirtualThread = candidate.isVirtualThread,
+                            syscallName = candidate.syscallName,
+                            errno = fault.errno,
+                            errnoName = fault.errnoName,
+                            target = candidate.target,
+                            matchedFrame = candidate.matchedFrame,
+                        )
+                    injectedArrivals += arrival
+                    arrival
+                } else {
+                    if (!valid) {
+                        telemetry = telemetry.copy(staleDrops = telemetry.staleDrops + 1)
+                    }
+                    null
+                }
             }
+        if (delivered != null) {
+            onFaultDelivered(scopeId, delivered)
         }
     }
 
@@ -258,7 +279,7 @@ internal class SyscallFaultCoordinator(
             block: () -> T,
         ): FaultInjectionResult<T> =
             ActiveTaskRegistry.runInScope { scopeId ->
-                val coordinator = SyscallFaultCoordinator(fault)
+                val coordinator = SyscallFaultCoordinator(fault, scopeId = scopeId)
                 val handler = createHandler(fault, coordinator, scopeId, FdClassifierConfig())
                 val value =
                     TestProfilerRuntime.withActiveHandler(

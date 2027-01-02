@@ -16,7 +16,7 @@ Auto-generated L1 boundary atlas (structural topology only). Regenerate with `./
 | Production `main()` entrypoints | 14 | Listed in the entrypoint table below |
 | Seccomp BPF composers | 2 | `BpfFilter.kt`, `BpfRuleCompiler.kt` |
 | Landlock appliers | 8 | `ProcessLockdown.kt`, `ConfinedHelperConfinement.kt`, `SocketHelperMain.kt`, `SupervisorDaemon.kt`, `Landlock.kt`, `DaemonSecurityAttestation.kt`, `TestSupervisorDaemonMain.kt`, `ProfilerPreparationMain.kt` |
-| `*Machine.kt` state machines | 18 | `ConfinedHelperMachine.kt`, `SupervisorSessionMachine.kt`, `InstallationMachine.kt`, `InspectorBridgeMachine.kt`, `SamplerLifecycleMachine.kt`, `ScopeCoordinatorMachine.kt`, `SessionLifecycleMachine.kt`, `SupervisorReactorMachine.kt`, `SyscallBarrierMachine.kt`, `SyscallFaultMachine.kt`, `TsyncHandshakeMachine.kt`, `SeccompConnectionMachine.kt`, `UnixListenDaemonMachine.kt`, `PortalBrokerCallMachine.kt`, `PortalIsolatedLauncherSessionMachine.kt`, `PortalWorkerMachine.kt`, `TraceListenerMachine.kt`, `ProfilerSessionMachine.kt` |
+| `*Machine.kt` state machines | 19 | `ConfinedHelperMachine.kt`, `SupervisorSessionMachine.kt`, `InstallationMachine.kt`, `InspectorBridgeMachine.kt`, `ResilienceRecorderMachine.kt`, `SamplerLifecycleMachine.kt`, `ScopeCoordinatorMachine.kt`, `SessionLifecycleMachine.kt`, `SupervisorReactorMachine.kt`, `SyscallBarrierMachine.kt`, `SyscallFaultMachine.kt`, `TsyncHandshakeMachine.kt`, `SeccompConnectionMachine.kt`, `UnixListenDaemonMachine.kt`, `PortalBrokerCallMachine.kt`, `PortalIsolatedLauncherSessionMachine.kt`, `PortalWorkerMachine.kt`, `TraceListenerMachine.kt`, `ProfilerSessionMachine.kt` |
 
 ## Module JPMS Exports & Dependencies
 
