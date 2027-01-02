@@ -69,6 +69,8 @@ internal object ViolationDiagnostics {
                 "Close every opened socket, file, or channel in a try-with-resources or Kotlin use { } block before scope exit.",
             ViolationRule.THREAD_LEAK_DETECTED to
                 "Shut down created executors, timers, event loops, and background threads before closing the scope.",
+            ViolationRule.NATIVE_THREAD_LEAK_DETECTED to
+                "Join and terminate spawned native/OS threads (pthread_join or equivalent) before closing the scope.",
             ViolationRule.UNCLOSED_PORTAL_HANDLE to
                 "Close every returned @PortalHandle in a try-with-resources or Kotlin use { } block before scope exit.",
         )
@@ -128,6 +130,7 @@ internal object ViolationDiagnostics {
             ViolationRule.ORPHANED_SUBPROCESS,
             ViolationRule.FD_LEAK_DETECTED,
             ViolationRule.THREAD_LEAK_DETECTED,
+            ViolationRule.NATIVE_THREAD_LEAK_DETECTED,
             ViolationRule.UNCLOSED_PORTAL_HANDLE,
             -> CORE_IO_HINTS.getValue(rule)
             ViolationRule.FORBID_DISK_WRITE,

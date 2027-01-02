@@ -32,6 +32,7 @@ public enum class ViolationRule {
     ORPHANED_SUBPROCESS,
     FD_LEAK_DETECTED,
     THREAD_LEAK_DETECTED,
+    NATIVE_THREAD_LEAK_DETECTED,
     BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD,
     BLOCKING_SOCKET_ON_NONBLOCKING_THREAD,
     BLOCKING_SLEEP_ON_NONBLOCKING_THREAD,
@@ -142,6 +143,7 @@ public class KernelViolation internal constructor(
     public val fdMetadata: ObservedFdMetadata?,
     public val detail: String,
     stackTrace: List<StackTraceElement>,
+    public val processGlobal: Boolean = false,
 ) {
     public val tid: Int get() = thread.tid
     public val logicalThreadId: Long get() = thread.logicalThreadId
@@ -167,10 +169,11 @@ public class KernelViolation internal constructor(
                     afterScopeClose == other.afterScopeClose &&
                     fdMetadata == other.fdMetadata &&
                     detail == other.detail &&
-                    stackTrace == other.stackTrace
+                    stackTrace == other.stackTrace &&
+                    processGlobal == other.processGlobal
             )
 
-    override fun hashCode(): Int = Objects.hash(rule, syscallName, syscallNumber, thread, afterScopeClose, fdMetadata, detail, stackTrace)
+    override fun hashCode(): Int = Objects.hash(rule, syscallName, syscallNumber, thread, afterScopeClose, fdMetadata, detail, stackTrace, processGlobal)
 
     override fun toString(): String = formatReport().trimEnd()
 }

@@ -38,6 +38,7 @@ internal data class IoBoundaryRules(
     val forbidThreadLeaks: Boolean = false,
     val forbidNonDaemonThreadLeaksOnly: Boolean = false,
     val ignoredLeakedThreadNamePattern: Pattern? = null,
+    val forbidNativeThreadLeaks: Boolean = false,
     val ignoreJdkRuntimeMetadataReads: Boolean = false,
 ) {
     override fun equals(other: Any?): Boolean = this === other || (other is IoBoundaryRules && matchesCoreRules(other) && matchesLifecycleRules(other))
@@ -61,6 +62,7 @@ internal data class IoBoundaryRules(
             forbidNonDaemonThreadLeaksOnly == other.forbidNonDaemonThreadLeaksOnly &&
             ignoredLeakedThreadNamePattern?.pattern() == other.ignoredLeakedThreadNamePattern?.pattern() &&
             ignoredLeakedThreadNamePattern?.flags() == other.ignoredLeakedThreadNamePattern?.flags() &&
+            forbidNativeThreadLeaks == other.forbidNativeThreadLeaks &&
             ignoreJdkRuntimeMetadataReads == other.ignoreJdkRuntimeMetadataReads
 
     override fun hashCode(): Int =
@@ -81,6 +83,7 @@ internal data class IoBoundaryRules(
             forbidNonDaemonThreadLeaksOnly,
             ignoredLeakedThreadNamePattern?.pattern(),
             ignoredLeakedThreadNamePattern?.flags(),
+            forbidNativeThreadLeaks,
             ignoreJdkRuntimeMetadataReads,
         )
 }
@@ -191,6 +194,7 @@ public class IoBoundarySpec private constructor(
     public val forbidThreadLeaks: Boolean get() = rules.forbidThreadLeaks
     public val forbidNonDaemonThreadLeaksOnly: Boolean get() = rules.forbidNonDaemonThreadLeaksOnly
     public val ignoredLeakedThreadNamePattern: Pattern? get() = rules.ignoredLeakedThreadNamePattern
+    public val forbidNativeThreadLeaks: Boolean get() = rules.forbidNativeThreadLeaks
     public val ignoreJdkRuntimeMetadataReads: Boolean get() = rules.ignoreJdkRuntimeMetadataReads
     public val allowIoUring: Boolean get() = rules.allowIoUring
     public val allowFileBackedMmap: Boolean get() = rules.allowFileBackedMmap
@@ -228,6 +232,7 @@ public class IoBoundarySpec private constructor(
         private var forbidThreadLeaks: Boolean = false
         private var forbidNonDaemonThreadLeaksOnly: Boolean = false
         private var ignoredLeakedThreadNamePattern: Pattern? = null
+        private var forbidNativeThreadLeaks: Boolean = false
         private var ignoreJdkRuntimeMetadataReads: Boolean = false
         private var allowIoUring: Boolean = false
         private var allowFileBackedMmap: Boolean = false
@@ -460,6 +465,22 @@ public class IoBoundarySpec private constructor(
             }
 
         /**
+         * Fails scope close with [ViolationRule.NATIVE_THREAD_LEAK_DETECTED] (process-global) if
+         * any newly spawned Linux OS thread in `/proc/self/task` (keyed by `(tid, starttime)`)
+         * remains alive after the scope (and orphan window, if enabled) closes.
+         *
+         * Runs strictly outside active `IoBoundary`/`SyscallFault` tracking under
+         * `InternalSnapshotGuard`, excludes built-in Mazewall/JDK 15-byte `comm` entries, and
+         * deduplicates threads already reported by [forbidThreadLeaks]. Off Linux, follows
+         * [onUnsupportedPlatform] (`SKIP_NON_LINUX_FAIL_LINUX` default).
+         */
+        @JvmOverloads
+        public fun forbidNativeThreadLeaks(enabled: Boolean = true): Builder =
+            apply {
+                this.forbidNativeThreadLeaks = enabled
+            }
+
+        /**
          * Opt-in narrow exemption (default `false`) ignoring read-only cold-JVM runtime metadata
          * lookups under `${java.home}/conf/`, selected `${java.home}/lib/` data files,
          * `/etc/java-*`, `/proc/self/{cgroup,mountinfo}`, `/proc/cgroups`, and enumerated
@@ -601,6 +622,7 @@ public class IoBoundarySpec private constructor(
                         forbidThreadLeaks = forbidThreadLeaks,
                         forbidNonDaemonThreadLeaksOnly = forbidNonDaemonThreadLeaksOnly,
                         ignoredLeakedThreadNamePattern = ignoredLeakedThreadNamePattern,
+                        forbidNativeThreadLeaks = forbidNativeThreadLeaks,
                         ignoreJdkRuntimeMetadataReads = ignoreJdkRuntimeMetadataReads,
                     ),
                 budgets = IoBoundaryBudgets(maxDbRoundtrips, maxDbBytesTransferred, maxActiveDbSockets),
