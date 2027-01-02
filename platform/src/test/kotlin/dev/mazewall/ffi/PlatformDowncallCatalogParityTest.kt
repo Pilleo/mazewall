@@ -6,7 +6,6 @@ import dev.mazewall.platform.lifecycle.MazewallInternal
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import java.lang.foreign.Linker
 import java.nio.charset.StandardCharsets
@@ -17,9 +16,8 @@ import java.nio.file.Path
 class PlatformDowncallCatalogParityTest {
     @Test
     fun `catalog contains every declared spec property and has no duplicate keys`() {
-        val ffiDir = locatePlatformFfiDir()
-        assumeTrue(ffiDir != null && Files.isDirectory(ffiDir), "platform ffi source dir not found relative to cwd")
-        val catalogSource = Files.readString(checkNotNull(ffiDir).resolve("internal/PlatformDowncallCatalog.kt"), StandardCharsets.UTF_8)
+        val ffiDir = checkNotNull(locatePlatformFfiDir()) { "platform ffi source dir not found relative to cwd" }
+        val catalogSource = Files.readString(ffiDir.resolve("internal/PlatformDowncallCatalog.kt"), StandardCharsets.UTF_8)
         val declaredNames =
             Regex("""public val ([A-Z0-9_]+): PlatformDowncallSpec\b""")
                 .findAll(catalogSource)
@@ -80,9 +78,8 @@ class PlatformDowncallCatalogParityTest {
 
     @Test
     fun `platform ffi sources route every downcall through PlatformDowncallCatalog`() {
-        val ffiDir = locatePlatformFfiDir()
-        assumeTrue(ffiDir != null && Files.isDirectory(ffiDir), "platform ffi source dir not found relative to cwd")
-        val catalogSource = Files.readString(checkNotNull(ffiDir).resolve("internal/PlatformDowncallCatalog.kt"), StandardCharsets.UTF_8)
+        val ffiDir = checkNotNull(locatePlatformFfiDir()) { "platform ffi source dir not found relative to cwd" }
+        val catalogSource = Files.readString(ffiDir.resolve("internal/PlatformDowncallCatalog.kt"), StandardCharsets.UTF_8)
         val rawDowncallRegex = Regex("""(?:RealNativeHelper\.downcall|optionalDowncall)\(\s*"""")
         val catalogRefRegex = Regex("""PlatformDowncallCatalog\.([A-Z0-9_]+)""")
         val declaredNames =
@@ -92,7 +89,7 @@ class PlatformDowncallCatalogParityTest {
                 .toSet()
 
         val referenced = mutableSetOf<String>()
-        Files.walk(checkNotNull(ffiDir)).use { stream ->
+        Files.walk(ffiDir).use { stream ->
             stream
                 .filter { Files.isRegularFile(it) && it.toString().endsWith(".kt") }
                 .forEach { file ->
