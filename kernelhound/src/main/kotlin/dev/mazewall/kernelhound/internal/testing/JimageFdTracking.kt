@@ -6,6 +6,7 @@ import dev.mazewall.ffi.memory.ManagedSegment
 import dev.mazewall.ffi.memory.NativeArena
 import dev.mazewall.ffi.memory.readInt
 import dev.mazewall.ffi.memory.readLong
+import dev.mazewall.ffi.memory.writeByte
 import dev.mazewall.kernelhound.internal.scoped.ProcReadlink
 import dev.mazewall.platform.engine.LinuxNative
 import dev.mazewall.platform.engine.NativeEngine
@@ -34,6 +35,14 @@ internal enum class ParentProcessMembership {
     IN_PARENT,
     NOT_IN_PARENT,
     UNKNOWN,
+}
+
+internal sealed interface JimageState {
+    data class Active(
+        val fd: Int,
+    ) : JimageState
+
+    data object Revoked : JimageState
 }
 
 /**
@@ -143,12 +152,18 @@ internal class JimageFdTracker(
     private val dup3Nr: Int = dup3SyscallNumber(arch)
     private val closeRangeNr: Int = NativeConstants.SYS_CLOSE_RANGE.toInt()
 
-    private var activeFd: Int = if (initialJimageFd >= 0) initialJimageFd else -1
+    private var state: JimageState = if (initialJimageFd >= 0) JimageState.Active(initialJimageFd) else JimageState.Revoked
 
-    internal fun activeFdForTest(): Int = activeFd
+    internal fun stateForTest(): JimageState = state
+
+    internal fun activeFdForTest(): Int =
+        when (val current = state) {
+            is JimageState.Active -> current.fd
+            JimageState.Revoked -> -1
+        }
 
     fun revoke() {
-        activeFd = -1
+        state = JimageState.Revoked
     }
 
     fun isRevocationSyscall(nr: Int): Boolean = nr == closeNr || (dup2Nr >= 0 && nr == dup2Nr) || nr == dup3Nr || nr == closeRangeNr
@@ -157,8 +172,14 @@ internal class JimageFdTracker(
         nr: Int,
         pid: Int,
         notifBuf: ManagedSegment,
+        arena: NativeArena? = null,
+        pathBuf: ManagedSegment? = null,
     ) {
-        if (activeFd < 0) return
+        val activeFd =
+            when (val current = state) {
+                is JimageState.Active -> current.fd
+                JimageState.Revoked -> return
+            }
         val arg0 = notifBuf.readLong(Layouts.SECCOMP_NOTIF_ARGS_OFFSET)
         val arg1 = notifBuf.readLong(Layouts.SECCOMP_NOTIF_ARGS_OFFSET + Long.SIZE_BYTES)
         val arg2 = notifBuf.readLong(Layouts.SECCOMP_NOTIF_ARGS_OFFSET + 2L * Long.SIZE_BYTES)
@@ -172,7 +193,7 @@ internal class JimageFdTracker(
                 else -> false
             }
         if (!targetsActiveFd) return
-        when (membershipOf(pid)) {
+        when (membershipOf(pid, arena, pathBuf)) {
             ParentProcessMembership.NOT_IN_PARENT -> Unit
             ParentProcessMembership.IN_PARENT,
             ParentProcessMembership.UNKNOWN,
@@ -184,36 +205,77 @@ internal class JimageFdTracker(
         nr: Int,
         pid: Int,
         arg0: Long,
+        arena: NativeArena? = null,
+        pathBuf: ManagedSegment? = null,
     ): Boolean {
-        if (activeFd < 0 || nr != pread64Nr || pread64Nr < 0 || arg0 != activeFd.toLong()) return false
-        return membershipOf(pid) == ParentProcessMembership.IN_PARENT
+        val activeFd =
+            when (val current = state) {
+                is JimageState.Active -> current.fd
+                JimageState.Revoked -> return false
+            }
+        if (nr != pread64Nr || pread64Nr < 0 || arg0 != activeFd.toLong()) return false
+        return membershipOf(pid, arena, pathBuf) == ParentProcessMembership.IN_PARENT
     }
 
-    private fun membershipOf(tid: Int): ParentProcessMembership {
+    private fun membershipOf(
+        tid: Int,
+        arenaOverride: NativeArena? = null,
+        pathBufOverride: ManagedSegment? = null,
+    ): ParentProcessMembership {
         if (parentPid <= 0 || tid == parentPid) return ParentProcessMembership.IN_PARENT
-        return NativeArena.ofConfined().use { arena ->
-            val res =
-                native.fileSystem.open(
-                    arena.allocateFrom("/proc/$parentPid/task/$tid/status"),
-                    OpenFlags(NativeConstants.O_RDONLY or NativeConstants.O_CLOEXEC),
-                    0,
-                )
-            when (res) {
-                is LinuxNative.SyscallResult.Success -> {
-                    res.getFdOrThrow("proc task status", FileDescriptorRole.Generic).close(native.fileSystem)
-                    ParentProcessMembership.IN_PARENT
-                }
-                is LinuxNative.SyscallResult.Error ->
-                    if (res.errno == NativeConstants.ENOENT) {
-                        ParentProcessMembership.NOT_IN_PARENT
-                    } else {
-                        ParentProcessMembership.UNKNOWN
-                    }
+        val path = "/proc/$parentPid/task/$tid/status"
+        return when {
+            pathBufOverride != null -> {
+                writeNullTerminatedAscii(pathBufOverride, path)
+                probeProcTaskStatus(pathBufOverride)
             }
+            arenaOverride != null -> {
+                val pathBuf = arenaOverride.allocate(PROC_STATUS_PATH_BYTES, 1L)
+                writeNullTerminatedAscii(pathBuf, path)
+                probeProcTaskStatus(pathBuf)
+            }
+            else ->
+                NativeArena.ofConfined().use { arena ->
+                    probeProcTaskStatus(arena.allocateFrom(path))
+                }
         }
     }
 
+    private fun probeProcTaskStatus(pathSegment: ManagedSegment): ParentProcessMembership {
+        val res =
+            native.fileSystem.open(
+                pathSegment,
+                OpenFlags(NativeConstants.O_RDONLY or NativeConstants.O_CLOEXEC),
+                0,
+            )
+        return when (res) {
+            is LinuxNative.SyscallResult.Success -> {
+                res.getFdOrThrow("proc task status", FileDescriptorRole.Generic).close(native.fileSystem)
+                ParentProcessMembership.IN_PARENT
+            }
+            is LinuxNative.SyscallResult.Error ->
+                if (res.errno == NativeConstants.ENOENT) {
+                    ParentProcessMembership.NOT_IN_PARENT
+                } else {
+                    ParentProcessMembership.UNKNOWN
+                }
+        }
+    }
+
+    private fun writeNullTerminatedAscii(
+        target: ManagedSegment,
+        value: String,
+    ) {
+        val length = value.length
+        require(length + 1L <= target.byteSize()) { "Path exceeds reusable proc status buffer: $value" }
+        for (i in 0 until length) {
+            target.writeByte(i.toLong(), value[i].code.toByte())
+        }
+        target.writeByte(length.toLong(), 0)
+    }
+
     companion object {
+        private const val PROC_STATUS_PATH_BYTES: Long = 128L
         internal const val AMD64_DUP2_NR: Int = 33
         internal const val AMD64_DUP3_NR: Int = 292
         internal const val AARCH64_DUP3_NR: Int = 24

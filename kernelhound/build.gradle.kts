@@ -1,3 +1,4 @@
+import dev.mazewall.build.BuildPolicy
 import dev.mazewall.build.FocusedTestTasks
 import dev.mazewall.build.configureJpmsModule
 import dev.mazewall.build.registerKernelSourceSet
@@ -48,10 +49,21 @@ fun Test.configureTestingBaselineLane() {
     maxParallelForks = 1
 }
 
+val isCi =
+    providers.environmentVariable("CI").orNull.equals("true", ignoreCase = true) ||
+        providers.environmentVariable("GITHUB_ACTIONS").orNull.equals("true", ignoreCase = true)
+
 fun Test.configureTestingFreshJvmLane() {
     configureTestingSuite("freshJvmTest")
     description = "Kernel tests that install seccomp/USER_NOTIF on the worker JVM"
     forkEvery = 1
+    maxParallelForks =
+        BuildPolicy.resolveFreshJvmForks(
+            providers.gradleProperty("mazewall.freshJvm.maxParallelForks").orNull,
+            isCi,
+            Runtime.getRuntime().availableProcessors(),
+            BuildPolicy.hostMemoryGiB(),
+        )
     providers.systemProperty("mazewall.vtStressIterations").orNull?.let {
         systemProperty("mazewall.vtStressIterations", it)
     }
@@ -107,7 +119,9 @@ dependencies {
     testImplementation(libs.junit.jupiter.api)
     testImplementation(libs.junit.jupiter.params)
     testImplementation(libs.junit.platform.launcher)
+    testImplementation(libs.kotest.property)
     testImplementation(libs.kotlinxCoroutines)
+    testImplementation(libs.lincheck)
     testRuntimeOnly(libs.junit.jupiter.engine)
     testRuntimeOnly(libs.slf4j.nop)
 }

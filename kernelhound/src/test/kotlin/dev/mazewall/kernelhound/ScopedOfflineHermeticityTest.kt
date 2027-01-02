@@ -9,6 +9,7 @@ import dev.mazewall.kernelhound.api.SbobAssertionError
 import dev.mazewall.kernelhound.api.SbobEffect
 import dev.mazewall.kernelhound.api.ScopeOptions
 import dev.mazewall.kernelhound.api.ScopedProfiler
+import dev.mazewall.kernelhound.internal.testing.TestSupervisorLauncher
 import dev.mazewall.platform.seccomp.BpfSimulator
 import dev.mazewall.platform.syscall.Arch
 import dev.mazewall.platform.syscall.Syscall
@@ -33,9 +34,17 @@ import java.util.concurrent.TimeUnit
  */
 @ResourceLock("mazewall-profiler")
 class ScopedOfflineHermeticityTest {
+    private fun requireScopedProfilerSkipNonLinuxFailLinux() {
+        if (!TestSupervisorLauncher.isLinuxOs()) {
+            assumeTrue(false, "ScopedProfiler (Layer 1) requires Linux (current OS: ${System.getProperty("os.name")})")
+        } else {
+            assertTrue(ScopedProfiler.isSupported(), "ScopedProfiler (Layer 1) must be supported on Linux")
+        }
+    }
+
     @Test
     fun `BPF and daemon seccomp compilation and simulation stay offline with zero io_uring`() {
-        assumeTrue(ScopedProfiler.isSupported(), "ScopedProfiler (Layer 1) unavailable on this host")
+        requireScopedProfilerSkipNonLinuxFailLinux()
         val sbob =
             ScopedProfiler.capture("offline-bpf-compile") {
                 val assessmentNoNet = ContainedExecutors.assessOnProcess(
@@ -63,7 +72,7 @@ class ScopedOfflineHermeticityTest {
 
     @Test
     fun `positive control detects loopback TCP transfer when in-JVM listening socket exclusion is disabled`() {
-        assumeTrue(ScopedProfiler.isSupported(), "ScopedProfiler (Layer 1) unavailable on this host")
+        requireScopedProfilerSkipNonLinuxFailLinux()
         ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { server ->
             val port = server.localPort
             val acceptThread =
