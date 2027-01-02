@@ -407,7 +407,7 @@ internal object PathRouter {
             return IntegrationsFlags(buildLogic = false, springDemos = true, demos = false, consumers = false, tierE = true)
         }
         if (path.startsWith("kernelhound/")) {
-            return IntegrationsFlags(buildLogic = false, springDemos = false, demos = true, consumers = true, tierE = false)
+            return IntegrationsFlags(buildLogic = false, springDemos = false, demos = false, consumers = false, tierE = false)
         }
         if (path.startsWith("profiler-jvmti-ebpf/")) {
             return IntegrationsFlags(buildLogic = false, springDemos = false, demos = false, consumers = false, tierE = true)

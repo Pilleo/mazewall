@@ -279,6 +279,17 @@ class WorkerBundleMaterializerTest {
         }
     }
 
+    @Test
+    fun `rejects zip entries resolving to staging root or parent`() {
+        val cache = Files.createTempDirectory("portal-cache-zipslip")
+        for (badName in listOf(".", "./", "../escape.jar")) {
+            val artifact = zipOf(badName to byteArrayOf(1))
+            assertThrows(IllegalArgumentException::class.java) {
+                WorkerBundleMaterializer.materialize(PortalWorkerArtifact(artifact, sha256(artifact)), cache)
+            }
+        }
+    }
+
     private fun zipOf(vararg entries: Pair<String, ByteArray>) =
         Files.createTempFile("portal-worker", ".zip").also { archive ->
         ZipOutputStream(Files.newOutputStream(archive)).use { zip ->

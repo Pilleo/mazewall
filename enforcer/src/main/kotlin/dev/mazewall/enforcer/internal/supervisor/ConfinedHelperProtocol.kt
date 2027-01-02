@@ -6,6 +6,7 @@ import dev.mazewall.platform.lifecycle.Pid
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
 import java.security.MessageDigest
 import java.util.HexFormat
 
@@ -559,7 +560,12 @@ internal object ConfinedHelperProtocol {
         value: String,
         limit: Int,
     ) {
-        val bytes = value.encodeToByteArray(throwOnInvalidSequence = true)
+        val bytes =
+            try {
+                value.encodeToByteArray(throwOnInvalidSequence = true)
+            } catch (ex: CharacterCodingException) {
+                throw IllegalArgumentException("Invalid UTF-8 sequence in helper protocol text", ex)
+            }
         require(bytes.size in 1..limit)
         writeShort(bytes.size)
         write(bytes)
@@ -574,7 +580,11 @@ internal object ConfinedHelperProtocol {
     private fun ByteBuffer.text(limit: Int): String {
         val length = u16()
         require(length in 1..limit && length <= remaining())
-        return ByteArray(length).also(::get).decodeToString(throwOnInvalidSequence = true)
+        return try {
+            ByteArray(length).also(::get).decodeToString(throwOnInvalidSequence = true)
+        } catch (ex: CharacterCodingException) {
+            throw IllegalArgumentException("Invalid UTF-8 sequence in helper protocol text", ex)
+        }
     }
 
     private fun purpose(wire: Int): HelperPurpose = requireNotNull(HelperPurpose.entries.find { it.wire == wire }) { "Unknown helper purpose" }

@@ -259,14 +259,17 @@ public object WorkerBundleMaterializer {
         require(!entryPath.isAbsolute && '\\' !in entry.name && entryPath.none { it.toString() == ".." }) {
             "unsafe worker bundle entry: ${entry.name}"
         }
-        val output = staging.resolve(entry.name).normalize()
-        require(output.startsWith(staging)) { "unsafe worker bundle entry: ${entry.name}" }
-        if (output.parent == staging.resolve("lib") && output.fileName.toString().endsWith(".jar", ignoreCase = true)) {
+        val normalizedStaging = staging.toAbsolutePath().normalize()
+        val output = normalizedStaging.resolve(entry.name).normalize()
+        require(output.startsWith(normalizedStaging) && output != normalizedStaging) {
+            "unsafe worker bundle entry: ${entry.name}"
+        }
+        if (output.parent == normalizedStaging.resolve("lib") && output.fileName.toString().endsWith(".jar", ignoreCase = true)) {
             PortalWorkerBundleFormat.requireLibraryName(output.fileName.toString())
         }
         Files.createDirectories(output.parent, PosixPathTrust.privateDirectoryAttributes())
         var dir: Path? = output.parent
-        while (dir != null && dir != staging && dir.startsWith(staging)) {
+        while (dir != null && dir != normalizedStaging && dir.startsWith(normalizedStaging)) {
             Files.setPosixFilePermissions(dir, PosixPathTrust.PRIVATE_DIR_PERMISSIONS)
             dir = dir.parent
         }

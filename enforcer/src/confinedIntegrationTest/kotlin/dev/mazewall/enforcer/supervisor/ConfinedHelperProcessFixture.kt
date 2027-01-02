@@ -184,12 +184,24 @@ internal object ConfinedHelperProcessFixture {
             )
         val owner = ProcessBuilder(ownerCommand).redirectError(ProcessBuilder.Redirect.INHERIT).start()
         var helper: ProcessHandle? = null
+        val fixtureDir =
+            java.util.concurrent.atomic
+                .AtomicReference<Path?>()
         val cleanup = ResourceRetirement()
         cleanup.attempt {
             val marker = java.util.concurrent.CompletableFuture
                 .supplyAsync {
                     owner.inputReader().use { input ->
-                        generateSequence(input::readLine).onEach(::println).first { it.startsWith("OWNER_DEATH_READY ") }
+                        generateSequence(input::readLine)
+                            .onEach { line ->
+                                println(line)
+                                if (line.startsWith("CASE=")) {
+                                    line
+                                        .substringAfter(" fixture=", missingDelimiterValue = "")
+                                        .takeIf(String::isNotEmpty)
+                                        ?.let { fixtureDir.set(Path.of(it)) }
+                                }
+                            }.first { it.startsWith("OWNER_DEATH_READY ") }
                     }
                 }.get(15, TimeUnit.SECONDS)
                 .split(' ')
@@ -219,6 +231,9 @@ internal object ConfinedHelperProcessFixture {
                 if (acquired.isAlive) acquired.destroyForcibly()
                 acquired.onExit().get(5, TimeUnit.SECONDS)
             }
+        }
+        cleanup.attempt {
+            fixtureDir.get()?.toFile()?.deleteRecursively()
         }
         cleanup.finish()
     }
@@ -254,8 +269,24 @@ internal object ConfinedHelperProcessFixture {
         observeChild: Boolean,
     ) {
         val selected = Case.valueOf(case)
-        val workspace = createFixtureWorkspace(case, selected, observeChild)
+        val directory = Files.createTempDirectory(Files.createDirectories(Path.of("build/confined-helper-fixtures")), "$case-").toAbsolutePath()
         val tracker = ChildTracker()
+        try {
+            val workspace = createFixtureWorkspace(case, selected, observeChild, directory)
+            executeCase(workspace, tracker, observeChild)
+            check(tracker.child?.isAlive == false)
+            if (workspace.childEffects) verifyChildEffectEvidence(selected, workspace.childLog)
+            println("PASS case=$case child-retired=true creates=${tracker.creates}")
+        } finally {
+            if (tracker.child?.isAlive != true) directory.toFile().deleteRecursively()
+        }
+    }
+
+    private fun executeCase(
+        workspace: FixtureWorkspace,
+        tracker: ChildTracker,
+        observeChild: Boolean,
+    ) {
         try {
             try {
                 createConfinedPool(workspace, tracker, observeChild).retireAfter { pool ->
@@ -268,17 +299,14 @@ internal object ConfinedHelperProcessFixture {
             if (tracker.child?.isAlive != true) workspace.resources.retire()
             workspace.wrongRoot?.retire()
         }
-        check(tracker.child?.isAlive == false)
-        if (workspace.childEffects) verifyChildEffectEvidence(selected, workspace.childLog)
-        println("PASS case=$case child-retired=true creates=${tracker.creates}")
     }
 
     private fun createFixtureWorkspace(
         case: String,
         selected: Case,
         observeChild: Boolean,
+        directory: Path,
     ): FixtureWorkspace {
-        val directory = Files.createTempDirectory(Files.createDirectories(Path.of("build/confined-helper-fixtures")), "$case-").toAbsolutePath()
         val application = Files.createDirectory(directory.resolve("application"))
         Files.writeString(application.resolve("file"), "confined-object")
         val outside = Files.writeString(directory.resolve("forbidden"), "forbidden-object")
