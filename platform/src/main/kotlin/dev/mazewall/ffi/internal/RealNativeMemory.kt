@@ -21,7 +21,6 @@ import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.Linker
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.SymbolLookup
-import java.lang.foreign.ValueLayout
 import java.lang.invoke.MethodHandle
 import java.lang.invoke.MethodHandles
 
@@ -78,67 +77,11 @@ public object MemorySyscallInvoker {
 
 @MazewallInternal
 public object RealNativeMemory : NativeMemory {
-    private val PROCESS_VM_READV: MethodHandle =
-        RealNativeHelper.downcall(
-            "process_vm_readv",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_LONG,
-                ValueLayout.JAVA_INT,
-                ValueLayout.ADDRESS,
-                ValueLayout.JAVA_LONG,
-                ValueLayout.ADDRESS,
-                ValueLayout.JAVA_LONG,
-                ValueLayout.JAVA_LONG,
-            ),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val PROCESS_VM_WRITEV: MethodHandle =
-        RealNativeHelper.downcall(
-            "process_vm_writev",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_LONG,
-                ValueLayout.JAVA_INT,
-                ValueLayout.ADDRESS,
-                ValueLayout.JAVA_LONG,
-                ValueLayout.ADDRESS,
-                ValueLayout.JAVA_LONG,
-                ValueLayout.JAVA_LONG,
-            ),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val READ: MethodHandle =
-        RealNativeHelper.downcall(
-            "read",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_LONG,
-                ValueLayout.JAVA_INT,
-                ValueLayout.ADDRESS,
-                ValueLayout.JAVA_LONG,
-            ),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val WRITE: MethodHandle =
-        RealNativeHelper.downcall(
-            "write",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_LONG,
-                ValueLayout.JAVA_INT,
-                ValueLayout.ADDRESS,
-                ValueLayout.JAVA_LONG,
-            ),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val WRITEV: MethodHandle =
-        RealNativeHelper.downcall(
-            "writev",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_LONG,
-                ValueLayout.JAVA_INT,
-                ValueLayout.ADDRESS,
-                ValueLayout.JAVA_INT,
-            ),
-            Linker.Option.captureCallState("errno"),
-        )
+    private val PROCESS_VM_READV: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.PROCESS_VM_READV)
+    private val PROCESS_VM_WRITEV: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.PROCESS_VM_WRITEV)
+    private val READ: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.READ)
+    private val WRITE: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.WRITE)
+    private val WRITEV: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.WRITEV)
 
     override fun processVmReadv(
         pid: Pid,
@@ -243,18 +186,11 @@ public object RealNativeHelper {
     private const val STRERROR_MAX_BYTES = 1024L
     private val strerrorRCache = java.util.concurrent.ConcurrentHashMap<Int, String>()
     private val strerrorRHandle: MethodHandle? by lazy {
+        val spec = PlatformDowncallCatalog.STRERROR_R
         val symbol = stdlib.find("__xpg_strerror_r").orElse(null)
-            ?: stdlib.find("strerror_r").orElse(null)
+            ?: stdlib.find(spec.symbolName).orElse(null)
             ?: return@lazy null
-        linker.downcallHandle(
-            symbol,
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-                ValueLayout.ADDRESS,
-                ValueLayout.JAVA_LONG,
-            ),
-        )
+        spec.bind(linker, symbol)
     }
 
     /** Thread-safe, cached XSI `strerror_r` lookup (glibc `__xpg_strerror_r` or musl `strerror_r`). */
@@ -280,16 +216,25 @@ public object RealNativeHelper {
             LinuxNative.SyscallResult.Success(ret)
         }
 
+    public fun downcall(spec: PlatformDowncallSpec): MethodHandle = bindDowncall(spec.symbolName, spec.toFunctionDescriptor(), spec.toLinkerOptions())
+
     public fun downcall(
         name: String,
         fd: FunctionDescriptor,
         vararg options: Linker.Option,
+    ): MethodHandle = bindDowncall(name, fd, options)
+
+    private fun bindDowncall(
+        name: String,
+        fd: FunctionDescriptor,
+        options: Array<out Linker.Option>,
     ): MethodHandle {
+        val opts = Array(options.size) { options[it] }
         val symbol = stdlib.find(name).orElse(null)
         if (symbol != null) {
-            return linker.downcallHandle(symbol, fd, *options)
+            return DowncallLinkerBridge.bind(linker, symbol, fd, opts)
         }
-        val expectedType = linker.downcallHandle(fd, *options).type().dropParameterTypes(0, 1)
+        val expectedType = DowncallLinkerBridge.bind(linker, fd, opts).type().dropParameterTypes(0, 1)
         val ex = UnsupportedOperationException("Symbol $name not found in libc")
         val throwingHandle =
             MethodHandles.insertArguments(

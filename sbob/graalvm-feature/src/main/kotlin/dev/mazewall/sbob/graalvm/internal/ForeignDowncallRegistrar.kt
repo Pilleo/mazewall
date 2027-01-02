@@ -19,7 +19,7 @@ internal object ForeignDowncallRegistrar {
         val seen = HashSet<String>()
         for (spec in MazewallDowncallCatalog.downcalls) {
             val dedupKey =
-                "${spec.returnLayout}:${spec.parameterLayouts}:${spec.capturesErrno}:${spec.firstVariadicArg ?: "fixed"}"
+                "${spec.returnLayout}:${spec.parameterLayouts}:${spec.capturesErrno}:${spec.firstVariadicArg ?: "fixed"}:${spec.critical}"
             if (!seen.add(dedupKey)) {
                 continue
             }
@@ -40,6 +40,9 @@ internal object ForeignDowncallRegistrar {
     private fun buildOptions(spec: DowncallRegistrationSpec): Array<Linker.Option> {
         val opts = mutableListOf<Linker.Option>()
         spec.firstVariadicArg?.let { opts.add(Linker.Option.firstVariadicArg(it)) }
+        if (spec.critical) {
+            opts.add(Linker.Option.critical(false))
+        }
         if (spec.capturesErrno) {
             opts.add(Linker.Option.captureCallState("errno"))
         }

@@ -219,6 +219,14 @@
         "parameterTypes": [
           "jint",
           "void*",
+          "jlong"
+        ]
+      },
+      {
+        "returnType": "jint",
+        "parameterTypes": [
+          "jint",
+          "void*",
           "void*"
         ],
         "options": {

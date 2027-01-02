@@ -204,6 +204,31 @@ class RealNativeHelperDowncallTest {
     }
 
     @Test
+    fun `real native process rejects retired pidfd and invalid archPrctl codes fail-closed`() {
+        val selfPid =
+            dev.mazewall.platform.lifecycle
+                .Pid(ProcessHandle.current().pid().toInt())
+        val pidfd =
+            RealNativeEngine.process
+                .pidfdOpen(selfPid, 0)
+                .getFdOrThrow("pidfd_open(self)", FileDescriptorRole.Pid)
+        RealNativeEngine.fileSystem.close(pidfd).getOrThrow("close(pidfd)")
+
+        val pidfdResult = RealNativeEngine.process.pidfdGetFd(pidfd, 0, 0)
+        assertTrue(
+            pidfdResult is LinuxNative.SyscallResult.Error && pidfdResult.errno == NativeConstants.EBADF,
+            "expected EBADF on closed pidfd, got $pidfdResult",
+        )
+
+        val archResult = RealNativeEngine.process.archPrctl(-1, 0L)
+        assertTrue(
+            archResult is LinuxNative.SyscallResult.Error &&
+                (archResult.errno == NativeConstants.EINVAL || archResult.errno == NativeConstants.ENOSYS),
+            "expected EINVAL or ENOSYS for invalid arch_prctl code, got $archResult",
+        )
+    }
+
+    @Test
     fun `variadic libc downcalls succeed with live kernel arguments and errno capture`(
         @TempDir tempDir: Path,
     ) {

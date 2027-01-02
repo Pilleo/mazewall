@@ -16,8 +16,6 @@ import dev.mazewall.platform.lifecycle.Tid
 import dev.mazewall.platform.syscall.NativeArg
 import dev.mazewall.platform.syscall.PrctlCommand
 import java.lang.foreign.Arena
-import java.lang.foreign.FunctionDescriptor
-import java.lang.foreign.Linker
 import java.lang.foreign.MemoryLayout
 import java.lang.foreign.ValueLayout
 import java.lang.invoke.MethodHandle
@@ -25,18 +23,8 @@ import java.lang.invoke.MethodHandle
 /** Linux LP64 rlimit helpers for the calling process. */
 private object NativeOpenFileLimit {
     private val rlimit = MemoryLayout.structLayout(ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG)
-    private val setrlimit =
-        RealNativeHelper.downcall(
-            "setrlimit",
-            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val getrlimit =
-        RealNativeHelper.downcall(
-            "getrlimit",
-            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
-            Linker.Option.captureCallState("errno"),
-        )
+    private val setrlimit = RealNativeHelper.downcall(PlatformDowncallCatalog.SETRLIMIT)
+    private val getrlimit = RealNativeHelper.downcall(PlatformDowncallCatalog.GETRLIMIT)
 
     fun apply(
         resource: Int,
@@ -60,82 +48,16 @@ private object NativeOpenFileLimit {
 public object RealNativeProcess : NativeProcess {
     private const val TASK_COMM_LEN = 16L
 
-    private val PRCTL: MethodHandle =
-        RealNativeHelper.downcall(
-            "prctl",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_LONG,
-                ValueLayout.JAVA_LONG,
-                ValueLayout.JAVA_LONG,
-                ValueLayout.JAVA_LONG,
-            ),
-            Linker.Option.firstVariadicArg(1),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val GETTID: MethodHandle =
-        RealNativeHelper.downcall(
-            "gettid",
-            FunctionDescriptor.of(ValueLayout.JAVA_INT),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val PIDFD_OPEN: MethodHandle =
-        RealNativeHelper.downcall(
-            "pidfd_open",
-            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val PIDFD_GETFD: MethodHandle =
-        RealNativeHelper.downcall(
-            "pidfd_getfd",
-            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val ARCH_PRCTL_LONG: MethodHandle? =
-        optionalDowncall(
-            "arch_prctl",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_LONG,
-            ),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val ARCH_PRCTL_ADDR: MethodHandle? =
-        optionalDowncall(
-            "arch_prctl",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-                ValueLayout.ADDRESS,
-            ),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val KILL: MethodHandle =
-        RealNativeHelper.downcall(
-            "kill",
-            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val GETPGID: MethodHandle =
-        RealNativeHelper.downcall(
-            "getpgid",
-            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val GETPGRP: MethodHandle =
-        RealNativeHelper.downcall(
-            "getpgrp",
-            FunctionDescriptor.of(ValueLayout.JAVA_INT),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val GETPPID: MethodHandle =
-        RealNativeHelper.downcall(
-            "getppid",
-            FunctionDescriptor.of(ValueLayout.JAVA_INT),
-            Linker.Option.captureCallState("errno"),
-        )
+    private val PRCTL: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.PRCTL)
+    private val GETTID: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.GETTID)
+    private val PIDFD_OPEN: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.PIDFD_OPEN)
+    private val PIDFD_GETFD: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.PIDFD_GETFD)
+    private val ARCH_PRCTL_LONG: MethodHandle? = optionalDowncall(PlatformDowncallCatalog.ARCH_PRCTL_LONG)
+    private val ARCH_PRCTL_ADDR: MethodHandle? = optionalDowncall(PlatformDowncallCatalog.ARCH_PRCTL_ADDR)
+    private val KILL: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.KILL)
+    private val GETPGID: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.GETPGID)
+    private val GETPGRP: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.GETPGRP)
+    private val GETPPID: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.GETPPID)
 
     override fun gettid(): Tid = SyscallInvoker.gettid(GETTID)
 
@@ -231,13 +153,9 @@ public object RealNativeProcess : NativeProcess {
     override fun getppid(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = ProcessSyscallInvoker.getppid(GETPPID)
 
     /** A malformed optional libc binding is represented as the kernel's unsupported-operation result. */
-    private fun optionalDowncall(
-        name: String,
-        descriptor: FunctionDescriptor,
-        vararg options: Linker.Option,
-    ): MethodHandle? =
+    private fun optionalDowncall(spec: PlatformDowncallSpec): MethodHandle? =
         try {
-            RealNativeHelper.downcall(name, descriptor, *options)
+            RealNativeHelper.downcall(spec)
         } catch (_: IllegalArgumentException) {
             null
         }

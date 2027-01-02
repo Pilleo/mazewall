@@ -33,9 +33,6 @@ import dev.mazewall.platform.fd.recordDescriptorAcquisition
 import dev.mazewall.platform.lifecycle.MazewallInternal
 import dev.mazewall.platform.syscall.Syscall
 import dev.mazewall.platform.syscall.ebadfUnlessLive
-import java.lang.foreign.FunctionDescriptor
-import java.lang.foreign.Linker
-import java.lang.foreign.ValueLayout
 import java.lang.invoke.MethodHandle
 
 /**
@@ -56,98 +53,13 @@ public object RealNativeEngine : NativeEngine, RawSyscallOperations, NativeStack
     override val subprocess: NativeSubprocess = RealNativeSubprocess
     override val raw: RawSyscallOperations get() = this
 
-    private val SYSCALL: MethodHandle =
-        RealNativeHelper.downcall(
-            "syscall",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_LONG,
-                ValueLayout.JAVA_LONG,
-                ValueLayout.JAVA_LONG,
-                ValueLayout.JAVA_LONG,
-                ValueLayout.JAVA_LONG,
-                ValueLayout.JAVA_LONG,
-                ValueLayout.JAVA_LONG,
-                ValueLayout.JAVA_LONG,
-            ),
-            Linker.Option.firstVariadicArg(1),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val IOCTL_ADDR: MethodHandle =
-        RealNativeHelper.downcall(
-            "ioctl",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_LONG,
-                ValueLayout.ADDRESS,
-            ),
-            Linker.Option.firstVariadicArg(2),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val IOCTL_LONG: MethodHandle =
-        RealNativeHelper.downcall(
-            "ioctl",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_LONG,
-                ValueLayout.JAVA_LONG,
-            ),
-            Linker.Option.firstVariadicArg(2),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val FCNTL: MethodHandle =
-        RealNativeHelper.downcall(
-            "fcntl",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_LONG,
-            ),
-            Linker.Option.firstVariadicArg(2),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val POLL: MethodHandle =
-        RealNativeHelper.downcall(
-            "poll",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_INT,
-                ValueLayout.ADDRESS,
-                ValueLayout.JAVA_LONG,
-                ValueLayout.JAVA_INT,
-            ),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val CRITICAL_SYSCALL3: MethodHandle =
-        RealNativeHelper.downcall(
-            "syscall",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_LONG,
-                ValueLayout.JAVA_LONG,
-                ValueLayout.JAVA_LONG,
-                ValueLayout.JAVA_LONG,
-                ValueLayout.JAVA_LONG,
-            ),
-            Linker.Option.firstVariadicArg(1),
-            Linker.Option.critical(false),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val RAW_SYSCALL6: MethodHandle =
-        RealNativeHelper.downcall(
-            "syscall",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_LONG,
-                ValueLayout.JAVA_LONG,
-                ValueLayout.JAVA_LONG,
-                ValueLayout.JAVA_LONG,
-                ValueLayout.JAVA_LONG,
-                ValueLayout.JAVA_LONG,
-                ValueLayout.JAVA_LONG,
-                ValueLayout.JAVA_LONG,
-            ),
-            Linker.Option.firstVariadicArg(1),
-        )
+    private val SYSCALL: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.SYSCALL)
+    private val IOCTL_ADDR: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.IOCTL_ADDR)
+    private val IOCTL_LONG: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.IOCTL_LONG)
+    private val FCNTL: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.FCNTL)
+    private val POLL: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.POLL)
+    private val CRITICAL_SYSCALL3: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.CRITICAL_SYSCALL3)
+    private val RAW_SYSCALL6: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.RAW_SYSCALL6)
 
     private const val HANDSHAKE_SEGMENT_BYTES = 24L
     private const val HANDSHAKE_ALIGN_MASK = 7L
@@ -356,154 +268,20 @@ public object RealNativeEngine : NativeEngine, RawSyscallOperations, NativeStack
 
 @MazewallInternal
 public object RealNativeNetworking : NativeNetworking {
-    private val SOCKETPAIR: MethodHandle =
-        RealNativeHelper.downcall(
-            "socketpair",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-                ValueLayout.ADDRESS,
-            ),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val SOCKET: MethodHandle =
-        RealNativeHelper.downcall(
-            "socket",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-            ),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val BIND: MethodHandle =
-        RealNativeHelper.downcall(
-            "bind",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-                ValueLayout.ADDRESS,
-                ValueLayout.JAVA_INT,
-            ),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val LISTEN: MethodHandle =
-        RealNativeHelper.downcall(
-            "listen",
-            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val ACCEPT: MethodHandle =
-        RealNativeHelper.downcall(
-            "accept",
-            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val ACCEPT4: MethodHandle =
-        RealNativeHelper.downcall(
-            "accept4",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-                ValueLayout.ADDRESS,
-                ValueLayout.ADDRESS,
-                ValueLayout.JAVA_INT,
-            ),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val CONNECT: MethodHandle =
-        RealNativeHelper.downcall(
-            "connect",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-                ValueLayout.ADDRESS,
-                ValueLayout.JAVA_INT,
-            ),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val SENDMSG: MethodHandle =
-        RealNativeHelper.downcall(
-            "sendmsg",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_LONG,
-                ValueLayout.JAVA_INT,
-                ValueLayout.ADDRESS,
-                ValueLayout.JAVA_INT,
-            ),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val RECVMSG: MethodHandle =
-        RealNativeHelper.downcall(
-            "recvmsg",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_LONG,
-                ValueLayout.JAVA_INT,
-                ValueLayout.ADDRESS,
-                ValueLayout.JAVA_INT,
-            ),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val RECV: MethodHandle =
-        RealNativeHelper.downcall(
-            "recv",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_LONG,
-                ValueLayout.JAVA_INT,
-                ValueLayout.ADDRESS,
-                ValueLayout.JAVA_LONG,
-                ValueLayout.JAVA_INT,
-            ),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val GETSOCKOPT: MethodHandle =
-        RealNativeHelper.downcall(
-            "getsockopt",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-                ValueLayout.ADDRESS,
-                ValueLayout.ADDRESS,
-            ),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val GETPEERNAME: MethodHandle =
-        RealNativeHelper.downcall(
-            "getpeername",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-                ValueLayout.ADDRESS,
-                ValueLayout.ADDRESS,
-            ),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val GETSOCKNAME: MethodHandle =
-        RealNativeHelper.downcall(
-            "getsockname",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-                ValueLayout.ADDRESS,
-                ValueLayout.ADDRESS,
-            ),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val SHUTDOWN: MethodHandle =
-        RealNativeHelper.downcall(
-            "shutdown",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-            ),
-            Linker.Option.captureCallState("errno"),
-        )
+    private val SOCKETPAIR: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.SOCKETPAIR)
+    private val SOCKET: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.SOCKET)
+    private val BIND: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.BIND)
+    private val LISTEN: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.LISTEN)
+    private val ACCEPT: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.ACCEPT)
+    private val ACCEPT4: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.ACCEPT4)
+    private val CONNECT: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.CONNECT)
+    private val SENDMSG: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.SENDMSG)
+    private val RECVMSG: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.RECVMSG)
+    private val RECV: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.RECV)
+    private val GETSOCKOPT: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.GETSOCKOPT)
+    private val GETPEERNAME: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.GETPEERNAME)
+    private val GETSOCKNAME: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.GETSOCKNAME)
+    private val SHUTDOWN: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.SHUTDOWN)
 
     override fun socketpair(
         domain: Int,

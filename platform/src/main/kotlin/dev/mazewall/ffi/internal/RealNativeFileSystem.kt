@@ -22,83 +22,19 @@ import dev.mazewall.platform.lifecycle.OpenFlags
 import dev.mazewall.platform.syscall.Arch
 import dev.mazewall.platform.syscall.NativeArg
 import dev.mazewall.platform.syscall.Syscall
-import java.lang.foreign.FunctionDescriptor
-import java.lang.foreign.Linker
 import java.lang.foreign.MemorySegment
-import java.lang.foreign.ValueLayout
 import java.lang.invoke.MethodHandle
 
 @MazewallInternal
 public object RealNativeFileSystem : NativeFileSystem {
-    private val LREMOVEXATTR: MethodHandle =
-        RealNativeHelper.downcall(
-            "lremovexattr",
-            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val LGETXATTR: MethodHandle =
-        RealNativeHelper.downcall(
-            "lgetxattr",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_LONG,
-                ValueLayout.ADDRESS,
-                ValueLayout.ADDRESS,
-                ValueLayout.ADDRESS,
-                ValueLayout.JAVA_LONG,
-            ),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val OPEN: MethodHandle =
-        RealNativeHelper.downcall(
-            "open",
-            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
-            Linker.Option.firstVariadicArg(2),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val CLOSE: MethodHandle =
-        RealNativeHelper.downcall(
-            "close",
-            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val READLINK: MethodHandle =
-        RealNativeHelper.downcall(
-            "readlink",
-            FunctionDescriptor.of(
-                ValueLayout.JAVA_LONG,
-                ValueLayout.ADDRESS,
-                ValueLayout.ADDRESS,
-                ValueLayout.JAVA_LONG,
-            ),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val FSTATVFS: MethodHandle =
-        RealNativeHelper.downcall(
-            "fstatvfs",
-            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val MMAP: MethodHandle =
-        RealNativeHelper.downcall(
-            "mmap",
-            FunctionDescriptor.of(
-                ValueLayout.ADDRESS,
-                ValueLayout.ADDRESS,
-                ValueLayout.JAVA_LONG,
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_LONG,
-            ),
-            Linker.Option.captureCallState("errno"),
-        )
-    private val OPENAT: MethodHandle =
-        RealNativeHelper.downcall(
-            "openat",
-            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
-            Linker.Option.firstVariadicArg(3),
-            Linker.Option.captureCallState("errno"),
-        )
+    private val LREMOVEXATTR: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.LREMOVEXATTR)
+    private val LGETXATTR: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.LGETXATTR)
+    private val OPEN: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.OPEN)
+    private val CLOSE: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.CLOSE)
+    private val READLINK: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.READLINK)
+    private val FSTATVFS: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.FSTATVFS)
+    private val MMAP: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.MMAP)
+    private val OPENAT: MethodHandle = RealNativeHelper.downcall(PlatformDowncallCatalog.OPENAT)
 
     override fun removeExtendedAttribute(
         path: ManagedSegment,
