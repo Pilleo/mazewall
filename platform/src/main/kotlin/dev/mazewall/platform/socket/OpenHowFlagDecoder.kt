@@ -49,7 +49,7 @@ public object OpenHowFlagDecoder {
             bytes == null -> OpenHowDecodeResult.NullBuffer
             size !in OPEN_HOW_MIN_SIZE..PAGE_SIZE || bytes.size < size.toInt() || bytes.size < minInt ->
                 OpenHowDecodeResult.InvalidSize(size)
-            hasNonZeroExtension(bytes, minInt) -> OpenHowDecodeResult.NonZeroExtensionBytes
+            hasNonZeroExtension(bytes, minInt, size.toInt()) -> OpenHowDecodeResult.NonZeroExtensionBytes
             else -> decodeFlags(bytes, order)
         }
     }
@@ -57,7 +57,8 @@ public object OpenHowFlagDecoder {
     private fun hasNonZeroExtension(
         bytes: ByteArray,
         minInt: Int,
-    ): Boolean = (minInt until bytes.size).any { bytes[it] != 0.toByte() }
+        declaredSize: Int,
+    ): Boolean = (minInt until declaredSize).any { bytes[it] != 0.toByte() }
 
     private fun decodeFlags(
         bytes: ByteArray,

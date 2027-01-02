@@ -38,6 +38,13 @@ class OpenHowFlagDecoderTest {
             OpenHowFlagDecoder.decode(extendedZero, 32L, ByteOrder.LITTLE_ENDIAN),
         )
 
+        val oversizedScratch = ByteArray(64)
+        oversizedScratch[40] = 0x7F
+        assertEquals(
+            OpenHowDecodeResult.Valid(0L),
+            OpenHowFlagDecoder.decode(oversizedScratch, 32L, ByteOrder.LITTLE_ENDIAN),
+        )
+
         val highBits = ByteArray(24)
         val rawHigh = 1L shl 32
         ByteBuffer.wrap(highBits).order(ByteOrder.LITTLE_ENDIAN).putLong(Layouts.OPEN_HOW_FLAGS_OFFSET.toInt(), rawHigh)

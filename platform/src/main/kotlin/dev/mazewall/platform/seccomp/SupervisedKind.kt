@@ -27,9 +27,9 @@ public sealed interface SupervisedKind {
         ): SupervisedKind {
             if (nr.nr < 0) return Unknown
             return when (nr.nr) {
-                arch[Syscall.OPEN], arch[Syscall.OPENAT], arch[Syscall.OPENAT2],
-                arch[Syscall.ACCESS], arch[Syscall.FACCESSAT], arch[Syscall.FACCESSAT2],
-                -> Open
+                arch[Syscall.OPEN], arch[Syscall.OPENAT], arch[Syscall.OPENAT2] -> Open
+                // Do NOT alias access/faccessat/faccessat2 to Open: callers parse Open args as O_* / open_how*.
+                arch[Syscall.ACCESS], arch[Syscall.FACCESSAT], arch[Syscall.FACCESSAT2] -> Unknown
                 arch[Syscall.CONNECT] -> Connect
                 arch[Syscall.ACCEPT], arch[Syscall.ACCEPT4] -> Accept
                 arch[Syscall.EXECVE], arch[Syscall.EXECVEAT] -> Exec
