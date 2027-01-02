@@ -390,7 +390,6 @@ pitest {
             "dev.mazewall.profiler.compiler.OpenFlagsDecoder*",
             "dev.mazewall.profiler.compiler.EndpointClassifier*",
             "dev.mazewall.profiler.compiler.MutationTrapAudit*",
-            "dev.mazewall.profiler.internal.decoder.SockaddrDecoder*",
             "dev.mazewall.profiler.internal.TraceEventDecoder*",
             "dev.mazewall.profiler.internal.TraceListenerMachine*",
             "dev.mazewall.profiler.internal.engine.SubprocessUserNotifFilter*",

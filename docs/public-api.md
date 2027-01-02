@@ -41,7 +41,7 @@ Snapshot: [kernelhound.api](/kernelhound/api/kernelhound.api). Core Layer 1 (`Sc
 
 | Area | Key public types / entrypoints | Module |
 | --- | --- | --- |
-| **Layer 1 (`ScopedProfiler`)** | `ScopedProfiler`, `ScopeHandle`, `ScopeOptions`, `ScopedBillOfBehavior`, `ScopedCaptureResult`, `SbobEffect`, `VanishedSocketPolicy`, `CallAttribution`, `SocketIdentity`, `IoUringActivityKind` (`NetworkEndpoint` in `:profiler`) | `:kernelhound` |
+| **Layer 1 (`ScopedProfiler`)** | `ScopedProfiler`, `ScopeHandle`, `ScopeOptions`, `ScopedBillOfBehavior`, `ScopedCaptureResult`, `SbobEffect`, `VanishedSocketPolicy`, `CallAttribution`, `SocketIdentity`, `IoUringActivityKind` (`NetworkEndpoint` in `:platform`) | `:kernelhound` |
 | **Layer 2 (`KernelHound`)** | `KernelHound` (`beginIoBoundary`, `resetToIdle`, `assertIoBoundary`, `assertNonBlockingThreads`, `withBarrier`, `withBarrierControl`, `withBarrierControlVoid`, `withFault`, `assertContentionBudget`), `IoBoundaryHandle`, `IoBoundarySpec` (`inspectDescendantProcesses`, `forbidOrphanedSubprocesses`), `NonBlockingSpec`, `ContentionBudgetSpec`, `ContentionBudgetResult`, `SyscallBarrier`, `BarrierControl`, `BarrierControlCallable`, `BarrierControlAction`, `SyscallMatcher`, `SyscallMatchers` (`connectFromStack`, `connectToPort`), `SyscallMatchContext`, `BarrierReleaseOrder`, `BarrierArrival`, `ObservedFdMetadata`, `FdKind`, `GrantedDescriptorIdentity`, `ViolationRule` (`ORPHANED_SUBPROCESS`, `UNCLOSED_PORTAL_HANDLE`), `KernelViolation`, `OnUnsupportedPlatform`, `KernelHound.coroutineContext` (`KernelHoundCoroutinesKt`) | `:kernelhound` |
 | **SBoB reconciliation (`SbobKernelHound`, `@MazewallExperimental`)** | `SbobKernelHound` (`specFromAllowedEffects`, `specFromLibraryManifest`, `specFromXrayReadiness`, `assertAllowedEffects`, `assertLibraryManifest`, `captureAndReconcile`), `SbobCapturedExecution`, `SbobEscapeAssertionError` (extends `AssertionError`) | `:kernelhound` (optional `requires static dev.mazewall.sbob.core`, `dev.mazewall.sbob.schema`) |
 | **Portal pre-flight (`PortalKernelHound`, `@MazewallExperimental`)** | `PortalKernelHound` (`descriptorIdentity`, `workerBoundarySpec`, `assertWorkerIoBoundary`, `wrapCallback`, `assertTwoDomainIoBoundary`, `assertTwoDomainIoBoundaryVoid`) | `:kernelhound` (optional `requires static dev.mazewall.portal.testing`) |
@@ -83,7 +83,7 @@ Kotlin ABI snapshots), rather than Kotlin friend access (`-Xfriend-paths`).
 Only the frozen `:profiler-jvmti-ebpf` module retains legacy friend access.
 Published consumers never receive internal visibility. Enforcer, Profiler, KernelHound, and
 Portal Runtime expose `platform` on the consumer compile classpath because
-supported signatures refer to its value types. The supported platform types are `MazewallException`, `ThrowingRunnable`, `Pid`,
+supported signatures refer to its value types. The supported platform types are `MazewallException`, `NetworkEndpoint`, `ThrowingRunnable`, `Pid`,
 `SandboxedPath`, `Tid`, `Arch`, `SeccompAction`, and `Syscall`. Portal's
 existing operator launch-profile constructor also links to
 `JvmLaunchPreparation`. Native engines, raw descriptor owners, and the rest of

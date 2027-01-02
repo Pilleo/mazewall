@@ -11,14 +11,14 @@ import dev.mazewall.ffi.memory.readLong
 import dev.mazewall.ffi.networking.SocketFdInspector
 import dev.mazewall.kernelhound.api.FdKind
 import dev.mazewall.kernelhound.internal.scoped.ProcReadlink
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.engine.LinuxNative
 import dev.mazewall.platform.engine.NativeEngine
 import dev.mazewall.platform.fd.FdOwnership
 import dev.mazewall.platform.fd.FdState
 import dev.mazewall.platform.fd.FileDescriptor
-import dev.mazewall.profiler.api.NetworkEndpoint
-import dev.mazewall.profiler.internal.decoder.ConnectResolution
-import dev.mazewall.profiler.internal.decoder.SockaddrDecoder
+import dev.mazewall.platform.socket.ConnectResolution
+import dev.mazewall.platform.socket.SockaddrDecoder
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files

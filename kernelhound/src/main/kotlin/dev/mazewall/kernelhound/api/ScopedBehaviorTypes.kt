@@ -1,6 +1,6 @@
 package dev.mazewall.kernelhound.api
 
-import dev.mazewall.profiler.api.NetworkEndpoint
+import dev.mazewall.platform.NetworkEndpoint
 import java.util.Objects
 
 /** Policy when a pre-existing non-harness TCP socket closes mid-scope before [ScopeHandle.end]. */

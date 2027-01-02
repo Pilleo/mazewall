@@ -8,12 +8,13 @@ import dev.mazewall.enforcer.api.execution.LiveCorridorPlan
 import dev.mazewall.enforcer.api.execution.LiveCorridorProvenance
 import dev.mazewall.enforcer.api.execution.LiveCorridorRoute
 import dev.mazewall.enforcer.api.execution.PinnedPlanArtifact
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.lifecycle.Tid
+import dev.mazewall.platform.socket.ConnectResolution
 import dev.mazewall.platform.syscall.Syscall
 import dev.mazewall.profiler.api.BillOfBehavior
 import dev.mazewall.profiler.api.EbpfLoad
 import dev.mazewall.profiler.api.IncompleteProfileException
-import dev.mazewall.profiler.api.NetworkEndpoint
 import dev.mazewall.profiler.api.ProfileDocument
 import dev.mazewall.profiler.api.ProfileEnvironment
 import dev.mazewall.profiler.api.ProfileIntegrity
@@ -26,7 +27,6 @@ import dev.mazewall.profiler.api.TraceEvent
 import dev.mazewall.profiler.compiler.ObservedExecDetail
 import dev.mazewall.profiler.compiler.ObservedTransportProtocol
 import dev.mazewall.profiler.compiler.SbobObservationEvidence
-import dev.mazewall.profiler.internal.decoder.ConnectResolution
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertDoesNotThrow
 import org.junit.jupiter.api.io.TempDir

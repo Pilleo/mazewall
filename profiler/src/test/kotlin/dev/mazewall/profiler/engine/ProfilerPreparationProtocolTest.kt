@@ -1,11 +1,12 @@
 package dev.mazewall.profiler.internal.engine
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.engine.*
 import dev.mazewall.platform.lifecycle.Tid
 import dev.mazewall.platform.seccomp.SeccompNotification
+import dev.mazewall.platform.socket.ConnectResolution
 import dev.mazewall.platform.syscall.*
 import dev.mazewall.profiler.*
 import dev.mazewall.profiler.api.*
-import dev.mazewall.profiler.internal.decoder.ConnectResolution
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test

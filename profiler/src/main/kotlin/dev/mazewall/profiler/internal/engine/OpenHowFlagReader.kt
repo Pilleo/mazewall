@@ -3,7 +3,7 @@ package dev.mazewall.profiler.internal.engine
 import dev.mazewall.ffi.memory.NativeArena
 import dev.mazewall.platform.MazewallException
 import dev.mazewall.platform.lifecycle.Tid
-import dev.mazewall.profiler.internal.decoder.OpenHowFlagDecoder
+import dev.mazewall.platform.socket.OpenHowFlagDecoder
 import java.util.concurrent.CancellationException
 
 // @ref: docs/architecture/profiler-usernotif.md

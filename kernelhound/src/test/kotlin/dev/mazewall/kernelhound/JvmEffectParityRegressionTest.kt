@@ -14,9 +14,9 @@ import dev.mazewall.kernelhound.internal.testing.IoEffectMeta
 import dev.mazewall.kernelhound.internal.testing.IoEventMeta
 import dev.mazewall.kernelhound.internal.testing.IoSyscallObservation
 import dev.mazewall.kernelhound.internal.testing.TaskCorrelation
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.syscall.Arch
 import dev.mazewall.platform.syscall.Syscall
-import dev.mazewall.profiler.api.NetworkEndpoint
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull

@@ -1,7 +1,7 @@
 package dev.mazewall.profiler
 
 import dev.mazewall.enforcer.api.IsolatedProcessTester
-import dev.mazewall.profiler.api.NetworkEndpoint
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.profiler.api.ProfileDocument
 import dev.mazewall.profiler.api.Profiler
 import dev.mazewall.profiler.compiler.ObservedTransportProtocol

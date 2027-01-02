@@ -6,6 +6,7 @@ import dev.mazewall.enforcer.api.BaseIntegrationTest
 import dev.mazewall.enforcer.api.EnabledIfLinuxAndSupported
 import dev.mazewall.enforcer.api.MazewallProcess
 import dev.mazewall.enforcer.api.ProcessSandboxSpec
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.engine.LinuxNative
 import dev.mazewall.platform.process.JavaAgentSelection
 import dev.mazewall.platform.process.JvmChildProcess
@@ -20,7 +21,6 @@ import dev.mazewall.platform.syscall.Syscall
 import dev.mazewall.platform.syscall.SyscallGroups
 import dev.mazewall.profiler.api.IoUringVisibility
 import dev.mazewall.profiler.api.MazewallProfiler
-import dev.mazewall.profiler.api.NetworkEndpoint
 import dev.mazewall.profiler.api.ProfileDocument
 import dev.mazewall.profiler.compiler.BobCompiler
 import dev.mazewall.profiler.compiler.StraceLogParser

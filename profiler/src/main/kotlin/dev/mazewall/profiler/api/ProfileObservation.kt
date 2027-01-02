@@ -1,11 +1,12 @@
 package dev.mazewall.profiler.api
 
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.lifecycle.Tid
+import dev.mazewall.platform.socket.ConnectResolution
 import dev.mazewall.profiler.compiler.ClassifiedEndpoint
 import dev.mazewall.profiler.compiler.EndpointClassifier
 import dev.mazewall.profiler.compiler.ObservedBindKind
 import dev.mazewall.profiler.compiler.ObservedTransportProtocol
-import dev.mazewall.profiler.internal.decoder.ConnectResolution
 
 /** Which collector produced an observation. Strategies are not interchangeable. */
 internal enum class ObservationSource {

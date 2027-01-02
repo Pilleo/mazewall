@@ -15,6 +15,7 @@ import dev.mazewall.platform.fd.retireAfter
 import dev.mazewall.platform.lifecycle.TestFileDescriptors
 import dev.mazewall.platform.lifecycle.Tid
 import dev.mazewall.platform.seccomp.SeccompNotification
+import dev.mazewall.platform.socket.ConnectResolution
 import dev.mazewall.profiler.api.ExecArgvResolution
 import dev.mazewall.profiler.api.ExecArgvResolution.Reason
 import dev.mazewall.profiler.api.PathResolution
@@ -26,7 +27,6 @@ import dev.mazewall.profiler.internal.ProfilerTraceListener
 import dev.mazewall.profiler.internal.TraceEventDecodeResult
 import dev.mazewall.profiler.internal.TraceEventDecoder
 import dev.mazewall.profiler.internal.TraceEventEncoder
-import dev.mazewall.profiler.internal.decoder.ConnectResolution
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test

@@ -1,8 +1,8 @@
 package dev.mazewall.profiler.internal
 
+import dev.mazewall.platform.NetworkEndpoint
+import dev.mazewall.platform.socket.ConnectResolution
 import dev.mazewall.profiler.api.ExecArgvResolution
-import dev.mazewall.profiler.api.NetworkEndpoint
-import dev.mazewall.profiler.internal.decoder.ConnectResolution
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows

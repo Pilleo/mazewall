@@ -1,7 +1,7 @@
 package dev.mazewall.profiler.internal
 
-import dev.mazewall.profiler.api.NetworkEndpoint
-import dev.mazewall.profiler.internal.decoder.ConnectResolution
+import dev.mazewall.platform.NetworkEndpoint
+import dev.mazewall.platform.socket.ConnectResolution
 import java.io.DataInputStream
 import java.io.DataOutputStream
 
@@ -94,4 +94,13 @@ internal object ConnectResolutionWire {
         input: DataInputStream,
         limit: Int,
     ): String = readBoundedWireString(input, limit) { "Invalid CONNECT evidence size" }
+}
+
+internal fun legacyConnectResolution(name: String): ConnectResolution {
+    val upper = name.uppercase(java.util.Locale.ROOT)
+    return if (upper == "CONNECT" || upper == "BIND") {
+        ConnectResolution.Failed(ConnectResolution.Reason.NOT_CAPTURED, "$upper destination was not captured")
+    } else {
+        ConnectResolution.NotApplicable
+    }
 }

@@ -7,13 +7,13 @@ import dev.mazewall.enforcer.api.MazewallProcess
 import dev.mazewall.enforcer.api.ProcAccess
 import dev.mazewall.enforcer.api.ProcessDegradedPolicy
 import dev.mazewall.enforcer.api.ProcessNetworkPolicy
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.lifecycle.Tid
 import dev.mazewall.platform.syscall.Syscall
 import dev.mazewall.profiler.api.BillOfBehavior
 import dev.mazewall.profiler.api.EbpfLoad
 import dev.mazewall.profiler.api.IncompleteProfileException
 import dev.mazewall.profiler.api.MazewallProfiler
-import dev.mazewall.profiler.api.NetworkEndpoint
 import dev.mazewall.profiler.api.ObservationCorrelation
 import dev.mazewall.profiler.api.ObservationSource
 import dev.mazewall.profiler.api.OpenFlagsEvidence

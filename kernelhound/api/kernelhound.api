@@ -532,7 +532,7 @@ public final class dev/mazewall/kernelhound/api/ObservedFdMetadata {
 	public final fun getKind ()Ldev/mazewall/kernelhound/api/FdKind;
 	public final fun getNonBlocking ()Z
 	public final fun getPath ()Ljava/lang/String;
-	public final fun getPeer ()Ldev/mazewall/profiler/api/NetworkEndpoint;
+	public final fun getPeer ()Ldev/mazewall/platform/NetworkEndpoint;
 	public final fun getSoCookie ()J
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
@@ -690,7 +690,7 @@ public final class dev/mazewall/kernelhound/api/ScopeOptions {
 public final class dev/mazewall/kernelhound/api/ScopeOptions$Builder {
 	public final fun build ()Ldev/mazewall/kernelhound/api/ScopeOptions;
 	public final fun detectEphemeralViaJfr (Z)Ldev/mazewall/kernelhound/api/ScopeOptions$Builder;
-	public final fun excludeEndpoint (Ldev/mazewall/profiler/api/NetworkEndpoint;)Ldev/mazewall/kernelhound/api/ScopeOptions$Builder;
+	public final fun excludeEndpoint (Ldev/mazewall/platform/NetworkEndpoint;)Ldev/mazewall/kernelhound/api/ScopeOptions$Builder;
 	public final fun excludeInJvmListeningSockets (Z)Ldev/mazewall/kernelhound/api/ScopeOptions$Builder;
 	public final fun excludedEndpoints (Ljava/util/Set;)Ldev/mazewall/kernelhound/api/ScopeOptions$Builder;
 	public final fun vanishedSocketPolicy (Ldev/mazewall/kernelhound/api/VanishedSocketPolicy;)Ldev/mazewall/kernelhound/api/ScopeOptions$Builder;

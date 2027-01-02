@@ -2,8 +2,8 @@
 
 package dev.mazewall.profiler.compiler
 
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.profiler.api.BaselinePathProfile
-import dev.mazewall.profiler.api.NetworkEndpoint
 
 internal enum class ObservedTransportProtocol {
     TCP,

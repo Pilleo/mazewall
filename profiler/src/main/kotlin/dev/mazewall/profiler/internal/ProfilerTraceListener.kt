@@ -14,11 +14,11 @@ import dev.mazewall.platform.fd.ResourceRetirement
 import dev.mazewall.platform.fd.Retireable
 import dev.mazewall.platform.lifecycle.Tid
 import dev.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome
+import dev.mazewall.platform.socket.ConnectResolution
 import dev.mazewall.profiler.api.TraceEvent
 import dev.mazewall.profiler.api.profilerCleanupOutcome
 import dev.mazewall.profiler.api.throwIfIncomplete
 import dev.mazewall.profiler.ffi.ProfilerNativeCommandWriter
-import dev.mazewall.profiler.internal.decoder.ConnectResolution
 import dev.mazewall.profiler.internal.engine.PASS_THROUGH_COMMAND_BYTE
 import dev.mazewall.profiler.internal.engine.PROTOCOL_ACK_BYTE
 import java.io.BufferedInputStream

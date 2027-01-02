@@ -20,8 +20,8 @@ import dev.mazewall.platform.fd.FdOwnership
 import dev.mazewall.platform.fd.FdState
 import dev.mazewall.platform.fd.FileDescriptor
 import dev.mazewall.platform.fd.use
-import dev.mazewall.profiler.internal.decoder.ConnectResolution
-import dev.mazewall.profiler.internal.decoder.SockaddrDecoder
+import dev.mazewall.platform.socket.ConnectResolution
+import dev.mazewall.platform.socket.SockaddrDecoder
 import java.io.File
 
 // @ref: docs/architecture/scoped-sbob-profiling.md — Layer 1 TCP_INFO conservation sensor

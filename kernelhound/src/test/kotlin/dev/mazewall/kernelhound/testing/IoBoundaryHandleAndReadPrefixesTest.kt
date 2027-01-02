@@ -24,8 +24,8 @@ import dev.mazewall.kernelhound.internal.testing.NotifDecision
 import dev.mazewall.kernelhound.internal.testing.RuntimeScopeCoordinator
 import dev.mazewall.kernelhound.internal.testing.TaskCorrelation
 import dev.mazewall.kernelhound.internal.testing.TestProfilerRuntime
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.syscall.Syscall
-import dev.mazewall.profiler.api.NetworkEndpoint
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse

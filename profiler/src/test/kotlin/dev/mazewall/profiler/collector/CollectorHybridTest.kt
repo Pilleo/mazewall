@@ -1,5 +1,6 @@
 package dev.mazewall.profiler.collector
 
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.engine.*
 import dev.mazewall.platform.fd.retireAfter
 import dev.mazewall.platform.lifecycle.Tid
@@ -10,7 +11,6 @@ import dev.mazewall.profiler.api.EbpfLoad
 import dev.mazewall.profiler.api.IncompleteProfileException
 import dev.mazewall.profiler.api.IoUringVisibility
 import dev.mazewall.profiler.api.MazewallProfiler
-import dev.mazewall.profiler.api.NetworkEndpoint
 import dev.mazewall.profiler.api.ObservationCorrelation
 import dev.mazewall.profiler.api.ObservationSource
 import dev.mazewall.profiler.api.ObservedSyscall

@@ -25,8 +25,8 @@ import dev.mazewall.profiler.api.TraceEvent
 import dev.mazewall.profiler.api.legacyPathResolution
 import dev.mazewall.profiler.api.pathOperands
 import dev.mazewall.profiler.compiler.BobCompiler
-import dev.mazewall.profiler.internal.decoder.ConnectResolution
-import dev.mazewall.profiler.internal.decoder.SockaddrDecoder
+import dev.mazewall.platform.socket.ConnectResolution
+import dev.mazewall.platform.socket.SockaddrDecoder
 import dev.mazewall.profiler.jvmtiebpf.agent.AgentProfiler
 import dev.mazewall.profiler.jvmtiebpf.agent.AgentRunOutcome
 import dev.mazewall.profiler.jvmtiebpf.agent.ClassFileLineResolver

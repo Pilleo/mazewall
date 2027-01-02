@@ -1,11 +1,12 @@
 package dev.mazewall.profiler
 
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.lifecycle.Tid
+import dev.mazewall.platform.socket.ConnectResolution
 import dev.mazewall.platform.syscall.Syscall
 import dev.mazewall.profiler.api.BillOfBehavior
 import dev.mazewall.profiler.api.EbpfLoad
 import dev.mazewall.profiler.api.IncompleteProfileException
-import dev.mazewall.profiler.api.NetworkEndpoint
 import dev.mazewall.profiler.api.ObservationCorrelation
 import dev.mazewall.profiler.api.ObservationSource
 import dev.mazewall.profiler.api.PathResolution
@@ -18,7 +19,6 @@ import dev.mazewall.profiler.api.ProfilingResult
 import dev.mazewall.profiler.api.StackAttribution
 import dev.mazewall.profiler.api.TraceEvent
 import dev.mazewall.profiler.compiler.BobCompiler
-import dev.mazewall.profiler.internal.decoder.ConnectResolution
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith

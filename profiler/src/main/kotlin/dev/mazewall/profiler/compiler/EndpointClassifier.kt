@@ -1,6 +1,6 @@
 package dev.mazewall.profiler.compiler
 
-import dev.mazewall.profiler.api.NetworkEndpoint
+import dev.mazewall.platform.NetworkEndpoint
 
 internal enum class ExplicitTransportProtocol(
     val prefix: String,

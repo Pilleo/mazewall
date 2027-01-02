@@ -18,7 +18,7 @@ import dev.mazewall.kernelhound.api.StackAwareSyscallMatcher
 import dev.mazewall.kernelhound.api.SyscallFault
 import dev.mazewall.kernelhound.api.SyscallMatchContext
 import dev.mazewall.kernelhound.api.SyscallMatchers
-import dev.mazewall.profiler.api.NetworkEndpoint
+import dev.mazewall.platform.NetworkEndpoint
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull

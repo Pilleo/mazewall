@@ -1,6 +1,6 @@
 # mazewall-kernelhound (`:kernelhound`)
 
-Cooperative OS-boundary verification library for JUnit/JVM tests on **Linux `x86_64`** and **JDK 25+**, built on `:platform`, `:enforcer`, and `:profiler` (with optional `:sbob:core`/`:sbob:schema` and `:portals:testing` bridges).
+Cooperative OS-boundary verification library for JUnit/JVM tests on **Linux `x86_64`** and **JDK 25+**, built on `:platform` and `:enforcer` (with optional `:sbob:core`/`:sbob:schema` and `:portals:testing` bridges).
 
 > **Cooperative test sensor — not an ACE boundary.** For production containment use `:enforcer` (`ProcessLockdown` / Landlock) or `:portals`; see [security-model.md](../docs/architecture/security-model.md).
 
@@ -9,7 +9,7 @@ Cooperative OS-boundary verification library for JUnit/JVM tests on **Linux `x86
 Maven Central is **not published yet** (release/staging automation is ready; use local `0.1.0-SNAPSHOT` builds until the first tagged release):
 
 ```bash
-./gradlew :platform:publishToMavenLocal :enforcer:publishToMavenLocal :sbob:schema:publishToMavenLocal :profiler:publishToMavenLocal :kernelhound:publishToMavenLocal
+./gradlew :platform:publishToMavenLocal :enforcer:publishToMavenLocal :kernelhound:publishToMavenLocal
 ```
 
 ### Gradle (Kotlin DSL)

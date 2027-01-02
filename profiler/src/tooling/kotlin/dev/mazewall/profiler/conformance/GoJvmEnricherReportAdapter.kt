@@ -1,13 +1,14 @@
 package dev.mazewall.profiler.conformance
 
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.lifecycle.Tid
+import dev.mazewall.platform.socket.ConnectResolution
 import dev.mazewall.platform.syscall.Arch
 import dev.mazewall.platform.syscall.Syscall
 import dev.mazewall.profiler.api.BillOfBehavior
 import dev.mazewall.profiler.api.CollectorSelection
 import dev.mazewall.profiler.api.EbpfLoad
 import dev.mazewall.profiler.api.IoUringVisibility
-import dev.mazewall.profiler.api.NetworkEndpoint
 import dev.mazewall.profiler.api.OpenFlagsEvidence
 import dev.mazewall.profiler.api.PathResolutionQuality
 import dev.mazewall.profiler.api.ProfileCollectorKind
@@ -26,7 +27,6 @@ import dev.mazewall.profiler.compiler.ObservedOpenDetail
 import dev.mazewall.profiler.compiler.ObservedTransportProtocol
 import dev.mazewall.profiler.compiler.OpenAccessMode
 import dev.mazewall.profiler.compiler.SbobObservationEvidence
-import dev.mazewall.profiler.internal.decoder.ConnectResolution
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json

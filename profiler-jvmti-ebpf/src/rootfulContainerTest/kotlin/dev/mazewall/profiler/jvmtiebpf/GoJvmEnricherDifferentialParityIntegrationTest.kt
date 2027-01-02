@@ -19,7 +19,7 @@ import dev.mazewall.profiler.conformance.verifyPolicyRefusal
 import dev.mazewall.profiler.conformance.verifyRawFfm
 import dev.mazewall.profiler.conformance.verifyRetransform
 import dev.mazewall.profiler.conformance.verifyVirtualThread
-import dev.mazewall.profiler.internal.decoder.ConnectResolution
+import dev.mazewall.platform.socket.ConnectResolution
 import dev.mazewall.profiler.jvmtiebpf.api.AgentCollectionMode
 import dev.mazewall.profiler.jvmtiebpf.api.AgentOptions
 import dev.mazewall.profiler.jvmtiebpf.api.JvmtiEbpfProfiler

@@ -4,6 +4,8 @@ import dev.mazewall.ffi.Layouts
 import dev.mazewall.ffi.memory.NativeArena
 import dev.mazewall.platform.lifecycle.Tid
 import dev.mazewall.platform.seccomp.SeccompNotification
+import dev.mazewall.platform.socket.ConnectResolution
+import dev.mazewall.platform.socket.OpenHowFlagDecoder
 import dev.mazewall.profiler.api.OpenFlagsEvidence
 import dev.mazewall.profiler.api.PathResolution
 import dev.mazewall.profiler.api.SyscallEvent
@@ -12,8 +14,6 @@ import dev.mazewall.profiler.api.TraceEvent
 import dev.mazewall.profiler.internal.TraceEventDecodeResult
 import dev.mazewall.profiler.internal.TraceEventDecoder
 import dev.mazewall.profiler.internal.TraceEventEncoder
-import dev.mazewall.profiler.internal.decoder.ConnectResolution
-import dev.mazewall.profiler.internal.decoder.OpenHowFlagDecoder
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream

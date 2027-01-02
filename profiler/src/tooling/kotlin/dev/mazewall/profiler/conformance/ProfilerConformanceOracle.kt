@@ -1,10 +1,10 @@
 package dev.mazewall.profiler.conformance
 
+import dev.mazewall.platform.socket.ConnectResolution
 import dev.mazewall.profiler.api.IncompleteProfileException
 import dev.mazewall.profiler.api.ProfileDocument
 import dev.mazewall.profiler.api.StackAttribution
 import dev.mazewall.profiler.compiler.ObservedTransportProtocol
-import dev.mazewall.profiler.internal.decoder.ConnectResolution
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
@@ -162,7 +162,7 @@ private fun verifyFullBobParityNetwork(
 }
 
 private fun matchesUnixEndpoint(
-    endpoint: dev.mazewall.profiler.api.NetworkEndpoint,
+    endpoint: dev.mazewall.platform.NetworkEndpoint,
     unixSocketPath: String,
     expectedUnixEndpoint: String,
 ): Boolean =

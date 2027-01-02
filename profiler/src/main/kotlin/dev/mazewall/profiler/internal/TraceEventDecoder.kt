@@ -5,7 +5,6 @@ import dev.mazewall.profiler.api.SyscallEvent
 import dev.mazewall.profiler.api.SyscallEventState
 import dev.mazewall.profiler.api.TraceEvent
 import dev.mazewall.profiler.api.legacyExecArgvResolution
-import dev.mazewall.profiler.internal.decoder.legacyConnectResolution
 import java.io.DataInputStream
 import java.io.IOException
 import java.nio.charset.StandardCharsets

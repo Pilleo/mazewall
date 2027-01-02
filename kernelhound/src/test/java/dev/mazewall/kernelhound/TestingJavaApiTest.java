@@ -1,6 +1,6 @@
 package dev.mazewall.kernelhound;
 
-import dev.mazewall.profiler.api.NetworkEndpoint;
+import dev.mazewall.platform.NetworkEndpoint;
 import dev.mazewall.kernelhound.api.*;
 import org.junit.jupiter.api.Test;
 

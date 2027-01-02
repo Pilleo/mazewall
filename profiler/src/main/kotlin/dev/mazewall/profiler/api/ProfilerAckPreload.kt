@@ -1,9 +1,11 @@
 package dev.mazewall.profiler.api
 
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.fd.CleanupFailures
 import dev.mazewall.platform.fd.ResourceRetirement
 import dev.mazewall.platform.lifecycle.Tid
 import dev.mazewall.platform.seccomp.daemon.SeccompStreamEnd
+import dev.mazewall.platform.socket.ConnectResolution
 import dev.mazewall.profiler.compiler.BobCompiler
 import dev.mazewall.profiler.compiler.ClassifiedEndpoint
 import dev.mazewall.profiler.compiler.EndpointClassifier
@@ -21,7 +23,6 @@ import dev.mazewall.profiler.internal.TraceEventQueue
 import dev.mazewall.profiler.internal.TraceListenerEvent
 import dev.mazewall.profiler.internal.TraceListenerState
 import dev.mazewall.profiler.internal.TraceStreamEndWire
-import dev.mazewall.profiler.internal.decoder.ConnectResolution
 import dev.mazewall.profiler.internal.shouldDeduplicateTraceEvent
 import java.util.logging.Logger
 
@@ -176,7 +177,7 @@ internal object ProfilerAckPreload {
             "dev.mazewall.profiler.api.SyscallPaths",
             "dev.mazewall.profiler.api.SyscallEventKt",
             "dev.mazewall.profiler.api.PathResolutionKt",
-            "dev.mazewall.profiler.internal.decoder.ConnectResolutionKt",
+            "dev.mazewall.profiler.internal.ConnectResolutionWireKt",
             "dev.mazewall.profiler.api.ProfilerSessionKt",
             "dev.mazewall.profiler.api.TraceEventKt",
             "dev.mazewall.profiler.internal.TraceEventDecoderKt",

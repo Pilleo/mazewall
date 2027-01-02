@@ -27,6 +27,8 @@ import dev.mazewall.platform.seccomp.UserNotifReplyResult
 import dev.mazewall.platform.seccomp.UserNotifValidation
 import dev.mazewall.platform.seccomp.daemon.ReceiveOutcome
 import dev.mazewall.platform.seccomp.daemon.UserNotifReceive
+import dev.mazewall.platform.socket.ConnectResolution
+import dev.mazewall.platform.socket.OpenHowFlagDecoder
 import dev.mazewall.platform.syscall.Arch
 import dev.mazewall.platform.syscall.Syscall
 import dev.mazewall.profiler.api.ObservationCorrelation
@@ -36,8 +38,6 @@ import dev.mazewall.profiler.api.StackFrameDetail
 import dev.mazewall.profiler.api.SubprocessIoUringMode
 import dev.mazewall.profiler.api.TraceEvent
 import dev.mazewall.profiler.internal.ProfilerSyscallCatalog
-import dev.mazewall.profiler.internal.decoder.ConnectResolution
-import dev.mazewall.profiler.internal.decoder.OpenHowFlagDecoder
 import dev.mazewall.profiler.internal.stackslot.JvmtiStackSlotReader
 import dev.mazewall.profiler.internal.stackslot.SlotBindingKind
 import dev.mazewall.profiler.internal.stackslot.StackSlotClassFileLineResolver

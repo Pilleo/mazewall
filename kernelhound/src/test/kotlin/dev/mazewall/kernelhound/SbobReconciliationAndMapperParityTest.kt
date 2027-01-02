@@ -13,9 +13,9 @@ import dev.mazewall.kernelhound.internal.testing.IoEffectMeta
 import dev.mazewall.kernelhound.internal.testing.IoEventMeta
 import dev.mazewall.kernelhound.internal.testing.IoSyscallObservation
 import dev.mazewall.kernelhound.internal.testing.TaskCorrelation
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.syscall.Arch
 import dev.mazewall.platform.syscall.Syscall
-import dev.mazewall.profiler.api.NetworkEndpoint
 import dev.mazewall.sbob.core.AttributionRoot
 import dev.mazewall.sbob.core.AttributionRootKind
 import dev.mazewall.sbob.core.RuntimeStackFrame

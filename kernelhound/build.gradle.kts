@@ -88,7 +88,6 @@ tasks.check {
 dependencies {
     api(project(":platform"))
     api(project(":enforcer"))
-    api(project(":profiler"))
     compileOnly(project(":sbob:core"))
     compileOnly(project(":sbob:schema"))
     compileOnly(libs.jetbrains.annotations)

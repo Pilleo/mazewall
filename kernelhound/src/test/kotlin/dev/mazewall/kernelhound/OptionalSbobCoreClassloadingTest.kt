@@ -18,7 +18,6 @@ import dev.mazewall.kernelhound.api.SyscallMatchers
 import dev.mazewall.kernelhound.internal.sbob.TestObservationRecorder
 import dev.mazewall.kernelhound.internal.testing.preloadPackageClasses
 import dev.mazewall.platform.engine.LinuxNative
-import dev.mazewall.profiler.api.MazewallProfiler
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import java.net.URL
@@ -31,7 +30,6 @@ class OptionalSbobCoreClassloadingTest {
             listOf(
                 codeSourceUrl(KernelHound::class.java),
                 codeSourceUrl(OptionalSbobCoreProbe::class.java),
-                codeSourceUrl(MazewallProfiler::class.java),
                 codeSourceUrl(ProcessLockdown::class.java),
                 codeSourceUrl(LinuxNative::class.java),
                 codeSourceUrl(Unit::class.java),

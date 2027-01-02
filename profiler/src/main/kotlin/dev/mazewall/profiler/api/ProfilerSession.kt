@@ -11,11 +11,11 @@ import dev.mazewall.platform.fd.FileDescriptorRole
 import dev.mazewall.platform.fd.Retireable
 import dev.mazewall.platform.lifecycle.Tid
 import dev.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome
+import dev.mazewall.platform.socket.ConnectResolution
 import dev.mazewall.profiler.compiler.BobCompiler
 import dev.mazewall.profiler.internal.BoundedSessionEvidence
 import dev.mazewall.profiler.internal.DaemonContext
 import dev.mazewall.profiler.internal.ProfilerTraceListener
-import dev.mazewall.profiler.internal.decoder.ConnectResolution
 import java.nio.channels.ClosedByInterruptException
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ConcurrentHashMap

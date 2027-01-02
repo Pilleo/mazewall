@@ -259,7 +259,7 @@ internal class TestObservationRecorder(
             stackTrace = captureFrames(obs),
         )
 
-    private fun formatEndpoint(peer: dev.mazewall.profiler.api.NetworkEndpoint?): String? {
+    private fun formatEndpoint(peer: dev.mazewall.platform.NetworkEndpoint?): String? {
         if (peer == null) return null
         val host = peer.host
         return if (host.startsWith("unix:") || host.startsWith("unix-abstract:") || host.startsWith("netlink:")) {

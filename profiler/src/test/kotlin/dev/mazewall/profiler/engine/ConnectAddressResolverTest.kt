@@ -1,10 +1,10 @@
 package dev.mazewall.profiler.internal.engine
 
 import dev.mazewall.ffi.memory.NativeArena
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.lifecycle.Tid
-import dev.mazewall.profiler.api.NetworkEndpoint
-import dev.mazewall.profiler.internal.decoder.ConnectResolution
-import dev.mazewall.profiler.internal.decoder.SockaddrDecoder
+import dev.mazewall.platform.socket.ConnectResolution
+import dev.mazewall.platform.socket.SockaddrDecoder
 import org.junit.jupiter.api.Test
 import java.nio.ByteOrder
 import java.util.HexFormat

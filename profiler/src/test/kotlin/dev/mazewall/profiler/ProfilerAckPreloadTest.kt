@@ -1,9 +1,9 @@
 package dev.mazewall.profiler.api
 
 import dev.mazewall.platform.engine.*
+import dev.mazewall.platform.socket.ConnectResolution
 import dev.mazewall.platform.syscall.*
 import dev.mazewall.profiler.api.*
-import dev.mazewall.profiler.internal.decoder.ConnectResolution
 import org.junit.jupiter.api.Test
 import kotlin.test.assertTrue
 

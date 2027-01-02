@@ -1,7 +1,7 @@
 package dev.mazewall.profiler.compiler
 
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.syscall.Arch
-import dev.mazewall.profiler.api.NetworkEndpoint
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
