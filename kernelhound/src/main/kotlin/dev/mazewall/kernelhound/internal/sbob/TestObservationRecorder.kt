@@ -10,6 +10,7 @@ import dev.mazewall.ffi.SocketFamily
 import dev.mazewall.ffi.SocketSemantics
 import dev.mazewall.kernelhound.internal.testing.IoBoundaryEffectRules
 import dev.mazewall.kernelhound.internal.testing.IoSyscallObservation
+import dev.mazewall.kernelhound.internal.testing.appendJsonString
 import dev.mazewall.platform.syscall.Arch
 import dev.mazewall.platform.syscall.Syscall
 import java.util.concurrent.ConcurrentHashMap
@@ -381,29 +382,6 @@ internal class TestObservationRecorder(
         append(']')
     }
 
-    private fun StringBuilder.appendJsonString(value: String) {
-        append('"')
-        for (ch in value) {
-            when (ch) {
-                '"' -> append("\\\"")
-                '\\' -> append("\\\\")
-                '\b' -> append("\\b")
-                '\u000C' -> append("\\f")
-                '\n' -> append("\\n")
-                '\r' -> append("\\r")
-                '\t' -> append("\\t")
-                else ->
-                    if (ch.code < FIRST_PRINTABLE_CONTROL_LIMIT) {
-                        append("\\u")
-                        append(ch.code.toString(HEX_RADIX).padStart(UNICODE_ESCAPE_WIDTH, '0'))
-                    } else {
-                        append(ch)
-                    }
-            }
-        }
-        append('"')
-    }
-
     internal class OpenEvidence(
         val value: Long?,
         val unknownSymbols: List<String>,
@@ -435,8 +413,6 @@ internal class TestObservationRecorder(
         private const val MAX_RECORDED_EVENTS = 100_000
         private const val UNKNOWN_BCI = -1
         private const val HEX_RADIX = 16
-        private const val FIRST_PRINTABLE_CONTROL_LIMIT = 0x20
-        private const val UNICODE_ESCAPE_WIDTH = 4
         private const val UNKNOWN_OPENAT2_SYMBOL = "OPENAT2_UNREADABLE_OPEN_HOW"
         private const val NEGATIVE_OPEN_FLAGS_SYMBOL = "NEGATIVE_OPEN_FLAGS"
 

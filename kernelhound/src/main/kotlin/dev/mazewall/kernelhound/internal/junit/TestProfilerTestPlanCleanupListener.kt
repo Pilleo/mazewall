@@ -1,5 +1,6 @@
 package dev.mazewall.kernelhound.internal.junit
 
+import dev.mazewall.kernelhound.internal.testing.ResilienceSuiteRecorder
 import dev.mazewall.kernelhound.internal.testing.TestProfilerRuntime
 import dev.mazewall.platform.lifecycle.MazewallInternal
 import org.junit.platform.launcher.TestExecutionListener
@@ -21,6 +22,7 @@ public class TestProfilerTestPlanCleanupListener internal constructor(
 ) : TestExecutionListener {
     public constructor() : this(onTestPlanFinished = {
         val _ = TestProfilerRuntime.shutdownIfStarted()
+        val _ = ResilienceSuiteRecorder.flushIfConfigured()
     })
 
     override fun testPlanExecutionFinished(testPlan: TestPlan) {

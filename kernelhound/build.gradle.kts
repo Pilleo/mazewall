@@ -161,6 +161,13 @@ pitest {
             "dev.mazewall.kernelhound.internal.testing.SyscallBarrierMachine*",
             "dev.mazewall.kernelhound.internal.testing.SyscallFaultMachine*",
             "dev.mazewall.kernelhound.internal.testing.SamplerLifecycleMachine*",
+            "dev.mazewall.kernelhound.internal.testing.ResilienceRecorderMachine*",
+            "dev.mazewall.kernelhound.internal.testing.ResilienceSuiteRecorder*",
+            "dev.mazewall.kernelhound.internal.testing.DescendantProcessInspector*",
+            "dev.mazewall.kernelhound.internal.testing.ExecFdLeakScanner*",
+            "dev.mazewall.kernelhound.internal.testing.ThreadLeakSnapshot*",
+            "dev.mazewall.kernelhound.internal.testing.VirtualCandidatePicker*",
+            "dev.mazewall.kernelhound.internal.scoped.JfrFenceFilter*",
         ),
     )
 
@@ -173,6 +180,7 @@ pitest {
             "dev.mazewall.kernelhound.NegativeSockFdCapabilityProbeTest",
             "dev.mazewall.kernelhound.PortalCapabilityBoundaryTest",
             "dev.mazewall.kernelhound.PortalTwoDomainBoundaryUnitTest",
+            "dev.mazewall.kernelhound.ResilienceSuiteRecorderTest",
             "dev.mazewall.kernelhound.SbobReconciliationAndMapperParityTest",
             "dev.mazewall.kernelhound.internal.testing.StateMachineTransitionMatrixTest",
             "dev.mazewall.kernelhound.internal.testing.SingleFlightSessionStarterTest",
