@@ -31,6 +31,5 @@ public object FdFlags {
         raw: RawSyscallOperations,
         fd: FileDescriptor<*, FdState.Open, FdOwnership>,
         minFd: Int,
-    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
-        raw.fcntl(fd, NativeConstants.F_DUPFD_CLOEXEC, minFd.toLong())
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = raw.fcntl(fd, NativeConstants.F_DUPFD_CLOEXEC, minFd.toLong())
 }
