@@ -342,14 +342,17 @@ Exit codes:
                 CommandHelp(
                     usage =
                         "sbob resilience-inventory (--target <jar|dir> | --jar <path> | --extracted-root <dir> | " +
-                            "--classpath-dir <dir>) [--format json|text] [--output <file>]",
-                    summary = "Emit an advisory-only static resilience inventory (policyEligibility=false).",
+                            "--classpath-dir <dir>) [--entry-class <cls>] [--format json|text] [--output <file>]",
+                    summary =
+                        "Emit an advisory-only static resilience inventory (policyEligibility=false). " +
+                            "Library JARs without Main-Class or --entry-class are scanned as advisory roots.",
                     usesSharedGeneratorOptions = true,
                     flags =
                         listOf(
-                            "--target <path>    JAR archive or classpath directory to scan",
-                            "--format json|text Output format (default: json)",
-                            "--output <file>    Write inventory report to file",
+                            "--target <path>      JAR archive or classpath directory to scan",
+                            "--entry-class <cls>  Optional explicit entry class (otherwise Main-Class or all archive classes)",
+                            "--format json|text   Output format (default: json)",
+                            "--output <file>      Write inventory report to file",
                         ),
                     examples =
                         listOf(

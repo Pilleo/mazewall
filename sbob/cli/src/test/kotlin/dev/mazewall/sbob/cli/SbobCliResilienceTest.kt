@@ -32,6 +32,7 @@ class SbobCliResilienceTest {
         val code = SbobCli.execute(listOf("resilience-inventory", "--help"), PrintWriter(out), PrintWriter(err))
         assertEquals(0, code)
         assertTrue(out.toString().contains("sbob resilience-inventory"))
+        assertTrue(out.toString().contains("--entry-class"))
         assertTrue(out.toString().contains("policyEligibility=false"))
     }
 
@@ -160,13 +161,17 @@ class SbobCliResilienceTest {
             eventPath,
             """{"schemaVersion":99,"type":"session_end","policyEligibility":false,"pid":1,"truncated":false,"droppedObservationCount":0}""",
         )
+        val err = StringWriter()
         val code =
             SbobCli.execute(
                 listOf("resilience-coverage", "--inventory", invPath.toString(), "--events", eventPath.toString()),
                 PrintWriter(StringWriter()),
-                PrintWriter(StringWriter()),
+                PrintWriter(err),
             )
         assertEquals(ExitCode.ERR_INVALID_INPUT.code, code)
+        val errText = err.toString()
+        val tag = "[ERR_INVALID_INPUT (10)]"
+        assertEquals(1, errText.split(tag).size - 1, "Expected single error tag prefix in stderr: $errText")
     }
 
     private fun writeSampleJar(path: Path) {

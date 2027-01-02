@@ -402,6 +402,8 @@ class KernelHoundErgonomicsAndOraclesTest {
 
         val fakeJavaHome = listOf("/opt/jdk25")
         assertTrue(JdkRuntimeMetadataPaths.isExemptRead("/opt/jdk25/conf/net.properties", fakeJavaHome))
+        assertTrue(JdkRuntimeMetadataPaths.isExemptRead("/opt/jdk25/conf/security/policy/unlimited/default_local.policy", fakeJavaHome))
+        assertTrue(JdkRuntimeMetadataPaths.isExemptRead("/opt/jdk25/lib/security/cacerts", fakeJavaHome))
         assertTrue(JdkRuntimeMetadataPaths.isExemptRead("/opt/jdk25/lib/tzdb.dat", fakeJavaHome))
         assertTrue(JdkRuntimeMetadataPaths.isExemptRead("/etc/java-25-openjdk/security/java.security", fakeJavaHome))
         assertTrue(JdkRuntimeMetadataPaths.isExemptRead("/sys/fs/cgroup/user.slice/cpu.max", fakeJavaHome))
@@ -415,6 +417,22 @@ class KernelHoundErgonomicsAndOraclesTest {
         assertFalse(JdkRuntimeMetadataPaths.isExemptRead("/opt/jdk25/conf/./net.properties", fakeJavaHome))
         assertFalse(JdkRuntimeMetadataPaths.isExemptRead("/proc/self/environ", fakeJavaHome))
         assertFalse(JdkRuntimeMetadataPaths.isExemptRead("/sys/fs/cgroup/other-file", fakeJavaHome))
+
+        val cpRoot = Files.createDirectories(tempDir.resolve("cp-root"))
+        val cpLibs = Files.createDirectories(cpRoot.resolve("libs"))
+        val jarA = Files.writeString(cpLibs.resolve("a.jar"), "a")
+        val jarB = Files.writeString(cpLibs.resolve("b.jar"), "b")
+        Files.writeString(cpLibs.resolve("README.txt"), "not-a-jar")
+        val relClasses = Files.createDirectories(cpRoot.resolve("classes"))
+        val canonicalCp =
+            dev.mazewall.kernelhound.internal.testing.TestSupervisorLauncher.canonicalizeClasspath(
+                rawClasspath = "libs/*:classes:missing-dir/*",
+                workingDir = cpRoot,
+            )
+        assertEquals(
+            listOf(jarA, jarB, relClasses).joinToString(java.io.File.pathSeparator) { it.toAbsolutePath().normalize().toString() },
+            canonicalCp,
+        )
 
         val cleanReport = IoBoundaryReport("clean", 42, emptyList())
         assertTrue(cleanReport.isClean)

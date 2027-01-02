@@ -207,8 +207,12 @@ private object CoverageIngestor {
     ) {
         val scope = ctx.scopes.computeIfAbsent(scopeKey) { ScopeAccumulator() }
         val isResourceSyscall = obs.syscall in resourceOpenSyscalls || obs.fdKind != null
-        if (obs.stackTrace.isNotEmpty()) {
-            attributeFromStack(scopeKey, scope, obs.stackTrace, isFault = false, errnoName = null, ctx = ctx)
+        val stack =
+            obs.stackTrace.ifEmpty {
+                obs.matchedFrame?.let { listOfNotNull(parseFrameSpec(it)) }.orEmpty()
+            }
+        if (stack.isNotEmpty()) {
+            attributeFromStack(scopeKey, scope, stack, isFault = false, errnoName = null, ctx = ctx)
         } else {
             val kind =
                 if (isResourceSyscall) {

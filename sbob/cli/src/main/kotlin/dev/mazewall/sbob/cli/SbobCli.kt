@@ -62,7 +62,9 @@ public object SbobCli {
                 else -> CliCommandExecutor.run(parsed, out, err)
             }
         } catch (ex: SbobFailureException) {
-            err.println("[${ex.exitCode.name} (${ex.exitCode.code})] ${ex.message.orEmpty()}")
+            val prefix = "[${ex.exitCode.name} (${ex.exitCode.code})] "
+            val rawMessage = ex.message.orEmpty()
+            err.println(if (rawMessage.startsWith(prefix)) rawMessage else "$prefix$rawMessage")
             for (step in ex.witnessChain) {
                 err.println("  at $step")
             }

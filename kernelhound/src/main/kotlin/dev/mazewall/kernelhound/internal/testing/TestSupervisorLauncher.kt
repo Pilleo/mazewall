@@ -22,10 +22,13 @@ import dev.mazewall.platform.subprocess.InheritedChildLaunchSpec
 import dev.mazewall.platform.subprocess.InheritedFdChildProcess
 import dev.mazewall.platform.subprocess.NativeChildHandle
 import dev.mazewall.platform.subprocess.SubprocessEpollPoller
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.ArrayDeque
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -358,6 +361,56 @@ internal object TestSupervisorLauncher {
         )
     }
 
+    internal fun canonicalizeClasspath(
+        rawClasspath: String,
+        workingDir: Path = Path.of("").toAbsolutePath().normalize(),
+    ): String {
+        val resolvedEntries = LinkedHashSet<String>()
+        for (rawEntry in rawClasspath.split(File.pathSeparatorChar)) {
+            val entry = rawEntry.trim()
+            if (entry.isEmpty()) continue
+            val isWildcard = entry == "*" || entry.endsWith("/*") || entry.endsWith("${File.separator}*")
+            if (isWildcard) {
+                val dir = if (entry == "*") workingDir else workingDir.resolve(entry.dropLast(2)).normalize()
+                expandWildcardClasspathDir(dir, resolvedEntries)
+            } else {
+                val resolved =
+                    workingDir
+                        .resolve(entry)
+                        .normalize()
+                        .toAbsolutePath()
+                        .toString()
+                resolvedEntries.add(resolved)
+            }
+        }
+        return resolvedEntries.joinToString(File.pathSeparator)
+    }
+
+    private fun expandWildcardClasspathDir(
+        dir: Path,
+        resolvedEntries: MutableSet<String>,
+    ) {
+        if (!Files.isDirectory(dir)) return
+        Files.list(dir).use { stream ->
+            stream
+                .filter { path ->
+                    Files.isRegularFile(path) &&
+                        path.fileName
+                            .toString()
+                            .lowercase(Locale.ROOT)
+                            .endsWith(".jar")
+                }.sorted()
+                .forEach { jar ->
+                    val resolved =
+                        jar
+                            .toAbsolutePath()
+                            .normalize()
+                            .toString()
+                    resolvedEntries.add(resolved)
+                }
+        }
+    }
+
     private fun buildChildSpec(mainArgs: List<String>): JvmChildSpec =
         JvmChildSpec(
             mainClass = TestSupervisorDaemonMain::class.java.name,
@@ -366,6 +419,7 @@ internal object TestSupervisorLauncher {
             // JacocoOnly crashes in PreMain.premain() under pre-exec read-only Landlock when opening .exec.
             javaAgents = JavaAgentSelection.None,
             extraJvmArgs = JvmChildProcess.HARDENED_DAEMON_JVM_ARGS + USE_CONTAINER_SUPPORT_OFF,
+            classpath = canonicalizeClasspath(System.getProperty("java.class.path").orEmpty()),
         )
 
     private fun createPreExecShutdownHook(

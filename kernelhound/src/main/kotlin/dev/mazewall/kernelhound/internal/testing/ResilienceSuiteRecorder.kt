@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 // @ref: docs/architecture/proposal-testing-profiler.md
 
@@ -125,6 +126,7 @@ internal class ResilienceSuiteRecorder internal constructor(
         obs: IoSyscallObservation,
     ) {
         if (config.outputPath == null) return
+        if (isSuppressedSynthetic(scopeId, obs.eventMeta.tid)) return
         val json = encodeObservationJson(scopeId, obs)
         val notifId = obs.eventMeta.notifId
         if (notifId > 0L) {
@@ -156,6 +158,7 @@ internal class ResilienceSuiteRecorder internal constructor(
         arrival: FaultInjectionArrival,
     ) {
         if (config.outputPath == null) return
+        if (isSuppressedSynthetic(scopeId, arrival.tid)) return
         val json =
             buildString {
                 append("{\"schemaVersion\":")
@@ -192,6 +195,7 @@ internal class ResilienceSuiteRecorder internal constructor(
         violation: KernelViolation,
     ) {
         if (config.outputPath == null) return
+        if (isSuppressedSynthetic(scopeId, violation.tid)) return
         val json =
             buildString {
                 append("{\"schemaVersion\":")
@@ -222,9 +226,9 @@ internal class ResilienceSuiteRecorder internal constructor(
      * logged to stderr without masking test assertions.
      */
     internal fun flush(): Boolean {
-        val target = config.outputPath
-        val snapshot = if (target != null) snapshotAndMarkFlushed() else null
-        return snapshot != null && target != null && writeSnapshot(target, renderJsonl(snapshot))
+        val target = config.outputPath ?: return false
+        val snapshot = snapshotAndMarkFlushed()
+        return snapshot != null && writeSnapshot(target, renderJsonl(snapshot))
     }
 
     private fun snapshotAndMarkFlushed(): FlushSnapshot? =
@@ -374,19 +378,108 @@ internal class ResilienceSuiteRecorder internal constructor(
                 append(",\"fdKind\":")
                 appendJsonString(k)
             }
+            val rawFrames = obs.eventMeta.stackProvider?.invoke() ?: obs.correlation.stackTrace
+            val frames = selectObservationFrames(rawFrames)
+            if (frames.isNotEmpty()) {
+                append(",\"stackTrace\":[")
+                frames.forEachIndexed { idx, frame ->
+                    if (idx > 0) append(',')
+                    append("{\"className\":")
+                    appendJsonString(frame.className)
+                    append(",\"methodName\":")
+                    appendJsonString(frame.methodName)
+                    append(",\"fileName\":")
+                    val fileName = frame.fileName
+                    if (fileName != null) appendJsonString(fileName) else append("null")
+                    append(",\"lineNumber\":")
+                    append(frame.lineNumber)
+                    append('}')
+                }
+                append(']')
+            }
             append('}')
         }
 
     internal companion object {
         const val OUTPUT_PROPERTY: String = "mazewall.kernelhound.resilience.out"
         const val SCHEMA_VERSION: Int = 1
+        private const val MAX_OBSERVATION_FRAMES: Int = 32
+        private const val IMMEDIATE_OBSERVATION_FRAMES: Int = 4
+
+        private val JDK_OR_MAZEWALL_FRAME_PREFIXES: List<String> =
+            listOf(
+                "java.",
+                "javax.",
+                "sun.",
+                "com.sun.",
+                "jdk.",
+                "dev.mazewall.kernelhound.",
+            )
+
+        private val suppressionDepth: ThreadLocal<Int> = ThreadLocal.withInitial { 0 }
+        private val shutdownHookRegistered = AtomicBoolean(false)
 
         @Volatile
         internal var activeOrNull: ResilienceSuiteRecorder? = createFromSystemProperty()
             private set
 
+        init {
+            val _ = registerShutdownHookIfActive()
+        }
+
         internal val activeSink: (Long, FaultInjectionArrival) -> Unit = { scopeId, arrival ->
             activeOrNull?.recordFaultDelivered(scopeId, arrival)
+        }
+
+        internal inline fun <T> withSuppressedRecording(block: () -> T): T {
+            suppressionDepth.set(suppressionDepth.get() + 1)
+            return try {
+                block()
+            } finally {
+                val next = suppressionDepth.get() - 1
+                if (next <= 0) {
+                    suppressionDepth.remove()
+                } else {
+                    suppressionDepth.set(next)
+                }
+            }
+        }
+
+        internal fun isSuppressedSynthetic(
+            scopeId: Long,
+            tid: Int,
+        ): Boolean = suppressionDepth.get() > 0 || (scopeId == 0L && tid == 0)
+
+        internal fun selectObservationFrames(rawFrames: List<StackTraceElement>): List<StackTraceElement> {
+            if (rawFrames.isEmpty()) return emptyList()
+            val selected = ArrayList<StackTraceElement>(minOf(rawFrames.size, MAX_OBSERVATION_FRAMES))
+            for ((index, frame) in rawFrames.withIndex()) {
+                if (selected.size >= MAX_OBSERVATION_FRAMES) break
+                val isImmediate = index < IMMEDIATE_OBSERVATION_FRAMES
+                val isAppFrame = JDK_OR_MAZEWALL_FRAME_PREFIXES.none { frame.className.startsWith(it) }
+                if (isImmediate || isAppFrame) {
+                    selected.add(frame)
+                }
+            }
+            return selected
+        }
+
+        internal fun registerShutdownHookIfActive(
+            recorder: ResilienceSuiteRecorder? = activeOrNull,
+            flag: AtomicBoolean = shutdownHookRegistered,
+            register: (Thread) -> Unit = { hook ->
+                try {
+                    Runtime.getRuntime().addShutdownHook(hook)
+                } catch (_: IllegalStateException) {
+                    // JVM shutdown already in progress.
+                }
+            },
+        ): Boolean {
+            if (recorder == null) return false
+            if (!flag.compareAndSet(false, true)) return false
+            val hook = Thread({ val _ = recorder.flush() }, "mazewall-resilience-recorder-flush")
+            register(hook)
+            return true
         }
 
         internal fun fromBasePath(

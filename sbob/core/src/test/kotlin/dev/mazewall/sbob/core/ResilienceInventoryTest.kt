@@ -486,6 +486,99 @@ class ResilienceInventoryTest {
         }
     }
 
+    @Test
+    fun `resilienceInventory allows legacy Java 8 library JAR without Main-Class and records unbound reflection as blindSpot`() {
+        val jarPath = tempDir.resolve("legacy-lib.jar")
+        val rawBytes =
+            ClassFile.of().build(ClassDesc.ofInternalName("org/example/LegacyLib")) { cb ->
+                cb.withVersion(52, 0) // Java 8 classfile major
+                cb.withFlags(ClassFile.ACC_PUBLIC)
+                cb.withMethodBody("<init>", MethodTypeDesc.of(ConstantDescs.CD_void), ClassFile.ACC_PUBLIC) { code ->
+                    code.aload(0)
+                    code.invokespecial(ConstantDescs.CD_Object, "<init>", MethodTypeDesc.of(ConstantDescs.CD_void))
+                    code.return_()
+                }
+                cb.withMethodBody(
+                    "loadDynamic",
+                    MethodTypeDesc.of(ClassDesc.of("java.lang.Class"), ConstantDescs.CD_String),
+                    ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC,
+                ) { code ->
+                    code.aload(0)
+                    code.invokestatic(
+                        ClassDesc.of("java.lang.Class"),
+                        "forName",
+                        MethodTypeDesc.of(ClassDesc.of("java.lang.Class"), ConstantDescs.CD_String),
+                    )
+                    code.areturn()
+                }
+            }
+        val manifest = Manifest()
+        manifest.mainAttributes[JarAttributes.Name.MANIFEST_VERSION] = "1.0"
+        JarOutputStream(Files.newOutputStream(jarPath), manifest).use { jos ->
+            jos.putNextEntry(JarEntry("org/example/LegacyLib.class"))
+            jos.write(rawBytes)
+            jos.closeEntry()
+        }
+
+        val universe = FatJarUniverse.open(jarPath, PackagingLayout.FAT_JAR)
+        // Strict analyze() must STILL fail closed on legacy library JAR without Main-Class!
+        assertThrows(dev.mazewall.sbob.schema.SbobFailureException::class.java) {
+            SbobGenerator.analyze(universe)
+        }
+
+        val inv = SbobGenerator.resilienceInventory(universe)
+        assertFalse(inv.policyEligibility)
+        assertTrue(inv.blindSpots.any { "legacy classfile major" in it && "52" in it })
+        assertTrue(inv.blindSpots.any { "No Main-Class or --entry-class" in it })
+        assertTrue(inv.blindSpots.any { "Unbound reflection or escape" in it })
+    }
+
+    @Test
+    fun `Executors factory accepting ThreadFactory does not emit NAMED_THREAD_FACTORY_MISSING`() {
+        val jarPath = tempDir.resolve("thread-factory.jar")
+        val appBytes =
+            ClassFile.of().build(ClassDesc.ofInternalName("com/acme/NamedPoolApp")) { cb ->
+                cb.withFlags(ClassFile.ACC_PUBLIC)
+                cb.withMethodBody(
+                    "main",
+                    MethodTypeDesc.of(ConstantDescs.CD_void, ClassDesc.ofDescriptor("[Ljava/lang/String;")),
+                    ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC,
+                ) { code ->
+                    code.iconst_2()
+                    code.aconst_null()
+                    code.invokestatic(
+                        ClassDesc.of("java.util.concurrent.Executors"),
+                        "newFixedThreadPool",
+                        MethodTypeDesc.of(
+                            ClassDesc.of("java.util.concurrent.ExecutorService"),
+                            ConstantDescs.CD_int,
+                            ClassDesc.of("java.util.concurrent.ThreadFactory"),
+                        ),
+                    )
+                    code.pop()
+                    code.iconst_2()
+                    code.invokestatic(
+                        ClassDesc.of("java.util.concurrent.Executors"),
+                        "newFixedThreadPool",
+                        MethodTypeDesc.of(
+                            ClassDesc.of("java.util.concurrent.ExecutorService"),
+                            ConstantDescs.CD_int,
+                        ),
+                    )
+                    code.pop()
+                    code.return_()
+                }
+            }
+        writeJar(jarPath, "com.acme.NamedPoolApp", mapOf("com/acme/NamedPoolApp.class" to appBytes))
+
+        val inv = SbobGenerator.resilienceInventory(FatJarUniverse.open(jarPath, PackagingLayout.FAT_JAR))
+        val withFactory = inv.concurrencySites.single { it.calleeMethod.contains("ThreadFactory") }
+        val withoutFactory = inv.concurrencySites.single { !it.calleeMethod.contains("ThreadFactory") }
+        assertTrue(ConcurrencyHygieneTag.UNBOUNDED_QUEUE in withFactory.hygieneTags)
+        assertFalse(ConcurrencyHygieneTag.NAMED_THREAD_FACTORY_MISSING in withFactory.hygieneTags)
+        assertTrue(ConcurrencyHygieneTag.NAMED_THREAD_FACTORY_MISSING in withoutFactory.hygieneTags)
+    }
+
     private fun writeJar(
         path: Path,
         mainClass: String,

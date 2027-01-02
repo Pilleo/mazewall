@@ -299,6 +299,33 @@ class ResilienceCoverageReconcilerTest {
         assertEquals(ThreadCheckStatus.INCOMPLETE_OVERFLOW, report.threadLeakSummary.platformThreadCheck)
     }
 
+    @Test
+    fun `observation matchedFrame fallback attributes to SCOPED_WITNESS instead of UNATTRIBUTED_AMBIENT`() {
+        val tx = txBoundary("com/acme/Svc#handle()V")
+        val res = resourceSite("com/acme/Svc#handle()V", "java/io/FileInputStream#<init>(Ljava/lang/String;)V", 4)
+        val inventory =
+            ResilienceInventory(
+                jarName = "obs.jar",
+                profileName = "obs",
+                canonicalContentSha256 = "e".repeat(64),
+                resourceSites = listOf(res),
+                transactionBoundaries = listOf(tx),
+            )
+        val log = tempDir.resolve("obs-matched-frame.jsonl")
+        Files.writeString(
+            log,
+            listOf(
+                """{"schemaVersion":1,"type":"scope_open","policyEligibility":false,"scopeId":1,"scopeName":"s1","forbidFdLeaks":true,"forbidThreadLeaks":false,"forbidNativeThreadLeaks":false}""",
+                """{"schemaVersion":1,"type":"observation","policyEligibility":false,"scopeId":1,"syscall":"openat","syscallNumber":257,"tid":1,"logicalThreadId":1,"isVirtual":false,"afterScopeClose":false,"matchedFrame":"com/acme/Svc#handle()V"}""",
+                """{"schemaVersion":1,"type":"session_end","policyEligibility":false,"pid":300,"truncated":false,"droppedObservationCount":0}""",
+            ).joinToString("\n"),
+        )
+        val report = ResilienceCoverageReconciler.reconcile(inventory, listOf(log))
+        assertTrue(report.witnessSummary.scopedWitnessCount >= 1)
+        assertEquals(0, report.witnessSummary.unattributedAmbientCount)
+        assertEquals(ResourceCoverageState.LEAK_CHECKED_CLEAN, report.resources.single().state)
+    }
+
     private fun sampleInventory(): ResilienceInventory =
         ResilienceInventory(
             jarName = "sample.jar",

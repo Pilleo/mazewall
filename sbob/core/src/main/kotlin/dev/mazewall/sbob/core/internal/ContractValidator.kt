@@ -36,13 +36,15 @@ internal object ContractValidator {
         options: GeneratorOptions,
         jdkIndex: JdkRuntimeIndex,
         adapter: SbobFrameworkAdapter?,
+        advisoryResilienceMode: Boolean = false,
+        advisoryBlindSpots: MutableList<String>? = null,
     ): FrameworkContribution {
         universe.validateHygiene()
         val contribution =
             adapter?.extract(universe, options)
-                ?: extractUniversalContribution(universe, options)
+                ?: extractUniversalContribution(universe, options, advisoryResilienceMode, advisoryBlindSpots)
         val effectiveMaxMajor = minOf(options.maxClassfileMajor, CLASSFILE_MAJOR_OFFSET + jdkIndex.featureVersion)
-        verifySplitClassfileVersions(universe, effectiveMaxMajor, adapter)
+        verifySplitClassfileVersions(universe, effectiveMaxMajor, adapter, advisoryResilienceMode, advisoryBlindSpots)
         if (!jdkIndex.classExists("java/lang/Object")) {
             throw SbobFailureException(ExitCode.ERR_INVALID_JDK_IMAGE, "Target JDK missing java/lang/Object")
         }
@@ -52,11 +54,18 @@ internal object ContractValidator {
     private fun extractUniversalContribution(
         universe: ClasspathUniverse,
         options: GeneratorOptions,
+        advisoryResilienceMode: Boolean,
+        advisoryBlindSpots: MutableList<String>?,
     ): FrameworkContribution {
-        val rawEntry =
+        val explicitEntry =
             options.entryClass?.trim()?.takeIf(String::isNotEmpty)
                 ?: universe.mainAttributes["Start-Class"]?.trim()?.takeIf(String::isNotEmpty)
                 ?: universe.mainAttributes["Main-Class"]?.trim()?.takeIf(String::isNotEmpty)
+        if (explicitEntry == null && advisoryResilienceMode) {
+            return extractAdvisoryLibraryContribution(universe, advisoryBlindSpots)
+        }
+        val rawEntry =
+            explicitEntry
                 ?: throw SbobFailureException(
                     ExitCode.ERR_MISSING_ENTRYPOINT_CONTRACT,
                     "Missing Main-Class in META-INF/MANIFEST.MF (and no --entry-class provided)",
@@ -76,17 +85,57 @@ internal object ContractValidator {
         )
     }
 
+    private fun extractAdvisoryLibraryContribution(
+        universe: ClasspathUniverse,
+        advisoryBlindSpots: MutableList<String>?,
+    ): FrameworkContribution {
+        val fallbackEntry =
+            universe.appClassNames.sorted().firstOrNull()
+                ?: throw SbobFailureException(
+                    ExitCode.ERR_MISSING_ENTRYPOINT_CONTRACT,
+                    "No classes found in archive for advisory resilience inventory",
+                )
+        advisoryBlindSpots?.add(
+            "No Main-Class or --entry-class specified; scanned ${universe.appClassNames.size} archive class(es) as advisory library roots.",
+        )
+        return FrameworkContribution(
+            entryClassInternal = fallbackEntry,
+            launcherMainClass = fallbackEntry,
+            defaultProfileName = "jvm-library-advisory",
+            phaseARootClasses = universe.appClassNames.toSet(),
+        )
+    }
+
     private fun verifySplitClassfileVersions(
         universe: ClasspathUniverse,
         maxMajor: Int,
         adapter: SbobFrameworkAdapter?,
+        advisoryResilienceMode: Boolean,
+        advisoryBlindSpots: MutableList<String>?,
     ) {
+        var minLegacyAppMajor: Int? = null
+        var maxLegacyAppMajor: Int? = null
         for (appClass in universe.appClassNames) {
             val bytes = requireClassBytes(universe, appClass, "Application")
             val major = readClassMajor(appClass, bytes)
             val isGenerated = adapter?.isFrameworkGeneratedAppClass(appClass, major, bytes) == true
-            val minMajor = if (isGenerated) MIN_FRAMEWORK_GENERATED_MAJOR else MIN_APP_CLASSFILE_MAJOR
+            val minMajor =
+                when {
+                    advisoryResilienceMode -> MIN_LIB_CLASSFILE_MAJOR
+                    isGenerated -> MIN_FRAMEWORK_GENERATED_MAJOR
+                    else -> MIN_APP_CLASSFILE_MAJOR
+                }
             validateMajorRange(appClass, "Application", major, minMajor, maxMajor)
+            if (advisoryResilienceMode && major < MIN_APP_CLASSFILE_MAJOR) {
+                minLegacyAppMajor = minOf(minLegacyAppMajor ?: major, major)
+                maxLegacyAppMajor = maxOf(maxLegacyAppMajor ?: major, major)
+            }
+        }
+        if (minLegacyAppMajor != null && maxLegacyAppMajor != null) {
+            val range = if (minLegacyAppMajor == maxLegacyAppMajor) "$minLegacyAppMajor" else "$minLegacyAppMajor..$maxLegacyAppMajor"
+            advisoryBlindSpots?.add(
+                "Advisory resilience scan included legacy classfile major version(s) $range (below Java 21 baseline $MIN_APP_CLASSFILE_MAJOR).",
+            )
         }
         for (libClass in universe.libraryClassNames) {
             val bytes = requireClassBytes(universe, libClass, "Library")

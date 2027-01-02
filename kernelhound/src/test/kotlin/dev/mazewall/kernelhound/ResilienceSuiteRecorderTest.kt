@@ -386,6 +386,128 @@ class ResilienceSuiteRecorderTest {
         assertFalse(recorder.flush())
     }
 
+    @Test
+    fun `shutdown hook flushes non-JUnit recorder idempotently once`() {
+        val recorder = ResilienceSuiteRecorder.fromBasePath(tempDir.resolve("non-junit").toString(), pid = 6006L)
+        recorder.recordScopeOpen(1L, "standalone", forbidFdLeaks = true, forbidThreadLeaks = false)
+        recorder.recordObservation(1L, sampleObs(notifId = 0L, path = "/tmp/standalone"))
+        recorder.recordScopeClose(1L, "standalone")
+
+        val flag =
+            java.util.concurrent.atomic
+                .AtomicBoolean(false)
+        val registeredHooks = mutableListOf<Thread>()
+        assertTrue(ResilienceSuiteRecorder.registerShutdownHookIfActive(recorder, flag) { registeredHooks.add(it) })
+        assertFalse(ResilienceSuiteRecorder.registerShutdownHookIfActive(recorder, flag) { registeredHooks.add(it) })
+        assertEquals(1, registeredHooks.size)
+
+        // Simulate JVM shutdown invoking the registered hook twice
+        registeredHooks.single().run()
+        registeredHooks.single().run()
+
+        val outputPath = recorder.resolvedOutputPath!!
+        assertTrue(Files.isRegularFile(outputPath))
+        val lines = readLines(outputPath)
+        assertEquals(4, lines.size)
+        assertTrue(lines.any { it.contains("\"type\":\"observation\"") && it.contains("/tmp/standalone") })
+    }
+
+    @Test
+    fun `observation records include bounded caller stackTrace frames`() {
+        val recorder = ResilienceSuiteRecorder.fromBasePath(tempDir.resolve("frames").toString(), pid = 6007L)
+        val appFrames =
+            listOf(
+                StackTraceElement("java.io.FileInputStream", "open0", "FileInputStream.java", -2),
+                StackTraceElement("java.io.FileInputStream", "open", "FileInputStream.java", 185),
+                StackTraceElement("java.io.FileInputStream", "<init>", "FileInputStream.java", 139),
+                StackTraceElement("java.io.FileInputStream", "<init>", "FileInputStream.java", 109),
+                StackTraceElement("jdk.internal.misc.InternalHelper", "skipMe", "InternalHelper.java", 10),
+                StackTraceElement("dev.mazewall.kernelhound.internal.testing.Noise", "skipMe", "Noise.kt", 10),
+                StackTraceElement("com.acme.Repo", "loadData", "Repo.java", 42),
+            )
+        val obs =
+            IoSyscallObservation(
+                syscall = Syscall.OPENAT,
+                syscallNumber = 257,
+                fdMeta = null,
+                pathOperand = "/tmp/data",
+                correlation =
+                    TaskCorrelation(
+                        scopeId = 1L,
+                        isTaskActive = true,
+                        logicalThreadId = 11L,
+                        threadName = "main",
+                        isVirtual = false,
+                        osThreadName = "main",
+                        stackTrace = appFrames,
+                    ),
+                offsetMillis = 1.0,
+                afterScopeClose = false,
+                isScopeAffiliated = true,
+                eventMeta = IoEventMeta(tid = 101, notifId = 0L),
+            )
+        recorder.recordObservation(5L, obs)
+        assertTrue(recorder.flush())
+
+        val line = readLines(recorder.resolvedOutputPath!!).first()
+        assertTrue(line.contains("\"stackTrace\":["))
+        assertTrue(line.contains("\"className\":\"com.acme.Repo\""))
+        assertTrue(line.contains("\"methodName\":\"loadData\""))
+        assertTrue(line.contains("\"lineNumber\":42"))
+        assertFalse(line.contains("jdk.internal.misc.InternalHelper"))
+        assertFalse(line.contains("dev.mazewall.kernelhound.internal.testing.Noise"))
+    }
+
+    @Test
+    fun `synthetic prewarm events with scopeId 0 tid 0 or suppressed scope are dropped`() {
+        val recorder = ResilienceSuiteRecorder.fromBasePath(tempDir.resolve("prewarm").toString(), pid = 6008L)
+        recorder.recordObservation(0L, sampleObs(notifId = 0L, path = "/tmp/synthetic").withTid(0))
+        recorder.recordFaultDelivered(
+            0L,
+            FaultInjectionArrival(1, 0L, 0, "prewarm", false, "write", KernelFaultErrno.EIO.errno, "EIO", null, null),
+        )
+        recorder.recordViolation(0L, sampleViolation("synthetic", tid = 0))
+        ResilienceSuiteRecorder.withSuppressedRecording {
+            recorder.recordObservation(10L, sampleObs(notifId = 0L, path = "/tmp/suppressed"))
+            recorder.recordViolation(10L, sampleViolation("suppressed-violation"))
+        }
+        recorder.recordObservation(10L, sampleObs(notifId = 0L, path = "/tmp/real"))
+        assertTrue(recorder.flush())
+
+        val lines = readLines(recorder.resolvedOutputPath!!)
+        assertEquals(2, lines.size) // real observation + session_end
+        assertTrue(lines[0].contains("/tmp/real"))
+        assertFalse(lines.any { it.contains("synthetic") || it.contains("suppressed") || it.contains("prewarm") })
+    }
+
+    private fun IoSyscallObservation.withTid(tid: Int): IoSyscallObservation =
+        IoSyscallObservation(
+            syscall = syscall,
+            syscallNumber = syscallNumber,
+            fdMeta = fdMeta,
+            pathOperand = pathOperand,
+            correlation = correlation,
+            offsetMillis = offsetMillis,
+            afterScopeClose = afterScopeClose,
+            isScopeAffiliated = isScopeAffiliated,
+            eventMeta = IoEventMeta(tid = tid, notifId = eventMeta.notifId, secondaryPathOperand = eventMeta.secondaryPathOperand),
+        )
+
+    private fun sampleViolation(
+        detail: String = "forbidden",
+        tid: Int = 101,
+    ): KernelViolation =
+        KernelViolation(
+            rule = ViolationRule.FORBID_DISK_IO,
+            syscallName = "openat",
+            syscallNumber = 257,
+            thread = ViolationThread(tid = tid, logicalThreadId = 11L, threadName = "worker", isVirtualThread = false),
+            timing = ViolationTiming(offsetMillis = 1.0, afterScopeClose = false),
+            fdMetadata = null,
+            detail = detail,
+            stackTrace = emptyList(),
+        )
+
     private fun readLines(path: Path): List<String> =
         Files.readAllLines(path).filter(String::isNotBlank).also {
             assertNotNull(it)
@@ -440,18 +562,6 @@ class ResilienceSuiteRecorderTest {
             errnoName = KernelFaultErrno.EIO.name,
             target = target,
             matchedFrame = "dev.mazewall.Foo.bar(Foo.kt:10)",
-        )
-
-    private fun sampleViolation(detail: String = "forbidden"): KernelViolation =
-        KernelViolation(
-            rule = ViolationRule.FORBID_DISK_IO,
-            syscallName = "openat",
-            syscallNumber = 257,
-            thread = ViolationThread(tid = 101, logicalThreadId = 11L, threadName = "worker", isVirtualThread = false),
-            timing = ViolationTiming(offsetMillis = 1.0, afterScopeClose = false),
-            fdMetadata = null,
-            detail = detail,
-            stackTrace = emptyList(),
         )
 
     private fun sampleCandidate(target: String): PendingFaultCandidate =

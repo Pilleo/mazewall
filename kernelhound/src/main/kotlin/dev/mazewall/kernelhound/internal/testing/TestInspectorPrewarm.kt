@@ -80,6 +80,18 @@ internal fun prewarmInspectorRuntime(
     payloadReader: PayloadMemoryReader,
     selfTid: Int,
 ) {
+    ResilienceSuiteRecorder.withSuppressedRecording {
+        prewarmInspectorRuntimeUnsuppressed(native, arch, fdTable, payloadReader, selfTid)
+    }
+}
+
+private fun prewarmInspectorRuntimeUnsuppressed(
+    native: NativeEngine,
+    arch: Arch,
+    fdTable: FdDescriptorTable,
+    payloadReader: PayloadMemoryReader,
+    selfTid: Int,
+) {
     preloadPackageClasses()
     val _ = LiveStackCorrelator.readOsThreadComm(selfTid)
     val _ = ActiveTaskRegistry.resolveAtFreeze(selfTid, captureStack = false)
@@ -344,7 +356,7 @@ private fun prewarmFaultCoordinatorPaths() {
             .matcher(SyscallMatchers.writeFromStack("prewarm"))
             .errno(KernelFaultErrno.EIO)
             .build()
-    val coordinator = SyscallFaultCoordinator(fault)
+    val coordinator = SyscallFaultCoordinator(fault, onFaultDelivered = { _, _ -> })
     val candidate = PendingFaultCandidate(0, "prewarm", false, "write", null, null)
     val _ = coordinator.tryReserveInjection(1L, candidate)
     coordinator.onCommit(1L, valid = true, abortedByFault = true)
