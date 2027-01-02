@@ -9,6 +9,7 @@ import dev.mazewall.enforcer.api.ProcessPolicyBuilder
 import dev.mazewall.ffi.NativeConstants
 import dev.mazewall.kernelhound.api.SbobEffect
 import dev.mazewall.kernelhound.api.ScopedProfiler
+import dev.mazewall.kernelhound.internal.testing.TestSupervisorLauncher
 import dev.mazewall.platform.seccomp.BpfInstruction
 import dev.mazewall.platform.seccomp.BpfSimulator
 import dev.mazewall.platform.syscall.Arch
@@ -29,7 +30,11 @@ import org.junit.jupiter.api.Test
 class ScopedProfilerAssessDogfoodingIntegrationTest : BaseIntegrationTest() {
     @Test
     fun `ScopedProfiler verifies policy assessment and BPF simulation stay offline with zero io_uring`() {
-        assumeTrue(ScopedProfiler.isSupported(), "ScopedProfiler (Layer 1) unavailable on this host")
+        if (!TestSupervisorLauncher.isLinuxOs()) {
+            assumeTrue(false, "ScopedProfiler (Layer 1) requires Linux (current OS: ${System.getProperty("os.name")})")
+        } else {
+            assertTrue(ScopedProfiler.isSupported(), "ScopedProfiler (Layer 1) must be supported on Linux")
+        }
         val arch = Arch.current()
         val sbob =
             ScopedProfiler.capture("mazewall-policy-assess-offline") {
