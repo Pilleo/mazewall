@@ -334,9 +334,7 @@ public object SbobGenerator {
                         ),
                 )
             if (advisoryResilienceMode) {
-                for (escape in baseAudit.boundedLibraryEscapes) {
-                    advisoryBlindSpots.add("Unbound reflection or escape recorded as advisory blind spot: $escape")
-                }
+                recordAdvisoryEscapes(advisoryBlindSpots, baseAudit.boundedLibraryEscapes)
             }
 
             val appIndex = ScopeAppIndex.build(universe, rawRtaOutcome)
@@ -397,6 +395,19 @@ public object SbobGenerator {
                 advisoryBlindSpots = advisoryBlindSpots,
             )
         }
+
+    private fun recordAdvisoryEscapes(
+        advisoryBlindSpots: MutableList<String>,
+        escapes: List<String>,
+    ) {
+        for (escape in escapes) {
+            if (escape.startsWith("UNMODELED_NATIVE_METHOD:")) {
+                advisoryBlindSpots.add(escape)
+            } else {
+                advisoryBlindSpots.add("Unbound reflection or escape recorded as advisory blind spot: $escape")
+            }
+        }
+    }
 
     private fun runRtaWithNarrowing(
         universe: ClasspathUniverse,

@@ -579,6 +579,47 @@ class ResilienceInventoryTest {
         assertTrue(ConcurrencyHygieneTag.NAMED_THREAD_FACTORY_MISSING in withoutFactory.hygieneTags)
     }
 
+    @Test
+    fun `resilienceInventory downgrades unmodeled ACC_NATIVE method to blindSpot while analyze still fails with exit 15`() {
+        val jarPath = tempDir.resolve("native-sample.jar")
+        val appBytes =
+            ClassFile.of().build(ClassDesc.ofInternalName("com/acme/NativeApp")) { cb ->
+                cb.withFlags(ClassFile.ACC_PUBLIC)
+                cb.withMethodBody(
+                    "main",
+                    MethodTypeDesc.of(ConstantDescs.CD_void, ClassDesc.ofDescriptor("[Ljava/lang/String;")),
+                    ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC,
+                ) { code ->
+                    code.invokestatic(
+                        ClassDesc.ofInternalName("com/acme/NativeApp"),
+                        "mysteryNative",
+                        MethodTypeDesc.of(ConstantDescs.CD_void),
+                    )
+                    code.return_()
+                }
+                cb.withMethod(
+                    "mysteryNative",
+                    MethodTypeDesc.of(ConstantDescs.CD_void),
+                    ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC or ClassFile.ACC_NATIVE,
+                ) {}
+            }
+        writeJar(jarPath, "com.acme.NativeApp", mapOf("com/acme/NativeApp.class" to appBytes))
+
+        val universe = FatJarUniverse.open(jarPath, PackagingLayout.FAT_JAR)
+        val analyzeEx =
+            assertThrows(dev.mazewall.sbob.schema.SbobFailureException::class.java) {
+                SbobGenerator.analyze(universe)
+            }
+        assertEquals(dev.mazewall.sbob.schema.ExitCode.ERR_UNMODELED_NATIVE_METHOD, analyzeEx.exitCode)
+
+        val inv = SbobGenerator.resilienceInventory(universe)
+        assertFalse(inv.policyEligibility)
+        assertTrue(
+            inv.blindSpots.any { it.contains("UNMODELED_NATIVE_METHOD: com/acme/NativeApp#mysteryNative()V") },
+            "Expected UNMODELED_NATIVE_METHOD blindSpot, got: ${inv.blindSpots}",
+        )
+    }
+
     private fun writeJar(
         path: Path,
         mainClass: String,

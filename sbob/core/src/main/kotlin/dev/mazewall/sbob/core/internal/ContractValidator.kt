@@ -89,20 +89,21 @@ internal object ContractValidator {
         universe: ClasspathUniverse,
         advisoryBlindSpots: MutableList<String>?,
     ): FrameworkContribution {
+        val rootClasses = universe.appClassNames.ifEmpty { universe.libraryClassNames }
         val fallbackEntry =
-            universe.appClassNames.sorted().firstOrNull()
+            rootClasses.sorted().firstOrNull()
                 ?: throw SbobFailureException(
                     ExitCode.ERR_MISSING_ENTRYPOINT_CONTRACT,
                     "No classes found in archive for advisory resilience inventory",
                 )
         advisoryBlindSpots?.add(
-            "No Main-Class or --entry-class specified; scanned ${universe.appClassNames.size} archive class(es) as advisory library roots.",
+            "No Main-Class or --entry-class specified; scanned ${rootClasses.size} archive class(es) as advisory library roots.",
         )
         return FrameworkContribution(
             entryClassInternal = fallbackEntry,
             launcherMainClass = fallbackEntry,
             defaultProfileName = "jvm-library-advisory",
-            phaseARootClasses = universe.appClassNames.toSet(),
+            phaseARootClasses = rootClasses.toSet(),
         )
     }
 

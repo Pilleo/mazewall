@@ -174,6 +174,101 @@ class SbobCliResilienceTest {
         assertEquals(1, errText.split(tag).size - 1, "Expected single error tag prefix in stderr: $errText")
     }
 
+    @Test
+    fun `resilience-inventory handles directory of jars without Main-Class`() {
+        val jarsDir = tempDir.resolve("jars-dir")
+        val nestedDir = jarsDir.resolve("nested")
+        Files.createDirectories(nestedDir)
+        val outPath = tempDir.resolve("dir-resilience.json")
+
+        writeLibraryJar(jarsDir.resolve("alpha.jar"), "org/example/Alpha")
+        writeLibraryJar(nestedDir.resolve("beta.jar"), "org/example/Beta")
+
+        val out = StringWriter()
+        val err = StringWriter()
+        val code =
+            SbobCli.execute(
+                listOf("resilience-inventory", "--target", jarsDir.toString(), "--output", outPath.toString()),
+                PrintWriter(out),
+                PrintWriter(err),
+            )
+        assertEquals(0, code, "stderr: $err")
+        val decoded = ResilienceInventory.fromJson(Files.readString(outPath))
+        assertFalse(decoded.policyEligibility)
+        assertEquals("jars-dir", decoded.jarName)
+        assertTrue(decoded.blindSpots.any { "No Main-Class or --entry-class" in it })
+    }
+
+    @Test
+    fun `resilience-inventory returns exit 0 with UNMODELED_NATIVE_METHOD blindSpot for ACC_NATIVE jar`() {
+        val jarPath = tempDir.resolve("native-cli.jar")
+        val outPath = tempDir.resolve("native-inv.json")
+        val classBytes =
+            ClassFile.of().build(ClassDesc.ofInternalName("com/acme/NativeCliApp")) { cb ->
+                cb.withFlags(ClassFile.ACC_PUBLIC)
+                cb.withMethodBody(
+                    "main",
+                    MethodTypeDesc.of(ConstantDescs.CD_void, ClassDesc.ofDescriptor("[Ljava/lang/String;")),
+                    ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC,
+                ) { code ->
+                    code.invokestatic(
+                        ClassDesc.ofInternalName("com/acme/NativeCliApp"),
+                        "nativeHook",
+                        MethodTypeDesc.of(ConstantDescs.CD_void),
+                    )
+                    code.return_()
+                }
+                cb.withMethod(
+                    "nativeHook",
+                    MethodTypeDesc.of(ConstantDescs.CD_void),
+                    ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC or ClassFile.ACC_NATIVE,
+                ) {}
+            }
+        val manifest = Manifest()
+        manifest.mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0"
+        manifest.mainAttributes[Attributes.Name.MAIN_CLASS] = "com.acme.NativeCliApp"
+        JarOutputStream(Files.newOutputStream(jarPath), manifest).use { jos ->
+            jos.putNextEntry(JarEntry("com/acme/NativeCliApp.class"))
+            jos.write(classBytes)
+            jos.closeEntry()
+        }
+
+        val err = StringWriter()
+        val code =
+            SbobCli.execute(
+                listOf("resilience-inventory", "--target", jarPath.toString(), "--output", outPath.toString()),
+                PrintWriter(StringWriter()),
+                PrintWriter(err),
+            )
+        assertEquals(0, code, "stderr: $err")
+        val decoded = ResilienceInventory.fromJson(Files.readString(outPath))
+        assertFalse(decoded.policyEligibility)
+        assertTrue(
+            decoded.blindSpots.any { it.contains("UNMODELED_NATIVE_METHOD: com/acme/NativeCliApp#nativeHook()V") },
+            "Expected UNMODELED_NATIVE_METHOD blindSpot, got: ${decoded.blindSpots}",
+        )
+    }
+
+    private fun writeLibraryJar(
+        path: Path,
+        internalName: String,
+    ) {
+        val classBytes =
+            ClassFile.of().build(ClassDesc.ofInternalName(internalName)) { cb ->
+                cb.withFlags(ClassFile.ACC_PUBLIC)
+                cb.withMethodBody("work", MethodTypeDesc.of(ConstantDescs.CD_void), ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC) { code ->
+                    code.return_()
+                }
+            }
+        val manifest = Manifest()
+        manifest.mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0"
+        JarOutputStream(Files.newOutputStream(path), manifest).use { jos ->
+            jos.putNextEntry(JarEntry("$internalName.class"))
+            jos.write(classBytes)
+            jos.closeEntry()
+        }
+    }
+
     private fun writeSampleJar(path: Path) {
         val classBytes =
             ClassFile.of().build(ClassDesc.ofInternalName("com/acme/Main")) { cb ->
