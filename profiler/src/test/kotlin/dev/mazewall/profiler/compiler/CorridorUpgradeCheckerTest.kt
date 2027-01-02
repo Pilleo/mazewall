@@ -383,4 +383,85 @@ class CorridorUpgradeCheckerTest {
         }
         return jar
     }
+
+    @Test
+    fun `upgrade check reports missing label, missing entry class, missing frame method, and forbidden owner`() {
+        val classes = compileJava(
+            "up-extra",
+            "com/example/upx/App.java",
+            """
+            package com.example.upx;
+            public abstract class App {
+                public abstract void abs();
+                public static void ok() {}
+            }
+            """.trimIndent(),
+        )
+        val jar = writeJar("upx.jar", classes, listOf("com/example/upx/App.class"))
+        val sha = LiveCorridorClassIndex.sha256File(jar)
+        val missingEntry = LiveCorridorFrame("com.example.upx.Missing", "go", "()V")
+        val missingPlan =
+            LiveCorridorPlan(
+                provenance = LiveCorridorProvenance("test", "note"),
+                entry = missingEntry,
+                pinnedArtifacts = listOf(PinnedPlanArtifact("other-label", sha)),
+                corridors =
+                    listOf(
+                        LiveCorridorEntry(
+                            route = LiveCorridorRoute.OPENAT0,
+                            frames =
+                                listOf(
+                                    LiveCorridorRoute.OPENAT0.boundaryFrame(),
+                                    LiveCorridorFrame("java.lang.Class", "forName", "(Ljava/lang/String;)Ljava/lang/Class;"),
+                                    LiveCorridorFrame("com.example.upx.App", "abs", "()V"),
+                                    missingEntry,
+                                ),
+                            access = LiveCorridorAccess.READ,
+                        ),
+                    ),
+            )
+        val report =
+            CorridorUpgradeChecker.check(
+                UpgradeCheckOptions(
+                    plan = missingPlan,
+                    candidateJars = listOf(PinnedJarSpec("app", jar)),
+                ),
+            )
+        assertFalse(report.intact)
+        val kinds = report.findings.map { it.kind }.toSet()
+        assertTrue(UpgradeFindingKind.EDGE_BROKEN_RESEED_REQUIRED in kinds)
+        assertTrue(UpgradeFindingKind.LAMBDA_OR_BRIDGE_REGRESSION in kinds)
+        assertTrue(report.formatText().contains("BROKEN"))
+        assertTrue(report.toJson().contains("\"intact\": false"))
+    }
+
+    @Test
+    fun `class index handles javaHome validation, declaresMethod, and non-multi-release versioned jar`() {
+        val classes = compileJava(
+            "idx-extra",
+            "com/example/idx/Base.java",
+            "package com.example.idx; public class Base { public void hello() {} }",
+        )
+        val jar = tempDir.resolve("non-mr.jar")
+        JarOutputStream(Files.newOutputStream(jar)).use { jos ->
+            jos.putNextEntry(JarEntry("com/example/idx/Base.class"))
+            jos.write(Files.readAllBytes(classes.resolve("com/example/idx/Base.class")))
+            jos.closeEntry()
+            jos.putNextEntry(JarEntry("META-INF/versions/17/com/example/idx/Base.class"))
+            jos.write(Files.readAllBytes(classes.resolve("com/example/idx/Base.class")))
+            jos.closeEntry()
+        }
+        val currentHome = Path.of(System.getProperty("java.home")).toAbsolutePath().normalize()
+        LiveCorridorClassIndex(listOf(PinnedJarSpec("idx", jar)), javaHome = currentHome).use { index ->
+            assertTrue(index.declaresMethod("com.example.idx.Base", "hello", "()V"))
+            assertFalse(index.declaresMethod("com.example.idx.Base", "nope", "()V"))
+            assertFalse(index.declaresMethod("com.example.idx.Missing", "hello", "()V"))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            LiveCorridorClassIndex(listOf(PinnedJarSpec("idx", jar)), javaHome = Path.of("relative/jdk"))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            LiveCorridorClassIndex(listOf(PinnedJarSpec("idx", jar)), javaHome = tempDir.resolve("no-such-jdk"))
+        }
+    }
 }

@@ -447,4 +447,151 @@ class CorridorDiffAndXrayTest {
         }
         return jar
     }
+
+    @Test
+    fun `corridor-xray classifies unpinned, lambda, direct app, jdk module, and preflight reflection or virtual thread`() {
+        val appClasses = compileJava(
+            "xr-cov",
+            "com/example/xrcov/App.java",
+            """
+            package com.example.xrcov;
+            public class App {
+                public static void run() throws Exception {
+                    Class.forName("java.lang.String");
+                    Thread.ofVirtual();
+                    Runnable r = () -> {};
+                    r.run();
+                }
+            }
+            """.trimIndent(),
+        )
+        val appJar = writeJar("xr-cov.jar", appClasses, listOf("com/example/xrcov/App.class"))
+        val ev = TraceEvent.Open(Tid(1), "openat", "/srv/data/f", 0L, 0)
+        val boundary = LiveCorridorRoute.OPENAT0.boundaryFrame()
+        val doc =
+            makeProfileDoc(
+                stackProfile =
+                    mapOf(
+                        ev to
+                            listOf(
+                                arrayOf(
+                                    StackTraceElement(boundary.owner, boundary.name, null, 1),
+                                    StackTraceElement("com.example.xrcov.App", "run", null, 5),
+                                ),
+                                arrayOf(
+                                    StackTraceElement(boundary.owner, boundary.name, null, 1),
+                                    StackTraceElement("com.example.Missing", "go", null, 2),
+                                ),
+                                arrayOf(
+                                    StackTraceElement(boundary.owner, boundary.name, null, 1),
+                                    StackTraceElement("com.example.App$\$Lambda$1", "accept", null, 2),
+                                ),
+                                arrayOf(
+                                    StackTraceElement(boundary.owner, boundary.name, null, 1),
+                                    StackTraceElement("java.net.http.HttpClient", "newHttpClient", null, 2),
+                                ),
+                                arrayOf(
+                                    StackTraceElement(boundary.owner, boundary.name, null, 1),
+                                ),
+                            ),
+                    ),
+                unattributed = listOf(UnattributedSyscallEvent("openat", UnattributedEventOrigin.UNKNOWN, "/proc/self/stat")),
+            )
+        val report =
+            CorridorXrayAnalyzer.auditProfile(
+                document = doc,
+                pinnedJars = listOf(PinnedJarSpec("app", appJar)),
+                entryOwner = "com.example.xrcov.App",
+                explicitAppRoles = emptySet(),
+                includeJvmBaseline = true,
+                gates = XrayGates(failOnNativeBypass = true),
+            )
+        assertTrue(report.gateTriggered)
+        val kinds = report.findings.map { it.kind }.toSet()
+        assertTrue(XrayFindingKind.DIRECT_APP_IO in kinds)
+        assertTrue(XrayFindingKind.UNPINNED_CLASS_IO in kinds)
+        assertTrue(XrayFindingKind.JDK_MODULE in kinds)
+        assertTrue(XrayFindingKind.NATIVE_BYPASS_IO in kinds)
+        val text = report.formatText()
+        assertTrue(text.contains("FAILED"))
+        assertTrue(text.contains("jars=app"))
+
+        val preflight =
+            CorridorXrayAnalyzer.auditPreflightEntry(
+                entry = LiveCorridorFrame("com.example.xrcov.App", "run", "()V"),
+                pinnedJars = listOf(PinnedJarSpec("app", appJar)),
+            )
+        val pfKinds = preflight.findings.map { it.kind }.toSet()
+        assertTrue(XrayFindingKind.PREFLIGHT_REFLECTION_FRONTIER in pfKinds)
+        assertTrue(XrayFindingKind.PREFLIGHT_VIRTUAL_THREAD_ADR003 in pfKinds)
+        assertTrue(XrayFindingKind.PREFLIGHT_INVOKEDYNAMIC_FRONTIER in pfKinds)
+        assertTrue(preflight.formatText().contains("OK"))
+    }
+
+    @Test
+    fun `corridor-diff covers removed, added, prefix subsumption, and plan-vs-profile write flags`() {
+        val entry = LiveCorridorFrame("com.example.App", "run", "()V")
+        val f1 = listOf(LiveCorridorRoute.OPENAT0.boundaryFrame(), entry)
+        val f2 = listOf(LiveCorridorRoute.OPEN0.boundaryFrame(), entry)
+        val sha = "c".repeat(64)
+        val base = makePlan(entry, sha, listOf(LiveCorridorEntry(LiveCorridorRoute.OPENAT0, f1, LiveCorridorAccess.READ)))
+        val cand = makePlan(entry, sha, listOf(LiveCorridorEntry(LiveCorridorRoute.OPEN0, f2, LiveCorridorAccess.WRITE)))
+        val diff = CorridorDiffAnalyzer.diffPlans(base, cand, CorridorDiffGates(failOnWriteAdditions = true))
+        assertTrue(diff.gateTriggered)
+        assertTrue(diff.findingsContains(CorridorDiffKind.ADDED))
+        assertTrue(diff.findingsContains(CorridorDiffKind.REMOVED))
+        assertTrue(diff.formatText().contains("FAILED"))
+        assertTrue(diff.toJson().contains("\"gateTriggered\": true"))
+
+        assertTrue(CorridorDiffAnalyzer.prefixSubsumes("logs/", "logs/a.log"))
+        assertFalse(CorridorDiffAnalyzer.prefixSubsumes("logs", "logs/a.log"))
+        assertTrue(CorridorDiffAnalyzer.prefixSetSubsumes(emptyList(), listOf("a/")))
+        assertFalse(CorridorDiffAnalyzer.prefixSetSubsumes(listOf("a/"), emptyList()))
+        assertTrue(CorridorDiffAnalyzer.prefixSetSubsumes(listOf("a/"), listOf("a/b")))
+
+        val classes = compileJava("dp-cov", "com/example/dpc/App.java", "package com.example.dpc; public class App { public static void run() {} }")
+        val jar = writeJar("dp-cov.jar", classes, listOf("com/example/dpc/App.class"))
+        val e = LiveCorridorFrame("com.example.dpc.App", "run", "()V")
+        val b = LiveCorridorRoute.OPENAT0.boundaryFrame()
+        val readRoot = Files.createDirectories(tempDir.resolve("dp-r")).toRealPath()
+        val writeRoot = Files.createDirectories(tempDir.resolve("dp-w")).toRealPath()
+        val basePlan =
+            makePlan(
+                e,
+                LiveCorridorClassIndex.sha256File(jar),
+                listOf(LiveCorridorEntry(LiveCorridorRoute.OPENAT0, listOf(b, e), LiveCorridorAccess.READ, listOf("ok/"))),
+            )
+        val okOpen = TraceEvent.Open(Tid(1), "openat", readRoot.resolve("ok/file.txt").toString(), 0L, 0)
+        val appendOpen = TraceEvent.Open(Tid(1), "openat", writeRoot.resolve("a.log").toString(), 0x401L, 0)
+        val writeOpen = TraceEvent.Open(Tid(1), "openat", writeRoot.resolve("b.log").toString(), 0x241L, 0)
+        val outOfRootOpen = TraceEvent.Open(Tid(1), "openat", "/outside/x", 0L, 0)
+        val trace = arrayOf(StackTraceElement(b.owner, b.name, null, 1), StackTraceElement(e.owner, e.name, null, 2))
+        val newTrace = arrayOf(StackTraceElement(b.owner, b.name, null, 1), StackTraceElement("com.example.dpc.Extra", "m", null, 3), StackTraceElement(e.owner, e.name, null, 2))
+        val doc =
+            makeProfileDoc(
+                stackProfile =
+                    mapOf(
+                        okOpen to listOf(trace),
+                        appendOpen to listOf(trace),
+                        writeOpen to listOf(trace),
+                        outOfRootOpen to listOf(trace, newTrace),
+                    ),
+                unattributed = emptyList(),
+            )
+        val profReport =
+            CorridorDiffAnalyzer.diffPlanVsProfile(
+                baseline = basePlan,
+                document = doc,
+                pinnedJars = listOf(PinnedJarSpec("app", jar)),
+                readRoot = readRoot,
+                writeRoot = writeRoot,
+                gates = CorridorDiffGates(failOnExpansion = true),
+            )
+        assertTrue(profReport.gateTriggered)
+        assertTrue(profReport.findingsContains(CorridorDiffKind.UNCHANGED))
+        assertTrue(profReport.findingsContains(CorridorDiffKind.SCOPE_WIDENED))
+        assertTrue(profReport.findingsContains(CorridorDiffKind.ADDED))
+    }
+
+    private fun CorridorDiffReport.findingsContains(kind: CorridorDiffKind): Boolean = items.any { it.kind == kind }
 }
