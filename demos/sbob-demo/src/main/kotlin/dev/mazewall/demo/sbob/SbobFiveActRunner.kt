@@ -37,12 +37,14 @@ import org.springframework.boot.SpringApplication
 import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.core.Ordered
+import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.Callable
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import java.util.function.Supplier
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
@@ -403,8 +405,8 @@ object SbobFiveActRunner {
                 addAll(appArgs)
             }
         val proc = ProcessBuilder(cmd).start()
-        val stdoutRef = java.util.concurrent.atomic.AtomicReference("")
-        val stderrRef = java.util.concurrent.atomic.AtomicReference("")
+        val stdoutRef = AtomicReference("")
+        val stderrRef = AtomicReference("")
         val stdoutThread =
             Thread.ofPlatform().daemon(true).name("sbob-demo-stdout").start {
                 stdoutRef.set(proc.inputStream.readAllBytes().toString(StandardCharsets.UTF_8))
@@ -417,7 +419,7 @@ object SbobFiveActRunner {
         try {
             try {
                 proc.outputStream.close()
-            } catch (_: java.io.IOException) {
+            } catch (_: IOException) {
                 // Child may exit before stdin closes.
             }
             if (!proc.waitFor(30, TimeUnit.SECONDS)) {
@@ -438,15 +440,15 @@ object SbobFiveActRunner {
             }
             try {
                 proc.outputStream.close()
-            } catch (_: java.io.IOException) {
+            } catch (_: IOException) {
             }
             try {
                 proc.inputStream.close()
-            } catch (_: java.io.IOException) {
+            } catch (_: IOException) {
             }
             try {
                 proc.errorStream.close()
-            } catch (_: java.io.IOException) {
+            } catch (_: IOException) {
             }
             if (stdoutThread.isAlive) {
                 stdoutThread.interrupt()
