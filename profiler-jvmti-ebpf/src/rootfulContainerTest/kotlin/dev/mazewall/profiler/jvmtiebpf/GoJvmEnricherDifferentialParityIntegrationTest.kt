@@ -5,6 +5,7 @@
 
 package dev.mazewall.profiler.jvmtiebpf
 
+import dev.mazewall.platform.socket.ConnectResolution
 import dev.mazewall.platform.subprocess.NoFollowTreeDelete
 import dev.mazewall.profiler.api.IncompleteProfileException
 import dev.mazewall.profiler.api.ProfileDocument
@@ -19,7 +20,6 @@ import dev.mazewall.profiler.conformance.verifyPolicyRefusal
 import dev.mazewall.profiler.conformance.verifyRawFfm
 import dev.mazewall.profiler.conformance.verifyRetransform
 import dev.mazewall.profiler.conformance.verifyVirtualThread
-import dev.mazewall.platform.socket.ConnectResolution
 import dev.mazewall.profiler.jvmtiebpf.api.AgentCollectionMode
 import dev.mazewall.profiler.jvmtiebpf.api.AgentOptions
 import dev.mazewall.profiler.jvmtiebpf.api.JvmtiEbpfProfiler

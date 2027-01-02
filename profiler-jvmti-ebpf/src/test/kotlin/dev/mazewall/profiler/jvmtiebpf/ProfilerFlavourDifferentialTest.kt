@@ -6,6 +6,7 @@
 package dev.mazewall.profiler.jvmtiebpf
 
 import dev.mazewall.enforcer.api.execution.LiveCorridorPlan
+import dev.mazewall.platform.socket.ConnectResolution
 import dev.mazewall.profiler.api.ProfileDocument
 import dev.mazewall.profiler.compiler.LiveCorridorExportOptions
 import dev.mazewall.profiler.compiler.LiveCorridorExportResult
@@ -27,7 +28,6 @@ import dev.mazewall.profiler.conformance.verifyPolicyRefusal
 import dev.mazewall.profiler.conformance.verifyRawFfm
 import dev.mazewall.profiler.conformance.verifyRetransform
 import dev.mazewall.profiler.conformance.verifyVirtualThread
-import dev.mazewall.platform.socket.ConnectResolution
 import dev.mazewall.profiler.jvmtiebpf.api.AgentCollectionMode
 import dev.mazewall.profiler.jvmtiebpf.api.AgentOptions
 import dev.mazewall.profiler.jvmtiebpf.api.JvmtiEbpfProfiler
