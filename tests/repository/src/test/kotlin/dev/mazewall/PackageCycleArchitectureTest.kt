@@ -61,38 +61,23 @@ class PackageCycleArchitectureTest {
         noClasses()
             .that()
             .resideInAPackage("dev.mazewall.kernelhound..")
-            // Sole intentional compileOnly / requires static bridge into :portals:runtime and :portals:testing.
             .and()
-            .doNotHaveFullyQualifiedName("dev.mazewall.kernelhound.api.PortalKernelHound")
+            .resideOutsideOfPackage("dev.mazewall.kernelhound.portals..")
             .should()
             .dependOnClassesThat()
             .resideInAPackage("dev.mazewall.portal..")
+            .because("Core :kernelhound must not depend on :portals; only :kernelhound-portals bridges them.")
             .check(allClasses)
 
-        val sbobBridgeRoots =
-            setOf(
-                "dev.mazewall.kernelhound.api.SbobKernelHound",
-                "dev.mazewall.kernelhound.api.SbobCapturedExecution",
-                "dev.mazewall.kernelhound.api.SbobEscapeAssertionError",
-                "dev.mazewall.kernelhound.internal.sbob.SbobReconciliationEnforcer",
-            )
-        val isSbobBridgeClass =
-            object : com.tngtech.archunit.base.DescribedPredicate<com.tngtech.archunit.core.domain.JavaClass>("an optional SBoB bridge class") {
-                override fun test(input: com.tngtech.archunit.core.domain.JavaClass): Boolean =
-                    sbobBridgeRoots.any { root ->
-                        input.name == root || input.name.startsWith("$root$")
-                    }
-            }
         noClasses()
             .that()
             .resideInAPackage("dev.mazewall.kernelhound..")
-            .and(
-                com.tngtech.archunit.base.DescribedPredicate
-                .not(isSbobBridgeClass),
-            ).should()
+            .and()
+            .resideOutsideOfPackage("dev.mazewall.kernelhound.sbob..")
+            .should()
             .dependOnClassesThat()
             .resideInAPackage("dev.mazewall.sbob..")
-            .because(":sbob:core and :sbob:schema are optional (compileOnly / requires static) in :kernelhound.")
+            .because("Core :kernelhound must not depend on :sbob; only :kernelhound-sbob bridges them.")
             .check(allClasses)
 
         noClasses()

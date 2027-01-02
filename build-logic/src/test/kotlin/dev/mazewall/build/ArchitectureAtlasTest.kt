@@ -190,6 +190,8 @@ class ArchitectureAtlasTest {
                 ":enforcer",
                 ":profiler",
                 ":kernelhound",
+                ":kernelhound-sbob",
+                ":kernelhound-portals",
                 ":portals:runtime",
                 ":portals:codegen",
                 ":portals:worker",

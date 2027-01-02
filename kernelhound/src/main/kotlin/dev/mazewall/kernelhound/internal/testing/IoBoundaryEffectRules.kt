@@ -231,7 +231,7 @@ internal object IoBoundaryEffectRules {
         pathWriteIntent: Boolean,
         openFlags: Long?,
         openFlagsUnreadable: Boolean,
-    ): dev.mazewall.kernelhound.api.GrantedDescriptorIdentity? {
+    ): dev.mazewall.kernelhound.api.RegularFileIdentity? {
         val isHostProcess = input.descendantProcess == null && !input.externalChildExec
         val isReadableOpen =
             input.spec.allowedGrantedDescriptors.isNotEmpty() &&

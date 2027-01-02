@@ -6,10 +6,12 @@ import dev.mazewall.enforcer.api.BaseIntegrationTest
 import dev.mazewall.enforcer.api.IsolatedProcessTester
 import dev.mazewall.enforcer.api.IsolatedTestRunner
 import dev.mazewall.enforcer.api.NeedsFreshJvm
-import dev.mazewall.kernelhound.api.KernelFaultErrno
+import dev.mazewall.kernelhound.api.FaultErrno
 import dev.mazewall.kernelhound.api.KernelHound
+import dev.mazewall.kernelhound.api.StackFrameFilter
 import dev.mazewall.kernelhound.api.SyscallFault
-import dev.mazewall.kernelhound.api.SyscallMatchers
+import dev.mazewall.kernelhound.api.SyscallMatcher
+import dev.mazewall.kernelhound.api.SyscallTarget
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -108,45 +110,49 @@ class TestProfilerFfmPoolFaultKernelTest : BaseIntegrationTest() {
                 val epipeFault =
                     SyscallFault
                         .builder()
-                        .matcher(SyscallMatchers.writeFromStack(FfmPipeWriter::class.java.name))
-                        .errno(KernelFaultErrno.EPIPE)
+                        .matcher(SyscallMatcher.on(SyscallTarget.AnyWrite(), StackFrameFilter.Matching.of(FfmPipeWriter::class.java.name)))
+                        .errno(FaultErrno.Standard.EPIPE)
                         .maxInjections(1)
                         .includeUnboundThreads(true)
                         .requireMatched(true)
                         .build()
                 val epipeResult =
-                    KernelHound.withFault(epipeFault) {
+                    KernelHound.withFaultValue(epipeFault) {
                         val done = CountDownLatch(1)
                         writeCommands.add(done)
                         assertTrue(done.await(5L, TimeUnit.SECONDS))
                         lastWriteResult.get()
                     } ?: error("Expected live Linux seccomp_unotify support")
                 assertEquals(1, epipeResult.injected.size)
-                assertEquals(KernelFaultErrno.EPIPE.errno, epipeResult.injected[0].errno)
+                assertEquals(FaultErrno.Standard.EPIPE, epipeResult.injected[0].errno)
                 assertEquals(-1L, epipeResult.value?.first)
-                assertEquals(KernelFaultErrno.EPIPE.errno, epipeResult.value?.second)
+                assertEquals(FaultErrno.Standard.EPIPE.code, epipeResult.value?.second)
                 assertTrue(!epipeResult.injected[0].matchedFrame.isNullOrBlank())
 
                 val eagainFault =
                     SyscallFault
                         .builder()
-                        .matcher(SyscallMatchers.nonStdioWriteFromStack(FfmPipeWriter::class.java.name))
-                        .errno(KernelFaultErrno.EAGAIN)
+                        .matcher(
+                            SyscallMatcher.on(
+                                SyscallTarget.AnyWrite(),
+                                StackFrameFilter.Matching.of(FfmPipeWriter::class.java.name),
+                            ),
+                        ).errno(FaultErrno.Standard.EAGAIN)
                         .maxInjections(1)
                         .includeUnboundThreads(true)
                         .requireMatched(true)
                         .build()
                 val eagainResult =
-                    KernelHound.withFault(eagainFault) {
+                    KernelHound.withFaultValue(eagainFault) {
                         val done = CountDownLatch(1)
                         writeCommands.add(done)
                         assertTrue(done.await(5L, TimeUnit.SECONDS))
                         lastWriteResult.get()
                     } ?: error("Expected live Linux seccomp_unotify support")
                 assertEquals(1, eagainResult.injected.size)
-                assertEquals(KernelFaultErrno.EAGAIN.errno, eagainResult.injected[0].errno)
+                assertEquals(FaultErrno.Standard.EAGAIN, eagainResult.injected[0].errno)
                 assertEquals(-1L, eagainResult.value?.first)
-                assertEquals(KernelFaultErrno.EAGAIN.errno, eagainResult.value?.second)
+                assertEquals(FaultErrno.Standard.EAGAIN.code, eagainResult.value?.second)
                 assertTrue(!eagainResult.injected[0].matchedFrame.isNullOrBlank())
                 workerFailure.get()?.let { throw it }
             } finally {

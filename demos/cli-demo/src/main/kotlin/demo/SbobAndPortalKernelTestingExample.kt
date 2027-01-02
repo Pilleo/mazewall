@@ -15,13 +15,14 @@ import dev.mazewall.sbob.core.SinkSiteManifest
 import dev.mazewall.sbob.core.SinkSiteTier
 import dev.mazewall.sbob.schema.JvmEffect
 import dev.mazewall.kernelhound.api.IoBoundarySpec
+import dev.mazewall.kernelhound.api.DiskPolicy
+import dev.mazewall.kernelhound.api.KernelHound
 import dev.mazewall.kernelhound.api.MazewallAssertionError
 import dev.mazewall.kernelhound.api.OnUnsupportedPlatform
-import dev.mazewall.kernelhound.api.PortalKernelHound
-import dev.mazewall.kernelhound.api.SbobEscapeAssertionError
-import dev.mazewall.kernelhound.api.SbobKernelHound
-import dev.mazewall.kernelhound.api.KernelHound
 import dev.mazewall.kernelhound.api.ViolationRule
+import dev.mazewall.kernelhound.portals.api.PortalKernelHound
+import dev.mazewall.kernelhound.sbob.api.SbobEscapeAssertionError
+import dev.mazewall.kernelhound.sbob.api.SbobKernelHound
 import java.io.IOException
 import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
@@ -217,7 +218,7 @@ private fun runSbobBlindSpotDemo(): SbobBlindSpotResult {
             IoBoundarySpec
                 .builder()
                 .scopeName("demo-093-sbob-blind-spot")
-                .allowFileBackedMmap(true)
+                .diskPolicy(DiskPolicy.Unrestricted(allowFileBackedMmap = true))
                 .orphanWindow(Duration.ZERO)
                 .onUnsupportedPlatform(OnUnsupportedPlatform.FAIL_ALWAYS)
                 .build()
@@ -279,7 +280,7 @@ private fun runPortalWorkerEscapeDemo(): PortalEscapeResult {
         PortalLoopbackHarness.open(DocumentParserContract::class.java, DocumentParserWorker()).use { harness ->
             harness.openReadOnly(grantedFile).use { grant ->
                 val cleanPayload =
-                    PortalKernelHound.assertWorkerIoBoundary(
+                    PortalKernelHound.assertWorkerIoBoundaryValue(
                         harness = harness,
                         grantedCapabilities = listOf(grant),
                         configure = { val _ = it.orphanWindow(Duration.ZERO) },
@@ -291,7 +292,7 @@ private fun runPortalWorkerEscapeDemo(): PortalEscapeResult {
                 val hostsErr =
                     expectMazewallViolation("Portal worker swallowed /etc/hosts probe") {
                         val _ =
-                            PortalKernelHound.assertWorkerIoBoundary(
+                            PortalKernelHound.assertWorkerIoBoundaryValue(
                                 harness = harness,
                                 grantedCapabilities = listOf(grant),
                                 configure = { val _ = it.orphanWindow(Duration.ZERO) },
@@ -307,7 +308,7 @@ private fun runPortalWorkerEscapeDemo(): PortalEscapeResult {
                 val siblingErr =
                     expectMazewallViolation("Portal worker swallowed ambient sibling probe") {
                         val _ =
-                            PortalKernelHound.assertWorkerIoBoundary(
+                            PortalKernelHound.assertWorkerIoBoundaryValue(
                                 harness = harness,
                                 grantedCapabilities = listOf(grant),
                                 configure = { val _ = it.orphanWindow(Duration.ZERO) },

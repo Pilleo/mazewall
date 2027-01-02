@@ -7,7 +7,9 @@ import dev.mazewall.kernelhound.api.IoBoundarySpec
 import dev.mazewall.kernelhound.api.MazewallAssertionError
 import dev.mazewall.kernelhound.api.NonBlockingSpec
 import dev.mazewall.kernelhound.api.SyscallBarrier
-import dev.mazewall.kernelhound.api.SyscallMatchers
+import dev.mazewall.kernelhound.api.NetworkPolicy
+import dev.mazewall.kernelhound.api.SyscallMatcher
+import dev.mazewall.kernelhound.api.SyscallTarget
 import dev.mazewall.kernelhound.api.KernelHound
 import dev.mazewall.kernelhound.api.ViolationRule
 import java.io.BufferedReader
@@ -66,7 +68,7 @@ internal fun runConcurrencyRaceDemo(): ConcurrencyRaceDemoOutcome {
                     .builder()
                     .parties(2)
                     .timeout(Duration.ofSeconds(3))
-                    .matcher(SyscallMatchers.socketWriteContaining(walletServer.port, "UPDATE wallet SET balance="))
+                    .matcher(SyscallMatcher.on(SyscallTarget.SocketWrite(walletServer.port, "UPDATE wallet SET balance=")))
                     .build()
             val results =
                 KernelHound.withBarrier(barrier) {
@@ -190,8 +192,13 @@ private fun captureTxAndOrphanViolations(
         IoBoundarySpec
             .builder()
             .scopeName("demo-tx-hygiene")
-            .dbPorts(setOf(dbPort))
-            .forbidExternalNetwork(true)
+            .networkPolicy(
+                NetworkPolicy
+                    .builder()
+                    .trackedPorts(dbPort)
+                    .forbidExternalTcp()
+                    .build(),
+            )
             .forbidOrphanedAsyncIo(true)
             .orphanWindow(Duration.ofMillis(120L))
             .build()

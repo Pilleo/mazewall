@@ -198,7 +198,7 @@ class ViolationDiagnosticsTest {
         assertTrue(earlyMsg.contains("Only 0 of 2 parties reached the syscall barrier before the block returned."), earlyMsg)
         assertTrue(earlyMsg.contains("Outcome: block returned early after 18ms (before timeout)"), earlyMsg)
         assertTrue(earlyMsg.contains("TLS", ignoreCase = true), earlyMsg)
-        assertTrue(earlyMsg.contains("SyscallMatchers.socketWriteFromStack"), earlyMsg)
+        assertTrue(earlyMsg.contains("SyscallMatcher.on(SyscallTarget.SocketWrite"), earlyMsg)
         assertPureAscii(earlyMsg)
 
         val stackAwareTlsEx =
@@ -220,7 +220,7 @@ class ViolationDiagnosticsTest {
         val stackMsg = stackAwareTlsEx.message.orEmpty()
         assertTrue(stackAwareTlsEx.observedTlsCiphertext)
         assertFalse(stackMsg.contains("preventing plaintext payload matching"), stackMsg)
-        assertFalse(stackMsg.contains("consider SyscallMatchers.socketWriteFromStack"), stackMsg)
+        assertFalse(stackMsg.contains("consider SyscallMatcher.on(SyscallTarget.SocketWrite"), stackMsg)
         assertTrue(stackMsg.contains("Compare classNamePrefix/methodName against 'last write origin'"), stackMsg)
         assertTrue(stackMsg.contains("KernelHound.wrap(...)"), stackMsg)
         assertPureAscii(stackMsg)
@@ -355,8 +355,8 @@ class ViolationDiagnosticsTest {
                 .builder()
                 .parties(1)
                 .matcher(
-                    dev.mazewall.kernelhound.api
-                    .SyscallMatcher { true },
+                    dev.mazewall.kernelhound.api.SyscallMatcher
+                        .custom("always") { true },
                 ).build()
         val coordinator = dev.mazewall.kernelhound.internal.testing
             .SyscallBarrierCoordinator(barrier, sink)
@@ -441,8 +441,8 @@ class ViolationDiagnosticsTest {
                 .builder()
                 .parties(1)
                 .matcher(
-                    dev.mazewall.kernelhound.api
-                    .SyscallMatcher { true },
+                    dev.mazewall.kernelhound.api.SyscallMatcher
+                        .custom("always") { true },
                 ).build()
         val barrierCoord = dev.mazewall.kernelhound.internal.testing
             .SyscallBarrierCoordinator(barrier, sink)
@@ -461,9 +461,13 @@ class ViolationDiagnosticsTest {
             dev.mazewall.kernelhound.api.SyscallFault
                 .builder()
                 .matcher(
-                    dev.mazewall.kernelhound.api.SyscallMatchers
-                        .writeFromStack("test"),
-                ).errno(dev.mazewall.kernelhound.api.KernelFaultErrno.EIO)
+                    dev.mazewall.kernelhound.api.SyscallMatcher.on(
+                        dev.mazewall.kernelhound.api.SyscallTarget
+                            .AnyWrite(),
+                        dev.mazewall.kernelhound.api.StackFrameFilter.Matching
+                            .of("test"),
+                    ),
+                ).errno(dev.mazewall.kernelhound.api.FaultErrno.Standard.EIO)
                 .build()
         val faultCoord = dev.mazewall.kernelhound.internal.testing
             .SyscallFaultCoordinator(fault)

@@ -46,6 +46,12 @@ public final class dev/mazewall/kernelhound/api/BarrierTimeoutException : dev/ma
 	public final fun getTimedOut ()Z
 }
 
+public class dev/mazewall/kernelhound/api/BridgeAssertionError : dev/mazewall/kernelhound/api/ProfilerAssertionError {
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
 public abstract interface class dev/mazewall/kernelhound/api/CallAttribution {
 }
 
@@ -100,11 +106,187 @@ public final class dev/mazewall/kernelhound/api/ContentionBudgetSpec$Companion {
 	public final fun builder ()Ldev/mazewall/kernelhound/api/ContentionBudgetSpec$Builder;
 }
 
+public abstract interface class dev/mazewall/kernelhound/api/DescendantPolicy {
+	public static final field Companion Ldev/mazewall/kernelhound/api/DescendantPolicy$Companion;
+	public static fun forbidExec ()Ldev/mazewall/kernelhound/api/DescendantPolicy$ForbidExec;
+	public static fun ignore ()Ldev/mazewall/kernelhound/api/DescendantPolicy$Ignore;
+	public static fun inspect ()Ldev/mazewall/kernelhound/api/DescendantPolicy$InspectDescendants;
+	public static fun inspect (Z)Ldev/mazewall/kernelhound/api/DescendantPolicy$InspectDescendants;
+	public static fun inspect (ZZ)Ldev/mazewall/kernelhound/api/DescendantPolicy$InspectDescendants;
+	public static fun inspect (ZZZ)Ldev/mazewall/kernelhound/api/DescendantPolicy$InspectDescendants;
+}
+
+public final class dev/mazewall/kernelhound/api/DescendantPolicy$Companion {
+	public final fun forbidExec ()Ldev/mazewall/kernelhound/api/DescendantPolicy$ForbidExec;
+	public final fun ignore ()Ldev/mazewall/kernelhound/api/DescendantPolicy$Ignore;
+	public final fun inspect ()Ldev/mazewall/kernelhound/api/DescendantPolicy$InspectDescendants;
+	public final fun inspect (Z)Ldev/mazewall/kernelhound/api/DescendantPolicy$InspectDescendants;
+	public final fun inspect (ZZ)Ldev/mazewall/kernelhound/api/DescendantPolicy$InspectDescendants;
+	public final fun inspect (ZZZ)Ldev/mazewall/kernelhound/api/DescendantPolicy$InspectDescendants;
+	public static synthetic fun inspect$default (Ldev/mazewall/kernelhound/api/DescendantPolicy$Companion;ZZZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/DescendantPolicy$InspectDescendants;
+}
+
+public final class dev/mazewall/kernelhound/api/DescendantPolicy$ForbidExec : dev/mazewall/kernelhound/api/DescendantPolicy {
+	public static final field INSTANCE Ldev/mazewall/kernelhound/api/DescendantPolicy$ForbidExec;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/mazewall/kernelhound/api/DescendantPolicy$Ignore : dev/mazewall/kernelhound/api/DescendantPolicy {
+	public static final field INSTANCE Ldev/mazewall/kernelhound/api/DescendantPolicy$Ignore;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/mazewall/kernelhound/api/DescendantPolicy$InspectDescendants : dev/mazewall/kernelhound/api/DescendantPolicy {
+	public fun <init> ()V
+	public fun <init> (Z)V
+	public fun <init> (ZZ)V
+	public fun <init> (ZZZ)V
+	public synthetic fun <init> (ZZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Z
+	public final fun component2 ()Z
+	public final fun component3 ()Z
+	public final fun copy (ZZZ)Ldev/mazewall/kernelhound/api/DescendantPolicy$InspectDescendants;
+	public static synthetic fun copy$default (Ldev/mazewall/kernelhound/api/DescendantPolicy$InspectDescendants;ZZZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/DescendantPolicy$InspectDescendants;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getForbidLeakedExecFds ()Z
+	public final fun getForbidOrphanedSubprocesses ()Z
+	public final fun getIgnoreSystemRuntimeReads ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class dev/mazewall/kernelhound/api/DescriptorIdentity {
+	public abstract fun getInode ()J
+}
+
+public abstract interface class dev/mazewall/kernelhound/api/DiskPolicy {
+	public static final field Companion Ldev/mazewall/kernelhound/api/DiskPolicy$Companion;
+	public static fun forbidden ()Ldev/mazewall/kernelhound/api/DiskPolicy$Forbidden;
+	public static fun forbidden (Ljava/util/Set;)Ldev/mazewall/kernelhound/api/DiskPolicy$Forbidden;
+	public static fun forbidden (Ljava/util/Set;Ljava/util/Set;)Ldev/mazewall/kernelhound/api/DiskPolicy$Forbidden;
+	public static fun forbidden (Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;)Ldev/mazewall/kernelhound/api/DiskPolicy$Forbidden;
+	public static fun forbidden (Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;Z)Ldev/mazewall/kernelhound/api/DiskPolicy$Forbidden;
+	public static fun forbidden (Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;ZZ)Ldev/mazewall/kernelhound/api/DiskPolicy$Forbidden;
+	public static fun forbidden (Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;ZZZ)Ldev/mazewall/kernelhound/api/DiskPolicy$Forbidden;
+	public static fun forbiddenWithScratch (Ljava/nio/file/Path;)Ldev/mazewall/kernelhound/api/DiskPolicy$Forbidden;
+	public abstract fun getAllowFileBackedMmap ()Z
+	public static fun readOnly ()Ldev/mazewall/kernelhound/api/DiskPolicy$ReadOnly;
+	public static fun readOnly (Ljava/util/Set;)Ldev/mazewall/kernelhound/api/DiskPolicy$ReadOnly;
+	public static fun readOnly (Ljava/util/Set;Z)Ldev/mazewall/kernelhound/api/DiskPolicy$ReadOnly;
+	public static fun unrestricted ()Ldev/mazewall/kernelhound/api/DiskPolicy$Unrestricted;
+	public static fun unrestricted (Z)Ldev/mazewall/kernelhound/api/DiskPolicy$Unrestricted;
+}
+
+public final class dev/mazewall/kernelhound/api/DiskPolicy$Companion {
+	public final fun forbidden ()Ldev/mazewall/kernelhound/api/DiskPolicy$Forbidden;
+	public final fun forbidden (Ljava/util/Set;)Ldev/mazewall/kernelhound/api/DiskPolicy$Forbidden;
+	public final fun forbidden (Ljava/util/Set;Ljava/util/Set;)Ldev/mazewall/kernelhound/api/DiskPolicy$Forbidden;
+	public final fun forbidden (Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;)Ldev/mazewall/kernelhound/api/DiskPolicy$Forbidden;
+	public final fun forbidden (Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;Z)Ldev/mazewall/kernelhound/api/DiskPolicy$Forbidden;
+	public final fun forbidden (Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;ZZ)Ldev/mazewall/kernelhound/api/DiskPolicy$Forbidden;
+	public final fun forbidden (Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;ZZZ)Ldev/mazewall/kernelhound/api/DiskPolicy$Forbidden;
+	public static synthetic fun forbidden$default (Ldev/mazewall/kernelhound/api/DiskPolicy$Companion;Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;ZZZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/DiskPolicy$Forbidden;
+	public final fun forbiddenWithScratch (Ljava/nio/file/Path;)Ldev/mazewall/kernelhound/api/DiskPolicy$Forbidden;
+	public final fun readOnly ()Ldev/mazewall/kernelhound/api/DiskPolicy$ReadOnly;
+	public final fun readOnly (Ljava/util/Set;)Ldev/mazewall/kernelhound/api/DiskPolicy$ReadOnly;
+	public final fun readOnly (Ljava/util/Set;Z)Ldev/mazewall/kernelhound/api/DiskPolicy$ReadOnly;
+	public static synthetic fun readOnly$default (Ldev/mazewall/kernelhound/api/DiskPolicy$Companion;Ljava/util/Set;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/DiskPolicy$ReadOnly;
+	public final fun unrestricted ()Ldev/mazewall/kernelhound/api/DiskPolicy$Unrestricted;
+	public final fun unrestricted (Z)Ldev/mazewall/kernelhound/api/DiskPolicy$Unrestricted;
+	public static synthetic fun unrestricted$default (Ldev/mazewall/kernelhound/api/DiskPolicy$Companion;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/DiskPolicy$Unrestricted;
+}
+
+public final class dev/mazewall/kernelhound/api/DiskPolicy$Forbidden : dev/mazewall/kernelhound/api/DiskPolicy {
+	public fun <init> ()V
+	public fun <init> (Ljava/util/Set;)V
+	public fun <init> (Ljava/util/Set;Ljava/util/Set;)V
+	public fun <init> (Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;)V
+	public fun <init> (Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;Z)V
+	public fun <init> (Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;ZZ)V
+	public fun <init> (Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;ZZZ)V
+	public synthetic fun <init> (Ljava/util/Set;Ljava/util/Set;Ljava/util/Set;ZZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getAllowFileBackedMmap ()Z
+	public final fun getAllowedGrantedDescriptors ()Ljava/util/Set;
+	public final fun getAllowedReadOnlyPathPrefixes ()Ljava/util/Set;
+	public final fun getAllowedReadWritePathPrefixes ()Ljava/util/Set;
+	public final fun getIgnoreClasspathJars ()Z
+	public final fun getIgnoreJdkRuntimeMetadataReads ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/mazewall/kernelhound/api/DiskPolicy$ReadOnly : dev/mazewall/kernelhound/api/DiskPolicy {
+	public fun <init> ()V
+	public fun <init> (Ljava/util/Set;)V
+	public fun <init> (Ljava/util/Set;Z)V
+	public synthetic fun <init> (Ljava/util/Set;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getAllowFileBackedMmap ()Z
+	public final fun getAllowedWritePathPrefixes ()Ljava/util/Set;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/mazewall/kernelhound/api/DiskPolicy$Unrestricted : dev/mazewall/kernelhound/api/DiskPolicy {
+	public fun <init> ()V
+	public fun <init> (Z)V
+	public synthetic fun <init> (ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Z
+	public final fun copy (Z)Ldev/mazewall/kernelhound/api/DiskPolicy$Unrestricted;
+	public static synthetic fun copy$default (Ldev/mazewall/kernelhound/api/DiskPolicy$Unrestricted;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/DiskPolicy$Unrestricted;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getAllowFileBackedMmap ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class dev/mazewall/kernelhound/api/FaultErrno {
+	public static final field Companion Ldev/mazewall/kernelhound/api/FaultErrno$Companion;
+	public abstract fun getCode ()I
+	public abstract fun getDisplayName ()Ljava/lang/String;
+	public static fun of (I)Ldev/mazewall/kernelhound/api/FaultErrno;
+}
+
+public final class dev/mazewall/kernelhound/api/FaultErrno$Companion {
+	public final fun of (I)Ldev/mazewall/kernelhound/api/FaultErrno;
+}
+
+public final class dev/mazewall/kernelhound/api/FaultErrno$Raw : dev/mazewall/kernelhound/api/FaultErrno {
+	public fun <init> (I)V
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getCode ()I
+	public fun getDisplayName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/mazewall/kernelhound/api/FaultErrno$Standard : java/lang/Enum, dev/mazewall/kernelhound/api/FaultErrno {
+	public static final field EACCES Ldev/mazewall/kernelhound/api/FaultErrno$Standard;
+	public static final field EAGAIN Ldev/mazewall/kernelhound/api/FaultErrno$Standard;
+	public static final field EBUSY Ldev/mazewall/kernelhound/api/FaultErrno$Standard;
+	public static final field ECONNREFUSED Ldev/mazewall/kernelhound/api/FaultErrno$Standard;
+	public static final field ECONNRESET Ldev/mazewall/kernelhound/api/FaultErrno$Standard;
+	public static final field EIO Ldev/mazewall/kernelhound/api/FaultErrno$Standard;
+	public static final field EMFILE Ldev/mazewall/kernelhound/api/FaultErrno$Standard;
+	public static final field ENOSPC Ldev/mazewall/kernelhound/api/FaultErrno$Standard;
+	public static final field EPIPE Ldev/mazewall/kernelhound/api/FaultErrno$Standard;
+	public static final field ETIMEDOUT Ldev/mazewall/kernelhound/api/FaultErrno$Standard;
+	public fun getCode ()I
+	public fun getDisplayName ()Ljava/lang/String;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Ldev/mazewall/kernelhound/api/FaultErrno$Standard;
+	public static fun values ()[Ldev/mazewall/kernelhound/api/FaultErrno$Standard;
+}
+
 public final class dev/mazewall/kernelhound/api/FaultInjectionArrival {
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getElapsedMillis ()J
-	public final fun getErrno ()I
-	public final fun getErrnoName ()Ljava/lang/String;
+	public final fun getErrno ()Ldev/mazewall/kernelhound/api/FaultErrno;
 	public final fun getInjectionIndex ()I
 	public final fun getMatchedFrame ()Ljava/lang/String;
 	public final fun getSyscallName ()Ljava/lang/String;
@@ -148,19 +330,6 @@ public final class dev/mazewall/kernelhound/api/FdKind : java/lang/Enum {
 	public static fun values ()[Ldev/mazewall/kernelhound/api/FdKind;
 }
 
-public final class dev/mazewall/kernelhound/api/GrantedDescriptorIdentity {
-	public fun <init> (JJ)V
-	public final fun component1 ()J
-	public final fun component2 ()J
-	public final fun copy (JJ)Ldev/mazewall/kernelhound/api/GrantedDescriptorIdentity;
-	public static synthetic fun copy$default (Ldev/mazewall/kernelhound/api/GrantedDescriptorIdentity;JJILjava/lang/Object;)Ldev/mazewall/kernelhound/api/GrantedDescriptorIdentity;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getDevice ()J
-	public final fun getInode ()J
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
 public abstract interface class dev/mazewall/kernelhound/api/IntThrowingConsumer {
 	public abstract fun accept (I)V
 }
@@ -198,143 +367,57 @@ public final class dev/mazewall/kernelhound/api/IoBoundarySpec {
 	public static final fun clientLifecycle ([I)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public static final fun confinedScratch (Ljava/nio/file/Path;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun getAllowFileBackedMmap ()Z
 	public final fun getAllowIoUring ()Z
-	public final fun getAllowedGrantedDescriptors ()Ljava/util/Set;
-	public final fun getAllowedReadOnlyPathPrefixes ()Ljava/util/Set;
-	public final fun getAllowedReadWritePathPrefixes ()Ljava/util/Set;
 	public final fun getCaptureStackTraces ()Z
-	public final fun getDbPorts ()Ljava/util/Set;
-	public final fun getDbUnixPrefixes ()Ljava/util/Set;
-	public final fun getForbidAccept ()Z
-	public final fun getForbidBindListen ()Z
+	public final fun getDescendantPolicy ()Ldev/mazewall/kernelhound/api/DescendantPolicy;
+	public final fun getDiskPolicy ()Ldev/mazewall/kernelhound/api/DiskPolicy;
 	public final fun getForbidConcurrentFdSharing ()Z
-	public final fun getForbidDatagramSockets ()Z
-	public final fun getForbidDiskIo ()Z
-	public final fun getForbidDiskWritesOnly ()Z
-	public final fun getForbidDnsLookups ()Z
-	public final fun getForbidExternalNetwork ()Z
 	public final fun getForbidFdLeaks ()Z
-	public final fun getForbidLeakedExecFds ()Z
 	public final fun getForbidNativeLibraryLoads ()Z
-	public final fun getForbidNativeThreadLeaks ()Z
-	public final fun getForbidNonDaemonThreadLeaksOnly ()Z
 	public final fun getForbidOrphanedAsyncIo ()Z
-	public final fun getForbidOrphanedSubprocesses ()Z
-	public final fun getForbidProcessExec ()Z
-	public final fun getForbidThreadLeaks ()Z
-	public final fun getForbidUnixDomainSockets ()Z
-	public final fun getIgnoreClasspathJars ()Z
-	public final fun getIgnoreDescendantSystemRuntimeReads ()Z
-	public final fun getIgnoreJdkRuntimeMetadataReads ()Z
-	public final fun getIgnoredLeakedThreadNamePattern ()Ljava/util/regex/Pattern;
-	public final fun getInspectDescendantProcesses ()Z
 	public final fun getMaxActiveDbSockets ()Ljava/lang/Integer;
 	public final fun getMaxDbBytesTransferred ()Ljava/lang/Long;
 	public final fun getMaxDbRoundtrips ()Ljava/lang/Integer;
+	public final fun getNetworkPolicy ()Ldev/mazewall/kernelhound/api/NetworkPolicy;
 	public final fun getOnUnsupportedPlatform ()Ldev/mazewall/kernelhound/api/OnUnsupportedPlatform;
 	public final fun getOrphanWindow ()Ljava/time/Duration;
 	public final fun getScopeName ()Ljava/lang/String;
+	public final fun getThreadLeakPolicy ()Ldev/mazewall/kernelhound/api/ThreadLeakPolicy;
 	public fun hashCode ()I
 	public static final fun pureComputation ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class dev/mazewall/kernelhound/api/IoBoundarySpec$Builder {
-	public final fun allowFileBackedMmap ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun allowFileBackedMmap (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public static synthetic fun allowFileBackedMmap$default (Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun allowGrantedDescriptorIdentities (Ljava/util/Collection;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun allowGrantedRegularFiles (Ljava/util/Collection;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun allowGrantedRegularFiles ([Ljava/nio/file/Path;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun allowIoUring ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun allowIoUring (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public static synthetic fun allowIoUring$default (Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun allowReadOnlyPathPrefixes (Ljava/util/Collection;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun allowReadOnlyPathPrefixes ([Ljava/lang/String;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun allowReadOnlyPaths (Ljava/util/Collection;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun allowReadOnlyPaths ([Ljava/nio/file/Path;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun allowReadWritePathPrefixes (Ljava/util/Collection;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun allowReadWritePathPrefixes ([Ljava/lang/String;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun allowReadWritePaths (Ljava/util/Collection;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun allowReadWritePaths ([Ljava/nio/file/Path;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun build ()Ldev/mazewall/kernelhound/api/IoBoundarySpec;
 	public final fun captureStackTraces ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun captureStackTraces (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public static synthetic fun captureStackTraces$default (Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun dbPorts (Ljava/util/Collection;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun dbPorts ([I)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun dbUnixPrefixes (Ljava/util/Collection;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun forbidAccept ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun forbidAccept (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public static synthetic fun forbidAccept$default (Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun forbidBindListen ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun forbidBindListen (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public static synthetic fun forbidBindListen$default (Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
+	public final fun descendantPolicy (Ldev/mazewall/kernelhound/api/DescendantPolicy;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
+	public final fun diskPolicy (Ldev/mazewall/kernelhound/api/DiskPolicy;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun forbidConcurrentFdSharing ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun forbidConcurrentFdSharing (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public static synthetic fun forbidConcurrentFdSharing$default (Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun forbidDatagramSockets ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun forbidDatagramSockets (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public static synthetic fun forbidDatagramSockets$default (Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun forbidDiskIo ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun forbidDiskIo (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun forbidDiskIo (ZZ)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public static synthetic fun forbidDiskIo$default (Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;ZZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun forbidDiskWritesOnly ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun forbidDiskWritesOnly (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public static synthetic fun forbidDiskWritesOnly$default (Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun forbidDnsLookups ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun forbidDnsLookups (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public static synthetic fun forbidDnsLookups$default (Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun forbidExternalNetwork ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun forbidExternalNetwork (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public static synthetic fun forbidExternalNetwork$default (Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun forbidFdLeaks ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun forbidFdLeaks (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public static synthetic fun forbidFdLeaks$default (Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun forbidLeakedExecFds ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun forbidLeakedExecFds (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public static synthetic fun forbidLeakedExecFds$default (Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun forbidNativeLibraryLoads ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun forbidNativeLibraryLoads (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public static synthetic fun forbidNativeLibraryLoads$default (Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun forbidNativeThreadLeaks ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun forbidNativeThreadLeaks (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public static synthetic fun forbidNativeThreadLeaks$default (Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun forbidOrphanedAsyncIo ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun forbidOrphanedAsyncIo (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public static synthetic fun forbidOrphanedAsyncIo$default (Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun forbidOrphanedSubprocesses ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun forbidOrphanedSubprocesses (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public static synthetic fun forbidOrphanedSubprocesses$default (Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun forbidProcessExec ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun forbidProcessExec (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public static synthetic fun forbidProcessExec$default (Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun forbidThreadLeaks ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun forbidThreadLeaks (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun forbidThreadLeaks (ZZ)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun forbidThreadLeaks (ZZLjava/util/regex/Pattern;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public static synthetic fun forbidThreadLeaks$default (Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;ZZLjava/util/regex/Pattern;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun forbidUnixDomainSockets ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun forbidUnixDomainSockets (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public static synthetic fun forbidUnixDomainSockets$default (Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun ignoreClasspathJars ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun ignoreClasspathJars (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public static synthetic fun ignoreClasspathJars$default (Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun ignoreJdkRuntimeMetadataReads ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun ignoreJdkRuntimeMetadataReads (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public static synthetic fun ignoreJdkRuntimeMetadataReads$default (Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun inspectDescendantProcesses ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun inspectDescendantProcesses (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public final fun inspectDescendantProcesses (ZZ)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
-	public static synthetic fun inspectDescendantProcesses$default (Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;ZZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun maxActiveDbSockets (I)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun maxDbBytesTransferred (J)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun maxDbRoundtrips (I)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
+	public final fun networkPolicy (Ldev/mazewall/kernelhound/api/NetworkPolicy;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun onUnsupportedPlatform (Ldev/mazewall/kernelhound/api/OnUnsupportedPlatform;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun orphanWindow (Ljava/time/Duration;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun scopeName (Ljava/lang/String;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
+	public final fun threadLeakPolicy (Ldev/mazewall/kernelhound/api/ThreadLeakPolicy;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 }
 
 public final class dev/mazewall/kernelhound/api/IoBoundarySpec$Companion {
@@ -350,29 +433,6 @@ public final class dev/mazewall/kernelhound/api/IoUringActivityKind : java/lang/
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Ldev/mazewall/kernelhound/api/IoUringActivityKind;
 	public static fun values ()[Ldev/mazewall/kernelhound/api/IoUringActivityKind;
-}
-
-public final class dev/mazewall/kernelhound/api/KernelFaultErrno : java/lang/Enum {
-	public static final field Companion Ldev/mazewall/kernelhound/api/KernelFaultErrno$Companion;
-	public static final field EACCES Ldev/mazewall/kernelhound/api/KernelFaultErrno;
-	public static final field EAGAIN Ldev/mazewall/kernelhound/api/KernelFaultErrno;
-	public static final field EBUSY Ldev/mazewall/kernelhound/api/KernelFaultErrno;
-	public static final field ECONNREFUSED Ldev/mazewall/kernelhound/api/KernelFaultErrno;
-	public static final field ECONNRESET Ldev/mazewall/kernelhound/api/KernelFaultErrno;
-	public static final field EIO Ldev/mazewall/kernelhound/api/KernelFaultErrno;
-	public static final field EMFILE Ldev/mazewall/kernelhound/api/KernelFaultErrno;
-	public static final field ENOSPC Ldev/mazewall/kernelhound/api/KernelFaultErrno;
-	public static final field EPIPE Ldev/mazewall/kernelhound/api/KernelFaultErrno;
-	public static final field ETIMEDOUT Ldev/mazewall/kernelhound/api/KernelFaultErrno;
-	public static final fun fromErrno (I)Ldev/mazewall/kernelhound/api/KernelFaultErrno;
-	public static fun getEntries ()Lkotlin/enums/EnumEntries;
-	public final fun getErrno ()I
-	public static fun valueOf (Ljava/lang/String;)Ldev/mazewall/kernelhound/api/KernelFaultErrno;
-	public static fun values ()[Ldev/mazewall/kernelhound/api/KernelFaultErrno;
-}
-
-public final class dev/mazewall/kernelhound/api/KernelFaultErrno$Companion {
-	public final fun fromErrno (I)Ldev/mazewall/kernelhound/api/KernelFaultErrno;
 }
 
 public final class dev/mazewall/kernelhound/api/KernelHound {
@@ -391,18 +451,18 @@ public final class dev/mazewall/kernelhound/api/KernelHound {
 	public static final fun enterTask (J)Ljava/lang/AutoCloseable;
 	public static synthetic fun enterTask$default (JILjava/lang/Object;)Ljava/lang/AutoCloseable;
 	public static final fun isUserNotifSupported ()Z
-	public static final fun observeIoBoundary (Ldev/mazewall/kernelhound/api/IoBoundarySpec;Ljava/util/concurrent/Callable;)Ldev/mazewall/kernelhound/api/IoBoundaryReport;
-	public static final fun observeIoBoundaryVoid (Ldev/mazewall/kernelhound/api/IoBoundarySpec;Ldev/mazewall/platform/function/ThrowingRunnable;)Ldev/mazewall/kernelhound/api/IoBoundaryReport;
+	public static final fun observeIoBoundary (Ldev/mazewall/kernelhound/api/IoBoundarySpec;Ldev/mazewall/platform/function/ThrowingRunnable;)Ldev/mazewall/kernelhound/api/IoBoundaryReport;
+	public static final fun observeIoBoundaryValue (Ldev/mazewall/kernelhound/api/IoBoundarySpec;Ljava/util/concurrent/Callable;)Ldev/mazewall/kernelhound/api/IoBoundaryReport;
 	public static final fun resetToIdle ()V
 	public static final fun runInTask (JLdev/mazewall/platform/function/ThrowingRunnable;)V
 	public static final fun runInTask (Ldev/mazewall/platform/function/ThrowingRunnable;)V
 	public static final fun shutdown ()V
-	public static final fun withBarrier (Ldev/mazewall/kernelhound/api/SyscallBarrier;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
-	public static final fun withBarrierControl (Ldev/mazewall/kernelhound/api/SyscallBarrier;Ldev/mazewall/kernelhound/api/BarrierControlCallable;)Ljava/lang/Object;
-	public static final fun withBarrierControlVoid (Ldev/mazewall/kernelhound/api/SyscallBarrier;Ldev/mazewall/kernelhound/api/BarrierControlAction;)V
-	public static final fun withBarrierVoid (Ldev/mazewall/kernelhound/api/SyscallBarrier;Ldev/mazewall/platform/function/ThrowingRunnable;)V
-	public static final fun withFault (Ldev/mazewall/kernelhound/api/SyscallFault;Ljava/util/concurrent/Callable;)Ldev/mazewall/kernelhound/api/FaultInjectionResult;
-	public static final fun withFaultVoid (Ldev/mazewall/kernelhound/api/SyscallFault;Ldev/mazewall/platform/function/ThrowingRunnable;)Ljava/util/List;
+	public static final fun withBarrier (Ldev/mazewall/kernelhound/api/SyscallBarrier;Ldev/mazewall/platform/function/ThrowingRunnable;)V
+	public static final fun withBarrierControl (Ldev/mazewall/kernelhound/api/SyscallBarrier;Ldev/mazewall/kernelhound/api/BarrierControlAction;)V
+	public static final fun withBarrierControlValue (Ldev/mazewall/kernelhound/api/SyscallBarrier;Ldev/mazewall/kernelhound/api/BarrierControlCallable;)Ljava/lang/Object;
+	public static final fun withBarrierValue (Ldev/mazewall/kernelhound/api/SyscallBarrier;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
+	public static final fun withFault (Ldev/mazewall/kernelhound/api/SyscallFault;Ldev/mazewall/platform/function/ThrowingRunnable;)Ljava/util/List;
+	public static final fun withFaultValue (Ldev/mazewall/kernelhound/api/SyscallFault;Ljava/util/concurrent/Callable;)Ldev/mazewall/kernelhound/api/FaultInjectionResult;
 	public static final fun wrap (Ljava/util/concurrent/Executor;)Ljava/util/concurrent/Executor;
 	public static final fun wrap (Ljava/util/concurrent/Executor;J)Ljava/util/concurrent/Executor;
 	public static final fun wrap (Ljava/util/concurrent/ExecutorService;)Ljava/util/concurrent/ExecutorService;
@@ -445,6 +505,91 @@ public final class dev/mazewall/kernelhound/api/MazewallAssertionError : dev/maz
 	public final fun getPrimaryViolation ()Ldev/mazewall/kernelhound/api/KernelViolation;
 	public final fun getScopeName ()Ljava/lang/String;
 	public final fun getViolations ()Ljava/util/List;
+}
+
+public abstract interface class dev/mazewall/kernelhound/api/NetworkPolicy {
+	public static final field Companion Ldev/mazewall/kernelhound/api/NetworkPolicy$Companion;
+	public static fun allowOnlyPorts (Ljava/util/Collection;)Ldev/mazewall/kernelhound/api/NetworkPolicy$Restricted;
+	public static fun allowOnlyPorts ([I)Ldev/mazewall/kernelhound/api/NetworkPolicy$Restricted;
+	public static fun builder ()Ldev/mazewall/kernelhound/api/NetworkPolicy$Builder;
+	public static fun denyAll ()Ldev/mazewall/kernelhound/api/NetworkPolicy$Restricted;
+	public abstract fun getTrackedPorts ()Ljava/util/Set;
+	public abstract fun getTrackedUnixPrefixes ()Ljava/util/Set;
+	public static fun unrestricted ()Ldev/mazewall/kernelhound/api/NetworkPolicy$Unrestricted;
+	public static fun unrestricted (Ljava/util/Set;)Ldev/mazewall/kernelhound/api/NetworkPolicy$Unrestricted;
+	public static fun unrestricted (Ljava/util/Set;Ljava/util/Set;)Ldev/mazewall/kernelhound/api/NetworkPolicy$Unrestricted;
+}
+
+public final class dev/mazewall/kernelhound/api/NetworkPolicy$Builder {
+	public final fun build ()Ldev/mazewall/kernelhound/api/NetworkPolicy$Restricted;
+	public final fun forbidAccept ()Ldev/mazewall/kernelhound/api/NetworkPolicy$Builder;
+	public final fun forbidAccept (Z)Ldev/mazewall/kernelhound/api/NetworkPolicy$Builder;
+	public static synthetic fun forbidAccept$default (Ldev/mazewall/kernelhound/api/NetworkPolicy$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/NetworkPolicy$Builder;
+	public final fun forbidBindListen ()Ldev/mazewall/kernelhound/api/NetworkPolicy$Builder;
+	public final fun forbidBindListen (Z)Ldev/mazewall/kernelhound/api/NetworkPolicy$Builder;
+	public static synthetic fun forbidBindListen$default (Ldev/mazewall/kernelhound/api/NetworkPolicy$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/NetworkPolicy$Builder;
+	public final fun forbidDatagrams ()Ldev/mazewall/kernelhound/api/NetworkPolicy$Builder;
+	public final fun forbidDatagrams (Z)Ldev/mazewall/kernelhound/api/NetworkPolicy$Builder;
+	public static synthetic fun forbidDatagrams$default (Ldev/mazewall/kernelhound/api/NetworkPolicy$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/NetworkPolicy$Builder;
+	public final fun forbidDns ()Ldev/mazewall/kernelhound/api/NetworkPolicy$Builder;
+	public final fun forbidDns (Z)Ldev/mazewall/kernelhound/api/NetworkPolicy$Builder;
+	public static synthetic fun forbidDns$default (Ldev/mazewall/kernelhound/api/NetworkPolicy$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/NetworkPolicy$Builder;
+	public final fun forbidExternalTcp ()Ldev/mazewall/kernelhound/api/NetworkPolicy$Builder;
+	public final fun forbidExternalTcp (Z)Ldev/mazewall/kernelhound/api/NetworkPolicy$Builder;
+	public static synthetic fun forbidExternalTcp$default (Ldev/mazewall/kernelhound/api/NetworkPolicy$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/NetworkPolicy$Builder;
+	public final fun forbidUnixSockets ()Ldev/mazewall/kernelhound/api/NetworkPolicy$Builder;
+	public final fun forbidUnixSockets (Z)Ldev/mazewall/kernelhound/api/NetworkPolicy$Builder;
+	public static synthetic fun forbidUnixSockets$default (Ldev/mazewall/kernelhound/api/NetworkPolicy$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/NetworkPolicy$Builder;
+	public final fun trackedPorts (Ljava/util/Collection;)Ldev/mazewall/kernelhound/api/NetworkPolicy$Builder;
+	public final fun trackedPorts ([I)Ldev/mazewall/kernelhound/api/NetworkPolicy$Builder;
+	public final fun trackedUnixPrefixes (Ljava/util/Collection;)Ldev/mazewall/kernelhound/api/NetworkPolicy$Builder;
+}
+
+public final class dev/mazewall/kernelhound/api/NetworkPolicy$Companion {
+	public final fun allowOnlyPorts (Ljava/util/Collection;)Ldev/mazewall/kernelhound/api/NetworkPolicy$Restricted;
+	public final fun allowOnlyPorts ([I)Ldev/mazewall/kernelhound/api/NetworkPolicy$Restricted;
+	public final fun builder ()Ldev/mazewall/kernelhound/api/NetworkPolicy$Builder;
+	public final fun denyAll ()Ldev/mazewall/kernelhound/api/NetworkPolicy$Restricted;
+	public final fun unrestricted ()Ldev/mazewall/kernelhound/api/NetworkPolicy$Unrestricted;
+	public final fun unrestricted (Ljava/util/Set;)Ldev/mazewall/kernelhound/api/NetworkPolicy$Unrestricted;
+	public final fun unrestricted (Ljava/util/Set;Ljava/util/Set;)Ldev/mazewall/kernelhound/api/NetworkPolicy$Unrestricted;
+	public static synthetic fun unrestricted$default (Ldev/mazewall/kernelhound/api/NetworkPolicy$Companion;Ljava/util/Set;Ljava/util/Set;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/NetworkPolicy$Unrestricted;
+}
+
+public final class dev/mazewall/kernelhound/api/NetworkPolicy$Restricted : dev/mazewall/kernelhound/api/NetworkPolicy {
+	public fun <init> ()V
+	public fun <init> (Ljava/util/Set;)V
+	public fun <init> (Ljava/util/Set;Ljava/util/Set;)V
+	public fun <init> (Ljava/util/Set;Ljava/util/Set;Z)V
+	public fun <init> (Ljava/util/Set;Ljava/util/Set;ZZ)V
+	public fun <init> (Ljava/util/Set;Ljava/util/Set;ZZZ)V
+	public fun <init> (Ljava/util/Set;Ljava/util/Set;ZZZZ)V
+	public fun <init> (Ljava/util/Set;Ljava/util/Set;ZZZZZ)V
+	public fun <init> (Ljava/util/Set;Ljava/util/Set;ZZZZZZ)V
+	public synthetic fun <init> (Ljava/util/Set;Ljava/util/Set;ZZZZZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getForbidAccept ()Z
+	public final fun getForbidBindListen ()Z
+	public final fun getForbidDatagrams ()Z
+	public final fun getForbidDns ()Z
+	public final fun getForbidExternalTcp ()Z
+	public final fun getForbidUnixSockets ()Z
+	public fun getTrackedPorts ()Ljava/util/Set;
+	public fun getTrackedUnixPrefixes ()Ljava/util/Set;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/mazewall/kernelhound/api/NetworkPolicy$Unrestricted : dev/mazewall/kernelhound/api/NetworkPolicy {
+	public fun <init> ()V
+	public fun <init> (Ljava/util/Set;)V
+	public fun <init> (Ljava/util/Set;Ljava/util/Set;)V
+	public synthetic fun <init> (Ljava/util/Set;Ljava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getTrackedPorts ()Ljava/util/Set;
+	public fun getTrackedUnixPrefixes ()Ljava/util/Set;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class dev/mazewall/kernelhound/api/NonBlockingSpec {
@@ -534,59 +679,25 @@ public final class dev/mazewall/kernelhound/api/OnUnsupportedPlatform : java/lan
 	public static fun values ()[Ldev/mazewall/kernelhound/api/OnUnsupportedPlatform;
 }
 
-public final class dev/mazewall/kernelhound/api/PortalKernelHound {
-	public static final field INSTANCE Ldev/mazewall/kernelhound/api/PortalKernelHound;
-	public static final fun assertTwoDomainIoBoundary (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ldev/mazewall/kernelhound/api/IoBoundarySpec;Ljava/util/Collection;Ljava/nio/file/Path;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
-	public static final fun assertTwoDomainIoBoundary (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ldev/mazewall/kernelhound/api/IoBoundarySpec;Ljava/util/Collection;Ljava/nio/file/Path;ZLjava/util/concurrent/Callable;)Ljava/lang/Object;
-	public static final fun assertTwoDomainIoBoundary (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ldev/mazewall/kernelhound/api/IoBoundarySpec;Ljava/util/Collection;Ljava/nio/file/Path;ZLjava/util/function/Consumer;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
-	public static final fun assertTwoDomainIoBoundary (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ldev/mazewall/kernelhound/api/IoBoundarySpec;Ljava/util/Collection;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
-	public static final fun assertTwoDomainIoBoundary (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ldev/mazewall/kernelhound/api/IoBoundarySpec;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
-	public static synthetic fun assertTwoDomainIoBoundary$default (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ldev/mazewall/kernelhound/api/IoBoundarySpec;Ljava/util/Collection;Ljava/nio/file/Path;ZLjava/util/function/Consumer;Ljava/util/concurrent/Callable;ILjava/lang/Object;)Ljava/lang/Object;
-	public static final fun assertTwoDomainIoBoundaryVoid (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ldev/mazewall/kernelhound/api/IoBoundarySpec;Ldev/mazewall/platform/function/ThrowingRunnable;)V
-	public static final fun assertTwoDomainIoBoundaryVoid (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ldev/mazewall/kernelhound/api/IoBoundarySpec;Ljava/util/Collection;Ldev/mazewall/platform/function/ThrowingRunnable;)V
-	public static final fun assertTwoDomainIoBoundaryVoid (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ldev/mazewall/kernelhound/api/IoBoundarySpec;Ljava/util/Collection;Ljava/nio/file/Path;Ldev/mazewall/platform/function/ThrowingRunnable;)V
-	public static final fun assertTwoDomainIoBoundaryVoid (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ldev/mazewall/kernelhound/api/IoBoundarySpec;Ljava/util/Collection;Ljava/nio/file/Path;ZLdev/mazewall/platform/function/ThrowingRunnable;)V
-	public static final fun assertTwoDomainIoBoundaryVoid (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ldev/mazewall/kernelhound/api/IoBoundarySpec;Ljava/util/Collection;Ljava/nio/file/Path;ZLjava/util/function/Consumer;Ldev/mazewall/platform/function/ThrowingRunnable;)V
-	public static synthetic fun assertTwoDomainIoBoundaryVoid$default (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ldev/mazewall/kernelhound/api/IoBoundarySpec;Ljava/util/Collection;Ljava/nio/file/Path;ZLjava/util/function/Consumer;Ldev/mazewall/platform/function/ThrowingRunnable;ILjava/lang/Object;)V
-	public static final fun assertWorkerIoBoundary (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ljava/util/Collection;Ljava/nio/file/Path;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
-	public static final fun assertWorkerIoBoundary (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ljava/util/Collection;Ljava/nio/file/Path;Ljava/util/function/Consumer;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
-	public static final fun assertWorkerIoBoundary (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ljava/util/Collection;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
-	public static final fun assertWorkerIoBoundary (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
-	public static synthetic fun assertWorkerIoBoundary$default (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ljava/util/Collection;Ljava/nio/file/Path;Ljava/util/function/Consumer;Ljava/util/concurrent/Callable;ILjava/lang/Object;)Ljava/lang/Object;
-	public static final fun descriptorIdentity (Ldev/mazewall/portal/Capability$ReadFd;)Ldev/mazewall/kernelhound/api/GrantedDescriptorIdentity;
-	public static final fun workerBoundarySpec ()Ldev/mazewall/kernelhound/api/IoBoundarySpec;
-	public static final fun workerBoundarySpec (Ljava/util/Collection;)Ldev/mazewall/kernelhound/api/IoBoundarySpec;
-	public static final fun workerBoundarySpec (Ljava/util/Collection;Ljava/nio/file/Path;)Ldev/mazewall/kernelhound/api/IoBoundarySpec;
-	public static final fun workerBoundarySpec (Ljava/util/Collection;Ljava/nio/file/Path;Ljava/util/function/Consumer;)Ldev/mazewall/kernelhound/api/IoBoundarySpec;
-	public static synthetic fun workerBoundarySpec$default (Ljava/util/Collection;Ljava/nio/file/Path;Ljava/util/function/Consumer;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec;
-	public static final fun wrapCallback (Ljava/lang/Class;Ljava/lang/Object;)Ljava/lang/Object;
-}
-
 public abstract class dev/mazewall/kernelhound/api/ProfilerAssertionError : java/lang/AssertionError {
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 }
 
-public final class dev/mazewall/kernelhound/api/SbobAssertionError : dev/mazewall/kernelhound/api/ProfilerAssertionError {
-	public fun <init> (Ljava/lang/String;)V
-}
-
-public final class dev/mazewall/kernelhound/api/SbobCapturedExecution {
-	public fun <init> (Ljava/lang/Object;ZLjava/util/List;Ljava/lang/String;Ldev/mazewall/sbob/core/SinkSiteReconciliationReport;)V
-	public final fun component1 ()Ljava/lang/Object;
-	public final fun component2 ()Z
-	public final fun component3 ()Ljava/util/List;
-	public final fun component4 ()Ljava/lang/String;
-	public final fun component5 ()Ldev/mazewall/sbob/core/SinkSiteReconciliationReport;
-	public final fun copy (Ljava/lang/Object;ZLjava/util/List;Ljava/lang/String;Ldev/mazewall/sbob/core/SinkSiteReconciliationReport;)Ldev/mazewall/kernelhound/api/SbobCapturedExecution;
-	public static synthetic fun copy$default (Ldev/mazewall/kernelhound/api/SbobCapturedExecution;Ljava/lang/Object;ZLjava/util/List;Ljava/lang/String;Ldev/mazewall/sbob/core/SinkSiteReconciliationReport;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SbobCapturedExecution;
+public final class dev/mazewall/kernelhound/api/RegularFileIdentity : dev/mazewall/kernelhound/api/DescriptorIdentity {
+	public fun <init> (JJ)V
+	public final fun component1 ()J
+	public final fun component2 ()J
+	public final fun copy (JJ)Ldev/mazewall/kernelhound/api/RegularFileIdentity;
+	public static synthetic fun copy$default (Ldev/mazewall/kernelhound/api/RegularFileIdentity;JJILjava/lang/Object;)Ldev/mazewall/kernelhound/api/RegularFileIdentity;
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun getObservations ()Ljava/util/List;
-	public final fun getProfileDocumentJson ()Ljava/lang/String;
-	public final fun getReconciliationReport ()Ldev/mazewall/sbob/core/SinkSiteReconciliationReport;
-	public final fun getSkipped ()Z
-	public final fun getValue ()Ljava/lang/Object;
+	public final fun getDevice ()J
+	public fun getInode ()J
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/mazewall/kernelhound/api/SbobAssertionError : dev/mazewall/kernelhound/api/ProfilerAssertionError {
+	public fun <init> (Ljava/lang/String;)V
 }
 
 public abstract interface class dev/mazewall/kernelhound/api/SbobEffect {
@@ -618,37 +729,6 @@ public final class dev/mazewall/kernelhound/api/SbobEffect$VanishedSocket : dev/
 	public final fun getSocketKey ()Ldev/mazewall/kernelhound/api/SocketIdentity;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
-}
-
-public final class dev/mazewall/kernelhound/api/SbobEscapeAssertionError : java/lang/AssertionError {
-	public fun <init> (Ljava/lang/String;Ldev/mazewall/sbob/core/SinkSiteReconciliationReport;)V
-	public final fun getReport ()Ldev/mazewall/sbob/core/SinkSiteReconciliationReport;
-}
-
-public final class dev/mazewall/kernelhound/api/SbobKernelHound {
-	public static final field INSTANCE Ldev/mazewall/kernelhound/api/SbobKernelHound;
-	public static final fun assertAllowedEffects (Ljava/util/Set;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
-	public static final fun assertLibraryManifest (Ldev/mazewall/sbob/schema/SbobLibraryManifest;Ljava/lang/String;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
-	public static final fun assertLibraryManifest (Ldev/mazewall/sbob/schema/SbobLibraryManifest;Ljava/lang/String;ZLjava/util/concurrent/Callable;)Ljava/lang/Object;
-	public static final fun assertLibraryManifest (Ldev/mazewall/sbob/schema/SbobLibraryManifest;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
-	public static synthetic fun assertLibraryManifest$default (Ldev/mazewall/sbob/schema/SbobLibraryManifest;Ljava/lang/String;ZLjava/util/concurrent/Callable;ILjava/lang/Object;)Ljava/lang/Object;
-	public static final fun captureAndReconcile (Ldev/mazewall/sbob/core/SinkSiteManifest;Ldev/mazewall/kernelhound/api/IoBoundarySpec;Ljava/util/concurrent/Callable;)Ldev/mazewall/kernelhound/api/SbobCapturedExecution;
-	public static final fun captureAndReconcile (Ldev/mazewall/sbob/core/SinkSiteManifest;Ldev/mazewall/kernelhound/api/IoBoundarySpec;ZDLjava/util/concurrent/Callable;)Ldev/mazewall/kernelhound/api/SbobCapturedExecution;
-	public static final fun captureAndReconcile (Ldev/mazewall/sbob/core/SinkSiteManifest;Ldev/mazewall/kernelhound/api/IoBoundarySpec;ZLjava/util/concurrent/Callable;)Ldev/mazewall/kernelhound/api/SbobCapturedExecution;
-	public static final fun captureAndReconcile (Ldev/mazewall/sbob/core/SinkSiteManifest;Ljava/util/concurrent/Callable;)Ldev/mazewall/kernelhound/api/SbobCapturedExecution;
-	public static synthetic fun captureAndReconcile$default (Ldev/mazewall/sbob/core/SinkSiteManifest;Ldev/mazewall/kernelhound/api/IoBoundarySpec;ZDLjava/util/concurrent/Callable;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SbobCapturedExecution;
-	public static final fun specFromAllowedEffects (Ljava/util/Set;)Ldev/mazewall/kernelhound/api/IoBoundarySpec;
-	public static final fun specFromAllowedEffects (Ljava/util/Set;Ljava/util/function/Consumer;)Ldev/mazewall/kernelhound/api/IoBoundarySpec;
-	public static synthetic fun specFromAllowedEffects$default (Ljava/util/Set;Ljava/util/function/Consumer;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec;
-	public static final fun specFromLibraryManifest (Ldev/mazewall/sbob/schema/SbobLibraryManifest;)Ldev/mazewall/kernelhound/api/IoBoundarySpec;
-	public static final fun specFromLibraryManifest (Ldev/mazewall/sbob/schema/SbobLibraryManifest;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/IoBoundarySpec;
-	public static final fun specFromLibraryManifest (Ldev/mazewall/sbob/schema/SbobLibraryManifest;Ljava/lang/String;Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec;
-	public static final fun specFromLibraryManifest (Ldev/mazewall/sbob/schema/SbobLibraryManifest;Ljava/lang/String;ZLjava/util/function/Consumer;)Ldev/mazewall/kernelhound/api/IoBoundarySpec;
-	public static synthetic fun specFromLibraryManifest$default (Ldev/mazewall/sbob/schema/SbobLibraryManifest;Ljava/lang/String;ZLjava/util/function/Consumer;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec;
-	public static final fun specFromXrayReadiness (Ldev/mazewall/sbob/core/XrayEnforcementReadiness;)Ldev/mazewall/kernelhound/api/IoBoundarySpec;
-	public static final fun specFromXrayReadiness (Ldev/mazewall/sbob/core/XrayEnforcementReadiness;Ldev/mazewall/sbob/core/ControlReadinessTier;)Ldev/mazewall/kernelhound/api/IoBoundarySpec;
-	public static final fun specFromXrayReadiness (Ldev/mazewall/sbob/core/XrayEnforcementReadiness;Ldev/mazewall/sbob/core/ControlReadinessTier;Ljava/util/function/Consumer;)Ldev/mazewall/kernelhound/api/IoBoundarySpec;
-	public static synthetic fun specFromXrayReadiness$default (Ldev/mazewall/sbob/core/XrayEnforcementReadiness;Ldev/mazewall/sbob/core/ControlReadinessTier;Ljava/util/function/Consumer;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec;
 }
 
 public abstract interface class dev/mazewall/kernelhound/api/ScopeHandle : java/lang/AutoCloseable {
@@ -730,12 +810,57 @@ public final class dev/mazewall/kernelhound/api/ScopedProfiler {
 	public static synthetic fun isSupported$default (Ldev/mazewall/kernelhound/api/ScopeOptions;ILjava/lang/Object;)Z
 }
 
-public final class dev/mazewall/kernelhound/api/SocketIdentity {
+public final class dev/mazewall/kernelhound/api/SocketIdentity : dev/mazewall/kernelhound/api/DescriptorIdentity {
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun getInode ()J
+	public fun getInode ()J
 	public final fun getSoCookie ()J
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class dev/mazewall/kernelhound/api/StackFrameFilter {
+	public abstract fun describe ()Ljava/lang/String;
+	public abstract fun findMatchingFrame (Ljava/util/List;)Ljava/lang/StackTraceElement;
+}
+
+public final class dev/mazewall/kernelhound/api/StackFrameFilter$AnyFrame : dev/mazewall/kernelhound/api/StackFrameFilter {
+	public static final field INSTANCE Ldev/mazewall/kernelhound/api/StackFrameFilter$AnyFrame;
+	public fun describe ()Ljava/lang/String;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun findMatchingFrame (Ljava/util/List;)Ljava/lang/StackTraceElement;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/mazewall/kernelhound/api/StackFrameFilter$Matching : dev/mazewall/kernelhound/api/StackFrameFilter {
+	public static final field Companion Ldev/mazewall/kernelhound/api/StackFrameFilter$Matching$Companion;
+	public fun <init> (Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/StackFrameFilter$Matching;
+	public static synthetic fun copy$default (Ldev/mazewall/kernelhound/api/StackFrameFilter$Matching;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/StackFrameFilter$Matching;
+	public fun describe ()Ljava/lang/String;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun findMatchingFrame (Ljava/util/List;)Ljava/lang/StackTraceElement;
+	public final fun getClassNamePrefix ()Ljava/lang/String;
+	public final fun getMethodName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public static final fun of (Ljava/lang/Class;)Ldev/mazewall/kernelhound/api/StackFrameFilter$Matching;
+	public static final fun of (Ljava/lang/Class;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/StackFrameFilter$Matching;
+	public static final fun of (Ljava/lang/String;)Ldev/mazewall/kernelhound/api/StackFrameFilter$Matching;
+	public static final fun of (Ljava/lang/String;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/StackFrameFilter$Matching;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/mazewall/kernelhound/api/StackFrameFilter$Matching$Companion {
+	public final fun of (Ljava/lang/Class;)Ldev/mazewall/kernelhound/api/StackFrameFilter$Matching;
+	public final fun of (Ljava/lang/Class;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/StackFrameFilter$Matching;
+	public final fun of (Ljava/lang/String;)Ldev/mazewall/kernelhound/api/StackFrameFilter$Matching;
+	public final fun of (Ljava/lang/String;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/StackFrameFilter$Matching;
+	public static synthetic fun of$default (Ldev/mazewall/kernelhound/api/StackFrameFilter$Matching$Companion;Ljava/lang/Class;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/StackFrameFilter$Matching;
+	public static synthetic fun of$default (Ldev/mazewall/kernelhound/api/StackFrameFilter$Matching$Companion;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/StackFrameFilter$Matching;
 }
 
 public final class dev/mazewall/kernelhound/api/SyscallBarrier {
@@ -770,8 +895,7 @@ public final class dev/mazewall/kernelhound/api/SyscallFault {
 	public static final field Companion Ldev/mazewall/kernelhound/api/SyscallFault$Companion;
 	public static final fun builder ()Ldev/mazewall/kernelhound/api/SyscallFault$Builder;
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun getErrno ()I
-	public final fun getErrnoName ()Ljava/lang/String;
+	public final fun getErrno ()Ldev/mazewall/kernelhound/api/FaultErrno;
 	public final fun getIgnoreJvmAndClasspathReads ()Z
 	public final fun getMatcher ()Ldev/mazewall/kernelhound/api/SyscallMatcher;
 	public final fun getMaxInjections ()I
@@ -785,7 +909,7 @@ public final class dev/mazewall/kernelhound/api/SyscallFault {
 
 public final class dev/mazewall/kernelhound/api/SyscallFault$Builder {
 	public final fun build ()Ldev/mazewall/kernelhound/api/SyscallFault;
-	public final fun errno (Ldev/mazewall/kernelhound/api/KernelFaultErrno;)Ldev/mazewall/kernelhound/api/SyscallFault$Builder;
+	public final fun errno (Ldev/mazewall/kernelhound/api/FaultErrno;)Ldev/mazewall/kernelhound/api/SyscallFault$Builder;
 	public final fun ignoreJvmAndClasspathReads ()Ldev/mazewall/kernelhound/api/SyscallFault$Builder;
 	public final fun ignoreJvmAndClasspathReads (Z)Ldev/mazewall/kernelhound/api/SyscallFault$Builder;
 	public static synthetic fun ignoreJvmAndClasspathReads$default (Ldev/mazewall/kernelhound/api/SyscallFault$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallFault$Builder;
@@ -795,7 +919,6 @@ public final class dev/mazewall/kernelhound/api/SyscallFault$Builder {
 	public final fun matcher (Ldev/mazewall/kernelhound/api/SyscallMatcher;)Ldev/mazewall/kernelhound/api/SyscallFault$Builder;
 	public final fun maxInjections (I)Ldev/mazewall/kernelhound/api/SyscallFault$Builder;
 	public final fun onUnsupportedPlatform (Ldev/mazewall/kernelhound/api/OnUnsupportedPlatform;)Ldev/mazewall/kernelhound/api/SyscallFault$Builder;
-	public final fun rawPositiveErrno (I)Ldev/mazewall/kernelhound/api/SyscallFault$Builder;
 	public final fun requireMatched ()Ldev/mazewall/kernelhound/api/SyscallFault$Builder;
 	public final fun requireMatched (Z)Ldev/mazewall/kernelhound/api/SyscallFault$Builder;
 	public static synthetic fun requireMatched$default (Ldev/mazewall/kernelhound/api/SyscallFault$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallFault$Builder;
@@ -817,79 +940,248 @@ public final class dev/mazewall/kernelhound/api/SyscallMatchContext {
 }
 
 public abstract interface class dev/mazewall/kernelhound/api/SyscallMatcher {
+	public static final field Companion Ldev/mazewall/kernelhound/api/SyscallMatcher$Companion;
+	public static fun custom (Ljava/lang/String;Ljava/util/function/Predicate;)Ldev/mazewall/kernelhound/api/SyscallMatcher$Custom;
+	public abstract fun describeForDiagnostics ()Ljava/lang/String;
+	public abstract fun matches (Ldev/mazewall/kernelhound/api/SyscallMatchContext;)Z
+	public static fun on (Ldev/mazewall/kernelhound/api/SyscallTarget;)Ldev/mazewall/kernelhound/api/SyscallMatcher$Targeted;
+	public static fun on (Ldev/mazewall/kernelhound/api/SyscallTarget;Ldev/mazewall/kernelhound/api/StackFrameFilter;)Ldev/mazewall/kernelhound/api/SyscallMatcher$Targeted;
+}
+
+public final class dev/mazewall/kernelhound/api/SyscallMatcher$Companion {
+	public final fun custom (Ljava/lang/String;Ljava/util/function/Predicate;)Ldev/mazewall/kernelhound/api/SyscallMatcher$Custom;
+	public final fun on (Ldev/mazewall/kernelhound/api/SyscallTarget;)Ldev/mazewall/kernelhound/api/SyscallMatcher$Targeted;
+	public final fun on (Ldev/mazewall/kernelhound/api/SyscallTarget;Ldev/mazewall/kernelhound/api/StackFrameFilter;)Ldev/mazewall/kernelhound/api/SyscallMatcher$Targeted;
+	public static synthetic fun on$default (Ldev/mazewall/kernelhound/api/SyscallMatcher$Companion;Ldev/mazewall/kernelhound/api/SyscallTarget;Ldev/mazewall/kernelhound/api/StackFrameFilter;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher$Targeted;
+}
+
+public final class dev/mazewall/kernelhound/api/SyscallMatcher$Custom : dev/mazewall/kernelhound/api/SyscallMatcher {
+	public fun <init> (Ljava/lang/String;Ljava/util/function/Predicate;)V
+	public fun describeForDiagnostics ()Ljava/lang/String;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDescription ()Ljava/lang/String;
+	public final fun getPredicate ()Ljava/util/function/Predicate;
+	public fun hashCode ()I
+	public fun matches (Ldev/mazewall/kernelhound/api/SyscallMatchContext;)Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/mazewall/kernelhound/api/SyscallMatcher$Targeted : dev/mazewall/kernelhound/api/SyscallMatcher {
+	public fun <init> (Ldev/mazewall/kernelhound/api/SyscallTarget;)V
+	public fun <init> (Ldev/mazewall/kernelhound/api/SyscallTarget;Ldev/mazewall/kernelhound/api/StackFrameFilter;)V
+	public synthetic fun <init> (Ldev/mazewall/kernelhound/api/SyscallTarget;Ldev/mazewall/kernelhound/api/StackFrameFilter;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ldev/mazewall/kernelhound/api/SyscallTarget;
+	public final fun component2 ()Ldev/mazewall/kernelhound/api/StackFrameFilter;
+	public final fun copy (Ldev/mazewall/kernelhound/api/SyscallTarget;Ldev/mazewall/kernelhound/api/StackFrameFilter;)Ldev/mazewall/kernelhound/api/SyscallMatcher$Targeted;
+	public static synthetic fun copy$default (Ldev/mazewall/kernelhound/api/SyscallMatcher$Targeted;Ldev/mazewall/kernelhound/api/SyscallTarget;Ldev/mazewall/kernelhound/api/StackFrameFilter;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher$Targeted;
+	public fun describeForDiagnostics ()Ljava/lang/String;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getStackFilter ()Ldev/mazewall/kernelhound/api/StackFrameFilter;
+	public final fun getTarget ()Ldev/mazewall/kernelhound/api/SyscallTarget;
+	public fun hashCode ()I
+	public fun matches (Ldev/mazewall/kernelhound/api/SyscallMatchContext;)Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class dev/mazewall/kernelhound/api/SyscallTarget {
+	public abstract fun describe ()Ljava/lang/String;
 	public abstract fun matches (Ldev/mazewall/kernelhound/api/SyscallMatchContext;)Z
 }
 
-public final class dev/mazewall/kernelhound/api/SyscallMatchers {
-	public static final field INSTANCE Ldev/mazewall/kernelhound/api/SyscallMatchers;
-	public static final fun connectFromStack (Ljava/lang/Class;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun connectFromStack (Ljava/lang/Class;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun connectFromStack (Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Integer;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun connectFromStack (Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun connectFromStack (Ljava/lang/String;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun connectFromStack (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static synthetic fun connectFromStack$default (Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Integer;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static synthetic fun connectFromStack$default (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun connectToPort (I)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun fileWriteFromStack (Ljava/lang/Class;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun fileWriteFromStack (Ljava/lang/Class;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun fileWriteFromStack (Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun fileWriteFromStack (Ljava/lang/String;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static synthetic fun fileWriteFromStack$default (Ljava/lang/Class;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static synthetic fun fileWriteFromStack$default (Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun fileWritePathContaining (Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun fsyncFromStack (Ljava/lang/Class;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun fsyncFromStack (Ljava/lang/Class;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun fsyncFromStack (Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun fsyncFromStack (Ljava/lang/String;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static synthetic fun fsyncFromStack$default (Ljava/lang/Class;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static synthetic fun fsyncFromStack$default (Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun nonStdioWriteFromStack (Ljava/lang/Class;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun nonStdioWriteFromStack (Ljava/lang/Class;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun nonStdioWriteFromStack (Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun nonStdioWriteFromStack (Ljava/lang/String;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static synthetic fun nonStdioWriteFromStack$default (Ljava/lang/Class;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static synthetic fun nonStdioWriteFromStack$default (Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun openFromStack (Ljava/lang/Class;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun openFromStack (Ljava/lang/Class;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun openFromStack (Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun openFromStack (Ljava/lang/String;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static synthetic fun openFromStack$default (Ljava/lang/Class;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static synthetic fun openFromStack$default (Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun renameFromStack (Ljava/lang/Class;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun renameFromStack (Ljava/lang/Class;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun renameFromStack (Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun renameFromStack (Ljava/lang/String;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static synthetic fun renameFromStack$default (Ljava/lang/Class;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static synthetic fun renameFromStack$default (Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun socketReadFromStack (ILjava/lang/Class;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun socketReadFromStack (ILjava/lang/Class;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun socketReadFromStack (ILjava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun socketReadFromStack (ILjava/lang/String;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun socketReadFromStack (Ljava/lang/Class;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun socketReadFromStack (Ljava/lang/Class;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun socketReadFromStack (Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun socketReadFromStack (Ljava/lang/String;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static synthetic fun socketReadFromStack$default (ILjava/lang/Class;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static synthetic fun socketReadFromStack$default (ILjava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static synthetic fun socketReadFromStack$default (Ljava/lang/Class;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static synthetic fun socketReadFromStack$default (Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun socketWriteContaining (ILjava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun socketWriteFromStack (ILjava/lang/Class;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun socketWriteFromStack (ILjava/lang/Class;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun socketWriteFromStack (ILjava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun socketWriteFromStack (ILjava/lang/String;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static synthetic fun socketWriteFromStack$default (ILjava/lang/Class;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static synthetic fun socketWriteFromStack$default (ILjava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun socketWriteToPort (I)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun stackFrameMatching (Ljava/lang/Class;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun stackFrameMatching (Ljava/lang/String;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun writeFromStack (Ljava/lang/Class;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun writeFromStack (Ljava/lang/Class;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun writeFromStack (Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static final fun writeFromStack (Ljava/lang/String;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static synthetic fun writeFromStack$default (Ljava/lang/Class;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
-	public static synthetic fun writeFromStack$default (Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallMatcher;
+public final class dev/mazewall/kernelhound/api/SyscallTarget$AnyTrapped : dev/mazewall/kernelhound/api/SyscallTarget {
+	public static final field INSTANCE Ldev/mazewall/kernelhound/api/SyscallTarget$AnyTrapped;
+	public fun describe ()Ljava/lang/String;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun matches (Ldev/mazewall/kernelhound/api/SyscallMatchContext;)Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/mazewall/kernelhound/api/SyscallTarget$AnyWrite : dev/mazewall/kernelhound/api/SyscallTarget {
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Z)V
+	public synthetic fun <init> (Ljava/lang/String;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Z
+	public final fun copy (Ljava/lang/String;Z)Ldev/mazewall/kernelhound/api/SyscallTarget$AnyWrite;
+	public static synthetic fun copy$default (Ldev/mazewall/kernelhound/api/SyscallTarget$AnyWrite;Ljava/lang/String;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallTarget$AnyWrite;
+	public fun describe ()Ljava/lang/String;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getNonStdioOnly ()Z
+	public final fun getPayloadSubstring ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun matches (Ldev/mazewall/kernelhound/api/SyscallMatchContext;)Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/mazewall/kernelhound/api/SyscallTarget$Connect : dev/mazewall/kernelhound/api/SyscallTarget {
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/Integer;)V
+	public synthetic fun <init> (Ljava/lang/Integer;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/Integer;
+	public final fun copy (Ljava/lang/Integer;)Ldev/mazewall/kernelhound/api/SyscallTarget$Connect;
+	public static synthetic fun copy$default (Ldev/mazewall/kernelhound/api/SyscallTarget$Connect;Ljava/lang/Integer;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallTarget$Connect;
+	public fun describe ()Ljava/lang/String;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPort ()Ljava/lang/Integer;
+	public fun hashCode ()I
+	public fun matches (Ldev/mazewall/kernelhound/api/SyscallMatchContext;)Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/mazewall/kernelhound/api/SyscallTarget$FileRead : dev/mazewall/kernelhound/api/SyscallTarget {
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallTarget$FileRead;
+	public static synthetic fun copy$default (Ldev/mazewall/kernelhound/api/SyscallTarget$FileRead;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallTarget$FileRead;
+	public fun describe ()Ljava/lang/String;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPathSubstring ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun matches (Ldev/mazewall/kernelhound/api/SyscallMatchContext;)Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/mazewall/kernelhound/api/SyscallTarget$FileWrite : dev/mazewall/kernelhound/api/SyscallTarget {
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallTarget$FileWrite;
+	public static synthetic fun copy$default (Ldev/mazewall/kernelhound/api/SyscallTarget$FileWrite;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallTarget$FileWrite;
+	public fun describe ()Ljava/lang/String;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPathSubstring ()Ljava/lang/String;
+	public final fun getPayloadSubstring ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun matches (Ldev/mazewall/kernelhound/api/SyscallMatchContext;)Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/mazewall/kernelhound/api/SyscallTarget$Fsync : dev/mazewall/kernelhound/api/SyscallTarget {
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallTarget$Fsync;
+	public static synthetic fun copy$default (Ldev/mazewall/kernelhound/api/SyscallTarget$Fsync;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallTarget$Fsync;
+	public fun describe ()Ljava/lang/String;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPathSubstring ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun matches (Ldev/mazewall/kernelhound/api/SyscallMatchContext;)Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/mazewall/kernelhound/api/SyscallTarget$Open : dev/mazewall/kernelhound/api/SyscallTarget {
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallTarget$Open;
+	public static synthetic fun copy$default (Ldev/mazewall/kernelhound/api/SyscallTarget$Open;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallTarget$Open;
+	public fun describe ()Ljava/lang/String;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPathSubstring ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun matches (Ldev/mazewall/kernelhound/api/SyscallMatchContext;)Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/mazewall/kernelhound/api/SyscallTarget$Rename : dev/mazewall/kernelhound/api/SyscallTarget {
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallTarget$Rename;
+	public static synthetic fun copy$default (Ldev/mazewall/kernelhound/api/SyscallTarget$Rename;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallTarget$Rename;
+	public fun describe ()Ljava/lang/String;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPathSubstring ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun matches (Ldev/mazewall/kernelhound/api/SyscallMatchContext;)Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/mazewall/kernelhound/api/SyscallTarget$SocketRead : dev/mazewall/kernelhound/api/SyscallTarget {
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/Integer;)V
+	public synthetic fun <init> (Ljava/lang/Integer;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/Integer;
+	public final fun copy (Ljava/lang/Integer;)Ldev/mazewall/kernelhound/api/SyscallTarget$SocketRead;
+	public static synthetic fun copy$default (Ldev/mazewall/kernelhound/api/SyscallTarget$SocketRead;Ljava/lang/Integer;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallTarget$SocketRead;
+	public fun describe ()Ljava/lang/String;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPort ()Ljava/lang/Integer;
+	public fun hashCode ()I
+	public fun matches (Ldev/mazewall/kernelhound/api/SyscallMatchContext;)Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/mazewall/kernelhound/api/SyscallTarget$SocketWrite : dev/mazewall/kernelhound/api/SyscallTarget {
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/Integer;)V
+	public fun <init> (Ljava/lang/Integer;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/Integer;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/Integer;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/Integer;Ljava/lang/String;)Ldev/mazewall/kernelhound/api/SyscallTarget$SocketWrite;
+	public static synthetic fun copy$default (Ldev/mazewall/kernelhound/api/SyscallTarget$SocketWrite;Ljava/lang/Integer;Ljava/lang/String;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/SyscallTarget$SocketWrite;
+	public fun describe ()Ljava/lang/String;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPayloadSubstring ()Ljava/lang/String;
+	public final fun getPort ()Ljava/lang/Integer;
+	public fun hashCode ()I
+	public fun matches (Ldev/mazewall/kernelhound/api/SyscallMatchContext;)Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class dev/mazewall/kernelhound/api/ThreadLeakPolicy {
+	public static final field Companion Ldev/mazewall/kernelhound/api/ThreadLeakPolicy$Companion;
+	public static fun forbidAll ()Ldev/mazewall/kernelhound/api/ThreadLeakPolicy$Forbid;
+	public static fun forbidNative ()Ldev/mazewall/kernelhound/api/ThreadLeakPolicy$Forbid;
+	public static fun forbidPlatform ()Ldev/mazewall/kernelhound/api/ThreadLeakPolicy$Forbid;
+	public static fun forbidPlatform (Z)Ldev/mazewall/kernelhound/api/ThreadLeakPolicy$Forbid;
+	public static fun forbidPlatform (ZLjava/util/regex/Pattern;)Ldev/mazewall/kernelhound/api/ThreadLeakPolicy$Forbid;
+	public static fun ignore ()Ldev/mazewall/kernelhound/api/ThreadLeakPolicy$Ignore;
+}
+
+public final class dev/mazewall/kernelhound/api/ThreadLeakPolicy$Companion {
+	public final fun forbidAll ()Ldev/mazewall/kernelhound/api/ThreadLeakPolicy$Forbid;
+	public final fun forbidNative ()Ldev/mazewall/kernelhound/api/ThreadLeakPolicy$Forbid;
+	public final fun forbidPlatform ()Ldev/mazewall/kernelhound/api/ThreadLeakPolicy$Forbid;
+	public final fun forbidPlatform (Z)Ldev/mazewall/kernelhound/api/ThreadLeakPolicy$Forbid;
+	public final fun forbidPlatform (ZLjava/util/regex/Pattern;)Ldev/mazewall/kernelhound/api/ThreadLeakPolicy$Forbid;
+	public static synthetic fun forbidPlatform$default (Ldev/mazewall/kernelhound/api/ThreadLeakPolicy$Companion;ZLjava/util/regex/Pattern;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/ThreadLeakPolicy$Forbid;
+	public final fun ignore ()Ldev/mazewall/kernelhound/api/ThreadLeakPolicy$Ignore;
+}
+
+public final class dev/mazewall/kernelhound/api/ThreadLeakPolicy$Forbid : dev/mazewall/kernelhound/api/ThreadLeakPolicy {
+	public fun <init> ()V
+	public fun <init> (Z)V
+	public fun <init> (ZZ)V
+	public fun <init> (ZZLjava/util/regex/Pattern;)V
+	public fun <init> (ZZLjava/util/regex/Pattern;Z)V
+	public synthetic fun <init> (ZZLjava/util/regex/Pattern;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getIgnoredNamePattern ()Ljava/util/regex/Pattern;
+	public final fun getNativeOsThreads ()Z
+	public final fun getNonDaemonOnly ()Z
+	public final fun getPlatformThreads ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/mazewall/kernelhound/api/ThreadLeakPolicy$Ignore : dev/mazewall/kernelhound/api/ThreadLeakPolicy {
+	public static final field INSTANCE Ldev/mazewall/kernelhound/api/ThreadLeakPolicy$Ignore;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class dev/mazewall/kernelhound/api/VanishedSocketPolicy : java/lang/Enum {

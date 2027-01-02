@@ -9,13 +9,17 @@ import com.zaxxer.hikari.SQLExceptionOverride
 import dev.mazewall.enforcer.api.IsolatedProcessTester
 import dev.mazewall.kernelhound.api.BarrierReleaseOrder
 import dev.mazewall.kernelhound.api.BarrierTimeoutException
+import dev.mazewall.kernelhound.api.DiskPolicy
+import dev.mazewall.kernelhound.api.FaultErrno
 import dev.mazewall.kernelhound.api.IoBoundarySpec
-import dev.mazewall.kernelhound.api.KernelFaultErrno
 import dev.mazewall.kernelhound.api.KernelHound
 import dev.mazewall.kernelhound.api.MazewallAssertionError
+import dev.mazewall.kernelhound.api.NetworkPolicy
+import dev.mazewall.kernelhound.api.StackFrameFilter
 import dev.mazewall.kernelhound.api.SyscallBarrier
 import dev.mazewall.kernelhound.api.SyscallFault
-import dev.mazewall.kernelhound.api.SyscallMatchers
+import dev.mazewall.kernelhound.api.SyscallMatcher
+import dev.mazewall.kernelhound.api.SyscallTarget
 import dev.mazewall.kernelhound.api.ViolationRule
 import org.h2.tools.Server
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -345,7 +349,12 @@ class JdbcTestProfilerExampleTest {
                     .builder()
                     .parties(2)
                     .timeout(Duration.ofSeconds(3))
-                    .matcher(SyscallMatchers.socketWriteFromStack(dbPort, "demo.vulnapp.", "writeWalletBalance"))
+                    .matcher(
+                    SyscallMatcher.on(
+                        SyscallTarget.SocketWrite(dbPort),
+                        StackFrameFilter.Matching.of("demo.vulnapp.", "writeWalletBalance"),
+                    ),
+                )
                     .releaseOrder(BarrierReleaseOrder.FIFO_STAGGERED)
                     .staggerDelay(Duration.ofMillis(10L))
                     .build()
@@ -375,7 +384,12 @@ class JdbcTestProfilerExampleTest {
                 .builder()
                 .parties(2)
                 .timeout(Duration.ofMillis(600L))
-                .matcher(SyscallMatchers.socketWriteFromStack(dbPort, "demo.vulnapp.", "writeWalletBalance"))
+                .matcher(
+                    SyscallMatcher.on(
+                        SyscallTarget.SocketWrite(dbPort),
+                        StackFrameFilter.Matching.of("demo.vulnapp.", "writeWalletBalance"),
+                    ),
+                )
                 .build()
         val timeout =
             assertFailsWith<BarrierTimeoutException> {
@@ -419,8 +433,13 @@ class JdbcTestProfilerExampleTest {
         val fault =
             SyscallFault
                 .builder()
-                .matcher(SyscallMatchers.socketWriteFromStack(dbPort, "demo.vulnapp.", "writeWalletBalance"))
-                .errno(KernelFaultErrno.ECONNRESET)
+                .matcher(
+                    SyscallMatcher.on(
+                        SyscallTarget.SocketWrite(dbPort),
+                        StackFrameFilter.Matching.of("demo.vulnapp.", "writeWalletBalance"),
+                    ),
+                )
+                .errno(FaultErrno.Standard.ECONNRESET)
                 .maxInjections(1)
                 .build()
         KernelHound.assertIoBoundary(ioSpec) {
@@ -434,7 +453,7 @@ class JdbcTestProfilerExampleTest {
             assertTrue(faultResult.value, "Expected retry attempt to succeed after transient ECONNRESET")
             assertEquals(1, faultResult.injected.size, "Expected exactly 1 injected ECONNRESET: $faultResult")
             val arrival = faultResult.injected.single()
-            assertEquals(KernelFaultErrno.ECONNRESET.errno, arrival.errno)
+            assertEquals(FaultErrno.Standard.ECONNRESET, arrival.errno)
             assertEquals("ECONNRESET", arrival.errnoName)
             assertTrue(arrival.syscallName in TCP_WRITE_SYSCALLS, "Unexpected TCP write syscall: ${arrival.syscallName}")
             assertTrue(!arrival.matchedFrame.isNullOrBlank(), "Expected non-blank matchedFrame in $arrival")

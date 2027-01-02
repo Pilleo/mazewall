@@ -331,7 +331,7 @@ public fun interface IntThrowingConsumer {
 
 /**
  * Immutable observation result returned by [KernelHound.observeIoBoundary] and
- * [KernelHound.observeIoBoundaryVoid].
+ * [KernelHound.observeIoBoundaryValue].
  *
  * When [isSkipped] is `true`, [value] is `null` and [violations] is empty because the platform
  * gate skipped execution under [OnUnsupportedPlatform].

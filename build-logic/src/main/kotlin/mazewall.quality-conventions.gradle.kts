@@ -60,6 +60,8 @@ val coreDetektTestModules =
         ":enforcer",
         ":profiler",
         ":kernelhound",
+        ":kernelhound-sbob",
+        ":kernelhound-portals",
         ":profiler-jvmti-ebpf",
         ":portals:runtime",
         ":portals:codegen",

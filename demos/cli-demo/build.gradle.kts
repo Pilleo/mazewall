@@ -25,6 +25,8 @@ dependencies {
     implementation(project(":enforcer"))
     implementation(project(":profiler"))
     implementation(project(":kernelhound"))
+    implementation(project(":kernelhound-sbob"))
+    implementation(project(":kernelhound-portals"))
     implementation(project(":sbob:core"))
     implementation(project(":portals:testing"))
     testImplementation(libs.junit.jupiter)

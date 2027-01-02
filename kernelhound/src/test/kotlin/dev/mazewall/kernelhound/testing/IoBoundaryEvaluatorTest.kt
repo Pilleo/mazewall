@@ -48,8 +48,10 @@ class IoBoundaryEvaluatorTest {
         val spec =
             IoBoundarySpec
                 .builder()
-                .dbPorts(setOf(5432))
-                .forbidConcurrentFdSharing(true)
+                .networkPolicy(
+                    dev.mazewall.kernelhound.api.NetworkPolicy
+                    .unrestricted(trackedPorts = setOf(5432)),
+                ).forbidConcurrentFdSharing(true)
                 .maxDbRoundtrips(2)
                 .build()
         val evaluator = IoBoundaryEvaluator(spec)
@@ -92,11 +94,17 @@ class IoBoundaryEvaluatorTest {
         val spec =
             IoBoundarySpec
                 .builder()
-                .dbPorts(setOf(5432))
-                .forbidExternalNetwork(true)
-                .forbidDnsLookups(true)
-                .forbidDiskIo(ignoreClasspathJars = true)
-                .forbidOrphanedAsyncIo(true)
+                .networkPolicy(
+                    dev.mazewall.kernelhound.api.NetworkPolicy
+                        .builder()
+                        .trackedPorts(5432)
+                        .forbidExternalTcp()
+                        .forbidDns()
+                        .build(),
+                ).diskPolicy(
+                    dev.mazewall.kernelhound.api.DiskPolicy
+                    .Forbidden(ignoreClasspathJars = true),
+                ).forbidOrphanedAsyncIo(true)
                 .forbidFdLeaks(true)
                 .maxDbBytesTransferred(100L)
                 .build()
@@ -137,8 +145,10 @@ class IoBoundaryEvaluatorTest {
         val spec =
             IoBoundarySpec
                 .builder()
-                .dbPorts(setOf(5432))
-                .forbidConcurrentFdSharing(true)
+                .networkPolicy(
+                    dev.mazewall.kernelhound.api.NetworkPolicy
+                    .unrestricted(trackedPorts = setOf(5432)),
+                ).forbidConcurrentFdSharing(true)
                 .forbidOrphanedAsyncIo(true)
                 .maxDbRoundtrips(1)
                 .build()
@@ -193,27 +203,25 @@ class IoBoundaryEvaluatorTest {
     }
 
     @Test
-    fun `forbidDiskIo toggles on and off cleanly while ignoreClasspathJars stays independently configurable`() {
+    fun `DiskPolicy models Unrestricted and Forbidden with ignoreClasspathJars cleanly`() {
         val disabled =
             IoBoundarySpec
                 .builder()
-                .forbidDiskIo()
-                .forbidDiskIo(false)
-                .build()
-        assertTrue(!disabled.forbidDiskIo)
+                .diskPolicy(
+                    dev.mazewall.kernelhound.api.DiskPolicy
+                    .Unrestricted(),
+                ).build()
+        assertTrue(disabled.diskPolicy is dev.mazewall.kernelhound.api.DiskPolicy.Unrestricted)
 
-        val strict = IoBoundarySpec.builder().forbidDiskIo(enabled = true, ignoreClasspathJars = false).build()
-        assertTrue(strict.forbidDiskIo)
-        assertTrue(!strict.ignoreClasspathJars)
-
-        val toggledJar =
+        val strict =
             IoBoundarySpec
                 .builder()
-                .forbidDiskIo()
-                .ignoreClasspathJars(false)
-                .build()
-        assertTrue(toggledJar.forbidDiskIo)
-        assertTrue(!toggledJar.ignoreClasspathJars)
+                .diskPolicy(
+                    dev.mazewall.kernelhound.api.DiskPolicy
+                    .Forbidden(ignoreClasspathJars = false),
+                ).build()
+        val strictDisk = strict.diskPolicy as dev.mazewall.kernelhound.api.DiskPolicy.Forbidden
+        assertTrue(!strictDisk.ignoreClasspathJars)
     }
 
     @Test
@@ -259,17 +267,20 @@ class IoBoundaryEvaluatorTest {
             IoBoundarySpec
                 .builder()
                 .scopeName("full-builder")
-                .dbPorts(5432, 3306)
-                .dbUnixPrefixes(listOf("/var/run/postgresql/"))
-                .orphanWindow(java.time.Duration.ofMillis(25L))
+                .networkPolicy(
+                    dev.mazewall.kernelhound.api.NetworkPolicy.unrestricted(
+                        trackedPorts = setOf(5432, 3306),
+                        trackedUnixPrefixes = setOf("/var/run/postgresql/"),
+                    ),
+                ).orphanWindow(java.time.Duration.ofMillis(25L))
                 .onUnsupportedPlatform(dev.mazewall.kernelhound.api.OnUnsupportedPlatform.FAIL_ALWAYS)
                 .maxDbRoundtrips(3)
                 .maxDbBytesTransferred(1024L)
                 .captureStackTraces(false)
                 .build()
         assertEquals("full-builder", built.scopeName)
-        assertEquals(setOf(5432, 3306), built.dbPorts)
-        assertEquals(setOf("/var/run/postgresql/"), built.dbUnixPrefixes)
+        assertEquals(setOf(5432, 3306), built.networkPolicy.trackedPorts)
+        assertEquals(setOf("/var/run/postgresql/"), built.networkPolicy.trackedUnixPrefixes)
         assertEquals(3, built.maxDbRoundtrips)
         assertEquals(1024L, built.maxDbBytesTransferred)
         assertTrue(!built.captureStackTraces)
@@ -288,8 +299,10 @@ class IoBoundaryEvaluatorTest {
             IoBoundarySpec
                 .builder()
                 .scopeName("byte-budget-fail-closed")
-                .dbPorts(dbPorts)
-                .maxDbBytesTransferred(1024L)
+                .networkPolicy(
+                    dev.mazewall.kernelhound.api.NetworkPolicy
+                    .unrestricted(trackedPorts = dbPorts),
+                ).maxDbBytesTransferred(1024L)
                 .build()
 
         // 1. DB-matching VanishedSocket with 0 TcpTransfer bytes must fail closed with MAX_DB_BYTES_EXCEEDED.
@@ -376,8 +389,10 @@ class IoBoundaryEvaluatorTest {
             IoBoundarySpec
                 .builder()
                 .scopeName("tx-diag")
-                .dbPorts(5432)
-                .forbidConcurrentFdSharing(true)
+                .networkPolicy(
+                    dev.mazewall.kernelhound.api.NetworkPolicy
+                    .unrestricted(trackedPorts = setOf(5432)),
+                ).forbidConcurrentFdSharing(true)
                 .forbidOrphanedAsyncIo(true)
                 .build()
         val evaluator = IoBoundaryEvaluator(spec)
@@ -452,8 +467,10 @@ class IoBoundaryEvaluatorTest {
             IoBoundarySpec
                 .builder()
                 .scopeName("nested-layer1")
-                .dbPorts(5432)
-                .maxDbBytesTransferred(1024L)
+                .networkPolicy(
+                    dev.mazewall.kernelhound.api.NetworkPolicy
+                    .unrestricted(trackedPorts = setOf(5432)),
+                ).maxDbBytesTransferred(1024L)
                 .build()
         val guardActiveDuringBegin = AtomicBoolean(false)
         val guardActiveDuringEnd = AtomicBoolean(false)
@@ -493,7 +510,7 @@ class IoBoundaryEvaluatorTest {
         assertTrue(guardActiveDuringBegin.get(), "Expected InternalSnapshotGuard active during Layer 1 begin()")
         assertFalse(InternalSnapshotGuard.isActive(currentThreadId), "Guard must clear after begin()")
 
-        val accounting = IoBoundaryEvaluator.finishTcpScope(handle, spec.dbPorts)
+        val accounting = IoBoundaryEvaluator.finishTcpScope(handle, spec.networkPolicy.trackedPorts)
         assertTrue(guardActiveDuringEnd.get(), "Expected InternalSnapshotGuard active during Layer 1 end()")
         assertEquals(64L, accounting.bytesDelta)
         assertFalse(InternalSnapshotGuard.isActive(currentThreadId), "Guard must clear after end()")
@@ -510,7 +527,7 @@ class IoBoundaryEvaluatorTest {
         InternalSnapshotGuard.guarded {
             assertTrue(InternalSnapshotGuard.isActive(currentThreadId))
             assertThrows<IllegalStateException> {
-                IoBoundaryEvaluator.finishTcpScope(throwingHandle, spec.dbPorts)
+                IoBoundaryEvaluator.finishTcpScope(throwingHandle, spec.networkPolicy.trackedPorts)
             }
             assertTrue(InternalSnapshotGuard.isActive(currentThreadId), "Outer guard must remain active after inner throw")
         }
@@ -523,8 +540,10 @@ class IoBoundaryEvaluatorTest {
             IoBoundarySpec
                 .builder()
                 .scopeName("cp-readonly")
-                .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
-                .build()
+                .diskPolicy(
+                    dev.mazewall.kernelhound.api.DiskPolicy
+                    .Forbidden(ignoreClasspathJars = true),
+                ).build()
         val evaluator = IoBoundaryEvaluator(spec)
         val corr = correlation(logicalId = 301L, isVirtual = false, osName = "worker-cp")
         val cpMeta =
@@ -619,8 +638,10 @@ class IoBoundaryEvaluatorTest {
             IoBoundarySpec
                 .builder()
                 .scopeName("null-path-fail-closed")
-                .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
-                .forbidOrphanedAsyncIo(true)
+                .diskPolicy(
+                    dev.mazewall.kernelhound.api.DiskPolicy
+                    .Forbidden(ignoreClasspathJars = true),
+                ).forbidOrphanedAsyncIo(true)
                 .build()
         val evaluator = IoBoundaryEvaluator(spec)
         val corr = correlation(logicalId = 401L, isVirtual = false, osName = "worker-null")
@@ -649,8 +670,10 @@ class IoBoundaryEvaluatorTest {
             IoBoundarySpec
                 .builder()
                 .scopeName("openat2-fail-closed")
-                .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
-                .captureStackTraces(false)
+                .diskPolicy(
+                    dev.mazewall.kernelhound.api.DiskPolicy
+                    .Forbidden(ignoreClasspathJars = true),
+                ).captureStackTraces(false)
                 .build()
         val evaluator = IoBoundaryEvaluator(spec)
         val startNanos = AtomicLong(System.nanoTime())
@@ -723,7 +746,7 @@ class IoBoundaryEvaluatorTest {
             IoBoundarySpec
                 .builder()
                 .scopeName("external-child-exec")
-                .forbidProcessExec(true)
+                .descendantPolicy(dev.mazewall.kernelhound.api.DescendantPolicy.ForbidExec)
                 .captureStackTraces(true)
                 .build()
         val evaluator = IoBoundaryEvaluator(spec)

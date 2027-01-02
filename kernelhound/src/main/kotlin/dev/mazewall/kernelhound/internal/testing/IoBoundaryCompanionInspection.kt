@@ -107,19 +107,19 @@ internal object IoBoundaryCompanionInspection {
 
     internal fun <T> execute(
         spec: IoBoundarySpec,
-        observationRecorder: dev.mazewall.kernelhound.internal.sbob.TestObservationRecorder? = null,
+        observationSink: dev.mazewall.kernelhound.spi.ObservationSink? = null,
         block: () -> T,
     ): T {
-        val observed = executeObservedInternal(spec, observationRecorder, block)
+        val observed = executeObservedInternal(spec, observationSink, block)
         observed.report.assertClean()
         return observed.value
     }
 
     internal fun <T> executeObserved(
         spec: IoBoundarySpec,
-        observationRecorder: dev.mazewall.kernelhound.internal.sbob.TestObservationRecorder? = null,
+        observationSink: dev.mazewall.kernelhound.spi.ObservationSink? = null,
         block: () -> T,
-    ): dev.mazewall.kernelhound.api.IoBoundaryReport<T> = executeObservedInternal(spec, observationRecorder, block).report
+    ): dev.mazewall.kernelhound.api.IoBoundaryReport<T> = executeObservedInternal(spec, observationSink, block).report
 
     private class ObservedOutcome<T>(
         val value: T,
@@ -128,7 +128,7 @@ internal object IoBoundaryCompanionInspection {
 
     private fun <T> executeObservedInternal(
         spec: IoBoundarySpec,
-        observationRecorder: dev.mazewall.kernelhound.internal.sbob.TestObservationRecorder? = null,
+        observationSink: dev.mazewall.kernelhound.spi.ObservationSink? = null,
         block: () -> T,
     ): ObservedOutcome<T> {
         val classifierConfig = FdClassifierConfig(spec.dbPorts, spec.dbUnixPrefixes)
@@ -140,7 +140,7 @@ internal object IoBoundaryCompanionInspection {
                 IoBoundaryEvaluator(
                     spec = spec,
                     isOwnerTaskActive = { ownerId -> ActiveTaskRegistry.isLogicalThreadActiveInScope(scopeId, ownerId) },
-                    observationRecorder = observationRecorder,
+                    observationSink = observationSink,
                     descendantInspector = createDescendantInspectorIfNeeded(spec),
                     scopeId = scopeId,
                 )
@@ -296,7 +296,7 @@ internal object IoBoundaryCompanionInspection {
         if (BlindSpotRules.isIoUringSubmission(ctx.syscall, ctx.args)) {
             recordIoUringIfApplicable(ctx, initialCorr, evaluator, spec, offsetMillis, afterClose, isAffiliated, descendantRecord)
         } else if (!IoBoundaryEffectRules.isNegativeSockFdCapabilityProbe(ctx.syscall, ctx.args)) {
-            val captureObservations = evaluator.observationRecorder != null
+            val captureObservations = evaluator.observationSink != null
             val isExec = ctx.syscall in ZeroCopySyscallInspector.PROCESS_EXEC_SYSCALLS
             val remoteInspector = if (descendantRecord != null) evaluator.descendantInspector else null
             val zeroCopyFds = inspectZeroCopy(ctx, classifierConfig, descendantRecord, remoteInspector)
@@ -529,7 +529,7 @@ internal object IoBoundaryCompanionInspection {
     ) {
         val effectiveAffiliated = isAffiliated || descendant != null
         if (afterClose && (!effectiveAffiliated || (!spec.forbidOrphanedAsyncIo && spec.allowIoUring))) return
-        val captureObservations = evaluator.observationRecorder != null
+        val captureObservations = evaluator.observationSink != null
         val stackProvider = selectStackProvider(ctx, spec, initialCorr, captureObservations, externalChildExec = false, descendant = descendant)
         evaluator.recordIoUringBypass(
             IoSyscallObservation(

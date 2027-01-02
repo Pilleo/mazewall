@@ -3,18 +3,22 @@
 package demo
 
 import dev.mazewall.enforcer.api.MazewallExperimental
+import dev.mazewall.kernelhound.api.BarrierTimeoutException
+import dev.mazewall.kernelhound.api.BridgeAssertionError
+import dev.mazewall.kernelhound.api.DescendantPolicy
+import dev.mazewall.kernelhound.api.DiskPolicy
+import dev.mazewall.kernelhound.api.FaultNotTriggeredException
+import dev.mazewall.kernelhound.api.MazewallAssertionError
+import dev.mazewall.kernelhound.api.NetworkPolicy
+import dev.mazewall.kernelhound.api.ProfilerAssertionError
+import dev.mazewall.kernelhound.api.SbobAssertionError
+import dev.mazewall.kernelhound.portals.api.PortalKernelHound
+import dev.mazewall.kernelhound.sbob.api.SbobEscapeAssertionError
+import dev.mazewall.kernelhound.sbob.api.SbobKernelHound
 import dev.mazewall.portal.testing.PortalLoopbackHarness
 import dev.mazewall.sbob.core.SinkSiteManifest
 import dev.mazewall.sbob.core.SinkSiteReconciliationReport
 import dev.mazewall.sbob.schema.JvmEffect
-import dev.mazewall.kernelhound.api.BarrierTimeoutException
-import dev.mazewall.kernelhound.api.FaultNotTriggeredException
-import dev.mazewall.kernelhound.api.MazewallAssertionError
-import dev.mazewall.kernelhound.api.PortalKernelHound
-import dev.mazewall.kernelhound.api.ProfilerAssertionError
-import dev.mazewall.kernelhound.api.SbobAssertionError
-import dev.mazewall.kernelhound.api.SbobEscapeAssertionError
-import dev.mazewall.kernelhound.api.SbobKernelHound
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.charset.StandardCharsets
@@ -33,12 +37,13 @@ class SbobAndPortalKernelTestingExampleTest {
         assertEquals(manifest, decoded)
 
         val spec = SbobKernelHound.specFromAllowedEffects(setOf(JvmEffect.JVM_EFFECT_FS_READ))
-        assertTrue(spec.forbidDiskWritesOnly)
-        assertTrue(spec.forbidProcessExec)
-        assertTrue(spec.forbidExternalNetwork)
-        assertTrue(spec.forbidDnsLookups)
+        assertTrue(spec.diskPolicy is DiskPolicy.ReadOnly)
+        assertEquals(DescendantPolicy.ForbidExec, spec.descendantPolicy)
+        val net = spec.networkPolicy as NetworkPolicy.Restricted
+        assertTrue(net.forbidExternalTcp)
+        assertTrue(net.forbidDns)
         assertFalse(spec.allowIoUring)
-        assertFalse(spec.allowFileBackedMmap)
+        assertFalse(spec.diskPolicy.allowFileBackedMmap)
     }
 
     @Test
@@ -50,20 +55,19 @@ class SbobAndPortalKernelTestingExampleTest {
         PortalLoopbackHarness.open(DocumentParserContract::class.java, DocumentParserWorker()).use { harness ->
             harness.openReadOnly(input).use { grant ->
                 val spec = PortalKernelHound.workerBoundarySpec(grantedCapabilities = listOf(grant))
-                assertTrue(spec.forbidExternalNetwork)
-                assertTrue(spec.forbidDnsLookups)
-                assertTrue(spec.forbidDiskIo)
+                assertEquals(NetworkPolicy.denyAll(), spec.networkPolicy)
+                val disk = spec.diskPolicy as DiskPolicy.Forbidden
                 assertTrue(spec.forbidFdLeaks)
                 assertFalse(spec.allowIoUring)
-                assertFalse(spec.allowFileBackedMmap)
-                assertEquals(1, spec.allowedGrantedDescriptors.size)
+                assertFalse(disk.allowFileBackedMmap)
+                assertEquals(1, disk.allowedGrantedDescriptors.size)
                 assertEquals("portal-unit-payload", harness.service.parseClean(grant))
             }
         }
     }
 
     @Test
-    fun `ProfilerAssertionError supports exhaustive when and SbobEscapeAssertionError extends AssertionError`() {
+    fun `ProfilerAssertionError supports exhaustive when and SbobEscapeAssertionError extends BridgeAssertionError`() {
         val report =
             SinkSiteReconciliationReport(
                 jarName = "cli-demo-sbob.jar",
@@ -78,7 +82,7 @@ class SbobAndPortalKernelTestingExampleTest {
                 outOfModelEscapes = emptyList(),
             )
         val escapeError = SbobEscapeAssertionError("escape", report)
-        assertEquals<Class<*>>(AssertionError::class.java, escapeError.javaClass.superclass)
+        assertEquals<Class<*>>(BridgeAssertionError::class.java, escapeError.javaClass.superclass)
         assertEquals(report, escapeError.report)
         assertEquals("sbob", classifyError(SbobAssertionError("sbob")))
     }
@@ -89,5 +93,6 @@ class SbobAndPortalKernelTestingExampleTest {
             is MazewallAssertionError -> "mazewall"
             is BarrierTimeoutException -> "barrier-timeout"
             is FaultNotTriggeredException -> "fault-not-triggered"
+            is BridgeAssertionError -> "bridge"
         }
 }

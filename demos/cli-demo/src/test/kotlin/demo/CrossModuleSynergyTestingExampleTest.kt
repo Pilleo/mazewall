@@ -3,10 +3,15 @@
 package demo
 
 import dev.mazewall.enforcer.api.MazewallExperimental
-import dev.mazewall.portal.testing.PortalLoopbackHarness
-import dev.mazewall.kernelhound.api.PortalKernelHound
-import dev.mazewall.kernelhound.api.SyscallMatchers
+import dev.mazewall.kernelhound.api.DescendantPolicy
+import dev.mazewall.kernelhound.api.DiskPolicy
+import dev.mazewall.kernelhound.api.NetworkPolicy
+import dev.mazewall.kernelhound.api.StackFrameFilter
+import dev.mazewall.kernelhound.api.SyscallMatcher
+import dev.mazewall.kernelhound.api.SyscallTarget
 import dev.mazewall.kernelhound.api.ViolationRule
+import dev.mazewall.kernelhound.portals.api.PortalKernelHound
+import dev.mazewall.portal.testing.PortalLoopbackHarness
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.charset.StandardCharsets
@@ -27,37 +32,41 @@ class CrossModuleSynergyTestingExampleTest {
 
         val cancelSpec = buildSynergyCancelIoSpec("unit-cancel")
         assertTrue(cancelSpec.forbidFdLeaks)
-        assertFalse(cancelSpec.forbidExternalNetwork)
-        assertFalse(cancelSpec.forbidDiskIo)
+        assertTrue(cancelSpec.networkPolicy is NetworkPolicy.Unrestricted)
+        assertTrue(cancelSpec.diskPolicy is DiskPolicy.Unrestricted)
 
         val readSpec = buildSynergyDescendantReadSpec(workspaceDir)
-        assertTrue(readSpec.forbidDiskIo)
-        assertTrue(readSpec.inspectDescendantProcesses)
-        assertTrue(readSpec.ignoreDescendantSystemRuntimeReads)
-        assertEquals(setOf(workspaceDir.toRealPath().toString()), readSpec.allowedReadOnlyPathPrefixes)
+        val readDisk = readSpec.diskPolicy as DiskPolicy.Forbidden
+        val readDesc = readSpec.descendantPolicy as DescendantPolicy.InspectDescendants
+        assertTrue(readDesc.ignoreSystemRuntimeReads)
+        assertEquals(setOf(workspaceDir.toRealPath().toString()), readDisk.allowedReadOnlyPathPrefixes)
 
         val orphanSpec = buildSynergyOrphanSpec()
-        assertTrue(orphanSpec.inspectDescendantProcesses)
-        assertTrue(orphanSpec.forbidOrphanedSubprocesses)
+        val orphanDesc = orphanSpec.descendantPolicy as DescendantPolicy.InspectDescendants
+        assertTrue(orphanDesc.forbidOrphanedSubprocesses)
 
         val hostSpec = buildSynergyHostCallbackSpec(catalogDir)
-        assertTrue(hostSpec.forbidDiskIo)
-        assertFalse(hostSpec.forbidDiskWritesOnly)
-        assertTrue(hostSpec.forbidExternalNetwork)
-        assertTrue(hostSpec.forbidDnsLookups)
-        assertTrue(hostSpec.forbidProcessExec)
+        val hostDisk = hostSpec.diskPolicy as DiskPolicy.Forbidden
+        val hostNet = hostSpec.networkPolicy as NetworkPolicy.Restricted
+        assertTrue(hostNet.forbidExternalTcp)
+        assertTrue(hostNet.forbidDns)
+        assertEquals(DescendantPolicy.ForbidExec, hostSpec.descendantPolicy)
         assertFalse(hostSpec.allowIoUring)
-        assertFalse(hostSpec.allowFileBackedMmap)
-        assertEquals(setOf(catalogDir.toRealPath().toString()), hostSpec.allowedReadOnlyPathPrefixes)
+        assertFalse(hostDisk.allowFileBackedMmap)
+        assertEquals(setOf(catalogDir.toRealPath().toString()), hostDisk.allowedReadOnlyPathPrefixes)
     }
 
     @Test
     fun `connect matchers validate ports and stack filters without installing seccomp`() {
-        val connectFromStack = SyscallMatchers.connectFromStack("demo.CrossModuleSynergyTestingExample", "connect", 5432)
-        val connectToPort = SyscallMatchers.connectToPort(5432)
+        val connectFromStack =
+            SyscallMatcher.on(
+                SyscallTarget.Connect(5432),
+                StackFrameFilter.Matching.of("demo.CrossModuleSynergyTestingExample", "connect"),
+            )
+        val connectToPort = SyscallMatcher.on(SyscallTarget.Connect(5432))
         assertTrue(connectFromStack != connectToPort)
-        assertFailsWith<IllegalArgumentException> { SyscallMatchers.connectFromStack("   ") }
-        assertFailsWith<IllegalArgumentException> { SyscallMatchers.connectToPort(0) }
+        assertFailsWith<IllegalArgumentException> { StackFrameFilter.Matching.of("   ") }
+        assertFailsWith<IllegalArgumentException> { SyscallTarget.Connect(0) }
     }
 
     @Test

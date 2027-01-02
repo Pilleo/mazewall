@@ -1,0 +1,33 @@
+public final class dev/mazewall/kernelhound/portals/api/PortalKernelHound {
+	public static final field INSTANCE Ldev/mazewall/kernelhound/portals/api/PortalKernelHound;
+	public static final fun assertTwoDomainIoBoundary (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ldev/mazewall/kernelhound/api/IoBoundarySpec;Ldev/mazewall/platform/function/ThrowingRunnable;)V
+	public static final fun assertTwoDomainIoBoundary (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ldev/mazewall/kernelhound/api/IoBoundarySpec;Ljava/util/Collection;Ldev/mazewall/platform/function/ThrowingRunnable;)V
+	public static final fun assertTwoDomainIoBoundary (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ldev/mazewall/kernelhound/api/IoBoundarySpec;Ljava/util/Collection;Ljava/nio/file/Path;Ldev/mazewall/platform/function/ThrowingRunnable;)V
+	public static final fun assertTwoDomainIoBoundary (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ldev/mazewall/kernelhound/api/IoBoundarySpec;Ljava/util/Collection;Ljava/nio/file/Path;ZLdev/mazewall/platform/function/ThrowingRunnable;)V
+	public static final fun assertTwoDomainIoBoundary (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ldev/mazewall/kernelhound/api/IoBoundarySpec;Ljava/util/Collection;Ljava/nio/file/Path;ZLjava/util/function/Consumer;Ldev/mazewall/platform/function/ThrowingRunnable;)V
+	public static synthetic fun assertTwoDomainIoBoundary$default (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ldev/mazewall/kernelhound/api/IoBoundarySpec;Ljava/util/Collection;Ljava/nio/file/Path;ZLjava/util/function/Consumer;Ldev/mazewall/platform/function/ThrowingRunnable;ILjava/lang/Object;)V
+	public static final fun assertTwoDomainIoBoundaryValue (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ldev/mazewall/kernelhound/api/IoBoundarySpec;Ljava/util/Collection;Ljava/nio/file/Path;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
+	public static final fun assertTwoDomainIoBoundaryValue (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ldev/mazewall/kernelhound/api/IoBoundarySpec;Ljava/util/Collection;Ljava/nio/file/Path;ZLjava/util/concurrent/Callable;)Ljava/lang/Object;
+	public static final fun assertTwoDomainIoBoundaryValue (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ldev/mazewall/kernelhound/api/IoBoundarySpec;Ljava/util/Collection;Ljava/nio/file/Path;ZLjava/util/function/Consumer;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
+	public static final fun assertTwoDomainIoBoundaryValue (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ldev/mazewall/kernelhound/api/IoBoundarySpec;Ljava/util/Collection;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
+	public static final fun assertTwoDomainIoBoundaryValue (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ldev/mazewall/kernelhound/api/IoBoundarySpec;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
+	public static synthetic fun assertTwoDomainIoBoundaryValue$default (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ldev/mazewall/kernelhound/api/IoBoundarySpec;Ljava/util/Collection;Ljava/nio/file/Path;ZLjava/util/function/Consumer;Ljava/util/concurrent/Callable;ILjava/lang/Object;)Ljava/lang/Object;
+	public static final fun assertWorkerIoBoundary (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ldev/mazewall/platform/function/ThrowingRunnable;)V
+	public static final fun assertWorkerIoBoundary (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ljava/util/Collection;Ldev/mazewall/platform/function/ThrowingRunnable;)V
+	public static final fun assertWorkerIoBoundary (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ljava/util/Collection;Ljava/nio/file/Path;Ldev/mazewall/platform/function/ThrowingRunnable;)V
+	public static final fun assertWorkerIoBoundary (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ljava/util/Collection;Ljava/nio/file/Path;Ljava/util/function/Consumer;Ldev/mazewall/platform/function/ThrowingRunnable;)V
+	public static synthetic fun assertWorkerIoBoundary$default (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ljava/util/Collection;Ljava/nio/file/Path;Ljava/util/function/Consumer;Ldev/mazewall/platform/function/ThrowingRunnable;ILjava/lang/Object;)V
+	public static final fun assertWorkerIoBoundaryValue (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ljava/util/Collection;Ljava/nio/file/Path;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
+	public static final fun assertWorkerIoBoundaryValue (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ljava/util/Collection;Ljava/nio/file/Path;Ljava/util/function/Consumer;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
+	public static final fun assertWorkerIoBoundaryValue (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ljava/util/Collection;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
+	public static final fun assertWorkerIoBoundaryValue (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
+	public static synthetic fun assertWorkerIoBoundaryValue$default (Ldev/mazewall/portal/testing/PortalLoopbackHarness;Ljava/util/Collection;Ljava/nio/file/Path;Ljava/util/function/Consumer;Ljava/util/concurrent/Callable;ILjava/lang/Object;)Ljava/lang/Object;
+	public static final fun descriptorIdentity (Ldev/mazewall/portal/Capability$ReadFd;)Ldev/mazewall/kernelhound/api/RegularFileIdentity;
+	public static final fun workerBoundarySpec ()Ldev/mazewall/kernelhound/api/IoBoundarySpec;
+	public static final fun workerBoundarySpec (Ljava/util/Collection;)Ldev/mazewall/kernelhound/api/IoBoundarySpec;
+	public static final fun workerBoundarySpec (Ljava/util/Collection;Ljava/nio/file/Path;)Ldev/mazewall/kernelhound/api/IoBoundarySpec;
+	public static final fun workerBoundarySpec (Ljava/util/Collection;Ljava/nio/file/Path;Ljava/util/function/Consumer;)Ldev/mazewall/kernelhound/api/IoBoundarySpec;
+	public static synthetic fun workerBoundarySpec$default (Ljava/util/Collection;Ljava/nio/file/Path;Ljava/util/function/Consumer;ILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec;
+	public static final fun wrapCallback (Ljava/lang/Class;Ljava/lang/Object;)Ljava/lang/Object;
+}
+

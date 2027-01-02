@@ -4,6 +4,7 @@ package dev.mazewall.kernelhound
 
 import dev.mazewall.kernelhound.api.IoBoundarySpec
 import dev.mazewall.kernelhound.api.OnUnsupportedPlatform
+import dev.mazewall.kernelhound.api.ThreadLeakPolicy
 import dev.mazewall.kernelhound.api.ViolationRule
 import dev.mazewall.kernelhound.internal.testing.IoBoundaryEvaluator
 import dev.mazewall.kernelhound.internal.testing.NativeTaskSnapshot
@@ -83,7 +84,7 @@ class NativeThreadLeakIntegrationTest {
                 .builder()
                 .scopeName("clean-native-scope")
                 .onUnsupportedPlatform(OnUnsupportedPlatform.FAIL_ALWAYS)
-                .forbidNativeThreadLeaks()
+                .threadLeakPolicy(ThreadLeakPolicy.forbidNative())
                 .build()
         val before = assertNotNull(NativeTaskSnapshot.capture(spec.onUnsupportedPlatform))
         val after = assertNotNull(NativeTaskSnapshot.capture(spec.onUnsupportedPlatform))
@@ -106,7 +107,7 @@ class NativeThreadLeakIntegrationTest {
                 .builder()
                 .scopeName("leaked-pthread-scope")
                 .onUnsupportedPlatform(OnUnsupportedPlatform.FAIL_ALWAYS)
-                .forbidNativeThreadLeaks()
+                .threadLeakPolicy(ThreadLeakPolicy.forbidNative())
                 .build()
         val before = assertNotNull(NativeTaskSnapshot.capture(spec.onUnsupportedPlatform))
         val leakedViolations =
@@ -141,8 +142,7 @@ class NativeThreadLeakIntegrationTest {
                 .builder()
                 .scopeName("platform-dedup-scope")
                 .onUnsupportedPlatform(OnUnsupportedPlatform.FAIL_ALWAYS)
-                .forbidThreadLeaks()
-                .forbidNativeThreadLeaks()
+                .threadLeakPolicy(ThreadLeakPolicy.forbidAll())
                 .build()
         val started = CountDownLatch(1)
         val stop = CountDownLatch(1)

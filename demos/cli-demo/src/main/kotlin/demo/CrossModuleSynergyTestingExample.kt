@@ -10,11 +10,15 @@ import dev.mazewall.portal.PortalHandle
 import dev.mazewall.portal.testing.PortalLoopbackHarness
 import dev.mazewall.kernelhound.api.IoBoundarySpec
 import dev.mazewall.kernelhound.api.MazewallAssertionError
+import dev.mazewall.kernelhound.api.DescendantPolicy
+import dev.mazewall.kernelhound.api.DiskPolicy
+import dev.mazewall.kernelhound.api.NetworkPolicy
 import dev.mazewall.kernelhound.api.OnUnsupportedPlatform
-import dev.mazewall.kernelhound.api.PortalKernelHound
+import dev.mazewall.kernelhound.api.StackFrameFilter
 import dev.mazewall.kernelhound.api.SyscallBarrier
 import dev.mazewall.kernelhound.api.SyscallMatcher
-import dev.mazewall.kernelhound.api.SyscallMatchers
+import dev.mazewall.kernelhound.api.SyscallTarget
+import dev.mazewall.kernelhound.portals.api.PortalKernelHound
 import dev.mazewall.kernelhound.api.KernelHound
 import dev.mazewall.kernelhound.api.ViolationRule
 import java.io.BufferedReader
@@ -115,8 +119,8 @@ internal fun buildSynergyCancelIoSpec(scopeName: String): IoBoundarySpec =
     IoBoundarySpec
         .builder()
         .scopeName(scopeName)
-        .forbidExternalNetwork(false)
-        .forbidDiskIo(false)
+        .networkPolicy(NetworkPolicy.unrestricted())
+        .diskPolicy(DiskPolicy.unrestricted())
         .forbidFdLeaks(true)
         .orphanWindow(Duration.ZERO)
         .onUnsupportedPlatform(OnUnsupportedPlatform.FAIL_ALWAYS)
@@ -126,9 +130,8 @@ internal fun buildSynergyDescendantReadSpec(allowedDir: Path): IoBoundarySpec =
     IoBoundarySpec
         .builder()
         .scopeName("demo-094-descendant-read")
-        .forbidDiskIo(true)
-        .allowReadOnlyPathPrefixes(allowedDir.toRealPath().toString())
-        .inspectDescendantProcesses(enabled = true, ignoreSystemRuntimeReads = true)
+        .diskPolicy(DiskPolicy.Forbidden(allowedReadOnlyPathPrefixes = setOf(allowedDir.toRealPath().toString())))
+        .descendantPolicy(DescendantPolicy.InspectDescendants(ignoreSystemRuntimeReads = true))
         .orphanWindow(Duration.ZERO)
         .onUnsupportedPlatform(OnUnsupportedPlatform.FAIL_ALWAYS)
         .build()
@@ -137,8 +140,7 @@ internal fun buildSynergyOrphanSpec(): IoBoundarySpec =
     IoBoundarySpec
         .builder()
         .scopeName("demo-094-descendant-orphan")
-        .inspectDescendantProcesses(true)
-        .forbidOrphanedSubprocesses(true)
+        .descendantPolicy(DescendantPolicy.InspectDescendants(forbidOrphanedSubprocesses = true))
         .orphanWindow(Duration.ZERO)
         .onUnsupportedPlatform(OnUnsupportedPlatform.FAIL_ALWAYS)
         .build()
@@ -147,13 +149,19 @@ internal fun buildSynergyHostCallbackSpec(catalogDir: Path): IoBoundarySpec =
     IoBoundarySpec
         .builder()
         .scopeName("portal-host-callback")
-        .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
-        .forbidExternalNetwork(true)
-        .forbidDnsLookups(true)
-        .forbidProcessExec(true)
-        .allowIoUring(false)
-        .allowFileBackedMmap(false)
-        .allowReadOnlyPathPrefixes(catalogDir.toRealPath().toString())
+        .diskPolicy(
+            DiskPolicy.Forbidden(
+                allowedReadOnlyPathPrefixes = setOf(catalogDir.toRealPath().toString()),
+                ignoreClasspathJars = true,
+                allowFileBackedMmap = false,
+            ),
+        ).networkPolicy(
+            NetworkPolicy
+                .builder()
+                .forbidExternalTcp()
+                .forbidDns()
+                .build(),
+        ).descendantPolicy(DescendantPolicy.ForbidExec)
         .orphanWindow(Duration.ZERO)
         .onUnsupportedPlatform(OnUnsupportedPlatform.FAIL_ALWAYS)
         .build()
@@ -210,8 +218,16 @@ private data class PortalActResult(
 private fun runMidSyscallCancelAct(): CancelActResult {
     val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
     LoopbackDiscardServer(loopback).use { server ->
-        val connectMatcher = SyscallMatchers.connectFromStack(ConnectClient::class.java.name, "connectAndMaybeLeak", server.port)
-        val writeMatcher = SyscallMatchers.socketWriteFromStack(server.port, WriteClient::class.java.name, "writeAndMaybeLeak")
+        val connectMatcher =
+            SyscallMatcher.on(
+                SyscallTarget.Connect(server.port),
+                StackFrameFilter.Matching.of(ConnectClient::class.java.name, "connectAndMaybeLeak"),
+            )
+        val writeMatcher =
+            SyscallMatcher.on(
+                SyscallTarget.SocketWrite(server.port),
+                StackFrameFilter.Matching.of(WriteClient::class.java.name, "writeAndMaybeLeak"),
+            )
         val connectLeak =
             runCancelCase(server, "demo-094-connect-leak", connectMatcher, leakOnCancel = true) { c, l ->
                 ConnectClient.connectAndMaybeLeak(loopback, server.port, c, leakOnCancel = true, l)
@@ -282,7 +298,7 @@ private fun executeHeldCancel(
     workerError: AtomicReference<Throwable?>,
     workerAction: (AtomicBoolean, AtomicReference<Socket?>) -> Unit,
 ) {
-    KernelHound.withBarrierControlVoid(barrier) { control ->
+    KernelHound.withBarrierControl(barrier) { control ->
         Executors.newSingleThreadExecutor().use { rawPool ->
             val pool = KernelHound.wrap(rawPool)
             val done = CountDownLatch(1)
@@ -461,7 +477,7 @@ private fun runPortalTwoDomainAct(): PortalActResult {
                             SynergyCatalogCallback { rel -> readCatalogFile(catalogDir, rel) },
                         )
                     val cleanPayload =
-                        PortalKernelHound.assertTwoDomainIoBoundary(
+                        PortalKernelHound.assertTwoDomainIoBoundaryValue(
                             harness = harness,
                             hostCallbackSpec = hostSpec,
                             grantedCapabilities = listOf(grant),
@@ -475,7 +491,7 @@ private fun runPortalTwoDomainAct(): PortalActResult {
                     val traversalErr =
                         expectSynergyViolation("confused-deputy host callback path traversal") {
                             val _ =
-                                PortalKernelHound.assertTwoDomainIoBoundary(
+                                PortalKernelHound.assertTwoDomainIoBoundaryValue(
                                     harness = harness,
                                     hostCallbackSpec = hostSpec,
                                     grantedCapabilities = listOf(grant),
@@ -494,7 +510,7 @@ private fun runPortalTwoDomainAct(): PortalActResult {
                         }
                     val handleErr =
                         expectSynergyViolation("unclosed @PortalHandle leak") {
-                            PortalKernelHound.assertTwoDomainIoBoundaryVoid(
+                            PortalKernelHound.assertTwoDomainIoBoundary(
                                 harness = harness,
                                 hostCallbackSpec = hostSpec,
                                 forbidUnclosedPortalHandles = true,

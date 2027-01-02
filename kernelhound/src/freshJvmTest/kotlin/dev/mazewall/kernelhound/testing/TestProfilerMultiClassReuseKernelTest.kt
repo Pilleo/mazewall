@@ -8,6 +8,7 @@ package dev.mazewall.kernelhound.testing
 import dev.mazewall.enforcer.api.BaseIntegrationTest
 import dev.mazewall.enforcer.api.IsolatedProcessTester
 import dev.mazewall.enforcer.api.NeedsFreshJvm
+import dev.mazewall.kernelhound.api.DiskPolicy
 import dev.mazewall.kernelhound.api.IoBoundarySpec
 import dev.mazewall.kernelhound.api.KernelHound
 import dev.mazewall.kernelhound.internal.testing.TestProfilerRuntime
@@ -83,7 +84,7 @@ class TestProfilerMultiClassReuseKernelTest : BaseIntegrationTest() {
             IoBoundarySpec
                 .builder()
                 .scopeName("post-plan-must-fail")
-                .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
+                .diskPolicy(DiskPolicy.Forbidden(ignoreClasspathJars = true))
                 .orphanWindow(Duration.ZERO)
                 .build()
         assertThrows<IllegalStateException> {
@@ -124,7 +125,7 @@ class TestProfilerMultiClassReuseKernelTest : BaseIntegrationTest() {
                 IoBoundarySpec
                     .builder()
                     .scopeName("multi-class-reuse-first")
-                    .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
+                    .diskPolicy(DiskPolicy.Forbidden(ignoreClasspathJars = true))
                     .orphanWindow(Duration.ZERO)
                     .build()
             KernelHound.assertIoBoundary(spec) {
@@ -152,7 +153,7 @@ class TestProfilerMultiClassReuseKernelTest : BaseIntegrationTest() {
                 IoBoundarySpec
                     .builder()
                     .scopeName("multi-class-reuse-second")
-                    .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
+                    .diskPolicy(DiskPolicy.Forbidden(ignoreClasspathJars = true))
                     .orphanWindow(Duration.ZERO)
                     .build()
             KernelHound.assertIoBoundary(spec) {

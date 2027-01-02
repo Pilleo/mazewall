@@ -1,7 +1,9 @@
 package jpms;
 
+import dev.mazewall.kernelhound.api.DiskPolicy;
 import dev.mazewall.kernelhound.api.IoBoundarySpec;
 import dev.mazewall.kernelhound.api.KernelHound;
+import dev.mazewall.kernelhound.api.NetworkPolicy;
 import dev.mazewall.kernelhound.api.OnUnsupportedPlatform;
 import dev.mazewall.kernelhound.api.ProfilerAssertionError;
 import dev.mazewall.kernelhound.api.ScopedProfiler;
@@ -27,7 +29,7 @@ public final class KernelHoundJpmsMain {
         IoBoundarySpec spec =
             IoBoundarySpec.builder()
                 .scopeName("jpms-io")
-                .forbidExternalNetwork(true)
+                .networkPolicy(NetworkPolicy.builder().forbidExternalTcp(true).build())
                 .onUnsupportedPlatform(policy)
                 .build();
         KernelHound.assertIoBoundary(spec, () -> {});
@@ -37,7 +39,7 @@ public final class KernelHoundJpmsMain {
                 IoBoundarySpec positiveSpec =
                     IoBoundarySpec.builder()
                         .scopeName("jpms-positive-control")
-                        .forbidDiskWritesOnly(true)
+                        .diskPolicy(DiskPolicy.readOnly())
                         .onUnsupportedPlatform(OnUnsupportedPlatform.FAIL_ALWAYS)
                         .build();
                 boolean caught = false;

@@ -18,7 +18,8 @@ import dev.mazewall.kernelhound.api.IoBoundarySpec
 import dev.mazewall.kernelhound.api.MazewallAssertionError
 import dev.mazewall.kernelhound.api.NonBlockingSpec
 import dev.mazewall.kernelhound.api.SyscallBarrier
-import dev.mazewall.kernelhound.api.SyscallMatchers
+import dev.mazewall.kernelhound.api.SyscallMatcher
+import dev.mazewall.kernelhound.api.SyscallTarget
 import dev.mazewall.kernelhound.api.ViolationRule
 import dev.mazewall.kernelhound.internal.testing.ActiveTaskRegistry
 import dev.mazewall.kernelhound.internal.testing.ContentionBudgetRunner
@@ -61,10 +62,16 @@ class TestProfilerInspectionPipelineTest {
         val spec =
             IoBoundarySpec
                 .builder()
-                .dbPorts(5432)
-                .forbidExternalNetwork()
-                .forbidDiskIo(ignoreClasspathJars = true)
-                .forbidOrphanedAsyncIo()
+                .networkPolicy(
+                    dev.mazewall.kernelhound.api.NetworkPolicy
+                        .builder()
+                        .trackedPorts(5432)
+                        .forbidExternalTcp()
+                        .build(),
+                ).diskPolicy(
+                    dev.mazewall.kernelhound.api.DiskPolicy
+                    .Forbidden(ignoreClasspathJars = true),
+                ).forbidOrphanedAsyncIo()
                 .captureStackTraces(false)
                 .build()
         val evaluator = IoBoundaryEvaluator(spec)
@@ -221,7 +228,7 @@ class TestProfilerInspectionPipelineTest {
                 .builder()
                 .parties(2)
                 .timeout(Duration.ofSeconds(2))
-                .matcher(SyscallMatchers.socketWriteContaining(5432, "UPDATE accounts"))
+                .matcher(SyscallMatcher.on(SyscallTarget.SocketWrite(5432, "UPDATE accounts")))
                 .build()
         val writeCoord = SyscallBarrierCoordinator(writeBarrier, sink)
         val writeHandler = SyscallBarrierCoordinator.createHandler(writeBarrier, writeCoord, config, holdTimeoutMs = 500)
@@ -257,7 +264,7 @@ class TestProfilerInspectionPipelineTest {
                 SyscallBarrier
                     .builder()
                     .parties(1)
-                    .matcher(SyscallMatchers.fileWritePathContaining("audit.log"))
+                    .matcher(SyscallMatcher.on(SyscallTarget.FileWrite(pathSubstring = "audit.log")))
                     .build()
             val pathCoord = SyscallBarrierCoordinator(pathBarrier, sink)
             val pathHandler = SyscallBarrierCoordinator.createHandler(pathBarrier, pathCoord, config, holdTimeoutMs = 500)

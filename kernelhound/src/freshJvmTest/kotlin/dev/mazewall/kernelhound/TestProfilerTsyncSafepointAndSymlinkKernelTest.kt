@@ -6,6 +6,7 @@ import dev.mazewall.enforcer.api.BaseIntegrationTest
 import dev.mazewall.enforcer.api.IsolatedProcessTester
 import dev.mazewall.enforcer.api.IsolatedTestRunner
 import dev.mazewall.enforcer.api.NeedsFreshJvm
+import dev.mazewall.kernelhound.api.DiskPolicy
 import dev.mazewall.kernelhound.api.IoBoundarySpec
 import dev.mazewall.kernelhound.api.KernelHound
 import dev.mazewall.kernelhound.api.MazewallAssertionError
@@ -105,8 +106,7 @@ class TestProfilerTsyncSafepointAndSymlinkKernelTest : BaseIntegrationTest() {
                 IoBoundarySpec
                     .builder()
                     .scopeName("kernel-tsync-safepoint-pressure")
-                    .forbidDiskWritesOnly(true)
-                    .allowFileBackedMmap(true)
+                    .diskPolicy(DiskPolicy.ReadOnly(allowFileBackedMmap = true))
                     .orphanWindow(Duration.ZERO)
                     .build()
             KernelHound.assertIoBoundary(spec) {
@@ -137,9 +137,7 @@ class TestProfilerTsyncSafepointAndSymlinkKernelTest : BaseIntegrationTest() {
                 IoBoundarySpec
                     .builder()
                     .scopeName("kernel-symlink-write-only")
-                    .forbidDiskWritesOnly(true)
-                    .allowFileBackedMmap(true)
-                    .allowReadWritePathPrefixes(prefixes)
+                    .diskPolicy(DiskPolicy.ReadOnly(allowedWritePathPrefixes = prefixes.toSet(), allowFileBackedMmap = true))
                     .orphanWindow(Duration.ZERO)
                     .build()
 
@@ -206,9 +204,7 @@ class TestProfilerTsyncSafepointAndSymlinkKernelTest : BaseIntegrationTest() {
                 IoBoundarySpec
                     .builder()
                     .scopeName("kernel-pre-symlink-escape")
-                    .forbidDiskWritesOnly(true)
-                    .allowFileBackedMmap(true)
-                    .allowReadWritePathPrefixes(prefixes)
+                    .diskPolicy(DiskPolicy.ReadOnly(allowedWritePathPrefixes = prefixes.toSet(), allowFileBackedMmap = true))
                     .orphanWindow(Duration.ZERO)
                     .build()
 

@@ -12,12 +12,15 @@ import dev.mazewall.enforcer.api.SeccompMode
 import dev.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import dev.mazewall.enforcer.api.YamaPtraceScope
 import dev.mazewall.ffi.NativeConstants
+import dev.mazewall.kernelhound.api.DiskPolicy
+import dev.mazewall.kernelhound.api.FaultErrno
 import dev.mazewall.kernelhound.api.IoBoundarySpec
-import dev.mazewall.kernelhound.api.KernelFaultErrno
 import dev.mazewall.kernelhound.api.KernelHound
 import dev.mazewall.kernelhound.api.MazewallAssertionError
+import dev.mazewall.kernelhound.api.StackFrameFilter
 import dev.mazewall.kernelhound.api.SyscallFault
-import dev.mazewall.kernelhound.api.SyscallMatchers
+import dev.mazewall.kernelhound.api.SyscallMatcher
+import dev.mazewall.kernelhound.api.SyscallTarget
 import dev.mazewall.kernelhound.api.ViolationRule
 import dev.mazewall.kernelhound.internal.testing.TestProfilerRuntime
 import dev.mazewall.kernelhound.internal.testing.TestSupervisorDaemonMain
@@ -146,7 +149,7 @@ class TestProfilerBpfOnlyDaemonKernelTest : BaseIntegrationTest() {
                     IoBoundarySpec
                         .builder()
                         .scopeName("default-fail-closed-no-landlock")
-                        .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
+                        .diskPolicy(DiskPolicy.Forbidden(ignoreClasspathJars = true))
                         .orphanWindow(Duration.ZERO)
                         .build()
                 assertThrows(UnsupportedKernelFeatureException::class.java) {
@@ -168,7 +171,7 @@ class TestProfilerBpfOnlyDaemonKernelTest : BaseIntegrationTest() {
                     IoBoundarySpec
                         .builder()
                         .scopeName("bpf-only-disk-write-check")
-                        .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
+                        .diskPolicy(DiskPolicy.Forbidden(ignoreClasspathJars = true))
                         .orphanWindow(Duration.ZERO)
                         .build()
                 val err =
@@ -185,14 +188,14 @@ class TestProfilerBpfOnlyDaemonKernelTest : BaseIntegrationTest() {
                 val fault =
                     SyscallFault
                         .builder()
-                        .matcher(SyscallMatchers.fileWriteFromStack("dev.mazewall.kernelhound.testing"))
-                        .errno(KernelFaultErrno.EIO)
+                        .matcher(SyscallMatcher.on(SyscallTarget.FileWrite(), StackFrameFilter.Matching.of("dev.mazewall.kernelhound.testing")))
+                        .errno(FaultErrno.Standard.EIO)
                         .maxInjections(1)
                         .requireMatched(true)
                         .build()
                 val faultErr =
                     assertThrows(IOException::class.java) {
-                        KernelHound.withFaultVoid(fault) {
+                        KernelHound.withFault(fault) {
                             Files.writeString(tempFile, "fault-probe")
                         }
                     }

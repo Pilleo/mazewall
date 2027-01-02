@@ -4,17 +4,19 @@ package dev.mazewall.kernelhound.testing
 
 import dev.mazewall.ffi.NativeConstants
 import dev.mazewall.kernelhound.api.ContentionBudgetSpec
+import dev.mazewall.kernelhound.api.FaultErrno
 import dev.mazewall.kernelhound.api.FdKind
 import dev.mazewall.kernelhound.api.IoBoundaryReport
 import dev.mazewall.kernelhound.api.IoBoundarySpec
-import dev.mazewall.kernelhound.api.KernelFaultErrno
 import dev.mazewall.kernelhound.api.MazewallAssertionError
 import dev.mazewall.kernelhound.api.NonBlockingSpec
 import dev.mazewall.kernelhound.api.ObservedFdMetadata
+import dev.mazewall.kernelhound.api.StackFrameFilter
 import dev.mazewall.kernelhound.api.SyscallBarrier
 import dev.mazewall.kernelhound.api.SyscallFault
 import dev.mazewall.kernelhound.api.SyscallMatchContext
-import dev.mazewall.kernelhound.api.SyscallMatchers
+import dev.mazewall.kernelhound.api.SyscallMatcher
+import dev.mazewall.kernelhound.api.SyscallTarget
 import dev.mazewall.kernelhound.api.ViolationRule
 import dev.mazewall.kernelhound.internal.testing.AllowedWritePathGuard
 import dev.mazewall.kernelhound.internal.testing.DescriptorKey
@@ -76,10 +78,12 @@ class KernelHoundErgonomicsAndOraclesTest {
         val spec =
             IoBoundarySpec
                 .builder()
-                .forbidDiskIo(true)
-                .allowReadOnlyPaths(roDir)
-                .allowReadWritePaths(rwDir)
-                .build()
+                .diskPolicy(
+                    dev.mazewall.kernelhound.api.DiskPolicy.Forbidden(
+                        allowedReadOnlyPathPrefixes = setOf(roReal),
+                        allowedReadWritePathPrefixes = setOf(rwReal),
+                    ),
+                ).build()
         val combined = listOf(roReal, rwReal)
 
         // openat O_RDONLY following symlink to outside secret MUST fail closed
@@ -146,10 +150,12 @@ class KernelHoundErgonomicsAndOraclesTest {
         val spec =
             IoBoundarySpec
                 .builder()
-                .forbidDiskIo(true)
-                .allowReadOnlyPaths(roDir)
-                .allowReadWritePaths(rwDir)
-                .build()
+                .diskPolicy(
+                    dev.mazewall.kernelhound.api.DiskPolicy.Forbidden(
+                        allowedReadOnlyPathPrefixes = setOf(roReal),
+                        allowedReadWritePathPrefixes = setOf(rwReal),
+                    ),
+                ).build()
         val combined = listOf(roReal, rwReal)
         val openFollowPath = escapeLink.parent
             .toRealPath()
@@ -329,11 +335,11 @@ class KernelHoundErgonomicsAndOraclesTest {
     }
 
     @Test
-    fun `new SyscallMatchers route through RULE_BARRIER_READ and PathOpen masks and match expected syscalls`() {
-        val fsyncMatcher = SyscallMatchers.fsyncFromStack(KernelHoundErgonomicsAndOraclesTest::class.java, "commitWal")
-        val renameMatcher = SyscallMatchers.renameFromStack(KernelHoundErgonomicsAndOraclesTest::class.java, "swapFile")
-        val readPortMatcher = SyscallMatchers.socketReadFromStack(8080, KernelHoundErgonomicsAndOraclesTest::class.java, "readBody")
-        val readAnyMatcher = SyscallMatchers.socketReadFromStack(KernelHoundErgonomicsAndOraclesTest::class.java, "readBody")
+    fun `new SyscallTarget matchers route through RULE_BARRIER_READ and PathOpen masks and match expected syscalls`() {
+        val fsyncMatcher = SyscallMatcher.on(SyscallTarget.Fsync(), StackFrameFilter.Matching.of(KernelHoundErgonomicsAndOraclesTest::class.java, "commitWal"))
+        val renameMatcher = SyscallMatcher.on(SyscallTarget.Rename(), StackFrameFilter.Matching.of(KernelHoundErgonomicsAndOraclesTest::class.java, "swapFile"))
+        val readPortMatcher = SyscallMatcher.on(SyscallTarget.SocketRead(8080), StackFrameFilter.Matching.of(KernelHoundErgonomicsAndOraclesTest::class.java, "readBody"))
+        val readAnyMatcher = SyscallMatcher.on(SyscallTarget.SocketRead(), StackFrameFilter.Matching.of(KernelHoundErgonomicsAndOraclesTest::class.java, "readBody"))
 
         assertEquals(TestProfilerRuntime.RULE_BARRIER_READ, SyscallBarrierCoordinator.ruleMaskFor(readPortMatcher))
         assertEquals(TestProfilerRuntime.RULE_BARRIER_READ, SyscallFaultCoordinator.ruleMaskFor(readPortMatcher))
@@ -376,29 +382,42 @@ class KernelHoundErgonomicsAndOraclesTest {
     fun `IoBoundarySpec presets Path overloads IoBoundaryReport and JdkRuntimeMetadataPaths enforce strict rules`() {
         val scratch = Files.createDirectories(tempDir.resolve("scratch"))
         val pure = IoBoundarySpec.pureComputation().build()
-        assertTrue(pure.forbidExternalNetwork && pure.forbidDnsLookups && pure.forbidDiskIo && pure.forbidProcessExec && pure.forbidThreadLeaks)
-        assertFalse(pure.ignoreJdkRuntimeMetadataReads)
+        val pureNet = pure.networkPolicy as dev.mazewall.kernelhound.api.NetworkPolicy.Restricted
+        val pureDisk = pure.diskPolicy as dev.mazewall.kernelhound.api.DiskPolicy.Forbidden
+        assertTrue(pureNet.forbidExternalTcp && pureNet.forbidDns)
+        assertEquals(dev.mazewall.kernelhound.api.DescendantPolicy.ForbidExec, pure.descendantPolicy)
+        assertTrue((pure.threadLeakPolicy as dev.mazewall.kernelhound.api.ThreadLeakPolicy.Forbid).platformThreads)
+        assertFalse(pureDisk.ignoreJdkRuntimeMetadataReads)
 
         val confined = IoBoundarySpec.confinedScratch(scratch).build()
         assertTrue(confined.forbidOrphanedAsyncIo)
-        assertTrue(confined.allowedReadWritePathPrefixes.contains(scratch.toRealPath().toString()))
+        assertTrue((confined.diskPolicy as dev.mazewall.kernelhound.api.DiskPolicy.Forbidden).allowedReadWritePathPrefixes.contains(scratch.toRealPath().toString()))
 
         val client =
             IoBoundarySpec
                 .clientLifecycle(5432, 6379)
-                .forbidThreadLeaks(
-                    true,
-                    true,
-                    java.util.regex.Pattern
-                    .compile("^bg-.*"),
+                .threadLeakPolicy(
+                    dev.mazewall.kernelhound.api.ThreadLeakPolicy.forbidPlatform(
+                        nonDaemonOnly = true,
+                        ignoredNamePattern = java.util.regex.Pattern
+                            .compile("^bg-.*"),
+                    ),
                 ).build()
-        assertEquals(setOf(5432, 6379), client.dbPorts)
-        assertTrue(client.forbidNonDaemonThreadLeaksOnly)
-        assertNotNull(client.ignoredLeakedThreadNamePattern)
+        assertEquals(setOf(5432, 6379), client.networkPolicy.trackedPorts)
+        val clientThreads = client.threadLeakPolicy as dev.mazewall.kernelhound.api.ThreadLeakPolicy.Forbid
+        assertTrue(clientThreads.nonDaemonOnly)
+        assertNotNull(clientThreads.ignoredNamePattern)
 
-        val unambiguousNull = IoBoundarySpec.clientLifecycle(5432).forbidThreadLeaks(true, false, null).build()
-        assertTrue(unambiguousNull.forbidThreadLeaks)
-        assertNull(unambiguousNull.ignoredLeakedThreadNamePattern)
+        val unambiguousNull =
+            IoBoundarySpec
+                .clientLifecycle(5432)
+                .threadLeakPolicy(
+                    dev.mazewall.kernelhound.api.ThreadLeakPolicy
+                    .forbidPlatform(nonDaemonOnly = false, ignoredNamePattern = null),
+                ).build()
+        val unambiguousThreads = unambiguousNull.threadLeakPolicy as dev.mazewall.kernelhound.api.ThreadLeakPolicy.Forbid
+        assertTrue(unambiguousThreads.platformThreads)
+        assertNull(unambiguousThreads.ignoredNamePattern)
 
         val fakeJavaHome = listOf("/opt/jdk25")
         assertTrue(JdkRuntimeMetadataPaths.isExemptRead("/opt/jdk25/conf/net.properties", fakeJavaHome))
@@ -514,10 +533,12 @@ class KernelHoundErgonomicsAndOraclesTest {
         val roSpec =
             IoBoundarySpec
                 .builder()
-                .forbidDiskIo(true)
-                .ignoreJdkRuntimeMetadataReads(true)
-                .allowReadOnlyPaths(conf)
-                .build()
+                .diskPolicy(
+                    dev.mazewall.kernelhound.api.DiskPolicy.Forbidden(
+                        allowedReadOnlyPathPrefixes = setOf(roReal),
+                        ignoreJdkRuntimeMetadataReads = true,
+                    ),
+                ).build()
         val trailingSlashHit =
             IoBoundaryDiskFilter.findForbiddenPath(
                 obs = obs(Syscall.STATX, "${escapeParent.toAbsolutePath()}/", noFollow = true),
@@ -573,40 +594,42 @@ class KernelHoundErgonomicsAndOraclesTest {
         )
 
     @Test
-    fun `public spec and report types enforce contradictory rule validation and implement value equality`() {
+    fun `public spec and report types enforce ThreadLeakPolicy validation and implement value equality`() {
         assertThrows<IllegalArgumentException> {
-            IoBoundarySpec
-                .builder()
-                .forbidDiskIo(true)
-                .forbidDiskWritesOnly(true)
-                .build()
+            dev.mazewall.kernelhound.api.ThreadLeakPolicy.Forbid(
+                platformThreads = false,
+                nativeOsThreads = false,
+            )
         }
         assertThrows<IllegalArgumentException> {
-            IoBoundarySpec
-                .builder()
-                .forbidOrphanedSubprocesses(true)
-                .build()
+            dev.mazewall.kernelhound.api.ThreadLeakPolicy.Forbid(
+                platformThreads = false,
+                nonDaemonOnly = true,
+                nativeOsThreads = true,
+            )
         }
 
         val ioA =
             IoBoundarySpec
                 .builder()
                 .scopeName("eq-io")
-                .forbidThreadLeaks(
-                    true,
-                    false,
-                    java.util.regex.Pattern
-                    .compile("^worker-\\d+$"),
+                .threadLeakPolicy(
+                    dev.mazewall.kernelhound.api.ThreadLeakPolicy.forbidPlatform(
+                        nonDaemonOnly = false,
+                        ignoredNamePattern = java.util.regex.Pattern
+                            .compile("^worker-\\d+$"),
+                    ),
                 ).build()
         val ioB =
             IoBoundarySpec
                 .builder()
                 .scopeName("eq-io")
-                .forbidThreadLeaks(
-                    true,
-                    false,
-                    java.util.regex.Pattern
-                    .compile("^worker-\\d+$"),
+                .threadLeakPolicy(
+                    dev.mazewall.kernelhound.api.ThreadLeakPolicy.forbidPlatform(
+                        nonDaemonOnly = false,
+                        ignoredNamePattern = java.util.regex.Pattern
+                            .compile("^worker-\\d+$"),
+                    ),
                 ).build()
         val ioC =
             IoBoundarySpec
@@ -650,7 +673,7 @@ class KernelHoundErgonomicsAndOraclesTest {
         assertEquals(budgetA.hashCode(), budgetB.hashCode())
         assertTrue(budgetA.toString().contains("eq-budget"))
 
-        val matcher = SyscallMatchers.socketWriteToPort(5432)
+        val matcher = SyscallMatcher.on(SyscallTarget.SocketWrite(5432))
         val barrierA = SyscallBarrier
             .builder()
             .parties(2)
@@ -670,12 +693,12 @@ class KernelHoundErgonomicsAndOraclesTest {
         val faultA = SyscallFault
             .builder()
             .matcher(matcher)
-            .errno(KernelFaultErrno.EIO)
+            .errno(FaultErrno.Standard.EIO)
             .build()
         val faultB = SyscallFault
             .builder()
             .matcher(matcher)
-            .errno(KernelFaultErrno.EIO)
+            .errno(FaultErrno.Standard.EIO)
             .build()
         assertEquals(faultA, faultB)
         assertEquals(faultA.hashCode(), faultB.hashCode())

@@ -12,7 +12,7 @@ Auto-generated L1 boundary atlas (structural topology only). Regenerate with `./
 
 | Metric | Count | Details |
 |---|---|---|
-| Published modules | 21 | Listed in the module table below |
+| Published modules | 23 | Listed in the module table below |
 | Production `main()` entrypoints | 14 | Listed in the entrypoint table below |
 | Seccomp BPF composers | 2 | `BpfFilter.kt`, `BpfRuleCompiler.kt` |
 | Landlock appliers | 8 | `ProcessLockdown.kt`, `ConfinedHelperConfinement.kt`, `SocketHelperMain.kt`, `SupervisorDaemon.kt`, `Landlock.kt`, `DaemonSecurityAttestation.kt`, `TestSupervisorDaemonMain.kt`, `ProfilerPreparationMain.kt` |
@@ -25,7 +25,9 @@ Auto-generated L1 boundary atlas (structural topology only). Regenerate with `./
 | `:platform` | 5 public, 12 qualified | — |
 | `:enforcer` | 3 public, 5 qualified | `:platform` |
 | `:profiler` | 1 public | `:enforcer`, `:platform`, `:sbob:schema` |
-| `:kernelhound` | 1 public | `:enforcer`, `:platform` |
+| `:kernelhound` | 1 public, 1 qualified | `:enforcer`, `:platform` |
+| `:kernelhound-sbob` | 1 public | `:enforcer`, `:kernelhound`, `:platform`, `:sbob:core`, `:sbob:schema` |
+| `:kernelhound-portals` | 1 public | `:enforcer`, `:kernelhound`, `:platform`, `:portals:runtime`, `:portals:testing` |
 | `:portals:runtime` | 2 public, 2 qualified | `:enforcer`, `:platform` |
 | `:portals:codegen` | automatic | `:platform`, `:portals:processor`, `:portals:runtime`, `:portals:worker` |
 | `:portals:worker` | 1 public | `:enforcer`, `:platform`, `:portals:runtime` |
@@ -52,6 +54,8 @@ flowchart LR
     enforcer[":enforcer"]
     profiler[":profiler"]
     kernelhound[":kernelhound"]
+    kernelhound_sbob[":kernelhound-sbob"]
+    kernelhound_portals[":kernelhound-portals"]
     portals_runtime[":portals:runtime"]
     portals_codegen[":portals:codegen"]
     portals_worker[":portals:worker"]
@@ -75,6 +79,16 @@ flowchart LR
     profiler --> sbob_schema
     kernelhound --> enforcer
     kernelhound --> platform
+    kernelhound_sbob --> enforcer
+    kernelhound_sbob --> kernelhound
+    kernelhound_sbob --> platform
+    kernelhound_sbob --> sbob_core
+    kernelhound_sbob --> sbob_schema
+    kernelhound_portals --> enforcer
+    kernelhound_portals --> kernelhound
+    kernelhound_portals --> platform
+    kernelhound_portals --> portals_runtime
+    kernelhound_portals --> portals_testing
     portals_runtime --> enforcer
     portals_runtime --> platform
     portals_codegen --> platform

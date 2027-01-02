@@ -31,7 +31,14 @@ class JvmEffectParityRegressionTest {
 
     @Test
     fun `forbidDatagramSockets covers SOCKET and BIND and fails closed on unknown socket type flags`() {
-        val spec = IoBoundarySpec.builder().forbidDatagramSockets(true).build()
+        val spec = IoBoundarySpec
+            .builder()
+            .networkPolicy(
+                dev.mazewall.kernelhound.api.NetworkPolicy
+            .builder()
+            .forbidDatagrams()
+            .build(),
+            ).build()
         val corr = correlation()
         assertFalse(IoBoundaryEffectRules.needsSockaddrFamily(Syscall.SOCKET, spec))
         assertTrue(IoBoundaryEffectRules.needsSockaddrFamily(Syscall.BIND, spec))
@@ -136,15 +143,17 @@ class JvmEffectParityRegressionTest {
         val writeOnlySpec =
             IoBoundarySpec
                 .builder()
-                .forbidDiskWritesOnly(true)
-                .allowReadWritePathPrefixes("/tmp/scratch")
-                .build()
+                .diskPolicy(
+                    dev.mazewall.kernelhound.api.DiskPolicy
+                    .ReadOnly(allowedWritePathPrefixes = setOf("/tmp/scratch")),
+                ).build()
         val diskIoSpec =
             IoBoundarySpec
                 .builder()
-                .forbidDiskIo(true)
-                .allowReadWritePathPrefixes("/tmp/scratch")
-                .build()
+                .diskPolicy(
+                    dev.mazewall.kernelhound.api.DiskPolicy
+                    .Forbidden(allowedReadWritePathPrefixes = setOf("/tmp/scratch")),
+                ).build()
 
         for ((spec, expectedRule) in listOf(writeOnlySpec to ViolationRule.FORBID_DISK_WRITE, diskIoSpec to ViolationRule.FORBID_DISK_IO)) {
             val allowedEval = IoBoundaryEvaluator(spec)
@@ -179,11 +188,25 @@ class JvmEffectParityRegressionTest {
             }
         }
 
-        val emptyAllowWrite = IoBoundaryEvaluator(IoBoundarySpec.builder().forbidDiskWritesOnly(true).build())
+        val emptyAllowWrite = IoBoundaryEvaluator(
+            IoBoundarySpec
+                .builder()
+                .diskPolicy(
+                    dev.mazewall.kernelhound.api.DiskPolicy
+            .ReadOnly(),
+                ).build(),
+        )
         emptyAllowWrite.evaluateSyscall(obs(Syscall.SYMLINK, corr, path = "/tmp/scratch/a", secondaryPath = "b", hasPathWriteIntent = true))
         assertEquals(1, emptyAllowWrite.violations().count { it.rule == ViolationRule.FORBID_DISK_WRITE })
 
-        val emptyAllowDiskIo = IoBoundaryEvaluator(IoBoundarySpec.builder().forbidDiskIo(true).build())
+        val emptyAllowDiskIo = IoBoundaryEvaluator(
+            IoBoundarySpec
+                .builder()
+                .diskPolicy(
+                    dev.mazewall.kernelhound.api.DiskPolicy
+            .Forbidden(),
+                ).build(),
+        )
         emptyAllowDiskIo.evaluateSyscall(obs(Syscall.SYMLINKAT, corr, path = "/tmp/scratch/a", secondaryPath = "b", hasPathWriteIntent = true))
         assertEquals(1, emptyAllowDiskIo.violations().count { it.rule == ViolationRule.FORBID_DISK_IO })
     }
@@ -206,6 +229,8 @@ class JvmEffectParityRegressionTest {
         path: String? = null,
         secondaryPath: String? = null,
         hasPathWriteIntent: Boolean = false,
+        mmapFlags: Int = 0,
+        mmapProt: Int = 0,
         sockDomain: Int = -1,
         sockType: Int = -1,
         socketDomain: Int = -1,
@@ -224,6 +249,8 @@ class JvmEffectParityRegressionTest {
                 IoEventMeta(
                     tid = 1,
                     hasPathWriteIntent = hasPathWriteIntent,
+                    mmapFlags = mmapFlags,
+                    mmapProt = mmapProt,
                     secondaryPathOperand = secondaryPath,
                     effectMeta =
                         IoEffectMeta(
@@ -234,4 +261,46 @@ class JvmEffectParityRegressionTest {
                         ),
                 ),
         )
+
+    @Test
+    fun `forbidNativeLibraryLoads flags exec file-backed mmap and allowIoUring exempts ring mmap`() {
+        val corr = correlation()
+        val libEval = IoBoundaryEvaluator(IoBoundarySpec.builder().forbidNativeLibraryLoads(true).build())
+        val bad = listOf("/home/u/.cache/JNA/temp/jna1.tmp", "/tmp/ffi1 (deleted)", "/memfd:p (deleted)", "rel.tmp", null, "$javaHome/../tmp/x.tmp")
+        bad.forEach { libEval.evaluateSyscall(obs(Syscall.MMAP, corr, path = it, mmapFlags = MAP_PRIVATE, mmapProt = PROT_READ or PROT_EXEC)) }
+        listOf("$javaHome/lib/libnio.so" to MAP_PRIVATE, "/tmp/jit" to (MAP_PRIVATE or MAP_ANONYMOUS)).forEach { (p, f) ->
+            libEval.evaluateSyscall(obs(Syscall.MMAP, corr, path = p, mmapFlags = f, mmapProt = PROT_READ or PROT_EXEC))
+        }
+        assertEquals(bad.size, libEval.violations().count { it.rule == ViolationRule.FORBID_NATIVE_LIBRARY_LOAD })
+        val ring = ObservedFdMetadata(20, FdKind.OTHER, false, "anon_inode:[io_uring]", null, 0L, 1L, 20L)
+        val allowSpec =
+            IoBoundarySpec
+                .builder()
+                .diskPolicy(
+                    dev.mazewall.kernelhound.api.DiskPolicy
+                    .ReadOnly(),
+                ).allowIoUring(true)
+                .build()
+        val allowEval = IoBoundaryEvaluator(allowSpec)
+        val denyEval = IoBoundaryEvaluator(
+            IoBoundarySpec
+                .builder()
+                .diskPolicy(
+                    dev.mazewall.kernelhound.api.DiskPolicy
+                    .ReadOnly(),
+                ).build(),
+        )
+        listOf(allowEval, denyEval).forEach { it.evaluateSyscall(obs(Syscall.MMAP, corr, fdMeta = ring, mmapFlags = MAP_SHARED, mmapProt = PROT_READ or PROT_WRITE)) }
+        assertTrue(allowEval.violations().isEmpty(), "Expected clean ring mmap: ${allowEval.violations()}")
+        assertEquals(listOf(ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP), denyEval.violations().map { it.rule })
+    }
+
+    private companion object {
+        private const val MAP_SHARED = 0x1
+        private const val MAP_PRIVATE = 0x2
+        private const val MAP_ANONYMOUS = 0x20
+        private const val PROT_READ = 0x1
+        private const val PROT_WRITE = 0x2
+        private const val PROT_EXEC = 0x4
+    }
 }

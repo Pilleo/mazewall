@@ -136,6 +136,8 @@ jobs:
                               :enforcer:publishMavenJavaPublicationToStagingRepository
                               :profiler:publishMavenJavaPublicationToStagingRepository
                               :kernelhound:publishMavenJavaPublicationToStagingRepository
+                              :kernelhound-sbob:publishMavenJavaPublicationToStagingRepository
+                              :kernelhound-portals:publishMavenJavaPublicationToStagingRepository
                           )
                           ;;
                       *)

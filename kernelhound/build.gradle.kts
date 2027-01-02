@@ -100,21 +100,15 @@ tasks.check {
 
 dependencies {
     api(project(":platform"))
-    api(project(":enforcer"))
-    compileOnly(project(":sbob:core"))
-    compileOnly(project(":sbob:schema"))
+    implementation(project(":enforcer"))
     compileOnly(libs.jetbrains.annotations)
     compileOnly(libs.junit.platform.launcher)
     compileOnly(libs.kotlinxCoroutines)
-    compileOnly(project(":portals:testing"))
 
     testImplementation(project(":test-support:shared"))
     testImplementation(project(":test-support:native-fixtures"))
     testImplementation(project(":test-support:enforcer-fixtures"))
     testImplementation(project(":test-support:containers"))
-    testImplementation(project(":portals:testing"))
-    testImplementation(project(":sbob:core"))
-    testImplementation(project(":sbob:schema"))
     testImplementation(kotlin("test"))
     testImplementation(libs.junit.jupiter.api)
     testImplementation(libs.junit.jupiter.params)
@@ -152,7 +146,6 @@ pitest {
             "dev.mazewall.kernelhound.internal.testing.TestProfilerHandshakeWire*",
             "dev.mazewall.kernelhound.internal.testing.TestSupervisorProtocol*",
             "dev.mazewall.kernelhound.internal.testing.StackTraceFormatter*",
-            "dev.mazewall.kernelhound.internal.sbob.SbobReconciliationEnforcer*",
             "dev.mazewall.kernelhound.internal.testing.SessionLifecycleMachine*",
             "dev.mazewall.kernelhound.internal.testing.TsyncHandshakeMachine*",
             "dev.mazewall.kernelhound.internal.testing.SupervisorReactorMachine*",
@@ -180,10 +173,7 @@ pitest {
             "dev.mazewall.kernelhound.JvmEffectParityRegressionTest",
             "dev.mazewall.kernelhound.NegativeSockFdCapabilityProbeTest",
             "dev.mazewall.kernelhound.NativeTaskSnapshotTest",
-            "dev.mazewall.kernelhound.PortalCapabilityBoundaryTest",
-            "dev.mazewall.kernelhound.PortalTwoDomainBoundaryUnitTest",
             "dev.mazewall.kernelhound.ResilienceSuiteRecorderTest",
-            "dev.mazewall.kernelhound.SbobReconciliationAndMapperParityTest",
             "dev.mazewall.kernelhound.internal.testing.StateMachineTransitionMatrixTest",
             "dev.mazewall.kernelhound.internal.testing.SingleFlightSessionStarterTest",
             "dev.mazewall.kernelhound.internal.testing.TestSupervisorDaemonMainTest",

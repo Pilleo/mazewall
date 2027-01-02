@@ -10,14 +10,12 @@ import dev.mazewall.kernelhound.api.BarrierTimeoutDiagnostics
 import dev.mazewall.kernelhound.api.BarrierTimeoutException
 import dev.mazewall.kernelhound.api.FdKind
 import dev.mazewall.kernelhound.api.ObservedFdMetadata
-import dev.mazewall.kernelhound.api.PathOpenSyscallMatcher
-import dev.mazewall.kernelhound.api.ReadOnlySyscallMatcher
-import dev.mazewall.kernelhound.api.StackAwareSyscallMatcher
+import dev.mazewall.kernelhound.api.StackFrameFilter
 import dev.mazewall.kernelhound.api.SyscallBarrier
 import dev.mazewall.kernelhound.api.SyscallMatchContext
 import dev.mazewall.kernelhound.api.SyscallMatcher
+import dev.mazewall.kernelhound.api.SyscallTarget
 import dev.mazewall.kernelhound.api.ViolationRule
-import dev.mazewall.kernelhound.api.WriteOnlySyscallMatcher
 import dev.mazewall.platform.lifecycle.Tid
 import dev.mazewall.platform.syscall.Syscall
 import java.nio.charset.StandardCharsets
@@ -91,10 +89,24 @@ internal object SyscallBarrierInspection {
 
     internal fun ruleMaskFor(matcher: SyscallMatcher): Int =
         when (matcher) {
-            is WriteOnlySyscallMatcher -> TestProfilerRuntime.RULE_BARRIER
-            is ReadOnlySyscallMatcher -> TestProfilerRuntime.RULE_BARRIER_READ
-            is PathOpenSyscallMatcher -> TestProfilerRuntime.RULE_BARRIER or TestProfilerRuntime.RULE_BARRIER_OPEN
-            else -> TestProfilerRuntime.RULE_IO_BOUNDARY or TestProfilerRuntime.RULE_NON_BLOCKING
+            is SyscallMatcher.Targeted ->
+                when (matcher.target) {
+                    is SyscallTarget.SocketWrite,
+                    is SyscallTarget.AnyWrite,
+                    -> TestProfilerRuntime.RULE_BARRIER
+                    is SyscallTarget.SocketRead,
+                    is SyscallTarget.FileRead,
+                    -> TestProfilerRuntime.RULE_BARRIER_READ
+                    is SyscallTarget.FileWrite,
+                    is SyscallTarget.Open,
+                    is SyscallTarget.Connect,
+                    is SyscallTarget.Fsync,
+                    is SyscallTarget.Rename,
+                    -> TestProfilerRuntime.RULE_BARRIER or TestProfilerRuntime.RULE_BARRIER_OPEN
+                    SyscallTarget.AnyTrapped ->
+                        TestProfilerRuntime.RULE_IO_BOUNDARY or TestProfilerRuntime.RULE_NON_BLOCKING
+                }
+            is SyscallMatcher.Custom -> TestProfilerRuntime.RULE_IO_BOUNDARY or TestProfilerRuntime.RULE_NON_BLOCKING
         }
 
     internal fun shouldInspectSyscall(
@@ -102,21 +114,71 @@ internal object SyscallBarrierInspection {
         syscall: Syscall,
     ): Boolean =
         when (matcher) {
-            is WriteOnlySyscallMatcher -> isWriteLikeBarrier(syscall)
-            is ReadOnlySyscallMatcher -> TestSyscallCatalog.isReadLike(syscall)
-            is PathOpenSyscallMatcher -> isWriteLikeBarrier(syscall) || syscall in PATH_SYSCALLS || syscall in OPEN_AND_SYNC_SYSCALLS
-            else -> true
+            is SyscallMatcher.Targeted ->
+                when (matcher.target) {
+                    is SyscallTarget.SocketWrite,
+                    is SyscallTarget.AnyWrite,
+                    -> isWriteLikeBarrier(syscall)
+                    is SyscallTarget.SocketRead,
+                    is SyscallTarget.FileRead,
+                    -> TestSyscallCatalog.isReadLike(syscall)
+                    is SyscallTarget.FileWrite,
+                    is SyscallTarget.Open,
+                    is SyscallTarget.Connect,
+                    is SyscallTarget.Fsync,
+                    is SyscallTarget.Rename,
+                    -> isWriteLikeBarrier(syscall) || syscall in PATH_SYSCALLS || syscall in OPEN_AND_SYNC_SYSCALLS
+                    SyscallTarget.AnyTrapped -> true
+                }
+            is SyscallMatcher.Custom -> true
         }
 
     internal fun isTlsCandidateForMatcher(
         matcher: SyscallMatcher,
         fdMeta: ObservedFdMetadata?,
-    ): Boolean =
-        when {
-            fdMeta == null || fdMeta.kind !in SOCKET_FD_KINDS -> false
-            matcher is PathOpenSyscallMatcher || matcher is ReadOnlySyscallMatcher -> false
-            matcher is WriteOnlySyscallMatcher && matcher.targetPort != null -> fdMeta.peer?.port == matcher.targetPort
-            else -> true
+    ): Boolean {
+        if (fdMeta == null || fdMeta.kind !in SOCKET_FD_KINDS) return false
+        return when (matcher) {
+            is SyscallMatcher.Targeted ->
+                when (val target = matcher.target) {
+                    is SyscallTarget.SocketWrite -> target.port == null || fdMeta.peer?.port == target.port
+                    is SyscallTarget.AnyWrite,
+                    SyscallTarget.AnyTrapped,
+                    -> true
+                    is SyscallTarget.FileWrite,
+                    is SyscallTarget.SocketRead,
+                    is SyscallTarget.FileRead,
+                    is SyscallTarget.Open,
+                    is SyscallTarget.Connect,
+                    is SyscallTarget.Fsync,
+                    is SyscallTarget.Rename,
+                    -> false
+                }
+            is SyscallMatcher.Custom -> true
+        }
+    }
+
+    private fun stackFilterOf(matcher: SyscallMatcher): StackFrameFilter =
+        when (matcher) {
+            is SyscallMatcher.Targeted -> matcher.stackFilter
+            is SyscallMatcher.Custom -> StackFrameFilter.AnyFrame
+        }
+
+    private fun isStackAware(matcher: SyscallMatcher): Boolean = stackFilterOf(matcher) is StackFrameFilter.Matching
+
+    private fun matchingFrame(
+        matcher: SyscallMatcher,
+        stack: List<StackTraceElement>,
+    ): StackTraceElement? =
+        when (val filter = stackFilterOf(matcher)) {
+            StackFrameFilter.AnyFrame -> null
+            is StackFrameFilter.Matching -> filter.findMatchingFrame(stack)
+        }
+
+    private fun stackClassPrefixOrNull(matcher: SyscallMatcher): String? =
+        when (val filter = stackFilterOf(matcher)) {
+            StackFrameFilter.AnyFrame -> null
+            is StackFrameFilter.Matching -> filter.classNamePrefix
         }
 
     internal fun <T> executeWithControl(
@@ -212,11 +274,11 @@ internal object SyscallBarrierInspection {
                     nonMatchingTargetWrites = snapshot.nonMatchingTargetWrites,
                     lastNearMissPreview = snapshot.lastNearMissPreview,
                     lastNearMissOrigin = snapshot.lastNearMissOrigin,
-                    isStackAwareMatcher = barrier.matcher is StackAwareSyscallMatcher,
+                    isStackAwareMatcher = isStackAware(barrier.matcher),
                     observedCandidateSyscalls = snapshot.observedCandidateSyscalls,
                     ioUringSubmissionsObserved = snapshot.ioUringSubmissionsObserved,
                     dotlessStackClassPrefix =
-                        (barrier.matcher as? StackAwareSyscallMatcher)?.stackClassPrefix?.takeIf { '.' !in it },
+                        stackClassPrefixOrNull(barrier.matcher)?.takeIf { '.' !in it },
                 ),
         )
 
@@ -316,7 +378,7 @@ internal object SyscallBarrierInspection {
                 null
             }
         return if (directMatch || poolMatch != null) {
-            val corr = lazyCorr.resolve(captureStack = barrier.matcher is StackAwareSyscallMatcher)
+            val corr = lazyCorr.resolve(captureStack = isStackAware(barrier.matcher))
             val arrival = buildPendingArrival(ctx, barrier.matcher, corr, fdMeta, path, payload, matchCtx, poolMatch)
             if (coordinator.onCandidateMatched(ctx.notifId, tlsForTarget, arrival)) {
                 NotifDecision.HoldBarrier(holdTimeoutMs)
@@ -340,16 +402,19 @@ internal object SyscallBarrierInspection {
         syscall: Syscall,
     ) {
         if (!isNearMissCandidate(matcher, isWriteIntent, fdMeta, path, syscall)) return
+        val isReadTarget =
+            matcher is SyscallMatcher.Targeted &&
+                (matcher.target is SyscallTarget.SocketRead || matcher.target is SyscallTarget.FileRead)
         val preview =
             payload?.previewBytes?.takeIf { it.isNotEmpty() }?.let(ViolationDiagnostics::formatNearMissPreview)
                 ?: path?.let { "path=$it" }
-                ?: if (syscall == Syscall.CONNECT || matcher is ReadOnlySyscallMatcher) {
+                ?: if (syscall == Syscall.CONNECT || isReadTarget) {
                     fdMeta?.let { ViolationDiagnostics.formatFdTarget(it, null) }
                 } else {
                     null
                 }
         val origin =
-            if (matcher is StackAwareSyscallMatcher) {
+            if (isStackAware(matcher)) {
                 StackTraceFormatter.firstUserFrame(matchCtx.stackTrace)?.let(StackTraceFormatter::formatFrame)
             } else {
                 null
@@ -364,15 +429,38 @@ internal object SyscallBarrierInspection {
         path: String?,
         syscall: Syscall? = null,
     ): Boolean =
-        when {
-            syscall == Syscall.CONNECT && matcher !is WriteOnlySyscallMatcher ->
-                fdMeta?.peer != null || path != null || fdMeta?.path != null
-            matcher is ReadOnlySyscallMatcher -> isTargetPortOrSocket(matcher.targetPort, fdMeta)
-            !isWriteIntent -> false
-            matcher is WriteOnlySyscallMatcher -> isWriteNearMiss(matcher.targetPort, fdMeta)
-            matcher is PathOpenSyscallMatcher -> path != null || fdMeta?.path != null
-            else -> fdMeta != null && fdMeta.kind in SOCKET_FD_KINDS
+        when (matcher) {
+            is SyscallMatcher.Targeted -> isTargetedNearMiss(matcher.target, isWriteIntent, fdMeta, path, syscall)
+            is SyscallMatcher.Custom -> isFallbackNearMiss(isWriteIntent, fdMeta, path, syscall)
         }
+
+    private fun isTargetedNearMiss(
+        target: SyscallTarget,
+        isWriteIntent: Boolean,
+        fdMeta: ObservedFdMetadata?,
+        path: String?,
+        syscall: Syscall?,
+    ): Boolean =
+        when (target) {
+            is SyscallTarget.SocketWrite -> isWriteIntent && isWriteNearMiss(target.port, fdMeta)
+            is SyscallTarget.AnyWrite -> isWriteIntent && isWriteNearMiss(null, fdMeta)
+            is SyscallTarget.SocketRead -> isTargetPortOrSocket(target.port, fdMeta)
+            is SyscallTarget.FileRead -> path != null || fdMeta?.path != null
+            is SyscallTarget.Connect -> isConnectNearMiss(fdMeta, path, syscall)
+            is SyscallTarget.FileWrite,
+            is SyscallTarget.Open,
+            is SyscallTarget.Fsync,
+            is SyscallTarget.Rename,
+            -> isConnectNearMiss(fdMeta, path, syscall) || (isWriteIntent && (path != null || fdMeta?.path != null))
+            SyscallTarget.AnyTrapped -> isFallbackNearMiss(isWriteIntent, fdMeta, path, syscall)
+        }
+
+    private fun isFallbackNearMiss(
+        isWriteIntent: Boolean,
+        fdMeta: ObservedFdMetadata?,
+        path: String?,
+        syscall: Syscall?,
+    ): Boolean = isConnectNearMiss(fdMeta, path, syscall) || (isWriteIntent && fdMeta != null && fdMeta.kind in SOCKET_FD_KINDS)
 
     private fun isTargetPortOrSocket(
         targetPort: Int?,
@@ -483,8 +571,8 @@ internal object SyscallBarrierInspection {
         val matchedFrame =
             when {
                 poolMatch != null -> poolMatch.matchedFrame
-                matcher is StackAwareSyscallMatcher ->
-                    matcher.findMatchingFrame(matchCtx.stackTrace)?.let(StackTraceFormatter::formatFrame)
+                isStackAware(matcher) ->
+                    matchingFrame(matcher, matchCtx.stackTrace)?.let(StackTraceFormatter::formatFrame)
                 else -> null
             }
         return PendingBarrierArrival(
@@ -520,3 +608,9 @@ internal object SyscallBarrierInspection {
         }
     }
 }
+
+private fun isConnectNearMiss(
+    fdMeta: ObservedFdMetadata?,
+    path: String?,
+    syscall: Syscall?,
+): Boolean = syscall == Syscall.CONNECT && (fdMeta?.peer != null || path != null || fdMeta?.path != null)

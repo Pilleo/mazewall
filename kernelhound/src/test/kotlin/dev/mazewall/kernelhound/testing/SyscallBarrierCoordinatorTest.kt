@@ -3,14 +3,13 @@
 package dev.mazewall.kernelhound.testing
 
 import dev.mazewall.kernelhound.api.BarrierReleaseOrder
-import dev.mazewall.kernelhound.api.DiagnosticSyscallMatcher
 import dev.mazewall.kernelhound.api.FdKind
 import dev.mazewall.kernelhound.api.ObservedFdMetadata
-import dev.mazewall.kernelhound.api.StackAwareSyscallMatcher
+import dev.mazewall.kernelhound.api.StackFrameFilter
 import dev.mazewall.kernelhound.api.SyscallBarrier
 import dev.mazewall.kernelhound.api.SyscallMatchContext
-import dev.mazewall.kernelhound.api.SyscallMatchers
-import dev.mazewall.kernelhound.api.WriteOnlySyscallMatcher
+import dev.mazewall.kernelhound.api.SyscallMatcher
+import dev.mazewall.kernelhound.api.SyscallTarget
 import dev.mazewall.kernelhound.internal.testing.BarrierReleaseSink
 import dev.mazewall.kernelhound.internal.testing.PendingBarrierArrival
 import dev.mazewall.kernelhound.internal.testing.SyscallBarrierCoordinator
@@ -39,7 +38,7 @@ class SyscallBarrierCoordinatorTest {
                 .builder()
                 .parties(2)
                 .timeout(Duration.ofSeconds(2))
-                .matcher(SyscallMatchers.socketWriteContaining(5432, "UPDATE wallet"))
+                .matcher(SyscallMatcher.on(SyscallTarget.SocketWrite(5432, "UPDATE wallet")))
                 .releaseOrder(BarrierReleaseOrder.SIMULTANEOUS)
                 .build()
         val coord = SyscallBarrierCoordinator(barrier, sink)
@@ -72,7 +71,7 @@ class SyscallBarrierCoordinatorTest {
                 .timeout(Duration.ofSeconds(2))
                 .releaseOrder(BarrierReleaseOrder.FIFO_STAGGERED)
                 .staggerDelay(Duration.ofMillis(25L))
-                .matcher(SyscallMatchers.socketWriteToPort(5432))
+                .matcher(SyscallMatcher.on(SyscallTarget.SocketWrite(5432)))
                 .build()
         val coord = SyscallBarrierCoordinator(barrier, sink)
 
@@ -94,7 +93,7 @@ class SyscallBarrierCoordinatorTest {
                 .builder()
                 .parties(2)
                 .timeout(Duration.ofMillis(100L))
-                .matcher(SyscallMatchers.socketWriteContaining(5432, "UPDATE"))
+                .matcher(SyscallMatcher.on(SyscallTarget.SocketWrite(5432, "UPDATE")))
                 .build()
         val coord = SyscallBarrierCoordinator(barrier, sink)
 
@@ -128,10 +127,10 @@ class SyscallBarrierCoordinatorTest {
                 looksLikeTlsAppData = false,
                 stackProvider = { listOf(StackTraceElement("com.example.WalletService", "withdraw", "WalletService.kt", 42)) },
             )
-        assertTrue(SyscallMatchers.socketWriteContaining(5432, "UPDATE wallet SET balance").matches(writeCtx))
-        assertFalse(SyscallMatchers.socketWriteContaining(3306, "UPDATE wallet").matches(writeCtx))
-        assertTrue(SyscallMatchers.socketWriteToPort(5432).matches(writeCtx))
-        assertTrue(SyscallMatchers.stackFrameMatching("com.example.Wallet", "withdraw").matches(writeCtx))
+        assertTrue(SyscallMatcher.on(SyscallTarget.SocketWrite(5432, "UPDATE wallet SET balance")).matches(writeCtx))
+        assertFalse(SyscallMatcher.on(SyscallTarget.SocketWrite(3306, "UPDATE wallet")).matches(writeCtx))
+        assertTrue(SyscallMatcher.on(SyscallTarget.SocketWrite(5432)).matches(writeCtx))
+        assertTrue(SyscallMatcher.on(SyscallTarget.AnyTrapped, StackFrameFilter.Matching.of("com.example.Wallet", "withdraw")).matches(writeCtx))
 
         val readOpenCtx =
             SyscallMatchContext(
@@ -153,14 +152,14 @@ class SyscallBarrierCoordinatorTest {
                 looksLikeTlsAppData = false,
                 stackProvider = { emptyList() },
             )
-        assertFalse(SyscallMatchers.fileWritePathContaining("audit.log").matches(readOpenCtx))
-        assertTrue(SyscallMatchers.fileWritePathContaining("audit.log").matches(writeOpenCtx))
-        assertFalse(SyscallMatchers.fileWritePathContaining("other.log").matches(writeOpenCtx))
+        assertFalse(SyscallMatcher.on(SyscallTarget.FileWrite(pathSubstring = "audit.log")).matches(readOpenCtx))
+        assertTrue(SyscallMatcher.on(SyscallTarget.FileWrite(pathSubstring = "audit.log")).matches(writeOpenCtx))
+        assertFalse(SyscallMatcher.on(SyscallTarget.FileWrite(pathSubstring = "other.log")).matches(writeOpenCtx))
     }
 
     @Test
     fun `scopes TLS observation to matching socket port and ignores regular files`() {
-        val writeMatcher = SyscallMatchers.socketWriteContaining(5432, "UPDATE")
+        val writeMatcher = SyscallMatcher.on(SyscallTarget.SocketWrite(5432, "UPDATE"))
         val dbSocket = ObservedFdMetadata(12, FdKind.DB_SOCKET, false, null, NetworkEndpoint("127.0.0.1", 5432), 1L, 1L, 12L)
         val httpsSocket = ObservedFdMetadata(13, FdKind.EXTERNAL_NETWORK_SOCKET, false, null, NetworkEndpoint("93.184.216.34", 443), 2L, 1L, 13L)
         val tempFile = ObservedFdMetadata(14, FdKind.REGULAR_FILE_TEMP, false, "/tmp/tls.bin", null, 0L, 1L, 14L)
@@ -168,15 +167,15 @@ class SyscallBarrierCoordinatorTest {
         assertTrue(SyscallBarrierCoordinator.isTlsCandidateForMatcher(writeMatcher, dbSocket))
         assertFalse(SyscallBarrierCoordinator.isTlsCandidateForMatcher(writeMatcher, httpsSocket))
         assertFalse(SyscallBarrierCoordinator.isTlsCandidateForMatcher(writeMatcher, tempFile))
-        assertFalse(SyscallBarrierCoordinator.isTlsCandidateForMatcher(SyscallMatchers.fileWritePathContaining("tls.bin"), tempFile))
-        assertTrue(SyscallBarrierCoordinator.isTlsCandidateForMatcher(SyscallMatchers.stackFrameMatching("com.example", "call"), httpsSocket))
+        assertFalse(SyscallBarrierCoordinator.isTlsCandidateForMatcher(SyscallMatcher.on(SyscallTarget.FileWrite(pathSubstring = "tls.bin")), tempFile))
+        assertTrue(SyscallBarrierCoordinator.isTlsCandidateForMatcher(SyscallMatcher.on(SyscallTarget.AnyTrapped, StackFrameFilter.Matching.of("com.example", "call")), httpsSocket))
     }
 
     @Test
     fun `routes general matchers including stackFrameMatching to RULE_IO_BOUNDARY or RULE_NON_BLOCKING`() {
-        val writeMatcher = SyscallMatchers.socketWriteContaining(5432, "UPDATE")
-        val pathMatcher = SyscallMatchers.fileWritePathContaining("audit.log")
-        val stackMatcher = SyscallMatchers.stackFrameMatching("com.example.Repo", "fetch")
+        val writeMatcher = SyscallMatcher.on(SyscallTarget.SocketWrite(5432, "UPDATE"))
+        val pathMatcher = SyscallMatcher.on(SyscallTarget.FileWrite(pathSubstring = "audit.log"))
+        val stackMatcher = SyscallMatcher.on(SyscallTarget.AnyTrapped, StackFrameFilter.Matching.of("com.example.Repo", "fetch"))
 
         assertEquals(
             dev.mazewall.kernelhound.internal.testing.TestProfilerRuntime.RULE_BARRIER,
@@ -206,7 +205,7 @@ class SyscallBarrierCoordinatorTest {
                 .builder()
                 .parties(3)
                 .timeout(Duration.ofSeconds(1))
-                .matcher(SyscallMatchers.socketWriteToPort(5432))
+                .matcher(SyscallMatcher.on(SyscallTarget.SocketWrite(5432)))
                 .releaseOrder(BarrierReleaseOrder.FIFO_STAGGERED)
                 .staggerDelay(Duration.ofMillis(10L))
                 .onUnsupportedPlatform(dev.mazewall.kernelhound.api.OnUnsupportedPlatform.SKIP_ALWAYS)
@@ -230,7 +229,7 @@ class SyscallBarrierCoordinatorTest {
             SyscallBarrier
                 .builder()
                 .timeout(Duration.ofSeconds(60L))
-                .matcher(SyscallMatchers.socketWriteToPort(5432))
+                .matcher(SyscallMatcher.on(SyscallTarget.SocketWrite(5432)))
                 .build()
                 .timeout,
         )
@@ -239,21 +238,21 @@ class SyscallBarrierCoordinatorTest {
         org.junit.jupiter.api
             .assertThrows<IllegalArgumentException> { SyscallBarrier.builder().staggerDelay(Duration.ofMillis(-1L)) }
         org.junit.jupiter.api
-            .assertThrows<IllegalArgumentException> { SyscallMatchers.socketWriteContaining(0, "x") }
+            .assertThrows<IllegalArgumentException> { SyscallMatcher.on(SyscallTarget.SocketWrite(0, "x")) }
         org.junit.jupiter.api
-            .assertThrows<IllegalArgumentException> { SyscallMatchers.socketWriteContaining(5432, "") }
+            .assertThrows<IllegalArgumentException> { SyscallMatcher.on(SyscallTarget.SocketWrite(5432, "")) }
         org.junit.jupiter.api
-            .assertThrows<IllegalArgumentException> { SyscallMatchers.socketWriteToPort(70_000) }
+            .assertThrows<IllegalArgumentException> { SyscallMatcher.on(SyscallTarget.SocketWrite(70_000)) }
         org.junit.jupiter.api
-            .assertThrows<IllegalArgumentException> { SyscallMatchers.fileWritePathContaining("") }
+            .assertThrows<IllegalArgumentException> { SyscallMatcher.on(SyscallTarget.FileWrite(pathSubstring = "")) }
         org.junit.jupiter.api
-            .assertThrows<IllegalArgumentException> { SyscallMatchers.stackFrameMatching("", "m") }
+            .assertThrows<IllegalArgumentException> { SyscallMatcher.on(SyscallTarget.AnyTrapped, StackFrameFilter.Matching.of("", "m")) }
         org.junit.jupiter.api
-            .assertThrows<IllegalArgumentException> { SyscallMatchers.stackFrameMatching("   ", "m") }
+            .assertThrows<IllegalArgumentException> { SyscallMatcher.on(SyscallTarget.AnyTrapped, StackFrameFilter.Matching.of("   ", "m")) }
         org.junit.jupiter.api
-            .assertThrows<IllegalArgumentException> { SyscallMatchers.stackFrameMatching("c", "") }
+            .assertThrows<IllegalArgumentException> { SyscallMatcher.on(SyscallTarget.AnyTrapped, StackFrameFilter.Matching.of("c", "")) }
         org.junit.jupiter.api
-            .assertThrows<IllegalArgumentException> { SyscallMatchers.stackFrameMatching("c", "   ") }
+            .assertThrows<IllegalArgumentException> { SyscallMatcher.on(SyscallTarget.AnyTrapped, StackFrameFilter.Matching.of("c", "   ")) }
     }
 
     @Test
@@ -265,7 +264,7 @@ class SyscallBarrierCoordinatorTest {
                 .builder()
                 .parties(2)
                 .timeout(Duration.ofSeconds(10L))
-                .matcher(SyscallMatchers.socketWriteContaining(5432, "UPDATE"))
+                .matcher(SyscallMatcher.on(SyscallTarget.SocketWrite(5432, "UPDATE")))
                 .build()
 
         // 0-of-2 with TLS ciphertext observed: block returns early before watchdog fires -> must fail closed with observedTlsCiphertext == true.
@@ -389,11 +388,11 @@ class SyscallBarrierCoordinatorTest {
                 stackProvider = { stack },
             )
 
-        val byClassOnly = SyscallMatchers.socketWriteFromStack(443, "com.example.PaymentClient")
-        val byClassAndMethod = SyscallMatchers.socketWriteFromStack(443, "com.example.PaymentClient", "charge")
-        val wrongMethod = SyscallMatchers.socketWriteFromStack(443, "com.example.PaymentClient", "refund")
-        val anyWriteStack = SyscallMatchers.writeFromStack("com.example.PaymentClient")
-        val anyWriteMethod = SyscallMatchers.writeFromStack("com.example.PaymentClient", "charge")
+        val byClassOnly = SyscallMatcher.on(SyscallTarget.SocketWrite(443), StackFrameFilter.Matching.of("com.example.PaymentClient"))
+        val byClassAndMethod = SyscallMatcher.on(SyscallTarget.SocketWrite(443), StackFrameFilter.Matching.of("com.example.PaymentClient", "charge"))
+        val wrongMethod = SyscallMatcher.on(SyscallTarget.SocketWrite(443), StackFrameFilter.Matching.of("com.example.PaymentClient", "refund"))
+        val anyWriteStack = SyscallMatcher.on(SyscallTarget.AnyWrite(), StackFrameFilter.Matching.of("com.example.PaymentClient"))
+        val anyWriteMethod = SyscallMatcher.on(SyscallTarget.AnyWrite(), StackFrameFilter.Matching.of("com.example.PaymentClient", "charge"))
 
         // Write-only category: never traps reads, openat, statx, or connect.
         assertEquals(TestProfilerRuntime.RULE_BARRIER, SyscallBarrierCoordinator.ruleMaskFor(byClassOnly))
@@ -420,49 +419,49 @@ class SyscallBarrierCoordinatorTest {
 
         // Diagnostic descriptions and matched-frame extraction.
         assertEquals(
-            "socketWriteFromStack(port=443, classPrefix=\"com.example.PaymentClient\")",
-            (byClassOnly as DiagnosticSyscallMatcher).describeForDiagnostics(),
+            "SocketWrite(port=443)@stack(com.example.PaymentClient)",
+            byClassOnly.describeForDiagnostics(),
         )
         assertEquals(
-            "socketWriteFromStack(port=443, classPrefix=\"com.example.PaymentClient\", method=\"charge\")",
-            (byClassAndMethod as DiagnosticSyscallMatcher).describeForDiagnostics(),
+            "SocketWrite(port=443)@stack(com.example.PaymentClient#charge)",
+            byClassAndMethod.describeForDiagnostics(),
         )
         assertEquals(
-            "writeFromStack(classPrefix=\"com.example.PaymentClient\", method=\"charge\")",
-            (anyWriteMethod as DiagnosticSyscallMatcher).describeForDiagnostics(),
+            "AnyWrite@stack(com.example.PaymentClient#charge)",
+            anyWriteMethod.describeForDiagnostics(),
         )
         assertEquals(
             stack[1],
-            (byClassAndMethod as StackAwareSyscallMatcher).findMatchingFrame(stack),
+            byClassAndMethod.stackFilter.findMatchingFrame(stack),
         )
         assertEquals(
-            "socketWriteContaining(port=5432, substring=\"UPDATE\")",
-            (SyscallMatchers.socketWriteContaining(5432, "UPDATE") as DiagnosticSyscallMatcher).describeForDiagnostics(),
+            "SocketWrite(port=5432, payload=\"UPDATE\")",
+            SyscallMatcher.on(SyscallTarget.SocketWrite(5432, "UPDATE")).describeForDiagnostics(),
         )
         assertEquals(
-            "socketWriteToPort(port=5432)",
-            (SyscallMatchers.socketWriteToPort(5432) as DiagnosticSyscallMatcher).describeForDiagnostics(),
+            "SocketWrite(port=5432)",
+            SyscallMatcher.on(SyscallTarget.SocketWrite(5432)).describeForDiagnostics(),
         )
         assertEquals(
-            "fileWritePathContaining(\"audit.log\")",
-            (SyscallMatchers.fileWritePathContaining("audit.log") as DiagnosticSyscallMatcher).describeForDiagnostics(),
+            "FileWrite(path=\"audit.log\")",
+            SyscallMatcher.on(SyscallTarget.FileWrite(pathSubstring = "audit.log")).describeForDiagnostics(),
         )
         assertEquals(
-            "stackFrameMatching(classPrefix=\"com.example\", method=\"charge\")",
-            (SyscallMatchers.stackFrameMatching("com.example", "charge") as DiagnosticSyscallMatcher).describeForDiagnostics(),
+            "AnyTrapped@stack(com.example#charge)",
+            SyscallMatcher.on(SyscallTarget.AnyTrapped, StackFrameFilter.Matching.of("com.example", "charge")).describeForDiagnostics(),
         )
 
         // Preconditions.
-        assertThrows<IllegalArgumentException> { SyscallMatchers.socketWriteFromStack(0, "com.example") }
-        assertThrows<IllegalArgumentException> { SyscallMatchers.socketWriteFromStack(70_000, "com.example") }
-        assertThrows<IllegalArgumentException> { SyscallMatchers.socketWriteFromStack(443, "") }
-        assertThrows<IllegalArgumentException> { SyscallMatchers.socketWriteFromStack(443, "   ") }
-        assertThrows<IllegalArgumentException> { SyscallMatchers.socketWriteFromStack(443, "com.example", "") }
-        assertThrows<IllegalArgumentException> { SyscallMatchers.socketWriteFromStack(443, "com.example", " \t ") }
-        assertThrows<IllegalArgumentException> { SyscallMatchers.writeFromStack("") }
-        assertThrows<IllegalArgumentException> { SyscallMatchers.writeFromStack("   ") }
-        assertThrows<IllegalArgumentException> { SyscallMatchers.writeFromStack("com.example", "") }
-        assertThrows<IllegalArgumentException> { SyscallMatchers.writeFromStack("com.example", " \t ") }
+        assertThrows<IllegalArgumentException> { SyscallMatcher.on(SyscallTarget.SocketWrite(0), StackFrameFilter.Matching.of("com.example")) }
+        assertThrows<IllegalArgumentException> { SyscallMatcher.on(SyscallTarget.SocketWrite(70_000), StackFrameFilter.Matching.of("com.example")) }
+        assertThrows<IllegalArgumentException> { SyscallMatcher.on(SyscallTarget.SocketWrite(443), StackFrameFilter.Matching.of("")) }
+        assertThrows<IllegalArgumentException> { SyscallMatcher.on(SyscallTarget.SocketWrite(443), StackFrameFilter.Matching.of("   ")) }
+        assertThrows<IllegalArgumentException> { SyscallMatcher.on(SyscallTarget.SocketWrite(443), StackFrameFilter.Matching.of("com.example", "")) }
+        assertThrows<IllegalArgumentException> { SyscallMatcher.on(SyscallTarget.SocketWrite(443), StackFrameFilter.Matching.of("com.example", " \t ")) }
+        assertThrows<IllegalArgumentException> { SyscallMatcher.on(SyscallTarget.AnyWrite(), StackFrameFilter.Matching.of("")) }
+        assertThrows<IllegalArgumentException> { SyscallMatcher.on(SyscallTarget.AnyWrite(), StackFrameFilter.Matching.of("   ")) }
+        assertThrows<IllegalArgumentException> { SyscallMatcher.on(SyscallTarget.AnyWrite(), StackFrameFilter.Matching.of("com.example", "")) }
+        assertThrows<IllegalArgumentException> { SyscallMatcher.on(SyscallTarget.AnyWrite(), StackFrameFilter.Matching.of("com.example", " \t ")) }
     }
 
     @Test
@@ -472,13 +471,13 @@ class SyscallBarrierCoordinatorTest {
                 StackTraceElement("java.io.FileOutputStream", "writeBytes", "FileOutputStream.java", -2),
                 StackTraceElement("com.example.McpClient", "sendFrame", "McpClient.kt", 77),
             )
-        val nonStdioMatcher = SyscallMatchers.nonStdioWriteFromStack("com.example.McpClient")
-        val nonStdioMethod = SyscallMatchers.nonStdioWriteFromStack("com.example.McpClient", "sendFrame")
-        val wrongMethod = SyscallMatchers.nonStdioWriteFromStack("com.example.McpClient", "other")
+        val nonStdioMatcher = SyscallMatcher.on(SyscallTarget.AnyWrite(nonStdioOnly = true), StackFrameFilter.Matching.of("com.example.McpClient"))
+        val nonStdioMethod = SyscallMatcher.on(SyscallTarget.AnyWrite(nonStdioOnly = true), StackFrameFilter.Matching.of("com.example.McpClient", "sendFrame"))
+        val wrongMethod = SyscallMatcher.on(SyscallTarget.AnyWrite(nonStdioOnly = true), StackFrameFilter.Matching.of("com.example.McpClient", "other"))
 
-        assertTrue(nonStdioMatcher is WriteOnlySyscallMatcher)
-        assertTrue(nonStdioMatcher is StackAwareSyscallMatcher)
-        assertNull((nonStdioMatcher as WriteOnlySyscallMatcher).targetPort)
+        assertTrue(nonStdioMatcher.target is SyscallTarget.AnyWrite)
+        assertTrue(nonStdioMatcher.stackFilter is StackFrameFilter.Matching)
+        assertTrue((nonStdioMatcher.target as SyscallTarget.AnyWrite).nonStdioOnly)
         assertEquals(TestProfilerRuntime.RULE_BARRIER, SyscallBarrierCoordinator.ruleMaskFor(nonStdioMatcher))
         assertTrue(SyscallBarrierCoordinator.shouldInspectSyscall(nonStdioMatcher, Syscall.WRITEV))
         assertFalse(SyscallBarrierCoordinator.shouldInspectSyscall(nonStdioMatcher, Syscall.READ))
@@ -507,19 +506,19 @@ class SyscallBarrierCoordinatorTest {
         assertFalse(wrongMethod.matches(ctxFor(3)))
         assertTrue(nonStdioMatcher.matches(ctxFor(3)))
         assertTrue(nonStdioMethod.matches(ctxFor(7)))
-        assertEquals(stack[1], (nonStdioMethod as StackAwareSyscallMatcher).findMatchingFrame(stack))
+        assertEquals(stack[1], nonStdioMethod.stackFilter.findMatchingFrame(stack))
         assertEquals(
-            "nonStdioWriteFromStack(classPrefix=\"com.example.McpClient\")",
-            (nonStdioMatcher as DiagnosticSyscallMatcher).describeForDiagnostics(),
+            "AnyWrite(nonStdioOnly=true)@stack(com.example.McpClient)",
+            nonStdioMatcher.describeForDiagnostics(),
         )
         assertEquals(
-            "nonStdioWriteFromStack(classPrefix=\"com.example.McpClient\", method=\"sendFrame\")",
-            (nonStdioMethod as DiagnosticSyscallMatcher).describeForDiagnostics(),
+            "AnyWrite(nonStdioOnly=true)@stack(com.example.McpClient#sendFrame)",
+            nonStdioMethod.describeForDiagnostics(),
         )
-        assertThrows<IllegalArgumentException> { SyscallMatchers.nonStdioWriteFromStack("") }
-        assertThrows<IllegalArgumentException> { SyscallMatchers.nonStdioWriteFromStack("   ") }
-        assertThrows<IllegalArgumentException> { SyscallMatchers.nonStdioWriteFromStack("com.example", "") }
-        assertThrows<IllegalArgumentException> { SyscallMatchers.nonStdioWriteFromStack("com.example", " \t ") }
+        assertThrows<IllegalArgumentException> { SyscallMatcher.on(SyscallTarget.AnyWrite(nonStdioOnly = true), StackFrameFilter.Matching.of("")) }
+        assertThrows<IllegalArgumentException> { SyscallMatcher.on(SyscallTarget.AnyWrite(nonStdioOnly = true), StackFrameFilter.Matching.of("   ")) }
+        assertThrows<IllegalArgumentException> { SyscallMatcher.on(SyscallTarget.AnyWrite(nonStdioOnly = true), StackFrameFilter.Matching.of("com.example", "")) }
+        assertThrows<IllegalArgumentException> { SyscallMatcher.on(SyscallTarget.AnyWrite(nonStdioOnly = true), StackFrameFilter.Matching.of("com.example", " \t ")) }
     }
 
     @Test
@@ -540,7 +539,7 @@ class SyscallBarrierCoordinatorTest {
                 .builder()
                 .parties(2)
                 .timeout(Duration.ofMillis(200L))
-                .matcher(SyscallMatchers.socketWriteFromStack(5432, "com.example.WalletRepo", "debit"))
+                .matcher(SyscallMatcher.on(SyscallTarget.SocketWrite(5432), StackFrameFilter.Matching.of("com.example.WalletRepo", "debit")))
                 .build()
 
         // 1. Timeout path captures timeline arrivals, stale drop count, near-miss preview, and near-miss stack origin.
@@ -632,7 +631,7 @@ class SyscallBarrierCoordinatorTest {
             .ResolvedUnregisteredThread(Thread.ofPlatform().name("ffm-pool-2").unstarted {}, otherStack)
         val pipeMeta = ObservedFdMetadata(9, FdKind.OTHER, false, "pipe:[123]", null, 0L, 1L, 123L)
         val stdioMeta = ObservedFdMetadata(1, FdKind.OTHER, false, "pipe:[124]", null, 0L, 1L, 124L)
-        val matcher = SyscallMatchers.nonStdioWriteFromStack("com.acme.FfmWriter")
+        val matcher = SyscallMatcher.on(SyscallTarget.AnyWrite(nonStdioOnly = true), StackFrameFilter.Matching.of("com.acme.FfmWriter"))
         val pipeCtx = SyscallMatchContext("write", true, pipeMeta, null, "", false) { emptyList() }
         val stdioCtx = SyscallMatchContext("write", true, stdioMeta, null, "", false) { emptyList() }
 
@@ -678,22 +677,22 @@ class SyscallBarrierCoordinatorTest {
         val openOuter = SyscallMatchContext("openat", false, fileMeta, "/tmp/out.bin", "", false) { outerStack }
         val connectDbInner = SyscallMatchContext("connect", false, dbMeta, null, "", false) { innerStack }
 
-        assertTrue(SyscallMatchers.socketWriteFromStack(5432, SyscallBarrierCoordinatorTest::class.java, "call").matches(writeDbOuter))
-        assertTrue(SyscallMatchers.writeFromStack(SampleInnerCaller::class.java, "run").matches(writeFileInner))
-        assertTrue(SyscallMatchers.nonStdioWriteFromStack(SampleInnerCaller::class.java).matches(writeFileInner))
-        assertTrue(SyscallMatchers.fileWriteFromStack(SampleInnerCaller::class.java, "run").matches(writeFileInner))
-        assertTrue(SyscallMatchers.openFromStack(SyscallBarrierCoordinatorTest::class.java, "call").matches(openOuter))
-        assertTrue(SyscallMatchers.connectFromStack(SampleInnerCaller::class.java, "run", 5432).matches(connectDbInner))
-        assertTrue(SyscallMatchers.stackFrameMatching(SampleInnerCaller::class.java, "run").matches(writeFileInner))
+        assertTrue(SyscallMatcher.on(SyscallTarget.SocketWrite(5432), StackFrameFilter.Matching.of(SyscallBarrierCoordinatorTest::class.java, "call")).matches(writeDbOuter))
+        assertTrue(SyscallMatcher.on(SyscallTarget.AnyWrite(), StackFrameFilter.Matching.of(SampleInnerCaller::class.java, "run")).matches(writeFileInner))
+        assertTrue(SyscallMatcher.on(SyscallTarget.AnyWrite(nonStdioOnly = true), StackFrameFilter.Matching.of(SampleInnerCaller::class.java)).matches(writeFileInner))
+        assertTrue(SyscallMatcher.on(SyscallTarget.FileWrite(), StackFrameFilter.Matching.of(SampleInnerCaller::class.java, "run")).matches(writeFileInner))
+        assertTrue(SyscallMatcher.on(SyscallTarget.Open(), StackFrameFilter.Matching.of(SyscallBarrierCoordinatorTest::class.java, "call")).matches(openOuter))
+        assertTrue(SyscallMatcher.on(SyscallTarget.Connect(5432), StackFrameFilter.Matching.of(SampleInnerCaller::class.java, "run")).matches(connectDbInner))
+        assertTrue(SyscallMatcher.on(SyscallTarget.AnyTrapped, StackFrameFilter.Matching.of(SampleInnerCaller::class.java, "run")).matches(writeFileInner))
 
         for (bad in listOf(Int::class.javaPrimitiveType!!, Void.TYPE, ByteArray::class.java)) {
-            assertThrows<IllegalArgumentException> { SyscallMatchers.socketWriteFromStack(5432, bad) }
-            assertThrows<IllegalArgumentException> { SyscallMatchers.writeFromStack(bad) }
-            assertThrows<IllegalArgumentException> { SyscallMatchers.nonStdioWriteFromStack(bad) }
-            assertThrows<IllegalArgumentException> { SyscallMatchers.fileWriteFromStack(bad) }
-            assertThrows<IllegalArgumentException> { SyscallMatchers.openFromStack(bad) }
-            assertThrows<IllegalArgumentException> { SyscallMatchers.connectFromStack(bad) }
-            assertThrows<IllegalArgumentException> { SyscallMatchers.stackFrameMatching(bad, "m") }
+            assertThrows<IllegalArgumentException> { SyscallMatcher.on(SyscallTarget.SocketWrite(5432), StackFrameFilter.Matching.of(bad)) }
+            assertThrows<IllegalArgumentException> { SyscallMatcher.on(SyscallTarget.AnyWrite(), StackFrameFilter.Matching.of(bad)) }
+            assertThrows<IllegalArgumentException> { SyscallMatcher.on(SyscallTarget.AnyWrite(nonStdioOnly = true), StackFrameFilter.Matching.of(bad)) }
+            assertThrows<IllegalArgumentException> { SyscallMatcher.on(SyscallTarget.FileWrite(), StackFrameFilter.Matching.of(bad)) }
+            assertThrows<IllegalArgumentException> { SyscallMatcher.on(SyscallTarget.Open(), StackFrameFilter.Matching.of(bad)) }
+            assertThrows<IllegalArgumentException> { StackFrameFilter.Matching.of(bad) }
+            assertThrows<IllegalArgumentException> { SyscallMatcher.on(SyscallTarget.AnyTrapped, StackFrameFilter.Matching.of(bad, "m")) }
         }
 
         val sink = recordingSink(mutableListOf(), mutableListOf())
@@ -702,7 +701,7 @@ class SyscallBarrierCoordinatorTest {
                 .builder()
                 .parties(1)
                 .timeout(Duration.ofMillis(10))
-                .matcher(SyscallMatchers.fileWriteFromStack("Compressor"))
+                .matcher(SyscallMatcher.on(SyscallTarget.FileWrite(), StackFrameFilter.Matching.of("Compressor")))
                 .build()
         val dotlessCoord = SyscallBarrierCoordinator(dotlessBarrier, sink)
         dotlessCoord.recordNearMiss("x", "ch.qos.logback.Compressor.compress(Compressor.java:10)")
@@ -716,7 +715,7 @@ class SyscallBarrierCoordinatorTest {
                 .builder()
                 .parties(1)
                 .timeout(Duration.ofMillis(10))
-                .matcher(SyscallMatchers.fileWriteFromStack("com.example.Compressor"))
+                .matcher(SyscallMatcher.on(SyscallTarget.FileWrite(), StackFrameFilter.Matching.of("com.example.Compressor")))
                 .build()
         val qualCoord = SyscallBarrierCoordinator(qualBarrier, sink)
         qualCoord.recordNearMiss("x", "ch.qos.logback.Compressor.compress(Compressor.java:10)")
@@ -751,7 +750,7 @@ class SyscallBarrierCoordinatorTest {
                 .builder()
                 .parties(1)
                 .timeout(Duration.ofMillis(10))
-                .matcher(SyscallMatchers.fileWriteFromStack("Comp\u0007ressor"))
+                .matcher(SyscallMatcher.on(SyscallTarget.FileWrite(), StackFrameFilter.Matching.of("Comp\u0007ressor")))
                 .build()
         val ctrlCoord = SyscallBarrierCoordinator(ctrlBarrier, sink)
         ctrlCoord.recordNearMiss("x", "ch.qos.logback.Compressor.compress(Compressor.java:10)")

@@ -11,11 +11,6 @@ import dev.mazewall.platform.seccomp.BpfSimulator
 import dev.mazewall.platform.syscall.Arch
 import dev.mazewall.platform.syscall.SeccompAction
 import dev.mazewall.platform.syscall.Syscall
-import dev.mazewall.portal.*
-import dev.mazewall.portal.testing.PortalLoopbackFault
-import dev.mazewall.portal.testing.PortalLoopbackHarness
-import dev.mazewall.sbob.core.*
-import dev.mazewall.sbob.schema.JvmEffect
 import dev.mazewall.seccomp.BpfActionGroup
 import dev.mazewall.seccomp.BpfRuleCompiler
 import dev.mazewall.seccomp.BpfRuleSet
@@ -46,22 +41,12 @@ import java.util.jar.JarOutputStream
 @EnabledIfLinuxAndSupported
 class MazewallSelfDogfoodKernelTest : BaseIntegrationTest() {
     @Test
-    fun `audit 1 - sbob Dependency X-Ray scanner, differ, aggregator, and renderers run strictly offline and read-only`() {
-        IsolatedProcessTester.runIsolatedMethod(javaClass.name, "auditSbobXrayOfflineReadOnlyBody")
-    }
-
-    @Test
     fun `audit 2 - MazewallProcess conforms to descendant, orphan, exec-FD, EPIPE fault, and mid-write barrier hygiene`() {
         IsolatedProcessTester.runIsolatedMethod(javaClass.name, "auditMazewallProcessHygieneBody")
     }
 
     @Test
-    fun `audit 3 - Portals v5 capabilities, blobs, callbacks, handles, and EIO faults pass two-domain leak audit`() {
-        IsolatedProcessTester.runIsolatedMethod(javaClass.name, "auditPortalsV5TwoDomainBody")
-    }
-
-    @Test
-    fun `audit 4 - enforcer policy compilation, BpfSimulator, and sbob SinkSiteReconciler stay pure on virtual-thread carriers`() {
+    fun `audit 4 - enforcer policy compilation and BpfSimulator stay pure on virtual-thread carriers`() {
         IsolatedProcessTester.runIsolatedMethod(javaClass.name, "auditVirtualThreadCarrierPurityBody")
     }
 
@@ -73,43 +58,6 @@ class MazewallSelfDogfoodKernelTest : BaseIntegrationTest() {
     @Test
     fun `audit 6 - MazewallProcess fails closed on SyscallFault EIO and EMFILE with zero thread or FD leaks`() {
         IsolatedProcessTester.runIsolatedMethod(javaClass.name, "auditSyscallFaultFailClosedBody")
-    }
-
-    fun auditSbobXrayOfflineReadOnlyBody() {
-        val fixtureDir = Files.createTempDirectory("mazewall-dogfood-xray-").toRealPath()
-        try {
-            val baselineDir = Files.createDirectory(fixtureDir.resolve("baseline"))
-            val candidateDir = Files.createDirectory(fixtureDir.resolve("candidate"))
-            val baselineJar = baselineDir.resolve("sample-lib-1.0.0.jar")
-            val candidateJar = candidateDir.resolve("sample-lib-2.0.0.jar")
-            writeSyntheticJar(baselineJar, "1.0.0", buildBenignClass("com/dogfood/Sample"))
-            writeSyntheticJar(candidateJar, "2.0.0", buildExecClass("com/dogfood/Sample"))
-            // Prewarm JdkRuntimeIndex (jrt:/), MessageDigest providers, and HTML template before FD diffing.
-            val prewarmReport = DependencyXrayScanner.scanJar(baselineJar)
-            assertEquals(1, prewarmReport.artifacts.size)
-            assertTrue(prewarmReport.render(XrayOutputFormat.HTML).isNotBlank())
-            val spec = buildXrayOfflineSpec(fixtureDir)
-            val rendered =
-                KernelHound.assertIoBoundaryValue(spec) {
-                    val base = DependencyXrayScanner.scanDirectory(baselineDir)
-                    val cand = DependencyXrayScanner.scanFiles(listOf(candidateJar), "candidate-dogfood")
-                    val diff = XrayReportDiffer.diff(base, cand)
-                    val agg = XrayReportAggregator.aggregate(listOf(base, cand), "dogfood-aggregate")
-                    val readiness = agg.enforcementReadiness()
-                    assertEquals(1, base.artifacts.size)
-                    assertEquals(1, cand.artifacts.size)
-                    assertTrue(diff.artifactDiffs.any { it.isEscalated }, "Expected escalated diff for ProcessBuilder.start()")
-                    assertTrue(agg.artifacts.isNotEmpty())
-                    assertEquals(EnforcementControl.entries.size, readiness.controls.size)
-                    XrayOutputFormat.entries.associateWith(agg::render)
-                } ?: error("Expected live Linux seccomp_unotify support for Audit 1")
-            XrayOutputFormat.entries.forEach { format ->
-                assertTrue(rendered[format].orEmpty().isNotBlank(), "Expected non-blank render output for $format")
-            }
-        } finally {
-            KernelHound.shutdown()
-            fixtureDir.toFile().deleteRecursively()
-        }
     }
 
     fun auditMazewallProcessHygieneBody() {
@@ -137,55 +85,23 @@ class MazewallSelfDogfoodKernelTest : BaseIntegrationTest() {
         }
     }
 
-    fun auditPortalsV5TwoDomainBody() {
-        val root = Files.createTempDirectory("mazewall-dogfood-portal-").toRealPath()
-        try {
-            val grantedFile = Files.writeString(root.resolve("granted.txt"), "dogfood-granted-fd")
-            val catalogDir = Files.createDirectory(root.resolve("catalog"))
-            val catalogItem = Files.writeString(catalogDir.resolve("entry.txt"), "dogfood-catalog-entry")
-            val hostSpec = buildHostCallbackSpec(catalogDir)
-            PortalLoopbackHarness.open(DogfoodPortalContract::class.java, DogfoodPortalWorkerImpl()).use { harness ->
-                harness.openReadOnly(grantedFile).use { grant ->
-                    val fx = PortalFixture(harness, grant, catalogDir, catalogItem, hostSpec)
-                    verifyPortalCleanRoundTrip(fx)
-                    verifyPortalHostAbortAndQuotaFault(fx)
-                    verifyPortalHandleRestart(fx)
-                    verifyPortalHostCallbackEioFault(fx)
-                }
-            }
-        } finally {
-            KernelHound.shutdown()
-            root.toFile().deleteRecursively()
-        }
-    }
-
     fun auditVirtualThreadCarrierPurityBody() {
         val arch = Arch.current()
-        val manifest = buildDogfoodManifest()
-        val observations = buildDogfoodObservations()
         val expectedAllow = SeccompAction.ACT_ALLOW.toKernelReturnCode()
         val expectedDeny = SeccompAction.ACT_ERRNO().toKernelReturnCode()
-        // Prewarm enforcer builders, BPF compiler/simulator, sbob reconciler, and StringConcatFactory before assertNonBlockingThreads.
         val prewarmVerdict = compileAndSimulatePolicies(arch)
-        val prewarmReport = SinkSiteReconciler.reconcile(manifest, observations)
         assertEquals(expectedAllow, prewarmVerdict.first)
-        assertEquals(1, prewarmReport.primaryObservedCount)
-        assertEquals(4, formatAudit4Samples(prewarmVerdict, prewarmReport).size)
+        assertEquals(2, formatAudit4Samples(prewarmVerdict).size)
         val tasks: List<() -> String> =
             listOf(
                 { formatBpfProc(compileAndSimulatePolicies(arch)) },
                 { formatBpfWorker(compileAndSimulatePolicies(arch)) },
-                { formatReconcileSummary(SinkSiteReconciler.reconcile(manifest, observations)) },
-                { formatReconcileKind(SinkSiteReconciler.reconcile(manifest, observations)) },
             )
         val expected =
             listOf(
                 "bpf:$expectedAllow:$expectedDeny",
                 "bpf-worker:$expectedAllow:$expectedDeny",
-                "reconcile:1:false:false",
-                "reconcile-kind:${ReconciledObservation.ScopedWitness::class.java.simpleName}",
             )
-        // Warm up ForkJoinPool carriers, LambdaMetafactory, JIT, and StringConcatFactory across the exact VT batch first.
         runAudit4VtBatch(KernelHound.wrapThreadFactory(Thread.ofVirtual().factory()), tasks, expected)
         val spec =
             NonBlockingSpec
@@ -200,7 +116,7 @@ class MazewallSelfDogfoodKernelTest : BaseIntegrationTest() {
             ContentionBudgetSpec
                 .builder()
                 .scopeName("dogfood-vt-futex-budget")
-                .workers(4)
+                .workers(2)
                 .warmupIterations(2)
                 .maxFutexWaits(16L)
                 .build()
@@ -230,11 +146,9 @@ class MazewallSelfDogfoodKernelTest : BaseIntegrationTest() {
                 IoBoundarySpec
                     .builder()
                     .scopeName("dogfood-native-thread-and-fd-hygiene")
-                    .forbidNativeThreadLeaks(true)
+                    .threadLeakPolicy(ThreadLeakPolicy.forbidNative())
                     .forbidFdLeaks(true)
-                    .forbidLeakedExecFds(true)
-                    .inspectDescendantProcesses(true)
-                    .forbidOrphanedSubprocesses(true)
+                    .descendantPolicy(DescendantPolicy.InspectDescendants(forbidOrphanedSubprocesses = true, forbidLeakedExecFds = true))
                     .orphanWindow(Duration.ZERO)
                     .build()
             val out =
@@ -260,30 +174,29 @@ class MazewallSelfDogfoodKernelTest : BaseIntegrationTest() {
                 IoBoundarySpec
                     .builder()
                     .scopeName("dogfood-syscall-fault-fail-closed")
-                    .forbidNativeThreadLeaks(true)
+                    .threadLeakPolicy(ThreadLeakPolicy.forbidNative())
                     .forbidFdLeaks(true)
-                    .inspectDescendantProcesses(true)
-                    .forbidOrphanedSubprocesses(true)
+                    .descendantPolicy(DescendantPolicy.InspectDescendants(forbidOrphanedSubprocesses = true))
                     .orphanWindow(Duration.ZERO)
                     .build()
             val eioFault =
                 SyscallFault
                     .builder()
-                    .matcher(SyscallMatchers.writeFromStack(ProxyWriteHelper::class.java.name, "writePayload"))
-                    .errno(KernelFaultErrno.EIO)
+                    .matcher(SyscallMatcher.on(SyscallTarget.AnyWrite(), StackFrameFilter.Matching.of(ProxyWriteHelper::class.java.name, "writePayload")))
+                    .errno(FaultErrno.Standard.EIO)
                     .maxInjections(1)
                     .build()
             KernelHound.assertIoBoundary(spec) {
                 withSocketPair(fx) { proc, channel ->
                     try {
                         val res =
-                            KernelHound.withFault(eioFault) {
+                            KernelHound.withFaultValue(eioFault) {
                                 assertThrows<IOException> {
                                     ProxyWriteHelper.writePayload(channel, "fault-eio".toByteArray(StandardCharsets.UTF_8))
                                 }
                             } ?: error("Expected live Linux seccomp_unotify support for Audit 6 EIO fault")
                         assertEquals(1, res.injected.size)
-                        assertEquals(KernelFaultErrno.EIO.errno, res.injected[0].errno)
+                        assertEquals(FaultErrno.Standard.EIO, res.injected[0].errno)
                     } finally {
                         channel.close()
                         proc.destroyForcibly()
@@ -294,17 +207,17 @@ class MazewallSelfDogfoodKernelTest : BaseIntegrationTest() {
             val emfileFault =
                 SyscallFault
                     .builder()
-                    .matcher(SyscallMatchers.openFromStack(DogfoodCatalogReader::class.java.name, "readExactFile"))
-                    .errno(KernelFaultErrno.EMFILE)
+                    .matcher(SyscallMatcher.on(SyscallTarget.Open(), StackFrameFilter.Matching.of(DogfoodCatalogReader::class.java.name, "readExactFile")))
+                    .errno(FaultErrno.Standard.EMFILE)
                     .maxInjections(1)
                     .build()
             KernelHound.assertIoBoundary(spec) {
                 val res =
-                    KernelHound.withFault(emfileFault) {
+                    KernelHound.withFaultValue(emfileFault) {
                         assertThrows<IOException> { DogfoodCatalogReader.readExactFile(fx.roFile) }
                     } ?: error("Expected live Linux seccomp_unotify support for Audit 6 EMFILE fault")
                 assertEquals(1, res.injected.size)
-                assertEquals(KernelFaultErrno.EMFILE.errno, res.injected[0].errno)
+                assertEquals(FaultErrno.Standard.EMFILE, res.injected[0].errno)
             }
         } finally {
             KernelHound.shutdown()
@@ -328,29 +241,6 @@ class MazewallSelfDogfoodKernelTest : BaseIntegrationTest() {
         expected.forEachIndexed { idx, exp -> assertEquals(exp, results[idx]) }
     }
 
-    private fun buildXrayOfflineSpec(fixtureDir: Path): IoBoundarySpec {
-        val javaHome = Path.of(System.getProperty("java.home"))
-        val readOnlyPrefixes = listOf(fixtureDir.toString(), javaHome.toAbsolutePath().normalize().toString(), javaHome.toRealPath().toString()).distinct()
-        return IoBoundarySpec
-            .builder()
-            .scopeName("dogfood-sbob-xray-offline")
-            .forbidExternalNetwork(true)
-            .forbidDnsLookups(true)
-            .forbidDatagramSockets(true)
-            .forbidUnixDomainSockets(true)
-            .forbidBindListen(true)
-            .forbidAccept(true)
-            .forbidProcessExec(true)
-            .forbidNativeLibraryLoads(true)
-            .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
-            .allowIoUring(false)
-            .allowFileBackedMmap(false)
-            .forbidFdLeaks(true)
-            .allowReadOnlyPathPrefixes(readOnlyPrefixes)
-            .orphanWindow(Duration.ZERO)
-            .build()
-    }
-
     private fun buildProcessSpec(
         scopeName: String,
         forbidLeakedExecFds: Boolean,
@@ -358,25 +248,9 @@ class MazewallSelfDogfoodKernelTest : BaseIntegrationTest() {
         IoBoundarySpec
             .builder()
             .scopeName(scopeName)
-            .inspectDescendantProcesses(true)
-            .forbidOrphanedSubprocesses(true)
-            .forbidLeakedExecFds(forbidLeakedExecFds)
+            .diskPolicy(DiskPolicy.Unrestricted(allowFileBackedMmap = true))
+            .descendantPolicy(DescendantPolicy.InspectDescendants(forbidOrphanedSubprocesses = true, forbidLeakedExecFds = forbidLeakedExecFds))
             .forbidFdLeaks(true)
-            .orphanWindow(Duration.ZERO)
-            .build()
-
-    private fun buildHostCallbackSpec(catalogDir: Path): IoBoundarySpec =
-        IoBoundarySpec
-            .builder()
-            .scopeName("dogfood-portal-host-callback")
-            .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
-            .forbidExternalNetwork(true)
-            .forbidDnsLookups(true)
-            .forbidProcessExec(true)
-            .forbidFdLeaks(true)
-            .allowIoUring(false)
-            .allowFileBackedMmap(false)
-            .allowReadOnlyPathPrefixes(catalogDir.toString())
             .orphanWindow(Duration.ZERO)
             .build()
 
@@ -469,19 +343,19 @@ class MazewallSelfDogfoodKernelTest : BaseIntegrationTest() {
         val fault =
             SyscallFault
                 .builder()
-                .matcher(SyscallMatchers.writeFromStack(ProxyWriteHelper::class.java.name, "writePayload"))
-                .errno(KernelFaultErrno.EPIPE)
+                .matcher(SyscallMatcher.on(SyscallTarget.AnyWrite(), StackFrameFilter.Matching.of(ProxyWriteHelper::class.java.name, "writePayload")))
+                .errno(FaultErrno.Standard.EPIPE)
                 .maxInjections(1)
                 .build()
         KernelHound.assertIoBoundary(spec) {
             withSocketPair(fx) { proc, channel ->
                 try {
                     val result =
-                        KernelHound.withFault(fault) {
+                        KernelHound.withFaultValue(fault) {
                             assertThrows<IOException> { ProxyWriteHelper.writePayload(channel, "fault-epipe".toByteArray(StandardCharsets.UTF_8)) }
                         } ?: error("Expected live Linux seccomp_unotify support for EPIPE fault")
                     assertEquals(1, result.injected.size)
-                    assertEquals(KernelFaultErrno.EPIPE.errno, result.injected[0].errno)
+                    assertEquals(FaultErrno.Standard.EPIPE, result.injected[0].errno)
                 } finally {
                     channel.close()
                     proc.destroyForcibly()
@@ -500,12 +374,12 @@ class MazewallSelfDogfoodKernelTest : BaseIntegrationTest() {
                 .builder()
                 .parties(1)
                 .timeout(Duration.ofSeconds(10))
-                .matcher(SyscallMatchers.writeFromStack(ProxyWriteHelper::class.java.name, "writePayload"))
+                .matcher(SyscallMatcher.on(SyscallTarget.AnyWrite(), StackFrameFilter.Matching.of(ProxyWriteHelper::class.java.name, "writePayload")))
                 .build()
         KernelHound.assertIoBoundary(spec) {
             withSocketPair(fx) { proc, channel ->
                 val writerFailure = AtomicReference<Throwable?>()
-                KernelHound.withBarrierControlVoid(barrier) { control ->
+                KernelHound.withBarrierControl(barrier) { control ->
                     val task =
                         KernelHound.wrapRunnable {
                             try {
@@ -532,119 +406,11 @@ class MazewallSelfDogfoodKernelTest : BaseIntegrationTest() {
         }
     }
 
-    private fun <T> runTwoDomain(
-        fx: PortalFixture,
-        block: () -> T,
-    ): T =
-        PortalKernelHound.assertTwoDomainIoBoundary(
-            harness = fx.harness,
-            hostCallbackSpec = fx.hostSpec,
-            grantedCapabilities = listOf(fx.grant),
-            forbidUnclosedPortalHandles = true,
-            workerConfigure = { it.forbidFdLeaks(true).orphanWindow(Duration.ZERO) },
-            block = block,
-        ) ?: error("Expected live Linux seccomp_unotify support for Audit 3")
-
-    private fun verifyPortalCleanRoundTrip(fx: PortalFixture) {
-        val callback = HostEntryCallback { name -> DogfoodCatalogReader.readEntry(fx.catalogDir, name) }
-        val output =
-            runTwoDomain(fx) {
-                PortalBlob.fromBytes("dogfood-portal-blob".toByteArray(StandardCharsets.UTF_8)).use { inbound ->
-                    fx.harness.service.transformWithGrantAndCatalog(fx.grant, inbound, "entry.txt", callback).use { outbound ->
-                        fx.harness.service.openSession("clean-session").use { session ->
-                            "${outbound.asInputStream().use { it.readAllBytes().toString(StandardCharsets.UTF_8) }}|${session.label()}"
-                        }
-                    }
-                }
-            }
-        assertEquals("dogfood-granted-fd|dogfood-portal-blob|dogfood-catalog-entry|clean-session", output)
-        assertEquals(0, fx.harness.activeHandleCount)
-    }
-
-    private fun verifyPortalHostAbortAndQuotaFault(fx: PortalFixture) {
-        val epochBeforeAbort = fx.harness.workerEpoch
-        val aborting =
-            PortalKernelHound.wrapCallback(
-                HostEntryCallback::class.java,
-                HostEntryCallback { _ -> throw IllegalStateException("dogfood-host-abort") },
-            )
-        runTwoDomain(fx) {
-            assertEquals("dogfood-host-abort", assertThrows<IllegalStateException> { fx.harness.service.swallowCallbackAbort(aborting) }.message)
-        }
-        assertEquals(epochBeforeAbort, fx.harness.workerEpoch)
-        assertEquals(0, fx.harness.activeHandleCount)
-
-        runTwoDomain(fx) {
-            fx.harness.injectFault(PortalLoopbackFault.CallbackQuotaExceeded)
-            assertThrows<PortalMalformedPayloadException> { fx.harness.service.swallowCallbackAbort(aborting) }
-        }
-        assertEquals(0, fx.harness.activeHandleCount)
-    }
-
-    private fun verifyPortalHandleRestart(fx: PortalFixture) {
-        runTwoDomain(fx) {
-            val epochBefore = fx.harness.workerEpoch
-            val session = fx.harness.service.openSession("restart-victim")
-            assertEquals(1, fx.harness.activeHandleCount)
-            assertTrue(PortalHandles.isLive(session))
-            fx.harness.simulateWorkerRestart()
-            assertEquals(epochBefore + 1, fx.harness.workerEpoch)
-            assertEquals(0, fx.harness.activeHandleCount)
-            assertFalse(PortalHandles.isLive(session))
-            assertThrows<PortalStateLostException> { session.label() }
-            session.close()
-        }
-    }
-
-    private fun verifyPortalHostCallbackEioFault(fx: PortalFixture) {
-        val eioFault =
-            SyscallFault
-                .builder()
-                .matcher(SyscallMatchers.openFromStack(DogfoodCatalogReader::class.java.name, "readExactFile"))
-                .errno(KernelFaultErrno.EIO)
-                .maxInjections(1)
-                .build()
-        val faultCallback =
-            HostEntryCallback { _ ->
-                try {
-                    DogfoodCatalogReader.readExactFile(fx.catalogItem)
-                } catch (ex: IOException) {
-                    "io-error:${ex.javaClass.simpleName}"
-                }
-            }
-        val result =
-            runTwoDomain(fx) {
-                PortalBlob.fromBytes("eio".toByteArray(StandardCharsets.UTF_8)).use { inbound ->
-                    val injected =
-                        KernelHound.withFault(eioFault) {
-                            fx.harness.service.transformWithGrantAndCatalog(fx.grant, inbound, "entry.txt", faultCallback)
-                        } ?: error("Expected live Linux seccomp_unotify support for Audit 3 EIO fault")
-                    injected.value.use { out ->
-                        out.asInputStream().use { it.readAllBytes().toString(StandardCharsets.UTF_8) } to injected.injected
-                    }
-                }
-            }
-        assertTrue("|io-error:" in result.first, "Unexpected EIO output: ${result.first}")
-        assertEquals(1, result.second.size)
-        val arrival = result.second[0]
-        assertEquals(KernelFaultErrno.EIO.errno, arrival.errno)
-        assertEquals("openat", arrival.syscallName)
-        assertTrue(!arrival.matchedFrame.isNullOrBlank(), "Expected non-blank matchedFrame on EIO arrival: $arrival")
-        assertEquals(0, fx.harness.activeHandleCount)
-    }
-
-    private fun formatAudit4Samples(
-        verdict: QuadVerdict,
-        report: SinkSiteReconciliationReport,
-    ): List<String> = listOf(formatBpfProc(verdict), formatBpfWorker(verdict), formatReconcileSummary(report), formatReconcileKind(report))
+    private fun formatAudit4Samples(verdict: QuadVerdict): List<String> = listOf(formatBpfProc(verdict), formatBpfWorker(verdict))
 
     private fun formatBpfProc(v: QuadVerdict): String = "bpf:${v.first}:${v.second}"
 
     private fun formatBpfWorker(v: QuadVerdict): String = "bpf-worker:${v.third}:${v.fourth}"
-
-    private fun formatReconcileSummary(r: SinkSiteReconciliationReport): String = "reconcile:${r.primaryObservedCount}:${r.policyEligibility}:${r.governing}"
-
-    private fun formatReconcileKind(r: SinkSiteReconciliationReport): String = "reconcile-kind:${r.observations.singleOrNull()?.javaClass?.simpleName}"
 
     private fun startVtTask(
         factory: ThreadFactory,
@@ -703,35 +469,6 @@ class MazewallSelfDogfoodKernelTest : BaseIntegrationTest() {
         ),
     )
 
-    private fun buildDogfoodManifest(): SinkSiteManifest {
-        val site =
-            SinkSite(
-                id = "app-site-1",
-                tier = SinkSiteTier.APPLICATION,
-                callerMethod = "com/dogfood/Service#load()V",
-                sinkCallee = "java/nio/file/Files#readString(Ljava/nio/file/Path;)Ljava/lang/String;",
-                bytecodeIndex = 4,
-                lineNumber = 12,
-                originKind = SinkOriginKind.JDK_CATALOG,
-                originLabel = "Files.readString",
-                phase = SinkReachabilityWindow.PHASE_B_SCOPED,
-                effects = listOf(JvmEffect.JVM_EFFECT_FS_READ),
-                reachableFromRoots = listOf("root-1"),
-            )
-        val root = AttributionRoot("root-1", "com/dogfood/Service#handle()V", AttributionRootKind.SBOB_SCOPE, listOf("app-site-1"))
-        return SinkSiteManifest(jarName = "dogfood.jar", profileName = "dogfood-profile", canonicalContentSha256 = "0".repeat(64), sinkSites = listOf(site), attributionRoots = listOf(root))
-    }
-
-    private fun buildDogfoodObservations(): List<RuntimeObservation> {
-        val stack =
-            listOf(
-                RuntimeStackFrame("java.nio.file.Files", "readString", "Files.java", 3200),
-                RuntimeStackFrame("com.dogfood.Service", "load", "Service.java", 12),
-                RuntimeStackFrame("com.dogfood.Service", "handle", "Service.java", 7),
-            )
-        return listOf(RuntimeObservation("openat", setOf(JvmEffect.JVM_EFFECT_FS_READ), listOf("/var/data/input.txt"), stack))
-    }
-
     private fun compileProxyEchoHelper(workDir: Path): Path {
         val source = workDir.resolve("proxy_echo_helper.c")
         val binary = workDir.resolve("proxy_echo_helper")
@@ -755,58 +492,11 @@ class MazewallSelfDogfoodKernelTest : BaseIntegrationTest() {
         }
     }
 
-    private fun writeSyntheticJar(
-        target: Path,
-        version: String,
-        classBytes: ByteArray,
-    ) {
-        val pom = "groupId=com.dogfood\nartifactId=sample-lib\nversion=$version\n".toByteArray(StandardCharsets.UTF_8)
-        JarOutputStream(Files.newOutputStream(target)).use { jar ->
-            jar.putNextEntry(JarEntry("META-INF/maven/com.dogfood/sample-lib/pom.properties"))
-            jar.write(pom)
-            jar.closeEntry()
-            jar.putNextEntry(JarEntry("com/dogfood/Sample.class"))
-            jar.write(classBytes)
-            jar.closeEntry()
-        }
-    }
-
-    private fun buildBenignClass(internalName: String): ByteArray =
-        ClassFile.of().build(ClassDesc.ofInternalName(internalName)) { cb ->
-            cb.withFlags(ClassFile.ACC_PUBLIC)
-            cb.withMethodBody("ping", ConstantDescs.MTD_void, ClassFile.ACC_PUBLIC) { it.return_() }
-        }
-
-    private fun buildExecClass(internalName: String): ByteArray =
-        ClassFile.of().build(ClassDesc.ofInternalName(internalName)) { cb ->
-            cb.withFlags(ClassFile.ACC_PUBLIC)
-            cb.withMethodBody("run", ConstantDescs.MTD_void, ClassFile.ACC_PUBLIC) { code ->
-                val pb = ClassDesc.ofInternalName("java/lang/ProcessBuilder")
-                code
-                    .new_(pb)
-                    .dup()
-                    .iconst_0()
-                    .anewarray(ConstantDescs.CD_String)
-                code.invokespecial(pb, "<init>", MethodTypeDesc.ofDescriptor("([Ljava/lang/String;)V"))
-                code.invokevirtual(pb, "start", MethodTypeDesc.ofDescriptor("()Ljava/lang/Process;"))
-                code.pop()
-                code.return_()
-            }
-        }
-
     private data class ProcFixture(
         val helper: Path,
         val workDir: Path,
         val scratchDir: Path,
         val roFile: Path,
-    )
-
-    private data class PortalFixture(
-        val harness: PortalLoopbackHarness<DogfoodPortalContract>,
-        val grant: Capability.ReadFd,
-        val catalogDir: Path,
-        val catalogItem: Path,
-        val hostSpec: IoBoundarySpec,
     )
 
     private data class QuadVerdict(
@@ -815,60 +505,4 @@ class MazewallSelfDogfoodKernelTest : BaseIntegrationTest() {
         val third: Int?,
         val fourth: Int?,
     )
-
-    @PortalCallback
-    public fun interface HostEntryCallback {
-        public fun readEntry(relativePath: String): String
-    }
-
-    @PortalHandle
-    public interface DogfoodSessionHandle : AutoCloseable {
-        public fun label(): String
-
-        public override fun close()
-    }
-
-    public interface DogfoodPortalContract {
-        public fun transformWithGrantAndCatalog(
-            grant: Capability.ReadFd,
-            blob: PortalBlob,
-            relativePath: String,
-            callback: HostEntryCallback,
-        ): PortalBlob
-
-        public fun swallowCallbackAbort(callback: HostEntryCallback): String
-
-        public fun openSession(label: String): DogfoodSessionHandle
-    }
-
-    private class DogfoodPortalWorkerImpl : DogfoodPortalContract {
-        override fun transformWithGrantAndCatalog(
-            grant: Capability.ReadFd,
-            blob: PortalBlob,
-            relativePath: String,
-            callback: HostEntryCallback,
-        ): PortalBlob {
-            val buf = grant.asReadOnlyByteBuffer()
-            val grantBytes = ByteArray(buf.remaining()).also(buf::get)
-            val blobText = blob.asInputStream().use { it.readAllBytes().toString(StandardCharsets.UTF_8) }
-            return PortalBlob.fromBytes("${grantBytes.toString(StandardCharsets.UTF_8)}|$blobText|${callback.readEntry(relativePath)}".toByteArray(StandardCharsets.UTF_8))
-        }
-
-        // SUPPRESSION-RATIONALE: [worker-boundary] Catch PortalCallbackAbortedException thrown from loopback callback stub.
-        @Suppress("TooGenericExceptionCaught")
-        override fun swallowCallbackAbort(callback: HostEntryCallback): String =
-            try {
-                callback.readEntry("ignored")
-                "returned"
-            } catch (_: Throwable) {
-                "swallowed"
-            }
-
-        override fun openSession(label: String): DogfoodSessionHandle =
-            object : DogfoodSessionHandle {
-                override fun label(): String = label
-
-                override fun close() = Unit
-            }
-    }
 }

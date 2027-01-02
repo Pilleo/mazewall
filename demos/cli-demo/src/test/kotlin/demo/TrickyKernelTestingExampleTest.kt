@@ -4,17 +4,21 @@ package demo
 
 import dev.mazewall.enforcer.api.MazewallExperimental
 import dev.mazewall.kernelhound.api.BarrierTimeoutException
+import dev.mazewall.kernelhound.api.BridgeAssertionError
+import dev.mazewall.kernelhound.api.DiskPolicy
+import dev.mazewall.kernelhound.api.FaultErrno
 import dev.mazewall.kernelhound.api.FaultNotTriggeredException
 import dev.mazewall.kernelhound.api.IoBoundarySpec
-import dev.mazewall.kernelhound.api.KernelFaultErrno
 import dev.mazewall.kernelhound.api.MazewallAssertionError
 import dev.mazewall.kernelhound.api.NonBlockingSpec
 import dev.mazewall.kernelhound.api.OnUnsupportedPlatform
 import dev.mazewall.kernelhound.api.ProfilerAssertionError
 import dev.mazewall.kernelhound.api.SbobAssertionError
-import dev.mazewall.kernelhound.api.SbobEscapeAssertionError
+import dev.mazewall.kernelhound.api.StackFrameFilter
 import dev.mazewall.kernelhound.api.SyscallFault
-import dev.mazewall.kernelhound.api.SyscallMatchers
+import dev.mazewall.kernelhound.api.SyscallMatcher
+import dev.mazewall.kernelhound.api.SyscallTarget
+import dev.mazewall.kernelhound.sbob.api.SbobEscapeAssertionError
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -23,13 +27,21 @@ import kotlin.test.assertTrue
 class TrickyKernelTestingExampleTest {
     @Test
     fun `fault matchers, allowlist, DB socket cap, and mmap flags construct without installing seccomp`() {
-        val fileMatcher = SyscallMatchers.fileWriteFromStack("demo.TempWriter", "writeAndSync")
-        val openMatcher = SyscallMatchers.openFromStack("demo.TempWriter")
+        val fileMatcher =
+            SyscallMatcher.on(
+                SyscallTarget.FileWrite(),
+                StackFrameFilter.Matching.of("demo.TempWriter", "writeAndSync"),
+            )
+        val openMatcher =
+            SyscallMatcher.on(
+                SyscallTarget.Open(),
+                StackFrameFilter.Matching.of("demo.TempWriter"),
+            )
         val fault =
             SyscallFault
                 .builder()
                 .matcher(fileMatcher)
-                .errno(KernelFaultErrno.ENOSPC)
+                .errno(FaultErrno.Standard.ENOSPC)
                 .skipOccurrences(1)
                 .maxInjections(2)
                 .requireMatched(true)
@@ -37,8 +49,8 @@ class TrickyKernelTestingExampleTest {
                 .ignoreJvmAndClasspathReads(true)
                 .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
                 .build()
-        assertEquals(KernelFaultErrno.ENOSPC.errno, fault.errno)
-        assertEquals("ENOSPC", fault.errnoName)
+        assertEquals(FaultErrno.Standard.ENOSPC, fault.errno)
+        assertEquals("ENOSPC", fault.errno.displayName)
         assertEquals(1, fault.skipOccurrences)
         assertEquals(2, fault.maxInjections)
         assertFalse(fault.onlyWithinScopeTasks)
@@ -48,10 +60,10 @@ class TrickyKernelTestingExampleTest {
             SyscallFault
                 .builder()
                 .matcher(openMatcher)
-                .errno(KernelFaultErrno.EMFILE)
+                .errno(FaultErrno.Standard.EMFILE)
                 .build()
-        assertEquals(KernelFaultErrno.EMFILE.errno, openFault.errno)
-        assertEquals("EMFILE", openFault.errnoName)
+        assertEquals(FaultErrno.Standard.EMFILE, openFault.errno)
+        assertEquals("EMFILE", openFault.errno.displayName)
 
         val nbSpec =
             NonBlockingSpec
@@ -71,23 +83,23 @@ class TrickyKernelTestingExampleTest {
                 .maxActiveDbSockets(2)
                 .build()
         assertEquals(2, defaultIoSpec.maxActiveDbSockets)
-        assertFalse(defaultIoSpec.allowFileBackedMmap)
+        assertFalse(defaultIoSpec.diskPolicy.allowFileBackedMmap)
 
         val mmapAllowedSpec =
             IoBoundarySpec
                 .builder()
                 .scopeName("tricky-io-mmap")
-                .allowFileBackedMmap(true)
+                .diskPolicy(DiskPolicy.Unrestricted(allowFileBackedMmap = true))
                 .build()
-        assertTrue(mmapAllowedSpec.allowFileBackedMmap)
+        assertTrue(mmapAllowedSpec.diskPolicy.allowFileBackedMmap)
     }
 
     @Test
-    fun `ProfilerAssertionError hierarchy supports exhaustive when across all four core subclasses`() {
+    fun `ProfilerAssertionError hierarchy supports exhaustive when across all subclasses`() {
         assertEquals("sbob", classifyProfilerError(SbobAssertionError("sbob-failure")))
         assertTrue(ProfilerAssertionError::class.java.isAssignableFrom(SbobAssertionError::class.java))
-        assertTrue(AssertionError::class.java.isAssignableFrom(SbobEscapeAssertionError::class.java))
-        assertTrue(!ProfilerAssertionError::class.java.isAssignableFrom(SbobEscapeAssertionError::class.java))
+        assertTrue(BridgeAssertionError::class.java.isAssignableFrom(SbobEscapeAssertionError::class.java))
+        assertTrue(ProfilerAssertionError::class.java.isAssignableFrom(SbobEscapeAssertionError::class.java))
         assertTrue(ProfilerAssertionError::class.java.isAssignableFrom(MazewallAssertionError::class.java))
         assertTrue(ProfilerAssertionError::class.java.isAssignableFrom(BarrierTimeoutException::class.java))
         assertTrue(ProfilerAssertionError::class.java.isAssignableFrom(FaultNotTriggeredException::class.java))
@@ -99,5 +111,6 @@ class TrickyKernelTestingExampleTest {
             is MazewallAssertionError -> "mazewall"
             is BarrierTimeoutException -> "barrier-timeout"
             is FaultNotTriggeredException -> "fault-not-triggered"
+            is BridgeAssertionError -> "bridge"
         }
 }

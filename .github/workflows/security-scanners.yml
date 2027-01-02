@@ -51,6 +51,8 @@ jobs:
                       :enforcer:classes \
                       :profiler:classes \
                       :kernelhound:classes \
+                      :kernelhound-sbob:classes \
+                      :kernelhound-portals:classes \
                       :portals:runtime:classes \
                       :portals:codegen:classes \
                       :portals:worker:classes \

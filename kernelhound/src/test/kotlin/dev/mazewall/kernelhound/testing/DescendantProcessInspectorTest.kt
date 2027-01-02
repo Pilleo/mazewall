@@ -352,36 +352,22 @@ class DescendantProcessInspectorTest {
     }
 
     @Test
-    fun `IoBoundarySpec validates descendant options and ViolationDiagnostics provides ORPHANED_SUBPROCESS hint`() {
+    fun `DescendantPolicy models descendant options cleanly and ViolationDiagnostics provides ORPHANED_SUBPROCESS hint`() {
         val defaults = IoBoundarySpec.builder().build()
-        assertFalse(defaults.inspectDescendantProcesses)
-        assertTrue(defaults.ignoreDescendantSystemRuntimeReads)
-        assertFalse(defaults.forbidOrphanedSubprocesses)
+        assertEquals(dev.mazewall.kernelhound.api.DescendantPolicy.Ignore, defaults.descendantPolicy)
 
         val explicitEnabled =
             IoBoundarySpec
                 .builder()
-                .inspectDescendantProcesses(enabled = true, ignoreSystemRuntimeReads = false)
-                .forbidOrphanedSubprocesses(true)
-                .build()
-        assertTrue(explicitEnabled.inspectDescendantProcesses)
-        assertFalse(explicitEnabled.ignoreDescendantSystemRuntimeReads)
-        assertTrue(explicitEnabled.forbidOrphanedSubprocesses)
-
-        assertThrows<IllegalArgumentException> {
-            IoBoundarySpec
-                .builder()
-                .forbidOrphanedSubprocesses(true)
-                .build()
-        }
-
-        assertThrows<IllegalArgumentException> {
-            IoBoundarySpec
-                .builder()
-                .forbidOrphanedSubprocesses(true)
-                .inspectDescendantProcesses(false)
-                .build()
-        }
+                .descendantPolicy(
+                    dev.mazewall.kernelhound.api.DescendantPolicy.InspectDescendants(
+                        forbidOrphanedSubprocesses = true,
+                        ignoreSystemRuntimeReads = false,
+                    ),
+                ).build()
+        val inspect = explicitEnabled.descendantPolicy as dev.mazewall.kernelhound.api.DescendantPolicy.InspectDescendants
+        assertFalse(inspect.ignoreSystemRuntimeReads)
+        assertTrue(inspect.forbidOrphanedSubprocesses)
 
         val hint = ViolationDiagnostics.remediationHint(ViolationRule.ORPHANED_SUBPROCESS)
         assertTrue(hint.isNotBlank())
@@ -437,10 +423,13 @@ class DescendantProcessInspectorTest {
             IoBoundarySpec
                 .builder()
                 .scopeName("descendant-unit")
-                .forbidDiskIo(true)
-                .inspectDescendantProcesses(true)
-                .forbidOrphanedSubprocesses(true)
-                .build()
+                .diskPolicy(
+                    dev.mazewall.kernelhound.api.DiskPolicy
+                    .Forbidden(),
+                ).descendantPolicy(
+                    dev.mazewall.kernelhound.api.DescendantPolicy
+                    .InspectDescendants(forbidOrphanedSubprocesses = true),
+                ).build()
         val evaluator = IoBoundaryEvaluator(spec = spec, descendantInspector = inspector)
         val startNanos = AtomicLong(System.nanoTime())
         try {
@@ -559,9 +548,15 @@ class DescendantProcessInspectorTest {
                 val netSpec =
                     IoBoundarySpec
                         .builder()
-                        .forbidExternalNetwork(true)
-                        .inspectDescendantProcesses(true)
-                        .build()
+                        .networkPolicy(
+                            dev.mazewall.kernelhound.api.NetworkPolicy
+                            .builder()
+                            .forbidExternalTcp()
+                            .build(),
+                        ).descendantPolicy(
+                            dev.mazewall.kernelhound.api.DescendantPolicy
+                            .InspectDescendants(),
+                        ).build()
                 val netEval = IoBoundaryEvaluator(spec = netSpec, descendantInspector = inspector)
                 val readFd9Ctx = InspectedNotifContext(1L, 99902, Syscall.READ, Syscall.READ.numberFor(arch), longArrayOf(9L, 0L, 16L), engine, fdTable, reader)
                 IoBoundaryCompanionInspection.inspectAndEvaluate(readFd9Ctx, scope.scopeId, FdClassifierConfig(), netEval, netSpec, startNanos, afterClose = false)
@@ -571,9 +566,13 @@ class DescendantProcessInspectorTest {
                 val diskSpec =
                     IoBoundarySpec
                         .builder()
-                        .forbidDiskIo(true)
-                        .inspectDescendantProcesses(true)
-                        .build()
+                        .diskPolicy(
+                            dev.mazewall.kernelhound.api.DiskPolicy
+                            .Forbidden(),
+                        ).descendantPolicy(
+                            dev.mazewall.kernelhound.api.DescendantPolicy
+                            .InspectDescendants(),
+                        ).build()
                 val diskEval = IoBoundaryEvaluator(spec = diskSpec, descendantInspector = inspector)
                 val readFd8Ctx = InspectedNotifContext(2L, 99902, Syscall.READ, Syscall.READ.numberFor(arch), longArrayOf(8L, 0L, 16L), engine, fdTable, reader)
                 IoBoundaryCompanionInspection.inspectAndEvaluate(readFd8Ctx, scope.scopeId, FdClassifierConfig(), diskEval, diskSpec, startNanos, afterClose = false)
@@ -583,9 +582,13 @@ class DescendantProcessInspectorTest {
                 val writeOnlySpec =
                     IoBoundarySpec
                         .builder()
-                        .forbidDiskWritesOnly(true)
-                        .inspectDescendantProcesses(true)
-                        .build()
+                        .diskPolicy(
+                            dev.mazewall.kernelhound.api.DiskPolicy
+                            .ReadOnly(),
+                        ).descendantPolicy(
+                            dev.mazewall.kernelhound.api.DescendantPolicy
+                            .InspectDescendants(),
+                        ).build()
                 val writeOnlyEval = IoBoundaryEvaluator(spec = writeOnlySpec, descendantInspector = inspector)
                 IoBoundaryCompanionInspection.inspectAndEvaluate(readFd8Ctx, scope.scopeId, FdClassifierConfig(), writeOnlyEval, writeOnlySpec, startNanos, afterClose = false)
                 writeOnlyEval.onCommit(2L, valid = true)
@@ -659,9 +662,13 @@ class DescendantProcessInspectorTest {
             IoBoundarySpec
                 .builder()
                 .scopeName("descendant-sendfile")
-                .forbidDiskWritesOnly(true)
-                .inspectDescendantProcesses(true)
-                .build()
+                .diskPolicy(
+                    dev.mazewall.kernelhound.api.DiskPolicy
+                    .ReadOnly(),
+                ).descendantPolicy(
+                    dev.mazewall.kernelhound.api.DescendantPolicy
+                    .InspectDescendants(),
+                ).build()
         val evaluator = IoBoundaryEvaluator(spec = spec, descendantInspector = inspector)
         val reader = PayloadMemoryReader(TraceeMemoryReader.captured(engine))
         val arch = Arch.current()
@@ -736,10 +743,13 @@ class DescendantProcessInspectorTest {
         val spec =
             IoBoundarySpec
                 .builder()
-                .forbidDiskIo(true)
-                .allowReadOnlyPathPrefixes("/tmp/allowed")
-                .inspectDescendantProcesses(true)
-                .build()
+                .diskPolicy(
+                    dev.mazewall.kernelhound.api.DiskPolicy
+                    .Forbidden(allowedReadOnlyPathPrefixes = setOf("/tmp/allowed")),
+                ).descendantPolicy(
+                    dev.mazewall.kernelhound.api.DescendantPolicy
+                    .InspectDescendants(),
+                ).build()
         val corr = TaskCorrelation(1L, 1L, "t", false, true, emptyList(), "t")
         val obsOf: (ObservedFdMetadata?, Boolean) -> IoSyscallObservation = { meta, unreadable ->
             val fx = IoEffectMeta(hasAtEmptyPathFlag = true, hasUnreadableRemoteFd = unreadable)

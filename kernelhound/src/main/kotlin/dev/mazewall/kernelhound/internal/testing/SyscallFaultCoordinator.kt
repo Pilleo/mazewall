@@ -8,13 +8,11 @@ import dev.mazewall.kernelhound.api.FaultInjectionResult
 import dev.mazewall.kernelhound.api.FaultNotTriggeredException
 import dev.mazewall.kernelhound.api.FdKind
 import dev.mazewall.kernelhound.api.ObservedFdMetadata
-import dev.mazewall.kernelhound.api.PathOpenSyscallMatcher
-import dev.mazewall.kernelhound.api.ReadOnlySyscallMatcher
-import dev.mazewall.kernelhound.api.StackAwareSyscallMatcher
+import dev.mazewall.kernelhound.api.StackFrameFilter
 import dev.mazewall.kernelhound.api.SyscallFault
 import dev.mazewall.kernelhound.api.SyscallMatchContext
 import dev.mazewall.kernelhound.api.SyscallMatcher
-import dev.mazewall.kernelhound.api.WriteOnlySyscallMatcher
+import dev.mazewall.kernelhound.api.SyscallTarget
 import dev.mazewall.platform.lifecycle.Tid
 import dev.mazewall.platform.syscall.Syscall
 import java.nio.charset.StandardCharsets
@@ -136,7 +134,6 @@ internal class SyscallFaultCoordinator(
                             isVirtualThread = candidate.isVirtualThread,
                             syscallName = candidate.syscallName,
                             errno = fault.errno,
-                            errnoName = fault.errnoName,
                             target = candidate.target,
                             matchedFrame = candidate.matchedFrame,
                         )
@@ -199,9 +196,9 @@ internal class SyscallFaultCoordinator(
     private fun formatNotTriggeredMessage(snapshot: FaultTelemetry): String =
         buildString {
             append("FaultNotTriggeredException: fault ")
-            append(fault.errnoName)
+            append(fault.errno.displayName)
             append(" (errno=")
-            append(fault.errno)
+            append(fault.errno.code)
             append(") was never injected before the scoped block returned.\n")
             append("Matcher: ").append(ViolationDiagnostics.sanitizeAsciiText(ViolationDiagnostics.describeBarrierMatcher(fault.matcher))).append('\n')
             append("Budget: skipOccurrences=").append(fault.skipOccurrences)
@@ -234,7 +231,7 @@ internal class SyscallFaultCoordinator(
                         "(ignoreJvmAndClasspathReads=${fault.ignoreJvmAndClasspathReads}); inspect near-miss details above."
                 val dotlessPrefix =
                     if (snapshot.nonMatchingNearMisses > 0) {
-                        (fault.matcher as? StackAwareSyscallMatcher)?.stackClassPrefix?.takeIf { '.' !in it }
+                        stackClassPrefixOrNull(fault.matcher)?.takeIf { '.' !in it }
                     } else {
                         null
                     }
@@ -267,11 +264,48 @@ internal class SyscallFaultCoordinator(
         private val OPEN_LIKE_SYSCALLS: Set<Syscall> =
             setOf(Syscall.OPEN, Syscall.OPENAT, Syscall.OPENAT2, Syscall.CREAT, Syscall.SOCKET, Syscall.CONNECT)
 
+        private fun stackFilterOf(matcher: SyscallMatcher): StackFrameFilter =
+            when (matcher) {
+                is SyscallMatcher.Targeted -> matcher.stackFilter
+                is SyscallMatcher.Custom -> StackFrameFilter.AnyFrame
+            }
+
+        private fun isStackAware(matcher: SyscallMatcher): Boolean = stackFilterOf(matcher) is StackFrameFilter.Matching
+
+        private fun matchingFrame(
+            matcher: SyscallMatcher,
+            stack: List<StackTraceElement>,
+        ): StackTraceElement? =
+            when (val filter = stackFilterOf(matcher)) {
+                StackFrameFilter.AnyFrame -> null
+                is StackFrameFilter.Matching -> filter.findMatchingFrame(stack)
+            }
+
+        private fun stackClassPrefixOrNull(matcher: SyscallMatcher): String? =
+            when (val filter = stackFilterOf(matcher)) {
+                StackFrameFilter.AnyFrame -> null
+                is StackFrameFilter.Matching -> filter.classNamePrefix
+            }
+
         internal fun ruleMaskFor(matcher: SyscallMatcher): Int =
             when (matcher) {
-                is ReadOnlySyscallMatcher -> TestProfilerRuntime.RULE_BARRIER_READ
-                is WriteOnlySyscallMatcher, is PathOpenSyscallMatcher -> TestProfilerRuntime.RULE_IO_BOUNDARY
-                else -> TestProfilerRuntime.RULE_IO_BOUNDARY or TestProfilerRuntime.RULE_NON_BLOCKING
+                is SyscallMatcher.Targeted ->
+                    when (matcher.target) {
+                        is SyscallTarget.SocketRead,
+                        is SyscallTarget.FileRead,
+                        -> TestProfilerRuntime.RULE_BARRIER_READ
+                        is SyscallTarget.SocketWrite,
+                        is SyscallTarget.AnyWrite,
+                        is SyscallTarget.FileWrite,
+                        is SyscallTarget.Open,
+                        is SyscallTarget.Connect,
+                        is SyscallTarget.Fsync,
+                        is SyscallTarget.Rename,
+                        -> TestProfilerRuntime.RULE_IO_BOUNDARY
+                        SyscallTarget.AnyTrapped ->
+                            TestProfilerRuntime.RULE_IO_BOUNDARY or TestProfilerRuntime.RULE_NON_BLOCKING
+                    }
+                is SyscallMatcher.Custom -> TestProfilerRuntime.RULE_IO_BOUNDARY or TestProfilerRuntime.RULE_NON_BLOCKING
             }
 
         fun <T> execute(
@@ -335,14 +369,27 @@ internal class SyscallFaultCoordinator(
             syscall: Syscall,
         ): Boolean =
             when (matcher) {
-                is WriteOnlySyscallMatcher -> TestSyscallCatalog.isWriteLike(syscall)
-                is ReadOnlySyscallMatcher -> TestSyscallCatalog.isReadLike(syscall)
-                is PathOpenSyscallMatcher ->
-                    TestSyscallCatalog.isWriteLike(syscall) ||
-                        syscall in ZeroCopySyscallInspector.PATH_DISK_SYSCALLS ||
-                        syscall in ZeroCopySyscallInspector.DISK_WRITE_SYSCALLS ||
-                        syscall in OPEN_LIKE_SYSCALLS
-                else -> true
+                is SyscallMatcher.Targeted ->
+                    when (matcher.target) {
+                        is SyscallTarget.SocketWrite,
+                        is SyscallTarget.AnyWrite,
+                        -> TestSyscallCatalog.isWriteLike(syscall)
+                        is SyscallTarget.SocketRead,
+                        is SyscallTarget.FileRead,
+                        -> TestSyscallCatalog.isReadLike(syscall)
+                        is SyscallTarget.FileWrite,
+                        is SyscallTarget.Open,
+                        is SyscallTarget.Connect,
+                        is SyscallTarget.Fsync,
+                        is SyscallTarget.Rename,
+                        ->
+                            TestSyscallCatalog.isWriteLike(syscall) ||
+                                syscall in ZeroCopySyscallInspector.PATH_DISK_SYSCALLS ||
+                                syscall in ZeroCopySyscallInspector.DISK_WRITE_SYSCALLS ||
+                                syscall in OPEN_LIKE_SYSCALLS
+                        SyscallTarget.AnyTrapped -> true
+                    }
+                is SyscallMatcher.Custom -> true
             }
 
         internal fun isIgnoredJvmOrClasspathRead(
@@ -524,9 +571,9 @@ internal class SyscallFaultCoordinator(
                 if (!matcher.matches(candCtx)) return null
             }
             val matchedFrame =
-                if (matcher is StackAwareSyscallMatcher) {
+                if (isStackAware(matcher)) {
                     candidates.firstNotNullOfOrNull { cand ->
-                        matcher.findMatchingFrame(cand.stackTrace)?.let(StackTraceFormatter::formatFrame)
+                        matchingFrame(matcher, cand.stackTrace)?.let(StackTraceFormatter::formatFrame)
                     }
                 } else {
                     null
@@ -592,11 +639,11 @@ internal class SyscallFaultCoordinator(
             val matchedFrame =
                 when {
                     poolMatch != null -> poolMatch.matchedFrame
-                    matcher is StackAwareSyscallMatcher ->
-                        matcher.findMatchingFrame(matchCtx.stackTrace)?.let(StackTraceFormatter::formatFrame)
+                    isStackAware(matcher) ->
+                        matchingFrame(matcher, matchCtx.stackTrace)?.let(StackTraceFormatter::formatFrame)
                     else -> null
                 }
-            val matchedCorr = if (matcher is StackAwareSyscallMatcher) matchedCorrelation() else initialCorr
+            val matchedCorr = if (isStackAware(matcher)) matchedCorrelation() else initialCorr
             val candidate =
                 PendingFaultCandidate(
                     tid = ctx.tid,
@@ -607,7 +654,7 @@ internal class SyscallFaultCoordinator(
                     matchedFrame = matchedFrame,
                 )
             return if (coordinator.tryReserveInjection(ctx.notifId, candidate)) {
-                NotifDecision.FailWithErrno(fault.errno)
+                NotifDecision.FailWithErrno(fault.errno.code)
             } else {
                 NotifDecision.ContinueUnstaged
             }
@@ -626,7 +673,7 @@ internal class SyscallFaultCoordinator(
                     ?: path?.let { "path=$it" }
                     ?: fdMeta?.let { ViolationDiagnostics.formatFdTarget(it, null) }
             val origin =
-                if (matcher is StackAwareSyscallMatcher) {
+                if (isStackAware(matcher)) {
                     cachedCorr?.stackTrace?.let(StackTraceFormatter::firstUserFrame)?.let(StackTraceFormatter::formatFrame)
                 } else {
                     null

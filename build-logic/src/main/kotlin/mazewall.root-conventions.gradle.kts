@@ -356,6 +356,8 @@ val verifyJpmsModules =
                         "dev.mazewall.profiler.api",
                     ),
                 "dev.mazewall.kernelhound" to setOf("dev.mazewall.kernelhound.api"),
+                "dev.mazewall.kernelhound.sbob" to setOf("dev.mazewall.kernelhound.sbob.api"),
+                "dev.mazewall.kernelhound.portals" to setOf("dev.mazewall.kernelhound.portals.api"),
                 "dev.mazewall.portal.runtime" to setOf("dev.mazewall.portal", "dev.mazewall.portal.wire"),
                 "dev.mazewall.portal.worker" to setOf("dev.mazewall.portal.worker"),
                 "dev.mazewall.portal.processor" to setOf("dev.mazewall.portal.processor"),

@@ -6,6 +6,8 @@ import dev.mazewall.enforcer.api.BaseIntegrationTest
 import dev.mazewall.enforcer.api.EnabledIfLinuxAndSupported
 import dev.mazewall.enforcer.api.IsolatedProcessTester
 import dev.mazewall.enforcer.api.NeedsFreshJvm
+import dev.mazewall.kernelhound.api.DescendantPolicy
+import dev.mazewall.kernelhound.api.DiskPolicy
 import dev.mazewall.kernelhound.api.IoBoundarySpec
 import dev.mazewall.kernelhound.api.KernelHound
 import dev.mazewall.kernelhound.api.MazewallAssertionError
@@ -47,9 +49,8 @@ class TestProfilerDescendantProcessKernelTest : BaseIntegrationTest() {
                 IoBoundarySpec
                     .builder()
                     .scopeName("kernel-descendant-read")
-                    .forbidDiskIo(true)
-                    .allowReadOnlyPathPrefixes(allowedDir.toRealPath().toString())
-                    .inspectDescendantProcesses(enabled = true, ignoreSystemRuntimeReads = true)
+                    .diskPolicy(DiskPolicy.Forbidden(allowedReadOnlyPathPrefixes = setOf(allowedDir.toRealPath().toString())))
+                    .descendantPolicy(DescendantPolicy.InspectDescendants(ignoreSystemRuntimeReads = true))
                     .orphanWindow(Duration.ZERO)
                     .build()
 
@@ -98,9 +99,8 @@ class TestProfilerDescendantProcessKernelTest : BaseIntegrationTest() {
                 IoBoundarySpec
                     .builder()
                     .scopeName("kernel-descendant-write")
-                    .forbidDiskWritesOnly(true)
-                    .allowReadWritePathPrefixes(scratchDir.toRealPath().toString())
-                    .inspectDescendantProcesses(enabled = true, ignoreSystemRuntimeReads = true)
+                    .diskPolicy(DiskPolicy.ReadOnly(allowedWritePathPrefixes = setOf(scratchDir.toRealPath().toString())))
+                    .descendantPolicy(DescendantPolicy.InspectDescendants(ignoreSystemRuntimeReads = true))
                     .orphanWindow(Duration.ZERO)
                     .build()
 
@@ -141,8 +141,7 @@ class TestProfilerDescendantProcessKernelTest : BaseIntegrationTest() {
                 IoBoundarySpec
                     .builder()
                     .scopeName("kernel-orphan-subprocess")
-                    .inspectDescendantProcesses(true)
-                    .forbidOrphanedSubprocesses(true)
+                    .descendantPolicy(DescendantPolicy.InspectDescendants(forbidOrphanedSubprocesses = true))
                     .orphanWindow(Duration.ZERO)
                     .build()
 

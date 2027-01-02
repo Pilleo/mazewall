@@ -1,6 +1,6 @@
 # mazewall-kernelhound (`:kernelhound`)
 
-Cooperative OS-boundary verification library for JUnit/JVM tests on **Linux `x86_64`** and **JDK 25+**, built on `:platform` and `:enforcer` (with optional `:sbob:core`/`:sbob:schema` and `:portals:testing` bridges).
+Cooperative OS-boundary verification library for JUnit/JVM tests on **Linux `x86_64`** and **JDK 25+**, built on `:platform` and `:enforcer` (with separate experimental bridge modules `:kernelhound-sbob` and `:kernelhound-portals`).
 
 > **Cooperative test sensor — not an ACE boundary.** For production containment use `:enforcer` (`ProcessLockdown` / Landlock) or `:portals`; see [security-model.md](../docs/architecture/security-model.md).
 
@@ -17,9 +17,9 @@ Maven Central is **not published yet** (release/staging automation is ready; use
 ```kotlin
 dependencies {
     testImplementation("dev.mazewall:kernelhound:0.1.0-SNAPSHOT")
-    // Optional experimental bridges:
-    // testImplementation("dev.mazewall:sbob-core:0.1.0-SNAPSHOT")
-    // testImplementation("dev.mazewall:portals-testing:0.1.0-SNAPSHOT")
+    // Optional experimental bridge modules:
+    // testImplementation("dev.mazewall:kernelhound-sbob:0.1.0-SNAPSHOT")
+    // testImplementation("dev.mazewall:kernelhound-portals:0.1.0-SNAPSHOT")
 }
 
 tasks.named<Test>("test") {
@@ -74,15 +74,13 @@ ScopedProfiler.capture("checkout-tx", () -> service.placeOrder(1L))
 
 ## Layer 2 — `KernelHound` (graduated core)
 
-Out-of-process multiplexed `seccomp_unotify` supervisor (`TestSupervisorDaemonMain --fd3`) launched under pre-exec read-only Landlock ABI v1+ (no `@OptIn` required). Public specs (`IoBoundarySpec`, `NonBlockingSpec`, `ContentionBudgetSpec`, `SyscallBarrier`, `SyscallFault`) use `Builder` factories with standard JDK `java.time.Duration` and `java.util.regex.Pattern` types, implement value `equals`/`hashCode`/`toString`, and reject contradictory rules at build time (`forbidDiskIo(true)` + `forbidDiskWritesOnly(true)`, or `forbidOrphanedSubprocesses(true)` without explicit `inspectDescendantProcesses(true)`). Supports `assertIoBoundary`, `observeIoBoundary` / `observeIoBoundaryVoid` (`IoBoundaryReport<Void?>`), non-lexical `beginIoBoundary` (`IoBoundaryHandle`), descendant subprocess inspection and orphan detection (`inspectDescendantProcesses`, `forbidOrphanedSubprocesses`), `assertNonBlockingThreads`, `assertContentionBudget`, `SyscallBarrier` / `withBarrierControl`, and `SyscallFault`. Pure evaluators, guards, wire codecs, and state machines are gated by `:kernelhound:pitest` in the nightly `kernelhound` mutation shard:
+Out-of-process multiplexed `seccomp_unotify` supervisor (`TestSupervisorDaemonMain --fd3`) launched under pre-exec read-only Landlock ABI v1+ (no `@OptIn` required). Public specs (`IoBoundarySpec`, `NonBlockingSpec`, `ContentionBudgetSpec`, `SyscallBarrier`, `SyscallFault`) use `Builder` factories with closed Policy ADTs (`DiskPolicy`, `NetworkPolicy`, `DescendantPolicy`, `ThreadLeakPolicy`), closed `SyscallTarget`/`StackFrameFilter`/`SyscallMatcher`, unified `DescriptorIdentity` (`SocketIdentity`/`RegularFileIdentity`), sealed `FaultErrno`, and standard JDK `java.time.Duration` and `java.util.regex.Pattern` types. All void/`*Value` methods follow the universal convention (base name = void action; `*Value` = value-returning): `observeIoBoundary`/`observeIoBoundaryValue`, `withBarrier`/`withBarrierValue`, `withBarrierControl`/`withBarrierControlValue`, `withFault`/`withFaultValue`. Pure evaluators, guards, wire codecs, and state machines are gated by `:kernelhound:pitest` in the nightly `kernelhound` mutation shard:
 
 ```java
 IoBoundarySpec spec = IoBoundarySpec.builder()
         .scopeName("checkout-tx")
-        .dbPorts(dbPort)
-        .forbidExternalNetwork(true)
-        .forbidDnsLookups(true)
-        .forbidDiskIo(true, true)
+        .networkPolicy(NetworkPolicy.allowOnlyPorts(dbPort))
+        .diskPolicy(DiskPolicy.forbidden())
         .maxActiveDbSockets(1)
         .forbidFdLeaks(true)
         .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX)
@@ -91,10 +89,10 @@ IoBoundarySpec spec = IoBoundarySpec.builder()
 KernelHound.assertIoBoundary(spec, () -> service.placeOrder(1L));
 ```
 
-## Optional Experimental Bridges (`@MazewallExperimental`)
+## Optional Experimental Bridge Modules (`@MazewallExperimental`)
 
-- **`SbobKernelHound`** (optional `requires static dev.mazewall.sbob.core` & `dev.mazewall.sbob.schema`): compiles static `JvmEffect`, `SbobLibraryManifest`, and `XrayEnforcementReadiness` ceilings (fail-closed `allowIoUring(false)`) and reconciles live syscall observations against `SinkSiteManifest` (`SbobEscapeAssertionError`).
-- **`PortalKernelHound`** (optional `requires static dev.mazewall.portal.testing`): adapts `PortalLoopbackHarness` and `Capability.ReadFd` `(st_dev, st_ino)` grants into fail-closed `workerBoundarySpec` / `assertWorkerIoBoundary` and two-domain `assertTwoDomainIoBoundary` / `wrapCallback` checks (published artifact `dev.mazewall:portals-testing`).
+- **`:kernelhound-sbob`** (`dev.mazewall.kernelhound.sbob.api.SbobKernelHound`): compiles static `JvmEffect`, `SbobLibraryManifest`, and `XrayEnforcementReadiness` ceilings (fail-closed `allowIoUring(false)`) and reconciles live syscall observations against `SinkSiteManifest` (`SbobEscapeAssertionError` extends `BridgeAssertionError`).
+- **`:kernelhound-portals`** (`dev.mazewall.kernelhound.portals.api.PortalKernelHound`): adapts `PortalLoopbackHarness` and `Capability.ReadFd` `(st_dev, st_ino)` grants into fail-closed `workerBoundarySpec` / `assertWorkerIoBoundary`/`assertWorkerIoBoundaryValue` and two-domain `assertTwoDomainIoBoundary`/`assertTwoDomainIoBoundaryValue` / `wrapCallback` checks.
 
 ## Documentation
 

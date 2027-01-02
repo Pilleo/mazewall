@@ -5,34 +5,67 @@ import java.util.Objects
 
 // @ref: docs/architecture/proposal-testing-profiler.md
 
-/** Canonical Linux positive `errno` codes supported for [SyscallFault] injection. */
-public enum class KernelFaultErrno(
-    public val errno: Int,
-) {
-    EIO(5),
-    EAGAIN(11),
-    EACCES(13),
-    EBUSY(16),
-    EMFILE(24),
-    ENOSPC(28),
-    EPIPE(32),
-    ECONNRESET(104),
-    ETIMEDOUT(110),
-    ECONNREFUSED(111),
-    ;
+/** Closed Linux positive `errno` representation supported for [SyscallFault] injection. */
+public sealed interface FaultErrno {
+    public val code: Int
+    public val displayName: String
+
+    /** Canonical Linux positive `errno` codes. */
+    public enum class Standard(
+        override val code: Int,
+    ) : FaultErrno {
+        EIO(5),
+        EAGAIN(11),
+        EACCES(13),
+        EBUSY(16),
+        EMFILE(24),
+        ENOSPC(28),
+        EPIPE(32),
+        ECONNRESET(104),
+        ETIMEDOUT(110),
+        ECONNREFUSED(111),
+        ;
+
+        override val displayName: String get() = name
+    }
+
+    /** Validated raw Linux positive `errno` in `1..4095`, rejecting `ENOSYS` (38). */
+    public class Raw(
+        override val code: Int,
+    ) : FaultErrno {
+        init {
+            require(code in 1..MAX_UAPI_ERRNO) {
+                "FaultErrno.Raw code must be in 1..$MAX_UAPI_ERRNO (Linux UAPI errno range), got $code"
+            }
+            require(code != ENOSYS_ERRNO) {
+                "ENOSYS ($ENOSYS_ERRNO) is rejected for fault injection because runtimes treat it as an unimplemented syscall"
+            }
+        }
+
+        override val displayName: String get() = "ERRNO_$code"
+
+        override fun equals(other: Any?): Boolean = this === other || (other is Raw && code == other.code)
+
+        override fun hashCode(): Int = code
+
+        override fun toString(): String = "FaultErrno.Raw($code)"
+    }
 
     public companion object {
-        private val byErrno: Map<Int, KernelFaultErrno> = entries.associateBy { it.errno }
+        private const val MAX_UAPI_ERRNO = 4095
+        private const val ENOSYS_ERRNO = 38
+        private val standardByCode: Map<Int, Standard> = Standard.entries.associateBy { it.code }
 
+        /** Returns the canonical [Standard] entry for [code], or a validated [Raw] instance. */
         @JvmStatic
-        public fun fromErrno(errno: Int): KernelFaultErrno? = byErrno[errno]
+        public fun of(code: Int): FaultErrno = standardByCode[code] ?: Raw(code)
     }
 }
 
 /** Immutable specification for selective negative-`errno` `seccomp_unotify` syscall fault injection. */
 public class SyscallFault private constructor(
     public val matcher: SyscallMatcher,
-    public val errno: Int,
+    public val errno: FaultErrno,
     public val skipOccurrences: Int,
     public val maxInjections: Int,
     public val requireMatched: Boolean,
@@ -40,8 +73,6 @@ public class SyscallFault private constructor(
     public val ignoreJvmAndClasspathReads: Boolean,
     public val onUnsupportedPlatform: OnUnsupportedPlatform,
 ) {
-    public val errnoName: String = KernelFaultErrno.fromErrno(errno)?.name ?: "ERRNO_$errno"
-
     override fun equals(other: Any?): Boolean =
         this === other ||
             (
@@ -69,13 +100,13 @@ public class SyscallFault private constructor(
         )
 
     override fun toString(): String =
-        "SyscallFault(matcher=$matcher, errno=$errnoName($errno), skipOccurrences=$skipOccurrences, " +
+        "SyscallFault(matcher=$matcher, errno=${errno.displayName}(${errno.code}), skipOccurrences=$skipOccurrences, " +
             "maxInjections=$maxInjections, requireMatched=$requireMatched, onlyWithinScopeTasks=$onlyWithinScopeTasks, " +
             "ignoreJvmAndClasspathReads=$ignoreJvmAndClasspathReads, onUnsupportedPlatform=$onUnsupportedPlatform)"
 
     public class Builder internal constructor() {
         private var matcher: SyscallMatcher? = null
-        private var errno: Int? = null
+        private var errno: FaultErrno? = null
         private var skipOccurrences: Int = 0
         private var maxInjections: Int = 1
         private var requireMatched: Boolean = true
@@ -85,18 +116,7 @@ public class SyscallFault private constructor(
 
         public fun matcher(matcher: SyscallMatcher): Builder = apply { this.matcher = matcher }
 
-        public fun errno(errno: KernelFaultErrno): Builder = apply { this.errno = errno.errno }
-
-        public fun rawPositiveErrno(errno: Int): Builder =
-            apply {
-                require(errno in 1..MAX_UAPI_ERRNO) {
-                    "rawPositiveErrno must be in 1..$MAX_UAPI_ERRNO (Linux UAPI errno range), got $errno"
-                }
-                require(errno != ENOSYS_ERRNO) {
-                    "ENOSYS ($ENOSYS_ERRNO) is rejected for fault injection because runtimes treat it as an unimplemented syscall"
-                }
-                this.errno = errno
-            }
+        public fun errno(errno: FaultErrno): Builder = apply { this.errno = errno }
 
         public fun skipOccurrences(count: Int): Builder =
             apply {
@@ -138,9 +158,6 @@ public class SyscallFault private constructor(
     }
 
     public companion object {
-        private const val MAX_UAPI_ERRNO = 4095
-        private const val ENOSYS_ERRNO = 38
-
         @JvmStatic
         public fun builder(): Builder = Builder()
     }
@@ -154,8 +171,7 @@ public class FaultInjectionArrival internal constructor(
     public val threadName: String,
     public val isVirtualThread: Boolean,
     public val syscallName: String,
-    public val errno: Int,
-    public val errnoName: String,
+    public val errno: FaultErrno,
     public val target: String?,
     public val matchedFrame: String?,
 ) {
@@ -175,7 +191,6 @@ public class FaultInjectionArrival internal constructor(
     private fun matchesContext(other: FaultInjectionArrival): Boolean =
         syscallName == other.syscallName &&
             errno == other.errno &&
-            errnoName == other.errnoName &&
             target == other.target &&
             matchedFrame == other.matchedFrame
 
@@ -188,7 +203,6 @@ public class FaultInjectionArrival internal constructor(
             isVirtualThread,
             syscallName,
             errno,
-            errnoName,
             target,
             matchedFrame,
         )
@@ -207,9 +221,9 @@ public class FaultInjectionArrival internal constructor(
             append(", syscall=")
             append(syscallName)
             append(", errno=")
-            append(errnoName)
+            append(errno.displayName)
             append('(')
-            append(errno)
+            append(errno.code)
             append(')')
             target?.let { append(", ").append(ViolationDiagnostics.sanitizeAsciiText(it)) }
             matchedFrame?.let { append(", frame=").append(ViolationDiagnostics.sanitizeAsciiText(it)) }

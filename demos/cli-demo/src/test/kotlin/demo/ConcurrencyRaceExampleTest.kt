@@ -6,10 +6,12 @@ import dev.mazewall.enforcer.api.MazewallExperimental
 import dev.mazewall.kernelhound.api.BarrierReleaseOrder
 import dev.mazewall.kernelhound.api.ContentionBudgetSpec
 import dev.mazewall.kernelhound.api.IoBoundarySpec
+import dev.mazewall.kernelhound.api.NetworkPolicy
 import dev.mazewall.kernelhound.api.NonBlockingSpec
 import dev.mazewall.kernelhound.api.OnUnsupportedPlatform
 import dev.mazewall.kernelhound.api.SyscallBarrier
-import dev.mazewall.kernelhound.api.SyscallMatchers
+import dev.mazewall.kernelhound.api.SyscallMatcher
+import dev.mazewall.kernelhound.api.SyscallTarget
 import org.junit.jupiter.api.Test
 import java.time.Duration
 import kotlin.test.assertEquals
@@ -22,13 +24,17 @@ class ConcurrencyRaceExampleTest {
             IoBoundarySpec
                 .builder()
                 .scopeName("demo-io")
-                .dbPorts(setOf(5432))
-                .forbidExternalNetwork(true)
-                .forbidOrphanedAsyncIo(true)
+                .networkPolicy(
+                    NetworkPolicy
+                        .builder()
+                        .trackedPorts(5432)
+                        .forbidExternalTcp()
+                        .build(),
+                ).forbidOrphanedAsyncIo(true)
                 .orphanWindow(Duration.ofMillis(50L))
                 .build()
         assertEquals("demo-io", ioSpec.scopeName)
-        assertTrue(5432 in ioSpec.dbPorts)
+        assertTrue(5432 in ioSpec.networkPolicy.trackedPorts)
 
         val nbSpec =
             NonBlockingSpec
@@ -47,7 +53,7 @@ class ConcurrencyRaceExampleTest {
                 .releaseOrder(BarrierReleaseOrder.FIFO_STAGGERED)
                 .staggerDelay(Duration.ofMillis(10L))
                 .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
-                .matcher(SyscallMatchers.socketWriteContaining(5432, "UPDATE wallet"))
+                .matcher(SyscallMatcher.on(SyscallTarget.SocketWrite(5432, "UPDATE wallet")))
                 .build()
         assertEquals(2, barrier.parties)
         assertEquals(BarrierReleaseOrder.FIFO_STAGGERED, barrier.releaseOrder)
