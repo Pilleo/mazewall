@@ -109,9 +109,19 @@ internal class ResilienceBytecodeScanner {
         val scanCtx = MethodScanContext(sig, method.flags().flagsMask(), elements, hierarchy, txMeta)
         val bodyFindings = scanMethodBody(scanCtx)
 
-        if (txMeta != null && sig.name != "<init>" && sig.name != "<clinit>") {
+        if (sig.name != "<init>" && sig.name != "<clinit>") {
+            recordTransactionFinding(sig, method.flags().flagsMask(), txMeta, bodyFindings)
+        }
+    }
+
+    private fun recordTransactionFinding(
+        sig: MethodSignature,
+        flags: Int,
+        txMeta: TxMeta?,
+        bodyFindings: BodyFindings,
+    ) {
+        if (txMeta != null) {
             val bypassTags = LinkedHashSet<TransactionRiskTag>()
-            val flags = method.flags().flagsMask()
             if ((flags and (ClassFile.ACC_PRIVATE or ClassFile.ACC_FINAL)) != 0) {
                 bypassTags.add(TransactionRiskTag.POTENTIAL_PROXY_BYPASS_PRIVATE_OR_FINAL)
             }
@@ -131,6 +141,17 @@ internal class ResilienceBytecodeScanner {
                     selfInvocationTargets = bodyFindings.selfTargets,
                     sameEffectiveAttributes = bodyFindings.sameEffectiveAttributes,
                 )
+        } else if (bodyFindings.selfTargets.isNotEmpty()) {
+            declarativeTransactions[sig] =
+                RawTransaction(
+                    method = sig,
+                    kind = bodyFindings.firstSelfTargetKind ?: TransactionKind.DECLARATIVE_SPRING,
+                    readOnly = false,
+                    propagation = null,
+                    bypassTags = setOf(TransactionRiskTag.POTENTIAL_PROXY_BYPASS_SELF_INVOCATION),
+                    selfInvocationTargets = bodyFindings.selfTargets,
+                    sameEffectiveAttributes = bodyFindings.sameEffectiveAttributes,
+                )
         }
     }
 
@@ -145,11 +166,13 @@ internal class ResilienceBytecodeScanner {
     private data class BodyFindings(
         val selfTargets: Set<String>,
         val sameEffectiveAttributes: Boolean?,
+        val firstSelfTargetKind: TransactionKind?,
     )
 
     private class BodyScanState {
         val selfTargets: MutableSet<String> = sortedSetOf()
         var allSameAttrs: Boolean? = null
+        var firstSelfTargetKind: TransactionKind? = null
         var hasLocalClose: Boolean = false
         var hasObjectReturn: Boolean = false
         var seesUnboundedQueue: Boolean = false
@@ -211,6 +234,7 @@ internal class ResilienceBytecodeScanner {
 
         inspectSelfInvocation(ctx, el, state.prevOpcode, state.prevLoadSlot)?.let { match ->
             state.selfTargets.add(match.targetSig)
+            if (state.firstSelfTargetKind == null) state.firstSelfTargetKind = match.targetKind
             state.allSameAttrs = state.allSameAttrs?.and(match.sameAttrs) ?: match.sameAttrs
         }
     }
@@ -242,7 +266,7 @@ internal class ResilienceBytecodeScanner {
         for (res in state.pendingResources) {
             resourceHints.add(RawResourceHint(sig, res.callee, res.bci, res.line, closeHygiene))
         }
-        return BodyFindings(state.selfTargets, state.allSameAttrs)
+        return BodyFindings(state.selfTargets, state.allSameAttrs, state.firstSelfTargetKind)
     }
 
     private data class PendingResource(
@@ -260,6 +284,7 @@ internal class ResilienceBytecodeScanner {
     private data class SelfInvocationMatch(
         val targetSig: String,
         val sameAttrs: Boolean,
+        val targetKind: TransactionKind,
     )
 
     private fun inspectSelfInvocation(
@@ -280,7 +305,7 @@ internal class ResilienceBytecodeScanner {
             ctx.txMeta != null &&
                 ctx.txMeta.readOnly == calleeTx.readOnly &&
                 ctx.txMeta.propagation == calleeTx.propagation
-        return SelfInvocationMatch(calleeSig.toString(), sameAttrs)
+        return SelfInvocationMatch(calleeSig.toString(), sameAttrs, calleeTx.kind)
     }
 
     private fun inspectProgrammaticTx(

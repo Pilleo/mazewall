@@ -133,6 +133,7 @@ private class TransactionAccumulator {
     var faultWithRootOnStack: Boolean = false
     var sliceSinkFaultOnly: Boolean = false
     var violationInFaultedScope: Boolean = false
+    var violationInHappyPathScope: Boolean = false
 }
 
 private class StaticIndex(
@@ -385,7 +386,8 @@ private object CoverageIngestor {
         scope: ScopeAccumulator,
         ctx: AggregationContext,
     ) {
-        val sinkOnlyFault = scope.faultErrnos.isNotEmpty() && scope.rootMatchedFaultTxIds.isEmpty()
+        val hasFaults = scope.faultErrnos.isNotEmpty()
+        val sinkOnlyFault = hasFaults && scope.rootMatchedFaultTxIds.isEmpty()
         val hasViolations = scope.violationRules.isNotEmpty()
         for (txId in scope.matchedTxSiteIds) {
             val acc = ctx.txAcc[txId] ?: continue
@@ -394,7 +396,11 @@ private object CoverageIngestor {
                 acc.faultErrnos.addAll(scope.faultErrnos)
             }
             if (hasViolations && scopeKey in acc.scopes) {
-                acc.violationInFaultedScope = true
+                if (hasFaults) {
+                    acc.violationInFaultedScope = true
+                } else {
+                    acc.violationInHappyPathScope = true
+                }
                 acc.violationRules.addAll(scope.violationRules)
             }
         }
@@ -556,6 +562,7 @@ private object CoverageProjector {
             val state =
                 when {
                     acc.violationInFaultedScope -> TransactionCoverageState.FAULT_INJECTED_VIOLATION
+                    acc.violationInHappyPathScope -> TransactionCoverageState.HAPPY_PATH_VIOLATION
                     acc.ambiguousSiblings.isNotEmpty() -> TransactionCoverageState.AMBIGUOUS_SITE
                     acc.faultWithRootOnStack && !truncated -> TransactionCoverageState.FAULT_INJECTED_CLEAN
                     acc.sliceSinkFaultOnly -> TransactionCoverageState.SLICE_SINK_FAULTED_ONLY
@@ -697,6 +704,11 @@ private object CoverageRecommender {
             TransactionCoverageState.FAULT_INJECTED_VIOLATION -> {
                 val rules = tx.violationRules.joinToString(",")
                 rec(PRIORITY_VIOLATION_OR_LEAK, ResilienceDomain.TRANSACTION, tx.siteId, "Fix violation under fault injection", "Violation observed for ${tx.method}: $rules.")
+            }
+            TransactionCoverageState.HAPPY_PATH_VIOLATION -> {
+                val rules = tx.violationRules.joinToString(",")
+                val rationale = "Violation observed for ${tx.method} without fault injection: $rules."
+                rec(PRIORITY_VIOLATION_OR_LEAK, ResilienceDomain.TRANSACTION, tx.siteId, "Fix violation on happy path", rationale)
             }
             TransactionCoverageState.AMBIGUOUS_SITE ->
                 rec(PRIORITY_INCOMPLETE_OR_AMBIGUOUS, ResilienceDomain.TRANSACTION, tx.siteId, "Disambiguate overloaded transaction method", "Frame lacked descriptor/bci across sibling methods.")

@@ -40,6 +40,7 @@ public enum class ResourceCoverageState {
 @Serializable
 public enum class TransactionCoverageState {
     FAULT_INJECTED_VIOLATION,
+    HAPPY_PATH_VIOLATION,
     FAULT_INJECTED_CLEAN,
     SLICE_SINK_FAULTED_ONLY,
     EXERCISED_HAPPY_PATH_ONLY,
