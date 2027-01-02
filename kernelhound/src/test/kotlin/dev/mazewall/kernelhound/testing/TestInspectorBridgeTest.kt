@@ -111,8 +111,9 @@ class TestInspectorBridgeTest {
             },
         )
         harness.use { h ->
-            h.enqueueEvent(SupervisorEvent.Notification(21L, 100, writeNr, longArrayOf(WAKEUP_FD.toLong(), 0L, 8L, 0L, 0L, 0L)))
-            h.enqueueEvent(SupervisorEvent.Notification(22L, 100, writeNr, longArrayOf(99L, 0L, 8L, 0L, 0L, 0L)))
+            val hostPid = ProcessHandle.current().pid().toInt()
+            h.enqueueEvent(SupervisorEvent.Notification(21L, hostPid, writeNr, longArrayOf(WAKEUP_FD.toLong(), 0L, 8L, 0L, 0L, 0L)))
+            h.enqueueEvent(SupervisorEvent.Notification(22L, hostPid, writeNr, longArrayOf(99L, 0L, 8L, 0L, 0L, 0L)))
             h.awaitCondition {
                 h.commands.count { it is SupervisorCommand.ValidateAndCommit } >= 2
             }

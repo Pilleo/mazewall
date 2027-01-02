@@ -8,6 +8,7 @@ import dev.mazewall.ffi.memory.ManagedSegment
 import dev.mazewall.ffi.memory.NativeArena
 import dev.mazewall.ffi.memory.SharedSegment
 import dev.mazewall.ffi.memory.readInt
+import dev.mazewall.ffi.memory.readIntAcquire
 import dev.mazewall.ffi.memory.readLongAcquire
 import dev.mazewall.ffi.memory.writeInt
 import dev.mazewall.ffi.memory.writeIntRelease
@@ -62,6 +63,7 @@ internal object TwoStepTsyncInstaller {
     private const val PREWARM_POST_STEP1_ITERS: Int = 300
     private const val SECCOMP_NOTIFY_LINK_TARGET: String = "anon_inode:seccomp notify"
     private const val LINK_BUF_BYTES: Long = 256L
+    private const val HEX_RADIX: Int = 16
 
     internal typealias HandshakeCommand = TsyncHandshakeCommand
 
@@ -391,12 +393,20 @@ internal object TwoStepTsyncInstaller {
                     futexExpectedVal = TestProfilerBpfFilter.HANDSHAKE_FUTEX_VAL.toLong(),
                     futexBitset = TestProfilerBpfFilter.HANDSHAKE_FUTEX_BITSET.toLong(),
                 )
-                if (handshakeSegment.readLongAcquire(RESULT_SLOT_OFFSET) < 0L) {
-                    val _ = handshake.transitionCommand(HandshakeCommand.ABORT)
-                    return
-                }
-                if (handshake.command == HandshakeCommand.PROCEED) {
-                    handshake.tsyncOutcome.set(runRawTsync(native, seccompNr, modeArg, tsyncArg, dummyProgArg))
+                val step1Result = handshakeSegment.readLongAcquire(RESULT_SLOT_OFFSET)
+                val gateWord = handshakeSegment.readIntAcquire(GATE_WORD_OFFSET)
+                val currentCommand = handshake.command
+                val abortFailure = if (step1Result >= 0L) detectGateWaitAbort(gateWord, step1Result, currentCommand) else null
+                when {
+                    step1Result < 0L -> {
+                        val _ = handshake.transitionCommand(HandshakeCommand.ABORT)
+                    }
+                    abortFailure != null -> {
+                        handshake.failure.compareAndSet(null, abortFailure)
+                        val _ = handshake.transitionCommand(HandshakeCommand.ABORT)
+                    }
+                    currentCommand == HandshakeCommand.PROCEED ->
+                        handshake.tsyncOutcome.set(runRawTsync(native, seccompNr, modeArg, tsyncArg, dummyProgArg))
                 }
             }
         } catch (t: Error) {
@@ -664,6 +674,24 @@ internal object TwoStepTsyncInstaller {
             Thread.sleep(1L)
         }
     }
+
+    internal fun detectGateWaitAbort(
+        gateWord: Int,
+        result: Long,
+        command: HandshakeCommand,
+    ): IllegalStateException? =
+        if (gateWord == TestProfilerBpfFilter.HANDSHAKE_FUTEX_VAL &&
+            result >= 0L &&
+            command == HandshakeCommand.WAIT
+        ) {
+            IllegalStateException(
+                "seccompNewListenerAndWaitGate exited prematurely while command=WAIT " +
+                    "(gateWord=0x${gateWord.toUInt().toString(HEX_RADIX)}, result=$result); " +
+                    "likely exceeded consecutive futex error threshold",
+            )
+        } else {
+            null
+        }
 
     private fun transferListenerAndAwaitAck(
         native: NativeEngine,
