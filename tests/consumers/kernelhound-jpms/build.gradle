@@ -1,0 +1,71 @@
+plugins {
+    id 'java'
+}
+
+def previewJdk = providers.gradleProperty('previewJdk').getOrElse('25').toInteger()
+def version = providers.gradleProperty('previewVersion').get()
+if (!(version ==~ /\d+\.\d+\.\d+(-(alpha|beta)\.[1-9]\d*)?/)) {
+    throw new GradleException("Invalid preview version: ${version}")
+}
+def repoDir = uri(providers.gradleProperty('previewRepository').get())
+
+java {
+    modularity.inferModulePath = true
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(previewJdk)
+    }
+}
+
+repositories {
+    exclusiveContent {
+        forRepository {
+            maven {
+                url = repoDir
+            }
+        }
+        filter { includeGroupByRegex('dev\\.mazewall.*') }
+    }
+    def isCi = providers.environmentVariable('CI').orNull?.equalsIgnoreCase('true') ||
+        providers.environmentVariable('GITHUB_ACTIONS').orNull?.equalsIgnoreCase('true')
+    if (isCi) {
+        maven {
+            name = 'GoogleMavenCentralMirror'
+            url = uri('https://maven-central.storage-download.googleapis.com/maven2/')
+            mavenContent {
+                releasesOnly()
+            }
+        }
+    }
+    mavenCentral()
+}
+
+dependencies {
+    implementation "dev.mazewall:kernelhound:${version}"
+}
+
+tasks.register('verifyKernelHoundJpms', JavaExec) {
+    dependsOn tasks.named('classes')
+    javaLauncher = javaToolchains.launcherFor(java.toolchain)
+    classpath = sourceSets.main.runtimeClasspath
+    mainModule = 'consumer.kernelhound.jpms'
+    mainClass = 'jpms.KernelHoundJpmsMain'
+    jvmArgs '--enable-native-access=dev.mazewall.platform', '--illegal-native-access=deny'
+    def requireKh = providers.systemProperty('mazewall.preview.requireKernelHound').orNull
+    if (requireKh != null) {
+        systemProperty('mazewall.preview.requireKernelHound', requireKh)
+    }
+    def out = new ByteArrayOutputStream()
+    standardOutput = out
+    errorOutput = out
+    timeout = java.time.Duration.ofSeconds(60)
+    doLast {
+        def text = out.toString('UTF-8')
+        logger.lifecycle(text)
+        if (!text.contains('KERNELHOUND_JPMS_OK')) {
+            throw new GradleException("Missing KERNELHOUND_JPMS_OK marker:\n${text}")
+        }
+        if (text.contains('WARNING: A restricted method')) {
+            throw new GradleException("Unexpected restricted method warning in JPMS run:\n${text}")
+        }
+    }
+}
