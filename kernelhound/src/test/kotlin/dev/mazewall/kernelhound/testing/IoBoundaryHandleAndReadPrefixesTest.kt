@@ -53,11 +53,16 @@ class IoBoundaryHandleAndReadPrefixesTest {
             IoBoundarySpec
                 .builder()
                 .scopeName("ro-prefix")
-                .dbPorts(5432)
-                .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
-                .allowReadOnlyPathPrefixes("/opt/refdata/")
-                .build()
-        assertEquals(setOf("/opt/refdata"), spec.allowedReadOnlyPathPrefixes)
+                .networkPolicy(
+                    dev.mazewall.kernelhound.api.NetworkPolicy
+                    .unrestricted(trackedPorts = setOf(5432)),
+                ).diskPolicy(
+                    dev.mazewall.kernelhound.api.DiskPolicy.Forbidden(
+                        allowedReadOnlyPathPrefixes = setOf("/opt/refdata"),
+                        ignoreClasspathJars = true,
+                    ),
+                ).build()
+        assertEquals(setOf("/opt/refdata"), (spec.diskPolicy as dev.mazewall.kernelhound.api.DiskPolicy.Forbidden).allowedReadOnlyPathPrefixes)
 
         val evaluator = IoBoundaryEvaluator(spec)
         val worker = TaskCorrelation(1L, 10L, "worker", false, true, emptyList(), "worker")
@@ -206,29 +211,25 @@ class IoBoundaryHandleAndReadPrefixesTest {
                 "///",
             )
         for (bad in invalid) {
-            assertThrows<IllegalArgumentException>("Expected vararg rejection for '$bad'") {
-                IoBoundarySpec.builder().allowReadOnlyPathPrefixes(bad)
-            }
-            assertThrows<IllegalArgumentException>("Expected collection rejection for '$bad'") {
-                IoBoundarySpec.builder().allowReadOnlyPathPrefixes(listOf(bad))
+            assertThrows<IllegalArgumentException>("Expected rejection for '$bad'") {
+                dev.mazewall.kernelhound.api.DiskPolicy
+                    .forbidden(setOf(bad))
             }
         }
 
         val normalized =
-            IoBoundarySpec
-                .builder()
-                .allowReadOnlyPathPrefixes("/opt/refdata/", "/opt//configs///", "/opt/.hidden", "/opt/v1.0")
-                .build()
+            dev.mazewall.kernelhound.api.DiskPolicy.forbidden(
+                setOf("/opt/refdata/", "/opt//configs///", "/opt/.hidden", "/opt/v1.0"),
+            )
         assertEquals(
             setOf("/opt/refdata", "/opt/configs", "/opt/.hidden", "/opt/v1.0"),
             normalized.allowedReadOnlyPathPrefixes,
         )
         assertTrue(
             IoBoundarySpec
-            .builder()
-            .build()
-            .allowedReadOnlyPathPrefixes
-            .isEmpty(),
+                .builder()
+                .build()
+                .diskPolicy is dev.mazewall.kernelhound.api.DiskPolicy.Unrestricted,
         )
     }
 
@@ -374,8 +375,10 @@ class IoBoundaryHandleAndReadPrefixesTest {
             IoBoundarySpec
                 .builder()
                 .scopeName("exception-safety")
-                .forbidDiskIo(enabled = true)
-                .orphanWindow(Duration.ZERO)
+                .diskPolicy(
+                    dev.mazewall.kernelhound.api.DiskPolicy
+                    .Forbidden(),
+                ).orphanWindow(Duration.ZERO)
                 .build()
 
         // Idempotent close() after end() in try-with-resources.
@@ -704,7 +707,9 @@ class IoBoundaryHandleAndReadPrefixesTest {
                     openLayer1Handle = baseHarness.hooks.openLayer1Handle,
                     scanPreExistingIoUring = baseHarness.hooks.scanPreExistingIoUring,
                     snapshotNativeTasks = { spec ->
-                        if (!spec.forbidNativeThreadLeaks) {
+                        val nativeEnabled =
+                            (spec.threadLeakPolicy as? dev.mazewall.kernelhound.api.ThreadLeakPolicy.Forbid)?.nativeOsThreads == true
+                        if (!nativeEnabled) {
                             null
                         } else if (snapshotCalls.getAndIncrement() == 0) {
                             emptyMap()
@@ -718,8 +723,10 @@ class IoBoundaryHandleAndReadPrefixesTest {
                 IoBoundarySpec
                     .builder()
                     .scopeName("begin-native-leak")
-                    .forbidNativeThreadLeaks(true)
-                    .orphanWindow(Duration.ZERO)
+                    .threadLeakPolicy(
+                        dev.mazewall.kernelhound.api.ThreadLeakPolicy
+                        .forbidNative(),
+                    ).orphanWindow(Duration.ZERO)
                     .build()
 
             val endHandle = IoBoundarySession.begin(nativeSpec, hooks)

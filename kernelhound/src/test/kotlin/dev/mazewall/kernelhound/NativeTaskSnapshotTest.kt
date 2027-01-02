@@ -249,23 +249,27 @@ class NativeTaskSnapshotTest {
             IoBoundarySpec
                 .builder()
                 .scopeName("s")
-                .forbidNativeThreadLeaks()
-                .build()
+                .threadLeakPolicy(
+                    dev.mazewall.kernelhound.api.ThreadLeakPolicy
+                    .forbidNative(),
+                ).build()
         val enabledExplicit =
             IoBoundarySpec
                 .builder()
                 .scopeName("s")
-                .forbidNativeThreadLeaks(true)
-                .build()
+                .threadLeakPolicy(
+                    dev.mazewall.kernelhound.api.ThreadLeakPolicy
+                    .forbidNative(),
+                ).build()
 
-        assertFalse(disabled.forbidNativeThreadLeaks)
-        assertTrue(enabled.forbidNativeThreadLeaks)
+        assertFalse((disabled.threadLeakPolicy as? dev.mazewall.kernelhound.api.ThreadLeakPolicy.Forbid)?.nativeOsThreads ?: false)
+        assertTrue((enabled.threadLeakPolicy as dev.mazewall.kernelhound.api.ThreadLeakPolicy.Forbid).nativeOsThreads)
         assertNotEquals(disabled, enabled)
         assertNotEquals(disabled.hashCode(), enabled.hashCode())
         assertEquals(enabled, enabledExplicit)
         assertEquals(enabled.hashCode(), enabledExplicit.hashCode())
-        assertTrue(enabled.toString().contains("forbidNativeThreadLeaks=true"))
-        assertTrue(disabled.toString().contains("forbidNativeThreadLeaks=false"))
+        assertTrue(enabled.toString().contains("nativeOsThreads=true"))
+        assertTrue(disabled.toString().contains("threadLeakPolicy=Ignore"))
     }
 
     @Test
@@ -274,9 +278,10 @@ class NativeTaskSnapshotTest {
             IoBoundarySpec
                 .builder()
                 .scopeName("dedup-scope")
-                .forbidThreadLeaks()
-                .forbidNativeThreadLeaks()
-                .build()
+                .threadLeakPolicy(
+                    dev.mazewall.kernelhound.api.ThreadLeakPolicy
+                    .forbidAll(),
+                ).build()
         val evaluator = IoBoundaryEvaluator(spec)
         val platformLeak =
             LeakedThreadInfo(

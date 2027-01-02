@@ -1,12 +1,13 @@
 package dev.mazewall.kernelhound;
 
-import dev.mazewall.platform.NetworkEndpoint;
 import dev.mazewall.kernelhound.api.*;
+import dev.mazewall.platform.NetworkEndpoint;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
@@ -17,8 +18,8 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -107,7 +108,6 @@ class TestingJavaApiTest {
         pinnedThread.join(5_000L);
         assertEquals(44L, tfSeen.get());
 
-        // Statement expression returning non-void (boolean) must compile unambiguously via wrapRunnable.
         Runnable wrappedRunnable = KernelHound.wrapRunnable(() -> list.add("a"));
         wrappedRunnable.run();
         assertTrue(list.contains("a"));
@@ -135,72 +135,49 @@ class TestingJavaApiTest {
         assertThrows(IllegalArgumentException.class, () -> KernelHound.callInTask(0L, () -> 1));
         assertThrows(IllegalArgumentException.class, () -> KernelHound.callInTask(-1L, () -> 1));
 
-        SyscallMatcher socketMatcherWithMethod = SyscallMatchers.socketWriteFromStack(5432, "com.acme.", "save");
-        SyscallMatcher socketMatcherClassOnly = SyscallMatchers.socketWriteFromStack(5432, "com.acme.");
-        SyscallMatcher writeMatcherClassOnly = SyscallMatchers.writeFromStack("com.acme.");
-        SyscallMatcher writeMatcherWithMethod = SyscallMatchers.writeFromStack("com.acme.", "save");
-        SyscallMatcher nonStdioClassOnly = SyscallMatchers.nonStdioWriteFromStack("com.acme.");
-        SyscallMatcher nonStdioWithMethod = SyscallMatchers.nonStdioWriteFromStack("com.acme.", "save");
+        SyscallMatcher socketMatcherWithMethod = SyscallMatcher.on(
+                new SyscallTarget.SocketWrite(5432),
+                StackFrameFilter.Matching.of("com.acme.", "save"));
+        SyscallMatcher socketMatcherClassOnly = SyscallMatcher.on(
+                new SyscallTarget.SocketWrite(5432),
+                StackFrameFilter.Matching.of("com.acme."));
+        SyscallMatcher writeMatcherClassOnly = SyscallMatcher.on(
+                new SyscallTarget.AnyWrite(),
+                StackFrameFilter.Matching.of("com.acme."));
+        SyscallMatcher nonStdioClassOnly = SyscallMatcher.on(
+                new SyscallTarget.AnyWrite(null, true),
+                StackFrameFilter.Matching.of("com.acme."));
         assertNotNull(socketMatcherClassOnly);
         assertNotNull(writeMatcherClassOnly);
-        assertNotNull(writeMatcherWithMethod);
         assertNotNull(nonStdioClassOnly);
-        assertNotNull(nonStdioWithMethod);
         SyscallBarrier barrier = SyscallBarrier.builder()
                 .parties(2)
                 .timeout(Duration.ofSeconds(1))
                 .matcher(socketMatcherWithMethod)
                 .build();
         assertEquals(2, barrier.getParties());
-        assertThrows(IllegalArgumentException.class, () -> SyscallMatchers.socketWriteFromStack(5432, "   "));
-        assertThrows(IllegalArgumentException.class, () -> SyscallMatchers.writeFromStack("com.acme.", "   "));
-        assertThrows(IllegalArgumentException.class, () -> SyscallMatchers.nonStdioWriteFromStack("   "));
-        assertThrows(IllegalArgumentException.class, () -> SyscallMatchers.nonStdioWriteFromStack("com.acme.", "   "));
-    }
-
-    @SuppressWarnings("unused")
-    private void verifyTestProfilerBarrierGettersCompile(
-            BarrierArrival arrival,
-            BarrierTimeoutException timeout
-    ) {
-        int partyIndex = arrival.getPartyIndex();
-        long arrivalElapsed = arrival.getElapsedMillis();
-        int tid = arrival.getTid();
-        String threadName = arrival.getThreadName();
-        boolean virtualThread = arrival.isVirtualThread();
-        String syscallName = arrival.getSyscallName();
-        String target = arrival.getTarget();
-        String payloadSnippet = arrival.getPayloadSnippet();
-        String matchedFrame = arrival.getMatchedFrame();
-
-        int arrived = timeout.getArrivedParties();
-        int expected = timeout.getExpectedParties();
-        boolean tls = timeout.getObservedTlsCiphertext();
-        List<BarrierArrival> arrivals = timeout.getArrivals();
-        long timeoutElapsed = timeout.getElapsedMillis();
-        boolean timedOut = timeout.getTimedOut();
+        assertThrows(IllegalArgumentException.class, () -> StackFrameFilter.Matching.of("   "));
+        assertThrows(IllegalArgumentException.class, () -> StackFrameFilter.Matching.of("com.acme.", "   "));
     }
 
     @Test
-    void testProfilerJavaFaultApiBuildersMatchersAndSealedErrors() throws Exception {
-        assertEquals(104, KernelFaultErrno.ECONNRESET.getErrno());
-        assertEquals(28, KernelFaultErrno.ENOSPC.getErrno());
-        assertEquals(24, KernelFaultErrno.EMFILE.getErrno());
-        assertSame(KernelFaultErrno.ECONNRESET, KernelFaultErrno.fromErrno(104));
-        assertNull(KernelFaultErrno.fromErrno(9999));
+    void testProfilerJavaFaultApiBuildersMatchersAndSealedErrors() {
+        assertEquals(104, FaultErrno.Standard.ECONNRESET.getCode());
+        assertEquals(28, FaultErrno.Standard.ENOSPC.getCode());
+        assertEquals(24, FaultErrno.Standard.EMFILE.getCode());
+        assertSame(FaultErrno.Standard.ECONNRESET, FaultErrno.of(104));
+        assertInstanceOf(FaultErrno.Raw.class, FaultErrno.of(999));
 
-        SyscallMatcher fileWriteMatcher = SyscallMatchers.fileWriteFromStack("com.acme.", "flush");
-        SyscallMatcher fileWriteClassOnly = SyscallMatchers.fileWriteFromStack("com.acme.");
-        SyscallMatcher openMatcher = SyscallMatchers.openFromStack("com.acme.", "openStore");
-        SyscallMatcher openClassOnly = SyscallMatchers.openFromStack("com.acme.");
-        assertNotNull(fileWriteClassOnly);
-        assertNotNull(openClassOnly);
-        assertThrows(IllegalArgumentException.class, () -> SyscallMatchers.fileWriteFromStack("   "));
-        assertThrows(IllegalArgumentException.class, () -> SyscallMatchers.openFromStack("com.acme.", "   "));
+        SyscallMatcher fileWriteMatcher = SyscallMatcher.on(
+                new SyscallTarget.FileWrite(),
+                StackFrameFilter.Matching.of("com.acme.", "flush"));
+        SyscallMatcher openMatcher = SyscallMatcher.on(
+                new SyscallTarget.Open(),
+                StackFrameFilter.Matching.of("com.acme.", "openStore"));
 
         SyscallFault built = SyscallFault.builder()
                 .matcher(fileWriteMatcher)
-                .errno(KernelFaultErrno.ENOSPC)
+                .errno(FaultErrno.Standard.ENOSPC)
                 .skipOccurrences(1)
                 .maxInjections(2)
                 .requireMatched(true)
@@ -208,8 +185,8 @@ class TestingJavaApiTest {
                 .ignoreJvmAndClasspathReads(true)
                 .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
                 .build();
-        assertEquals(28, built.getErrno());
-        assertEquals("ENOSPC", built.getErrnoName());
+        assertEquals(FaultErrno.Standard.ENOSPC, built.getErrno());
+        assertEquals("ENOSPC", built.getErrno().getDisplayName());
         assertEquals(1, built.getSkipOccurrences());
         assertEquals(2, built.getMaxInjections());
         assertTrue(built.getRequireMatched());
@@ -219,19 +196,12 @@ class TestingJavaApiTest {
 
         SyscallFault raw = SyscallFault.builder()
                 .matcher(openMatcher)
-                .rawPositiveErrno(5)
+                .errno(FaultErrno.of(5))
                 .includeUnboundThreads(true)
                 .build();
-        assertEquals(5, raw.getErrno());
-        assertEquals("EIO", raw.getErrnoName());
+        assertSame(FaultErrno.Standard.EIO, raw.getErrno());
+        assertEquals("EIO", raw.getErrno().getDisplayName());
         assertFalse(raw.getOnlyWithinScopeTasks());
-
-        SyscallFault created = SyscallFault.builder()
-                .matcher(openMatcher)
-                .errno(KernelFaultErrno.EMFILE)
-                .build();
-        assertEquals(24, created.getErrno());
-        assertEquals("EMFILE", created.getErrnoName());
     }
 
     @SuppressWarnings("unused")
@@ -241,8 +211,8 @@ class TestingJavaApiTest {
             FaultInjectionArrival arrival,
             ProfilerAssertionError error
     ) throws Exception {
-        FaultInjectionResult<String> callRes = KernelHound.withFault(fault, () -> "ok");
-        List<FaultInjectionArrival> voidRes = KernelHound.withFaultVoid(fault, () -> {
+        FaultInjectionResult<String> callRes = KernelHound.withFaultValue(fault, () -> "ok");
+        List<FaultInjectionArrival> voidRes = KernelHound.withFault(fault, () -> {
             if (Boolean.FALSE) {
                 throw new java.io.IOException("checked void fault lambda");
             }
@@ -251,16 +221,7 @@ class TestingJavaApiTest {
         List<FaultInjectionArrival> injected = result.getInjected();
         int skipped = result.getSkippedOccurrences();
         int stale = result.getStaleDrops();
-        int index = arrival.getInjectionIndex();
-        long elapsed = arrival.getElapsedMillis();
-        int tid = arrival.getTid();
-        String threadName = arrival.getThreadName();
-        boolean virtualThread = arrival.isVirtualThread();
-        String syscallName = arrival.getSyscallName();
-        int errno = arrival.getErrno();
-        String errnoName = arrival.getErrnoName();
-        String target = arrival.getTarget();
-        String matchedFrame = arrival.getMatchedFrame();
+        FaultErrno errno = arrival.getErrno();
 
         // Java 25 exhaustive pattern switch over sealed ProfilerAssertionError hierarchy.
         return switch (error) {
@@ -269,30 +230,37 @@ class TestingJavaApiTest {
             case BarrierTimeoutException timeout -> String.valueOf(timeout.getArrivedParties());
             case FaultNotTriggeredException notTriggered ->
                 notTriggered.getSkippedOccurrences() + ":" + notTriggered.getStaleDrops();
+            case BridgeAssertionError bridge -> bridge.getMessage();
         };
     }
 
     @Test
-    void ioBoundaryReadOnlyPrefixesBuilderAcceptsVarargsAndCollection() {
-        IoBoundarySpec varargSpec = IoBoundarySpec.builder()
-                .scopeName("java-ro-varargs")
-                .forbidDiskIo(true)
-                .allowReadOnlyPathPrefixes("/opt/config/", "/var/cache/ro")
-                .build();
-        assertEquals(java.util.Set.of("/opt/config", "/var/cache/ro"), varargSpec.getAllowedReadOnlyPathPrefixes());
+    void ioBoundaryPolicyAdtsWorkFromJava() {
+        DiskPolicy disk = DiskPolicy.forbidden(Set.of("/opt/config", "/var/cache/ro"));
+        NetworkPolicy net = NetworkPolicy.denyAll();
+        DescendantPolicy desc = DescendantPolicy.inspect(true, false, true);
+        ThreadLeakPolicy threads = ThreadLeakPolicy.forbidAll();
 
-        IoBoundarySpec collectionSpec = IoBoundarySpec.builder()
-                .scopeName("java-ro-collection")
-                .forbidDiskIo(true)
-                .allowReadOnlyPathPrefixes(List.of("/etc/app/", "/opt/static"))
+        IoBoundarySpec spec = IoBoundarySpec.builder()
+                .scopeName("java-policy-adts")
+                .diskPolicy(disk)
+                .networkPolicy(net)
+                .descendantPolicy(desc)
+                .threadLeakPolicy(threads)
+                .forbidNativeLibraryLoads()
                 .build();
-        assertEquals(java.util.Set.of("/etc/app", "/opt/static"), collectionSpec.getAllowedReadOnlyPathPrefixes());
+
+        assertEquals(disk, spec.getDiskPolicy());
+        assertEquals(net, spec.getNetworkPolicy());
+        assertEquals(desc, spec.getDescendantPolicy());
+        assertEquals(threads, spec.getThreadLeakPolicy());
+        assertTrue(spec.getForbidNativeLibraryLoads());
         assertThrows(
                 IllegalArgumentException.class,
-                () -> IoBoundarySpec.builder().allowReadOnlyPathPrefixes("relative/path"));
+                () -> DiskPolicy.forbidden(Set.of("relative/path")));
         assertThrows(
                 IllegalArgumentException.class,
-                () -> IoBoundarySpec.builder().allowReadOnlyPathPrefixes("/opt/../etc"));
+                () -> DiskPolicy.forbidden(Set.of("/opt/../etc")));
     }
 
     @SuppressWarnings("unused")
@@ -306,7 +274,7 @@ class TestingJavaApiTest {
         }
         try (IoBoundaryHandle configured = KernelHound.beginIoBoundary(builder -> builder
                 .scopeName("java-begin-consumer")
-                .allowReadOnlyPathPrefixes("/opt/data")
+                .diskPolicy(DiskPolicy.forbidden(Set.of("/opt/data")))
                 .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS))) {
             configured.abort();
         }
@@ -314,79 +282,31 @@ class TestingJavaApiTest {
     }
 
     @Test
-    void ioBoundaryJvmEffectParityBuilderMethodsWorkFromJava() {
-        IoBoundarySpec spec = IoBoundarySpec.builder()
-                .scopeName("java-effect-parity")
-                .forbidDiskWritesOnly()
-                .forbidProcessExec()
-                .forbidLeakedExecFds()
-                .forbidUnixDomainSockets()
-                .forbidBindListen()
-                .forbidAccept()
-                .forbidDatagramSockets()
-                .forbidNativeLibraryLoads()
-                .build();
-        assertTrue(spec.getForbidDiskWritesOnly());
-        assertTrue(spec.getForbidProcessExec());
-        assertTrue(spec.getForbidLeakedExecFds());
-        assertTrue(spec.getForbidUnixDomainSockets());
-        assertTrue(spec.getForbidBindListen());
-        assertTrue(spec.getForbidAccept());
-        assertTrue(spec.getForbidDatagramSockets());
-        assertTrue(spec.getForbidNativeLibraryLoads());
-    }
-
-    @Test
     void wave5DescendantConnectMatchersAndViolationRulesWorkFromJava() {
-        IoBoundarySpec descSpec = IoBoundarySpec.builder()
-                .scopeName("java-wave5-descendants")
-                .inspectDescendantProcesses(true, false)
-                .forbidOrphanedSubprocesses(true)
-                .build();
-        assertTrue(descSpec.getInspectDescendantProcesses());
-        assertFalse(descSpec.getIgnoreDescendantSystemRuntimeReads());
-        assertTrue(descSpec.getForbidOrphanedSubprocesses());
-
-        IoBoundarySpec defaultDescSpec = IoBoundarySpec.builder()
-                .scopeName("java-wave5-descendants-default")
-                .inspectDescendantProcesses()
-                .forbidOrphanedSubprocesses()
-                .build();
-        assertTrue(defaultDescSpec.getInspectDescendantProcesses());
-        assertTrue(defaultDescSpec.getIgnoreDescendantSystemRuntimeReads());
-        assertTrue(defaultDescSpec.getForbidOrphanedSubprocesses());
-
-        SyscallMatcher connectClassOnly = SyscallMatchers.connectFromStack("com.acme.");
-        SyscallMatcher connectMethod = SyscallMatchers.connectFromStack("com.acme.", "open");
-        SyscallMatcher connectPort = SyscallMatchers.connectFromStack("com.acme.", "open", 5432);
-        SyscallMatcher portOnly = SyscallMatchers.connectToPort(5432);
+        SyscallMatcher connectClassOnly = SyscallMatcher.on(
+                new SyscallTarget.Connect(),
+                StackFrameFilter.Matching.of("com.acme."));
+        SyscallMatcher connectMethod = SyscallMatcher.on(
+                new SyscallTarget.Connect(),
+                StackFrameFilter.Matching.of("com.acme.", "open"));
+        SyscallMatcher connectPort = SyscallMatcher.on(
+                new SyscallTarget.Connect(5432),
+                StackFrameFilter.Matching.of("com.acme.", "open"));
+        SyscallMatcher portOnly = SyscallMatcher.on(new SyscallTarget.Connect(5432));
         assertNotNull(connectClassOnly);
         assertNotNull(connectMethod);
         assertNotNull(connectPort);
         assertNotNull(portOnly);
-        assertThrows(IllegalArgumentException.class, () -> SyscallMatchers.connectFromStack("   "));
-        assertThrows(IllegalArgumentException.class, () -> SyscallMatchers.connectToPort(0));
+        assertThrows(IllegalArgumentException.class, () -> StackFrameFilter.Matching.of("   "));
+        assertThrows(IllegalArgumentException.class, () -> new SyscallTarget.Connect(0));
 
         assertEquals(ViolationRule.ORPHANED_SUBPROCESS, ViolationRule.valueOf("ORPHANED_SUBPROCESS"));
         assertEquals(ViolationRule.UNCLOSED_PORTAL_HANDLE, ViolationRule.valueOf("UNCLOSED_PORTAL_HANDLE"));
     }
 
-    @FunctionalInterface
-    interface JavaTestCallback {
-        String lookup(String key);
-    }
-
-    interface JavaTestPortalContract {
-        String invoke(JavaTestCallback callback);
-    }
-
     @SuppressWarnings("unused")
-    private String verifyWave5BarrierControlAndPortalTwoDomainCompile(
-            SyscallBarrier barrier,
-            dev.mazewall.portal.testing.PortalLoopbackHarness<JavaTestPortalContract> harness,
-            IoBoundarySpec hostSpec
-    ) throws Exception {
-        String controlValue = KernelHound.withBarrierControl(barrier, control -> {
+    private String verifyWave5BarrierControlCompile(SyscallBarrier barrier) throws Exception {
+        String controlValue = KernelHound.withBarrierControlValue(barrier, control -> {
             int arrived = control.getArrivedCount();
             boolean released = control.isReleased();
             List<BarrierArrival> waitAll = control.awaitParties();
@@ -394,31 +314,10 @@ class TestingJavaApiTest {
             List<BarrierArrival> releasedArrivals = control.release();
             return arrived + ":" + released + ":" + waitAll.size() + ":" + waitTimed.size() + ":" + releasedArrivals.size();
         });
-        KernelHound.withBarrierControlVoid(barrier, control -> {
+        KernelHound.withBarrierControl(barrier, control -> {
             control.awaitParties(Duration.ofMillis(500));
             control.release();
         });
-        JavaTestCallback wrapped = PortalKernelHound.wrapCallback(JavaTestCallback.class, key -> "v:" + key);
-        String twoDomainValue = PortalKernelHound.assertTwoDomainIoBoundary(
-                harness,
-                hostSpec,
-                List.of(),
-                null,
-                true,
-                builder -> builder.orphanWindow(Duration.ZERO),
-                () -> harness.getService().invoke(wrapped));
-        PortalKernelHound.assertTwoDomainIoBoundaryVoid(
-                harness,
-                hostSpec,
-                List.of(),
-                null,
-                true,
-                builder -> builder.orphanWindow(Duration.ZERO),
-                () -> {
-                    if (Boolean.FALSE) {
-                        throw new java.io.IOException("checked portal two-domain void");
-                    }
-                });
-        return controlValue + "|" + twoDomainValue;
+        return controlValue;
     }
 }

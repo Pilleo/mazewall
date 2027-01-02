@@ -193,10 +193,16 @@ class ZeroCopyAndBlindSpotUnitTest {
             IoBoundarySpec
                 .builder()
                 .scopeName("zero-copy-io")
-                .dbPorts(setOf(5432))
-                .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
-                .forbidExternalNetwork(true)
-                .forbidConcurrentFdSharing(true)
+                .networkPolicy(
+                    dev.mazewall.kernelhound.api.NetworkPolicy
+                        .builder()
+                        .trackedPorts(5432)
+                        .forbidExternalTcp()
+                        .build(),
+                ).diskPolicy(
+                    dev.mazewall.kernelhound.api.DiskPolicy
+                    .Forbidden(ignoreClasspathJars = true),
+                ).forbidConcurrentFdSharing(true)
                 .maxDbRoundtrips(1)
                 .build()
         val corr = correlation(101L)
@@ -477,8 +483,10 @@ class ZeroCopyAndBlindSpotUnitTest {
                 IoBoundarySpec
                     .builder()
                     .scopeName("dup-db")
-                    .dbPorts(setOf(5432))
-                    .forbidConcurrentFdSharing(true)
+                    .networkPolicy(
+                        dev.mazewall.kernelhound.api.NetworkPolicy
+                        .unrestricted(trackedPorts = setOf(5432)),
+                    ).forbidConcurrentFdSharing(true)
                     .captureStackTraces(false)
                     .build(),
             )

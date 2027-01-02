@@ -3,26 +3,28 @@
 package dev.mazewall.kernelhound.testing
 
 import dev.mazewall.kernelhound.api.BarrierTimeoutException
+import dev.mazewall.kernelhound.api.BridgeAssertionError
+import dev.mazewall.kernelhound.api.FaultErrno
 import dev.mazewall.kernelhound.api.FaultInjectionArrival
 import dev.mazewall.kernelhound.api.FaultInjectionResult
 import dev.mazewall.kernelhound.api.FaultNotTriggeredException
 import dev.mazewall.kernelhound.api.FdKind
-import dev.mazewall.kernelhound.api.KernelFaultErrno
 import dev.mazewall.kernelhound.api.MazewallAssertionError
 import dev.mazewall.kernelhound.api.ObservedFdMetadata
 import dev.mazewall.kernelhound.api.OnUnsupportedPlatform
-import dev.mazewall.kernelhound.api.PathOpenSyscallMatcher
 import dev.mazewall.kernelhound.api.ProfilerAssertionError
 import dev.mazewall.kernelhound.api.SbobAssertionError
-import dev.mazewall.kernelhound.api.StackAwareSyscallMatcher
+import dev.mazewall.kernelhound.api.StackFrameFilter
 import dev.mazewall.kernelhound.api.SyscallFault
 import dev.mazewall.kernelhound.api.SyscallMatchContext
-import dev.mazewall.kernelhound.api.SyscallMatchers
+import dev.mazewall.kernelhound.api.SyscallMatcher
+import dev.mazewall.kernelhound.api.SyscallTarget
 import dev.mazewall.platform.NetworkEndpoint
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -31,54 +33,47 @@ import org.junit.jupiter.api.Test
 
 class SyscallFaultSpecTest {
     @Test
-    fun `KernelFaultErrno matches Linux UAPI numbers and round-trips via fromErrno`() {
+    fun `FaultErrno matches Linux UAPI numbers, canonicalizes standard codes, and validates raw codes`() {
         val expected =
             mapOf(
-                KernelFaultErrno.EIO to 5,
-                KernelFaultErrno.EAGAIN to 11,
-                KernelFaultErrno.EACCES to 13,
-                KernelFaultErrno.EBUSY to 16,
-                KernelFaultErrno.EMFILE to 24,
-                KernelFaultErrno.ENOSPC to 28,
-                KernelFaultErrno.EPIPE to 32,
-                KernelFaultErrno.ECONNRESET to 104,
-                KernelFaultErrno.ETIMEDOUT to 110,
-                KernelFaultErrno.ECONNREFUSED to 111,
+                FaultErrno.Standard.EIO to 5,
+                FaultErrno.Standard.EAGAIN to 11,
+                FaultErrno.Standard.EACCES to 13,
+                FaultErrno.Standard.EBUSY to 16,
+                FaultErrno.Standard.EMFILE to 24,
+                FaultErrno.Standard.ENOSPC to 28,
+                FaultErrno.Standard.EPIPE to 32,
+                FaultErrno.Standard.ECONNRESET to 104,
+                FaultErrno.Standard.ETIMEDOUT to 110,
+                FaultErrno.Standard.ECONNREFUSED to 111,
             )
-        assertEquals(expected.size, KernelFaultErrno.entries.size)
+        assertEquals(expected.size, FaultErrno.Standard.entries.size)
         for ((entry, code) in expected) {
-            assertEquals(code, entry.errno)
-            assertEquals(entry, KernelFaultErrno.fromErrno(code))
+            assertEquals(code, entry.code)
+            assertEquals(entry.name, entry.displayName)
+            assertSame(entry, FaultErrno.of(code))
         }
-        assertNull(KernelFaultErrno.fromErrno(0))
-        assertNull(KernelFaultErrno.fromErrno(38))
-        assertNull(KernelFaultErrno.fromErrno(4095))
+        val raw = FaultErrno.of(122)
+        assertTrue(raw is FaultErrno.Raw)
+        assertEquals(122, raw.code)
+        assertEquals("ERRNO_122", raw.displayName)
+        assertThrows(IllegalArgumentException::class.java) { FaultErrno.of(0) }
+        assertThrows(IllegalArgumentException::class.java) { FaultErrno.of(-1) }
+        assertThrows(IllegalArgumentException::class.java) { FaultErrno.of(4096) }
+        val enosysError = assertThrows(IllegalArgumentException::class.java) { FaultErrno.of(38) }
+        assertTrue(enosysError.message!!.contains("ENOSYS"))
     }
 
     @Test
-    fun `SyscallFault builder enforces validation and exposes defaults and create helper`() {
-        val matcher = SyscallMatchers.socketWriteToPort(5432)
+    fun `SyscallFault builder enforces validation and exposes defaults`() {
+        val matcher = SyscallMatcher.on(SyscallTarget.SocketWrite(5432))
 
         assertThrows(IllegalStateException::class.java) {
-            SyscallFault.builder().errno(KernelFaultErrno.ECONNRESET).build()
+            SyscallFault.builder().errno(FaultErrno.Standard.ECONNRESET).build()
         }
         assertThrows(IllegalStateException::class.java) {
             SyscallFault.builder().matcher(matcher).build()
         }
-        assertThrows(IllegalArgumentException::class.java) {
-            SyscallFault.builder().rawPositiveErrno(0)
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            SyscallFault.builder().rawPositiveErrno(-1)
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            SyscallFault.builder().rawPositiveErrno(4096)
-        }
-        val enosysError =
-            assertThrows(IllegalArgumentException::class.java) {
-                SyscallFault.builder().rawPositiveErrno(38)
-            }
-        assertTrue(enosysError.message!!.contains("ENOSYS"))
         assertThrows(IllegalArgumentException::class.java) {
             SyscallFault.builder().skipOccurrences(-1)
         }
@@ -90,7 +85,7 @@ class SyscallFaultSpecTest {
             SyscallFault
                 .builder()
                 .matcher(matcher)
-                .rawPositiveErrno(122)
+                .errno(FaultErrno.of(122))
                 .skipOccurrences(2)
                 .maxInjections(3)
                 .requireMatched(false)
@@ -99,8 +94,8 @@ class SyscallFaultSpecTest {
                 .onUnsupportedPlatform(OnUnsupportedPlatform.FAIL_ALWAYS)
                 .build()
         assertEquals(matcher, built.matcher)
-        assertEquals(122, built.errno)
-        assertEquals("ERRNO_122", built.errnoName)
+        assertEquals(122, built.errno.code)
+        assertEquals("ERRNO_122", built.errno.displayName)
         assertEquals(2, built.skipOccurrences)
         assertEquals(3, built.maxInjections)
         assertFalse(built.requireMatched)
@@ -112,25 +107,15 @@ class SyscallFaultSpecTest {
             SyscallFault
                 .builder()
                 .matcher(matcher)
-                .rawPositiveErrno(104)
+                .errno(FaultErrno.of(104))
                 .build()
-        assertEquals("ECONNRESET", knownRaw.errnoName)
+        assertSame(FaultErrno.Standard.ECONNRESET, knownRaw.errno)
         assertTrue(knownRaw.onlyWithinScopeTasks)
         assertTrue(knownRaw.requireMatched)
         assertTrue(knownRaw.ignoreJvmAndClasspathReads)
         assertEquals(0, knownRaw.skipOccurrences)
         assertEquals(1, knownRaw.maxInjections)
         assertEquals(OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX, knownRaw.onUnsupportedPlatform)
-
-        val created =
-            SyscallFault
-                .builder()
-                .matcher(matcher)
-                .errno(KernelFaultErrno.ENOSPC)
-                .build()
-        assertEquals(28, created.errno)
-        assertEquals("ENOSPC", created.errnoName)
-        assertTrue(created.onlyWithinScopeTasks)
     }
 
     @Test
@@ -143,8 +128,7 @@ class SyscallFaultSpecTest {
                 threadName = "worker-1",
                 isVirtualThread = true,
                 syscallName = "write",
-                errno = 28,
-                errnoName = "ENOSPC",
+                errno = FaultErrno.Standard.ENOSPC,
                 target = "path=/tmp/data.bin",
                 matchedFrame = "com.example.Writer.flush",
             )
@@ -156,8 +140,7 @@ class SyscallFaultSpecTest {
                 threadName = "worker-1",
                 isVirtualThread = true,
                 syscallName = "write",
-                errno = 28,
-                errnoName = "ENOSPC",
+                errno = FaultErrno.Standard.ENOSPC,
                 target = "path=/tmp/data.bin",
                 matchedFrame = "com.example.Writer.flush",
             )
@@ -192,18 +175,14 @@ class SyscallFaultSpecTest {
         assertEquals(3, ex.skippedOccurrences)
         assertEquals(1, ex.staleDrops)
         assertEquals("fault never fired", ex.message)
-
-        val label = classifyAssertion(ex)
-        assertEquals("fault", label)
+        assertEquals("fault", classifyAssertion(ex))
     }
 
     @Test
-    fun `fileWriteFromStack matches regular file writes and path writes while rejecting sockets and reads`() {
-        val matcher = SyscallMatchers.fileWriteFromStack("com.example.Storage", "persist")
-        assertTrue(matcher is PathOpenSyscallMatcher)
-        assertTrue(matcher is StackAwareSyscallMatcher)
-        val stackAware = matcher as StackAwareSyscallMatcher
-        assertEquals("fileWriteFromStack(classPrefix=\"com.example.Storage\", method=\"persist\")", stackAware.describeForDiagnostics())
+    fun `FileWrite targeted matcher matches regular file writes and rejects sockets and reads`() {
+        val filter = StackFrameFilter.Matching.of("com.example.Storage", "persist")
+        val matcher = SyscallMatcher.on(SyscallTarget.FileWrite(), filter)
+        assertEquals("FileWrite@stack(com.example.Storage#persist)", matcher.describeForDiagnostics())
 
         val matchingStack = listOf(StackTraceElement("com.example.StorageImpl", "persist", "StorageImpl.kt", 17))
         val otherStack = listOf(StackTraceElement("com.other.Helper", "persist", "Helper.kt", 9))
@@ -222,19 +201,16 @@ class SyscallFaultSpecTest {
             assertFalse(matcher.matches(context("write", isWriteLike = true, fdMetadata = meta, pathOperand = "/tmp/fake", stack = matchingStack)))
         }
 
-        assertNotNull(stackAware.findMatchingFrame(matchingStack))
-        assertNull(stackAware.findMatchingFrame(otherStack))
-        assertThrows(IllegalArgumentException::class.java) { SyscallMatchers.fileWriteFromStack("   ") }
-        assertThrows(IllegalArgumentException::class.java) { SyscallMatchers.fileWriteFromStack("com.example", "  ") }
+        assertNotNull(filter.findMatchingFrame(matchingStack))
+        assertNull(filter.findMatchingFrame(otherStack))
+        assertThrows(IllegalArgumentException::class.java) { StackFrameFilter.Matching.of("   ") }
+        assertThrows(IllegalArgumentException::class.java) { StackFrameFilter.Matching.of("com.example", "  ") }
     }
 
     @Test
-    fun `openFromStack matches open-like syscalls and socket while rejecting non-open syscalls`() {
-        val matcher = SyscallMatchers.openFromStack("com.example.Client")
-        assertTrue(matcher is PathOpenSyscallMatcher)
-        assertTrue(matcher is StackAwareSyscallMatcher)
-        val stackAware = matcher as StackAwareSyscallMatcher
-        assertEquals("openFromStack(classPrefix=\"com.example.Client\")", stackAware.describeForDiagnostics())
+    fun `Open targeted matcher matches open-like syscalls and socket while rejecting non-open syscalls`() {
+        val matcher = SyscallMatcher.on(SyscallTarget.Open(), StackFrameFilter.Matching.of("com.example.Client"))
+        assertEquals("Open@stack(com.example.Client)", matcher.describeForDiagnostics())
 
         val matchingStack = listOf(StackTraceElement("com.example.ClientPool", "acquire", "ClientPool.kt", 41))
         val otherStack = listOf(StackTraceElement("com.other.ClientPool", "acquire", "ClientPool.kt", 41))
@@ -247,8 +223,8 @@ class SyscallFaultSpecTest {
             assertFalse(matcher.matches(context(syscall, isWriteLike = true, pathOperand = "/tmp/a", stack = matchingStack)))
         }
 
-        assertThrows(IllegalArgumentException::class.java) { SyscallMatchers.openFromStack("") }
-        assertThrows(IllegalArgumentException::class.java) { SyscallMatchers.openFromStack("com.example.Client", "") }
+        assertThrows(IllegalArgumentException::class.java) { StackFrameFilter.Matching.of("") }
+        assertThrows(IllegalArgumentException::class.java) { StackFrameFilter.Matching.of("com.example.Client", "") }
     }
 
     private fun classifyAssertion(error: ProfilerAssertionError): String =
@@ -257,6 +233,7 @@ class SyscallFaultSpecTest {
             is BarrierTimeoutException -> "barrier"
             is SbobAssertionError -> "sbob"
             is FaultNotTriggeredException -> "fault"
+            is BridgeAssertionError -> "bridge"
         }
 
     private fun context(

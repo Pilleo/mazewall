@@ -4,9 +4,9 @@ package dev.mazewall.kernelhound.internal.testing
 
 import dev.mazewall.ffi.NativeConstants
 import dev.mazewall.kernelhound.api.FdKind
-import dev.mazewall.kernelhound.api.GrantedDescriptorIdentity
 import dev.mazewall.kernelhound.api.IoBoundarySpec
 import dev.mazewall.kernelhound.api.ObservedFdMetadata
+import dev.mazewall.kernelhound.api.RegularFileIdentity
 import dev.mazewall.platform.syscall.Syscall
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
@@ -202,7 +202,7 @@ internal object IoBoundaryDiskFilter {
         spec: IoBoundarySpec,
         allowedReadOnlyPrefixes: List<String>,
         allowedReadWritePrefixes: List<String> = emptyList(),
-        allowedGrantedDescriptors: Set<GrantedDescriptorIdentity> = emptySet(),
+        allowedGrantedDescriptors: Set<RegularFileIdentity> = emptySet(),
     ): ResolvedFdRole? =
         roles.firstOrNull { role ->
             if (role.isUnreadableRemoteFd) {
@@ -243,17 +243,17 @@ internal object IoBoundaryDiskFilter {
     fun isAllowedGrantedRead(
         meta: ObservedFdMetadata?,
         isWriteLike: Boolean,
-        allowedGrantedDescriptors: Set<GrantedDescriptorIdentity>,
+        allowedGrantedDescriptors: Set<RegularFileIdentity>,
     ): Boolean {
         if (isWriteLike || meta == null || allowedGrantedDescriptors.isEmpty()) return false
-        val identity = GrantedDescriptorIdentity(device = meta.device, inode = meta.inode)
+        val identity = RegularFileIdentity(device = meta.device, inode = meta.inode)
         return GrantedDescriptorSupport.isNonZeroIdentity(identity) && identity in allowedGrantedDescriptors
     }
 
     fun isAllowedGrantedMmap(
         fdMeta: ObservedFdMetadata?,
         prot: Int,
-        allowedGrantedDescriptors: Set<GrantedDescriptorIdentity>,
+        allowedGrantedDescriptors: Set<RegularFileIdentity>,
     ): Boolean =
         (prot and NativeConstants.PROT_WRITE) == 0 &&
             isAllowedGrantedRead(fdMeta, isWriteLike = false, allowedGrantedDescriptors = allowedGrantedDescriptors)
@@ -263,7 +263,7 @@ internal object IoBoundaryDiskFilter {
         path: String?,
         allowedReadOnlyPrefixes: List<String>,
         allowedReadWritePrefixes: List<String>,
-        allowedGrantedDescriptors: Set<GrantedDescriptorIdentity>,
+        allowedGrantedDescriptors: Set<RegularFileIdentity>,
         allowIoUring: Boolean = false,
     ): Boolean {
         val flags = obs.eventMeta.mmapFlags
@@ -283,7 +283,7 @@ internal object IoBoundaryDiskFilter {
     fun isAllowedGrantedEmptyPathStat(
         obs: IoSyscallObservation,
         writeLike: Boolean,
-        allowedGrantedDescriptors: Set<GrantedDescriptorIdentity>,
+        allowedGrantedDescriptors: Set<RegularFileIdentity>,
     ): Boolean =
         (obs.syscall == Syscall.FSTATAT || obs.syscall == Syscall.STATX) &&
             obs.eventMeta.effectMeta.hasAtEmptyPathFlag &&
@@ -353,7 +353,7 @@ internal object IoBoundaryDiskFilter {
     fun isAllowedProcSelfFdReopen(
         obs: IoSyscallObservation,
         writeLike: Boolean,
-        allowedGrantedDescriptors: Set<GrantedDescriptorIdentity>,
+        allowedGrantedDescriptors: Set<RegularFileIdentity>,
     ): Boolean {
         val isOpen = obs.syscall == Syscall.OPEN || obs.syscall == Syscall.OPENAT || obs.syscall == Syscall.OPENAT2
         val openFlags = obs.eventMeta.openFlags
@@ -410,7 +410,7 @@ internal data class IoEffectMeta(
     val execFdLeaks: List<IoBoundaryEffectRules.ExecFdLeak> = emptyList(),
     val openFlags: Long? = null,
     val openFlagsUnreadable: Boolean = false,
-    val procSelfFdReopenIdentity: GrantedDescriptorIdentity? = null,
+    val procSelfFdReopenIdentity: RegularFileIdentity? = null,
     val hasAtEmptyPathFlag: Boolean = false,
     val hasUnreadableRemoteFd: Boolean = false,
     val hasAtSymlinkNoFollowFlag: Boolean = false,

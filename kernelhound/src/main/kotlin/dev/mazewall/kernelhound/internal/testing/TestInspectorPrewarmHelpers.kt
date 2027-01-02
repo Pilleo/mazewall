@@ -8,11 +8,14 @@ import dev.mazewall.ffi.NativeConstants
 import dev.mazewall.ffi.memory.ManagedSegment
 import dev.mazewall.ffi.memory.NativeArena
 import dev.mazewall.ffi.memory.writeInt
+import dev.mazewall.kernelhound.api.DescendantPolicy
+import dev.mazewall.kernelhound.api.DiskPolicy
 import dev.mazewall.kernelhound.api.FdKind
-import dev.mazewall.kernelhound.api.GrantedDescriptorIdentity
 import dev.mazewall.kernelhound.api.IoBoundarySpec
+import dev.mazewall.kernelhound.api.NetworkPolicy
 import dev.mazewall.kernelhound.api.NonBlockingSpec
 import dev.mazewall.kernelhound.api.ObservedFdMetadata
+import dev.mazewall.kernelhound.api.RegularFileIdentity
 import dev.mazewall.kernelhound.api.ViolationRule
 import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.engine.NativeEngine
@@ -227,14 +230,17 @@ internal fun prewarmIoEvaluatorPaths(
     val spec =
         IoBoundarySpec
             .builder()
-            .dbPorts(PREWARM_DB_PORT)
-            .forbidExternalNetwork(true)
-            .forbidDnsLookups(true)
-            .forbidDiskIo(true)
-            .forbidConcurrentFdSharing(true)
+            .diskPolicy(DiskPolicy.Forbidden(allowedReadOnlyPathPrefixes = roPrefixes.toSet()))
+            .networkPolicy(
+                NetworkPolicy
+                    .builder()
+                    .trackedPorts(PREWARM_DB_PORT)
+                    .forbidExternalTcp()
+                    .forbidDns()
+                    .build(),
+            ).forbidConcurrentFdSharing(true)
             .forbidOrphanedAsyncIo(true)
             .captureStackTraces(true)
-            .allowReadOnlyPathPrefixes(roPrefixes)
             .build()
     val evaluator = IoBoundaryEvaluator(spec)
     val corr = TaskCorrelation(0L, -1L, "prewarm", false, false, emptyList(), "prewarm")
@@ -323,17 +329,13 @@ private fun prewarmIoDiskAndEffectRules(
     val _ = IoBoundaryDiskFilter.findDiskIoViolation(roObs, emptyList(), writeLike = false, spec, roPrefixes, listOf("/opt/prewarm-rw"))
     val _ = GrantedDescriptorSupport.isEmptyPathStatSyscall(Syscall.FSTATAT, LongArray(TestSupervisorProtocol.SYSCALL_ARGS_COUNT))
     val _ = GrantedDescriptorSupport.parseProcSelfFdTarget("/proc/self/fd/0")
-    val _ = GrantedDescriptorSupport.isNonZeroIdentity(GrantedDescriptorIdentity(0L, 0L))
+    val _ = GrantedDescriptorSupport.isNonZeroIdentity(RegularFileIdentity(0L, 0L))
     val allRulesSpec =
         IoBoundarySpec
             .builder()
-            .forbidDiskWritesOnly(true)
-            .forbidProcessExec(true)
-            .forbidLeakedExecFds(true)
-            .forbidUnixDomainSockets(true)
-            .forbidBindListen(true)
-            .forbidAccept(true)
-            .forbidDatagramSockets(true)
+            .diskPolicy(DiskPolicy.ReadOnly())
+            .networkPolicy(NetworkPolicy.denyAll())
+            .descendantPolicy(DescendantPolicy.InspectDescendants(forbidLeakedExecFds = true))
             .forbidNativeLibraryLoads(true)
             .build()
     val _ = IoBoundaryEffectRules.shouldInspectFd(Syscall.BIND)
@@ -405,12 +407,27 @@ private fun prewarmErgonomicsAndOracles() {
     val _ = ThreadLeakSnapshot.isBuiltInHousekeeping("Common-Cleaner")
     val _ = LeakedThreadInfo(0L, "prewarm", isDaemon = false, state = Thread.State.RUNNABLE, stackTrace = emptyList())
     val _ = FdOriginTracker().lookup(DescriptorKey(0, 0L, 0L, null))
-    val _ = dev.mazewall.kernelhound.api.SyscallMatchers
-        .socketReadFromStack(PREWARM_DB_PORT, "dev.mazewall.Prewarm")
-    val _ = dev.mazewall.kernelhound.api.SyscallMatchers
-        .fsyncFromStack("dev.mazewall.Prewarm")
-    val _ = dev.mazewall.kernelhound.api.SyscallMatchers
-        .renameFromStack("dev.mazewall.Prewarm")
+    val _ = dev.mazewall.kernelhound.api.SyscallMatcher
+        .on(
+            dev.mazewall.kernelhound.api.SyscallTarget
+            .SocketRead(PREWARM_DB_PORT),
+            dev.mazewall.kernelhound.api.StackFrameFilter.Matching
+                .of("dev.mazewall.Prewarm"),
+        )
+    val _ = dev.mazewall.kernelhound.api.SyscallMatcher
+        .on(
+            dev.mazewall.kernelhound.api.SyscallTarget
+            .Fsync(),
+            dev.mazewall.kernelhound.api.StackFrameFilter.Matching
+                .of("dev.mazewall.Prewarm"),
+        )
+    val _ = dev.mazewall.kernelhound.api.SyscallMatcher
+        .on(
+            dev.mazewall.kernelhound.api.SyscallTarget
+            .Rename(),
+            dev.mazewall.kernelhound.api.StackFrameFilter.Matching
+                .of("dev.mazewall.Prewarm"),
+        )
 }
 
 private fun prewarmIoHandlerSyscalls(
@@ -493,8 +510,7 @@ private fun prewarmAllowedWritePathGuard(corr: TaskCorrelation) {
     val rwWriteSpec =
         IoBoundarySpec
             .builder()
-            .forbidDiskWritesOnly(true)
-            .allowReadWritePathPrefixes(listOf("/opt/prewarm-rw"))
+            .diskPolicy(DiskPolicy.ReadOnly(allowedWritePathPrefixes = setOf("/opt/prewarm-rw")))
             .build()
     val rwObs =
         IoSyscallObservation(

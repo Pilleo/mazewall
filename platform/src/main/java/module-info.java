@@ -12,6 +12,7 @@ module dev.mazewall.platform {
         dev.mazewall.enforcer,
         dev.mazewall.profiler,
         dev.mazewall.kernelhound,
+        dev.mazewall.kernelhound.portals,
         dev.mazewall.portal.runtime,
         dev.mazewall.portal.worker;
     exports dev.mazewall.ffi to

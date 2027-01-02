@@ -14,19 +14,21 @@ import dev.mazewall.kernelhound.api.BarrierControlAction
 import dev.mazewall.kernelhound.api.BarrierControlCallable
 import dev.mazewall.kernelhound.api.BarrierTimeoutDiagnostics
 import dev.mazewall.kernelhound.api.BarrierTimeoutException
+import dev.mazewall.kernelhound.api.FaultErrno
 import dev.mazewall.kernelhound.api.FaultInjectionArrival
 import dev.mazewall.kernelhound.api.FaultInjectionResult
 import dev.mazewall.kernelhound.api.FaultNotTriggeredException
 import dev.mazewall.kernelhound.api.FdKind
-import dev.mazewall.kernelhound.api.GrantedDescriptorIdentity
-import dev.mazewall.kernelhound.api.KernelFaultErrno
 import dev.mazewall.kernelhound.api.KernelViolation
 import dev.mazewall.kernelhound.api.MazewallAssertionError
 import dev.mazewall.kernelhound.api.ObservedFdMetadata
 import dev.mazewall.kernelhound.api.ProfilerAssertionError
+import dev.mazewall.kernelhound.api.RegularFileIdentity
+import dev.mazewall.kernelhound.api.StackFrameFilter
 import dev.mazewall.kernelhound.api.SyscallFault
 import dev.mazewall.kernelhound.api.SyscallMatchContext
-import dev.mazewall.kernelhound.api.SyscallMatchers
+import dev.mazewall.kernelhound.api.SyscallMatcher
+import dev.mazewall.kernelhound.api.SyscallTarget
 import dev.mazewall.kernelhound.api.ViolationRule
 import dev.mazewall.kernelhound.api.ViolationThread
 import dev.mazewall.kernelhound.api.ViolationTiming
@@ -132,8 +134,7 @@ private fun prewarmInspectorRuntimeUnsuppressed(
         prewarmNonBlockingEvaluatorPaths(native, arch, fdTable, payloadReader, selfTid)
         prewarmFaultCoordinatorPaths()
         prewarmWave5Paths()
-        dev.mazewall.kernelhound.internal.sbob.TestObservationRecorder
-            .prewarmSample()
+        // TestObservationRecorder moved to :kernelhound-sbob
     } finally {
         fdTable.clear()
     }
@@ -349,19 +350,19 @@ private fun prewarmBlindSpotRules() {
 
 private fun prewarmFaultCoordinatorPaths() {
     val _ = NotifDecision.FailWithErrno(PREWARM_FAULT_ERRNO)
-    val _ = KernelFaultErrno.EIO
+    val _ = FaultErrno.Standard.EIO
     val fault =
         SyscallFault
             .builder()
-            .matcher(SyscallMatchers.writeFromStack("prewarm"))
-            .errno(KernelFaultErrno.EIO)
+            .matcher(SyscallMatcher.on(SyscallTarget.AnyWrite(), StackFrameFilter.Matching.of("prewarm")))
+            .errno(FaultErrno.Standard.EIO)
             .build()
     val coordinator = SyscallFaultCoordinator(fault, onFaultDelivered = { _, _ -> })
     val candidate = PendingFaultCandidate(0, "prewarm", false, "write", null, null)
     val _ = coordinator.tryReserveInjection(1L, candidate)
     coordinator.onCommit(1L, valid = true, abortedByFault = true)
     val _ = coordinator.resultOrThrow(Unit)
-    val _ = FaultInjectionArrival(1, 0L, 0, "prewarm", false, "write", PREWARM_FAULT_ERRNO, "EIO", null, null)
+    val _ = FaultInjectionArrival(1, 0L, 0, "prewarm", false, "write", FaultErrno.Standard.EIO, null, null)
     val _ = FaultInjectionResult(Unit, emptyList(), 0, 0)
     val _ = FaultNotTriggeredException(0, 0, "prewarm")
     val prewarmCand = LiveStackCorrelator.ResolvedUnregisteredThread(Thread.currentThread(), listOf(StackTraceElement("prewarm.Cls", "m", null, 1)))
@@ -376,8 +377,8 @@ private fun prewarmWave5Paths() {
     val _ = DescendantProcessInspector.parseProcStat("$PREWARM_DESC_TGID (sh) S 1 10 10 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 100 0 0")
     val _ = DescendantProcessInspector.syntheticFrame(record)
     val orphanViolation = DescendantProcessInspector.buildOrphanedViolation(record, "prewarm")
-    val connectFromStack = SyscallMatchers.connectFromStack("prewarm", "call", PREWARM_DB_PORT)
-    val connectToPort = SyscallMatchers.connectToPort(PREWARM_DB_PORT)
+    val connectFromStack = SyscallMatcher.on(SyscallTarget.Connect(PREWARM_DB_PORT), StackFrameFilter.Matching.of("prewarm", "call"))
+    val connectToPort = SyscallMatcher.on(SyscallTarget.Connect(PREWARM_DB_PORT))
     val connectCtx = SyscallMatchContext("connect", false, null, null, "", false) { emptyList() }
     val _ = connectFromStack.matches(connectCtx)
     val _ = connectToPort.matches(connectCtx)
@@ -406,7 +407,7 @@ private val PREWARM_CLASSES: List<Class<*>> =
         SocketFdInspector::class.java,
         TraceeMemoryReader::class.java,
         ObservedFdMetadata::class.java,
-        GrantedDescriptorIdentity::class.java,
+        RegularFileIdentity::class.java,
         GrantedDescriptorSupport::class.java,
         FdKind::class.java,
         NetworkEndpoint::class.java,
@@ -438,7 +439,8 @@ private val PREWARM_CLASSES: List<Class<*>> =
         DescendantProcessRecord::class.java,
         PortalTwoDomainSupport::class.java,
         PortalExecutionDomain::class.java,
-        KernelFaultErrno::class.java,
+        FaultErrno::class.java,
+        FaultErrno.Standard::class.java,
         SyscallFault::class.java,
         FaultInjectionArrival::class.java,
         FaultInjectionResult::class.java,
@@ -497,8 +499,5 @@ private val PREWARM_CLASSES: List<Class<*>> =
         PendingFaultCandidate::class.java,
         InternalSnapshotGuard::class.java,
         OpenHowFlagDecoder::class.java,
-        dev.mazewall.kernelhound.internal.sbob.TestObservationRecorder::class.java,
-        dev.mazewall.kernelhound.internal.sbob.TestObservationRecorder.OpenEvidence::class.java,
-        dev.mazewall.kernelhound.internal.sbob.TestObservationRecorder.RecordedFrame::class.java,
-        dev.mazewall.kernelhound.internal.sbob.TestObservationRecorder.RecordedEntry::class.java,
+        // TestObservationRecorder moved to :kernelhound-sbob
     )

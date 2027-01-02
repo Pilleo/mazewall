@@ -5,7 +5,6 @@ package dev.mazewall.kernelhound.internal.testing
 import dev.mazewall.kernelhound.api.BarrierArrival
 import dev.mazewall.kernelhound.api.BarrierReleaseOrder
 import dev.mazewall.kernelhound.api.BarrierTimeoutDiagnostics
-import dev.mazewall.kernelhound.api.DiagnosticSyscallMatcher
 import dev.mazewall.kernelhound.api.KernelViolation
 import dev.mazewall.kernelhound.api.ObservedFdMetadata
 import dev.mazewall.kernelhound.api.SyscallBarrier
@@ -48,7 +47,7 @@ internal object ViolationDiagnostics {
     private val CORE_IO_HINTS: Map<ViolationRule, String> =
         mapOf(
             ViolationRule.FORBID_EXTERNAL_NETWORK to
-                "Mock or stub external HTTP/TCP clients, or register an expected DB port via IoBoundarySpec.Builder.dbPorts(...).",
+                "Mock or stub external HTTP/TCP clients, or register an expected DB port via NetworkPolicy.trackedPorts.",
             ViolationRule.FORBID_DNS_LOOKUP to
                 "Use numeric IP literals (e.g. 127.0.0.1) or pre-resolved endpoints instead of hostname lookups inside this scope.",
             ViolationRule.FORBID_DISK_IO to
@@ -278,12 +277,7 @@ internal object ViolationDiagnostics {
         return "${sanitized.text}$suffix"
     }
 
-    fun describeBarrierMatcher(matcher: SyscallMatcher): String =
-        if (matcher is DiagnosticSyscallMatcher) {
-            matcher.describeForDiagnostics()
-        } else {
-            "custom SyscallMatcher (${matcher.javaClass.name})"
-        }
+    fun describeBarrierMatcher(matcher: SyscallMatcher): String = matcher.describeForDiagnostics()
 
     fun describeBarrierRelease(barrier: SyscallBarrier): String =
         when (barrier.releaseOrder) {
@@ -473,7 +467,7 @@ internal object ViolationDiagnostics {
                     .append("Diagnosis: TLS application-data ciphertext (0x17 0x03) was observed on matching sockets, ")
                     .append("preventing plaintext payload matching.\n")
                 sb
-                    .append("Hint: Switch to SyscallMatchers.socketWriteFromStack(port, classNamePrefix, methodName) ")
+                    .append("Hint: Switch to SyscallMatcher.on(SyscallTarget.SocketWrite(port), StackFrameFilter.Matching.of(...)) ")
                     .append("for protocol-agnostic TLS/binary matching, and verify connection pool capacity >= ")
                     .append(expected)
                     .append(".\n")
@@ -514,7 +508,7 @@ internal object ViolationDiagnostics {
                     .append(" write(s) on the target socket/filter, but none matched the predicate ")
                     .append("(possible binary/encoding mismatch or wrong class/method prefix).\n")
                 sb
-                    .append("Hint: Inspect the near-miss preview/origin above, consider SyscallMatchers.socketWriteFromStack(...) ")
+                    .append("Hint: Inspect the near-miss preview/origin above, consider SyscallMatcher.on(SyscallTarget.SocketWrite(...), ...) ")
                     .append("for binary or encoded protocols, and verify connection pool capacity >= ")
                     .append(expected)
                     .append(".\n")

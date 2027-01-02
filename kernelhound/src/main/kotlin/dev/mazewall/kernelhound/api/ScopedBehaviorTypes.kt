@@ -104,18 +104,6 @@ public class ScopeOptions private constructor(
     }
 }
 
-/** Kernel socket identity pair preventing FD-number recycling collisions across scope boundaries. */
-public class SocketIdentity internal constructor(
-    public val soCookie: Long,
-    public val inode: Long,
-) {
-    override fun equals(other: Any?): Boolean = this === other || (other is SocketIdentity && soCookie == other.soCookie && inode == other.inode)
-
-    override fun hashCode(): Int = Objects.hash(soCookie, inode)
-
-    override fun toString(): String = "SocketIdentity(soCookie=$soCookie, inode=$inode)"
-}
-
 /** Diagnostic-only attribution for observed TCP egress (never suppresses writes by thread name). */
 public sealed interface CallAttribution {
     public class JfrStackTrace internal constructor(

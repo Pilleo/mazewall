@@ -285,9 +285,10 @@ class AllowedWritePathGuardTest {
         val writeOnlySpec =
             IoBoundarySpec
                 .builder()
-                .forbidDiskWritesOnly(true)
-                .allowReadWritePathPrefixes(allowed)
-                .build()
+                .diskPolicy(
+                    dev.mazewall.kernelhound.api.DiskPolicy
+                    .ReadOnly(allowedWritePathPrefixes = allowed.toSet()),
+                ).build()
 
         val openEscape = obs(Syscall.OPENAT, leafEscape.toString(), openFlags = 0L)
         val violations = IoBoundaryEffectRules.evaluate(openEscape, emptyList(), writeLike = true, spec = writeOnlySpec)

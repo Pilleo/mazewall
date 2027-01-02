@@ -75,9 +75,13 @@ class NegativeSockFdCapabilityProbeTest {
                     val spec =
                         IoBoundarySpec
                             .builder()
-                            .forbidDatagramSockets(true)
-                            .forbidUnixDomainSockets(true)
-                            .captureStackTraces(false)
+                            .networkPolicy(
+                                dev.mazewall.kernelhound.api.NetworkPolicy
+                                    .builder()
+                                    .forbidDatagrams(true)
+                                    .forbidUnixSockets(true)
+                                    .build(),
+                            ).captureStackTraces(false)
                             .build()
                     val eval = IoBoundaryEvaluator(spec)
                     val probeCtx =

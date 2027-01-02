@@ -9,8 +9,11 @@ import dev.mazewall.ffi.memory.NativeArena
 import dev.mazewall.ffi.memory.TraceeMemoryReader
 import dev.mazewall.ffi.memory.writeInt
 import dev.mazewall.ffi.memory.writeLong
+import dev.mazewall.kernelhound.api.DescendantPolicy
+import dev.mazewall.kernelhound.api.DiskPolicy
 import dev.mazewall.kernelhound.api.FdKind
 import dev.mazewall.kernelhound.api.IoBoundarySpec
+import dev.mazewall.kernelhound.api.NetworkPolicy
 import dev.mazewall.kernelhound.api.ObservedFdMetadata
 import dev.mazewall.kernelhound.api.ViolationRule
 import dev.mazewall.kernelhound.internal.testing.ActiveTaskRegistry
@@ -65,12 +68,11 @@ class JvmEffectParityEvaluatorTest {
             IoBoundarySpec
                 .builder()
                 .scopeName("disk-writes-only")
-                .forbidDiskWritesOnly(true)
-                .allowFileBackedMmap(true)
-                .allowReadOnlyPathPrefixes("/opt/ro")
-                .build()
-        assertTrue(spec.forbidDiskWritesOnly)
-        assertFalse(spec.forbidDiskIo)
+                .diskPolicy(
+                    DiskPolicy
+                    .ReadOnly(allowFileBackedMmap = true),
+                ).build()
+        assertTrue(spec.diskPolicy is DiskPolicy.ReadOnly)
 
         val appFile = ObservedFdMetadata(4, FdKind.REGULAR_FILE_APP, false, "/data/file.bin", null, 0L, 1L, 40L)
         val tmpFile = ObservedFdMetadata(5, FdKind.REGULAR_FILE_TEMP, false, "/tmp/out.bin", null, 0L, 1L, 50L)
@@ -170,7 +172,12 @@ class JvmEffectParityEvaluatorTest {
         assertEquals(3, mmapEval.violations().count { it.rule == ViolationRule.FORBID_DISK_WRITE })
 
         // Default allowFileBackedMmap = false is NOT weakened by forbidDiskWritesOnly = true.
-        val strictMmapSpec = IoBoundarySpec.builder().forbidDiskWritesOnly(true).build()
+        val strictMmapSpec = IoBoundarySpec
+            .builder()
+            .diskPolicy(
+                DiskPolicy
+            .ReadOnly(),
+            ).build()
         val strictMmapEval = IoBoundaryEvaluator(strictMmapSpec)
         strictMmapEval.evaluateSyscall(
             obs(Syscall.MMAP, corr, fdMeta = appFile, path = "/data/read.bin", mmapFlags = MAP_PRIVATE, mmapProt = PROT_READ),
@@ -180,7 +187,7 @@ class JvmEffectParityEvaluatorTest {
 
     @Test
     fun `forbidProcessExec traps EXECVE and EXECVEAT and ignores when disabled`() {
-        val enabledSpec = IoBoundarySpec.builder().forbidProcessExec(true).build()
+        val enabledSpec = IoBoundarySpec.builder().descendantPolicy(DescendantPolicy.ForbidExec).build()
         val disabledSpec = IoBoundarySpec.builder().build()
         val corr = correlation()
 
@@ -261,7 +268,12 @@ class JvmEffectParityEvaluatorTest {
             assertEquals(1, missingDirLeaks.size)
             assertTrue(missingDirLeaks[0].detail.contains("fail-closed"))
 
-            val spec = IoBoundarySpec.builder().forbidLeakedExecFds(true).build()
+            val spec = IoBoundarySpec
+                .builder()
+                .descendantPolicy(
+                    DescendantPolicy
+                .InspectDescendants(forbidLeakedExecFds = true),
+                ).build()
             val eval = IoBoundaryEvaluator(spec)
             eval.evaluateSyscall(obs(Syscall.EXECVE, correlation(), path = "/bin/true", execFdLeaks = leaks))
             assertEquals(2, eval.violations().count { it.rule == ViolationRule.LEAKED_NON_CLOEXEC_FD_AT_EXEC })
@@ -281,9 +293,11 @@ class JvmEffectParityEvaluatorTest {
         val spec =
             IoBoundarySpec
                 .builder()
-                .dbUnixPrefixes(listOf("/run/postgresql/"))
-                .forbidUnixDomainSockets(true)
-                .build()
+                .networkPolicy(
+                    NetworkPolicy.Restricted(trackedUnixPrefixes = setOf("/run/postgresql/"), forbidUnixSockets = true),
+                ).networkPolicy(
+                    NetworkPolicy.Restricted(forbidUnixSockets = true),
+                ).build()
         val corr = correlation()
         val unixDbMeta = ObservedFdMetadata(10, FdKind.DB_SOCKET, true, "/run/postgresql/.s.PGSQL.5432", NetworkEndpoint("unix:/run/postgresql/.s.PGSQL.5432", null), 10L, 1L, 10L)
         val unixAppMeta = ObservedFdMetadata(11, FdKind.EXTERNAL_NETWORK_SOCKET, true, "/tmp/ipc.sock", NetworkEndpoint("unix:/tmp/ipc.sock", null), 11L, 1L, 11L)
@@ -319,9 +333,9 @@ class JvmEffectParityEvaluatorTest {
         val spec =
             IoBoundarySpec
                 .builder()
-                .forbidBindListen(true)
-                .forbidAccept(true)
-                .build()
+                .networkPolicy(
+                    NetworkPolicy.Restricted(forbidBindListen = true, forbidAccept = true),
+                ).build()
         val corr = correlation()
         val inetMeta = ObservedFdMetadata(10, FdKind.EXTERNAL_NETWORK_SOCKET, true, null, NetworkEndpoint("127.0.0.1", 0), 10L, 1L, 10L)
         val inet6Meta = ObservedFdMetadata(11, FdKind.EXTERNAL_NETWORK_SOCKET, true, null, NetworkEndpoint("::1", 0), 11L, 1L, 11L)
@@ -346,7 +360,11 @@ class JvmEffectParityEvaluatorTest {
 
     @Test
     fun `forbidDatagramSockets catches SOCK_DGRAM inet sends and fails closed on unknown SO_TYPE while allowing TCP and AF_UNIX`() {
-        val spec = IoBoundarySpec.builder().forbidDatagramSockets(true).build()
+        val spec = IoBoundarySpec
+            .builder()
+            .networkPolicy(
+                NetworkPolicy.Restricted(forbidDatagrams = true),
+            ).build()
         val corr = correlation()
         val tcpMeta = ObservedFdMetadata(10, FdKind.EXTERNAL_NETWORK_SOCKET, true, null, NetworkEndpoint("127.0.0.1", 8080), 10L, 1L, 10L)
         val udpMeta = ObservedFdMetadata(11, FdKind.EXTERNAL_NETWORK_SOCKET, true, null, NetworkEndpoint("127.0.0.1", 9000), 11L, 1L, 11L)
@@ -548,7 +566,7 @@ class JvmEffectParityEvaluatorTest {
             ActiveTaskRegistry.openScope().use { scope ->
                 val spec = IoBoundarySpec
                     .builder()
-                    .forbidProcessExec(true)
+                    .descendantPolicy(DescendantPolicy.ForbidExec)
                     .captureStackTraces(false)
                     .build()
                 val eval = IoBoundaryEvaluator(spec)
@@ -561,8 +579,10 @@ class JvmEffectParityEvaluatorTest {
                 val leakedOnlySpec =
                     IoBoundarySpec
                         .builder()
-                        .forbidLeakedExecFds(true)
-                        .captureStackTraces(false)
+                        .descendantPolicy(
+                            DescendantPolicy
+                            .InspectDescendants(forbidLeakedExecFds = true),
+                        ).captureStackTraces(false)
                         .build()
                 val leakedEval = IoBoundaryEvaluator(leakedOnlySpec)
                 IoBoundaryEvaluator.inspectAndEvaluate(ctx, scope.scopeId, FdClassifierConfig(), leakedEval, leakedOnlySpec, startNanos, afterClose = false)
@@ -658,10 +678,9 @@ class JvmEffectParityEvaluatorTest {
         val spec =
             IoBoundarySpec
                 .builder()
-                .forbidUnixDomainSockets(true)
-                .forbidBindListen(true)
-                .forbidDatagramSockets(true)
-                .build()
+                .networkPolicy(
+                    NetworkPolicy.Restricted(forbidUnixSockets = true, forbidBindListen = true, forbidDatagrams = true),
+                ).build()
         val corr = correlation()
         val netlinkMeta = ObservedFdMetadata(10, FdKind.EXTERNAL_NETWORK_SOCKET, true, null, NetworkEndpoint("netlink:", null), 10L, 1L, 10L)
         val inetMeta = ObservedFdMetadata(11, FdKind.EXTERNAL_NETWORK_SOCKET, true, null, NetworkEndpoint("127.0.0.1", 8080), 11L, 1L, 11L)
@@ -802,13 +821,14 @@ class JvmEffectParityEvaluatorTest {
         val leakedOnlySpec =
             IoBoundarySpec
                 .builder()
-                .forbidLeakedExecFds(true)
-                .build()
+                .descendantPolicy(
+                    DescendantPolicy
+                    .InspectDescendants(forbidLeakedExecFds = true),
+                ).build()
         val execAndLeakSpec =
             IoBoundarySpec
                 .builder()
-                .forbidProcessExec(true)
-                .forbidLeakedExecFds(true)
+                .descendantPolicy(DescendantPolicy.ForbidExec)
                 .build()
         val corr = correlation()
         val dummyDesc = DescendantProcessRecord(selfTid, 1, 100L, helperPath, "jspawnhelper", emptyList())
@@ -959,30 +979,6 @@ class JvmEffectParityEvaluatorTest {
                         IoEffectMeta(sockDomain, sockType, sockaddrFamily, socketpairDomain = socketpairDomain, socketpairType = socketpairType, execFdLeaks = execFdLeaks),
                 ),
         )
-
-    @Test
-    fun `forbidNativeLibraryLoads flags exec file-backed mmap and allowIoUring exempts ring mmap`() {
-        val corr = correlation()
-        val libEval = IoBoundaryEvaluator(IoBoundarySpec.builder().forbidNativeLibraryLoads(true).build())
-        val bad = listOf("/home/u/.cache/JNA/temp/jna1.tmp", "/tmp/ffi1 (deleted)", "/memfd:p (deleted)", "rel.tmp", null, "$javaHome/../tmp/x.tmp")
-        bad.forEach { libEval.evaluateSyscall(obs(Syscall.MMAP, corr, path = it, mmapFlags = MAP_PRIVATE, mmapProt = PROT_READ or PROT_EXEC)) }
-        listOf("$javaHome/lib/libnio.so" to MAP_PRIVATE, "/tmp/jit" to (MAP_PRIVATE or MAP_ANONYMOUS)).forEach { (p, f) ->
-            libEval.evaluateSyscall(obs(Syscall.MMAP, corr, path = p, mmapFlags = f, mmapProt = PROT_READ or PROT_EXEC))
-        }
-        assertEquals(bad.size, libEval.violations().count { it.rule == ViolationRule.FORBID_NATIVE_LIBRARY_LOAD })
-        val ring = ObservedFdMetadata(20, FdKind.OTHER, false, "anon_inode:[io_uring]", null, 0L, 1L, 20L)
-        val allowSpec =
-            IoBoundarySpec
-                .builder()
-                .forbidDiskWritesOnly(true)
-                .allowIoUring(true)
-                .build()
-        val allowEval = IoBoundaryEvaluator(allowSpec)
-        val denyEval = IoBoundaryEvaluator(IoBoundarySpec.builder().forbidDiskWritesOnly(true).build())
-        listOf(allowEval, denyEval).forEach { it.evaluateSyscall(obs(Syscall.MMAP, corr, fdMeta = ring, mmapFlags = MAP_SHARED, mmapProt = PROT_READ or PROT_WRITE)) }
-        assertTrue(allowEval.violations().isEmpty(), "Expected clean ring mmap: ${allowEval.violations()}")
-        assertEquals(listOf(ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP), denyEval.violations().map { it.rule })
-    }
 
     private companion object {
         private const val MAP_SHARED = 0x1

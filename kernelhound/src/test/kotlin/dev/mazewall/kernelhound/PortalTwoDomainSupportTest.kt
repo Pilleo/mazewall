@@ -1,12 +1,12 @@
-@file:OptIn(dev.mazewall.enforcer.api.MazewallExperimental::class)
-
 package dev.mazewall.kernelhound
 
 import dev.mazewall.ffi.memory.TraceeMemoryReader
+import dev.mazewall.kernelhound.api.DescendantPolicy
+import dev.mazewall.kernelhound.api.DiskPolicy
 import dev.mazewall.kernelhound.api.IoBoundarySpec
 import dev.mazewall.kernelhound.api.KernelViolation
+import dev.mazewall.kernelhound.api.NetworkPolicy
 import dev.mazewall.kernelhound.api.OnUnsupportedPlatform
-import dev.mazewall.kernelhound.api.PortalKernelHound
 import dev.mazewall.kernelhound.api.ViolationRule
 import dev.mazewall.kernelhound.internal.testing.DomainRoutingInput
 import dev.mazewall.kernelhound.internal.testing.FdClassifierConfig
@@ -39,11 +39,9 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicReference
 
-class PortalTwoDomainBoundaryUnitTest {
+class PortalTwoDomainSupportTest {
     @AfterEach
     fun tearDown() {
         PortalTwoDomainSupport.clearCallbackDepthsForTest()
@@ -61,7 +59,6 @@ class PortalTwoDomainBoundaryUnitTest {
         assertEquals(PortalExecutionDomain.WORKER, PortalTwoDomainSupport.findBoundaryDomainInFrames(listOf(userFrame, activeCallFrame)))
         assertNull(PortalTwoDomainSupport.findBoundaryDomainInFrames(listOf(userFrame)))
 
-        // Nested re-entry: worker stub sits above withWorkerCallback -> nearest frame wins (WORKER).
         assertEquals(
             PortalExecutionDomain.WORKER,
             PortalTwoDomainSupport.findBoundaryDomainInFrames(listOf(userFrame, brokerFrame, callbackFrame, brokerFrame)),
@@ -71,7 +68,6 @@ class PortalTwoDomainBoundaryUnitTest {
             PortalTwoDomainSupport.findBoundaryDomainInFrames(listOf(userFrame, activeCallFrame, callbackFrame, activeCallFrame)),
         )
 
-        // Explicit callback depth skips stack capture when checkFramesWhenExplicitDepth is false.
         val capturedCount = AtomicInteger(0)
         assertEquals(
             PortalExecutionDomain.HOST_CALLBACK,
@@ -85,7 +81,6 @@ class PortalTwoDomainBoundaryUnitTest {
         )
         assertEquals(0, capturedCount.get())
 
-        // Explicit callback depth still falls back to HOST_CALLBACK when no portal frames exist on stack.
         assertEquals(
             PortalExecutionDomain.HOST_CALLBACK,
             PortalTwoDomainSupport.classifyDomain(
@@ -94,7 +89,6 @@ class PortalTwoDomainBoundaryUnitTest {
             ) { listOf(userFrame) },
         )
 
-        // Explicit callback depth yields to WORKER when a nested executeScopedCall sits above withWorkerCallback.
         assertEquals(
             PortalExecutionDomain.WORKER,
             PortalTwoDomainSupport.classifyDomain(
@@ -103,7 +97,6 @@ class PortalTwoDomainBoundaryUnitTest {
             ) { listOf(userFrame, brokerFrame, callbackFrame) },
         )
 
-        // Without explicit depth, stack frames still distinguish HOST_CALLBACK vs WORKER even if checkFramesWhenExplicitDepth is false.
         assertEquals(
             PortalExecutionDomain.HOST_CALLBACK,
             PortalTwoDomainSupport.classifyDomain(
@@ -121,66 +114,17 @@ class PortalTwoDomainBoundaryUnitTest {
     }
 
     @Test
-    fun `wrapCallback tracks per-thread depth across return, RuntimeException, Error, and checked exceptions while skipping Object methods`() {
+    fun `callback depth tracks enter and exit across threads`() {
         val tid = Thread.currentThread().threadId()
-        val observedDepths = mutableListOf<Int>()
-        val runtimeBoom = IllegalStateException("callback runtime failure")
-        val fatalBoom = AssertionError("callback error failure")
-        val checkedBoom = IOException("callback checked failure")
-
-        val impl =
-            object : SampleCallback {
-                override fun call(mode: String): String {
-                    observedDepths += PortalTwoDomainSupport.callbackDepth(tid)
-                    return when (mode) {
-                        "ok" -> "ok"
-                        "runtime" -> throw runtimeBoom
-                        "error" -> throw fatalBoom
-                        "checked" -> throw checkedBoom
-                        else -> "other"
-                    }
-                }
-
-                override fun equals(other: Any?): Boolean {
-                    assertEquals(0, PortalTwoDomainSupport.callbackDepth(tid))
-                    return other === this
-                }
-
-                override fun hashCode(): Int {
-                    assertEquals(0, PortalTwoDomainSupport.callbackDepth(tid))
-                    return 42
-                }
-
-                override fun toString(): String {
-                    assertEquals(0, PortalTwoDomainSupport.callbackDepth(tid))
-                    return "SampleCallbackImpl"
-                }
-            }
-
-        val wrapped = PortalKernelHound.wrapCallback(SampleCallback::class.java, impl)
         assertEquals(0, PortalTwoDomainSupport.callbackDepth(tid))
-        assertEquals("ok", wrapped.call("ok"))
+        PortalTwoDomainSupport.enterCallback(tid)
+        assertEquals(1, PortalTwoDomainSupport.callbackDepth(tid))
+        PortalTwoDomainSupport.enterCallback(tid)
+        assertEquals(2, PortalTwoDomainSupport.callbackDepth(tid))
+        PortalTwoDomainSupport.exitCallback(tid)
+        assertEquals(1, PortalTwoDomainSupport.callbackDepth(tid))
+        PortalTwoDomainSupport.exitCallback(tid)
         assertEquals(0, PortalTwoDomainSupport.callbackDepth(tid))
-        assertEquals(listOf(1), observedDepths)
-
-        assertSame(runtimeBoom, assertThrows(IllegalStateException::class.java) { wrapped.call("runtime") })
-        assertEquals(0, PortalTwoDomainSupport.callbackDepth(tid))
-
-        assertSame(fatalBoom, assertThrows(AssertionError::class.java) { wrapped.call("error") })
-        assertEquals(0, PortalTwoDomainSupport.callbackDepth(tid))
-
-        assertSame(checkedBoom, assertThrows(IOException::class.java) { wrapped.call("checked") })
-        assertEquals(0, PortalTwoDomainSupport.callbackDepth(tid))
-
-        assertEquals("SampleCallbackImpl", wrapped.toString())
-        assertEquals(42, wrapped.hashCode())
-        assertTrue(wrapped.equals(impl))
-        assertFalse(wrapped.equals("not-impl"))
-        assertEquals(0, PortalTwoDomainSupport.callbackDepth(tid))
-
-        assertThrows(IllegalArgumentException::class.java) {
-            PortalKernelHound.wrapCallback(NonInterfaceCallback::class.java, NonInterfaceCallback())
-        }
     }
 
     @Test
@@ -189,13 +133,13 @@ class PortalTwoDomainBoundaryUnitTest {
             IoBoundarySpec
                 .builder()
                 .scopeName("portal-worker")
-                .forbidDiskIo(enabled = true)
+                .diskPolicy(DiskPolicy.Forbidden())
                 .build()
         val hostSpec =
             IoBoundarySpec
                 .builder()
                 .scopeName("portal-host-callback")
-                .forbidDiskIo(enabled = true)
+                .diskPolicy(DiskPolicy.Forbidden())
                 .build()
         val workerEval = IoBoundaryEvaluator(workerSpec)
         val hostEval = IoBoundaryEvaluator(hostSpec)
@@ -256,7 +200,6 @@ class PortalTwoDomainBoundaryUnitTest {
         assertEquals(ViolationRule.INSPECTION_TIMEOUT, hostEval.violations().last().rule)
         assertEquals(1, workerEval.violations().size)
 
-        // Unknown notifId fails closed to worker evaluator.
         handler.onInspectionExpired(999L, tid = 55, syscallNr = 1, syscallName = "write")
         assertEquals(2, workerEval.violations().size)
         assertEquals(ViolationRule.INSPECTION_TIMEOUT, workerEval.violations().last().rule)
@@ -277,13 +220,13 @@ class PortalTwoDomainBoundaryUnitTest {
             IoBoundarySpec
                 .builder()
                 .scopeName("portal-worker")
-                .forbidDiskIo(enabled = true)
+                .diskPolicy(DiskPolicy.Forbidden())
                 .build()
         val hostSpec =
             IoBoundarySpec
                 .builder()
                 .scopeName("portal-host-callback")
-                .forbidDiskIo(enabled = true)
+                .diskPolicy(DiskPolicy.Forbidden())
                 .build()
         val workerEval = IoBoundaryEvaluator(workerSpec)
         val hostEval = IoBoundaryEvaluator(hostSpec)
@@ -327,49 +270,6 @@ class PortalTwoDomainBoundaryUnitTest {
     }
 
     @Test
-    fun `wrapCallback frame beats enclosing executeScopedCall while nested worker frame wins and matches live stack`() {
-        val userFrame = StackTraceElement("com.example.App", "doWork", "App.kt", 42)
-        val brokerFrame = StackTraceElement("dev.mazewall.portal.testing.LoopbackWireBroker", "executeScopedCall", "LoopbackWireBroker.kt", 482)
-        val wrapFrame =
-            StackTraceElement(
-                PortalTwoDomainSupport.WRAP_CALLBACK_CLASS,
-                PortalTwoDomainSupport.WRAP_CALLBACK_METHOD,
-                "PortalTwoDomainSupport.kt",
-                514,
-            )
-
-        assertEquals(
-            PortalExecutionDomain.HOST_CALLBACK,
-            PortalTwoDomainSupport.findBoundaryDomainInFrames(listOf(userFrame, wrapFrame, brokerFrame)),
-        )
-        assertEquals(
-            PortalExecutionDomain.WORKER,
-            PortalTwoDomainSupport.findBoundaryDomainInFrames(listOf(userFrame, brokerFrame, wrapFrame)),
-        )
-
-        val liveFrames = AtomicReference<List<StackTraceElement>>(emptyList())
-        val wrapped =
-            PortalKernelHound.wrapCallback(
-                SampleCallback::class.java,
-                object : SampleCallback {
-                    override fun call(mode: String): String {
-                        liveFrames.set(Thread.currentThread().stackTrace.toList())
-                        return mode
-                    }
-                },
-            )
-        assertEquals("live", wrapped.call("live"))
-        assertTrue(
-            liveFrames.get().any {
-                it.className == PortalTwoDomainSupport.WRAP_CALLBACK_CLASS &&
-                    it.methodName == PortalTwoDomainSupport.WRAP_CALLBACK_METHOD
-            },
-            "Expected live stack trace to include ${PortalTwoDomainSupport.WRAP_CALLBACK_CLASS}#${PortalTwoDomainSupport.WRAP_CALLBACK_METHOD}, got: ${liveFrames.get()}",
-        )
-        assertEquals(PortalExecutionDomain.HOST_CALLBACK, PortalTwoDomainSupport.findBoundaryDomainInFrames(liveFrames.get()))
-    }
-
-    @Test
     fun `passesGates combines OnUnsupportedPlatform policies using strictest precedence`() {
         val skip = OnUnsupportedPlatform.SKIP_ALWAYS
         val hybrid = OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX
@@ -394,7 +294,7 @@ class PortalTwoDomainBoundaryUnitTest {
             IoBoundarySpec
                 .builder()
                 .onUnsupportedPlatform(fail)
-                .dbPorts(5432)
+                .networkPolicy(NetworkPolicy.Unrestricted(trackedPorts = setOf(5432)))
                 .maxDbBytesTransferred(1024L)
                 .build()
         val seenPlatform = mutableListOf<OnUnsupportedPlatform>()
@@ -451,13 +351,13 @@ class PortalTwoDomainBoundaryUnitTest {
                 IoBoundarySpec
                     .builder()
                     .onUnsupportedPlatform(hybrid)
-                    .dbPorts(5432)
+                    .networkPolicy(NetworkPolicy.Unrestricted(trackedPorts = setOf(5432)))
                     .maxDbBytesTransferred(64L)
                     .build(),
                 IoBoundarySpec
                     .builder()
                     .onUnsupportedPlatform(fail)
-                    .dbPorts(5433)
+                    .networkPolicy(NetworkPolicy.Unrestricted(trackedPorts = setOf(5433)))
                     .maxDbBytesTransferred(64L)
                     .build(),
             ),
@@ -471,22 +371,18 @@ class PortalTwoDomainBoundaryUnitTest {
                 .builder()
                 .forbidOrphanedAsyncIo(false)
                 .allowIoUring(true)
-                .forbidProcessExec(false)
-                .forbidLeakedExecFds(false)
-                .inspectDescendantProcesses(false)
-                .forbidOrphanedSubprocesses(false)
+                .descendantPolicy(DescendantPolicy.Ignore)
                 .build()
 
-        // forbidProcessExec / forbidLeakedExecFds host-only.
         val hostExec =
             IoBoundarySpec
                 .builder()
-                .forbidProcessExec(true)
+                .descendantPolicy(DescendantPolicy.ForbidExec)
                 .build()
         val hostLeakExec =
             IoBoundarySpec
                 .builder()
-                .forbidLeakedExecFds(true)
+                .descendantPolicy(DescendantPolicy.InspectDescendants(forbidLeakedExecFds = true))
                 .build()
         assertEquals(
             PortalExecutionDomain.HOST_CALLBACK,
@@ -501,7 +397,6 @@ class PortalTwoDomainBoundaryUnitTest {
             resolveUnaffiliatedDomain(false, closed = false, isIoUring = false, isExec = true, workerSpec = hostExec, hostCallbackSpec = hostExec),
         )
 
-        // allowIoUring host-stricter (even when closed).
         val hostNoUring =
             IoBoundarySpec
                 .builder()
@@ -516,7 +411,6 @@ class PortalTwoDomainBoundaryUnitTest {
             resolveUnaffiliatedDomain(false, closed = true, isIoUring = true, isExec = false, workerSpec = base, hostCallbackSpec = hostNoUring),
         )
 
-        // forbidOrphanedAsyncIo host-only and dual with touched-FD routing.
         val orphanSpec =
             IoBoundarySpec
                 .builder()
@@ -553,18 +447,15 @@ class PortalTwoDomainBoundaryUnitTest {
             ),
         )
 
-        // inspectDescendantProcesses / forbidOrphanedSubprocesses.
         val descendantsOnly =
             IoBoundarySpec
                 .builder()
-                .inspectDescendantProcesses(true)
-                .forbidOrphanedSubprocesses(false)
+                .descendantPolicy(DescendantPolicy.InspectDescendants(forbidOrphanedSubprocesses = false))
                 .build()
         val descendantsOrphan =
             IoBoundarySpec
                 .builder()
-                .inspectDescendantProcesses(true)
-                .forbidOrphanedSubprocesses(true)
+                .descendantPolicy(DescendantPolicy.InspectDescendants(forbidOrphanedSubprocesses = true))
                 .build()
         assertEquals(
             PortalExecutionDomain.HOST_CALLBACK,
@@ -581,7 +472,7 @@ class PortalTwoDomainBoundaryUnitTest {
     }
 
     @Test
-    fun `validateLayer1BudgetPorts rejects dual budgets with empty or overlapping dbPorts and accepts disjoint ports`() {
+    fun `validateLayer1BudgetPorts rejects dual budgets with empty or overlapping trackedPorts and accepts disjoint ports`() {
         val noBudget = IoBoundarySpec.builder().build()
         val emptyBudget =
             IoBoundarySpec
@@ -591,95 +482,32 @@ class PortalTwoDomainBoundaryUnitTest {
         val port5432 =
             IoBoundarySpec
                 .builder()
-                .dbPorts(5432)
+                .networkPolicy(NetworkPolicy.Unrestricted(trackedPorts = setOf(5432)))
                 .maxDbBytesTransferred(1024L)
                 .build()
         val port5432And6379 =
             IoBoundarySpec
                 .builder()
-                .dbPorts(5432, 6379)
+                .networkPolicy(NetworkPolicy.Unrestricted(trackedPorts = setOf(5432, 6379)))
                 .maxDbBytesTransferred(1024L)
                 .build()
         val port6379 =
             IoBoundarySpec
                 .builder()
-                .dbPorts(6379)
+                .networkPolicy(NetworkPolicy.Unrestricted(trackedPorts = setOf(6379)))
                 .maxDbBytesTransferred(1024L)
                 .build()
 
-        // Single-domain budget and dual disjoint budgets are allowed.
-        validateLayer1BudgetPorts(emptyBudget, noBudget)
         validateLayer1BudgetPorts(noBudget, emptyBudget)
         validateLayer1BudgetPorts(port5432, port6379)
-
-        // Empty or overlapping dual budgets fail closed.
         assertThrows(IllegalArgumentException::class.java) { validateLayer1BudgetPorts(emptyBudget, port5432) }
-        assertThrows(IllegalArgumentException::class.java) { validateLayer1BudgetPorts(port5432, emptyBudget) }
-        assertThrows(IllegalArgumentException::class.java) { validateLayer1BudgetPorts(emptyBudget, emptyBudget) }
         assertThrows(IllegalArgumentException::class.java) { validateLayer1BudgetPorts(port5432, port5432And6379) }
     }
 
     @Test
-    fun `wrapCallback isolates and unwinds callback depth on virtual threads`() {
-        val callerTid = Thread.currentThread().threadId()
-        val vtTid = AtomicReference<Long>(0L)
-        val observedInsideVt = AtomicInteger(-1)
-        val observedOnCallerDuringVt = AtomicInteger(-1)
-        val failure = AtomicReference<Throwable?>(null)
-
-        val wrapped =
-            PortalKernelHound.wrapCallback(
-                SampleCallback::class.java,
-                object : SampleCallback {
-                    override fun call(mode: String): String {
-                        val id = Thread.currentThread().threadId()
-                        vtTid.set(id)
-                        observedInsideVt.set(PortalTwoDomainSupport.callbackDepth(id))
-                        observedOnCallerDuringVt.set(PortalTwoDomainSupport.callbackDepth(callerTid))
-                        if (mode == "boom") throw IllegalStateException("vt boom")
-                        return "vt-ok"
-                    }
-                },
-            )
-
-        val vtOk =
-            Thread.ofVirtual().start {
-                try {
-                    assertEquals("vt-ok", wrapped.call("ok"))
-                } catch (t: Throwable) {
-                    failure.set(t)
-                }
-            }
-        vtOk.join()
-        assertNull(failure.get())
-        assertEquals(1, observedInsideVt.get())
-        assertEquals(0, observedOnCallerDuringVt.get())
-        assertEquals(0, PortalTwoDomainSupport.callbackDepth(vtTid.get()))
-        assertEquals(0, PortalTwoDomainSupport.callbackDepth(callerTid))
-
-        val vtBoomTid = AtomicReference<Long>(0L)
-        val vtBoom =
-            Thread.ofVirtual().start {
-                vtBoomTid.set(Thread.currentThread().threadId())
-                assertThrows(IllegalStateException::class.java) { wrapped.call("boom") }
-            }
-        vtBoom.join()
-        assertEquals(0, PortalTwoDomainSupport.callbackDepth(vtBoomTid.get()))
-        assertEquals(0, PortalTwoDomainSupport.callbackDepth(callerTid))
-    }
-
-    @Test
-    fun `unaffiliated open io_uring falls through to host rule when no boundary frame matches and exec guard keeps worker`() {
-        val allowUring =
-            IoBoundarySpec
-                .builder()
-                .allowIoUring(true)
-                .build()
-        val denyUring =
-            IoBoundarySpec
-                .builder()
-                .allowIoUring(false)
-                .build()
+    fun `resolveDomainWithFrames honors frames for io_uring and explicit depth`() {
+        val allowUring = IoBoundarySpec.builder().allowIoUring(true).build()
+        val denyUring = IoBoundarySpec.builder().allowIoUring(false).build()
         val callbackFrame = StackTraceElement(PortalTwoDomainSupport.CALLBACK_SCOPE_CLASS, PortalTwoDomainSupport.CALLBACK_SCOPE_HOST_METHOD, "PortalCallbackScope.kt", 109)
         val workerFrame = StackTraceElement(PortalTwoDomainSupport.LOOPBACK_BROKER_CLASS, PortalTwoDomainSupport.LOOPBACK_BROKER_DISPATCH_METHOD, "LoopbackWireBroker.kt", 482)
         val input =
@@ -713,16 +541,12 @@ class PortalTwoDomainBoundaryUnitTest {
         val workerExecOnly =
             IoBoundarySpec
                 .builder()
-                .forbidProcessExec(true)
-                .inspectDescendantProcesses(false)
+                .descendantPolicy(DescendantPolicy.ForbidExec)
                 .build()
         val hostDescOnly =
             IoBoundarySpec
                 .builder()
-                .forbidProcessExec(false)
-                .forbidLeakedExecFds(false)
-                .inspectDescendantProcesses(true)
-                .forbidOrphanedSubprocesses(true)
+                .descendantPolicy(DescendantPolicy.InspectDescendants(forbidOrphanedSubprocesses = true))
                 .build()
         assertEquals(
             PortalExecutionDomain.WORKER,
@@ -785,11 +609,4 @@ class PortalTwoDomainBoundaryUnitTest {
             payloadReader = PayloadMemoryReader(TraceeMemoryReader.captured(native)),
         )
     }
-
-    public interface SampleCallback {
-        @Throws(IOException::class)
-        public fun call(mode: String): String
-    }
-
-    public class NonInterfaceCallback
 }

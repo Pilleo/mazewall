@@ -5,14 +5,18 @@ package demo
 
 import dev.mazewall.enforcer.api.MazewallExperimental
 import dev.mazewall.kernelhound.api.ContentionBudgetSpec
+import dev.mazewall.kernelhound.api.DiskPolicy
+import dev.mazewall.kernelhound.api.FaultErrno
 import dev.mazewall.kernelhound.api.FaultInjectionResult
 import dev.mazewall.kernelhound.api.IoBoundarySpec
-import dev.mazewall.kernelhound.api.KernelFaultErrno
-import dev.mazewall.kernelhound.api.MazewallAssertionError
-import dev.mazewall.kernelhound.api.NonBlockingSpec
-import dev.mazewall.kernelhound.api.SyscallFault
-import dev.mazewall.kernelhound.api.SyscallMatchers
 import dev.mazewall.kernelhound.api.KernelHound
+import dev.mazewall.kernelhound.api.MazewallAssertionError
+import dev.mazewall.kernelhound.api.NetworkPolicy
+import dev.mazewall.kernelhound.api.NonBlockingSpec
+import dev.mazewall.kernelhound.api.StackFrameFilter
+import dev.mazewall.kernelhound.api.SyscallFault
+import dev.mazewall.kernelhound.api.SyscallMatcher
+import dev.mazewall.kernelhound.api.SyscallTarget
 import dev.mazewall.kernelhound.api.ViolationRule
 import jdk.jfr.Recording
 import jdk.jfr.consumer.RecordingFile
@@ -501,8 +505,8 @@ private fun runZeroCopyAndMmapDemo(): ZeroCopyAndMmapResult {
             IoBoundarySpec
                 .builder()
                 .scopeName("demo-sendfile-guard")
-                .forbidExternalNetwork(true)
-                .forbidDiskIo(true)
+                .networkPolicy(NetworkPolicy.builder().forbidExternalTcp().build())
+                .diskPolicy(DiskPolicy.Forbidden())
                 .orphanWindow(Duration.ZERO)
                 .build()
         val sendfileErr = runSendfileAssertion(sendfileSpec, tempFile, loopback, drainServer.port, payloadSize)
@@ -583,15 +587,19 @@ private fun runAtomicEnospcDemo(): AtomicEnospcResult {
         val fault =
             SyscallFault
                 .builder()
-                .matcher(SyscallMatchers.fileWriteFromStack(TempWriter::class.java.name, "writeAndSync"))
-                .errno(KernelFaultErrno.ENOSPC)
+                .matcher(
+                    SyscallMatcher.on(
+                        SyscallTarget.FileWrite(),
+                        StackFrameFilter.Matching.of(TempWriter::class.java.name, "writeAndSync"),
+                    ),
+                ).errno(FaultErrno.Standard.ENOSPC)
                 .maxInjections(1)
                 .build()
         val ioSpec =
             IoBoundarySpec
                 .builder()
                 .scopeName("demo-atomic-enospc")
-                .forbidDiskIo(enabled = false)
+                .diskPolicy(DiskPolicy.Unrestricted())
                 .forbidFdLeaks(true)
                 .orphanWindow(Duration.ZERO)
                 .build()
@@ -698,7 +706,7 @@ private fun invokeWriteWithExpectedEnospc(
     check(result.value) { "Expected IOException from injected ENOSPC" }
     check(result.injected.size == 1) { "Expected 1 ENOSPC injection, got ${result.injected}" }
     val arrival = result.injected[0]
-    check(arrival.errno == KernelFaultErrno.ENOSPC.errno) { "Expected ENOSPC errno, got ${arrival.errno}" }
+    check(arrival.errno == FaultErrno.Standard.ENOSPC) { "Expected ENOSPC errno, got ${arrival.errno}" }
     check(arrival.syscallName in WRITE_OR_SYNC_SYSCALLS) {
         "Expected write/sync syscall (not openat), got ${arrival.syscallName}"
     }

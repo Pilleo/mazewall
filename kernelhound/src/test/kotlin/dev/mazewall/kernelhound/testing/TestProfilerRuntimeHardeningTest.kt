@@ -55,27 +55,12 @@ class TestProfilerRuntimeHardeningTest {
         val sbob = SbobAssertionError("sbob failure")
         val mazewall = MazewallAssertionError("checkout", emptyList(), message = null)
         val barrier = BarrierTimeoutException(arrivedParties = 0, expectedParties = 2, observedTlsCiphertext = false, message = "barrier timeout")
+        val bridge = dev.mazewall.kernelhound.api
+            .BridgeAssertionError("bridge failure")
 
-        assertEquals(listOf("sbob", "mazewall", "barrier"), listOf(sbob, mazewall, barrier).map(::classifyAssertionError))
+        assertEquals(listOf("sbob", "mazewall", "barrier", "bridge"), listOf(sbob, mazewall, barrier, bridge).map(::classifyAssertionError))
         assertNull(mazewall.message, "AssertionError(String, Throwable) must preserve null message instead of converting to \"null\"")
         assertNull(mazewall.cause)
-        val report =
-            dev.mazewall.sbob.core.SinkSiteReconciliationReport(
-                jarName = "sample.jar",
-                canonicalContentSha256 = "a".repeat(64),
-                primaryTotalCount = 0,
-                primaryObservedCount = 0,
-                primaryInferredOnlyCount = 0,
-                primaryUnexercisedCount = 0,
-                siteBindings = emptyList(),
-                unexercisedPrimarySites = emptyList(),
-                observations = emptyList(),
-                outOfModelEscapes = emptyList(),
-            )
-        val escapeErr = dev.mazewall.kernelhound.api
-            .SbobEscapeAssertionError("escape", report)
-        assertEquals(AssertionError::class.java, escapeErr.javaClass.superclass)
-        assertEquals(report, escapeErr.report)
     }
 
     @Test
@@ -453,6 +438,7 @@ class TestProfilerRuntimeHardeningTest {
             is MazewallAssertionError -> "mazewall"
             is BarrierTimeoutException -> "barrier"
             is FaultNotTriggeredException -> "fault"
+            is dev.mazewall.kernelhound.api.BridgeAssertionError -> "bridge"
         }
 
     private fun expiryRecordingHandler(

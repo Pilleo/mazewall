@@ -4,14 +4,13 @@ package dev.mazewall.kernelhound.testing
 
 import dev.mazewall.kernelhound.api.BarrierReleaseOrder
 import dev.mazewall.kernelhound.api.BarrierTimeoutException
-import dev.mazewall.kernelhound.api.DiagnosticSyscallMatcher
 import dev.mazewall.kernelhound.api.FdKind
 import dev.mazewall.kernelhound.api.ObservedFdMetadata
-import dev.mazewall.kernelhound.api.PathOpenSyscallMatcher
-import dev.mazewall.kernelhound.api.StackAwareSyscallMatcher
+import dev.mazewall.kernelhound.api.StackFrameFilter
 import dev.mazewall.kernelhound.api.SyscallBarrier
 import dev.mazewall.kernelhound.api.SyscallMatchContext
-import dev.mazewall.kernelhound.api.SyscallMatchers
+import dev.mazewall.kernelhound.api.SyscallMatcher
+import dev.mazewall.kernelhound.api.SyscallTarget
 import dev.mazewall.kernelhound.internal.testing.BarrierReleaseSink
 import dev.mazewall.kernelhound.internal.testing.PendingBarrierArrival
 import dev.mazewall.kernelhound.internal.testing.SyscallBarrierCoordinator
@@ -51,17 +50,14 @@ class BarrierControlAndConnectMatcherTest {
     }
 
     @Test
-    fun `connectFromStack and connectToPort are PathOpenSyscallMatchers inspected by barrier and fault coordinators`() {
-        val byStack = SyscallMatchers.connectFromStack("com.example.NetClient")
-        val byStackPort = SyscallMatchers.connectFromStack("com.example.NetClient", "dial", 5432)
-        val byPort = SyscallMatchers.connectToPort(5432)
+    fun `Connect targeted matchers are inspected by barrier and fault coordinators`() {
+        val byStack = SyscallMatcher.on(SyscallTarget.Connect(), StackFrameFilter.Matching.of("com.example.NetClient"))
+        val byStackPort = SyscallMatcher.on(SyscallTarget.Connect(5432), StackFrameFilter.Matching.of("com.example.NetClient", "dial"))
+        val byPort = SyscallMatcher.on(SyscallTarget.Connect(5432))
 
-        assertTrue(byStack is PathOpenSyscallMatcher)
-        assertTrue(byStack is StackAwareSyscallMatcher)
-        assertTrue(byStackPort is PathOpenSyscallMatcher)
-        assertTrue(byStackPort is StackAwareSyscallMatcher)
-        assertTrue(byPort is PathOpenSyscallMatcher)
-        assertFalse(byPort is StackAwareSyscallMatcher)
+        assertTrue(byStack.stackFilter is StackFrameFilter.Matching)
+        assertTrue(byStackPort.stackFilter is StackFrameFilter.Matching)
+        assertEquals(StackFrameFilter.AnyFrame, byPort.stackFilter)
 
         assertEquals(
             TestProfilerRuntime.RULE_BARRIER or TestProfilerRuntime.RULE_BARRIER_OPEN,
@@ -81,17 +77,14 @@ class BarrierControlAndConnectMatcherTest {
     }
 
     @Test
-    fun `connectFromStack and connectToPort validate inputs, match connect context, and format diagnostics`() {
-        assertThrows<IllegalArgumentException> { SyscallMatchers.connectFromStack("") }
-        assertThrows<IllegalArgumentException> { SyscallMatchers.connectFromStack("   ") }
-        assertThrows<IllegalArgumentException> { SyscallMatchers.connectFromStack("com.example", "") }
-        assertThrows<IllegalArgumentException> { SyscallMatchers.connectFromStack("com.example", " \t ") }
-        assertThrows<IllegalArgumentException> { SyscallMatchers.connectFromStack("com.example", port = -1) }
-        assertThrows<IllegalArgumentException> { SyscallMatchers.connectFromStack("com.example", port = 0) }
-        assertThrows<IllegalArgumentException> { SyscallMatchers.connectFromStack("com.example", port = 65_536) }
-        assertThrows<IllegalArgumentException> { SyscallMatchers.connectToPort(-1) }
-        assertThrows<IllegalArgumentException> { SyscallMatchers.connectToPort(0) }
-        assertThrows<IllegalArgumentException> { SyscallMatchers.connectToPort(65_536) }
+    fun `Connect targeted matchers validate inputs, match connect context, and format diagnostics`() {
+        assertThrows<IllegalArgumentException> { StackFrameFilter.Matching.of("") }
+        assertThrows<IllegalArgumentException> { StackFrameFilter.Matching.of("   ") }
+        assertThrows<IllegalArgumentException> { StackFrameFilter.Matching.of("com.example", "") }
+        assertThrows<IllegalArgumentException> { StackFrameFilter.Matching.of("com.example", " \t ") }
+        assertThrows<IllegalArgumentException> { SyscallTarget.Connect(port = -1) }
+        assertThrows<IllegalArgumentException> { SyscallTarget.Connect(port = 0) }
+        assertThrows<IllegalArgumentException> { SyscallTarget.Connect(port = 65_536) }
 
         val stack =
             listOf(
@@ -105,10 +98,10 @@ class BarrierControlAndConnectMatcherTest {
         val connect9999 = matchContext("connect", peer9999, stack)
         val write5432 = matchContext("write", peer5432, stack, isWriteLike = true)
 
-        val classOnly = SyscallMatchers.connectFromStack("com.example.NetClient")
-        val classMethodPort = SyscallMatchers.connectFromStack("com.example.NetClient", "dial", 5432)
-        val wrongMethod = SyscallMatchers.connectFromStack("com.example.NetClient", "close", 5432)
-        val portOnly = SyscallMatchers.connectToPort(5432)
+        val classOnly = SyscallMatcher.on(SyscallTarget.Connect(), StackFrameFilter.Matching.of("com.example.NetClient"))
+        val classMethodPort = SyscallMatcher.on(SyscallTarget.Connect(5432), StackFrameFilter.Matching.of("com.example.NetClient", "dial"))
+        val wrongMethod = SyscallMatcher.on(SyscallTarget.Connect(5432), StackFrameFilter.Matching.of("com.example.NetClient", "close"))
+        val portOnly = SyscallMatcher.on(SyscallTarget.Connect(5432))
 
         assertTrue(classOnly.matches(connect5432))
         assertTrue(classOnly.matches(connect9999))
@@ -120,18 +113,18 @@ class BarrierControlAndConnectMatcherTest {
         assertFalse(portOnly.matches(connect9999))
         assertFalse(portOnly.matches(write5432))
 
-        assertEquals(stack[1], (classMethodPort as StackAwareSyscallMatcher).findMatchingFrame(stack))
+        assertEquals(stack[1], classMethodPort.stackFilter.findMatchingFrame(stack))
         assertEquals(
-            "connectFromStack(classPrefix=\"com.example.NetClient\")",
-            (classOnly as DiagnosticSyscallMatcher).describeForDiagnostics(),
+            "Connect@stack(com.example.NetClient)",
+            classOnly.describeForDiagnostics(),
         )
         assertEquals(
-            "connectFromStack(port=5432, classPrefix=\"com.example.NetClient\", method=\"dial\")",
-            (classMethodPort as DiagnosticSyscallMatcher).describeForDiagnostics(),
+            "Connect(port=5432)@stack(com.example.NetClient#dial)",
+            classMethodPort.describeForDiagnostics(),
         )
         assertEquals(
-            "connectToPort(port=5432)",
-            (portOnly as DiagnosticSyscallMatcher).describeForDiagnostics(),
+            "Connect(port=5432)",
+            portOnly.describeForDiagnostics(),
         )
     }
 
@@ -144,7 +137,7 @@ class BarrierControlAndConnectMatcherTest {
                 .builder()
                 .parties(1)
                 .timeout(Duration.ofSeconds(2))
-                .matcher(SyscallMatchers.connectToPort(5432))
+                .matcher(SyscallMatcher.on(SyscallTarget.Connect(5432)))
                 .build()
         val coord = SyscallBarrierCoordinator(barrier, recordingSink(released, staggered), manualRelease = true)
         val control = coord.control()
@@ -208,7 +201,7 @@ class BarrierControlAndConnectMatcherTest {
                 .timeout(Duration.ofSeconds(2))
                 .releaseOrder(BarrierReleaseOrder.FIFO_STAGGERED)
                 .staggerDelay(Duration.ofMillis(15L))
-                .matcher(SyscallMatchers.connectToPort(5432))
+                .matcher(SyscallMatcher.on(SyscallTarget.Connect(5432)))
                 .build()
         val coord = SyscallBarrierCoordinator(barrier, recordingSink(released, staggered), manualRelease = true)
         val control = coord.control()
@@ -246,7 +239,7 @@ class BarrierControlAndConnectMatcherTest {
                 .builder()
                 .parties(1)
                 .timeout(Duration.ofSeconds(5))
-                .matcher(SyscallMatchers.connectToPort(5432))
+                .matcher(SyscallMatcher.on(SyscallTarget.Connect(5432)))
                 .build()
 
         // Normal block exit after awaitParties() without explicit release() drains cleanly with no exception.
@@ -289,7 +282,7 @@ class BarrierControlAndConnectMatcherTest {
                 .builder()
                 .parties(2)
                 .timeout(Duration.ofSeconds(5))
-                .matcher(SyscallMatchers.connectToPort(5432))
+                .matcher(SyscallMatcher.on(SyscallTarget.Connect(5432)))
                 .build()
         val partialCoord = SyscallBarrierCoordinator(twoPartyBarrier, recordingSink(partialReleased, CopyOnWriteArrayList()), manualRelease = true)
         assertTrue(partialCoord.onCandidateMatched(351L, observedTls = false))
@@ -346,9 +339,9 @@ class BarrierControlAndConnectMatcherTest {
     fun `isNearMissCandidate and recordNearMissIfApplicable capture Syscall CONNECT peer and stack origin`() {
         val peerMeta = ObservedFdMetadata(20, FdKind.EXTERNAL_NETWORK_SOCKET, false, null, NetworkEndpoint("127.0.0.1", 9999), 3L, 1L, 20L)
         val emptyMeta = ObservedFdMetadata(21, FdKind.OTHER, false, null, null, 0L, 0L, 21L)
-        val connectPort = SyscallMatchers.connectToPort(5432)
-        val connectStack = SyscallMatchers.connectFromStack("com.example.NetClient", port = 5432)
-        val writeOnly = SyscallMatchers.socketWriteToPort(5432)
+        val connectPort = SyscallMatcher.on(SyscallTarget.Connect(5432))
+        val connectStack = SyscallMatcher.on(SyscallTarget.Connect(5432), StackFrameFilter.Matching.of("com.example.NetClient"))
+        val writeOnly = SyscallMatcher.on(SyscallTarget.SocketWrite(5432))
 
         assertTrue(SyscallBarrierInspection.isNearMissCandidate(connectPort, isWriteIntent = false, fdMeta = peerMeta, path = null, syscall = Syscall.CONNECT))
         assertTrue(SyscallBarrierInspection.isNearMissCandidate(connectStack, isWriteIntent = false, fdMeta = peerMeta, path = null, syscall = Syscall.CONNECT))

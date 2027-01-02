@@ -3,18 +3,22 @@
 package dev.mazewall.kernelhound.dogfood
 
 import dev.mazewall.kernelhound.api.ContentionBudgetSpec
+import dev.mazewall.kernelhound.api.DescendantPolicy
+import dev.mazewall.kernelhound.api.DiskPolicy
+import dev.mazewall.kernelhound.api.FaultErrno
 import dev.mazewall.kernelhound.api.IoBoundarySpec
-import dev.mazewall.kernelhound.api.KernelFaultErrno
+import dev.mazewall.kernelhound.api.NetworkPolicy
 import dev.mazewall.kernelhound.api.NonBlockingSpec
-import dev.mazewall.kernelhound.api.PortalKernelHound
+import dev.mazewall.kernelhound.api.StackFrameFilter
 import dev.mazewall.kernelhound.api.SyscallBarrier
 import dev.mazewall.kernelhound.api.SyscallFault
-import dev.mazewall.kernelhound.api.SyscallMatchers
+import dev.mazewall.kernelhound.api.SyscallMatcher
+import dev.mazewall.kernelhound.api.SyscallTarget
+import dev.mazewall.kernelhound.api.ThreadLeakPolicy
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 
@@ -23,44 +27,36 @@ class MazewallSelfDogfoodSpecTest {
     fun `audit 1 X-Ray offline read-only spec forbids network, exec, native loads, writes, and FD leaks`() {
         val fixturePrefix = "/tmp/mazewall-dogfood-xray"
         val javaHome = Path.of(System.getProperty("java.home"))
-        val readOnlyPrefixes = listOf(fixturePrefix, javaHome.toAbsolutePath().normalize().toString(), javaHome.toRealPath().toString()).distinct()
+        val readOnlyPrefixes = setOf(fixturePrefix, javaHome.toAbsolutePath().normalize().toString(), javaHome.toRealPath().toString())
         val spec =
             IoBoundarySpec
                 .builder()
                 .scopeName("dogfood-sbob-xray-offline")
-                .forbidExternalNetwork(true)
-                .forbidDnsLookups(true)
-                .forbidDatagramSockets(true)
-                .forbidUnixDomainSockets(true)
-                .forbidBindListen(true)
-                .forbidAccept(true)
-                .forbidProcessExec(true)
-                .forbidNativeLibraryLoads(true)
-                .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
+                .networkPolicy(NetworkPolicy.denyAll())
+                .descendantPolicy(DescendantPolicy.ForbidExec)
+                .diskPolicy(
+                    DiskPolicy.Forbidden(
+                        allowedReadOnlyPathPrefixes = readOnlyPrefixes,
+                        ignoreClasspathJars = true,
+                        allowFileBackedMmap = false,
+                    ),
+                ).forbidNativeLibraryLoads(true)
                 .allowIoUring(false)
-                .allowFileBackedMmap(false)
                 .forbidFdLeaks(true)
-                .allowReadOnlyPathPrefixes(readOnlyPrefixes)
                 .orphanWindow(Duration.ZERO)
                 .build()
 
         assertEquals("dogfood-sbob-xray-offline", spec.scopeName)
-        assertTrue(spec.forbidExternalNetwork)
-        assertTrue(spec.forbidDnsLookups)
-        assertTrue(spec.forbidDatagramSockets)
-        assertTrue(spec.forbidUnixDomainSockets)
-        assertTrue(spec.forbidBindListen)
-        assertTrue(spec.forbidAccept)
-        assertTrue(spec.forbidProcessExec)
+        assertEquals(NetworkPolicy.denyAll(), spec.networkPolicy)
+        assertEquals(DescendantPolicy.ForbidExec, spec.descendantPolicy)
         assertTrue(spec.forbidNativeLibraryLoads)
-        assertFalse(spec.forbidDiskWritesOnly)
-        assertTrue(spec.forbidDiskIo)
-        assertTrue(spec.ignoreClasspathJars)
         assertFalse(spec.allowIoUring)
-        assertFalse(spec.allowFileBackedMmap)
         assertTrue(spec.forbidFdLeaks)
-        assertEquals(readOnlyPrefixes.toSet(), spec.allowedReadOnlyPathPrefixes)
-        assertTrue(spec.allowedReadWritePathPrefixes.isEmpty())
+        val disk = spec.diskPolicy as DiskPolicy.Forbidden
+        assertTrue(disk.ignoreClasspathJars)
+        assertFalse(disk.allowFileBackedMmap)
+        assertEquals(readOnlyPrefixes, disk.allowedReadOnlyPathPrefixes)
+        assertTrue(disk.allowedReadWritePathPrefixes.isEmpty())
         assertEquals(Duration.ZERO, spec.orphanWindow)
     }
 
@@ -70,28 +66,36 @@ class MazewallSelfDogfoodSpecTest {
             IoBoundarySpec
                 .builder()
                 .scopeName("dogfood-mazewall-process-deny-all")
-                .inspectDescendantProcesses(true)
-                .forbidOrphanedSubprocesses(true)
-                .forbidLeakedExecFds(true)
-                .forbidFdLeaks(true)
+                .descendantPolicy(
+                    DescendantPolicy.InspectDescendants(
+                        forbidOrphanedSubprocesses = true,
+                        forbidLeakedExecFds = true,
+                    ),
+                ).forbidFdLeaks(true)
                 .orphanWindow(Duration.ZERO)
                 .build()
         val socketPairSpec =
             IoBoundarySpec
                 .builder()
                 .scopeName("dogfood-mazewall-process-socket-pair")
-                .inspectDescendantProcesses(true)
-                .forbidOrphanedSubprocesses(true)
-                .forbidLeakedExecFds(false)
-                .forbidFdLeaks(true)
+                .descendantPolicy(
+                    DescendantPolicy.InspectDescendants(
+                        forbidOrphanedSubprocesses = true,
+                        forbidLeakedExecFds = false,
+                    ),
+                ).forbidFdLeaks(true)
                 .orphanWindow(Duration.ZERO)
                 .build()
-        val writeMatcher = SyscallMatchers.writeFromStack("dev.mazewall.kernelhound.dogfood.ProxyWriteHelper", "writePayload")
+        val writeMatcher =
+            SyscallMatcher.on(
+                SyscallTarget.AnyWrite(),
+                StackFrameFilter.Matching.of("dev.mazewall.kernelhound.dogfood.ProxyWriteHelper", "writePayload"),
+            )
         val epipeFault =
             SyscallFault
                 .builder()
                 .matcher(writeMatcher)
-                .errno(KernelFaultErrno.EPIPE)
+                .errno(FaultErrno.Standard.EPIPE)
                 .maxInjections(1)
                 .build()
         val midWriteBarrier =
@@ -102,61 +106,19 @@ class MazewallSelfDogfoodSpecTest {
                 .matcher(writeMatcher)
                 .build()
 
-        assertTrue(denyAllSpec.inspectDescendantProcesses)
-        assertTrue(denyAllSpec.forbidOrphanedSubprocesses)
-        assertTrue(denyAllSpec.forbidLeakedExecFds)
+        val denyDesc = denyAllSpec.descendantPolicy as DescendantPolicy.InspectDescendants
+        val pairDesc = socketPairSpec.descendantPolicy as DescendantPolicy.InspectDescendants
+        assertTrue(denyDesc.forbidOrphanedSubprocesses)
+        assertTrue(denyDesc.forbidLeakedExecFds)
         assertTrue(denyAllSpec.forbidFdLeaks)
-        assertTrue(socketPairSpec.inspectDescendantProcesses)
-        assertTrue(socketPairSpec.forbidOrphanedSubprocesses)
-        assertFalse(socketPairSpec.forbidLeakedExecFds)
+        assertTrue(pairDesc.forbidOrphanedSubprocesses)
+        assertFalse(pairDesc.forbidLeakedExecFds)
         assertTrue(socketPairSpec.forbidFdLeaks)
-        assertEquals(KernelFaultErrno.EPIPE.errno, epipeFault.errno)
-        assertEquals("EPIPE", epipeFault.errnoName)
+        assertEquals(FaultErrno.Standard.EPIPE, epipeFault.errno)
+        assertEquals("EPIPE", epipeFault.errno.displayName)
         assertEquals(1, epipeFault.maxInjections)
         assertEquals(1, midWriteBarrier.parties)
         assertEquals(Duration.ofSeconds(10), midWriteBarrier.timeout)
-    }
-
-    @Test
-    fun `audit 3 Portals v5 two-domain specs isolate worker and host callback domains with forbidFdLeaks`() {
-        val catalogPrefix = "/tmp/mazewall-dogfood-portal-catalog"
-        val workerSpec =
-            PortalKernelHound.workerBoundarySpec(grantedCapabilities = emptyList()) { builder ->
-                builder.forbidFdLeaks(true).orphanWindow(Duration.ZERO)
-            }
-        val hostSpec =
-            IoBoundarySpec
-                .builder()
-                .scopeName("dogfood-portal-host-callback")
-                .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
-                .forbidExternalNetwork(true)
-                .forbidDnsLookups(true)
-                .forbidProcessExec(true)
-                .forbidFdLeaks(true)
-                .allowIoUring(false)
-                .allowFileBackedMmap(false)
-                .allowReadOnlyPathPrefixes(catalogPrefix)
-                .orphanWindow(Duration.ZERO)
-                .build()
-
-        assertTrue(workerSpec.forbidDiskIo)
-        assertFalse(workerSpec.forbidDiskWritesOnly)
-        assertTrue(workerSpec.forbidExternalNetwork)
-        assertTrue(workerSpec.forbidFdLeaks)
-        assertFalse(workerSpec.allowIoUring)
-        assertFalse(workerSpec.allowFileBackedMmap)
-        assertEquals(Duration.ZERO, workerSpec.orphanWindow)
-
-        assertTrue(hostSpec.forbidDiskIo)
-        assertFalse(hostSpec.forbidDiskWritesOnly)
-        assertTrue(hostSpec.forbidExternalNetwork)
-        assertTrue(hostSpec.forbidDnsLookups)
-        assertTrue(hostSpec.forbidProcessExec)
-        assertTrue(hostSpec.forbidFdLeaks)
-        assertFalse(hostSpec.allowIoUring)
-        assertFalse(hostSpec.allowFileBackedMmap)
-        assertEquals(setOf(catalogPrefix), hostSpec.allowedReadOnlyPathPrefixes)
-        assertTrue(hostSpec.allowedReadWritePathPrefixes.isEmpty())
     }
 
     @Test
@@ -191,53 +153,29 @@ class MazewallSelfDogfoodSpecTest {
     }
 
     @Test
-    fun `MazewallSelfDogfoodKernelTest satisfies FreshJvm annotations, isolation, shutdown, and public sbob import invariants`() {
-        val specPath = resolveModuleSource("src/test/kotlin/dev/mazewall/kernelhound/dogfood/MazewallSelfDogfoodSpecTest.kt")
-        val kernelPath = resolveModuleSource("src/freshJvmTest/kotlin/dev/mazewall/kernelhound/dogfood/MazewallSelfDogfoodKernelTest.kt")
-        val specSource = Files.readString(specPath)
-        val kernelSource = Files.readString(kernelPath)
-
-        val internalImportPattern = Regex("(?m)^\\s*import\\s+" + Regex.escape(listOf("dev", "mazewall", "sbob", "core", "internal").joinToString(".")))
-        val sleepCallToken = listOf("Thread", "sleep(").joinToString(".")
-        assertFalse(internalImportPattern.containsMatchIn(specSource), "MazewallSelfDogfoodSpecTest must not import internal sbob packages")
-        assertFalse(internalImportPattern.containsMatchIn(kernelSource), "MazewallSelfDogfoodKernelTest must not import internal sbob packages")
-        assertFalse(sleepCallToken in specSource, "Avoid blocking sleep calls in dogfood spec test")
-        assertFalse(sleepCallToken in kernelSource, "Avoid blocking sleep calls in dogfood kernel test")
-
-        assertTrue("@NeedsFreshJvm" in kernelSource, "Expected @NeedsFreshJvm on MazewallSelfDogfoodKernelTest")
-        assertTrue("@EnabledIfLinuxAndSupported" in kernelSource, "Expected @EnabledIfLinuxAndSupported on MazewallSelfDogfoodKernelTest")
-        assertTrue("class MazewallSelfDogfoodKernelTest : BaseIntegrationTest()" in kernelSource)
-        assertTrue("denyChildProcessFork(false)" in kernelSource, "Expected explicit denyChildProcessFork(false) in Audit 2")
-
-        val testCount = Regex("""(?m)^\s*@Test\b""").findAll(kernelSource).count()
-        val isolatedCount = Regex("""IsolatedProcessTester\.runIsolatedMethod\(javaClass\.name,\s*"[^"]+"\)""").findAll(kernelSource).count()
-        val shutdownCount = Regex("""KernelHound\.shutdown\(\)""").findAll(kernelSource).count()
-
-        assertEquals(6, testCount, "Expected exactly 6 @Test audits in MazewallSelfDogfoodKernelTest")
-        assertEquals(6, isolatedCount, "Expected each @Test audit to dispatch via IsolatedProcessTester.runIsolatedMethod")
-        assertTrue(shutdownCount >= 6, "Expected KernelHound.shutdown() in finally of all 6 isolated methods, found $shutdownCount")
-    }
-
-    @Test
     fun `audit 5 native thread and FD hygiene spec forbids native thread leaks, FD leaks, exec FD leaks, and orphans`() {
         val strictSpec =
             IoBoundarySpec
                 .builder()
                 .scopeName("dogfood-native-thread-and-fd-hygiene")
-                .forbidNativeThreadLeaks(true)
+                .threadLeakPolicy(ThreadLeakPolicy.forbidNative())
                 .forbidFdLeaks(true)
-                .forbidLeakedExecFds(true)
-                .inspectDescendantProcesses(true)
-                .forbidOrphanedSubprocesses(true)
-                .orphanWindow(Duration.ZERO)
+                .descendantPolicy(
+                    DescendantPolicy.InspectDescendants(
+                        forbidOrphanedSubprocesses = true,
+                        forbidLeakedExecFds = true,
+                    ),
+                ).orphanWindow(Duration.ZERO)
                 .build()
 
         assertEquals("dogfood-native-thread-and-fd-hygiene", strictSpec.scopeName)
-        assertTrue(strictSpec.forbidNativeThreadLeaks)
+        val threads = strictSpec.threadLeakPolicy as ThreadLeakPolicy.Forbid
+        assertTrue(threads.nativeOsThreads)
+        assertFalse(threads.platformThreads)
         assertTrue(strictSpec.forbidFdLeaks)
-        assertTrue(strictSpec.forbidLeakedExecFds)
-        assertTrue(strictSpec.inspectDescendantProcesses)
-        assertTrue(strictSpec.forbidOrphanedSubprocesses)
+        val desc = strictSpec.descendantPolicy as DescendantPolicy.InspectDescendants
+        assertTrue(desc.forbidLeakedExecFds)
+        assertTrue(desc.forbidOrphanedSubprocesses)
         assertEquals(Duration.ZERO, strictSpec.orphanWindow)
     }
 
@@ -247,40 +185,39 @@ class MazewallSelfDogfoodSpecTest {
             IoBoundarySpec
                 .builder()
                 .scopeName("dogfood-syscall-fault-fail-closed")
-                .forbidNativeThreadLeaks(true)
+                .threadLeakPolicy(ThreadLeakPolicy.forbidNative())
                 .forbidFdLeaks(true)
-                .inspectDescendantProcesses(true)
-                .forbidOrphanedSubprocesses(true)
+                .descendantPolicy(DescendantPolicy.InspectDescendants(forbidOrphanedSubprocesses = true))
                 .orphanWindow(Duration.ZERO)
                 .build()
         val eioFault =
             SyscallFault
                 .builder()
-                .matcher(SyscallMatchers.writeFromStack("dev.mazewall.kernelhound.dogfood.ProxyWriteHelper", "writePayload"))
-                .errno(KernelFaultErrno.EIO)
+                .matcher(
+                    SyscallMatcher.on(
+                        SyscallTarget.AnyWrite(),
+                        StackFrameFilter.Matching.of("dev.mazewall.kernelhound.dogfood.ProxyWriteHelper", "writePayload"),
+                    ),
+                ).errno(FaultErrno.Standard.EIO)
                 .maxInjections(1)
                 .build()
         val emfileFault =
             SyscallFault
                 .builder()
-                .matcher(SyscallMatchers.openFromStack("dev.mazewall.kernelhound.dogfood.DogfoodCatalogReader", "readExactFile"))
-                .errno(KernelFaultErrno.EMFILE)
+                .matcher(
+                    SyscallMatcher.on(
+                        SyscallTarget.Open(),
+                        StackFrameFilter.Matching.of("dev.mazewall.kernelhound.dogfood.DogfoodCatalogReader", "readExactFile"),
+                    ),
+                ).errno(FaultErrno.Standard.EMFILE)
                 .maxInjections(1)
                 .build()
 
-        assertTrue(spec.forbidNativeThreadLeaks)
+        assertTrue((spec.threadLeakPolicy as ThreadLeakPolicy.Forbid).nativeOsThreads)
         assertTrue(spec.forbidFdLeaks)
-        assertEquals(KernelFaultErrno.EIO.errno, eioFault.errno)
-        assertEquals("EIO", eioFault.errnoName)
-        assertEquals(KernelFaultErrno.EMFILE.errno, emfileFault.errno)
-        assertEquals("EMFILE", emfileFault.errnoName)
-    }
-
-    private fun resolveModuleSource(relativeToTestingModule: String): Path {
-        val direct = Path.of(relativeToTestingModule)
-        if (Files.isRegularFile(direct)) return direct
-        val fromRepoRoot = Path.of("kernelhound").resolve(relativeToTestingModule)
-        assertTrue(Files.isRegularFile(fromRepoRoot), "Could not locate source file '$relativeToTestingModule'")
-        return fromRepoRoot
+        assertEquals(FaultErrno.Standard.EIO, eioFault.errno)
+        assertEquals("EIO", eioFault.errno.displayName)
+        assertEquals(FaultErrno.Standard.EMFILE, emfileFault.errno)
+        assertEquals("EMFILE", emfileFault.errno.displayName)
     }
 }

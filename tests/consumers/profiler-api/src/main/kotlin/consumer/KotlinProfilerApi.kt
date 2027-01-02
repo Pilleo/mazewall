@@ -4,29 +4,34 @@ import dev.mazewall.enforcer.api.MazewallExperimental
 import dev.mazewall.enforcer.api.Policy
 import dev.mazewall.enforcer.api.PolicyScope
 import dev.mazewall.enforcer.api.Uncompiled
-import dev.mazewall.platform.syscall.Syscall
-import dev.mazewall.profiler.api.ProfilingResult
-import dev.mazewall.sbob.schema.JvmEffect
 import dev.mazewall.kernelhound.api.BarrierTimeoutException
+import dev.mazewall.kernelhound.api.BridgeAssertionError
 import dev.mazewall.kernelhound.api.ContentionBudgetResult
 import dev.mazewall.kernelhound.api.ContentionBudgetSpec
+import dev.mazewall.kernelhound.api.DescendantPolicy
+import dev.mazewall.kernelhound.api.DiskPolicy
+import dev.mazewall.kernelhound.api.FaultErrno
 import dev.mazewall.kernelhound.api.FaultInjectionArrival
 import dev.mazewall.kernelhound.api.FaultInjectionResult
 import dev.mazewall.kernelhound.api.FaultNotTriggeredException
 import dev.mazewall.kernelhound.api.IoBoundaryHandle
 import dev.mazewall.kernelhound.api.IoBoundarySpec
-import dev.mazewall.kernelhound.api.KernelFaultErrno
+import dev.mazewall.kernelhound.api.KernelHound
 import dev.mazewall.kernelhound.api.MazewallAssertionError
 import dev.mazewall.kernelhound.api.NonBlockingSpec
 import dev.mazewall.kernelhound.api.OnUnsupportedPlatform
 import dev.mazewall.kernelhound.api.ProfilerAssertionError
 import dev.mazewall.kernelhound.api.SbobAssertionError
-import dev.mazewall.kernelhound.api.SbobEscapeAssertionError
-import dev.mazewall.kernelhound.api.SbobKernelHound
+import dev.mazewall.kernelhound.api.StackFrameFilter
 import dev.mazewall.kernelhound.api.SyscallBarrier
 import dev.mazewall.kernelhound.api.SyscallFault
-import dev.mazewall.kernelhound.api.SyscallMatchers
-import dev.mazewall.kernelhound.api.KernelHound
+import dev.mazewall.kernelhound.api.SyscallMatcher
+import dev.mazewall.kernelhound.api.SyscallTarget
+import dev.mazewall.kernelhound.sbob.api.SbobEscapeAssertionError
+import dev.mazewall.kernelhound.sbob.api.SbobKernelHound
+import dev.mazewall.platform.syscall.Syscall
+import dev.mazewall.profiler.api.ProfilingResult
+import dev.mazewall.sbob.schema.JvmEffect
 import java.time.Duration
 import java.util.concurrent.Callable
 import java.util.concurrent.Executor
@@ -44,6 +49,7 @@ internal fun classifyAssertionError(error: ProfilerAssertionError): String =
         is MazewallAssertionError -> "mazewall"
         is BarrierTimeoutException -> "barrier-timeout"
         is FaultNotTriggeredException -> "fault-not-triggered"
+        is BridgeAssertionError -> "bridge"
     }
 
 @OptIn(MazewallExperimental::class)
@@ -64,9 +70,7 @@ internal fun probeIoBoundaryAndNonBlocking(): Boolean {
             .builder()
             .scopeName("consumer-io")
             .maxActiveDbSockets(2)
-            .allowFileBackedMmap(false)
-            .allowReadOnlyPathPrefixes("/opt/config", "/var/cache/ro")
-            .allowReadOnlyPathPrefixes(listOf("/opt/config"))
+            .diskPolicy(DiskPolicy.Forbidden(allowedReadOnlyPathPrefixes = setOf("/opt/config", "/var/cache/ro")))
             .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
             .build()
     KernelHound.assertIoBoundary(ioSpec) {}
@@ -81,7 +85,7 @@ internal fun probeIoBoundaryAndNonBlocking(): Boolean {
         .beginIoBoundary { builder ->
             builder
                 .scopeName("consumer-io-configured")
-                .allowReadOnlyPathPrefixes("/opt/data")
+                .diskPolicy(DiskPolicy.Forbidden(allowedReadOnlyPathPrefixes = setOf("/opt/data")))
                 .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
         }.use(IoBoundaryHandle::abort)
     KernelHound.resetToIdle()
@@ -107,16 +111,24 @@ internal fun probeBarrierAndFault(): Boolean {
             .builder()
             .parties(2)
             .timeout(Duration.ofSeconds(1))
-            .matcher(SyscallMatchers.socketWriteFromStack(5432, "consumer.KotlinProfilerApi", "probeBarrierAndFault"))
-            .build()
-    val barrierValue: String? = KernelHound.withBarrier(barrier) { "ok" }
-    KernelHound.withBarrierVoid(barrier) {}
+            .matcher(
+                SyscallMatcher.on(
+                    SyscallTarget.SocketWrite(5432),
+                    StackFrameFilter.Matching.of("consumer.KotlinProfilerApi", "probeBarrierAndFault"),
+                ),
+            ).build()
+    val barrierValue: String? = KernelHound.withBarrierValue(barrier) { "ok" }
+    KernelHound.withBarrier(barrier) {}
 
     val fileFault =
         SyscallFault
             .builder()
-            .matcher(SyscallMatchers.fileWriteFromStack("consumer.KotlinProfilerApi", "probeBarrierAndFault"))
-            .errno(KernelFaultErrno.ENOSPC)
+            .matcher(
+                SyscallMatcher.on(
+                    SyscallTarget.FileWrite(),
+                    StackFrameFilter.Matching.of("consumer.KotlinProfilerApi", "probeBarrierAndFault"),
+                ),
+            ).errno(FaultErrno.Standard.ENOSPC)
             .skipOccurrences(1)
             .maxInjections(1)
             .requireMatched(true)
@@ -127,22 +139,30 @@ internal fun probeBarrierAndFault(): Boolean {
     val rawFault =
         SyscallFault
             .builder()
-            .matcher(SyscallMatchers.openFromStack("consumer.KotlinProfilerApi"))
-            .rawPositiveErrno(KernelFaultErrno.EMFILE.errno)
+            .matcher(
+                SyscallMatcher.on(
+                    SyscallTarget.Open(),
+                    StackFrameFilter.Matching.of("consumer.KotlinProfilerApi"),
+                ),
+            ).errno(FaultErrno.Raw(FaultErrno.Standard.EMFILE.code))
             .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
             .build()
-    val parsedErrno = KernelFaultErrno.fromErrno(KernelFaultErrno.ENOSPC.errno) ?: KernelFaultErrno.EMFILE
+    val parsedErrno = FaultErrno.of(FaultErrno.Standard.ENOSPC.code)
     val openFault =
         SyscallFault
             .builder()
-            .matcher(SyscallMatchers.openFromStack("consumer.KotlinProfilerApi"))
-            .errno(parsedErrno)
+            .matcher(
+                SyscallMatcher.on(
+                    SyscallTarget.Open(),
+                    StackFrameFilter.Matching.of("consumer.KotlinProfilerApi"),
+                ),
+            ).errno(parsedErrno)
             .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
             .build()
-    val result: FaultInjectionResult<String>? = KernelHound.withFault(fileFault) { "ok" }
+    val result: FaultInjectionResult<String>? = KernelHound.withFaultValue(fileFault) { "ok" }
     val destructured = result?.let { (value, injected) -> value.isNotEmpty() && injected.isNotEmpty() } ?: false
-    val rawArrivals: List<FaultInjectionArrival>? = KernelHound.withFaultVoid(rawFault) {}
-    val arrivals: List<FaultInjectionArrival>? = KernelHound.withFaultVoid(openFault) {}
+    val rawArrivals: List<FaultInjectionArrival>? = KernelHound.withFault(rawFault) {}
+    val arrivals: List<FaultInjectionArrival>? = KernelHound.withFault(openFault) {}
     return barrierValue != null && result != null && destructured && rawArrivals != null && arrivals != null
 }
 
@@ -190,8 +210,7 @@ internal fun probeWave5TestingApis(): Boolean {
         IoBoundarySpec
             .builder()
             .scopeName("consumer-wave5")
-            .inspectDescendantProcesses(enabled = true, ignoreSystemRuntimeReads = true)
-            .forbidOrphanedSubprocesses(true)
+            .descendantPolicy(DescendantPolicy.InspectDescendants(forbidOrphanedSubprocesses = true, ignoreSystemRuntimeReads = true))
             .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
             .build()
     val connectBarrier =
@@ -199,24 +218,28 @@ internal fun probeWave5TestingApis(): Boolean {
             .builder()
             .parties(1)
             .timeout(Duration.ofSeconds(1))
-            .matcher(SyscallMatchers.connectFromStack("consumer.KotlinProfilerApi", "probeWave5TestingApis", 5432))
-            .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
+            .matcher(
+                SyscallMatcher.on(
+                    SyscallTarget.Connect(5432),
+                    StackFrameFilter.Matching.of("consumer.KotlinProfilerApi", "probeWave5TestingApis"),
+                ),
+            ).onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
             .build()
-    val portMatcher = SyscallMatchers.connectToPort(5432)
+    val portMatcher = SyscallMatcher.on(SyscallTarget.Connect(5432))
     val controlRes: String? =
-        KernelHound.withBarrierControl(connectBarrier) { control ->
+        KernelHound.withBarrierControlValue(connectBarrier) { control ->
             val waited = control.awaitParties(Duration.ofMillis(100))
             "${waited.size}:${control.arrivedCount}:${control.isReleased}:${control.release().size}"
         }
     var voidControlOk = false
-    KernelHound.withBarrierControlVoid(connectBarrier) { control ->
+    KernelHound.withBarrierControl(connectBarrier) { control ->
         val waited = control.awaitParties()
         val released = control.release()
         voidControlOk = control.isReleased && waited.size == released.size
     }
     val orphanRule = dev.mazewall.kernelhound.api.ViolationRule.ORPHANED_SUBPROCESS
     val handleRule = dev.mazewall.kernelhound.api.ViolationRule.UNCLOSED_PORTAL_HANDLE
-    return descSpec.forbidOrphanedSubprocesses &&
+    return (descSpec.descendantPolicy as DescendantPolicy.InspectDescendants).forbidOrphanedSubprocesses &&
         portMatcher != connectBarrier.matcher &&
         controlRes != null &&
         voidControlOk &&

@@ -29,6 +29,8 @@ object PackageTopologyPolicy {
             ":enforcer" to listOf("enforcer/src/main/kotlin", "enforcer/src/main/java"),
             ":profiler" to listOf("profiler/src/main/kotlin", "profiler/src/main/java"),
             ":kernelhound" to listOf("kernelhound/src/main/kotlin", "kernelhound/src/main/java"),
+            ":kernelhound-sbob" to listOf("kernelhound-sbob/src/main/kotlin", "kernelhound-sbob/src/main/java"),
+            ":kernelhound-portals" to listOf("kernelhound-portals/src/main/kotlin", "kernelhound-portals/src/main/java"),
             ":portals:runtime" to listOf("portals/runtime/src/main/kotlin", "portals/runtime/src/main/java"),
             ":portals:codegen" to listOf("portals/codegen/src/main/kotlin", "portals/codegen/src/main/java"),
             ":portals:worker" to listOf("portals/worker/src/main/kotlin", "portals/worker/src/main/java"),

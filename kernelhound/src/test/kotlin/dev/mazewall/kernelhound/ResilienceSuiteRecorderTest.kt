@@ -2,14 +2,18 @@
 
 package dev.mazewall.kernelhound
 
+import dev.mazewall.kernelhound.api.DiskPolicy
+import dev.mazewall.kernelhound.api.FaultErrno
 import dev.mazewall.kernelhound.api.FaultInjectionArrival
 import dev.mazewall.kernelhound.api.FdKind
 import dev.mazewall.kernelhound.api.IoBoundarySpec
-import dev.mazewall.kernelhound.api.KernelFaultErrno
 import dev.mazewall.kernelhound.api.KernelViolation
 import dev.mazewall.kernelhound.api.ObservedFdMetadata
+import dev.mazewall.kernelhound.api.StackFrameFilter
 import dev.mazewall.kernelhound.api.SyscallFault
-import dev.mazewall.kernelhound.api.SyscallMatchers
+import dev.mazewall.kernelhound.api.SyscallMatcher
+import dev.mazewall.kernelhound.api.SyscallTarget
+import dev.mazewall.kernelhound.api.ThreadLeakPolicy
 import dev.mazewall.kernelhound.api.ViolationRule
 import dev.mazewall.kernelhound.api.ViolationThread
 import dev.mazewall.kernelhound.api.ViolationTiming
@@ -304,12 +308,12 @@ class ResilienceSuiteRecorderTest {
             IoBoundarySpec
                 .builder()
                 .scopeName("eval-scope")
-                .forbidDiskIo(true)
+                .diskPolicy(DiskPolicy.Forbidden())
                 .forbidFdLeaks(true)
-                .forbidThreadLeaks(true)
+                .threadLeakPolicy(ThreadLeakPolicy.forbidPlatform())
                 .build()
         val evaluator = IoBoundaryEvaluator(spec = spec, scopeId = 55L, resilienceRecorder = recorder)
-        recorder.recordScopeOpen(55L, spec.scopeName, spec.forbidFdLeaks, spec.forbidThreadLeaks)
+        recorder.recordScopeOpen(55L, spec.scopeName, spec.forbidFdLeaks, spec.threadLeakPolicy is ThreadLeakPolicy.Forbid)
 
         // Pending disk violation committed
         evaluator.evaluateSyscall(sampleObs(notifId = 10L, syscall = Syscall.OPENAT, path = "/tmp/bad-committed"))
@@ -344,8 +348,8 @@ class ResilienceSuiteRecorderTest {
         val fault =
             SyscallFault
                 .builder()
-                .errno(KernelFaultErrno.EIO)
-                .matcher(SyscallMatchers.openFromStack("dev.mazewall"))
+                .errno(FaultErrno.Standard.EIO)
+                .matcher(SyscallMatcher.on(SyscallTarget.Open(), StackFrameFilter.Matching.of("dev.mazewall")))
                 .maxInjections(3)
                 .build()
         val coordinator = SyscallFaultCoordinator(fault = fault, scopeId = 77L, resilienceRecorder = recorder)
@@ -464,7 +468,7 @@ class ResilienceSuiteRecorderTest {
         recorder.recordObservation(0L, sampleObs(notifId = 0L, path = "/tmp/synthetic").withTid(0))
         recorder.recordFaultDelivered(
             0L,
-            FaultInjectionArrival(1, 0L, 0, "prewarm", false, "write", KernelFaultErrno.EIO.errno, "EIO", null, null),
+            FaultInjectionArrival(1, 0L, 0, "prewarm", false, "write", FaultErrno.Standard.EIO, null, null),
         )
         recorder.recordViolation(0L, sampleViolation("synthetic", tid = 0))
         ResilienceSuiteRecorder.withSuppressedRecording {
@@ -624,8 +628,7 @@ class ResilienceSuiteRecorderTest {
             threadName = "worker",
             isVirtualThread = false,
             syscallName = "openat",
-            errno = KernelFaultErrno.EIO.errno,
-            errnoName = KernelFaultErrno.EIO.name,
+            errno = FaultErrno.Standard.EIO,
             target = target,
             matchedFrame = "dev.mazewall.Foo.bar(Foo.kt:10)",
         )

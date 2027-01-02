@@ -1,9 +1,12 @@
-@file:OptIn(dev.mazewall.enforcer.api.MazewallExperimental::class)
+@file:OptIn(
+    dev.mazewall.enforcer.api.MazewallExperimental::class,
+    dev.mazewall.platform.lifecycle.MazewallInternal::class,
+)
 
-package dev.mazewall.kernelhound.internal.sbob
+package dev.mazewall.kernelhound.sbob.internal
 
-import dev.mazewall.kernelhound.api.SbobEscapeAssertionError
-import dev.mazewall.kernelhound.internal.testing.ViolationDiagnostics
+import dev.mazewall.kernelhound.sbob.api.SbobEscapeAssertionError
+import dev.mazewall.kernelhound.spi.KernelHoundBridgeSpi
 import dev.mazewall.sbob.core.ReconciledObservation
 import dev.mazewall.sbob.core.RuntimeStackFrame
 import dev.mazewall.sbob.core.SinkSiteReconciliationReport
@@ -11,12 +14,7 @@ import java.util.Locale
 
 // @ref: docs/architecture/proposal-testing-profiler.md
 
-/**
- * Optional SBoB reconciliation failure formatter and enforcer.
- *
- * Kept separate from [TestObservationRecorder] so core Layer 2 observation recording and prewarm
- * paths never load `dev.mazewall.sbob.*` types when `:sbob:core` is absent from the classpath.
- */
+/** Optional SBoB reconciliation failure formatter and enforcer. */
 internal object SbobReconciliationEnforcer {
     private const val MAX_DISPLAYED_ESCAPES = 10
     private const val MAX_DISPLAYED_FRAMES = 12
@@ -118,5 +116,5 @@ internal object SbobReconciliationEnforcer {
         return "${frame.className}.${frame.methodName}($location)"
     }
 
-    private fun sanitizeField(raw: String): String = ViolationDiagnostics.sanitizeAsciiText(raw)
+    private fun sanitizeField(raw: String): String = KernelHoundBridgeSpi.sanitizeAsciiText(raw)
 }

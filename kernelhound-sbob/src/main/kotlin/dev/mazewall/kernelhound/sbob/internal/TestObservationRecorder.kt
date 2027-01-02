@@ -1,17 +1,10 @@
-@file:OptIn(dev.mazewall.enforcer.api.MazewallExperimental::class)
+@file:OptIn(dev.mazewall.platform.lifecycle.MazewallInternal::class)
 
-package dev.mazewall.kernelhound.internal.sbob
+package dev.mazewall.kernelhound.sbob.internal
 
-import dev.mazewall.ffi.DecodedOpenFlags
-import dev.mazewall.ffi.DecodedSocketType
-import dev.mazewall.ffi.OpenAccessMode
-import dev.mazewall.ffi.OpenFlagBit
-import dev.mazewall.ffi.SocketFamily
-import dev.mazewall.ffi.SocketSemantics
-import dev.mazewall.kernelhound.internal.testing.IoBoundaryEffectRules
-import dev.mazewall.kernelhound.internal.testing.IoSyscallObservation
-import dev.mazewall.kernelhound.internal.testing.appendJsonString
-import dev.mazewall.platform.syscall.Arch
+import dev.mazewall.kernelhound.spi.ObservationSink
+import dev.mazewall.kernelhound.spi.ObservedSyscallEvent
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.syscall.Syscall
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
@@ -19,14 +12,12 @@ import java.util.concurrent.atomic.AtomicReference
 // @ref: docs/architecture/proposal-testing-profiler.md
 
 /**
- * TOCTOU-safe recorder that captures scope-attributed [IoSyscallObservation]s from
- * `IoBoundaryEvaluator` and emits `:profiler` `ProfileDocument` v1 JSON without adding
- * extra JSON library dependencies to `:kernelhound`.
+ * TOCTOU-safe recorder that captures scope-attributed [ObservedSyscallEvent]s from
+ * `:kernelhound` and emits `:profiler` `ProfileDocument` v1 JSON without extra JSON dependencies.
  */
 internal class TestObservationRecorder(
-    private val arch: Arch = Arch.current(),
     private val maxRecordedEvents: Int = MAX_RECORDED_EVENTS,
-) {
+) : ObservationSink {
     private val pendingByNotif = ConcurrentHashMap<Long, RecordedEntry>()
     private val committed = ArrayList<RecordedEntry>()
     private val overflowMessage = AtomicReference<String?>(null)
@@ -35,10 +26,10 @@ internal class TestObservationRecorder(
         require(maxRecordedEvents > 0) { "maxRecordedEvents must be positive: $maxRecordedEvents" }
     }
 
-    internal fun record(obs: IoSyscallObservation) {
+    override fun record(event: ObservedSyscallEvent) {
         if (overflowMessage.get() != null) return
-        val entry = buildEntry(obs) ?: return
-        val notifId = obs.eventMeta.notifId
+        val entry = buildEntry(event) ?: return
+        val notifId = event.notifId
         if (notifId > 0L) {
             recordPending(notifId, entry)
         } else {
@@ -63,12 +54,12 @@ internal class TestObservationRecorder(
         }
     }
 
-    internal fun hasPending(notifId: Long): Boolean = notifId > 0L && pendingByNotif.containsKey(notifId)
+    override fun hasPending(notifId: Long): Boolean = notifId > 0L && pendingByNotif.containsKey(notifId)
 
-    internal fun onCommit(
+    override fun onCommit(
         notifId: Long,
         valid: Boolean,
-        abortedByFault: Boolean = false,
+        abortedByFault: Boolean,
     ) {
         val entry = pendingByNotif.remove(notifId) ?: return
         if (valid && !abortedByFault) {
@@ -76,7 +67,7 @@ internal class TestObservationRecorder(
         }
     }
 
-    internal fun onInspectionExpired(notifId: Long) {
+    override fun onInspectionExpired(notifId: Long) {
         pendingByNotif.remove(notifId)
     }
 
@@ -124,143 +115,108 @@ internal class TestObservationRecorder(
         }
     }
 
-    private fun buildEntry(obs: IoSyscallObservation): RecordedEntry? =
-        when (obs.syscall) {
+    private fun buildEntry(event: ObservedSyscallEvent): RecordedEntry? =
+        when (event.syscall) {
             Syscall.OPEN,
             Syscall.OPENAT,
             Syscall.OPENAT2,
-            -> buildOpenEntry(obs)
-            in FS_WRITE_SYSCALLS -> buildFsWriteEntry(obs)
-            in FS_READ_METADATA_SYSCALLS -> buildFsReadEntry(obs)
+            -> buildOpenEntry(event)
+            in FS_WRITE_SYSCALLS -> buildFsWriteEntry(event)
+            in FS_READ_METADATA_SYSCALLS -> buildFsReadEntry(event)
             in PROCESS_EXEC_SYSCALLS ->
                 RecordedEntry(
-                    syscall = obs.syscall.linuxName,
-                    paths = listOfNotNull(obs.pathOperand),
-                    stackTrace = captureFrames(obs),
+                    syscall = event.syscall.linuxName,
+                    paths = listOfNotNull(event.pathOperand),
+                    stackTrace = captureFrames(event),
                 )
             in IO_URING_SYSCALLS ->
                 RecordedEntry(
-                    syscall = obs.syscall.linuxName,
-                    stackTrace = captureFrames(obs),
+                    syscall = event.syscall.linuxName,
+                    stackTrace = captureFrames(event),
                 )
-            Syscall.CONNECT -> buildConnectLikeEntry(obs, recordConnectProtocol = true)
+            Syscall.CONNECT -> buildConnectLikeEntry(event, recordConnectProtocol = true)
             Syscall.BIND,
             Syscall.LISTEN,
             ->
                 RecordedEntry(
-                    syscall = obs.syscall.linuxName,
-                    bindEndpoint = formatEndpoint(obs.fdMeta?.peer),
-                    transportProtocol = resolveTransportProtocol(obs),
-                    stackTrace = captureFrames(obs),
+                    syscall = event.syscall.linuxName,
+                    bindEndpoint = formatEndpoint(event.peer),
+                    transportProtocol = resolveTransportProtocol(event.socketDomainRaw, event.sockTypeRaw),
+                    stackTrace = captureFrames(event),
                 )
             Syscall.ACCEPT,
             Syscall.ACCEPT4,
-            -> buildConnectLikeEntry(obs, recordConnectProtocol = false)
-            in SEND_RECV_SYSCALLS -> buildConnectLikeEntry(obs, recordConnectProtocol = false)
+            in SEND_RECV_SYSCALLS,
+            -> buildConnectLikeEntry(event, recordConnectProtocol = false)
             Syscall.SOCKETPAIR ->
                 RecordedEntry(
-                    syscall = obs.syscall.linuxName,
-                    transportProtocol = resolveSocketpairProtocol(obs.eventMeta.socketpairDomain, obs.eventMeta.socketpairType),
-                    stackTrace = captureFrames(obs),
+                    syscall = event.syscall.linuxName,
+                    transportProtocol = resolveTransportProtocol(event.socketpairDomain, event.socketpairType and SOCK_TYPE_MASK),
+                    stackTrace = captureFrames(event),
                 )
             else -> null
         }
 
-    private fun buildOpenEntry(obs: IoSyscallObservation): RecordedEntry {
-        val paths = listOfNotNull(obs.pathOperand?.takeIf(String::isNotEmpty) ?: obs.fdMeta?.path)
-        val rawFlags = obs.eventMeta.openFlags
-        val unreadable = obs.eventMeta.openFlagsUnreadable || (obs.syscall == Syscall.OPENAT2 && rawFlags == null)
-        val decoded =
+    private fun buildOpenEntry(event: ObservedSyscallEvent): RecordedEntry {
+        val paths = listOfNotNull(event.pathOperand?.takeIf(String::isNotEmpty) ?: event.fdPath)
+        val rawFlags = event.openFlags
+        val unreadable = event.openFlagsUnreadable || (event.syscall == Syscall.OPENAT2 && rawFlags == null)
+        val (value, unknowns, isWrite) =
             when {
-                unreadable ->
-                    OpenEvidence(
-                        value = null,
-                        unknownSymbols = listOf(UNKNOWN_OPENAT2_SYMBOL),
-                        isFsWrite = true,
-                    )
-                rawFlags == null ->
-                    OpenEvidence(
-                        value = null,
-                        unknownSymbols = emptyList(),
-                        isFsWrite = obs.eventMeta.hasPathWriteIntent,
-                    )
-                rawFlags < 0L ->
-                    OpenEvidence(
-                        value = rawFlags,
-                        unknownSymbols = listOf(NEGATIVE_OPEN_FLAGS_SYMBOL),
-                        isFsWrite = true,
-                    )
-                else -> decodeKnownFlags(rawFlags, obs.eventMeta.hasPathWriteIntent)
+                unreadable -> Triple(null, listOf(UNKNOWN_OPENAT2_SYMBOL), true)
+                rawFlags == null -> Triple(null, emptyList(), event.hasPathWriteIntent)
+                rawFlags < 0L -> Triple(rawFlags, listOf(NEGATIVE_OPEN_FLAGS_SYMBOL), true)
+                else -> {
+                    val accMode = (rawFlags and O_ACCMODE_MASK).toInt()
+                    val isAccWrite = accMode == O_WRONLY || accMode == O_RDWR
+                    val unknownList = if (accMode == O_ACCMODE_INVALID) listOf("O_ACCMODE_3") else emptyList()
+                    val hasMutate = (rawFlags and (O_CREAT or O_TRUNC or O_APPEND)) != 0L
+                    Triple(rawFlags, unknownList, unknownList.isNotEmpty() || isAccWrite || hasMutate || event.hasPathWriteIntent)
+                }
             }
         return RecordedEntry(
-            syscall = obs.syscall.linuxName,
+            syscall = event.syscall.linuxName,
             paths = paths,
-            openFlagsEvidenceValue = decoded.value,
-            openFlagsUnknownSymbols = decoded.unknownSymbols,
-            isFsWrite = decoded.isFsWrite,
-            stackTrace = captureFrames(obs),
+            openFlagsEvidenceValue = value,
+            openFlagsUnknownSymbols = unknowns,
+            isFsWrite = isWrite,
+            stackTrace = captureFrames(event),
         )
     }
 
-    private fun decodeKnownFlags(
-        rawFlags: Long,
-        fallbackWriteIntent: Boolean,
-    ): OpenEvidence {
-        val parsed = DecodedOpenFlags.decode(rawFlags, arch)
-        val unknowns = ArrayList<String>(2)
-        if (parsed.accessMode == OpenAccessMode.UNKNOWN) {
-            unknowns.add("O_ACCMODE_3")
-        }
-        if (parsed.hasUnknownBits) {
-            unknowns.add("UNKNOWN_0x${parsed.unknownBits.toString(HEX_RADIX)}")
-        }
-        val hasPathMutateBit =
-            OpenFlagBit.CREAT in parsed.flags ||
-                OpenFlagBit.TRUNC in parsed.flags ||
-                OpenFlagBit.APPEND in parsed.flags ||
-                OpenFlagBit.TMPFILE in parsed.flags
-        val isWrite =
-            when {
-                unknowns.isNotEmpty() -> true
-                parsed.isPathOnly -> hasPathMutateBit
-                else -> parsed.isWrite || fallbackWriteIntent
-            }
-        return OpenEvidence(value = rawFlags, unknownSymbols = unknowns, isFsWrite = isWrite)
-    }
-
-    private fun buildFsWriteEntry(obs: IoSyscallObservation): RecordedEntry {
+    private fun buildFsWriteEntry(event: ObservedSyscallEvent): RecordedEntry {
         val paths =
-            listOfNotNull(obs.pathOperand, obs.secondaryPathOperand)
-                .ifEmpty { listOfNotNull(obs.fdMeta?.path) }
+            listOfNotNull(event.pathOperand, event.secondaryPathOperand)
+                .ifEmpty { listOfNotNull(event.fdPath) }
                 .distinct()
         return RecordedEntry(
-            syscall = obs.syscall.linuxName,
+            syscall = event.syscall.linuxName,
             paths = paths,
             isFsWrite = true,
-            stackTrace = captureFrames(obs),
+            stackTrace = captureFrames(event),
         )
     }
 
-    private fun buildFsReadEntry(obs: IoSyscallObservation): RecordedEntry =
+    private fun buildFsReadEntry(event: ObservedSyscallEvent): RecordedEntry =
         RecordedEntry(
-            syscall = obs.syscall.linuxName,
-            paths = listOfNotNull(obs.pathOperand?.takeIf(String::isNotEmpty) ?: obs.fdMeta?.path),
-            stackTrace = captureFrames(obs),
+            syscall = event.syscall.linuxName,
+            paths = listOfNotNull(event.pathOperand?.takeIf(String::isNotEmpty) ?: event.fdPath),
+            stackTrace = captureFrames(event),
         )
 
     private fun buildConnectLikeEntry(
-        obs: IoSyscallObservation,
+        event: ObservedSyscallEvent,
         recordConnectProtocol: Boolean,
     ): RecordedEntry =
         RecordedEntry(
-            syscall = obs.syscall.linuxName,
-            connectEndpoint = formatEndpoint(obs.fdMeta?.peer),
-            transportProtocol = resolveTransportProtocol(obs),
+            syscall = event.syscall.linuxName,
+            connectEndpoint = formatEndpoint(event.peer),
+            transportProtocol = resolveTransportProtocol(event.socketDomainRaw, event.sockTypeRaw),
             recordConnectProtocol = recordConnectProtocol,
-            stackTrace = captureFrames(obs),
+            stackTrace = captureFrames(event),
         )
 
-    private fun formatEndpoint(peer: dev.mazewall.platform.NetworkEndpoint?): String? {
+    private fun formatEndpoint(peer: NetworkEndpoint?): String? {
         if (peer == null) return null
         val host = peer.host
         return if (host.startsWith("unix:") || host.startsWith("unix-abstract:") || host.startsWith("netlink:")) {
@@ -270,44 +226,26 @@ internal class TestObservationRecorder(
         }
     }
 
-    private fun resolveTransportProtocol(obs: IoSyscallObservation): String? =
-        when (IoBoundaryEffectRules.resolveSocketDomain(obs)) {
-            SocketFamily.Unix -> "UNIX"
-            SocketFamily.Netlink -> "NETLINK"
-            SocketFamily.Inet,
-            SocketFamily.Inet6,
-            -> semanticsProtocol(SocketSemantics.fromRaw(obs.eventMeta.sockType))
-            SocketFamily.Unspec,
-            is SocketFamily.Unknown,
-            -> null
-        }
-
-    private fun resolveSocketpairProtocol(
-        rawDomain: Int,
-        rawType: Int,
+    private fun resolveTransportProtocol(
+        domain: Int,
+        sockType: Int,
     ): String? =
-        when (SocketFamily.fromRaw(rawDomain)) {
-            SocketFamily.Unix -> "UNIX"
-            SocketFamily.Netlink -> "NETLINK"
-            SocketFamily.Inet,
-            SocketFamily.Inet6,
-            -> semanticsProtocol(DecodedSocketType.decode(rawType).semantics)
-            SocketFamily.Unspec,
-            is SocketFamily.Unknown,
-            -> null
+        when (domain) {
+            AF_UNIX -> "UNIX"
+            AF_NETLINK -> "NETLINK"
+            AF_INET, AF_INET6 ->
+                when (sockType and SOCK_TYPE_MASK) {
+                    SOCK_STREAM -> "TCP"
+                    SOCK_DGRAM -> "UDP"
+                    SOCK_RAW -> "RAW"
+                    SOCK_SEQPACKET -> "SEQPACKET"
+                    else -> null
+                }
+            else -> null
         }
 
-    private fun semanticsProtocol(semantics: SocketSemantics): String? =
-        when (semantics) {
-            SocketSemantics.Stream -> "TCP"
-            SocketSemantics.Datagram -> "UDP"
-            SocketSemantics.Raw -> "RAW"
-            SocketSemantics.Seqpacket -> "SEQPACKET"
-            is SocketSemantics.Unknown -> null
-        }
-
-    private fun captureFrames(obs: IoSyscallObservation): List<RecordedFrame> {
-        val raw = obs.eventMeta.stackProvider?.invoke() ?: obs.correlation.stackTrace
+    private fun captureFrames(event: ObservedSyscallEvent): List<RecordedFrame> {
+        val raw = event.stackProvider()
         if (raw.isEmpty()) return emptyList()
         return raw.map { frame ->
             RecordedFrame(
@@ -382,13 +320,25 @@ internal class TestObservationRecorder(
         append(']')
     }
 
-    internal class OpenEvidence(
-        val value: Long?,
-        val unknownSymbols: List<String>,
-        val isFsWrite: Boolean,
-    )
+    private fun StringBuilder.appendJsonString(raw: String) {
+        append('"')
+        for (ch in raw) {
+            when {
+                ch == '"' -> append("\\\"")
+                ch == '\\' -> append("\\\\")
+                ch == '\b' -> append("\\b")
+                ch == '\u000C' -> append("\\f")
+                ch == '\n' -> append("\\n")
+                ch == '\r' -> append("\\r")
+                ch == '\t' -> append("\\t")
+                ch.code < JSON_CONTROL_LIMIT -> append("\\u%04x".format(ch.code))
+                else -> append(ch)
+            }
+        }
+        append('"')
+    }
 
-    internal class RecordedFrame(
+    private class RecordedFrame(
         val className: String,
         val methodName: String,
         val fileName: String?,
@@ -396,7 +346,7 @@ internal class TestObservationRecorder(
         val bci: Int,
     )
 
-    internal class RecordedEntry(
+    private class RecordedEntry(
         val syscall: String,
         val paths: List<String> = emptyList(),
         val openFlagsEvidenceValue: Long? = null,
@@ -409,12 +359,28 @@ internal class TestObservationRecorder(
         val stackTrace: List<RecordedFrame> = emptyList(),
     )
 
-    internal companion object {
+    private companion object {
         private const val MAX_RECORDED_EVENTS = 100_000
         private const val UNKNOWN_BCI = -1
-        private const val HEX_RADIX = 16
+        private const val JSON_CONTROL_LIMIT = 0x20
         private const val UNKNOWN_OPENAT2_SYMBOL = "OPENAT2_UNREADABLE_OPEN_HOW"
         private const val NEGATIVE_OPEN_FLAGS_SYMBOL = "NEGATIVE_OPEN_FLAGS"
+        private const val O_ACCMODE_MASK = 0x3L
+        private const val O_WRONLY = 1
+        private const val O_RDWR = 2
+        private const val O_ACCMODE_INVALID = 3
+        private const val O_CREAT = 0x40L
+        private const val O_TRUNC = 0x200L
+        private const val O_APPEND = 0x400L
+        private const val AF_UNIX = 1
+        private const val AF_INET = 2
+        private const val AF_INET6 = 10
+        private const val AF_NETLINK = 16
+        private const val SOCK_TYPE_MASK = 0xF
+        private const val SOCK_STREAM = 1
+        private const val SOCK_DGRAM = 2
+        private const val SOCK_RAW = 3
+        private const val SOCK_SEQPACKET = 5
 
         private val FS_WRITE_SYSCALLS: Set<Syscall> =
             setOf(
@@ -474,41 +440,5 @@ internal class TestObservationRecorder(
                 Syscall.SENDMMSG,
                 Syscall.RECVMMSG,
             )
-
-        internal fun prewarmSample() {
-            val recorder = TestObservationRecorder()
-            val sample =
-                IoSyscallObservation(
-                    syscall = Syscall.OPENAT,
-                    syscallNumber = 0,
-                    fdMeta = null,
-                    pathOperand = "/dev/null",
-                    correlation =
-                        dev.mazewall.kernelhound.internal.testing.TaskCorrelation(
-                            0L,
-                            -1L,
-                            "prewarm",
-                            false,
-                            false,
-                            emptyList(),
-                            "prewarm",
-                        ),
-                    offsetMillis = 0.0,
-                    afterScopeClose = false,
-                    isScopeAffiliated = true,
-                    eventMeta =
-                        dev.mazewall.kernelhound.internal.testing.IoEventMeta(
-                            tid = 0,
-                            notifId = 1L,
-                            stackProvider = { emptyList() },
-                            effectMeta = dev.mazewall.kernelhound.internal.testing
-                                .IoEffectMeta(openFlags = 0L),
-                        ),
-                )
-            recorder.record(sample)
-            val _ = recorder.hasPending(1L)
-            recorder.onCommit(1L, valid = true, abortedByFault = false)
-            recorder.onInspectionExpired(2L)
-        }
     }
 }

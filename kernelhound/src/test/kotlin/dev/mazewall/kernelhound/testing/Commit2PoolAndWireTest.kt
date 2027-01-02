@@ -69,8 +69,10 @@ class Commit2PoolAndWireTest {
         val activeOwners = HashSet<Long>()
         val spec = IoBoundarySpec
             .builder()
-            .dbPorts(5432)
-            .forbidConcurrentFdSharing(true)
+            .networkPolicy(
+                dev.mazewall.kernelhound.api.NetworkPolicy
+                .unrestricted(trackedPorts = setOf(5432)),
+            ).forbidConcurrentFdSharing(true)
             .build()
         val meta = dbMeta(fd = 10, cookie = 1001L)
 
@@ -128,8 +130,10 @@ class Commit2PoolAndWireTest {
     fun `maxActiveDbSockets enforces distinct committed DB socket limit`() {
         val spec = IoBoundarySpec
             .builder()
-            .dbPorts(5432)
-            .maxActiveDbSockets(1)
+            .networkPolicy(
+                dev.mazewall.kernelhound.api.NetworkPolicy
+                .unrestricted(trackedPorts = setOf(5432)),
+            ).maxActiveDbSockets(1)
             .build()
         val evaluator = IoBoundaryEvaluator(spec)
         evaluator.evaluateSyscall(obs(Syscall.WRITE, dbMeta(fd = 10, cookie = 100L), threadId = 1L, notifId = 1L))

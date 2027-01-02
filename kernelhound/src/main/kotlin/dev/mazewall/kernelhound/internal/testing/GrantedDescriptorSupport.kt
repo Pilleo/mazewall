@@ -10,7 +10,7 @@ import dev.mazewall.ffi.NativeConstants
 import dev.mazewall.ffi.memory.NativeArena
 import dev.mazewall.ffi.memory.readInt
 import dev.mazewall.ffi.memory.readLong
-import dev.mazewall.kernelhound.api.GrantedDescriptorIdentity
+import dev.mazewall.kernelhound.api.RegularFileIdentity
 import dev.mazewall.platform.engine.LinuxNative
 import dev.mazewall.platform.engine.NativeEngine
 import dev.mazewall.platform.engine.asFd
@@ -34,7 +34,7 @@ internal object GrantedDescriptorSupport {
     private val SELF_PID: Long = ProcessHandle.current().pid()
     private val PROC_SELF_FD_REGEX: Regex = Regex("^/proc/(?:self|$SELF_PID)/fd/([0-9]+)$")
 
-    fun isNonZeroIdentity(identity: GrantedDescriptorIdentity): Boolean = identity.device != 0L || identity.inode != 0L
+    fun isNonZeroIdentity(identity: RegularFileIdentity): Boolean = identity.device != 0L || identity.inode != 0L
 
     fun isEmptyPathStatSyscall(
         syscall: Syscall,
@@ -75,7 +75,7 @@ internal object GrantedDescriptorSupport {
         native: NativeEngine,
         fd: FileDescriptor<*, FdState.Open, FdOwnership>,
         label: String,
-    ): GrantedDescriptorIdentity =
+    ): RegularFileIdentity =
         NativeArena.ofConfined().use { arena ->
             val statBuf = arena.allocate(Layouts.STAT_SIZE, Layouts.OPAQUE_BUFFER_ALIGNMENT)
             when (val res = native.fileSystem.fstat(fd, statBuf)) {
@@ -91,12 +91,12 @@ internal object GrantedDescriptorSupport {
                     check(dev != 0L || ino != 0L) {
                         "fstat returned zero (st_dev, st_ino) for $label"
                     }
-                    GrantedDescriptorIdentity(device = dev, inode = ino)
+                    RegularFileIdentity(device = dev, inode = ino)
                 }
             }
         }
 
-    fun probeRegularFilePathIdentity(path: Path): GrantedDescriptorIdentity {
+    fun probeRegularFilePathIdentity(path: Path): RegularFileIdentity {
         val raw = path.toString()
         require(raw.isNotBlank()) { "allowGrantedRegularFiles entry must not be blank" }
         require('\u0000' !in raw) { "allowGrantedRegularFiles entry must not contain NUL bytes" }
@@ -112,7 +112,7 @@ internal object GrantedDescriptorSupport {
                     is LinuxNative.SyscallResult.Success -> {
                         val owned = openRes.asFd()
                         val retirement = ResourceRetirement()
-                        var identity: GrantedDescriptorIdentity? = null
+                        var identity: RegularFileIdentity? = null
                         retirement.attempt {
                             identity = fstatRegularDescriptorIdentity(native, owned, "allowGrantedRegularFiles('$path')")
                         }
@@ -136,7 +136,7 @@ internal object GrantedDescriptorSupport {
     fun probeProcSelfFdIdentityOrNull(
         native: NativeEngine,
         path: String?,
-    ): GrantedDescriptorIdentity? {
+    ): RegularFileIdentity? {
         val fd = parseProcSelfFdTarget(path) ?: return null
         return InternalSnapshotGuard.guarded {
             NativeArena.ofConfined().use { arena ->
@@ -151,7 +151,7 @@ internal object GrantedDescriptorSupport {
                 }
                 val dev = statBuf.readLong(Layouts.STAT_DEV_OFFSET)
                 val ino = statBuf.readLong(Layouts.STAT_INO_OFFSET)
-                if (dev == 0L && ino == 0L) null else GrantedDescriptorIdentity(device = dev, inode = ino)
+                if (dev == 0L && ino == 0L) null else RegularFileIdentity(device = dev, inode = ino)
             }
         }
     }

@@ -10,7 +10,8 @@ import dev.mazewall.kernelhound.api.ScopedBillOfBehavior
 import dev.mazewall.kernelhound.api.ViolationRule
 import dev.mazewall.kernelhound.api.ViolationThread
 import dev.mazewall.kernelhound.api.ViolationTiming
-import dev.mazewall.kernelhound.internal.sbob.TestObservationRecorder
+import dev.mazewall.kernelhound.spi.KernelHoundBridgeSpi
+import dev.mazewall.kernelhound.spi.ObservationSink
 import dev.mazewall.platform.syscall.Syscall
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -25,7 +26,7 @@ import java.util.concurrent.atomic.AtomicLong
  */
 internal class IoBoundaryEvaluator(
     private val spec: IoBoundarySpec,
-    internal val observationRecorder: TestObservationRecorder? = null,
+    internal val observationSink: ObservationSink? = null,
     internal val descendantInspector: DescendantProcessInspector? = null,
     private val scopeId: Long = 0L,
     internal val resilienceRecorder: ResilienceSuiteRecorder? = ResilienceSuiteRecorder.activeOrNull,
@@ -49,7 +50,7 @@ internal class IoBoundaryEvaluator(
             return
         }
         if (!obs.isScopeAffiliated) return
-        observationRecorder?.record(obs)
+        observationSink?.record(KernelHoundBridgeSpi.toObservedEvent(obs))
         resilienceRecorder?.recordObservation(scopeId, obs)
         recordScopedSyscallState(obs, roles, fdKeys)
         val writeLike = isObsWriteLike(obs)
@@ -128,7 +129,7 @@ internal class IoBoundaryEvaluator(
 
     internal fun recordIoUringBypass(obs: IoSyscallObservation) {
         if (!obs.afterScopeClose && obs.isScopeAffiliated) {
-            observationRecorder?.record(obs)
+            observationSink?.record(KernelHoundBridgeSpi.toObservedEvent(obs))
             resilienceRecorder?.recordObservation(scopeId, obs)
         }
         if (spec.allowIoUring) {
@@ -167,7 +168,7 @@ internal class IoBoundaryEvaluator(
         valid: Boolean,
         abortedByFault: Boolean = false,
     ) {
-        observationRecorder?.onCommit(notifId, valid, abortedByFault)
+        observationSink?.onCommit(notifId, valid, abortedByFault)
         resilienceRecorder?.onCommit(notifId, valid, abortedByFault)
         val staged = pendingByNotif.remove(notifId) ?: return
         for (commit in staged.dbCommits.values) {
@@ -207,7 +208,7 @@ internal class IoBoundaryEvaluator(
         syscallNr: Int = -1,
         syscallName: String? = null,
     ) {
-        observationRecorder?.onInspectionExpired(notifId)
+        observationSink?.onInspectionExpired(notifId)
         resilienceRecorder?.onInspectionExpired(notifId)
         val staged = pendingByNotif.remove(notifId)
         for (commit in staged?.dbCommits?.values.orEmpty()) {
@@ -222,7 +223,7 @@ internal class IoBoundaryEvaluator(
         notifId > 0L &&
             (
                 pendingByNotif.containsKey(notifId) ||
-                    observationRecorder?.hasPending(notifId) == true ||
+                    observationSink?.hasPending(notifId) == true ||
                     resilienceRecorder?.hasPending(notifId) == true
             )
 
@@ -563,15 +564,21 @@ internal class IoBoundaryEvaluator(
 
         fun <T> execute(
             spec: IoBoundarySpec,
-            observationRecorder: TestObservationRecorder? = null,
+            observationSink: ObservationSink? = null,
             block: () -> T,
-        ): T = IoBoundaryCompanionInspection.execute(spec, observationRecorder, block)
+        ): T = IoBoundaryCompanionInspection.execute(spec, observationSink, block)
+
+        fun <T> executeWithSink(
+            spec: IoBoundarySpec,
+            observationSink: ObservationSink,
+            block: () -> T,
+        ): T = IoBoundaryCompanionInspection.execute(spec, observationSink, block)
 
         fun <T> executeObserved(
             spec: IoBoundarySpec,
-            observationRecorder: TestObservationRecorder? = null,
+            observationSink: ObservationSink? = null,
             block: () -> T,
-        ): dev.mazewall.kernelhound.api.IoBoundaryReport<T> = IoBoundaryCompanionInspection.executeObserved(spec, observationRecorder, block)
+        ): dev.mazewall.kernelhound.api.IoBoundaryReport<T> = IoBoundaryCompanionInspection.executeObserved(spec, observationSink, block)
 
         internal fun openLayer1HandleIfNeeded(
             spec: IoBoundarySpec,

@@ -12,15 +12,17 @@ import dev.mazewall.ffi.memory.TraceeMemoryReader
 import dev.mazewall.ffi.memory.writeInt
 import dev.mazewall.ffi.memory.writeLong
 import dev.mazewall.ffi.memory.writeShort
+import dev.mazewall.kernelhound.api.FaultErrno
 import dev.mazewall.kernelhound.api.FaultInjectionArrival
 import dev.mazewall.kernelhound.api.FaultNotTriggeredException
 import dev.mazewall.kernelhound.api.FdKind
 import dev.mazewall.kernelhound.api.IoBoundarySpec
-import dev.mazewall.kernelhound.api.KernelFaultErrno
 import dev.mazewall.kernelhound.api.MazewallAssertionError
 import dev.mazewall.kernelhound.api.ObservedFdMetadata
+import dev.mazewall.kernelhound.api.StackFrameFilter
 import dev.mazewall.kernelhound.api.SyscallFault
-import dev.mazewall.kernelhound.api.SyscallMatchers
+import dev.mazewall.kernelhound.api.SyscallMatcher
+import dev.mazewall.kernelhound.api.SyscallTarget
 import dev.mazewall.kernelhound.api.ViolationRule
 import dev.mazewall.kernelhound.internal.testing.ActiveTaskRegistry
 import dev.mazewall.kernelhound.internal.testing.FdClassifierConfig
@@ -58,8 +60,8 @@ class SyscallFaultCoordinatorTest {
         val fault =
             SyscallFault
                 .builder()
-                .matcher(SyscallMatchers.socketWriteToPort(5432))
-                .errno(KernelFaultErrno.ECONNRESET)
+                .matcher(SyscallMatcher.on(SyscallTarget.SocketWrite(5432)))
+                .errno(FaultErrno.Standard.ECONNRESET)
                 .skipOccurrences(2)
                 .maxInjections(2)
                 .build()
@@ -86,8 +88,8 @@ class SyscallFaultCoordinatorTest {
         assertEquals(2, result.injected.size)
         assertEquals(1, result.injected[0].injectionIndex)
         assertEquals(10L, result.injected[0].elapsedMillis)
-        assertEquals("ECONNRESET", result.injected[0].errnoName)
-        assertEquals(104, result.injected[0].errno)
+        assertEquals("ECONNRESET", result.injected[0].errno.displayName)
+        assertEquals(104, result.injected[0].errno.code)
         assertEquals(2, result.injected[1].injectionIndex)
         assertEquals("sendto", result.injected[1].syscallName)
     }
@@ -97,8 +99,8 @@ class SyscallFaultCoordinatorTest {
         val fault =
             SyscallFault
                 .builder()
-                .matcher(SyscallMatchers.socketWriteToPort(5432))
-                .errno(KernelFaultErrno.EPIPE)
+                .matcher(SyscallMatcher.on(SyscallTarget.SocketWrite(5432)))
+                .errno(FaultErrno.Standard.EPIPE)
                 .maxInjections(1)
                 .build()
         val coordinator = SyscallFaultCoordinator(fault)
@@ -127,14 +129,14 @@ class SyscallFaultCoordinatorTest {
         val outerFault =
             SyscallFault
                 .builder()
-                .matcher(SyscallMatchers.writeFromStack(this::class.java.name))
-                .errno(KernelFaultErrno.ECONNRESET)
+                .matcher(SyscallMatcher.on(SyscallTarget.AnyWrite(), StackFrameFilter.Matching.of(this::class.java.name)))
+                .errno(FaultErrno.Standard.ECONNRESET)
                 .build()
         val innerFault =
             SyscallFault
                 .builder()
-                .matcher(SyscallMatchers.writeFromStack(this::class.java.name))
-                .errno(KernelFaultErrno.ENOSPC)
+                .matcher(SyscallMatcher.on(SyscallTarget.AnyWrite(), StackFrameFilter.Matching.of(this::class.java.name)))
+                .errno(FaultErrno.Standard.ENOSPC)
                 .build()
         val outerCoord = SyscallFaultCoordinator(outerFault)
         val innerCoord = SyscallFaultCoordinator(innerFault)
@@ -169,7 +171,7 @@ class SyscallFaultCoordinatorTest {
                                 activeHandler!!.handle(
                                     makeCtx(20L, selfTid, Syscall.WRITE, longArrayOf(25L, buf.address(), 7L), fds.table, payloadReader),
                                 )
-                            assertFailErrno(KernelFaultErrno.ECONNRESET.errno, firstDecision)
+                            assertFailErrno(FaultErrno.Standard.ECONNRESET.code, firstDecision)
                             activeHandler!!.onCommit(20L, valid = true, abortedByFault = true)
 
                             // Outer budget is exhausted; inner reservation was rolled back cleanly so inner now wins.
@@ -177,7 +179,7 @@ class SyscallFaultCoordinatorTest {
                                 activeHandler!!.handle(
                                     makeCtx(21L, selfTid, Syscall.WRITE, longArrayOf(25L, buf.address(), 7L), fds.table, payloadReader),
                                 )
-                            assertFailErrno(KernelFaultErrno.ENOSPC.errno, secondDecision)
+                            assertFailErrno(FaultErrno.Standard.ENOSPC.code, secondDecision)
                             activeHandler!!.onCommit(21L, valid = true, abortedByFault = true)
                         }
                     }
@@ -193,7 +195,7 @@ class SyscallFaultCoordinatorTest {
         assertEquals(0, outerResult.staleDrops)
         assertEquals(1, innerResult.injected.size)
         assertEquals(0, innerResult.staleDrops)
-        assertEquals("ENOSPC", innerResult.injected[0].errnoName)
+        assertEquals("ENOSPC", innerResult.injected[0].errno.displayName)
     }
 
     @Test
@@ -201,8 +203,8 @@ class SyscallFaultCoordinatorTest {
         val required =
             SyscallFault
                 .builder()
-                .matcher(SyscallMatchers.socketWriteToPort(5432))
-                .errno(KernelFaultErrno.ETIMEDOUT)
+                .matcher(SyscallMatcher.on(SyscallTarget.SocketWrite(5432)))
+                .errno(FaultErrno.Standard.ETIMEDOUT)
                 .skipOccurrences(1)
                 .build()
         val unmatched = SyscallFaultCoordinator(required)
@@ -222,8 +224,8 @@ class SyscallFaultCoordinatorTest {
         val optional =
             SyscallFault
                 .builder()
-                .matcher(SyscallMatchers.socketWriteToPort(5432))
-                .errno(KernelFaultErrno.ETIMEDOUT)
+                .matcher(SyscallMatcher.on(SyscallTarget.SocketWrite(5432)))
+                .errno(FaultErrno.Standard.ETIMEDOUT)
                 .requireMatched(false)
                 .build()
         assertTrue(SyscallFaultCoordinator(optional).resultOrThrow("empty").injected.isEmpty())
@@ -266,17 +268,21 @@ class SyscallFaultCoordinatorTest {
             IoBoundarySpec
                 .builder()
                 .scopeName("nested-io-fault")
-                .dbPorts(5432)
-                .forbidExternalNetwork()
-                .forbidConcurrentFdSharing()
+                .networkPolicy(
+                    dev.mazewall.kernelhound.api.NetworkPolicy
+                    .builder()
+                    .trackedPorts(5432)
+                    .forbidExternalTcp()
+                    .build(),
+                ).forbidConcurrentFdSharing()
                 .captureStackTraces(false)
                 .build()
         val evaluator = IoBoundaryEvaluator(ioSpec)
         val dbFault =
             SyscallFault
                 .builder()
-                .matcher(SyscallMatchers.socketWriteToPort(5432))
-                .errno(KernelFaultErrno.ECONNRESET)
+                .matcher(SyscallMatcher.on(SyscallTarget.SocketWrite(5432)))
+                .errno(FaultErrno.Standard.ECONNRESET)
                 .maxInjections(1)
                 .build()
         val dbFaultCoord = SyscallFaultCoordinator(dbFault)
@@ -312,7 +318,7 @@ class SyscallFaultCoordinatorTest {
                                 activeHandler!!.handle(
                                     makeCtx(50L, selfTid, Syscall.WRITE, longArrayOf(40L, buf.address(), 8L), fds.table, payloadReader),
                                 )
-                            assertFailErrno(KernelFaultErrno.ECONNRESET.errno, writeDecision)
+                            assertFailErrno(FaultErrno.Standard.ECONNRESET.code, writeDecision)
                             activeHandler!!.onCommit(50L, valid = true, abortedByFault = true)
 
                             // Subsequent READ after aborted WRITE must not count as a DB roundtrip.
@@ -366,14 +372,14 @@ class SyscallFaultCoordinatorTest {
         val scopedFault =
             SyscallFault
                 .builder()
-                .matcher(SyscallMatchers.fileWriteFromStack(this::class.java.name))
-                .errno(KernelFaultErrno.ENOSPC)
+                .matcher(SyscallMatcher.on(SyscallTarget.FileWrite(), StackFrameFilter.Matching.of(this::class.java.name)))
+                .errno(FaultErrno.Standard.ENOSPC)
                 .build()
         val unboundFault =
             SyscallFault
                 .builder()
-                .matcher(SyscallMatchers.fileWriteFromStack(this::class.java.name))
-                .errno(KernelFaultErrno.ENOSPC)
+                .matcher(SyscallMatcher.on(SyscallTarget.FileWrite(), StackFrameFilter.Matching.of(this::class.java.name)))
+                .errno(FaultErrno.Standard.ENOSPC)
                 .includeUnboundThreads(true)
                 .build()
 
@@ -411,7 +417,7 @@ class SyscallFaultCoordinatorTest {
         }
         workerFailure?.let { throw it }
         assertEquals(NotifDecision.ContinueUnstaged, scopedDecision)
-        assertFailErrno(KernelFaultErrno.ENOSPC.errno, unboundDecision)
+        assertFailErrno(FaultErrno.Standard.ENOSPC.code, unboundDecision)
     }
 
     @Test
@@ -422,19 +428,19 @@ class SyscallFaultCoordinatorTest {
         val payloadReader = PayloadMemoryReader(TraceeMemoryReader.captured(realNative))
         val fds = FaultTestFdHarness()
         val config = FdClassifierConfig()
-        val matcher = SyscallMatchers.openFromStack(this::class.java.name)
+        val matcher = SyscallMatcher.on(SyscallTarget.Open(), StackFrameFilter.Matching.of(this::class.java.name))
         val ignoreOn =
             SyscallFault
                 .builder()
                 .matcher(matcher)
-                .errno(KernelFaultErrno.EMFILE)
+                .errno(FaultErrno.Standard.EMFILE)
                 .ignoreJvmAndClasspathReads(true)
                 .build()
         val ignoreOff =
             SyscallFault
                 .builder()
                 .matcher(matcher)
-                .errno(KernelFaultErrno.EMFILE)
+                .errno(FaultErrno.Standard.EMFILE)
                 .ignoreJvmAndClasspathReads(false)
                 .build()
         val javaHomeModules = "${System.getProperty("java.home")}/lib/modules"
@@ -469,7 +475,7 @@ class SyscallFaultCoordinatorTest {
                     )
                     // Write-intent open on a classpath jar must never be skipped.
                     assertFailErrno(
-                        KernelFaultErrno.EMFILE.errno,
+                        FaultErrno.Standard.EMFILE.code,
                         SyscallFaultCoordinator.inspectAndDecide(
                             makeCtx(
                                 72L,
@@ -488,7 +494,7 @@ class SyscallFaultCoordinatorTest {
                     // With ignoreJvmAndClasspathReads = false, classpath read is faulted.
                     val coordOff = SyscallFaultCoordinator(ignoreOff)
                     assertFailErrno(
-                        KernelFaultErrno.EMFILE.errno,
+                        FaultErrno.Standard.EMFILE.code,
                         SyscallFaultCoordinator.inspectAndDecide(
                             makeCtx(73L, selfTid, Syscall.OPENAT, longArrayOf(-100L, jarSeg.address(), 0L), fds.table, payloadReader),
                             ignoreOff,
@@ -509,8 +515,8 @@ class SyscallFaultCoordinatorTest {
         val fault =
             SyscallFault
                 .builder()
-                .matcher(SyscallMatchers.socketWriteToPort(5432))
-                .errno(KernelFaultErrno.EIO)
+                .matcher(SyscallMatcher.on(SyscallTarget.SocketWrite(5432)))
+                .errno(FaultErrno.Standard.EIO)
                 .maxInjections(1)
                 .build()
         val coordinator = SyscallFaultCoordinator(fault)
@@ -527,10 +533,10 @@ class SyscallFaultCoordinatorTest {
 
     @Test
     fun `routes generic matchers to RULE_NON_BLOCKING and forwards socket, fsync, fdatasync in barrier`() {
-        val stackOnly = SyscallMatchers.stackFrameMatching(this::class.java.name, "any")
-        val openMatcher = SyscallMatchers.openFromStack(this::class.java.name)
-        val fileMatcher = SyscallMatchers.fileWriteFromStack(this::class.java.name)
-        val writeMatcher = SyscallMatchers.socketWriteToPort(5432)
+        val stackOnly = SyscallMatcher.on(SyscallTarget.AnyTrapped, StackFrameFilter.Matching.of(this::class.java.name, "any"))
+        val openMatcher = SyscallMatcher.on(SyscallTarget.Open(), StackFrameFilter.Matching.of(this::class.java.name))
+        val fileMatcher = SyscallMatcher.on(SyscallTarget.FileWrite(), StackFrameFilter.Matching.of(this::class.java.name))
+        val writeMatcher = SyscallMatcher.on(SyscallTarget.SocketWrite(5432))
         assertEquals(
             TestProfilerRuntime.RULE_IO_BOUNDARY or TestProfilerRuntime.RULE_NON_BLOCKING,
             SyscallFaultCoordinator.ruleMaskFor(stackOnly),
@@ -574,15 +580,15 @@ class SyscallFaultCoordinatorTest {
         val fileFault =
             SyscallFault
                 .builder()
-                .matcher(SyscallMatchers.fileWriteFromStack(this::class.java.name))
-                .errno(KernelFaultErrno.ENOSPC)
+                .matcher(SyscallMatcher.on(SyscallTarget.FileWrite(), StackFrameFilter.Matching.of(this::class.java.name)))
+                .errno(FaultErrno.Standard.ENOSPC)
                 .maxInjections(4)
                 .build()
         val openFault =
             SyscallFault
                 .builder()
-                .matcher(SyscallMatchers.openFromStack(this::class.java.name))
-                .errno(KernelFaultErrno.EMFILE)
+                .matcher(SyscallMatcher.on(SyscallTarget.Open(), StackFrameFilter.Matching.of(this::class.java.name)))
+                .errno(FaultErrno.Standard.EMFILE)
                 .maxInjections(2)
                 .build()
 
@@ -597,13 +603,13 @@ class SyscallFaultCoordinatorTest {
                 assertEquals(NotifDecision.ContinueUnstaged, SyscallFaultCoordinator.inspectAndDecide(cfrCtx, fileFault, fileCoord, scopeId, config))
                 // fsync and fdatasync on regular file fd=60 match fileWriteFromStack.
                 val fsyncCtx = makeCtx(92L, selfTid, Syscall.FSYNC, longArrayOf(60L), fds.table, payloadReader)
-                assertFailErrno(KernelFaultErrno.ENOSPC.errno, SyscallFaultCoordinator.inspectAndDecide(fsyncCtx, fileFault, fileCoord, scopeId, config))
+                assertFailErrno(FaultErrno.Standard.ENOSPC.code, SyscallFaultCoordinator.inspectAndDecide(fsyncCtx, fileFault, fileCoord, scopeId, config))
                 val fdatasyncCtx = makeCtx(93L, selfTid, Syscall.FDATASYNC, longArrayOf(60L), fds.table, payloadReader)
-                assertFailErrno(KernelFaultErrno.ENOSPC.errno, SyscallFaultCoordinator.inspectAndDecide(fdatasyncCtx, fileFault, fileCoord, scopeId, config))
+                assertFailErrno(FaultErrno.Standard.ENOSPC.code, SyscallFaultCoordinator.inspectAndDecide(fdatasyncCtx, fileFault, fileCoord, scopeId, config))
                 // socket(AF_INET, SOCK_STREAM, 0) matches openFromStack.
                 val openCoord = SyscallFaultCoordinator(openFault)
                 val sockCtx = makeCtx(94L, selfTid, Syscall.SOCKET, longArrayOf(2L, 1L, 0L), fds.table, payloadReader)
-                assertFailErrno(KernelFaultErrno.EMFILE.errno, SyscallFaultCoordinator.inspectAndDecide(sockCtx, openFault, openCoord, scopeId, config))
+                assertFailErrno(FaultErrno.Standard.EMFILE.code, SyscallFaultCoordinator.inspectAndDecide(sockCtx, openFault, openCoord, scopeId, config))
             }
         } finally {
             ActiveTaskRegistry.clearForTest()
@@ -615,14 +621,14 @@ class SyscallFaultCoordinatorTest {
         val fault =
             SyscallFault
                 .builder()
-                .matcher(SyscallMatchers.socketWriteContaining(5432, "hi\u00e9"))
-                .errno(KernelFaultErrno.EIO)
+                .matcher(SyscallMatcher.on(SyscallTarget.SocketWrite(5432, "hi\u00e9")))
+                .errno(FaultErrno.Standard.EIO)
                 .build()
         val coord = SyscallFaultCoordinator(fault)
         coord.recordNearMiss("path=/tmp/\u00e9\u0007bad", "com.acme.Foo\u00e9.bar(Foo.kt:1)")
         val ex = assertThrows<FaultNotTriggeredException> { coord.resultOrThrow("ok") }
         assertTrue(ex.message.orEmpty().all { ch -> ch == '\n' || ch.code in 0x20..0x7E })
-        val arrival = FaultInjectionArrival(1, 2L, 3, "w\u00e9", false, "write", 5, "EIO", "p=\u00e9", "f\u00e9")
+        val arrival = FaultInjectionArrival(1, 2L, 3, "w\u00e9", false, "write", FaultErrno.Standard.EIO, "p=\u00e9", "f\u00e9")
         assertTrue(arrival.toString().all { ch -> ch.code in 0x20..0x7E })
     }
 
@@ -821,8 +827,8 @@ class SyscallFaultCoordinatorTest {
         val fault =
             SyscallFault
                 .builder()
-                .matcher(SyscallMatchers.nonStdioWriteFromStack("com.acme.FfmWriter"))
-                .errno(KernelFaultErrno.EPIPE)
+                .matcher(SyscallMatcher.on(SyscallTarget.AnyWrite(nonStdioOnly = true), StackFrameFilter.Matching.of("com.acme.FfmWriter")))
+                .errno(FaultErrno.Standard.EPIPE)
                 .includeUnboundThreads(true)
                 .build()
         val fds = FaultTestFdHarness()
@@ -855,7 +861,7 @@ class SyscallFaultCoordinatorTest {
             SyscallFaultCoordinator.evaluateMatchForTest(ctx, fault, coordOk, initialCorr, pipeMeta, null, null, matchCtxOk, { cached }) {
                 cached ?: initialCorr
             }
-        assertFailErrno(KernelFaultErrno.EPIPE.errno, decisionOk)
+        assertFailErrno(FaultErrno.Standard.EPIPE.code, decisionOk)
         coordOk.onCommit(99L, valid = true, abortedByFault = true)
         val injected = coordOk.resultOrThrow(Unit).injected.single()
         assertEquals("ffm-pipe-queue-* (pool=2)", injected.threadName)
@@ -914,8 +920,8 @@ class SyscallFaultCoordinatorTest {
             val fault =
                 SyscallFault
                     .builder()
-                    .matcher(SyscallMatchers.fileWriteFromStack(prefix))
-                    .errno(KernelFaultErrno.EIO)
+                    .matcher(SyscallMatcher.on(SyscallTarget.FileWrite(), StackFrameFilter.Matching.of(prefix)))
+                    .errno(FaultErrno.Standard.EIO)
                     .build()
             val coord = SyscallFaultCoordinator(fault)
             ActiveTaskRegistry.runInScope { scopeId ->
@@ -947,8 +953,8 @@ class SyscallFaultCoordinatorTest {
             val zeroMissFault =
                 SyscallFault
                     .builder()
-                    .matcher(SyscallMatchers.fileWriteFromStack("Compressor"))
-                    .errno(KernelFaultErrno.EIO)
+                    .matcher(SyscallMatcher.on(SyscallTarget.FileWrite(), StackFrameFilter.Matching.of("Compressor")))
+                    .errno(FaultErrno.Standard.EIO)
                     .build()
             val zeroMissCoord = SyscallFaultCoordinator(zeroMissFault)
             val zeroMissEx =

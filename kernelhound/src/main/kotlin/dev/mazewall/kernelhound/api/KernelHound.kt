@@ -301,7 +301,7 @@ public object KernelHound {
      */
     @JvmStatic
     @Throws(Exception::class)
-    public fun <T> observeIoBoundary(
+    public fun <T> observeIoBoundaryValue(
         spec: IoBoundarySpec,
         block: Callable<T>,
     ): IoBoundaryReport<T> =
@@ -313,15 +313,15 @@ public object KernelHound {
             IoBoundaryEvaluator.executeObserved(spec) { block.call() }
         }
 
-    /** Void counterpart to [observeIoBoundary]. */
+    /** Void counterpart to [observeIoBoundaryValue]. */
     @JvmStatic
     @Throws(Exception::class)
     @Suppress("ForbiddenVoid") // SUPPRESSION-RATIONALE: [java-interop] Exposes IoBoundaryReport<Void?> instead of kotlin.Unit to Java callers.
-    public fun observeIoBoundaryVoid(
+    public fun observeIoBoundary(
         spec: IoBoundarySpec,
         block: ThrowingRunnable,
     ): IoBoundaryReport<Void?> =
-        observeIoBoundary<Void?>(spec) {
+        observeIoBoundaryValue<Void?>(spec) {
             block.run()
             null
         }
@@ -388,7 +388,7 @@ public object KernelHound {
     /** Executes [block] under a deterministic `seccomp_unotify` [barrier] (Feature 4); returns `null` only if skipped via [OnUnsupportedPlatform]. */
     @JvmStatic
     @Throws(Exception::class)
-    public fun <T> withBarrier(
+    public fun <T> withBarrierValue(
         barrier: SyscallBarrier,
         block: Callable<T>,
     ): T? =
@@ -398,10 +398,10 @@ public object KernelHound {
             SyscallBarrierCoordinator.execute(barrier) { block.call() }
         }
 
-    /** Void counterpart to [withBarrier]. */
+    /** Void counterpart to [withBarrierValue]. */
     @JvmStatic
     @Throws(Exception::class)
-    public fun withBarrierVoid(
+    public fun withBarrier(
         barrier: SyscallBarrier,
         block: ThrowingRunnable,
     ) {
@@ -417,7 +417,7 @@ public object KernelHound {
      */
     @JvmStatic
     @Throws(Exception::class)
-    public fun <T> withBarrierControl(
+    public fun <T> withBarrierControlValue(
         barrier: SyscallBarrier,
         block: BarrierControlCallable<T>,
     ): T? =
@@ -429,10 +429,10 @@ public object KernelHound {
             }
         }
 
-    /** Void counterpart to [withBarrierControl]. */
+    /** Void counterpart to [withBarrierControlValue]. */
     @JvmStatic
     @Throws(Exception::class)
-    public fun withBarrierControlVoid(
+    public fun withBarrierControl(
         barrier: SyscallBarrier,
         block: BarrierControlAction,
     ) {
@@ -448,7 +448,7 @@ public object KernelHound {
      */
     @JvmStatic
     @Throws(Exception::class)
-    public fun <T> withFault(
+    public fun <T> withFaultValue(
         fault: SyscallFault,
         block: Callable<T>,
     ): FaultInjectionResult<T>? =
@@ -459,12 +459,12 @@ public object KernelHound {
         }
 
     /**
-     * Void counterpart to [withFault]; returns the committed [FaultInjectionArrival] list,
+     * Void counterpart to [withFaultValue]; returns the committed [FaultInjectionArrival] list,
      * or `null` only if skipped via [OnUnsupportedPlatform].
      */
     @JvmStatic
     @Throws(Exception::class)
-    public fun withFaultVoid(
+    public fun withFault(
         fault: SyscallFault,
         block: ThrowingRunnable,
     ): List<FaultInjectionArrival>? =
