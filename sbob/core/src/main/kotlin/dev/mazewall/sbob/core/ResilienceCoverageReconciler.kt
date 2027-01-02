@@ -36,7 +36,15 @@ public object ResilienceCoverageReconciler {
         val transactions = CoverageProjector.buildTransactionCoverage(inventory, ctx, truncated)
         val concurrency = CoverageProjector.buildConcurrencyCoverage(inventory, ctx)
         val threadSummary = CoverageProjector.buildThreadLeakSummary(ctx.scopes.values, truncated)
-        val blindSpots = CoverageProjector.buildBlindSpots(inventory, truncated, droppedTotal, resources, transactions)
+        val blindSpots =
+            CoverageProjector.buildBlindSpots(
+                inventory = inventory,
+                truncated = truncated,
+                droppedTotal = droppedTotal,
+                resources = resources,
+                transactions = transactions,
+                hasUnscopedEvents = ctx.scopes.keys.any { it.scopeId == 0L },
+            )
         val recommendations = CoverageRecommender.buildRecommendations(resources, transactions, concurrency, threadSummary)
         return ResilienceCoverageReport(
             schemaVersion = ResilienceCoverageReport.CURRENT_SCHEMA_VERSION,
@@ -195,7 +203,7 @@ private object CoverageIngestor {
 
     fun finalizeScopeEffects(ctx: AggregationContext) {
         for ((scopeKey, scope) in ctx.scopes) {
-            finalizeScopeResources(scope, ctx)
+            finalizeScopeResources(scopeKey, scope, ctx)
             finalizeScopeTransactions(scopeKey, scope, ctx)
         }
     }
@@ -252,12 +260,12 @@ private object CoverageIngestor {
     ) {
         val scope = ctx.scopes.computeIfAbsent(scopeKey) { ScopeAccumulator() }
         scope.violationRules.add(violation.rule)
-        when {
-            "NATIVE_THREAD_LEAK" in violation.rule ->
+        when (violation.rule) {
+            "NATIVE_THREAD_LEAK_DETECTED" ->
                 scope.nativeThreadLeakDetails.add(violation.detail.ifBlank { violation.rule })
-            "THREAD_LEAK" in violation.rule ->
+            "THREAD_LEAK_DETECTED" ->
                 scope.platformThreadLeakDetails.add(violation.detail.ifBlank { violation.rule })
-            "FD_LEAK" in violation.rule ->
+            "FD_LEAK_DETECTED" ->
                 scope.fdLeakViolations.add(violation.rule)
         }
     }
@@ -279,7 +287,13 @@ private object CoverageIngestor {
             }
         }
         val hasNonJdk = stack.any { !FrameMatchingSupport.isJdkFrame(it) }
-        val witness = classifyWitness(matchedTx.isNotEmpty(), matchedRes.isNotEmpty(), hasNonJdk)
+        val witness =
+            classifyWitness(
+                hasTx = matchedTx.isNotEmpty(),
+                hasRes = matchedRes.isNotEmpty(),
+                hasNonJdk = hasNonJdk,
+                inActiveScope = scopeKey.scopeId > 0L,
+            )
         scope.witnessKinds.add(witness)
         ctx.witnessCounts.record(witness)
 
@@ -291,10 +305,11 @@ private object CoverageIngestor {
         hasTx: Boolean,
         hasRes: Boolean,
         hasNonJdk: Boolean,
+        inActiveScope: Boolean,
     ): ResilienceWitnessKind =
         when {
-            hasTx -> ResilienceWitnessKind.SCOPED_WITNESS
-            hasRes -> ResilienceWitnessKind.SHARED_ASYNC_WITNESS
+            (hasTx || hasRes) && inActiveScope -> ResilienceWitnessKind.SCOPED_WITNESS
+            hasTx || hasRes -> ResilienceWitnessKind.SHARED_ASYNC_WITNESS
             hasNonJdk -> ResilienceWitnessKind.OUT_OF_MODEL_ESCAPE
             else -> ResilienceWitnessKind.JDK_IMPLICIT_PLUMBING
         }
@@ -350,14 +365,16 @@ private object CoverageIngestor {
     }
 
     private fun finalizeScopeResources(
+        scopeKey: ScopeKey,
         scope: ScopeAccumulator,
         ctx: AggregationContext,
     ) {
+        val isUnscoped = scopeKey.scopeId == 0L
         for (resId in scope.matchedResourceSiteIds) {
             val acc = ctx.resourceAcc[resId] ?: continue
             when {
-                scope.fdLeakViolations.isNotEmpty() -> acc.leakDetected = true
-                scope.forbidFdLeaks -> acc.checkedCleanScope = true
+                !isUnscoped && scope.fdLeakViolations.isNotEmpty() -> acc.leakDetected = true
+                !isUnscoped && scope.forbidFdLeaks -> acc.checkedCleanScope = true
                 else -> acc.uncheckedScope = true
             }
         }
@@ -593,6 +610,7 @@ private object CoverageProjector {
         droppedTotal: Long,
         resources: List<ResourceSiteCoverage>,
         transactions: List<TransactionBoundaryCoverage>,
+        hasUnscopedEvents: Boolean,
     ): List<String> =
         buildList {
             addAll(inventory.blindSpots)
@@ -603,6 +621,9 @@ private object CoverageProjector {
                 transactions.any { it.state == TransactionCoverageState.AMBIGUOUS_SITE }
             ) {
                 add("One or more frames lacked bytecodeIndex (bci=-1) and matched multiple sibling static sites (AMBIGUOUS_SITE).")
+            }
+            if (hasUnscopedEvents) {
+                add("Unscoped events (scopeId=0) were present; scope-level FD leak violations were not propagated across unrelated resource sites.")
             }
         }
 

@@ -181,6 +181,8 @@ class ResilienceCoverageReconcilerTest {
                 """{"schemaVersion":1,"type":"scope_open","policyEligibility":false,"scopeId":4,"scopeName":"s4","forbidFdLeaks":false,"forbidThreadLeaks":false,"forbidNativeThreadLeaks":false}""",
                 """{"schemaVersion":1,"type":"observation","policyEligibility":false,"scopeId":4,"syscall":"read","syscallNumber":0,"tid":13,"logicalThreadId":4,"isVirtual":false,"afterScopeClose":false,"stackTrace":[{"className":"com.acme.Svc","methodName":"txHappyOnly","descriptor":"()V"}]}""",
                 """{"schemaVersion":1,"type":"scope_close","policyEligibility":false,"scopeId":4,"scopeName":"s4"}""",
+                // Scope 0 (unscoped): resource observation produces SHARED_ASYNC_WITNESS
+                """{"schemaVersion":1,"type":"observation","policyEligibility":false,"scopeId":0,"syscall":"openat","syscallNumber":257,"tid":14,"logicalThreadId":5,"isVirtual":false,"afterScopeClose":false,"stackTrace":[{"className":"com.acme.Repo","methodName":"unchecked","descriptor":"()V","bytecodeIndex":12}]}""",
                 """{"schemaVersion":1,"type":"session_end","policyEligibility":false,"pid":100,"truncated":false,"droppedObservationCount":0}""",
             ).joinToString("\n"),
         )
@@ -324,6 +326,79 @@ class ResilienceCoverageReconcilerTest {
         assertTrue(report.witnessSummary.scopedWitnessCount >= 1)
         assertEquals(0, report.witnessSummary.unattributedAmbientCount)
         assertEquals(ResourceCoverageState.LEAK_CHECKED_CLEAN, report.resources.single().state)
+    }
+
+    @Test
+    fun `scoped resource is SCOPED_WITNESS and unscoped resource is SHARED_ASYNC_WITNESS`() {
+        val scopedRes = resourceSite("com/acme/Repo#scopedOpen()V", "java/io/FileInputStream#<init>(Ljava/lang/String;)V", 4)
+        val unscopedRes = resourceSite("com/acme/Repo#unscopedOpen()V", "java/io/FileInputStream#<init>(Ljava/lang/String;)V", 8)
+        val inventory =
+            ResilienceInventory(
+                jarName = "witness.jar",
+                profileName = "witness",
+                canonicalContentSha256 = "f".repeat(64),
+                resourceSites = listOf(scopedRes, unscopedRes),
+            )
+        val log = tempDir.resolve("witness-kinds.jsonl")
+        Files.writeString(
+            log,
+            listOf(
+                """{"schemaVersion":1,"type":"scope_open","policyEligibility":false,"scopeId":1,"scopeName":"s1","forbidFdLeaks":true,"forbidThreadLeaks":false,"forbidNativeThreadLeaks":false}""",
+                """{"schemaVersion":1,"type":"observation","policyEligibility":false,"scopeId":1,"syscall":"openat","syscallNumber":257,"tid":1,"logicalThreadId":1,"isVirtual":false,"afterScopeClose":false,"stackTrace":[{"className":"com.acme.Repo","methodName":"scopedOpen","descriptor":"()V","bytecodeIndex":4}]}""",
+                """{"schemaVersion":1,"type":"observation","policyEligibility":false,"scopeId":0,"syscall":"openat","syscallNumber":257,"tid":2,"logicalThreadId":2,"isVirtual":false,"afterScopeClose":false,"stackTrace":[{"className":"com.acme.Repo","methodName":"unscopedOpen","descriptor":"()V","bytecodeIndex":8}]}""",
+                """{"schemaVersion":1,"type":"session_end","policyEligibility":false,"pid":400,"truncated":false,"droppedObservationCount":0}""",
+            ).joinToString("\n"),
+        )
+        val report = ResilienceCoverageReconciler.reconcile(inventory, listOf(log))
+        val byId = report.resources.associateBy { it.siteId }
+        assertEquals(listOf(ResilienceWitnessKind.SCOPED_WITNESS), byId.getValue(scopedRes.id).witnessKinds)
+        assertEquals(ResourceCoverageState.LEAK_CHECKED_CLEAN, byId.getValue(scopedRes.id).state)
+        assertEquals(listOf(ResilienceWitnessKind.SHARED_ASYNC_WITNESS), byId.getValue(unscopedRes.id).witnessKinds)
+        assertEquals(ResourceCoverageState.EXERCISED_UNCHECKED, byId.getValue(unscopedRes.id).state)
+        assertEquals(1, report.witnessSummary.scopedWitnessCount)
+        assertEquals(1, report.witnessSummary.sharedAsyncWitnessCount)
+        assertTrue(report.blindSpots.any { "scopeId=0" in it })
+    }
+
+    @Test
+    fun `non-leak violations and scopeId 0 FD_LEAK_DETECTED never trigger false-positive LEAK_DETECTED`() {
+        val scopedRes = resourceSite("com/acme/Repo#scopedDisk()V", "java/io/FileInputStream#<init>(Ljava/lang/String;)V", 4)
+        val unscopedResA = resourceSite("com/acme/Repo#unscopedA()V", "java/io/FileInputStream#<init>(Ljava/lang/String;)V", 8)
+        val unscopedResB = resourceSite("com/acme/Repo#unscopedB()V", "java/io/FileInputStream#<init>(Ljava/lang/String;)V", 12)
+        val inventory =
+            ResilienceInventory(
+                jarName = "noleak.jar",
+                profileName = "noleak",
+                canonicalContentSha256 = "1".repeat(64),
+                resourceSites = listOf(scopedRes, unscopedResA, unscopedResB),
+            )
+        val log = tempDir.resolve("non-leak-violations.jsonl")
+        Files.writeString(
+            log,
+            listOf(
+                """{"schemaVersion":1,"type":"scope_open","policyEligibility":false,"scopeId":1,"scopeName":"s1","forbidFdLeaks":true,"forbidThreadLeaks":true,"forbidNativeThreadLeaks":true}""",
+                """{"schemaVersion":1,"type":"observation","policyEligibility":false,"scopeId":1,"syscall":"openat","syscallNumber":257,"tid":1,"logicalThreadId":1,"isVirtual":false,"afterScopeClose":false,"stackTrace":[{"className":"com.acme.Repo","methodName":"scopedDisk","descriptor":"()V","bytecodeIndex":4}]}""",
+                """{"schemaVersion":1,"type":"violation","policyEligibility":false,"scopeId":1,"rule":"FORBID_DISK_IO","syscall":"openat","syscallNumber":257,"tid":1,"afterScopeClose":false,"detail":"disk denied"}""",
+                """{"schemaVersion":1,"type":"violation","policyEligibility":false,"scopeId":1,"rule":"FORBID_NATIVE_LIBRARY_LOAD","syscall":"openat","syscallNumber":257,"tid":1,"afterScopeClose":false,"detail":"dlopen denied"}""",
+                """{"schemaVersion":1,"type":"violation","policyEligibility":false,"scopeId":1,"rule":"CUSTOM_FD_LEAK_NOTE","syscall":"openat","syscallNumber":257,"tid":1,"afterScopeClose":false,"detail":"not an exact rule"}""",
+                """{"schemaVersion":1,"type":"violation","policyEligibility":false,"scopeId":1,"rule":"CUSTOM_THREAD_LEAK_NOTE","syscall":"clone","syscallNumber":56,"tid":1,"afterScopeClose":false,"detail":"not an exact rule"}""",
+                """{"schemaVersion":1,"type":"violation","policyEligibility":false,"scopeId":1,"rule":"CUSTOM_NATIVE_THREAD_LEAK_NOTE","syscall":"clone","syscallNumber":56,"tid":1,"afterScopeClose":false,"detail":"not an exact rule"}""",
+                """{"schemaVersion":1,"type":"scope_close","policyEligibility":false,"scopeId":1,"scopeName":"s1"}""",
+                // scopeId=0 bucket with FD_LEAK_DETECTED must NOT propagate to unrelated resource sites
+                """{"schemaVersion":1,"type":"observation","policyEligibility":false,"scopeId":0,"syscall":"openat","syscallNumber":257,"tid":2,"logicalThreadId":2,"isVirtual":false,"afterScopeClose":false,"stackTrace":[{"className":"com.acme.Repo","methodName":"unscopedA","descriptor":"()V","bytecodeIndex":8}]}""",
+                """{"schemaVersion":1,"type":"observation","policyEligibility":false,"scopeId":0,"syscall":"openat","syscallNumber":257,"tid":3,"logicalThreadId":3,"isVirtual":false,"afterScopeClose":false,"stackTrace":[{"className":"com.acme.Repo","methodName":"unscopedB","descriptor":"()V","bytecodeIndex":12}]}""",
+                """{"schemaVersion":1,"type":"violation","policyEligibility":false,"scopeId":0,"rule":"FD_LEAK_DETECTED","syscall":"openat","syscallNumber":257,"tid":2,"afterScopeClose":false,"detail":"unscoped leak"}""",
+                """{"schemaVersion":1,"type":"session_end","policyEligibility":false,"pid":401,"truncated":false,"droppedObservationCount":0}""",
+            ).joinToString("\n"),
+        )
+        val report = ResilienceCoverageReconciler.reconcile(inventory, listOf(log))
+        val byId = report.resources.associateBy { it.siteId }
+        assertEquals(ResourceCoverageState.LEAK_CHECKED_CLEAN, byId.getValue(scopedRes.id).state)
+        assertEquals(ResourceCoverageState.EXERCISED_UNCHECKED, byId.getValue(unscopedResA.id).state)
+        assertEquals(ResourceCoverageState.EXERCISED_UNCHECKED, byId.getValue(unscopedResB.id).state)
+        assertEquals(ThreadCheckStatus.CHECKED_CLEAN, report.threadLeakSummary.platformThreadCheck)
+        assertEquals(ThreadCheckStatus.CHECKED_CLEAN, report.threadLeakSummary.nativeThreadCheck)
+        assertTrue(report.blindSpots.any { "scopeId=0" in it })
     }
 
     private fun sampleInventory(): ResilienceInventory =

@@ -244,7 +244,7 @@ internal object UniverseScanner {
                 builder.ingestAppJar(relPath, content)
             relPath.endsWith(".jar") && (relPath.startsWith("lib/") || relPath.startsWith("libs/")) ->
                 builder.ingestLibraryJar(relPath, content)
-            relPath.endsWith(".jar") && !relPath.contains('/') ->
+            relPath.endsWith(".jar") ->
                 ingestRootClasspathJar(builder, relPath, content)
             else -> builder.ingestTopLevelEntry(relPath, content)
         }
@@ -257,7 +257,7 @@ internal object UniverseScanner {
     ) {
         val (_, nestedEntries) = ZipHygieneScanner.readVerifiedEntries(content, relPath, allowDuplicateDirectories = true)
         val mc = extractMainClass(nestedEntries[JAR_MANIFEST])
-        if (mc != null) {
+        if (mc != null && !relPath.contains('/')) {
             builder.putManifestAttributeIfAbsent("Main-Class", mc)
         }
         if (relPath == "quarkus-run.jar" || mc == null) {

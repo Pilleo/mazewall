@@ -127,7 +127,11 @@ internal object UnsoundnessGuard {
             EscapeType.DYNAMIC_CLASS_FOR_NAME -> handleClassForNameFinding(finding, ctx)
             EscapeType.DYNAMIC_METHOD_HANDLE_LOOKUP -> handleMethodHandleLookupFinding(finding, ctx)
             EscapeType.UNMODELED_NATIVE ->
-                failEscape(ExitCode.ERR_UNMODELED_NATIVE_METHOD, finding, ctx.callGraph)
+                if (ctx.allowAdvisoryEscapes) {
+                    ctx.boundedEscapes.add("UNMODELED_NATIVE_METHOD: ${finding.caller}")
+                } else {
+                    failEscape(ExitCode.ERR_UNMODELED_NATIVE_METHOD, finding, ctx.callGraph)
+                }
             EscapeType.FFI_DOWNCALL ->
                 verifyWaivableEscape(finding, EscapeKind.FFI_DOWNCALL, ctx)
             EscapeType.DYNAMIC_DEFINE_CLASS ->
