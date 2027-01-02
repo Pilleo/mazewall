@@ -44,7 +44,10 @@ internal sealed interface TraceListenerEvent {
 
 /** Keeps listener lifecycle assignment independent from socket reads and their failure paths. */
 internal object TraceListenerMachine {
-    /** Preloads every sealed event implementation used after USER_NOTIF installation. */
+    /**
+     * Touches singleton [TraceListenerEvent] and [TraceListenerState] object instances used after
+     * `USER_NOTIF` installation. Data-class event and state variants are not loaded by this method.
+     */
     fun preload() {
         check(
             listOf(

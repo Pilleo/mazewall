@@ -14,7 +14,7 @@ public object RuntimeProfileCodec {
     public fun toYaml(doc: RuntimeProfileDocument): String = YamlSupport.dumpYaml(RuntimeProfileEncoder.encodeDocumentMap(doc))
 
     /** Serializes [doc] into compact JSON suitable for `sbob-go` ingestion and hashing. */
-    public fun toJson(doc: RuntimeProfileDocument): String = YamlSupport.encodeCanonicalJson(YamlSupport.toJsonElement(RuntimeProfileEncoder.encodeDocumentMap(doc)))
+    public fun toJson(doc: RuntimeProfileDocument): String = YamlSupport.encodeCanonicalJson(RuntimeProfileEncoder.encodeDocumentJson(doc))
 
     /** Parses an SBoB `RuntimeProfile` YAML or JSON string into [RuntimeProfileDocument]. */
     public fun fromYaml(yaml: String): RuntimeProfileDocument = RuntimeProfileDecoder.decode(yaml)

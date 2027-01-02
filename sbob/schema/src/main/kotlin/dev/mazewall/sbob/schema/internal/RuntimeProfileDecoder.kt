@@ -254,12 +254,7 @@ internal object RuntimeProfileDecoder {
 
     private fun decodePort(map: Map<String, Any?>): Port {
         val rawPort = map["port"]
-        val portNum =
-            when (rawPort) {
-                null -> null
-                is Number -> rawPort.toInt()
-                else -> throw invalidConfig("Key 'port' in network port must be a number")
-            }
+        val portNum = rawPort?.let { requireExactInt(it, "Key 'port' in network port must be an exact integer in Int range") }
         return Port(
             name = map.optionalString("name"),
             protocol = map.optionalString("protocol").orEmpty(),

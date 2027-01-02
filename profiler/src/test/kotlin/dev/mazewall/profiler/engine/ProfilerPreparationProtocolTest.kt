@@ -127,4 +127,36 @@ class ProfilerPreparationProtocolTest {
         }
         assertThrows(IllegalArgumentException::class.java) { ProfilerPreparationProtocol.readResponse(DataInputStream(ByteArrayInputStream(oversized.toByteArray())), request) }
     }
+
+    @Test
+    fun `malformed trace event body returns typed PreparationProtocolDecodeException`() {
+        val badFrame = ByteArrayOutputStream()
+        DataOutputStream(badFrame).apply {
+            writeInt(456) // TID
+            writeInt(999) // unsupported TraceEvent wire version
+        }
+        val frameBytes = badFrame.toByteArray()
+        val packet = ByteArrayOutputStream()
+        DataOutputStream(packet).apply {
+            writeLong(request.notification.id)
+            writeInt(request.notification.arch)
+            writeInt(frameBytes.size)
+            write(frameBytes)
+        }
+        val failure =
+            assertThrows(PreparationProtocolDecodeException::class.java) {
+                ProfilerPreparationProtocol.readResponse(DataInputStream(ByteArrayInputStream(packet.toByteArray())), request)
+            }
+        kotlin.test.assertIs<PreparationDecodeError.MalformedResponse>(failure.error)
+        org.junit.jupiter.api.Assertions
+            .assertTrue(failure.message.orEmpty().contains("Malformed preparation response"))
+    }
+
+    @Test
+    fun `modifiedUtf8Length matches DataOutput writeUTF encoding rules`() {
+        assertEquals(4, ProfilerPreparationProtocol.modifiedUtf8Length("OPEN"))
+        assertEquals(2, ProfilerPreparationProtocol.modifiedUtf8Length("\u0000"))
+        assertEquals(2, ProfilerPreparationProtocol.modifiedUtf8Length("\u00E9"))
+        assertEquals(3, ProfilerPreparationProtocol.modifiedUtf8Length("\u20AC"))
+    }
 }

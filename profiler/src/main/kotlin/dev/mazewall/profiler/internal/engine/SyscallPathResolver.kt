@@ -16,6 +16,21 @@ private const val STATX_FLAGS_ARG_INDEX = 2
 private const val FSTATAT_FLAGS_ARG_INDEX = 3
 private const val EXECVEAT_FLAGS_ARG_INDEX = 4
 
+private enum class DescriptorSyscallKind {
+    ALWAYS_DESCRIPTOR,
+    UTIMENSAT_NULL_PATH,
+    AT_EMPTY_PATH_STATX,
+    AT_EMPTY_PATH_FSTATAT,
+    AT_EMPTY_PATH_EXECVEAT,
+}
+
+private enum class SyscallDispatchKind {
+    OPEN,
+    OPENAT,
+    OPENAT2,
+    CREAT,
+}
+
 /**
  * Resolves syscall path arguments by reading from the tracee's memory.
  * Transforms `SyscallEvent.Raw` into `SyscallEvent.Resolved`.
@@ -26,16 +41,17 @@ internal class SyscallPathResolver(
 ) {
     context(arena: NativeArena)
     fun resolve(event: SyscallEvent<SyscallEventState.Raw>): SyscallEvent<SyscallEventState.Resolved> {
+        val dispatchKind = SYSCALL_DISPATCH_BY_NAME[event.syscallName.uppercase(java.util.Locale.ROOT)]
         val execArgv = ExecArgvResolver(memoryReader).resolve(event.tid, event.syscallName, event.args)
         val openerExecutable =
-            if (isOpenAttributionSyscall(event.syscallName)) {
+            if (isOpenAttributionSyscall(dispatchKind)) {
                 memoryReader.resolveExecutable(event.tid)
             } else {
                 null
             }
         val rawArgs = event.args.toLongArray()
         val openHowFlags =
-            if (event.syscallName.equals("OPENAT2", ignoreCase = true)) {
+            if (dispatchKind == SyscallDispatchKind.OPENAT2) {
                 readOpenHowFlags(memoryReader, event.tid, rawArgs)
             } else {
                 null
@@ -53,10 +69,14 @@ internal class SyscallPathResolver(
         )
     }
 
-    private fun isOpenAttributionSyscall(syscallName: String): Boolean =
-        when (syscallName.uppercase(java.util.Locale.ROOT)) {
-            "OPEN", "OPENAT", "OPENAT2", "CREAT" -> true
-            else -> false
+    private fun isOpenAttributionSyscall(kind: SyscallDispatchKind?): Boolean =
+        when (kind) {
+            SyscallDispatchKind.OPEN,
+            SyscallDispatchKind.OPENAT,
+            SyscallDispatchKind.OPENAT2,
+            SyscallDispatchKind.CREAT,
+            -> true
+            null -> false
         }
 
     context(arena: NativeArena)
@@ -65,8 +85,8 @@ internal class SyscallPathResolver(
         syscallName: String,
         args: LongArray,
     ): PathResolution {
-        val upper = syscallName.uppercase(java.util.Locale.ROOT)
-        if (isDescriptorSyscall(upper, args)) {
+        val descriptorKind = DESCRIPTOR_SYSCALL_BY_NAME[syscallName.uppercase(java.util.Locale.ROOT)]
+        if (descriptorKind != null && isDescriptorSyscall(descriptorKind, args)) {
             return resolveDescriptor(tid, args.getOrNull(0))
         }
         val operands = pathOperands(syscallName)
@@ -78,17 +98,42 @@ internal class SyscallPathResolver(
     }
 
     private fun isDescriptorSyscall(
-        upperName: String,
+        kind: DescriptorSyscallKind,
         args: LongArray,
     ): Boolean =
-        when (upperName) {
-            "FSTAT", "FCHMOD", "FCHOWN", "FTRUNCATE" -> true
-            "UTIMENSAT" -> args.getOrNull(1) == 0L
-            "STATX" -> (args.getOrNull(STATX_FLAGS_ARG_INDEX) ?: 0L) and NativeConstants.AT_EMPTY_PATH.toLong() != 0L && args.getOrNull(1) == 0L
-            "NEWFSTATAT", "FSTATAT64" -> (args.getOrNull(FSTATAT_FLAGS_ARG_INDEX) ?: 0L) and NativeConstants.AT_EMPTY_PATH.toLong() != 0L && args.getOrNull(1) == 0L
-            "EXECVEAT" -> (args.getOrNull(EXECVEAT_FLAGS_ARG_INDEX) ?: 0L) and NativeConstants.AT_EMPTY_PATH.toLong() != 0L && args.getOrNull(1) == 0L
-            else -> false
+        when (kind) {
+            DescriptorSyscallKind.ALWAYS_DESCRIPTOR -> true
+            DescriptorSyscallKind.UTIMENSAT_NULL_PATH -> args.getOrNull(1) == 0L
+            DescriptorSyscallKind.AT_EMPTY_PATH_STATX ->
+                (args.getOrNull(STATX_FLAGS_ARG_INDEX) ?: 0L) and NativeConstants.AT_EMPTY_PATH.toLong() != 0L && args.getOrNull(1) == 0L
+            DescriptorSyscallKind.AT_EMPTY_PATH_FSTATAT ->
+                (args.getOrNull(FSTATAT_FLAGS_ARG_INDEX) ?: 0L) and NativeConstants.AT_EMPTY_PATH.toLong() != 0L && args.getOrNull(1) == 0L
+            DescriptorSyscallKind.AT_EMPTY_PATH_EXECVEAT ->
+                (args.getOrNull(EXECVEAT_FLAGS_ARG_INDEX) ?: 0L) and NativeConstants.AT_EMPTY_PATH.toLong() != 0L && args.getOrNull(1) == 0L
         }
+
+    private companion object {
+        val SYSCALL_DISPATCH_BY_NAME: Map<String, SyscallDispatchKind> =
+            mapOf(
+                "OPEN" to SyscallDispatchKind.OPEN,
+                "OPENAT" to SyscallDispatchKind.OPENAT,
+                "OPENAT2" to SyscallDispatchKind.OPENAT2,
+                "CREAT" to SyscallDispatchKind.CREAT,
+            )
+
+        val DESCRIPTOR_SYSCALL_BY_NAME: Map<String, DescriptorSyscallKind> =
+            mapOf(
+                "FSTAT" to DescriptorSyscallKind.ALWAYS_DESCRIPTOR,
+                "FCHMOD" to DescriptorSyscallKind.ALWAYS_DESCRIPTOR,
+                "FCHOWN" to DescriptorSyscallKind.ALWAYS_DESCRIPTOR,
+                "FTRUNCATE" to DescriptorSyscallKind.ALWAYS_DESCRIPTOR,
+                "UTIMENSAT" to DescriptorSyscallKind.UTIMENSAT_NULL_PATH,
+                "STATX" to DescriptorSyscallKind.AT_EMPTY_PATH_STATX,
+                "NEWFSTATAT" to DescriptorSyscallKind.AT_EMPTY_PATH_FSTATAT,
+                "FSTATAT64" to DescriptorSyscallKind.AT_EMPTY_PATH_FSTATAT,
+                "EXECVEAT" to DescriptorSyscallKind.AT_EMPTY_PATH_EXECVEAT,
+            )
+    }
 
     context(arena: NativeArena)
     private fun resolveDescriptor(
@@ -213,9 +258,7 @@ internal object PathNormalizerHelper {
     private const val MAX_FAST_PATH_CHARS = 4096
     private const val MAX_FAST_PATH_SEGMENTS = 128
 
-    private val threadLocalScratch = ThreadLocal.withInitial { PathScratch() }
-
-    private class PathScratch(
+    internal class PathScratch(
         private val chars: CharArray = CharArray(MAX_FAST_PATH_CHARS),
         private val stack: IntArray = IntArray(MAX_FAST_PATH_SEGMENTS),
     ) {
@@ -287,10 +330,12 @@ internal object PathNormalizerHelper {
         }
     }
 
-    fun normalizePath(path: String): String {
+    fun normalizePath(
+        path: String,
+        scratch: PathScratch = PathScratch(chars = CharArray(minOf(path.length + 1, MAX_FAST_PATH_CHARS))),
+    ): String {
         if (path.isEmpty()) return path
         val isAbsolute = path.startsWith('/')
-        val scratch = threadLocalScratch.get()
         scratch.reset(isAbsolute)
         var index = 0
         val len = path.length

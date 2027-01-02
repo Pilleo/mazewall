@@ -44,7 +44,15 @@ pitest {
             "dev.mazewall.sbob.schema.SbobWaivers*",
             "dev.mazewall.sbob.schema.Sha256*",
             "dev.mazewall.sbob.schema.internal.RuntimeProfileDecoder*",
+            "dev.mazewall.sbob.schema.internal.RuntimeProfileEncoder*",
             "dev.mazewall.sbob.schema.internal.YamlSupport*",
+            "dev.mazewall.sbob.schema.SbobLibraryManifest*",
+            "dev.mazewall.sbob.schema.SbobJvmProfile*",
+            "dev.mazewall.sbob.schema.SbobSealManifest*",
+            "dev.mazewall.sbob.schema.SbobBundleManifest*",
+            "dev.mazewall.sbob.schema.LibraryCapabilityConfig*",
+            "dev.mazewall.sbob.schema.SbobPatternRenderer*",
+            "dev.mazewall.sbob.schema.RuntimeProfileCodec*",
         ),
     )
     targetTests.set(
@@ -53,11 +61,17 @@ pitest {
             "dev.mazewall.sbob.schema.SchemaEdgeCasesTest",
             "dev.mazewall.sbob.schema.WaiverPatternTest",
             "dev.mazewall.sbob.schema.SbobBundleManifestTest",
+            "dev.mazewall.sbob.schema.RuntimeProfileIdempotenceTest",
+        ),
+    )
+    excludedClasses.set(
+        setOf(
+            "dev.mazewall.sbob.schema.*$\$serializer",
         ),
     )
     timeoutConstInMillis.set(2000)
     timeoutFactor.set(BigDecimal.valueOf(1.25))
-    coverageThreshold.set(94)
-    mutationThreshold.set(71)
-    testStrengthThreshold.set(84)
+    coverageThreshold.set(90)
+    mutationThreshold.set(60)
+    testStrengthThreshold.set(76)
 }

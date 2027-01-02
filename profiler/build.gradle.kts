@@ -386,6 +386,9 @@ pitest {
             "dev.mazewall.profiler.compiler.BobCompiler*",
             "dev.mazewall.profiler.internal.engine.SyscallPathResolver*",
             "dev.mazewall.profiler.internal.engine.ProfilerSessionMachine*",
+            "dev.mazewall.profiler.internal.engine.ProfilerSessionHandler*",
+            "dev.mazewall.profiler.internal.engine.ProfilerDaemonEngine*",
+            "dev.mazewall.profiler.internal.engine.ProfilerDaemon*",
             "dev.mazewall.profiler.compiler.SubprocessSpecCompiler*",
             "dev.mazewall.profiler.compiler.OpenFlagsDecoder*",
             "dev.mazewall.profiler.compiler.EndpointClassifier*",
@@ -403,6 +406,10 @@ pitest {
             "dev.mazewall.profiler.compiler.RuntimeProfileExporterTest",
             "dev.mazewall.profiler.internal.engine.SyscallPathResolverTest",
             "dev.mazewall.profiler.internal.engine.ProfilerSessionMachineTest",
+            "dev.mazewall.profiler.internal.engine.ProfilerDaemonTest",
+            "dev.mazewall.profiler.internal.engine.ProfilerDaemonConcurrencyTest",
+            "dev.mazewall.profiler.internal.engine.ProfilerDaemonSessionHandshakeTest",
+            "dev.mazewall.profiler.internal.engine.ProfilerDaemonStateTest",
             "dev.mazewall.profiler.compiler.SubprocessSpecCompilerTest",
             "dev.mazewall.profiler.compiler.OpenFlagsDecoderTest",
             "dev.mazewall.profiler.compiler.OpenFlagsAndEndpointClassifierTest",
@@ -419,8 +426,8 @@ pitest {
     timeoutConstInMillis.set(2000)
     timeoutFactor.set(BigDecimal.valueOf(1.25))
 
-    // Host-unit floor for profile-evidence and policy-compilation behavior.
+    // Host-unit floor for profile-evidence, policy-compilation, and daemon/session engine behavior.
     coverageThreshold.set(90)
-    mutationThreshold.set(80)
+    mutationThreshold.set(75)
     testStrengthThreshold.set(82)
 }

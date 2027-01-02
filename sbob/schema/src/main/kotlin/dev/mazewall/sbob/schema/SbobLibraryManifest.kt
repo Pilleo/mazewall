@@ -7,6 +7,7 @@ import dev.mazewall.sbob.schema.internal.optionalMap
 import dev.mazewall.sbob.schema.internal.optionalMapList
 import dev.mazewall.sbob.schema.internal.optionalString
 import dev.mazewall.sbob.schema.internal.optionalStringList
+import dev.mazewall.sbob.schema.internal.requireAllowedKeys
 import dev.mazewall.sbob.schema.internal.requireString
 import kotlinx.serialization.Serializable
 
@@ -43,7 +44,7 @@ public data class SbobLibraryManifest(
     public fun toCapabilitySummary(): LibraryCapabilitySummary {
         val idSuffix = version?.takeIf(String::isNotBlank)?.let { ":$it" }.orEmpty()
         val ceiling = ceilingEffects.toSet()
-        val steady = steadyStateEffects.filter { it in ceiling }.toSet()
+        val steady = steadyStateEffects.toSet()
         return LibraryCapabilitySummary(
             id = "embedded-library:$module$idSuffix",
             module = module,
@@ -64,6 +65,24 @@ public data class SbobLibraryManifest(
 }
 
 private object SbobLibraryManifestCodec {
+    private val allowedRootKeys =
+        setOf(
+            "schemaVersion",
+            "module",
+            "version",
+            "jarName",
+            "canonicalContentSha256",
+            "exportedPackages",
+            "ceilingEffects",
+            "steadyStateEffects",
+            "environmentContract",
+            "requiresNativeAccess",
+            "bundledNativeLibraries",
+            "reflectiveEscapes",
+            "entrypointEffects",
+        )
+    private val allowedEntrypointKeys = setOf("method", "effects")
+
     fun toYaml(manifest: SbobLibraryManifest): String {
         val out = linkedMapOf<String, Any?>()
         out["schemaVersion"] = manifest.schemaVersion
@@ -100,12 +119,24 @@ private object SbobLibraryManifestCodec {
 
     fun fromYaml(yaml: String): SbobLibraryManifest {
         val root = YamlSupport.loadRootMap(yaml, "sbob-library.yaml")
+        root.requireAllowedKeys(allowedRootKeys, "sbob-library.yaml")
         val canonical = root.requireString("canonicalContentSha256", "sbob-library.yaml")
         if (!Sha256.isValidHex(canonical)) {
             throw invalidConfig("Invalid 'canonicalContentSha256' in sbob-library.yaml")
         }
+        val ceilingEffects = root.optionalStringList("ceilingEffects").map(::parseEffect)
+        val steadyStateEffects = root.optionalStringList("steadyStateEffects").map(::parseEffect)
+        val ceilingSet = ceilingEffects.toSet()
+        val unauthorizedSteady = steadyStateEffects.filterNot { it in ceilingSet }
+        if (unauthorizedSteady.isNotEmpty()) {
+            throw invalidConfig(
+                "steadyStateEffects must be a subset of ceilingEffects in sbob-library.yaml; " +
+                    "unexpected: ${unauthorizedSteady.joinToString(", ") { it.name }}",
+            )
+        }
         val entrypoints =
             root.optionalMapList("entrypointEffects").map { entry ->
+                entry.requireAllowedKeys(allowedEntrypointKeys, "entrypointEffects")
                 LibraryEntrypointEffects(
                     method = entry.requireString("method", "entrypointEffects"),
                     effects = entry.optionalStringList("effects").map(::parseEffect),
@@ -118,8 +149,8 @@ private object SbobLibraryManifestCodec {
             jarName = root.requireString("jarName", "sbob-library.yaml"),
             canonicalContentSha256 = canonical,
             exportedPackages = root.optionalStringList("exportedPackages"),
-            ceilingEffects = root.optionalStringList("ceilingEffects").map(::parseEffect),
-            steadyStateEffects = root.optionalStringList("steadyStateEffects").map(::parseEffect),
+            ceilingEffects = ceilingEffects,
+            steadyStateEffects = steadyStateEffects,
             environmentContract = SbobJvmProfileCodec.decodeEnvironmentContract(root.optionalMap("environmentContract")),
             requiresNativeAccess = root.optionalBoolean("requiresNativeAccess") ?: false,
             bundledNativeLibraries = SbobJvmProfileCodec.decodeBundledLibraries(root.optionalMapList("bundledNativeLibraries")),

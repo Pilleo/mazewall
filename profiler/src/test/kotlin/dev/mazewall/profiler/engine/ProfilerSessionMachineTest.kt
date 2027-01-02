@@ -198,4 +198,56 @@ internal class ProfilerSessionMachineTest {
         assertEquals(state, transition.state)
         assertEquals(SessionDirective.Continue, transition.directive)
     }
+
+    @org.junit.jupiter.api.Test
+    fun `notification work phase transitions cover happy path wait and retire`() {
+        val preparing = ProfilerSessionMachine.evaluateWork(NotificationWorkPhase.Idle, NotificationWorkEvent.BeginPrepare)
+        assertEquals(NotificationWorkPhase.Preparing, preparing.phase)
+
+        val waiting = ProfilerSessionMachine.evaluateWork(preparing.phase, NotificationWorkEvent.WaitForControlSocket)
+        assertEquals(NotificationWorkPhase.WaitingForControlSocket, waiting.phase)
+
+        val awaiting = ProfilerSessionMachine.evaluateWork(waiting.phase, NotificationWorkEvent.BeginAckWait)
+        assertEquals(NotificationWorkPhase.AwaitingAck(sentRecorded = false), awaiting.phase)
+        assertTrue(awaiting.decrementWaiterCount)
+
+        val sent = ProfilerSessionMachine.evaluateWork(awaiting.phase, NotificationWorkEvent.AckSentRecorded)
+        assertEquals(NotificationWorkPhase.AwaitingAck(sentRecorded = true), sent.phase)
+
+        val completed = ProfilerSessionMachine.evaluateWork(sent.phase, NotificationWorkEvent.Complete)
+        assertEquals(NotificationWorkPhase.Completed, completed.phase)
+        assertEquals(false, completed.decrementWaiterCount)
+
+        val retiredFromPreparing = ProfilerSessionMachine.evaluateWork(NotificationWorkPhase.Preparing, NotificationWorkEvent.Retire)
+        assertEquals(NotificationWorkPhase.Completed, retiredFromPreparing.phase)
+        assertTrue(retiredFromPreparing.terminateSession)
+        assertTrue(retiredFromPreparing.retirePreparationJob)
+        assertEquals(false, retiredFromPreparing.decrementWaiterCount)
+
+        val retiredFromWaiting = ProfilerSessionMachine.evaluateWork(NotificationWorkPhase.WaitingForControlSocket, NotificationWorkEvent.Retire)
+        assertEquals(NotificationWorkPhase.Completed, retiredFromWaiting.phase)
+        assertTrue(retiredFromWaiting.terminateSession)
+        assertTrue(retiredFromWaiting.decrementWaiterCount)
+        assertEquals(false, retiredFromWaiting.retirePreparationJob)
+
+        val retiredFromCompleted = ProfilerSessionMachine.evaluateWork(NotificationWorkPhase.Completed, NotificationWorkEvent.Retire)
+        assertEquals(NotificationWorkPhase.Completed, retiredFromCompleted.phase)
+        assertEquals(false, retiredFromCompleted.terminateSession)
+    }
+
+    @org.junit.jupiter.api.Test
+    fun `notification work phase rejects illegal transitions`() {
+        org.junit.jupiter.api.assertThrows<IllegalStateException> {
+            ProfilerSessionMachine.evaluateWork(NotificationWorkPhase.Completed, NotificationWorkEvent.BeginPrepare)
+        }
+        org.junit.jupiter.api.assertThrows<IllegalStateException> {
+            ProfilerSessionMachine.evaluateWork(NotificationWorkPhase.WaitingForControlSocket, NotificationWorkEvent.WaitForControlSocket)
+        }
+        org.junit.jupiter.api.assertThrows<IllegalStateException> {
+            ProfilerSessionMachine.evaluateWork(NotificationWorkPhase.AwaitingAck(), NotificationWorkEvent.BeginAckWait)
+        }
+        org.junit.jupiter.api.assertThrows<IllegalStateException> {
+            ProfilerSessionMachine.evaluateWork(NotificationWorkPhase.Idle, NotificationWorkEvent.AckSentRecorded)
+        }
+    }
 }
