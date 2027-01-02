@@ -231,6 +231,7 @@ internal object CliArgsParser {
             "attach-signature" to setOf("input-jar", "output-jar", "sigstore-bundle"),
             "verify-digest" to setOf("classpath-dir", "detached-seal", "extracted-root", "jar", "native-binary", "require-readonly-mount"),
             "benchmark-graalvm" to (universeFlags + generatorFlags + "output-json"),
+            "resilience-inventory" to (universeFlags + generatorFlags + setOf("target", "output", "format")),
             "print-jlink" to (generatorFlags + setOf("jar", "jlink-output", "sbob-jvm")),
         )
 

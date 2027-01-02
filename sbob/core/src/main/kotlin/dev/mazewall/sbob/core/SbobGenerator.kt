@@ -10,6 +10,8 @@ import dev.mazewall.sbob.core.internal.LibraryCapabilityResolver
 import dev.mazewall.sbob.core.internal.LoggingConfigAnalyzer
 import dev.mazewall.sbob.core.internal.ObserveReportIngestor
 import dev.mazewall.sbob.core.internal.ReachabilityMetadataParser
+import dev.mazewall.sbob.core.internal.ResilienceBytecodeScanner
+import dev.mazewall.sbob.core.internal.ResilienceInventoryBuilder
 import dev.mazewall.sbob.core.internal.RtaCallGraphEngine
 import dev.mazewall.sbob.core.internal.RuntimeProfileProjector
 import dev.mazewall.sbob.core.internal.SbobExplainBuilder
@@ -99,6 +101,35 @@ public object SbobGenerator {
                     enforceScopeSuitability = false,
                 )
             buildSinkSiteManifest(detailed, jdkIndex, options)
+        }
+
+    /**
+     * Analyzes [universe] and returns an advisory-only [ResilienceInventory] capturing resource
+     * close hygiene, transaction boundaries, and concurrency primitives.
+     */
+    public fun resilienceInventory(
+        universe: ClasspathUniverse,
+        options: GeneratorOptions = GeneratorOptions(),
+        existingManifest: SinkSiteManifest? = null,
+    ): ResilienceInventory =
+        JdkRuntimeIndex.open(options.targetJdkHome).use { jdkIndex ->
+            val scanner = ResilienceBytecodeScanner()
+            val detailed =
+                analyzeDetailed(
+                    resolveMultiRelease(universe, jdkIndex, options),
+                    options,
+                    jdkIndex,
+                    enforceScopeSuitability = false,
+                    resilienceScanner = scanner,
+                )
+            ResilienceInventoryBuilder.build(
+                universe = detailed.resolvedUniverse,
+                profileName = detailed.result.baseProfile.metadata.name,
+                canonicalContentSha256 = detailed.result.canonicalContentSha256,
+                outcome = detailed.outcome,
+                scanner = scanner,
+                existingManifest = existingManifest,
+            )
         }
 
     /**
@@ -255,6 +286,7 @@ public object SbobGenerator {
         options: GeneratorOptions,
         jdkIndex: JdkRuntimeIndex,
         enforceScopeSuitability: Boolean,
+        resilienceScanner: ResilienceBytecodeScanner? = null,
     ): DetailedAnalysis =
         FrameworkAdapterRegistry.load(options).use { loaded ->
             val adapter = loaded.matchingAdapter(universe, options)
@@ -269,7 +301,7 @@ public object SbobGenerator {
             val logging = LoggingConfigAnalyzer.analyze(universe, contribution.additionalLoggingXmlPaths)
 
             val (librarySummaries, rawRtaOutcome) =
-                runRtaWithNarrowing(universe, jdkIndex, appGraph, reachability, logging, options, initialSummaries)
+                runRtaWithNarrowing(universe, jdkIndex, appGraph, reachability, logging, options, initialSummaries, resilienceScanner)
 
             val baseAudit =
                 UnsoundnessGuard.verify(
@@ -351,6 +383,7 @@ public object SbobGenerator {
         logging: LoggingConfigAnalyzer.LoggingAnalysisResult,
         options: GeneratorOptions,
         initialSummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries,
+        resilienceScanner: ResilienceBytecodeScanner? = null,
     ): Pair<LibraryCapabilityResolver.ResolvedLibrarySummaries, RtaCallGraphEngine.AnalysisOutcome> {
         val initialOutcome =
             RtaCallGraphEngine.analyze(
@@ -361,6 +394,7 @@ public object SbobGenerator {
                 logging = logging,
                 waivers = options.waivers,
                 librarySummaries = initialSummaries,
+                resilienceScanner = resilienceScanner,
             )
         val narrowedSummaries = LibraryCapabilityResolver.narrowByReachedEntrypoints(universe, initialSummaries, initialOutcome)
         val librarySummaries = narrowedSummaries ?: initialSummaries
@@ -374,6 +408,7 @@ public object SbobGenerator {
                     logging = logging,
                     waivers = options.waivers,
                     librarySummaries = narrowedSummaries,
+                    resilienceScanner = resilienceScanner,
                 )
             } else {
                 initialOutcome

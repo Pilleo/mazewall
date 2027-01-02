@@ -143,7 +143,7 @@ tasks.named<Test>("test") {
     classpath += sbobRuntimeArchUnit
     // SingletonProviderArchitectureTest + PackageCycleArchitectureTest + CrossModuleSecurityArchitectureTest share one CacheMode.FOREVER ArchUnit import.
     maxParallelForks = 1
-    maxHeapSize = "512m"
+    maxHeapSize = "1024m"
     inputs.file(layout.projectDirectory.file("scripts/run_containerized_tests.sh")).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs
         .files(

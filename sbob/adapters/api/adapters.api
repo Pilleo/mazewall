@@ -28,6 +28,18 @@ public final class dev/mazewall/sbob/adapters/QuarkusFastJarFrameworkAdapter : d
 	public fun preparePreSealEntries (Ljava/util/Map;Ldev/mazewall/sbob/core/GeneratorOptions;)V
 }
 
+public final class dev/mazewall/sbob/adapters/SpringAotResilienceAdapter : dev/mazewall/sbob/core/SbobResilienceAdapter {
+	public static final field ADAPTER_ID Ljava/lang/String;
+	public static final field Companion Ldev/mazewall/sbob/adapters/SpringAotResilienceAdapter$Companion;
+	public fun <init> ()V
+	public fun aopProxyMode (Ljava/util/Map;)Ldev/mazewall/sbob/core/ProxyModeHint;
+	public fun getId ()Ljava/lang/String;
+	public fun proxyManagedBeanClasses (Ljava/util/Map;)Ljava/util/Set;
+}
+
+public final class dev/mazewall/sbob/adapters/SpringAotResilienceAdapter$Companion {
+}
+
 public final class dev/mazewall/sbob/adapters/SpringBootAotFrameworkAdapter : dev/mazewall/sbob/core/SbobFrameworkAdapter {
 	public static final field ADAPTER_ID Ljava/lang/String;
 	public static final field ADAPTER_PRIORITY I

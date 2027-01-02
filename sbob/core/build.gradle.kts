@@ -128,6 +128,8 @@ pitest {
             "dev.mazewall.sbob.core.SealVerifier*",
             "dev.mazewall.sbob.core.internal.ContractValidator*",
             "dev.mazewall.sbob.core.internal.UnsoundnessGuard*",
+            "dev.mazewall.sbob.core.internal.ResilienceBytecodeScanner*",
+            "dev.mazewall.sbob.core.internal.ResilienceInventoryBuilder*",
         ),
     )
     targetTests.set(
@@ -166,6 +168,7 @@ pitest {
             "dev.mazewall.sbob.core.internal.IntegrityHardeningRegressionTest",
             "dev.mazewall.sbob.core.internal.SyscallEffectMapperParityTest",
             "dev.mazewall.sbob.core.internal.UnsoundnessGuardPitestTest",
+            "dev.mazewall.sbob.core.ResilienceInventoryTest",
         ),
     )
     timeoutConstInMillis.set(2000)

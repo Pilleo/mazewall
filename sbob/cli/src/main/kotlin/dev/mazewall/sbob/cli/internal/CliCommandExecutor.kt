@@ -82,6 +82,7 @@ internal object CliCommandExecutor {
             "attach-signature" to { p, out, _ -> executeAttachSignature(p, out) },
             "verify-digest" to { p, out, _ -> executeVerifyDigest(p, out) },
             "benchmark-graalvm" to ::executeBenchmarkGraalvm,
+            "resilience-inventory" to { p, out, _ -> executeResilienceInventory(p, out) },
             "print-jlink" to { p, out, _ -> executePrintJlink(p, out) },
         )
 
@@ -362,6 +363,35 @@ internal object CliCommandExecutor {
             CliFileIoSupport.writeTextAtomicallyNoSymlink(Path.of(it), json, "benchmark JSON")
         }
         out.print(json)
+    }
+
+    private fun executeResilienceInventory(
+        parsed: ParsedCliArgs,
+        out: PrintWriter,
+    ) {
+        val format = parseTextOrJsonFormat(parsed.optionalSingle("format"), "json")
+        val targetList = parsed.multi("target")
+        val (universe, defaultLayout) =
+            if (targetList.isNotEmpty()) {
+                if (targetList.size != 1) {
+                    CliFileIoSupport.failConfig("resilience-inventory accepts exactly one --target path")
+                }
+                val targetPath = Path.of(targetList.single())
+                if (Files.isDirectory(targetPath)) {
+                    ExplodedAotUniverse.openClasspathDir(targetPath) to PackagingLayout.CLASSPATH_DIR
+                } else {
+                    FatJarUniverse.open(targetPath, PackagingLayout.FAT_JAR) to PackagingLayout.FAT_JAR
+                }
+            } else {
+                resolveUniverse(parsed)
+            }
+        val options = parseGeneratorOptions(parsed, defaultLayout)
+        val inventory = SbobGenerator.resilienceInventory(universe, options)
+        val rendered = if (format == "text") inventory.toText() else inventory.toJson()
+        parsed.optionalSingle("output")?.let {
+            CliFileIoSupport.writeTextAtomicallyNoSymlink(Path.of(it), rendered, "resilience inventory")
+        }
+        writeToStdout(out, rendered)
     }
 
     private fun executePrintJlink(
