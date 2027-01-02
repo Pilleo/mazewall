@@ -1,4 +1,6 @@
 import dev.mazewall.build.configureJpmsModule
+import dev.mazewall.build.registerKernelSourceSet
+import org.gradle.api.tasks.testing.Test
 import java.math.BigDecimal
 
 plugins {
@@ -37,6 +39,17 @@ kotlin {
 }
 
 configureJpmsModule("dev.mazewall.sbob.runtime")
+registerKernelSourceSet("integrationTest")
+
+tasks.register<Test>("integrationTest") {
+    group = "verification"
+    description = "Privileged Linux kernel integration tests for SbobKernelLockdown Stage K1 and NativeLibraryStager."
+    val integrationSourceSet = sourceSets.named("integrationTest")
+    testClassesDirs = integrationSourceSet.get().output.classesDirs
+    classpath = integrationSourceSet.get().runtimeClasspath
+    useJUnitPlatform()
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+}
 
 dependencies {
     api(project(":sbob:schema"))
