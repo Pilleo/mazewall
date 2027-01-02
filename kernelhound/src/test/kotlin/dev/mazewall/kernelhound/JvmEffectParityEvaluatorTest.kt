@@ -36,6 +36,8 @@ import dev.mazewall.kernelhound.internal.testing.ViolationDiagnostics
 import dev.mazewall.kernelhound.internal.testing.ZeroCopyFdMetadata
 import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.engine.LinuxNative
+import dev.mazewall.platform.engine.getFdOrThrow
+import dev.mazewall.platform.fd.close
 import dev.mazewall.platform.lifecycle.Tid
 import dev.mazewall.platform.syscall.Arch
 import dev.mazewall.platform.syscall.NativeArg
@@ -811,7 +813,7 @@ class JvmEffectParityEvaluatorTest {
         val corr = correlation()
         val dummyDesc = DescendantProcessRecord(selfTid, 1, 100L, helperPath, "jspawnhelper", emptyList())
         val probeFile = Files.createTempFile("mazewall-obs-non-cloexec-", ".tmp")
-        val nonCloexecFd =
+        val nonCloexecOwnedFd =
             NativeArena.ofConfined().use { arena ->
                 val pBytes = "$probeFile\u0000".toByteArray(StandardCharsets.UTF_8)
                 val pSeg = arena.allocate(pBytes.size.toLong()).also { ManagedSegment.copy(pBytes, 0, it, 0L, pBytes.size) }
@@ -824,8 +826,9 @@ class JvmEffectParityEvaluatorTest {
                         NativeArg.LongArg(0L),
                     )
                 check(res is LinuxNative.SyscallResult.Success) { "openat failed: $res" }
-                res.value.toInt()
+                res.getFdOrThrow("openat non-cloexec probe")
             }
+        val nonCloexecFd = nonCloexecOwnedFd.value
 
         fun buildExecObs(
             execPath: String,
@@ -902,10 +905,7 @@ class JvmEffectParityEvaluatorTest {
             assertEquals(helperPath, selfExec.pathOperand)
             assertTrue(selfExec.eventMeta.execFdLeaks.isNotEmpty(), "Expected host in-place EXECVE of jspawnhelper still scanned")
         } finally {
-            native.raw.syscall(
-                arch[Syscall.CLOSE].toLong(),
-                NativeArg.LongArg(nonCloexecFd.toLong()),
-            )
+            nonCloexecOwnedFd.close(native.fileSystem)
             Files.deleteIfExists(probeFile)
         }
     }

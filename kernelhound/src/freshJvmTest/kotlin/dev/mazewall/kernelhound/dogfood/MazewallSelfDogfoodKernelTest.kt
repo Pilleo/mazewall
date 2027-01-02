@@ -65,6 +65,16 @@ class MazewallSelfDogfoodKernelTest : BaseIntegrationTest() {
         IsolatedProcessTester.runIsolatedMethod(javaClass.name, "auditVirtualThreadCarrierPurityBody")
     }
 
+    @Test
+    fun `audit 5 - KernelHound scope and MazewallProcess teardown leave zero native OS thread or FD leaks`() {
+        IsolatedProcessTester.runIsolatedMethod(javaClass.name, "auditNativeThreadAndFdHygieneBody")
+    }
+
+    @Test
+    fun `audit 6 - MazewallProcess fails closed on SyscallFault EIO and EMFILE with zero thread or FD leaks`() {
+        IsolatedProcessTester.runIsolatedMethod(javaClass.name, "auditSyscallFaultFailClosedBody")
+    }
+
     fun auditSbobXrayOfflineReadOnlyBody() {
         val fixtureDir = Files.createTempDirectory("mazewall-dogfood-xray-").toRealPath()
         try {
@@ -205,6 +215,100 @@ class MazewallSelfDogfoodKernelTest : BaseIntegrationTest() {
             assertTrue(budgetResult.futexWaitCount <= 16L, "Unexpected futex waits: ${budgetResult.futexWaitCount}")
         } finally {
             KernelHound.shutdown()
+        }
+    }
+
+    fun auditNativeThreadAndFdHygieneBody() {
+        val workDir = Files.createTempDirectory("mazewall-dogfood-threads-").toRealPath()
+        try {
+            val scratchDir = Files.createDirectory(workDir.resolve("scratch"))
+            val roFile = Files.writeString(workDir.resolve("input.txt"), "dogfood-thread-fd-payload")
+            val fx = ProcFixture(compileProxyEchoHelper(workDir), workDir, scratchDir, roFile)
+            // Prewarm SubprocessEpollPoller.shared() and supervisor daemon before snapshotting native threads & FDs.
+            assertEquals("dogfood-thread-fd-payload", runDenyAllHelper(fx))
+            val strictSpec =
+                IoBoundarySpec
+                    .builder()
+                    .scopeName("dogfood-native-thread-and-fd-hygiene")
+                    .forbidNativeThreadLeaks(true)
+                    .forbidFdLeaks(true)
+                    .forbidLeakedExecFds(true)
+                    .inspectDescendantProcesses(true)
+                    .forbidOrphanedSubprocesses(true)
+                    .orphanWindow(Duration.ZERO)
+                    .build()
+            val out =
+                KernelHound.assertIoBoundaryValue(strictSpec) {
+                    runDenyAllHelper(fx)
+                } ?: error("Expected live Linux seccomp_unotify support for Audit 5")
+            assertEquals("dogfood-thread-fd-payload", out)
+        } finally {
+            KernelHound.shutdown()
+            workDir.toFile().deleteRecursively()
+        }
+    }
+
+    fun auditSyscallFaultFailClosedBody() {
+        val workDir = Files.createTempDirectory("mazewall-dogfood-faults-").toRealPath()
+        try {
+            val scratchDir = Files.createDirectory(workDir.resolve("scratch"))
+            val roFile = Files.writeString(workDir.resolve("input.txt"), "dogfood-fault-payload")
+            val fx = ProcFixture(compileProxyEchoHelper(workDir), workDir, scratchDir, roFile)
+            // Prewarm poller & supervisor outside strict native-thread/FD leak auditing.
+            assertEquals("dogfood-fault-payload", runDenyAllHelper(fx))
+            val spec =
+                IoBoundarySpec
+                    .builder()
+                    .scopeName("dogfood-syscall-fault-fail-closed")
+                    .forbidNativeThreadLeaks(true)
+                    .forbidFdLeaks(true)
+                    .inspectDescendantProcesses(true)
+                    .forbidOrphanedSubprocesses(true)
+                    .orphanWindow(Duration.ZERO)
+                    .build()
+            val eioFault =
+                SyscallFault
+                    .builder()
+                    .matcher(SyscallMatchers.writeFromStack(ProxyWriteHelper::class.java.name, "writePayload"))
+                    .errno(KernelFaultErrno.EIO)
+                    .maxInjections(1)
+                    .build()
+            KernelHound.assertIoBoundary(spec) {
+                withSocketPair(fx) { proc, channel ->
+                    try {
+                        val res =
+                            KernelHound.withFault(eioFault) {
+                                assertThrows<IOException> {
+                                    ProxyWriteHelper.writePayload(channel, "fault-eio".toByteArray(StandardCharsets.UTF_8))
+                                }
+                            } ?: error("Expected live Linux seccomp_unotify support for Audit 6 EIO fault")
+                        assertEquals(1, res.injected.size)
+                        assertEquals(KernelFaultErrno.EIO.errno, res.injected[0].errno)
+                    } finally {
+                        channel.close()
+                        proc.destroyForcibly()
+                        assertTrue(proc.waitFor(5L, TimeUnit.SECONDS), "EIO helper did not exit within 5s")
+                    }
+                }
+            }
+            val emfileFault =
+                SyscallFault
+                    .builder()
+                    .matcher(SyscallMatchers.openFromStack(DogfoodCatalogReader::class.java.name, "readExactFile"))
+                    .errno(KernelFaultErrno.EMFILE)
+                    .maxInjections(1)
+                    .build()
+            KernelHound.assertIoBoundary(spec) {
+                val res =
+                    KernelHound.withFault(emfileFault) {
+                        assertThrows<IOException> { DogfoodCatalogReader.readExactFile(fx.roFile) }
+                    } ?: error("Expected live Linux seccomp_unotify support for Audit 6 EMFILE fault")
+                assertEquals(1, res.injected.size)
+                assertEquals(KernelFaultErrno.EMFILE.errno, res.injected[0].errno)
+            }
+        } finally {
+            KernelHound.shutdown()
+            workDir.toFile().deleteRecursively()
         }
     }
 

@@ -18,7 +18,6 @@ import dev.mazewall.platform.fd.FileDescriptor
 import dev.mazewall.platform.fd.FileDescriptorRole
 import dev.mazewall.platform.fd.ResourceRetirement
 import dev.mazewall.platform.fd.close
-import dev.mazewall.platform.syscall.Arch
 import java.lang.ProcessBuilder.Redirect
 import java.nio.file.Path
 import kotlin.test.Test
@@ -91,6 +90,10 @@ class EnforcerFaultMatrixTest {
         kotlin.test.assertFailsWith<IllegalArgumentException> {
             validateSealedSpawnerDurationMillis(MAX_SEALED_SPAWNER_DURATION_MILLIS + 1L)
         }
-        assertEquals(Arch.current(), Arch.current())
+        assertEquals(1L, validateSealedSpawnerDurationMillis(1L))
+        assertEquals(
+            MAX_SEALED_SPAWNER_DURATION_MILLIS,
+            validateSealedSpawnerDurationMillis(MAX_SEALED_SPAWNER_DURATION_MILLIS),
+        )
     }
 }
