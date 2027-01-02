@@ -46,6 +46,7 @@ internal sealed interface ResilienceEventRecord {
         val path: String?,
         val secondaryPath: String?,
         val fdKind: String?,
+        val matchedFrame: String? = null,
         val stackTrace: List<RuntimeStackFrame> = emptyList(),
     ) : ResilienceEventRecord
 
@@ -211,6 +212,7 @@ internal object ResilienceEventLogParser {
             path = obj.optString("path", location),
             secondaryPath = obj.optString("secondaryPath", location),
             fdKind = obj.optString("fdKind", location),
+            matchedFrame = obj.optString("matchedFrame", location),
             stackTrace = obj.optStackTrace(location),
         )
 

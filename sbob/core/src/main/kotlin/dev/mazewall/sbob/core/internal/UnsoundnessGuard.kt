@@ -30,12 +30,22 @@ internal object UnsoundnessGuard {
         val callGraph: RtaCallGraphEngine.RtaCallGraphView,
         val waivers: SbobWaivers,
         val strictLibraryClassLoading: Boolean,
+        val allowAdvisoryEscapes: Boolean,
         val appClasses: Set<String>,
         val classToLibraryJar: Map<String, String>,
         val hierarchy: HierarchyIndex?,
         val sinkCatalog: SinkCatalogTable = hierarchy?.sinkCatalog ?: SinkCatalog.DEFAULT,
         val applied: MutableMap<String, SbobJvmProfile.AppliedWaiver> = linkedMapOf(),
         val boundedEscapes: MutableSet<String> = sortedSetOf(),
+    )
+
+    data class VerifyOptions(
+        val explicitReferenceDate: LocalDate? = null,
+        val strictLibraryClassLoading: Boolean = false,
+        val allowAdvisoryEscapes: Boolean = false,
+        val appClasses: Set<String> = emptySet(),
+        val classToLibraryJar: Map<String, String> = emptyMap(),
+        val hierarchy: HierarchyIndex? = null,
     )
 
     fun verify(
@@ -49,21 +59,47 @@ internal object UnsoundnessGuard {
         appClasses: Set<String> = emptySet(),
         classToLibraryJar: Map<String, String> = emptyMap(),
         hierarchy: HierarchyIndex? = null,
+    ): VerifiedAudit =
+        verify(
+            findings = findings,
+            appGraph = appGraph,
+            reachability = reachability,
+            callGraph = callGraph,
+            waivers = waivers,
+            options =
+                VerifyOptions(
+                    explicitReferenceDate = explicitReferenceDate,
+                    strictLibraryClassLoading = strictLibraryClassLoading,
+                    allowAdvisoryEscapes = false,
+                    appClasses = appClasses,
+                    classToLibraryJar = classToLibraryJar,
+                    hierarchy = hierarchy,
+                ),
+        )
+
+    fun verify(
+        findings: List<EscapeFinding>,
+        appGraph: UniversalEntrypointExtractor.ExtractedApplicationGraph,
+        reachability: ReachabilityMetadataParser.ParsedMetadata,
+        callGraph: RtaCallGraphEngine.RtaCallGraphView,
+        waivers: SbobWaivers,
+        options: VerifyOptions,
     ): VerifiedAudit {
-        val evalDate = explicitReferenceDate ?: LocalDate.now(ZoneOffset.UTC)
+        val evalDate = options.explicitReferenceDate ?: LocalDate.now(ZoneOffset.UTC)
         validateAllWaiverDates(waivers, evalDate)
 
         val ctx =
             VerifyContext(
                 appGraph = appGraph,
-                activeReflectionTargets = computeActiveReflectionTargets(reachability, callGraph, hierarchy),
+                activeReflectionTargets = computeActiveReflectionTargets(reachability, callGraph, options.hierarchy),
                 callGraph = callGraph,
                 waivers = waivers,
-                strictLibraryClassLoading = strictLibraryClassLoading,
-                appClasses = appClasses,
-                classToLibraryJar = classToLibraryJar,
-                hierarchy = hierarchy,
-                sinkCatalog = hierarchy?.sinkCatalog ?: SinkCatalog.DEFAULT,
+                strictLibraryClassLoading = options.strictLibraryClassLoading,
+                allowAdvisoryEscapes = options.allowAdvisoryEscapes,
+                appClasses = options.appClasses,
+                classToLibraryJar = options.classToLibraryJar,
+                hierarchy = options.hierarchy,
+                sinkCatalog = options.hierarchy?.sinkCatalog ?: SinkCatalog.DEFAULT,
             )
         for (finding in findings) {
             handleFinding(finding, ctx)
@@ -73,7 +109,7 @@ internal object UnsoundnessGuard {
         val refDateOut =
             when {
                 ctx.applied.isNotEmpty() -> evalDate.toString()
-                explicitReferenceDate != null -> explicitReferenceDate.toString()
+                options.explicitReferenceDate != null -> options.explicitReferenceDate.toString()
                 else -> null
             }
         return VerifiedAudit(
@@ -93,21 +129,21 @@ internal object UnsoundnessGuard {
             EscapeType.UNMODELED_NATIVE ->
                 failEscape(ExitCode.ERR_UNMODELED_NATIVE_METHOD, finding, ctx.callGraph)
             EscapeType.FFI_DOWNCALL ->
-                verifyWaivableEscape(finding, EscapeKind.FFI_DOWNCALL, ctx.callGraph, ctx.waivers, ctx.applied)
+                verifyWaivableEscape(finding, EscapeKind.FFI_DOWNCALL, ctx)
             EscapeType.DYNAMIC_DEFINE_CLASS ->
                 if (finding.isApplicationCode || ctx.strictLibraryClassLoading) {
-                    failEscape(ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE, finding, ctx.callGraph)
+                    failOrRecordEscape(ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE, finding, ctx)
                 } else {
                     ctx.boundedEscapes.add("DYNAMIC_DEFINE_CLASS:${finding.caller}")
                 }
             EscapeType.DYNAMIC_EVAL_OR_JNDI ->
                 if (finding.isApplicationCode || ctx.strictLibraryClassLoading) {
-                    failEscape(ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE, finding, ctx.callGraph)
+                    failOrRecordEscape(ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE, finding, ctx)
                 } else {
                     ctx.boundedEscapes.add("DYNAMIC_EVAL_OR_JNDI:${finding.caller}")
                 }
             EscapeType.UNSAFE_JACKSON_TYPING ->
-                failEscape(ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE, finding, ctx.callGraph)
+                failOrRecordEscape(ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE, finding, ctx)
         }
     }
 
@@ -117,12 +153,24 @@ internal object UnsoundnessGuard {
         callGraph: RtaCallGraphEngine.RtaCallGraphView,
     ): Nothing = throw SbobFailureException(exitCode, finding.detail, callGraph.witnessPath(finding.caller))
 
+    private fun failOrRecordEscape(
+        exitCode: ExitCode,
+        finding: EscapeFinding,
+        ctx: VerifyContext,
+    ) {
+        if (ctx.allowAdvisoryEscapes && exitCode == ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE) {
+            ctx.boundedEscapes.add("${finding.type.name}:${finding.caller}")
+            return
+        }
+        failEscape(exitCode, finding, ctx.callGraph)
+    }
+
     private fun handleMethodHandleLookupFinding(
         finding: EscapeFinding,
         ctx: VerifyContext,
     ) {
         if (finding.isApplicationCode || ctx.strictLibraryClassLoading || finding.targetsJdkSinkClass) {
-            verifyWaivableEscape(finding, EscapeKind.DYNAMIC_CLASS_FOR_NAME, ctx.callGraph, ctx.waivers, ctx.applied)
+            verifyWaivableEscape(finding, EscapeKind.DYNAMIC_CLASS_FOR_NAME, ctx)
             return
         }
         val callerStr = finding.caller.toString()
@@ -243,6 +291,10 @@ internal object UnsoundnessGuard {
         if (annotatedTargets != null) {
             val jdkSinkTargets = annotatedTargets.filter { isJdkSinkTarget(it, ctx.hierarchy, ctx.sinkCatalog) }
             if (jdkSinkTargets.isNotEmpty()) {
+                if (ctx.allowAdvisoryEscapes) {
+                    ctx.boundedEscapes.add("${finding.type.name}:${finding.caller}")
+                    return
+                }
                 throw SbobFailureException(
                     ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE,
                     "@SbobReflectiveCaller on ${finding.caller} cannot authorize JDK sink classes: $jdkSinkTargets",
@@ -253,30 +305,38 @@ internal object UnsoundnessGuard {
             if (missingMetadata.isEmpty() && annotatedTargets.isNotEmpty()) {
                 return
             }
+            if (ctx.allowAdvisoryEscapes) {
+                ctx.boundedEscapes.add("${finding.type.name}:${finding.caller}")
+                return
+            }
             throw SbobFailureException(
                 ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE,
                 "@SbobReflectiveCaller on ${finding.caller} targets missing reachability-metadata.json: $missingMetadata",
                 ctx.callGraph.witnessPath(finding.caller),
             )
         }
-        verifyWaivableEscape(finding, EscapeKind.DYNAMIC_CLASS_FOR_NAME, ctx.callGraph, ctx.waivers, ctx.applied)
+        verifyWaivableEscape(finding, EscapeKind.DYNAMIC_CLASS_FOR_NAME, ctx)
     }
 
     private fun verifyWaivableEscape(
         finding: EscapeFinding,
         kind: EscapeKind,
-        callGraph: RtaCallGraphEngine.RtaCallGraphView,
-        waivers: SbobWaivers,
-        applied: MutableMap<String, SbobJvmProfile.AppliedWaiver>,
+        ctx: VerifyContext,
     ) {
         val callerStr = finding.caller.toString()
-        val match = waivers.waivers.firstOrNull { it.escapeKind == kind && it.caller == callerStr }
-            ?: throw SbobFailureException(
+        val match = ctx.waivers.waivers.firstOrNull { it.escapeKind == kind && it.caller == callerStr }
+        if (match == null) {
+            if (ctx.allowAdvisoryEscapes) {
+                ctx.boundedEscapes.add("${finding.type.name}:${finding.caller}")
+                return
+            }
+            throw SbobFailureException(
                 ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE,
                 finding.detail,
-                callGraph.witnessPath(finding.caller),
+                ctx.callGraph.witnessPath(finding.caller),
             )
-        applied[match.id] = toAppliedWaiver(match)
+        }
+        ctx.applied[match.id] = toAppliedWaiver(match)
     }
 
     private fun toAppliedWaiver(

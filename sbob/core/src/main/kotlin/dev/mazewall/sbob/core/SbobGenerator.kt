@@ -51,6 +51,7 @@ public object SbobGenerator {
         val envAndRuntime: EnvAndRuntimeContractScanner.ScanResult,
         val appIndex: ScopeAppIndex,
         val scopeAssessments: List<ScopeTargetAssessment>,
+        val advisoryBlindSpots: List<String> = emptyList(),
     )
 
     /** Analyzes [universe] under fail-closed [options] and emits a complete [GeneratorResult]. */
@@ -121,6 +122,7 @@ public object SbobGenerator {
                     jdkIndex,
                     enforceScopeSuitability = false,
                     resilienceScanner = scanner,
+                    advisoryResilienceMode = true,
                 )
             ResilienceInventoryBuilder.build(
                 universe = detailed.resolvedUniverse,
@@ -129,6 +131,7 @@ public object SbobGenerator {
                 outcome = detailed.outcome,
                 scanner = scanner,
                 existingManifest = existingManifest,
+                extraBlindSpots = detailed.advisoryBlindSpots,
             )
         }
 
@@ -287,10 +290,20 @@ public object SbobGenerator {
         jdkIndex: JdkRuntimeIndex,
         enforceScopeSuitability: Boolean,
         resilienceScanner: ResilienceBytecodeScanner? = null,
+        advisoryResilienceMode: Boolean = false,
     ): DetailedAnalysis =
         FrameworkAdapterRegistry.load(options).use { loaded ->
+            val advisoryBlindSpots = mutableListOf<String>()
             val adapter = loaded.matchingAdapter(universe, options)
-            val contribution = ContractValidator.validateAndExtract(universe, options, jdkIndex, adapter)
+            val contribution =
+                ContractValidator.validateAndExtract(
+                    universe = universe,
+                    options = options,
+                    jdkIndex = jdkIndex,
+                    adapter = adapter,
+                    advisoryResilienceMode = advisoryResilienceMode,
+                    advisoryBlindSpots = advisoryBlindSpots,
+                )
             val reachability =
                 ObserveReportIngestor.merge(
                     ReachabilityMetadataParser.parse(universe, options.metadataRepos),
@@ -310,12 +323,21 @@ public object SbobGenerator {
                     reachability = reachability,
                     callGraph = rawRtaOutcome.callGraph,
                     waivers = options.waivers,
-                    explicitReferenceDate = options.referenceDateUtc,
-                    strictLibraryClassLoading = options.strictLibraryClassLoading,
-                    appClasses = universe.appClassNames,
-                    classToLibraryJar = (universe as? SnapshotUniverse)?.classToLibraryJar.orEmpty(),
-                    hierarchy = rawRtaOutcome.classHierarchy,
+                    options =
+                        UnsoundnessGuard.VerifyOptions(
+                            explicitReferenceDate = options.referenceDateUtc,
+                            strictLibraryClassLoading = options.strictLibraryClassLoading,
+                            allowAdvisoryEscapes = advisoryResilienceMode,
+                            appClasses = universe.appClassNames,
+                            classToLibraryJar = (universe as? SnapshotUniverse)?.classToLibraryJar.orEmpty(),
+                            hierarchy = rawRtaOutcome.classHierarchy,
+                        ),
                 )
+            if (advisoryResilienceMode) {
+                for (escape in baseAudit.boundedLibraryEscapes) {
+                    advisoryBlindSpots.add("Unbound reflection or escape recorded as advisory blind spot: $escape")
+                }
+            }
 
             val appIndex = ScopeAppIndex.build(universe, rawRtaOutcome)
             val scopedResult =
@@ -372,6 +394,7 @@ public object SbobGenerator {
                 envAndRuntime = envAndRuntime,
                 appIndex = appIndex,
                 scopeAssessments = scopedResult.scopeAssessments,
+                advisoryBlindSpots = advisoryBlindSpots,
             )
         }
 

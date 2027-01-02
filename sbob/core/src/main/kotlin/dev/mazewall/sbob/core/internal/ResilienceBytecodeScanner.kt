@@ -362,7 +362,15 @@ internal class ResilienceBytecodeScanner {
         when (owner) {
             "java/lang/Thread" -> classifyThreadFactory(name)
             "java/util/concurrent/Executors" ->
-                EXECUTOR_FACTORY_TAGS[name]?.let { ConcurrencyKind.EXECUTOR_FACTORY to it }
+                EXECUTOR_FACTORY_TAGS[name]?.let { baseTags ->
+                    val tags =
+                        if (desc.contains("Ljava/util/concurrent/ThreadFactory;")) {
+                            baseTags - ConcurrencyHygieneTag.NAMED_THREAD_FACTORY_MISSING
+                        } else {
+                            baseTags
+                        }
+                    ConcurrencyKind.EXECUTOR_FACTORY to tags
+                }
             "java/util/concurrent/ThreadPoolExecutor" ->
                 classifyThreadPoolExecutor(name, desc, seesUnboundedQueue)
             "java/util/concurrent/ScheduledThreadPoolExecutor" ->

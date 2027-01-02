@@ -58,6 +58,7 @@ internal object ResilienceInventoryBuilder {
         outcome: RtaCallGraphEngine.AnalysisOutcome,
         scanner: ResilienceBytecodeScanner,
         existingManifest: SinkSiteManifest? = null,
+        extraBlindSpots: List<String> = emptyList(),
     ): ResilienceInventory {
         val snapshot = universe as? SnapshotUniverse
         val appClasses = universe.appClassNames
@@ -75,6 +76,7 @@ internal object ResilienceInventoryBuilder {
         val blindSpots =
             buildList {
                 addAll(DEFAULT_BLIND_SPOTS)
+                addAll(extraBlindSpots)
                 if (existingManifest != null && existingManifest.cappedSites.isNotEmpty()) {
                     add("Advisory manifest includes ${existingManifest.cappedSites.size} library-capped sink site(s).")
                 }
