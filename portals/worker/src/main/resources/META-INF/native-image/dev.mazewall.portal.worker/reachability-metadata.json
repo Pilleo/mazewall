@@ -398,6 +398,37 @@
           "jlong",
           "jlong",
           "jlong",
+          "jlong"
+        ],
+        "options": {
+          "critical": {
+            "allowHeapAccess": false
+          },
+          "captureCallState": true,
+          "firstVariadicArg": 1
+        }
+      },
+      {
+        "returnType": "jlong",
+        "parameterTypes": [
+          "jlong",
+          "jlong",
+          "jlong",
+          "jlong",
+          "jlong",
+          "jlong",
+          "jlong"
+        ],
+        "options": {
+          "firstVariadicArg": 1
+        }
+      },
+      {
+        "returnType": "jlong",
+        "parameterTypes": [
+          "jlong",
+          "jlong",
+          "jlong",
           "jlong",
           "jlong",
           "jlong",
