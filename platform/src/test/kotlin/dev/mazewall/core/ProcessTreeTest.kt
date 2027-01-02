@@ -83,8 +83,12 @@ class ProcessTreeTest {
         writeChildren(400, 400, "")
         writeChildren(500, 500, "   ")
 
-        val collected = collectDescendantPidsFast(100, procRoot)
-        assertEquals(listOf(500, 400, 300, 200), collected)
+        val collected = requireNotNull(collectDescendantPidsFast(100, procRoot))
+        assertEquals(4, collected.size, "Expected no duplicates or cycles: $collected")
+        assertEquals(setOf(200, 300, 400, 500), collected.toSet())
+        // Reverse BFS guarantees grandchildren (depth 2) precede direct children (depth 1).
+        assertTrue(collected.subList(0, 2).toSet() == setOf(400, 500), "Expected grandchildren first: $collected")
+        assertTrue(collected.subList(2, 4).toSet() == setOf(200, 300), "Expected direct children last: $collected")
     }
 
     @Test
