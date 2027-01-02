@@ -10,6 +10,7 @@ import dev.mazewall.enforcer.api.ProcAccess
 import dev.mazewall.enforcer.api.ProcessNetworkPolicy
 import dev.mazewall.enforcer.api.ProcessPolicyBuilder
 import dev.mazewall.enforcer.api.TcpPortPolicy
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.syscall.Syscall
 import dev.mazewall.sbob.runtime.SbobParser
 import dev.mazewall.sbob.schema.RuntimeProfileDocument

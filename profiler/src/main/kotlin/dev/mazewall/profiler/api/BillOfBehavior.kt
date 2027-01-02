@@ -5,7 +5,9 @@ import dev.mazewall.enforcer.api.PolicyScope
 import dev.mazewall.enforcer.api.ProcessPolicyBuilder
 import dev.mazewall.enforcer.api.Uncompiled
 import dev.mazewall.enforcer.api.WorkerPolicyBuilder
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.lifecycle.PathNormalizer
+import dev.mazewall.platform.socket.ConnectResolution
 import dev.mazewall.platform.syscall.Syscall
 import dev.mazewall.profiler.compiler.EndpointClassifier
 import dev.mazewall.profiler.compiler.ObservedBindKind
@@ -20,7 +22,6 @@ import dev.mazewall.profiler.internal.ObservedOpenDetailDto
 import dev.mazewall.profiler.internal.SbobObservationEvidenceDto
 import dev.mazewall.profiler.internal.StackFrameDto
 import dev.mazewall.profiler.internal.StackProfileEntryDto
-import dev.mazewall.profiler.internal.decoder.ConnectResolution
 import dev.mazewall.profiler.internal.engine.TraceEventKey
 import dev.mazewall.profiler.internal.engine.behavioralKey
 import dev.mazewall.sbob.schema.RuntimeProfileCodec
@@ -791,10 +792,6 @@ private fun requireComplete(
                 throw IncompleteProfileException(coverage.invalidateForBehaviorMismatch())
             }
         }
-        is ProfileEvidence.Incomplete -> {
-            if (!allowIncomplete) {
-                throw IncompleteProfileException(coverage)
-            }
-        }
+        is ProfileEvidence.Incomplete -> if (!allowIncomplete) throw IncompleteProfileException(coverage)
     }
 }

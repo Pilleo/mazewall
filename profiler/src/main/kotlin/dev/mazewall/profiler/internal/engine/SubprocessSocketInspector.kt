@@ -7,6 +7,7 @@ import dev.mazewall.ffi.SocketSemantics
 import dev.mazewall.ffi.memory.NativeArena
 import dev.mazewall.ffi.memory.readInt
 import dev.mazewall.ffi.memory.writeInt
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.engine.LinuxNative
 import dev.mazewall.platform.engine.NativeEngine
 import dev.mazewall.platform.fd.FdOwnership
@@ -17,7 +18,6 @@ import dev.mazewall.platform.fd.close
 import dev.mazewall.platform.lifecycle.Pid
 import dev.mazewall.platform.lifecycle.Tid
 import dev.mazewall.platform.seccomp.UserNotifValidation
-import dev.mazewall.profiler.api.NetworkEndpoint
 import dev.mazewall.profiler.compiler.EndpointClassifier
 import dev.mazewall.profiler.compiler.ExplicitTransportProtocol
 import dev.mazewall.profiler.compiler.ObservedTransportProtocol

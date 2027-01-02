@@ -1,5 +1,6 @@
 package dev.mazewall.profiler.api
 import dev.mazewall.enforcer.api.EnabledIfLinuxAndSupported
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.engine.*
 import dev.mazewall.platform.lifecycle.Tid
 import dev.mazewall.platform.syscall.*

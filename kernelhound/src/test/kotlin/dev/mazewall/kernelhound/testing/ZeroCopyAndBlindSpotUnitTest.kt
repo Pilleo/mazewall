@@ -33,11 +33,11 @@ import dev.mazewall.kernelhound.internal.testing.TestSyscallCategory
 import dev.mazewall.kernelhound.internal.testing.ZeroCopyFdMetadata
 import dev.mazewall.kernelhound.internal.testing.ZeroCopyFdOperands
 import dev.mazewall.kernelhound.internal.testing.ZeroCopySyscallInspector
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.engine.LinuxNative
 import dev.mazewall.platform.lifecycle.Tid
 import dev.mazewall.platform.syscall.Arch
 import dev.mazewall.platform.syscall.Syscall
-import dev.mazewall.profiler.api.NetworkEndpoint
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull

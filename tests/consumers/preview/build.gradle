@@ -102,7 +102,7 @@ tasks.register('verifyPreviewClasspaths') {
         [compileClasspath: ['enforcer', 'platform'],
          runtimeClasspath: ['enforcer', 'platform'],
          profilerOnlyCompile: ['enforcer', 'platform', 'profiler', 'schema'],
-         kernelhoundOnlyRuntime: ['enforcer', 'kernelhound', 'platform', 'profiler', 'schema'],
+         kernelhoundOnlyRuntime: ['enforcer', 'kernelhound', 'platform'],
          testRuntimeClasspath: ['enforcer', 'kernelhound', 'platform', 'profiler', 'schema'],
          sbobPreview: ['sbob-spring-boot', 'sbob-agent', 'sbob-runtime', 'sbob-core', 'sbob-annotations', 'schema', 'enforcer', 'platform'],
          sbobPluginPreview: ['sbob-gradle-plugin', 'sbob-graalvm-feature', 'sbob-core', 'sbob-annotations', 'schema']].each { name, expected ->
@@ -233,6 +233,10 @@ def verifyKernelHound = tasks.register('verifyKernelHound', JavaExec) {
     def allowBpfOnly = providers.systemProperty('mazewall.testing.allowBpfOnlyDaemonWithoutLandlock').orNull
     if (allowBpfOnly != null) {
         systemProperty('mazewall.testing.allowBpfOnlyDaemonWithoutLandlock', allowBpfOnly)
+    }
+    def requireKernelHound = providers.systemProperty('mazewall.preview.requireKernelHound').orNull
+    if (requireKernelHound != null) {
+        systemProperty('mazewall.preview.requireKernelHound', requireKernelHound)
     }
 }
 

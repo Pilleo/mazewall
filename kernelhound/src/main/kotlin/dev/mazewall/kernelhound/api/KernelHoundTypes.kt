@@ -1,7 +1,7 @@
 package dev.mazewall.kernelhound.api
 
 import dev.mazewall.kernelhound.internal.testing.ViolationDiagnostics
-import dev.mazewall.profiler.api.NetworkEndpoint
+import dev.mazewall.platform.NetworkEndpoint
 import java.time.Instant
 import java.util.Objects
 

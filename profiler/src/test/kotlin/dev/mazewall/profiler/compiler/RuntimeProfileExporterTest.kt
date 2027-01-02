@@ -2,6 +2,7 @@ package dev.mazewall.profiler.compiler
 
 import dev.mazewall.enforcer.api.Policy
 import dev.mazewall.enforcer.api.TcpPortPolicy
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.lifecycle.Tid
 import dev.mazewall.platform.syscall.Arch
 import dev.mazewall.platform.syscall.Syscall
@@ -9,7 +10,6 @@ import dev.mazewall.profiler.api.BaselinePathProfile
 import dev.mazewall.profiler.api.BillOfBehavior
 import dev.mazewall.profiler.api.EbpfLoad
 import dev.mazewall.profiler.api.ExecArgvResolution
-import dev.mazewall.profiler.api.NetworkEndpoint
 import dev.mazewall.profiler.api.ObservationCorrelation
 import dev.mazewall.profiler.api.ObservationSource
 import dev.mazewall.profiler.api.OpenFlagsEvidence

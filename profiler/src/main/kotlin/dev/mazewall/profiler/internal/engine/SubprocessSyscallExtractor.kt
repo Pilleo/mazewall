@@ -10,6 +10,7 @@ import dev.mazewall.platform.fd.FileDescriptor
 import dev.mazewall.platform.fd.FileDescriptorRole
 import dev.mazewall.platform.lifecycle.Tid
 import dev.mazewall.platform.seccomp.SeccompNotification
+import dev.mazewall.platform.socket.ConnectResolution
 import dev.mazewall.platform.syscall.Syscall
 import dev.mazewall.profiler.api.ExecArgvResolution
 import dev.mazewall.profiler.api.ObservationCorrelation
@@ -20,7 +21,6 @@ import dev.mazewall.profiler.api.ProfileObservation
 import dev.mazewall.profiler.compiler.ClassifiedEndpoint
 import dev.mazewall.profiler.compiler.EndpointClassifier
 import dev.mazewall.profiler.compiler.ObservedBindKind
-import dev.mazewall.profiler.internal.decoder.ConnectResolution
 
 internal class SubprocessSyscallExtractor(
     private val engine: NativeEngine,

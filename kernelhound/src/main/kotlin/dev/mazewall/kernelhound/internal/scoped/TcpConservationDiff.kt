@@ -6,7 +6,7 @@ import dev.mazewall.kernelhound.api.CallAttribution
 import dev.mazewall.kernelhound.api.IoUringActivityKind
 import dev.mazewall.kernelhound.api.SbobEffect
 import dev.mazewall.kernelhound.api.SocketIdentity
-import dev.mazewall.profiler.api.NetworkEndpoint
+import dev.mazewall.platform.NetworkEndpoint
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.util.Locale

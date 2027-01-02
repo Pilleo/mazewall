@@ -1,6 +1,8 @@
 package dev.mazewall.profiler.internal
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.engine.*
 import dev.mazewall.platform.lifecycle.Tid
+import dev.mazewall.platform.socket.ConnectResolution
 import dev.mazewall.platform.syscall.*
 import dev.mazewall.profiler.api.*
 import dev.mazewall.profiler.api.PathResolution
@@ -8,7 +10,6 @@ import dev.mazewall.profiler.api.PathResolutionFailure
 import dev.mazewall.profiler.api.ProfileObservation
 import dev.mazewall.profiler.api.SyscallEvent
 import dev.mazewall.profiler.api.SyscallEventState
-import dev.mazewall.profiler.internal.decoder.ConnectResolution
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Test

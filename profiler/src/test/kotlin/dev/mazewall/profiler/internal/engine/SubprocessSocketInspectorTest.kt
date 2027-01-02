@@ -6,6 +6,7 @@ import dev.mazewall.ffi.NativeConstants
 import dev.mazewall.ffi.memory.ManagedSegment
 import dev.mazewall.ffi.memory.NativeArena
 import dev.mazewall.ffi.memory.writeInt
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.engine.LinuxNative
 import dev.mazewall.platform.fd.FdOwnership
 import dev.mazewall.platform.fd.FdState
@@ -14,7 +15,6 @@ import dev.mazewall.platform.fd.FileDescriptorRole
 import dev.mazewall.platform.lifecycle.TestFileDescriptors
 import dev.mazewall.platform.lifecycle.Tid
 import dev.mazewall.platform.lifecycle.testAcquisition
-import dev.mazewall.profiler.api.NetworkEndpoint
 import dev.mazewall.profiler.compiler.ObservedTransportProtocol
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse

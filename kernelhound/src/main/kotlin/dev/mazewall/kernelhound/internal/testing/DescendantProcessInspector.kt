@@ -4,13 +4,13 @@ package dev.mazewall.kernelhound.internal.testing
 
 import dev.mazewall.ffi.NativeConstants
 import dev.mazewall.kernelhound.api.FdKind
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.engine.LinuxNative
 import dev.mazewall.platform.engine.NativeEngine
 import dev.mazewall.platform.engine.asFd
 import dev.mazewall.platform.fd.close
 import dev.mazewall.platform.lifecycle.Pid
 import dev.mazewall.platform.syscall.Syscall
-import dev.mazewall.profiler.api.NetworkEndpoint
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path

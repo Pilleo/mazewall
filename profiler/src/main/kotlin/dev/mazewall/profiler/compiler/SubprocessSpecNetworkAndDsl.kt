@@ -4,12 +4,12 @@ package dev.mazewall.profiler.compiler
 
 import dev.mazewall.enforcer.api.ProcessNetworkPolicy
 import dev.mazewall.enforcer.api.ProcessSandboxSpec
+import dev.mazewall.platform.NetworkEndpoint
+import dev.mazewall.platform.socket.ConnectResolution
 import dev.mazewall.platform.syscall.Syscall
 import dev.mazewall.profiler.api.BillOfBehavior
-import dev.mazewall.profiler.api.NetworkEndpoint
 import dev.mazewall.profiler.api.TraceEvent
 import dev.mazewall.profiler.api.kotlinStringLiteral
-import dev.mazewall.profiler.internal.decoder.ConnectResolution
 import java.net.InetAddress
 import java.nio.file.Path
 

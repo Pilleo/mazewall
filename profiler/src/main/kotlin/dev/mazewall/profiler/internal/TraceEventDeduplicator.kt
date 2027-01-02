@@ -1,12 +1,12 @@
 package dev.mazewall.profiler.internal
 
+import dev.mazewall.platform.socket.ConnectResolution
 import dev.mazewall.profiler.api.ExecArgvResolution
 import dev.mazewall.profiler.api.OpenFlagsEvidence
 import dev.mazewall.profiler.api.PathResolution
 import dev.mazewall.profiler.api.TraceEvent
 import dev.mazewall.profiler.compiler.LinuxOpenFlags
 import dev.mazewall.profiler.compiler.OpenAccessMode
-import dev.mazewall.profiler.internal.decoder.ConnectResolution
 import java.util.logging.Logger
 
 private const val DEDUPLICATION_WINDOW_MS = 500L

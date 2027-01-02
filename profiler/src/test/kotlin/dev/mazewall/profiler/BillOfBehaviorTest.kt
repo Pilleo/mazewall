@@ -1,4 +1,5 @@
 package dev.mazewall.profiler.api
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.engine.*
 import dev.mazewall.platform.lifecycle.Pid
 import dev.mazewall.platform.lifecycle.Tid

@@ -16,8 +16,8 @@ import dev.mazewall.kernelhound.api.IoUringActivityKind
 import dev.mazewall.kernelhound.api.SbobEffect
 import dev.mazewall.kernelhound.api.ScopeOptions
 import dev.mazewall.kernelhound.api.SocketIdentity
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.engine.LinuxNative
-import dev.mazewall.profiler.api.NetworkEndpoint
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.nio.charset.StandardCharsets

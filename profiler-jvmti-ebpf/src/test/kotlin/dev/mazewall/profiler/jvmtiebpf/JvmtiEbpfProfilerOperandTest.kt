@@ -1,7 +1,7 @@
 package dev.mazewall.profiler.jvmtiebpf
 
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.profiler.api.IncompleteProfileException
-import dev.mazewall.profiler.api.NetworkEndpoint
 import dev.mazewall.profiler.api.PathResolution
 import dev.mazewall.profiler.api.PathResolutionFailure
 import dev.mazewall.profiler.api.TraceEvent

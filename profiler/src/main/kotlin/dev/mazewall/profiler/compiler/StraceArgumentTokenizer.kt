@@ -1,6 +1,6 @@
 package dev.mazewall.profiler.compiler
 
-import dev.mazewall.profiler.api.NetworkEndpoint
+import dev.mazewall.platform.NetworkEndpoint
 
 /** Scans and tokenizes `strace` call argument lists and `connect()` socket addresses. */
 internal object StraceArgumentTokenizer {

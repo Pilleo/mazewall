@@ -1,7 +1,7 @@
 package dev.mazewall.profiler.collector
 
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.lifecycle.Tid
-import dev.mazewall.profiler.api.NetworkEndpoint
 import dev.mazewall.profiler.api.ObservationCorrelation
 import dev.mazewall.profiler.api.ObservationSource
 import dev.mazewall.profiler.api.ProfileObservation

@@ -2,7 +2,7 @@
 
 package dev.mazewall.profiler.compiler
 
-import dev.mazewall.profiler.api.NetworkEndpoint
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.sbob.schema.RuntimeProfileDocument.NetworkNeighbor
 import dev.mazewall.sbob.schema.RuntimeProfileDocument.Port
 import dev.mazewall.sbob.schema.Sha256

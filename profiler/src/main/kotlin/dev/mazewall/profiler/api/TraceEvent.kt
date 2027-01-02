@@ -1,10 +1,10 @@
 package dev.mazewall.profiler.api
 
 import dev.mazewall.platform.lifecycle.Tid
+import dev.mazewall.platform.socket.ConnectResolution
 import dev.mazewall.platform.syscall.Syscall
 import dev.mazewall.profiler.internal.ProfilerSyscallCatalog
-import dev.mazewall.profiler.internal.decoder.ConnectResolution
-import dev.mazewall.profiler.internal.decoder.legacyConnectResolution
+import dev.mazewall.profiler.internal.legacyConnectResolution
 import java.util.Locale
 
 private fun defaultOpenFlagsEvidence(

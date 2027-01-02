@@ -6,6 +6,7 @@ import dev.mazewall.enforcer.api.Policy
 import dev.mazewall.enforcer.api.ProcessPolicyBuilder
 import dev.mazewall.ffi.memory.ConfinedSegment
 import dev.mazewall.ffi.memory.ManagedSegment
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.engine.LinuxNative
 import dev.mazewall.platform.engine.NativeEngine
 import dev.mazewall.platform.engine.NativeFileSystem

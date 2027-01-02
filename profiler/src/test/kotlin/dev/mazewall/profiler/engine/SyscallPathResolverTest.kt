@@ -3,6 +3,7 @@ import dev.mazewall.enforcer.api.ContainmentViolationException
 import dev.mazewall.ffi.NativeConstants
 import dev.mazewall.ffi.memory.NativeArena
 import dev.mazewall.ffi.memory.TraceeMemoryReader
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.engine.*
 import dev.mazewall.platform.lifecycle.Tid
 import dev.mazewall.platform.syscall.*

@@ -13,8 +13,8 @@ import dev.mazewall.ffi.memory.writeShort
 import dev.mazewall.kernelhound.api.FdKind
 import dev.mazewall.kernelhound.internal.testing.FdClassifierConfig
 import dev.mazewall.kernelhound.internal.testing.FdDescriptorTable
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.engine.LinuxNative
-import dev.mazewall.profiler.api.NetworkEndpoint
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull

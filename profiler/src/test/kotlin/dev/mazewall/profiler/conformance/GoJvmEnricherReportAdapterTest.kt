@@ -1,10 +1,10 @@
 package dev.mazewall.profiler.conformance
 
-import dev.mazewall.profiler.api.NetworkEndpoint
+import dev.mazewall.platform.NetworkEndpoint
+import dev.mazewall.platform.socket.ConnectResolution
 import dev.mazewall.profiler.api.StackAttribution
 import dev.mazewall.profiler.compiler.ObservedBindKind
 import dev.mazewall.profiler.compiler.ObservedTransportProtocol
-import dev.mazewall.profiler.internal.decoder.ConnectResolution
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull

@@ -12,6 +12,7 @@ import dev.mazewall.ffi.memory.readInt
 import dev.mazewall.ffi.memory.readLong
 import dev.mazewall.ffi.memory.writeInt
 import dev.mazewall.ffi.memory.writeLong
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.engine.LinuxNative
 import dev.mazewall.platform.fd.FileDescriptor
 import dev.mazewall.platform.fd.FileDescriptorRole
@@ -19,7 +20,6 @@ import dev.mazewall.platform.fd.NativeDescriptorReceipt
 import dev.mazewall.platform.lifecycle.Tid
 import dev.mazewall.platform.syscall.Arch
 import dev.mazewall.platform.syscall.Syscall
-import dev.mazewall.profiler.api.NetworkEndpoint
 import dev.mazewall.profiler.api.ProfileObservation
 import dev.mazewall.profiler.api.SubprocessIoUringMode
 import dev.mazewall.profiler.compiler.ObservedBindKind

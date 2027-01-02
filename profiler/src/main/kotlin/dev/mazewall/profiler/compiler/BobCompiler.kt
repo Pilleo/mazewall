@@ -1,11 +1,11 @@
 package dev.mazewall.profiler.compiler
 
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.lifecycle.Tid
 import dev.mazewall.platform.syscall.Syscall
 import dev.mazewall.profiler.api.BillOfBehavior
 import dev.mazewall.profiler.api.ExecArgvResolution
 import dev.mazewall.profiler.api.FsEffect
-import dev.mazewall.profiler.api.NetworkEndpoint
 import dev.mazewall.profiler.api.OpenFlagsEvidence
 import dev.mazewall.profiler.api.ProfileObservation
 import dev.mazewall.profiler.api.TraceEvent

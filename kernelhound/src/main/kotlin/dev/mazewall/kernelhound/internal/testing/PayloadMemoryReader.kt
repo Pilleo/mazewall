@@ -7,13 +7,13 @@ import dev.mazewall.ffi.OpenFlagBit
 import dev.mazewall.ffi.memory.NativeArena
 import dev.mazewall.ffi.memory.TraceeMemoryReader
 import dev.mazewall.kernelhound.ffi.TestingFfiLayouts
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.lifecycle.Tid
+import dev.mazewall.platform.socket.ConnectResolution
+import dev.mazewall.platform.socket.OpenHowFlagDecoder
+import dev.mazewall.platform.socket.SockaddrDecoder
 import dev.mazewall.platform.syscall.Arch
 import dev.mazewall.platform.syscall.Syscall
-import dev.mazewall.profiler.api.NetworkEndpoint
-import dev.mazewall.profiler.internal.decoder.ConnectResolution
-import dev.mazewall.profiler.internal.decoder.OpenHowFlagDecoder
-import dev.mazewall.profiler.internal.decoder.SockaddrDecoder
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 

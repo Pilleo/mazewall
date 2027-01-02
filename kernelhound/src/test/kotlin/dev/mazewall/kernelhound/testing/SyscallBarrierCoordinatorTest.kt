@@ -16,8 +16,8 @@ import dev.mazewall.kernelhound.internal.testing.PendingBarrierArrival
 import dev.mazewall.kernelhound.internal.testing.SyscallBarrierCoordinator
 import dev.mazewall.kernelhound.internal.testing.TestProfilerRuntime
 import dev.mazewall.kernelhound.internal.testing.ViolationDiagnostics
+import dev.mazewall.platform.NetworkEndpoint
 import dev.mazewall.platform.syscall.Syscall
-import dev.mazewall.profiler.api.NetworkEndpoint
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull

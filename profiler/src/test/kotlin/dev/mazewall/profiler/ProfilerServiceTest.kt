@@ -16,12 +16,12 @@ import dev.mazewall.platform.fd.FdState
 import dev.mazewall.platform.fd.FileDescriptor
 import dev.mazewall.platform.lifecycle.Tid
 import dev.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome
+import dev.mazewall.platform.socket.ConnectResolution
 import dev.mazewall.platform.syscall.*
 import dev.mazewall.profiler.api.*
 import dev.mazewall.profiler.api.TraceEvent
 import dev.mazewall.profiler.internal.ProfilerDaemonManager
 import dev.mazewall.profiler.internal.ProfilerRetentionLimits
-import dev.mazewall.profiler.internal.decoder.ConnectResolution
 import dev.mazewall.profiler.internal.engine.ProfilerInstallerInterface
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
