@@ -100,7 +100,7 @@ class KernelHoundErgonomicsAndOraclesKernelTest : BaseIntegrationTest() {
 
             // Normal read inside allowedDir and AT_SYMLINK_NOFOLLOW isSymbolicLink must pass
             val cleanReport =
-                KernelHound.observeIoBoundary(spec) {
+                KernelHound.observeIoBoundaryValue(spec) {
                     val text = Files.readString(insideFile)
                     val isLink = Files.isSymbolicLink(escapeLink)
                     "$text:$isLink"
@@ -394,7 +394,7 @@ class KernelHoundErgonomicsAndOraclesKernelTest : BaseIntegrationTest() {
                     .forbidFdLeaks(false)
                     .build()
             val report =
-                KernelHound.observeIoBoundary(spec) {
+                KernelHound.observeIoBoundaryValue(spec) {
                     Files.readString(temp)
                 }
             assertFalse(report.isClean)

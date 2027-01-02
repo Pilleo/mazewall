@@ -133,11 +133,10 @@ class TestProfilerFfmPoolFaultKernelTest : BaseIntegrationTest() {
                     SyscallFault
                         .builder()
                         .matcher(
-                            SyscallMatcher.custom("nonStdioWriteFromStack(${FfmPipeWriter::class.java.name})") { ctx ->
-                                (ctx.syscallName == "write" || ctx.syscallName == "writev" || ctx.syscallName == "pwrite64") &&
-                                    ctx.fdMetadata != null &&
-                                    ctx.stackTrace.any { it.className.startsWith(FfmPipeWriter::class.java.name) }
-                            },
+                            SyscallMatcher.on(
+                                SyscallTarget.AnyWrite(),
+                                StackFrameFilter.Matching.of(FfmPipeWriter::class.java.name),
+                            ),
                         ).errno(FaultErrno.Standard.EAGAIN)
                         .maxInjections(1)
                         .includeUnboundThreads(true)

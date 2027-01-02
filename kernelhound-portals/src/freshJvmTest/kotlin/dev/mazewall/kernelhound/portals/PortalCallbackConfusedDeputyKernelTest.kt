@@ -96,7 +96,7 @@ class PortalCallbackConfusedDeputyKernelTest : BaseIntegrationTest() {
     ) {
         val callback = HostCatalogCallback { relPath -> readHostCatalog(catalogDir, relPath) }
         val result =
-            PortalKernelHound.assertTwoDomainIoBoundary(
+            PortalKernelHound.assertTwoDomainIoBoundaryValue(
                 harness = harness,
                 hostCallbackSpec = hostCallbackSpec,
                 grantedCapabilities = listOf(grant),

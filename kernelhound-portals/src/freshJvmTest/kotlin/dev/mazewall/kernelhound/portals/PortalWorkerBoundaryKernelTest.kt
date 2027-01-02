@@ -38,7 +38,7 @@ class PortalWorkerBoundaryKernelTest : BaseIntegrationTest() {
             PortalLoopbackHarness.open(WorkerContract::class.java, WorkerImpl()).use { harness ->
                 harness.openReadOnly(grantedFile).use { grant ->
                     val clean =
-                        PortalKernelHound.assertWorkerIoBoundary(
+                        PortalKernelHound.assertWorkerIoBoundaryValue(
                             harness = harness,
                             grantedCapabilities = listOf(grant),
                             configure = { it.orphanWindow(Duration.ZERO) },

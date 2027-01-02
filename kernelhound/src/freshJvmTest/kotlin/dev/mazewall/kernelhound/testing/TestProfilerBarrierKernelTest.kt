@@ -50,7 +50,7 @@ class TestProfilerBarrierKernelTest : BaseIntegrationTest() {
                         .matcher(SyscallMatcher.on(SyscallTarget.SocketWrite(port = walletServer.port, payloadSubstring = "UPDATE wallet SET balance=")))
                         .build()
                 val results =
-                    KernelHound.withBarrier(barrier) {
+                    KernelHound.withBarrierValue(barrier) {
                         Executors.newVirtualThreadPerTaskExecutor().use { pool ->
                             val a = pool.submit<Boolean> { client.withdrawIfSufficient(80) }
                             val b = pool.submit<Boolean> { client.withdrawIfSufficient(80) }
