@@ -458,11 +458,13 @@ class ViolationDiagnosticsTest {
         assertFalse(barrierErr.message.orEmpty().contains(Thread.currentThread().name), barrierErr.message.orEmpty())
 
         val fault =
-            dev.mazewall.kernelhound.api.SyscallFault.create(
-                dev.mazewall.kernelhound.api.SyscallMatchers
-                    .writeFromStack("test"),
-                dev.mazewall.kernelhound.api.KernelFaultErrno.EIO,
-            )
+            dev.mazewall.kernelhound.api.SyscallFault
+                .builder()
+                .matcher(
+                    dev.mazewall.kernelhound.api.SyscallMatchers
+                        .writeFromStack("test"),
+                ).errno(dev.mazewall.kernelhound.api.KernelFaultErrno.EIO)
+                .build()
         val faultCoord = dev.mazewall.kernelhound.internal.testing
             .SyscallFaultCoordinator(fault)
         faultCoord.onInspectionExpired(104L, tid = 7171, syscallNr = 0, syscallName = "read")

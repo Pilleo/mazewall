@@ -42,6 +42,37 @@ public class SyscallFault private constructor(
 ) {
     public val errnoName: String = KernelFaultErrno.fromErrno(errno)?.name ?: "ERRNO_$errno"
 
+    override fun equals(other: Any?): Boolean =
+        this === other ||
+            (
+                other is SyscallFault &&
+                    matcher == other.matcher &&
+                    errno == other.errno &&
+                    skipOccurrences == other.skipOccurrences &&
+                    maxInjections == other.maxInjections &&
+                    requireMatched == other.requireMatched &&
+                    onlyWithinScopeTasks == other.onlyWithinScopeTasks &&
+                    ignoreJvmAndClasspathReads == other.ignoreJvmAndClasspathReads &&
+                    onUnsupportedPlatform == other.onUnsupportedPlatform
+            )
+
+    override fun hashCode(): Int =
+        Objects.hash(
+            matcher,
+            errno,
+            skipOccurrences,
+            maxInjections,
+            requireMatched,
+            onlyWithinScopeTasks,
+            ignoreJvmAndClasspathReads,
+            onUnsupportedPlatform,
+        )
+
+    override fun toString(): String =
+        "SyscallFault(matcher=$matcher, errno=$errnoName($errno), skipOccurrences=$skipOccurrences, " +
+            "maxInjections=$maxInjections, requireMatched=$requireMatched, onlyWithinScopeTasks=$onlyWithinScopeTasks, " +
+            "ignoreJvmAndClasspathReads=$ignoreJvmAndClasspathReads, onUnsupportedPlatform=$onUnsupportedPlatform)"
+
     public class Builder internal constructor() {
         private var matcher: SyscallMatcher? = null
         private var errno: Int? = null
@@ -112,29 +143,6 @@ public class SyscallFault private constructor(
 
         @JvmStatic
         public fun builder(): Builder = Builder()
-
-        @JvmStatic
-        @JvmOverloads
-        public fun create(
-            matcher: SyscallMatcher,
-            errno: KernelFaultErrno,
-            skipOccurrences: Int = 0,
-            maxInjections: Int = 1,
-            requireMatched: Boolean = true,
-            onlyWithinScopeTasks: Boolean = true,
-            ignoreJvmAndClasspathReads: Boolean = true,
-            onUnsupportedPlatform: OnUnsupportedPlatform = OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX,
-        ): SyscallFault =
-            Builder()
-                .matcher(matcher)
-                .errno(errno)
-                .skipOccurrences(skipOccurrences)
-                .maxInjections(maxInjections)
-                .requireMatched(requireMatched)
-                .includeUnboundThreads(!onlyWithinScopeTasks)
-                .ignoreJvmAndClasspathReads(ignoreJvmAndClasspathReads)
-                .onUnsupportedPlatform(onUnsupportedPlatform)
-                .build()
     }
 }
 

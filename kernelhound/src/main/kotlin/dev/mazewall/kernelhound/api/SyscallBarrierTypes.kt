@@ -1,7 +1,6 @@
 package dev.mazewall.kernelhound.api
 
 import java.time.Duration
-import kotlin.time.toJavaDuration
 
 // @ref: docs/architecture/proposal-testing-profiler.md
 
@@ -95,10 +94,6 @@ public interface BarrierControl {
      */
     @Throws(InterruptedException::class)
     public fun awaitParties(timeout: Duration): List<BarrierArrival>
-
-    /** Kotlin [kotlin.time.Duration] overload for [awaitParties]. */
-    @JvmSynthetic
-    public fun awaitParties(timeout: kotlin.time.Duration): List<BarrierArrival> = awaitParties(timeout.toJavaDuration())
 
     /**
      * Releases all currently held parties if the barrier has reached `ArrivedHeld`, honoring

@@ -156,11 +156,11 @@ internal class NonBlockingPurityEvaluator(
                 matchesExcluded(corr.threadName)
         if (!activeOrUnbound || excluded) return false
         val primaryName = corr.carrierThreadName ?: corr.threadName
-        return spec.threadNameRegex.matches(primaryName) ||
-            (corr.osThreadName != null && spec.threadNameRegex.matches(corr.osThreadName))
+        return spec.threadNamePattern.matcher(primaryName).matches() ||
+            (corr.osThreadName != null && spec.threadNamePattern.matcher(corr.osThreadName).matches())
     }
 
-    internal fun matchesExcluded(name: String?): Boolean = name != null && spec.excludedThreadNameRegex.matches(name)
+    internal fun matchesExcluded(name: String?): Boolean = name != null && spec.excludedThreadNamePattern.matcher(name).matches()
 
     private fun classifySleepOrFutex(obs: NonBlockingObservation): Pair<ViolationRule, String>? =
         when (obs.syscall) {
@@ -439,7 +439,7 @@ internal class NonBlockingPurityEvaluator(
                 !evaluator.matchesExcluded(osName) &&
                 LiveStackCorrelator.hasMatchingUnboundThreadPrefix(
                     osName = osName,
-                    regex = spec.threadNameRegex,
+                    regex = spec.threadNamePattern.toRegex(),
                     excludeThreads = ActiveTaskRegistry.boundPlatformThreads(),
                     excludedThreadNames = ActiveTaskRegistry.carrierNamesForOtherTids(tid),
                 )
@@ -460,8 +460,8 @@ internal class NonBlockingPurityEvaluator(
                 !evaluator.matchesExcluded(osName) &&
                 LiveStackCorrelator.allUnboundPrefixThreadsMonitored(
                     osName = osName,
-                    includeRegex = spec.threadNameRegex,
-                    excludeRegex = spec.excludedThreadNameRegex,
+                    includeRegex = spec.threadNamePattern.toRegex(),
+                    excludeRegex = spec.excludedThreadNamePattern.toRegex(),
                     excludeThreads = ActiveTaskRegistry.boundPlatformThreads(),
                     excludedThreadNames = ActiveTaskRegistry.carrierNamesForOtherTids(tid),
                 )

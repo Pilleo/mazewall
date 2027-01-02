@@ -358,15 +358,22 @@ class DescendantProcessInspectorTest {
         assertTrue(defaults.ignoreDescendantSystemRuntimeReads)
         assertFalse(defaults.forbidOrphanedSubprocesses)
 
-        val autoEnabled =
+        val explicitEnabled =
             IoBoundarySpec
                 .builder()
-                .inspectDescendantProcesses(enabled = false, ignoreSystemRuntimeReads = false)
+                .inspectDescendantProcesses(enabled = true, ignoreSystemRuntimeReads = false)
                 .forbidOrphanedSubprocesses(true)
                 .build()
-        assertTrue(autoEnabled.inspectDescendantProcesses)
-        assertFalse(autoEnabled.ignoreDescendantSystemRuntimeReads)
-        assertTrue(autoEnabled.forbidOrphanedSubprocesses)
+        assertTrue(explicitEnabled.inspectDescendantProcesses)
+        assertFalse(explicitEnabled.ignoreDescendantSystemRuntimeReads)
+        assertTrue(explicitEnabled.forbidOrphanedSubprocesses)
+
+        assertThrows<IllegalArgumentException> {
+            IoBoundarySpec
+                .builder()
+                .forbidOrphanedSubprocesses(true)
+                .build()
+        }
 
         assertThrows<IllegalArgumentException> {
             IoBoundarySpec
@@ -431,6 +438,7 @@ class DescendantProcessInspectorTest {
                 .builder()
                 .scopeName("descendant-unit")
                 .forbidDiskIo(true)
+                .inspectDescendantProcesses(true)
                 .forbidOrphanedSubprocesses(true)
                 .build()
         val evaluator = IoBoundaryEvaluator(spec = spec, descendantInspector = inspector)

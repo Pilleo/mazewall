@@ -42,7 +42,7 @@ class CrossModuleSynergyTestingExampleTest {
 
         val hostSpec = buildSynergyHostCallbackSpec(catalogDir)
         assertTrue(hostSpec.forbidDiskIo)
-        assertTrue(hostSpec.forbidDiskWritesOnly)
+        assertFalse(hostSpec.forbidDiskWritesOnly)
         assertTrue(hostSpec.forbidExternalNetwork)
         assertTrue(hostSpec.forbidDnsLookups)
         assertTrue(hostSpec.forbidProcessExec)

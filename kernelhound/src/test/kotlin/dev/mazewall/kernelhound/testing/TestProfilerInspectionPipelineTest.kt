@@ -128,8 +128,8 @@ class TestProfilerInspectionPipelineTest {
         val spec =
             NonBlockingSpec
                 .builder()
-                .threadNameRegex(Regex(".*"))
-                .excludedThreadNameRegex(Regex("^never-match$"))
+                .threadNamePattern(".*")
+                .excludedThreadNamePattern("^never-match$")
                 .forbidContendedFutex()
                 .includeUnboundMatchingThreads()
                 .captureStackTraces(false)

@@ -44,7 +44,12 @@ class TrickyKernelTestingExampleTest {
         assertFalse(fault.onlyWithinScopeTasks)
         assertTrue(fault.ignoreJvmAndClasspathReads)
 
-        val openFault = SyscallFault.create(matcher = openMatcher, errno = KernelFaultErrno.EMFILE)
+        val openFault =
+            SyscallFault
+                .builder()
+                .matcher(openMatcher)
+                .errno(KernelFaultErrno.EMFILE)
+                .build()
         assertEquals(KernelFaultErrno.EMFILE.errno, openFault.errno)
         assertEquals("EMFILE", openFault.errnoName)
 

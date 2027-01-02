@@ -48,7 +48,12 @@ class ContentionBudgetSpecTest {
             (result.perWorkerFutexWaits as MutableMap<Int, Long>)[104] = 1L
         }
 
-        val created = ContentionBudgetSpec.create(maxFutexWaits = 2L, scopeName = "created-spec")
+        val created =
+            ContentionBudgetSpec
+                .builder()
+                .maxFutexWaits(2L)
+                .scopeName("created-spec")
+                .build()
         assertEquals("created-spec", created.scopeName)
         assertEquals(4, created.workers)
         assertEquals(2, created.warmupIterations)

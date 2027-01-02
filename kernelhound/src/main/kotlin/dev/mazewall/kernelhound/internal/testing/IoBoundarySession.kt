@@ -37,7 +37,7 @@ internal class ScopeSnapshotState(
                 findLeakedThreads(
                     beforeThreadIds,
                     spec.forbidNonDaemonThreadLeaksOnly,
-                    spec.ignoredLeakedThreadNameRegex,
+                    spec.ignoredLeakedThreadNamePattern?.toRegex(),
                 )
             } else {
                 emptyList()

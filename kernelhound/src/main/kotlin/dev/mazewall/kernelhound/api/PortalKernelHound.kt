@@ -49,9 +49,9 @@ public object PortalKernelHound {
      * worker pre-flight checks:
      *
      * - forbids external network, DNS, UDP/datagram sockets, `AF_UNIX`, `bind`/`listen`/`accept`,
-     *   `execve`/`execveat`, native `.so` loads outside `${java.home}`, `io_uring`, FD leaks,
-     *   ambient disk I/O, and ambient disk writes (`forbidDiskWritesOnly(true)`, guarding
-     *   `/etc/hosts`/`/etc/resolv.conf` writes even if `forbidDnsLookups(false)` is overridden);
+     *   `execve`/`execveat`, native `.so` loads outside `${java.home}`, `io_uring`, FD leaks, and
+     *   ambient disk I/O (including ambient disk writes to `/etc/hosts` and `/etc/resolv.conf` even
+     *   if `forbidDnsLookups(false)` is overridden);
      * - keeps `allowFileBackedMmap(false)` so ambient file-backed `mmap(2)` stays forbidden while
      *   read-only `PROT_READ` mappings and `/proc/self/fd/<N>` `O_RDONLY` reopens of
      *   [grantedCapabilities] remain permitted;
@@ -89,7 +89,6 @@ public object PortalKernelHound {
                 .forbidProcessExec(true)
                 .forbidNativeLibraryLoads(true)
                 .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
-                .forbidDiskWritesOnly(true)
                 .forbidFdLeaks(true)
                 .allowIoUring(false)
                 .allowFileBackedMmap(false)

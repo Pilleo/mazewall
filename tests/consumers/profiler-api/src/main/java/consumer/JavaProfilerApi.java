@@ -157,10 +157,11 @@ final class JavaProfilerApi {
     }
 
     static boolean probeBarrierAndFault() throws Exception {
-        SyscallBarrier barrier = SyscallBarrier.create(
-                2,
-                Duration.ofSeconds(1),
-                SyscallMatchers.socketWriteFromStack(5432, "consumer.JavaProfilerApi", "probeBarrierAndFault"));
+        SyscallBarrier barrier = SyscallBarrier.builder()
+                .parties(2)
+                .timeout(Duration.ofSeconds(1))
+                .matcher(SyscallMatchers.socketWriteFromStack(5432, "consumer.JavaProfilerApi", "probeBarrierAndFault"))
+                .build();
         String barrierValue = KernelHound.withBarrier(barrier, () -> "ok");
         KernelHound.withBarrierVoid(barrier, () -> {
             if (Boolean.FALSE) {
@@ -184,15 +185,16 @@ final class JavaProfilerApi {
                 .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
                 .build();
         KernelFaultErrno parsed = KernelFaultErrno.fromErrno(KernelFaultErrno.ENOSPC.getErrno());
-        SyscallFault openFault = SyscallFault.create(
-                SyscallMatchers.openFromStack("consumer.JavaProfilerApi"),
-                parsed != null ? parsed : KernelFaultErrno.EMFILE,
-                0,
-                1,
-                true,
-                true,
-                true,
-                OnUnsupportedPlatform.SKIP_ALWAYS);
+        SyscallFault openFault = SyscallFault.builder()
+                .matcher(SyscallMatchers.openFromStack("consumer.JavaProfilerApi"))
+                .errno(parsed != null ? parsed : KernelFaultErrno.EMFILE)
+                .skipOccurrences(0)
+                .maxInjections(1)
+                .requireMatched(true)
+                .includeUnboundThreads(false)
+                .ignoreJvmAndClasspathReads(true)
+                .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
+                .build();
         FaultInjectionResult<String> result = KernelHound.withFault(fileFault, () -> "ok");
         List<FaultInjectionArrival> rawArrivals = KernelHound.withFaultVoid(rawFault, () -> {});
         List<FaultInjectionArrival> arrivals = KernelHound.withFaultVoid(openFault, () -> {
@@ -226,11 +228,6 @@ final class JavaProfilerApi {
                 throw new IOException("checked");
             }
         });
-        ContentionBudgetResult r2 = KernelHound.assertContentionBudget(2, 1, 1, 2L, OnUnsupportedPlatform.SKIP_ALWAYS, workerIndex -> {
-            if (workerIndex < 0) {
-                throw new IOException("checked");
-            }
-        });
         Executor wrappedExec = KernelHound.wrap(executor);
         Executor pinnedExec = KernelHound.wrap(executor, 1L);
         ExecutorService wrappedSvc = KernelHound.wrap(executorService);
@@ -241,7 +238,7 @@ final class JavaProfilerApi {
         Runnable pinnedRunnable = KernelHound.wrapRunnable(runnable, 1L);
         Callable<String> wrappedCallable = KernelHound.wrapCallable(callable);
         Callable<String> pinnedCallable = KernelHound.wrapCallable(callable, 1L);
-        return r1 == r2 && wrappedExec != pinnedExec && wrappedSvc != pinnedSvc
+        return r1 == null && wrappedExec != pinnedExec && wrappedSvc != pinnedSvc
                 && wrappedFactory != pinnedFactory && wrappedRunnable != pinnedRunnable
                 && wrappedCallable != pinnedCallable;
     }

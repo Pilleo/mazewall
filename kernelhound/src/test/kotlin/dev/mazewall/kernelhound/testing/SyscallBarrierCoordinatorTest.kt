@@ -202,14 +202,15 @@ class SyscallBarrierCoordinatorTest {
     @Test
     fun `SyscallBarrier create and builder enforce preconditions and expose fields`() {
         val created =
-            SyscallBarrier.create(
-                parties = 3,
-                timeout = Duration.ofSeconds(1),
-                matcher = SyscallMatchers.socketWriteToPort(5432),
-                releaseOrder = BarrierReleaseOrder.FIFO_STAGGERED,
-                staggerDelay = Duration.ofMillis(10L),
-                onUnsupportedPlatform = dev.mazewall.kernelhound.api.OnUnsupportedPlatform.SKIP_ALWAYS,
-            )
+            SyscallBarrier
+                .builder()
+                .parties(3)
+                .timeout(Duration.ofSeconds(1))
+                .matcher(SyscallMatchers.socketWriteToPort(5432))
+                .releaseOrder(BarrierReleaseOrder.FIFO_STAGGERED)
+                .staggerDelay(Duration.ofMillis(10L))
+                .onUnsupportedPlatform(dev.mazewall.kernelhound.api.OnUnsupportedPlatform.SKIP_ALWAYS)
+                .build()
         assertEquals(3, created.parties)
         assertEquals(Duration.ofSeconds(1), created.timeout)
         assertEquals(BarrierReleaseOrder.FIFO_STAGGERED, created.releaseOrder)
@@ -696,7 +697,13 @@ class SyscallBarrierCoordinatorTest {
         }
 
         val sink = recordingSink(mutableListOf(), mutableListOf())
-        val dotlessBarrier = SyscallBarrier.create(parties = 1, timeout = Duration.ofMillis(10), matcher = SyscallMatchers.fileWriteFromStack("Compressor"))
+        val dotlessBarrier =
+            SyscallBarrier
+                .builder()
+                .parties(1)
+                .timeout(Duration.ofMillis(10))
+                .matcher(SyscallMatchers.fileWriteFromStack("Compressor"))
+                .build()
         val dotlessCoord = SyscallBarrierCoordinator(dotlessBarrier, sink)
         dotlessCoord.recordNearMiss("x", "ch.qos.logback.Compressor.compress(Compressor.java:10)")
         dotlessCoord.onTimeout()
@@ -704,7 +711,13 @@ class SyscallBarrierCoordinatorTest {
         assertTrue(dotlessMsg.contains("has no package qualifier ('.')"), dotlessMsg)
         assertTrue(dotlessMsg.contains("Class<?> overload"), dotlessMsg)
 
-        val qualBarrier = SyscallBarrier.create(parties = 1, timeout = Duration.ofMillis(10), matcher = SyscallMatchers.fileWriteFromStack("com.example.Compressor"))
+        val qualBarrier =
+            SyscallBarrier
+                .builder()
+                .parties(1)
+                .timeout(Duration.ofMillis(10))
+                .matcher(SyscallMatchers.fileWriteFromStack("com.example.Compressor"))
+                .build()
         val qualCoord = SyscallBarrierCoordinator(qualBarrier, sink)
         qualCoord.recordNearMiss("x", "ch.qos.logback.Compressor.compress(Compressor.java:10)")
         qualCoord.onTimeout()
@@ -734,7 +747,12 @@ class SyscallBarrierCoordinatorTest {
         assertFalse(zeroMissMsg.contains("has no package qualifier ('.')"), zeroMissMsg)
 
         val ctrlBarrier =
-            SyscallBarrier.create(parties = 1, timeout = Duration.ofMillis(10), matcher = SyscallMatchers.fileWriteFromStack("Comp\u0007ressor"))
+            SyscallBarrier
+                .builder()
+                .parties(1)
+                .timeout(Duration.ofMillis(10))
+                .matcher(SyscallMatchers.fileWriteFromStack("Comp\u0007ressor"))
+                .build()
         val ctrlCoord = SyscallBarrierCoordinator(ctrlBarrier, sink)
         ctrlCoord.recordNearMiss("x", "ch.qos.logback.Compressor.compress(Compressor.java:10)")
         ctrlCoord.onTimeout()

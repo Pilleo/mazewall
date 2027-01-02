@@ -162,7 +162,7 @@ internal object IoBoundaryCompanionInspection {
                         ThreadLeakSnapshot.findLeakedThreads(
                             beforeIds = outcome.beforeThreadIds,
                             nonDaemonOnly = spec.forbidNonDaemonThreadLeaksOnly,
-                            excludeRegex = spec.ignoredLeakedThreadNameRegex,
+                            excludeRegex = spec.ignoredLeakedThreadNamePattern?.toRegex(),
                         )
                     } else {
                         emptyList()

@@ -34,7 +34,6 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.time.Duration.Companion.milliseconds
 
 class BarrierControlAndConnectMatcherTest {
     @Test
@@ -260,7 +259,7 @@ class BarrierControlAndConnectMatcherTest {
             ) {
                 assertTrue(drainCoord.onCandidateMatched(301L, observedTls = false))
                 drainCoord.onCommit(301L, valid = true)
-                drainCoord.control().awaitParties(500.milliseconds)
+                drainCoord.control().awaitParties(Duration.ofMillis(500))
                 "ok"
             }
         assertEquals("ok", result)

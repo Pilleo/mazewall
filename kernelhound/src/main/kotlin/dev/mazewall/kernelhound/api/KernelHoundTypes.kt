@@ -357,4 +357,20 @@ public class IoBoundaryReport<out T> internal constructor(
             throw MazewallAssertionError(scopeName, violations)
         }
     }
+
+    override fun equals(other: Any?): Boolean =
+        this === other ||
+            (
+                other is IoBoundaryReport<*> &&
+                    scopeName == other.scopeName &&
+                    value == other.value &&
+                    violations == other.violations &&
+                    isSkipped == other.isSkipped
+            )
+
+    override fun hashCode(): Int = Objects.hash(scopeName, value, violations, isSkipped)
+
+    override fun toString(): String =
+        "IoBoundaryReport(scopeName=$scopeName, value=${value?.toString() ?: "null"}, " +
+            "violations=$violations, isSkipped=$isSkipped)"
 }

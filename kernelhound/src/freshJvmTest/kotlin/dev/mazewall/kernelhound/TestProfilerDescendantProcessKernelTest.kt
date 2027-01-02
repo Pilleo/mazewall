@@ -141,6 +141,7 @@ class TestProfilerDescendantProcessKernelTest : BaseIntegrationTest() {
                 IoBoundarySpec
                     .builder()
                     .scopeName("kernel-orphan-subprocess")
+                    .inspectDescendantProcesses(true)
                     .forbidOrphanedSubprocesses(true)
                     .orphanWindow(Duration.ZERO)
                     .build()

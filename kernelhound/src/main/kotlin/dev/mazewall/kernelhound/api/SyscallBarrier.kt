@@ -1,7 +1,7 @@
 package dev.mazewall.kernelhound.api
 
 import java.time.Duration
-import kotlin.time.toJavaDuration
+import java.util.Objects
 
 // @ref: docs/architecture/proposal-testing-profiler.md
 
@@ -618,6 +618,32 @@ public class SyscallBarrier private constructor(
     public val staggerDelay: Duration,
     public val onUnsupportedPlatform: OnUnsupportedPlatform,
 ) {
+    override fun equals(other: Any?): Boolean =
+        this === other ||
+            (
+                other is SyscallBarrier &&
+                    parties == other.parties &&
+                    timeout == other.timeout &&
+                    matcher == other.matcher &&
+                    releaseOrder == other.releaseOrder &&
+                    staggerDelay == other.staggerDelay &&
+                    onUnsupportedPlatform == other.onUnsupportedPlatform
+            )
+
+    override fun hashCode(): Int =
+        Objects.hash(
+            parties,
+            timeout,
+            matcher,
+            releaseOrder,
+            staggerDelay,
+            onUnsupportedPlatform,
+        )
+
+    override fun toString(): String =
+        "SyscallBarrier(parties=$parties, timeout=$timeout, matcher=$matcher, " +
+            "releaseOrder=$releaseOrder, staggerDelay=$staggerDelay, onUnsupportedPlatform=$onUnsupportedPlatform)"
+
     public class Builder internal constructor() {
         private var parties: Int = DEFAULT_PARTIES
         private var timeout: Duration = Duration.ofSeconds(DEFAULT_TIMEOUT_SECONDS)
@@ -639,9 +665,6 @@ public class SyscallBarrier private constructor(
                 this.timeout = duration
             }
 
-        @JvmSynthetic
-        public fun timeout(duration: kotlin.time.Duration): Builder = timeout(duration.toJavaDuration())
-
         public fun matcher(matcher: SyscallMatcher): Builder = apply { this.matcher = matcher }
 
         public fun releaseOrder(order: BarrierReleaseOrder): Builder = apply { this.releaseOrder = order }
@@ -651,9 +674,6 @@ public class SyscallBarrier private constructor(
                 require(!duration.isNegative) { "staggerDelay must be non-negative" }
                 this.staggerDelay = duration
             }
-
-        @JvmSynthetic
-        public fun staggerDelay(duration: kotlin.time.Duration): Builder = staggerDelay(duration.toJavaDuration())
 
         public fun onUnsupportedPlatform(policy: OnUnsupportedPlatform): Builder = apply { this.onUnsupportedPlatform = policy }
 
@@ -675,43 +695,6 @@ public class SyscallBarrier private constructor(
         private const val DEFAULT_TIMEOUT_SECONDS = 3L
         private const val MAX_TIMEOUT_SECONDS = 60L
         private val MAX_TIMEOUT: Duration = Duration.ofSeconds(MAX_TIMEOUT_SECONDS)
-
-        @JvmStatic
-        @JvmOverloads
-        public fun create(
-            parties: Int,
-            timeout: Duration = Duration.ofSeconds(DEFAULT_TIMEOUT_SECONDS),
-            matcher: SyscallMatcher,
-            releaseOrder: BarrierReleaseOrder = BarrierReleaseOrder.SIMULTANEOUS,
-            staggerDelay: Duration = Duration.ZERO,
-            onUnsupportedPlatform: OnUnsupportedPlatform = OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX,
-        ): SyscallBarrier =
-            Builder()
-                .parties(parties)
-                .timeout(timeout)
-                .matcher(matcher)
-                .releaseOrder(releaseOrder)
-                .staggerDelay(staggerDelay)
-                .onUnsupportedPlatform(onUnsupportedPlatform)
-                .build()
-
-        @JvmSynthetic
-        public fun create(
-            parties: Int,
-            timeout: kotlin.time.Duration,
-            matcher: SyscallMatcher,
-            releaseOrder: BarrierReleaseOrder = BarrierReleaseOrder.SIMULTANEOUS,
-            staggerDelay: kotlin.time.Duration = kotlin.time.Duration.ZERO,
-            onUnsupportedPlatform: OnUnsupportedPlatform = OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX,
-        ): SyscallBarrier =
-            create(
-                parties = parties,
-                timeout = timeout.toJavaDuration(),
-                matcher = matcher,
-                releaseOrder = releaseOrder,
-                staggerDelay = staggerDelay.toJavaDuration(),
-                onUnsupportedPlatform = onUnsupportedPlatform,
-            )
 
         @JvmStatic
         public fun builder(): Builder = Builder()

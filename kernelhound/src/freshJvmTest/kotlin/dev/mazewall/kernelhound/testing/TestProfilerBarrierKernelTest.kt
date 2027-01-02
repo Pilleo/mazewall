@@ -42,11 +42,12 @@ class TestProfilerBarrierKernelTest : BaseIntegrationTest() {
             repeat(20) { runIdx ->
                 walletServer.resetBalance(100)
                 val barrier =
-                    SyscallBarrier.create(
-                        parties = 2,
-                        timeout = Duration.ofSeconds(3),
-                        matcher = SyscallMatchers.socketWriteContaining(walletServer.port, "UPDATE wallet SET balance="),
-                    )
+                    SyscallBarrier
+                        .builder()
+                        .parties(2)
+                        .timeout(Duration.ofSeconds(3))
+                        .matcher(SyscallMatchers.socketWriteContaining(walletServer.port, "UPDATE wallet SET balance="))
+                        .build()
                 val results =
                     KernelHound.withBarrier(barrier) {
                         Executors.newVirtualThreadPerTaskExecutor().use { pool ->
@@ -63,11 +64,12 @@ class TestProfilerBarrierKernelTest : BaseIntegrationTest() {
             walletServer.resetBalance(100)
             val singlePoolClient = WalletClient(loopback, walletServer.port, maxConnections = 1)
             val timeoutBarrier =
-                SyscallBarrier.create(
-                    parties = 2,
-                    timeout = Duration.ofMillis(250L),
-                    matcher = SyscallMatchers.socketWriteContaining(walletServer.port, "UPDATE wallet SET balance="),
-                )
+                SyscallBarrier
+                    .builder()
+                    .parties(2)
+                    .timeout(Duration.ofMillis(250L))
+                    .matcher(SyscallMatchers.socketWriteContaining(walletServer.port, "UPDATE wallet SET balance="))
+                    .build()
             val timeoutEx =
                 assertThrows<BarrierTimeoutException> {
                     KernelHound.withBarrierVoid(timeoutBarrier) {

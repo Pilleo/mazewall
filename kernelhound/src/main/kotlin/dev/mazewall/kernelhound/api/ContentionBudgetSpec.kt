@@ -1,5 +1,7 @@
 package dev.mazewall.kernelhound.api
 
+import java.util.Objects
+
 // @ref: docs/architecture/proposal-testing-profiler.md
 
 /** Immutable specification for a BPF-filtered `futex` contention budget check (Feature 5). */
@@ -11,6 +13,32 @@ public class ContentionBudgetSpec private constructor(
     public val maxFutexWaits: Long,
     public val onUnsupportedPlatform: OnUnsupportedPlatform,
 ) {
+    override fun equals(other: Any?): Boolean =
+        this === other ||
+            (
+                other is ContentionBudgetSpec &&
+                    scopeName == other.scopeName &&
+                    workers == other.workers &&
+                    warmupIterations == other.warmupIterations &&
+                    measuredIterations == other.measuredIterations &&
+                    maxFutexWaits == other.maxFutexWaits &&
+                    onUnsupportedPlatform == other.onUnsupportedPlatform
+            )
+
+    override fun hashCode(): Int =
+        Objects.hash(
+            scopeName,
+            workers,
+            warmupIterations,
+            measuredIterations,
+            maxFutexWaits,
+            onUnsupportedPlatform,
+        )
+
+    override fun toString(): String =
+        "ContentionBudgetSpec(scopeName=$scopeName, workers=$workers, warmupIterations=$warmupIterations, " +
+            "measuredIterations=$measuredIterations, maxFutexWaits=$maxFutexWaits, onUnsupportedPlatform=$onUnsupportedPlatform)"
+
     public class Builder internal constructor() {
         private var scopeName: String = DEFAULT_SCOPE_NAME
         private var workers: Int = DEFAULT_WORKERS
@@ -71,25 +99,6 @@ public class ContentionBudgetSpec private constructor(
 
         @JvmStatic
         public fun builder(): Builder = Builder()
-
-        @JvmStatic
-        @JvmOverloads
-        public fun create(
-            workers: Int = DEFAULT_WORKERS,
-            warmupIterations: Int = DEFAULT_WARMUP_ITERATIONS,
-            measuredIterations: Int = DEFAULT_MEASURED_ITERATIONS,
-            maxFutexWaits: Long,
-            scopeName: String = DEFAULT_SCOPE_NAME,
-            onUnsupportedPlatform: OnUnsupportedPlatform = OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX,
-        ): ContentionBudgetSpec =
-            Builder()
-                .scopeName(scopeName)
-                .workers(workers)
-                .warmupIterations(warmupIterations)
-                .measuredIterations(measuredIterations)
-                .maxFutexWaits(maxFutexWaits)
-                .onUnsupportedPlatform(onUnsupportedPlatform)
-                .build()
     }
 }
 

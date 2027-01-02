@@ -4,8 +4,13 @@ package dev.mazewall.kernelhound.testing
 
 import dev.mazewall.enforcer.api.BaseIntegrationTest
 import dev.mazewall.enforcer.api.IsolatedProcessTester
+import dev.mazewall.enforcer.api.KernelCapability
 import dev.mazewall.enforcer.api.NeedsFreshJvm
+import dev.mazewall.enforcer.api.Platform
+import dev.mazewall.enforcer.api.PlatformProvider
+import dev.mazewall.enforcer.api.SeccompMode
 import dev.mazewall.enforcer.api.UnsupportedKernelFeatureException
+import dev.mazewall.enforcer.api.YamaPtraceScope
 import dev.mazewall.ffi.NativeConstants
 import dev.mazewall.kernelhound.api.IoBoundarySpec
 import dev.mazewall.kernelhound.api.KernelFaultErrno
@@ -40,6 +45,69 @@ class TestProfilerBpfOnlyDaemonKernelTest : BaseIntegrationTest() {
     @Test
     fun `default fails closed without Landlock while opt-in property runs full live KernelHound`() {
         IsolatedProcessTester.runIsolatedMethod(javaClass.name, "optInLiveTestProfilerBody")
+    }
+
+    @Test
+    fun `simulated LandlockUnavailable abi 0 fails closed by default and allows opt-in bpf-only daemon`() {
+        IsolatedProcessTester.runIsolatedMethod(javaClass.name, "simulatedLandlockUnavailableBody")
+    }
+
+    fun simulatedLandlockUnavailableBody() {
+        // Restore not exposed publicly on Platform; isolated JVM exits immediately after this method.
+        Platform.setProvider(FixedAbiZeroPlatformProvider())
+        val defaultProbe =
+            TestProfilerRuntime.probeSupport(
+                isLinux = true,
+                userNotifSupported = true,
+                tsyncSupported = true,
+                landlockAbi = 0,
+                hasAddChdirNp = true,
+                allowBpfOnlyWithoutLandlock = false,
+            )
+        assertTrue(
+            defaultProbe is TestProfilerRuntime.SupportProbeResult.Unsupported &&
+                defaultProbe.featureMessage.contains(TestProfilerRuntime.ALLOW_BPF_ONLY_DAEMON_PROP),
+            "Expected fail-closed Unsupported mentioning ${TestProfilerRuntime.ALLOW_BPF_ONLY_DAEMON_PROP}, got: $defaultProbe",
+        )
+        val optInProbe =
+            TestProfilerRuntime.probeSupport(
+                isLinux = true,
+                userNotifSupported = true,
+                tsyncSupported = true,
+                landlockAbi = 0,
+                hasAddChdirNp = true,
+                allowBpfOnlyWithoutLandlock = true,
+            )
+        assertEquals(
+            TestProfilerRuntime.SupportProbeResult.Supported(TestSupervisorDaemonMain.DaemonConfinementMode.SECCOMP_BPF_ONLY),
+            optInProbe,
+            "Expected SECCOMP_BPF_ONLY when opt-in is enabled with Landlock ABI 0",
+        )
+
+        val native = LinuxNative.snapshot()
+        assertThrows(RuntimeException::class.java) {
+            TestSupervisorLauncher
+                .launch(
+                    native,
+                    TestSupervisorDaemonMain.DaemonConfinementMode.PRE_EXEC_LANDLOCK,
+                ).retire()
+        }
+
+        val supervisor =
+            TestSupervisorLauncher.launch(
+                native,
+                TestSupervisorDaemonMain.DaemonConfinementMode.SECCOMP_BPF_ONLY,
+            )
+        try {
+            val daemonPid = supervisor.daemonPidOrNull()
+            assertNotNull(daemonPid, "Expected live daemon PID for opt-in BPF-only supervisor under simulated abi=0")
+            val status = Files.readString(Path.of("/proc/$daemonPid/status"))
+            assertEquals(1, parseStatusInt(status, "NoNewPrivs"), "Daemon NoNewPrivs must be 1:\n$status")
+            assertEquals(2, parseStatusInt(status, "Seccomp"), "Daemon Seccomp mode must be 2:\n$status")
+            assertTrue(parseStatusInt(status, "Seccomp_filters") >= 1, "Daemon Seccomp_filters must be >= 1:\n$status")
+        } finally {
+            supervisor.retire()
+        }
     }
 
     fun bpfOnlyDaemonLaunchBody() {
@@ -205,4 +273,34 @@ class TestProfilerBpfOnlyDaemonKernelTest : BaseIntegrationTest() {
             ?.trim()
             ?.toIntOrNull()
             ?: -1
+
+    private class FixedAbiZeroPlatformProvider : PlatformProvider {
+        override fun getOsName(): String = "Linux"
+
+        override fun getOsVersion(): String = "5.10.0"
+
+        override fun getOsArch(): String = "amd64"
+
+        override fun hasKernelSeccompSupport(): Boolean = true
+
+        override fun getSeccompMode(): SeccompMode = SeccompMode.Disabled
+
+        override fun checkSeccompSanity(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Error(NativeConstants.EINVAL, rawValue = -1L)
+
+        override fun isNoNewPrivsEnabled(): Boolean = false
+
+        override fun getYamaPtraceScope(): YamaPtraceScope = YamaPtraceScope.Restricted
+
+        override fun getLandlockAbiVersion(): Int = 0
+
+        override fun getLandlockCapability(): KernelCapability<Int> = KernelCapability.Unsupported
+
+        override fun probeSeccompTsync(): Boolean = true
+
+        override fun probeSeccompUserNotif(): Boolean = true
+
+        override fun probeCetSupported(): Boolean = false
+
+        override fun isContainer(): Boolean = false
+    }
 }

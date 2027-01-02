@@ -226,7 +226,10 @@ class TestingJavaApiTest {
         assertEquals("EIO", raw.getErrnoName());
         assertFalse(raw.getOnlyWithinScopeTasks());
 
-        SyscallFault created = SyscallFault.create(openMatcher, KernelFaultErrno.EMFILE);
+        SyscallFault created = SyscallFault.builder()
+                .matcher(openMatcher)
+                .errno(KernelFaultErrno.EMFILE)
+                .build();
         assertEquals(24, created.getErrno());
         assertEquals("EMFILE", created.getErrnoName());
     }

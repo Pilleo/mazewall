@@ -932,6 +932,7 @@ internal object WorkflowValidator {
                 ":platform:pitest",
                 ":enforcer:pitest",
                 ":profiler:pitest",
+                ":kernelhound:pitest",
                 ":portals:runtime:pitest",
                 ":portals:worker:pitest",
                 ":sbob:schema:pitest",

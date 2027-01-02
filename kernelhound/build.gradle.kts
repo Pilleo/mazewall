@@ -5,6 +5,7 @@ import dev.mazewall.build.registerKernelSourceSet
 plugins {
     id("mazewall.quality-conventions")
     id("mazewall.publishing-conventions")
+    id("mazewall.pitest-conventions")
 }
 
 kotlin {
@@ -117,4 +118,82 @@ publishing {
             from(components["java"])
         }
     }
+}
+
+pitest {
+    targetClasses.set(
+        setOf(
+            "dev.mazewall.kernelhound.internal.scoped.ProcNetTcpParser*",
+            "dev.mazewall.kernelhound.internal.scoped.TcpConservationDiff*",
+            "dev.mazewall.kernelhound.internal.scoped.HarnessExclusionDetector*",
+            "dev.mazewall.kernelhound.internal.testing.AllowedWritePathGuard*",
+            "dev.mazewall.kernelhound.internal.testing.JavaHomePathGuard*",
+            "dev.mazewall.kernelhound.internal.testing.JdkRuntimeMetadataPaths*",
+            "dev.mazewall.kernelhound.internal.testing.BlindSpotRules*",
+            "dev.mazewall.kernelhound.internal.testing.FdDescriptorTable*",
+            "dev.mazewall.kernelhound.internal.testing.IoBoundaryEvaluator*",
+            "dev.mazewall.kernelhound.internal.testing.IoBoundaryEffectRules*",
+            "dev.mazewall.kernelhound.internal.testing.NonBlockingPurityEvaluator*",
+            "dev.mazewall.kernelhound.internal.testing.TestProfilerBpfFilter*",
+            "dev.mazewall.kernelhound.internal.testing.TestProfilerHandshakeWire*",
+            "dev.mazewall.kernelhound.internal.testing.TestSupervisorProtocol*",
+            "dev.mazewall.kernelhound.internal.testing.StackTraceFormatter*",
+            "dev.mazewall.kernelhound.internal.sbob.SbobReconciliationEnforcer*",
+            "dev.mazewall.kernelhound.internal.testing.SessionLifecycleMachine*",
+            "dev.mazewall.kernelhound.internal.testing.TsyncHandshakeMachine*",
+            "dev.mazewall.kernelhound.internal.testing.SupervisorReactorMachine*",
+            "dev.mazewall.kernelhound.internal.testing.InspectorBridgeMachine*",
+            "dev.mazewall.kernelhound.internal.testing.ScopeCoordinatorMachine*",
+            "dev.mazewall.kernelhound.internal.testing.SyscallBarrierMachine*",
+            "dev.mazewall.kernelhound.internal.testing.SyscallFaultMachine*",
+            "dev.mazewall.kernelhound.internal.testing.SamplerLifecycleMachine*",
+        ),
+    )
+
+    targetTests.set(
+        setOf(
+            "dev.mazewall.kernelhound.internal.scoped.HarnessExclusionDetectorTest",
+            "dev.mazewall.kernelhound.internal.scoped.TcpConservationDiffTest",
+            "dev.mazewall.kernelhound.JvmEffectParityEvaluatorTest",
+            "dev.mazewall.kernelhound.JvmEffectParityRegressionTest",
+            "dev.mazewall.kernelhound.NegativeSockFdCapabilityProbeTest",
+            "dev.mazewall.kernelhound.PortalCapabilityBoundaryTest",
+            "dev.mazewall.kernelhound.PortalTwoDomainBoundaryUnitTest",
+            "dev.mazewall.kernelhound.SbobReconciliationAndMapperParityTest",
+            "dev.mazewall.kernelhound.internal.testing.StateMachineTransitionMatrixTest",
+            "dev.mazewall.kernelhound.internal.testing.SingleFlightSessionStarterTest",
+            "dev.mazewall.kernelhound.internal.testing.TestSupervisorDaemonMainTest",
+            "dev.mazewall.kernelhound.internal.testing.TestSupervisorLauncherTest",
+            "dev.mazewall.kernelhound.testing.AllowedWritePathGuardTest",
+            "dev.mazewall.kernelhound.testing.BarrierControlAndConnectMatcherTest",
+            "dev.mazewall.kernelhound.testing.Commit2PoolAndWireTest",
+            "dev.mazewall.kernelhound.testing.Commit3BlindSpotTest",
+            "dev.mazewall.kernelhound.testing.DescendantProcessInspectorTest",
+            "dev.mazewall.kernelhound.testing.FdDescriptorTableTest",
+            "dev.mazewall.kernelhound.testing.IoBoundaryEvaluatorTest",
+            "dev.mazewall.kernelhound.testing.IoBoundaryHandleAndReadPrefixesTest",
+            "dev.mazewall.kernelhound.testing.KernelHoundErgonomicsAndOraclesTest",
+            "dev.mazewall.kernelhound.testing.LiveStackCorrelatorTest",
+            "dev.mazewall.kernelhound.testing.NonBlockingPurityEvaluatorTest",
+            "dev.mazewall.kernelhound.testing.StackTraceFormatterTest",
+            "dev.mazewall.kernelhound.testing.SyscallBarrierCoordinatorTest",
+            "dev.mazewall.kernelhound.testing.SyscallFaultCoordinatorTest",
+            "dev.mazewall.kernelhound.testing.TestInspectorBridgeTest",
+            "dev.mazewall.kernelhound.testing.TestProfilerBpfFilterTest",
+            "dev.mazewall.kernelhound.testing.TestProfilerInspectionPipelineTest",
+            "dev.mazewall.kernelhound.testing.TestProfilerRuntimeHardeningTest",
+            "dev.mazewall.kernelhound.testing.TestProfilerRuntimeStateTest",
+            "dev.mazewall.kernelhound.testing.TestSupervisorSessionTest",
+            "dev.mazewall.kernelhound.testing.TwoStepTsyncInstallerTest",
+            "dev.mazewall.kernelhound.testing.ViolationDiagnosticsTest",
+            "dev.mazewall.kernelhound.testing.ZeroCopyAndBlindSpotUnitTest",
+        ),
+    )
+
+    timeoutConstInMillis.set(2000)
+    timeoutFactor.set(BigDecimal.valueOf(1.25))
+
+    coverageThreshold.set(90)
+    mutationThreshold.set(71)
+    testStrengthThreshold.set(78)
 }

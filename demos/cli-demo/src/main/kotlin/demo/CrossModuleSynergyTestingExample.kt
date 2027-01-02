@@ -137,6 +137,7 @@ internal fun buildSynergyOrphanSpec(): IoBoundarySpec =
     IoBoundarySpec
         .builder()
         .scopeName("demo-094-descendant-orphan")
+        .inspectDescendantProcesses(true)
         .forbidOrphanedSubprocesses(true)
         .orphanWindow(Duration.ZERO)
         .onUnsupportedPlatform(OnUnsupportedPlatform.FAIL_ALWAYS)
@@ -147,7 +148,6 @@ internal fun buildSynergyHostCallbackSpec(catalogDir: Path): IoBoundarySpec =
         .builder()
         .scopeName("portal-host-callback")
         .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
-        .forbidDiskWritesOnly(true)
         .forbidExternalNetwork(true)
         .forbidDnsLookups(true)
         .forbidProcessExec(true)

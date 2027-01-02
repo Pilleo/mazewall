@@ -108,8 +108,8 @@ class TestProfilerBlindSpotKernelTest : BaseIntegrationTest() {
             NonBlockingSpec
                 .builder()
                 .scopeName("parity-nb-vt-denied")
-                .threadNameRegex(".*")
-                .excludedThreadNameRegex("^$")
+                .threadNamePattern(".*")
+                .excludedThreadNamePattern("^$")
                 .allowFileBackedMmap(false)
                 .build()
         val nbVtErr =
@@ -121,8 +121,8 @@ class TestProfilerBlindSpotKernelTest : BaseIntegrationTest() {
             NonBlockingSpec
                 .builder()
                 .scopeName("parity-nb-vt-allowed")
-                .threadNameRegex(".*")
-                .excludedThreadNameRegex("^$")
+                .threadNamePattern(".*")
+                .excludedThreadNamePattern("^$")
                 .allowFileBackedMmap(true)
                 .build()
         KernelHound.assertNonBlockingThreads(nbVtAllowed) { runWrappedVirtual(mapOnce) }
@@ -133,8 +133,8 @@ class TestProfilerBlindSpotKernelTest : BaseIntegrationTest() {
             NonBlockingSpec
                 .builder()
                 .scopeName("parity-nb-plat-denied")
-                .threadNameRegex("mmap-parity-p")
-                .excludedThreadNameRegex("^$")
+                .threadNamePattern("mmap-parity-p")
+                .excludedThreadNamePattern("^$")
                 .includeUnboundMatchingThreads(true)
                 .allowFileBackedMmap(false)
                 .build()
@@ -147,8 +147,8 @@ class TestProfilerBlindSpotKernelTest : BaseIntegrationTest() {
             NonBlockingSpec
                 .builder()
                 .scopeName("parity-nb-plat-allowed")
-                .threadNameRegex("mmap-parity-p")
-                .excludedThreadNameRegex("^$")
+                .threadNamePattern("mmap-parity-p")
+                .excludedThreadNamePattern("^$")
                 .includeUnboundMatchingThreads(true)
                 .allowFileBackedMmap(true)
                 .build()
