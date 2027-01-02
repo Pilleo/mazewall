@@ -3,6 +3,7 @@ package dev.mazewall.platform.seccomp
 import dev.mazewall.ffi.IoctlCommand
 import dev.mazewall.ffi.IoctlPayload
 import dev.mazewall.ffi.NativeConstants
+import dev.mazewall.ffi.memory.ManagedSegment
 import dev.mazewall.ffi.memory.NativeArena
 import dev.mazewall.ffi.memory.writeLong
 import dev.mazewall.ffi.typed
@@ -22,6 +23,20 @@ import dev.mazewall.platform.syscall.NativeArg
 
 private const val DEFAULT_NOTIF_IOCTL_ATTEMPTS = 8
 private const val MIN_NON_STDIO_FD = 3L
+
+/** Closed outcome of a `SECCOMP_IOCTL_NOTIF_ID_VALID` check. */
+@MazewallInternal
+public sealed interface NotifValidity {
+    public data object Valid : NotifValidity
+
+    public data object Gone : NotifValidity
+
+    public data object Interrupted : NotifValidity
+
+    public data class Failed(
+        public val errno: Int,
+    ) : NotifValidity
+}
 
 /**
  * Proof token witnessing that `SECCOMP_IOCTL_NOTIF_ID_VALID` succeeded for [notificationId].
@@ -104,30 +119,53 @@ public object UserNotifValidation {
         return commit(observed, postRead)
     }
 
+    /**
+     * Checks `SECCOMP_IOCTL_NOTIF_ID_VALID` using a caller-owned [scratchBuf] of at least 8 bytes
+     * so shared arenas never leak per-call allocations.
+     */
+    public fun checkNotificationValidity(
+        raw: RawSyscallOperations,
+        listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership>,
+        id: Long,
+        scratchBuf: ManagedSegment,
+        maxAttempts: Int = DEFAULT_NOTIF_IOCTL_ATTEMPTS,
+    ): NotifValidity {
+        require(maxAttempts > 0) { "maxAttempts must be positive" }
+        require(scratchBuf.byteSize() >= Long.SIZE_BYTES.toLong()) {
+            "scratchBuf must be at least ${Long.SIZE_BYTES} bytes, got ${scratchBuf.byteSize()}"
+        }
+        scratchBuf.writeLong(0L, id)
+        val payload = scratchBuf.typed<IoctlPayload.SeccompNotifId>()
+        var outcome: NotifValidity = NotifValidity.Interrupted
+        var attempt = 0
+        while (attempt < maxAttempts && outcome === NotifValidity.Interrupted) {
+            outcome =
+                when (val result = raw.ioctl(listenerFd, IoctlCommand.SECCOMP_IOCTL_NOTIF_ID_VALID, payload)) {
+                    is LinuxNative.SyscallResult.Success -> NotifValidity.Valid
+                    is LinuxNative.SyscallResult.Error ->
+                        when (result.errno) {
+                            NativeConstants.EINTR -> NotifValidity.Interrupted
+                            NativeConstants.ENOENT -> NotifValidity.Gone
+                            else -> NotifValidity.Failed(result.errno)
+                        }
+                }
+            attempt++
+        }
+        return outcome
+    }
+
     public fun isNotificationValid(
         raw: RawSyscallOperations,
         listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership>,
         id: Long,
-        arena: NativeArena,
+        // SUPPRESSION-RATIONALE: [compat-shim] Parameter retained for binary/source compatibility with :enforcer callers while avoiding shared-arena leaks.
+        @Suppress("UNUSED_PARAMETER") arena: NativeArena,
         maxAttempts: Int = DEFAULT_NOTIF_IOCTL_ATTEMPTS,
-    ): Boolean {
-        require(maxAttempts > 0) { "maxAttempts must be positive" }
-        val idSegment = arena.allocate(Long.SIZE_BYTES.toLong(), Long.SIZE_BYTES.toLong())
-        idSegment.writeLong(0L, id)
-        repeat(maxAttempts) {
-            val result =
-                raw.ioctl(
-                    listenerFd,
-                    IoctlCommand.SECCOMP_IOCTL_NOTIF_ID_VALID,
-                    idSegment.typed<IoctlPayload.SeccompNotifId>(),
-                )
-            if (result is LinuxNative.SyscallResult.Error && result.errno == NativeConstants.EINTR) {
-                return@repeat
-            }
-            return result is LinuxNative.SyscallResult.Success
+    ): Boolean =
+        NativeArena.ofConfined().use { scratch ->
+            val buf = scratch.allocate(Long.SIZE_BYTES.toLong(), Long.SIZE_BYTES.toLong())
+            checkNotificationValidity(raw, listenerFd, id, buf, maxAttempts) is NotifValidity.Valid
         }
-        return false
-    }
 
     public fun installUserNotifFilter(
         engine: NativeEngine,

@@ -399,7 +399,9 @@ public data class LiveReceipt(
 )
 
 @MazewallInternal
-public class MalformedResult : IllegalStateException("Malformed live native result")
+public class MalformedResult(
+    message: String = "Malformed live native result",
+) : IllegalStateException(message)
 
 @MazewallInternal
 public class NativeRefusal(

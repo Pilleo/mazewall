@@ -3,8 +3,33 @@ package dev.mazewall.platform.lifecycle
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.Paths
+
+/** Closed resolution outcome for a single candidate path prior to Landlock rule pruning. */
+internal sealed interface ResolvedPath {
+    val path: Path
+
+    data class Physical(
+        override val path: Path,
+    ) : ResolvedPath
+
+    data class MissingTail(
+        override val path: Path,
+    ) : ResolvedPath
+
+    data class Unresolvable(
+        override val path: Path,
+        val cause: Throwable,
+    ) : ResolvedPath
+}
+
+internal data class ResolvedEntry(
+    val path: Path,
+    val hasSymlink: Boolean,
+    val isRealDirectory: Boolean,
+)
 
 /**
  * Handles normalization, physical resolution (symlink following), and pruning of filesystem paths.
@@ -39,43 +64,62 @@ public object PathNormalizer {
     ): Set<String> {
         if (paths.isEmpty()) return paths
 
-        val resolvedPaths = paths
-            .map { pathStr ->
-            var p = Paths.get(pathStr)
-            if (!p.isAbsolute) {
-                val cwd = requireNotNull(baseCwd) { "SBoB contains relative path '$pathStr' but no baseCwd was provided." }
-                p = cwd.resolve(p)
-            }
-            val absP = p.toAbsolutePath().normalize()
-            val hasSymlink = hasSymbolicLinkComponent(absP)
-            val resolved = resolvePhysicalOrSyntactic(p)
-            resolved to hasSymlink
-        }.groupBy({ it.first }, { it.second })
-         .map { (resolved, hasSymlinkList) -> resolved to hasSymlinkList.any { it } }
-         .sortedBy { it.first }
+        val entries =
+            paths
+                .map { pathStr ->
+                    var p = Paths.get(pathStr)
+                    if (!p.isAbsolute) {
+                        val cwd = requireNotNull(baseCwd) { "SBoB contains relative path '$pathStr' but no baseCwd was provided." }
+                        p = cwd.resolve(p)
+                    }
+                    // Inspect symlinks on the UNNORMALIZED absolute path BEFORE syntactic '..' collapse
+                    // so paths like /app/link/../etc/passwd still detect `link`.
+                    val rawAbs = p.toAbsolutePath()
+                    val hasSymlink = hasSymbolicLinkComponent(rawAbs)
+                    val resolved =
+                        when (val outcome = resolvePath(rawAbs)) {
+                            is ResolvedPath.Physical -> outcome.path
+                            is ResolvedPath.MissingTail -> outcome.path
+                            is ResolvedPath.Unresolvable -> throw outcome.cause
+                        }
+                    Triple(resolved, hasSymlink, Files.isDirectory(resolved, LinkOption.NOFOLLOW_LINKS))
+                }.groupBy({ it.first }, { it.second to it.third })
+                .map { (resolved, flags) ->
+                    ResolvedEntry(
+                        path = resolved,
+                        hasSymlink = flags.any { it.first },
+                        isRealDirectory = flags.any { it.second },
+                    )
+                }.sortedBy { it.path }
 
+        return pruneResolved(entries)
+    }
+
+    /** Pure pruning pass over already-resolved path entries. */
+    internal fun pruneResolved(entries: List<ResolvedEntry>): Set<String> {
         val result = mutableListOf<Path>()
         var currentParent: Path? = null
 
-        for ((path, hasSymlink) in resolvedPaths) {
+        for (entry in entries) {
             // Pruning logic:
             // 1. If we don't have a currentParent, or the current path is NOT a subpath of currentParent,
             //    or if the current path has a symlink component, we must include this path in the result.
             // 2. We only update currentParent if the new path is a real directory (not a symlink) and has no symlink component.
-            if (currentParent == null || hasSymlink || !path.startsWith(currentParent)) {
-                result.add(path)
-                if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS) && !hasSymlink) {
-                    currentParent = path
-                } else {
-                    currentParent = null
-                }
+            if (currentParent == null || entry.hasSymlink || !entry.path.startsWith(currentParent)) {
+                result.add(entry.path)
+                currentParent =
+                    if (entry.isRealDirectory && !entry.hasSymlink) {
+                        entry.path
+                    } else {
+                        null
+                    }
             }
         }
         return result.map { it.toString() }.toSet()
     }
 
-    private fun hasSymbolicLinkComponent(p: Path): Boolean {
-        var current: Path? = p
+    private fun hasSymbolicLinkComponent(rawAbs: Path): Boolean {
+        var current: Path? = rawAbs
         while (current != null) {
             if (Files.isSymbolicLink(current)) {
                 return true
@@ -85,29 +129,55 @@ public object PathNormalizer {
         return false
     }
 
-    internal fun resolvePhysicalOrSyntactic(p: Path): Path {
-        var current = p.toAbsolutePath()
+    internal fun resolvePhysicalOrSyntactic(p: Path): Path =
+        when (val outcome = resolvePath(p.toAbsolutePath())) {
+            is ResolvedPath.Physical -> outcome.path
+            is ResolvedPath.MissingTail -> outcome.path
+            is ResolvedPath.Unresolvable -> throw outcome.cause
+        }
+
+    internal fun resolvePath(rawAbs: Path): ResolvedPath {
+        var current: Path? = rawAbs
         var suffix = Paths.get("")
-        while (current != null) {
-            try {
-                // Try to resolve the current parent prefix physically
-                val real = current.toRealPath()
-                return real.resolve(suffix).normalize()
-            } catch (_: IOException) {
-                // Parent component doesn't exist or can't be resolved, move up
-                val fileName = current.fileName
-                if (fileName != null) {
-                    suffix = Paths.get(fileName.toString()).resolve(suffix)
-                }
-                current = current.parent
-            } catch (_: SecurityException) {
-                val fileName = current.fileName
-                if (fileName != null) {
-                    suffix = Paths.get(fileName.toString()).resolve(suffix)
-                }
+        var missingTail = false
+        var terminal: ResolvedPath? = null
+        while (current != null && terminal == null) {
+            val step = tryRealPath(rawAbs, current, suffix, missingTail)
+            if (step != null) {
+                terminal = step
+            } else {
+                missingTail = true
+                suffix = prependFileName(current, suffix)
                 current = current.parent
             }
         }
-        return p.toAbsolutePath().normalize()
+        return terminal ?: ResolvedPath.MissingTail(rawAbs.normalize())
     }
+
+    private fun tryRealPath(
+        rawAbs: Path,
+        current: Path,
+        suffix: Path,
+        missingTail: Boolean,
+    ): ResolvedPath? =
+        try {
+            val real = current.toRealPath()
+            if (missingTail) {
+                ResolvedPath.MissingTail(real.resolve(suffix).normalize())
+            } else {
+                ResolvedPath.Physical(real)
+            }
+        } catch (_: NoSuchFileException) {
+            null
+        } catch (e: IOException) {
+            // Fail closed on ELOOP, EACCES, or any other non-ENOENT filesystem error.
+            ResolvedPath.Unresolvable(rawAbs, e)
+        } catch (e: SecurityException) {
+            ResolvedPath.Unresolvable(rawAbs, e)
+        }
+
+    private fun prependFileName(
+        current: Path,
+        suffix: Path,
+    ): Path = current.fileName?.let { Paths.get(it.toString()).resolve(suffix) } ?: suffix
 }

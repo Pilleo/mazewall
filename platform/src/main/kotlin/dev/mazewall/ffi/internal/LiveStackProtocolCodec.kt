@@ -277,8 +277,11 @@ public object LiveStackProtocolCodec {
 
     public fun semanticId(value: Long): Boolean = value in 1..LIVE_MAX_ID
 
-    public fun nativeCheck(valid: Boolean) {
-        if (!valid) throw MalformedResult()
+    public fun nativeCheck(
+        valid: Boolean,
+        lazyMessage: () -> String = { "malformed native result" },
+    ) {
+        if (!valid) throw MalformedResult(lazyMessage())
     }
 
     public fun legalInfoPair(

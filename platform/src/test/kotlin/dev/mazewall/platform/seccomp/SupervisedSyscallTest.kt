@@ -23,6 +23,12 @@ class SupervisedSyscallTest {
         assertIs<SupervisedSyscall.Exec.Execveat>(SupervisedSyscall.parse(Arch.AMD64, SyscallNumber(Arch.AMD64[Syscall.EXECVEAT])))
         assertIs<SupervisedSyscall.Spawn.Fork>(SupervisedSyscall.parse(Arch.AMD64, SyscallNumber(Arch.AMD64[Syscall.FORK])))
         assertIs<SupervisedSyscall.Spawn.Vfork>(SupervisedSyscall.parse(Arch.AMD64, SyscallNumber(Arch.AMD64[Syscall.VFORK])))
+        assertIs<SupervisedSyscall.Unknown>(SupervisedSyscall.parse(Arch.AMD64, SyscallNumber(Arch.AMD64[Syscall.ACCESS])))
+        assertIs<SupervisedSyscall.Unknown>(SupervisedSyscall.parse(Arch.AMD64, SyscallNumber(Arch.AMD64[Syscall.FACCESSAT])))
+        assertIs<SupervisedSyscall.Unknown>(SupervisedSyscall.parse(Arch.AMD64, SyscallNumber(Arch.AMD64[Syscall.FACCESSAT2])))
+        assertEquals(SupervisedKind.Unknown, SupervisedKind.classify(SyscallNumber(Arch.AMD64[Syscall.ACCESS]), Arch.AMD64))
+        assertEquals(SupervisedKind.Unknown, SupervisedKind.classify(SyscallNumber(Arch.AMD64[Syscall.FACCESSAT]), Arch.AMD64))
+        assertEquals(SupervisedKind.Unknown, SupervisedKind.classify(SyscallNumber(Arch.AMD64[Syscall.FACCESSAT2]), Arch.AMD64))
         assertIs<SupervisedSyscall.Spawn.Clone>(SupervisedSyscall.parse(Arch.AMD64, SyscallNumber(Arch.AMD64[Syscall.CLONE])))
     }
 

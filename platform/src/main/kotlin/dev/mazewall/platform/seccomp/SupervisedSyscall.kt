@@ -126,6 +126,8 @@ public sealed interface SupervisedSyscall {
                 arch[Syscall.OPEN] -> Open.Plain(arch, nr)
                 arch[Syscall.OPENAT] -> Open.At(arch, nr)
                 arch[Syscall.OPENAT2] -> Open.At2(arch, nr)
+                // Do NOT alias access/faccessat/faccessat2 to Open.*: their mode/flags args differ from open(2)/openat2(2).
+                arch[Syscall.ACCESS], arch[Syscall.FACCESSAT], arch[Syscall.FACCESSAT2] -> Unknown(arch, nr)
                 arch[Syscall.CONNECT] -> Connect(arch, nr)
                 arch[Syscall.ACCEPT] -> Accept.Plain(arch, nr)
                 arch[Syscall.ACCEPT4] -> Accept.Accept4(arch, nr)

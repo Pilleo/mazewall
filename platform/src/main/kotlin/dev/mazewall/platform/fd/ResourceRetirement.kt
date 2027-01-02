@@ -26,17 +26,13 @@ public class RollbackScope internal constructor() {
         return resource
     }
 
-    /** Registers an owned [FileDescriptor] for LIFO close via [fs] if it is still live for I/O. */
+    /** Registers an owned [FileDescriptor] for LIFO close via [fs] if its kernel fd is still live. */
     public fun <R : FileDescriptorRole> bindFd(
         fd: FileDescriptor<R, FdState.Open, FdOwnership.Owned>,
         fs: NativeFileSystem,
     ): FileDescriptor<R, FdState.Open, FdOwnership.Owned> {
         cleanups.add {
-            if (fd.isLiveForIo()) {
-                val result = fs.close(fd)
-                fd.markClosed()
-                result.getOrThrow("close bound descriptor")
-            }
+            fd.closeOwnedResource(fd, fs)
         }
         return fd
     }

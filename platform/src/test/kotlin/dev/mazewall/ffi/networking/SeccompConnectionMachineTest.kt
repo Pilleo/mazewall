@@ -105,7 +105,7 @@ internal class SeccompConnectionMachineTest {
                 initialConnection = active,
                 event = SeccompConnectionEvent.SessionFinished,
                 expectedConnection = null,
-                expectedEffectTypes = listOf(SeccompConnectionEffect.RunSession::class.java),
+                expectedEffectTypes = listOf(SeccompConnectionEffect.FinalizeSession::class.java),
                 expectedOutcome = SeccompConnectionOutcome.Terminated::class.java,
             ),
         )

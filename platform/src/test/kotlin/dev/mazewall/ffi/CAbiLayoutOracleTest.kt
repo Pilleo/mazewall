@@ -147,12 +147,83 @@ class CAbiLayoutOracleTest {
         assertEquals(NativeConstants.S_IFREG.toLong(), actual.getValue("const.S_IFREG"))
         assertEquals(NativeConstants.S_IFDIR.toLong(), actual.getValue("const.S_IFDIR"))
         assertEquals(NativeConstants.S_IFLNK.toLong(), actual.getValue("const.S_IFLNK"))
+        assertEquals(0x1000L, actual.getValue("const.S_IFIFO"))
+        assertEquals(0x2000L, actual.getValue("const.S_IFCHR"))
+        assertEquals(0x6000L, actual.getValue("const.S_IFBLK"))
+        assertEquals(NativeConstants.AF_INET.toLong(), actual.getValue("const.AF_INET"))
+        assertEquals(NativeConstants.AF_INET6.toLong(), actual.getValue("const.AF_INET6"))
+        assertEquals(NativeConstants.SOCK_DGRAM.toLong(), actual.getValue("const.SOCK_DGRAM"))
+        assertEquals(NativeConstants.SOCK_RAW.toLong(), actual.getValue("const.SOCK_RAW"))
+        assertEquals(NativeConstants.POLLIN.toLong(), actual.getValue("const.POLLIN"))
+        assertEquals(NativeConstants.POLLERR.toLong(), actual.getValue("const.POLLERR"))
+        assertEquals(NativeConstants.POLLHUP.toLong(), actual.getValue("const.POLLHUP"))
+        assertEquals(NativeConstants.POLLNVAL.toLong(), actual.getValue("const.POLLNVAL"))
+        assertEquals(0x80L, actual.getValue("const.O_EXCL"))
+        assertEquals(0x100L, actual.getValue("const.O_NOCTTY"))
+        assertEquals(0x1000L, actual.getValue("const.O_DSYNC"))
+        assertEquals(0x40000L, actual.getValue("const.O_NOATIME"))
+        assertEquals(0x100000L + 0x1000L, actual.getValue("const.O_SYNC"))
+        assertHostSyscallNumbers(actual, arch)
+    }
 
+    private fun assertHostSyscallNumbers(
+        actual: Map<String, Long>,
+        arch: Arch,
+    ) {
         val expectedNrs =
             mapOf(
                 "__NR_open" to arch[Syscall.OPEN],
                 "__NR_openat" to arch[Syscall.OPENAT],
                 "__NR_openat2" to arch[Syscall.OPENAT2],
+                "__NR_access" to arch[Syscall.ACCESS],
+                "__NR_faccessat" to arch[Syscall.FACCESSAT],
+                "__NR_faccessat2" to arch[Syscall.FACCESSAT2],
+                "__NR_newfstatat" to arch[Syscall.FSTATAT],
+                "__NR_statx" to arch[Syscall.STATX],
+                "__NR_recvmsg" to arch[Syscall.RECVMSG],
+                "__NR_readv" to arch[Syscall.READV],
+                "__NR_writev" to arch[Syscall.WRITEV],
+                "__NR_preadv" to arch[Syscall.PREADV],
+                "__NR_pwritev" to arch[Syscall.PWRITEV],
+                "__NR_preadv2" to arch[Syscall.PREADV2],
+                "__NR_pwritev2" to arch[Syscall.PWRITEV2],
+                "__NR_futex_waitv" to arch[Syscall.FUTEX_WAITV],
+                "__NR_clock_nanosleep" to arch[Syscall.CLOCK_NANOSLEEP],
+                "__NR_poll" to arch[Syscall.POLL],
+                "__NR_ppoll" to arch[Syscall.PPOLL],
+                "__NR_select" to arch[Syscall.SELECT],
+                "__NR_pselect6" to arch[Syscall.PSELECT6],
+                "__NR_epoll_wait" to arch[Syscall.EPOLL_WAIT],
+                "__NR_epoll_pwait" to arch[Syscall.EPOLL_PWAIT],
+                "__NR_epoll_pwait2" to arch[Syscall.EPOLL_PWAIT2],
+                "__NR_getdents64" to arch[Syscall.GETDENTS64],
+                "__NR_fallocate" to arch[Syscall.FALLOCATE],
+                "__NR_copy_file_range" to arch[Syscall.COPY_FILE_RANGE],
+                "__NR_sendfile" to arch[Syscall.SENDFILE],
+                "__NR_fsync" to arch[Syscall.FSYNC],
+                "__NR_fdatasync" to arch[Syscall.FDATASYNC],
+                "__NR_lseek" to arch[Syscall.LSEEK],
+                "__NR_rename" to arch[Syscall.RENAME],
+                "__NR_renameat" to arch[Syscall.RENAMEAT],
+                "__NR_renameat2" to arch[Syscall.RENAMEAT2],
+                "__NR_unlink" to arch[Syscall.UNLINK],
+                "__NR_unlinkat" to arch[Syscall.UNLINKAT],
+                "__NR_mkdir" to arch[Syscall.MKDIR],
+                "__NR_mkdirat" to arch[Syscall.MKDIRAT],
+                "__NR_symlink" to arch[Syscall.SYMLINK],
+                "__NR_symlinkat" to arch[Syscall.SYMLINKAT],
+                "__NR_readlink" to arch[Syscall.READLINK],
+                "__NR_readlinkat" to arch[Syscall.READLINKAT],
+                "__NR_chmod" to arch[Syscall.CHMOD],
+                "__NR_fchmod" to arch[Syscall.FCHMOD],
+                "__NR_fchmodat" to arch[Syscall.FCHMODAT],
+                "__NR_chown" to arch[Syscall.CHOWN],
+                "__NR_lchown" to arch[Syscall.LCHOWN],
+                "__NR_fchown" to arch[Syscall.FCHOWN],
+                "__NR_fchownat" to arch[Syscall.FCHOWNAT],
+                "__NR_utime" to arch[Syscall.UTIME],
+                "__NR_utimes" to arch[Syscall.UTIMES],
+                "__NR_utimensat" to arch[Syscall.UTIMENSAT],
                 "__NR_fork" to arch[Syscall.FORK],
                 "__NR_vfork" to arch[Syscall.VFORK],
                 "__NR_clone" to arch[Syscall.CLONE],

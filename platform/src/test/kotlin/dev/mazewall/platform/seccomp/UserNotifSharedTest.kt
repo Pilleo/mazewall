@@ -100,6 +100,41 @@ internal class UserNotifSharedTest {
     }
 
     @Test
+    fun `encodeError rejects non-positive errno and all encoders reject undersized buffers`() {
+        NativeArena.ofConfined().use { arena ->
+            val resp = arena.allocate(Layouts.SECCOMP_NOTIF_RESP)
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException::class.java) {
+                UserNotifReply.encodeError(resp, id = 1L, errorNr = 0)
+            }
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException::class.java) {
+                UserNotifReply.encodeError(resp, id = 1L, errorNr = -NativeConstants.EPERM)
+            }
+            val tiny = arena.allocate(Layouts.SECCOMP_NOTIF_RESP_SIZE - 1L)
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException::class.java) {
+                UserNotifReply.encodeContinue(tiny, id = 1L)
+            }
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException::class.java) {
+                UserNotifReply.encodeError(tiny, id = 1L, errorNr = NativeConstants.EPERM)
+            }
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException::class.java) {
+                UserNotifReply.encodeSuccess(tiny, id = 1L, `val` = 0L)
+            }
+        }
+    }
+
+    @Test
+    fun `encodeSuccess writes value and zeroes error and flags`() {
+        NativeArena.ofConfined().use { arena ->
+            val resp = arena.allocate(Layouts.SECCOMP_NOTIF_RESP)
+            UserNotifReply.encodeSuccess(resp, id = 9L, `val` = 42L)
+            assertEquals(9L, resp.readLong(Layouts.SECCOMP_NOTIF_RESP_ID_OFFSET))
+            assertEquals(42L, resp.readLong(Layouts.SECCOMP_NOTIF_RESP_VAL_OFFSET))
+            assertEquals(0, resp.readInt(Layouts.SECCOMP_NOTIF_RESP_ERROR_OFFSET))
+            assertEquals(0, resp.readInt(Layouts.SECCOMP_NOTIF_RESP_FLAGS_OFFSET))
+        }
+    }
+
+    @Test
     fun `read parses id pid arch nr and six args`() {
         NativeArena.ofConfined().use { arena ->
             val notif = arena.allocate(Layouts.SECCOMP_NOTIF)

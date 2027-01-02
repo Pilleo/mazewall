@@ -33,7 +33,7 @@ public sealed interface SeccompConnectionEffect {
 
     public data object LogAck : SeccompConnectionEffect
 
-    public data object RunSession : SeccompConnectionEffect
+    public data object FinalizeSession : SeccompConnectionEffect
 
     /** A descriptor delivered outside the handshake is still owned and must be closed. */
     public data class CloseRejectedListener(
@@ -130,7 +130,7 @@ public object SeccompConnectionMachine {
         return when (event) {
             is SeccompConnectionEvent.SessionFinished -> SeccompConnectionTransition(
                 null,
-                listOf(SeccompConnectionEffect.RunSession),
+                listOf(SeccompConnectionEffect.FinalizeSession),
                 SeccompConnectionOutcome.Terminated,
             )
             is SeccompConnectionEvent.ListenerReceived,
