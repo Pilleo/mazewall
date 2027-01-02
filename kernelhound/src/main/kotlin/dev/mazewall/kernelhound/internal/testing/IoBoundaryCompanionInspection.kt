@@ -149,7 +149,7 @@ internal object IoBoundaryCompanionInspection {
                 scopeName = spec.scopeName,
                 forbidFdLeaks = spec.forbidFdLeaks,
                 forbidThreadLeaks = spec.forbidThreadLeaks,
-                forbidNativeThreadLeaks = false,
+                forbidNativeThreadLeaks = spec.forbidNativeThreadLeaks,
             )
             if (!spec.allowIoUring) {
                 evaluator.recordPreExistingIoUringViolations(ZeroCopySyscallInspector.scanPreExistingIoUringViolations())
@@ -175,6 +175,12 @@ internal object IoBoundaryCompanionInspection {
                     } else {
                         emptyList()
                     }
+                val leakedNativeTasks =
+                    NativeTaskSnapshot.findLeakedTasksOrEmpty(
+                        enabled = spec.forbidNativeThreadLeaks,
+                        before = outcome.beforeNativeTasks,
+                        after = outcome.afterNativeTasks,
+                    )
                 val tcpAccounting = finishTcpScope(layer1Handle, spec.dbPorts)
                 evaluator.finalizeScope(
                     tcpBytesDelta = tcpAccounting.bytesDelta,
@@ -183,6 +189,7 @@ internal object IoBoundaryCompanionInspection {
                     unmeasurableByteReasons = tcpAccounting.unmeasurableReasons,
                     leakedFdMetadata = leakedMeta,
                     leakedThreads = leakedThreads,
+                    leakedNativeTasks = leakedNativeTasks,
                 )
                 ObservedOutcome(
                     value = outcome.value,
@@ -207,6 +214,8 @@ internal object IoBoundaryCompanionInspection {
         val beforeFds: Set<DescriptorKey>,
         val afterFds: Set<DescriptorKey>,
         val beforeThreadIds: Set<Long>,
+        val beforeNativeTasks: Map<NativeTaskKey, NativeTaskEntry>?,
+        val afterNativeTasks: Map<NativeTaskKey, NativeTaskEntry>?,
     )
 
     private fun <T> runWithSnapshots(
@@ -229,6 +238,12 @@ internal object IoBoundaryCompanionInspection {
             } else {
                 emptySet()
             }
+        val beforeNativeTasks =
+            if (spec.forbidNativeThreadLeaks) {
+                NativeTaskSnapshot.capture(spec.onUnsupportedPlatform)
+            } else {
+                null
+            }
         val value =
             TestProfilerRuntime.withActiveHandler(
                 ruleMask = TestProfilerRuntime.RULE_IO_BOUNDARY,
@@ -247,7 +262,13 @@ internal object IoBoundaryCompanionInspection {
                 }
             }
         val afterFds = if (spec.forbidFdLeaks) TestProfilerRuntime.snapshotLiveDescriptors() else emptySet()
-        return ScopeRunOutcome(value, beforeFds, afterFds, beforeThreadIds)
+        val afterNativeTasks =
+            if (spec.forbidNativeThreadLeaks && beforeNativeTasks != null) {
+                NativeTaskSnapshot.capture(spec.onUnsupportedPlatform)
+            } else {
+                null
+            }
+        return ScopeRunOutcome(value, beforeFds, afterFds, beforeThreadIds, beforeNativeTasks, afterNativeTasks)
     }
 
     internal fun inspectAndEvaluate(

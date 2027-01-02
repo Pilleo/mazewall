@@ -241,6 +241,7 @@ internal class IoBoundaryEvaluator(
         unmeasurableByteReasons: List<String> = emptyList(),
         leakedFdMetadata: Map<DescriptorKey, ObservedFdMetadata> = emptyMap(),
         leakedThreads: List<LeakedThreadInfo> = emptyList(),
+        leakedNativeTasks: List<NativeTaskEntry> = emptyList(),
     ) {
         val totalRt = totalDbRoundtrips()
         val rtLimit = spec.maxDbRoundtrips
@@ -265,13 +266,23 @@ internal class IoBoundaryEvaluator(
         if (spec.forbidFdLeaks) {
             reportLeakedDescriptors(beforeDescriptors, afterDescriptors, leakedFdMetadata)
         }
-        if (spec.forbidThreadLeaks) {
-            for (info in leakedThreads) {
+        leakedThreads
+            .takeIf { spec.forbidThreadLeaks }
+            ?.forEach { info ->
                 val violation = ThreadLeakSnapshot.buildLeakViolation(info, spec.scopeName)
                 violations.add(violation)
                 resilienceRecorder?.recordViolation(scopeId, violation)
             }
-        }
+        NativeTaskSnapshot
+            .buildLeakViolations(
+                enabled = spec.forbidNativeThreadLeaks,
+                leakedNative = leakedNativeTasks,
+                leakedPlatformThreads = leakedThreads.takeIf { spec.forbidThreadLeaks }.orEmpty(),
+                scopeName = spec.scopeName,
+            ).forEach { violation ->
+                violations.add(violation)
+                resilienceRecorder?.recordViolation(scopeId, violation)
+            }
         if (spec.forbidOrphanedSubprocesses && descendantInspector != null) {
             for (orphan in descendantInspector.findLiveOrphans()) {
                 val violation = DescendantProcessInspector.buildOrphanedViolation(orphan, spec.scopeName)

@@ -217,6 +217,7 @@ public final class dev/mazewall/kernelhound/api/IoBoundarySpec {
 	public final fun getForbidFdLeaks ()Z
 	public final fun getForbidLeakedExecFds ()Z
 	public final fun getForbidNativeLibraryLoads ()Z
+	public final fun getForbidNativeThreadLeaks ()Z
 	public final fun getForbidNonDaemonThreadLeaksOnly ()Z
 	public final fun getForbidOrphanedAsyncIo ()Z
 	public final fun getForbidOrphanedSubprocesses ()Z
@@ -298,6 +299,9 @@ public final class dev/mazewall/kernelhound/api/IoBoundarySpec$Builder {
 	public final fun forbidNativeLibraryLoads ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun forbidNativeLibraryLoads (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public static synthetic fun forbidNativeLibraryLoads$default (Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
+	public final fun forbidNativeThreadLeaks ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
+	public final fun forbidNativeThreadLeaks (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
+	public static synthetic fun forbidNativeThreadLeaks$default (Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun forbidOrphanedAsyncIo ()Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public final fun forbidOrphanedAsyncIo (Z)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
 	public static synthetic fun forbidOrphanedAsyncIo$default (Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;ZILjava/lang/Object;)Ldev/mazewall/kernelhound/api/IoBoundarySpec$Builder;
@@ -424,6 +428,7 @@ public final class dev/mazewall/kernelhound/api/KernelViolation {
 	public final fun getFdMetadata ()Ldev/mazewall/kernelhound/api/ObservedFdMetadata;
 	public final fun getLogicalThreadId ()J
 	public final fun getOffsetMillis ()D
+	public final fun getProcessGlobal ()Z
 	public final fun getRecordedAt ()Ljava/time/Instant;
 	public final fun getRule ()Ldev/mazewall/kernelhound/api/ViolationRule;
 	public final fun getStackTrace ()Ljava/util/List;
@@ -919,6 +924,7 @@ public final class dev/mazewall/kernelhound/api/ViolationRule : java/lang/Enum {
 	public static final field MAX_ACTIVE_DB_SOCKETS_EXCEEDED Ldev/mazewall/kernelhound/api/ViolationRule;
 	public static final field MAX_DB_BYTES_EXCEEDED Ldev/mazewall/kernelhound/api/ViolationRule;
 	public static final field MAX_DB_ROUNDTRIPS_EXCEEDED Ldev/mazewall/kernelhound/api/ViolationRule;
+	public static final field NATIVE_THREAD_LEAK_DETECTED Ldev/mazewall/kernelhound/api/ViolationRule;
 	public static final field ORPHANED_ASYNC_IO Ldev/mazewall/kernelhound/api/ViolationRule;
 	public static final field ORPHANED_SUBPROCESS Ldev/mazewall/kernelhound/api/ViolationRule;
 	public static final field THREAD_LEAK_DETECTED Ldev/mazewall/kernelhound/api/ViolationRule;
