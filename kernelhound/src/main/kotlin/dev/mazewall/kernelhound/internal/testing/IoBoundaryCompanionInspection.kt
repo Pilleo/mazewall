@@ -202,6 +202,7 @@ internal object IoBoundaryCompanionInspection {
                         ),
                 )
             } finally {
+                evaluator.resilienceRecorder?.recordScopeClose(scopeId, spec.scopeName)
                 if (layer1Handle != null) {
                     InternalSnapshotGuard.guarded { layer1Handle.abort() }
                 }

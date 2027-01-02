@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicReference
 internal class ScopeSnapshotState(
     val beforeFds: Set<DescriptorKey>,
     val beforeThreadIds: Set<Long>,
+    val beforeNativeTasks: Map<NativeTaskKey, NativeTaskEntry>? = null,
 ) {
     fun finalizeAgainst(
         spec: IoBoundarySpec,
@@ -24,6 +25,7 @@ internal class ScopeSnapshotState(
         afterFds: Set<DescriptorKey>,
         inspectLeakedDescriptors: (Set<DescriptorKey>, FdClassifierConfig) -> Map<DescriptorKey, dev.mazewall.kernelhound.api.ObservedFdMetadata>,
         findLeakedThreads: (Set<Long>, Boolean, Regex?) -> List<LeakedThreadInfo>,
+        afterNativeTasks: Map<NativeTaskKey, NativeTaskEntry>? = null,
     ): FinalizedScopeSnapshots {
         val leakedFds = if (spec.forbidFdLeaks) afterFds - beforeFds else emptySet()
         val leakedMeta =
@@ -42,11 +44,18 @@ internal class ScopeSnapshotState(
             } else {
                 emptyList()
             }
+        val leakedNativeTasks =
+            NativeTaskSnapshot.findLeakedTasksOrEmpty(
+                enabled = spec.forbidNativeThreadLeaks,
+                before = beforeNativeTasks,
+                after = afterNativeTasks,
+            )
         return FinalizedScopeSnapshots(
             beforeFds = beforeFds,
             afterFds = afterFds,
             leakedFdMetadata = leakedMeta,
             leakedThreads = leakedThreads,
+            leakedNativeTasks = leakedNativeTasks,
         )
     }
 
@@ -56,10 +65,13 @@ internal class ScopeSnapshotState(
             forbidThreadLeaks: Boolean,
             snapshotFds: () -> Set<DescriptorKey>,
             snapshotThreadIds: () -> Set<Long>,
+            forbidNativeThreadLeaks: Boolean = false,
+            snapshotNativeTasks: () -> Map<NativeTaskKey, NativeTaskEntry>? = { null },
         ): ScopeSnapshotState =
             ScopeSnapshotState(
                 beforeFds = if (forbidFdLeaks) snapshotFds() else emptySet(),
                 beforeThreadIds = if (forbidThreadLeaks) snapshotThreadIds() else emptySet(),
+                beforeNativeTasks = if (forbidNativeThreadLeaks) snapshotNativeTasks() else null,
             )
     }
 }
@@ -69,6 +81,7 @@ internal class FinalizedScopeSnapshots(
     val afterFds: Set<DescriptorKey>,
     val leakedFdMetadata: Map<DescriptorKey, dev.mazewall.kernelhound.api.ObservedFdMetadata>,
     val leakedThreads: List<LeakedThreadInfo>,
+    val leakedNativeTasks: List<NativeTaskEntry> = emptyList(),
 )
 
 internal class IoBoundarySessionHooks(
@@ -79,6 +92,8 @@ internal class IoBoundarySessionHooks(
     val snapshotThreadIds: () -> Set<Long> = { emptySet() },
     val findLeakedThreads: (beforeIds: Set<Long>, nonDaemonOnly: Boolean, excludeRegex: Regex?) -> List<LeakedThreadInfo> = { _, _, _ -> emptyList() },
     val inspectLeakedDescriptors: (Set<DescriptorKey>, FdClassifierConfig) -> Map<DescriptorKey, dev.mazewall.kernelhound.api.ObservedFdMetadata> = { _, _ -> emptyMap() },
+    val snapshotNativeTasks: (IoBoundarySpec) -> Map<NativeTaskKey, NativeTaskEntry>? = { null },
+    val resilienceRecorder: ResilienceSuiteRecorder? = ResilienceSuiteRecorder.activeOrNull,
 )
 
 internal object IoBoundarySession {
@@ -95,6 +110,7 @@ internal object IoBoundarySession {
             val scopeId = scopeRegistration.scopeId
             bindCleanup { ActiveTaskRegistry.removeScope(scopeId) }
             bindCleanup { scopeRegistration.close() }
+            var committed = false
             val evaluator =
                 IoBoundaryEvaluator(
                     spec = spec,
@@ -102,7 +118,21 @@ internal object IoBoundarySession {
                         ActiveTaskRegistry.isLogicalThreadActiveInScope(scopeId, ownerId)
                     },
                     descendantInspector = IoBoundaryCompanionInspection.createDescendantInspectorIfNeeded(spec),
+                    scopeId = scopeId,
+                    resilienceRecorder = hooks.resilienceRecorder,
                 )
+            evaluator.resilienceRecorder?.recordScopeOpen(
+                scopeId = scopeId,
+                scopeName = spec.scopeName,
+                forbidFdLeaks = spec.forbidFdLeaks,
+                forbidThreadLeaks = spec.forbidThreadLeaks,
+                forbidNativeThreadLeaks = spec.forbidNativeThreadLeaks,
+            )
+            bindCleanup {
+                if (!committed) {
+                    evaluator.resilienceRecorder?.recordScopeClose(scopeId, spec.scopeName)
+                }
+            }
             val classifierConfig = FdClassifierConfig(spec.dbPorts, spec.dbUnixPrefixes)
             val timing = ScopeTiming()
             val handler =
@@ -128,9 +158,10 @@ internal object IoBoundarySession {
                     forbidThreadLeaks = spec.forbidThreadLeaks,
                     snapshotFds = hooks.snapshotFds,
                     snapshotThreadIds = hooks.snapshotThreadIds,
+                    forbidNativeThreadLeaks = spec.forbidNativeThreadLeaks,
+                    snapshotNativeTasks = { hooks.snapshotNativeTasks(spec) },
                 )
             val activeScope = hooks.openScope(TestProfilerRuntime.RULE_IO_BOUNDARY, false, handler)
-            var committed = false
             bindCleanup {
                 if (!committed) {
                     activeScope.close(null, skipIpcIfStopped = true)
@@ -182,6 +213,13 @@ internal object IoBoundarySession {
             },
             inspectLeakedDescriptors = { leaked, config ->
                 TestProfilerRuntime.inspectLeakedDescriptors(leaked, config)
+            },
+            snapshotNativeTasks = { spec ->
+                if (spec.forbidNativeThreadLeaks) {
+                    NativeTaskSnapshot.capture(spec.onUnsupportedPlatform)
+                } else {
+                    null
+                }
             },
         )
 }
@@ -248,6 +286,7 @@ private class ActiveIoBoundaryHandle(
         if (layer1Handle != null) {
             retirement.attempt { InternalSnapshotGuard.guarded { layer1Handle.abort() } }
         }
+        retirement.attempt { evaluator.resilienceRecorder?.recordScopeClose(scopeId, spec.scopeName) }
         retirement.attempt { scopeRegistration.close() }
         retirement.attempt { ActiveTaskRegistry.removeScope(scopeId) }
         retirement.finish()
@@ -276,6 +315,7 @@ private class ActiveIoBoundaryHandle(
                 if (layer1Handle != null) {
                     attempt { InternalSnapshotGuard.guarded { layer1Handle.abort() } }
                 }
+                attempt { evaluator.resilienceRecorder?.recordScopeClose(scopeId, spec.scopeName) }
                 attempt { scopeRegistration.close() }
                 attempt { ActiveTaskRegistry.removeScope(scopeId) }
             },
@@ -284,6 +324,12 @@ private class ActiveIoBoundaryHandle(
 
     private fun finalizeAndAssert() {
         val afterFds = if (spec.forbidFdLeaks) hooks.snapshotFds() else emptySet()
+        val afterNativeTasks =
+            if (spec.forbidNativeThreadLeaks && snapshotState.beforeNativeTasks != null) {
+                hooks.snapshotNativeTasks(spec)
+            } else {
+                null
+            }
         val finalized =
             snapshotState.finalizeAgainst(
                 spec = spec,
@@ -291,6 +337,7 @@ private class ActiveIoBoundaryHandle(
                 afterFds = afterFds,
                 inspectLeakedDescriptors = hooks.inspectLeakedDescriptors,
                 findLeakedThreads = hooks.findLeakedThreads,
+                afterNativeTasks = afterNativeTasks,
             )
         val tcpAccounting = IoBoundaryLayer1Bridge.finishTcpScope(layer1Handle, spec.dbPorts)
         evaluator.finalizeScope(
@@ -300,6 +347,7 @@ private class ActiveIoBoundaryHandle(
             unmeasurableByteReasons = tcpAccounting.unmeasurableReasons,
             leakedFdMetadata = finalized.leakedFdMetadata,
             leakedThreads = finalized.leakedThreads,
+            leakedNativeTasks = finalized.leakedNativeTasks,
         )
         val recorded = evaluator.violations()
         if (recorded.isNotEmpty()) {

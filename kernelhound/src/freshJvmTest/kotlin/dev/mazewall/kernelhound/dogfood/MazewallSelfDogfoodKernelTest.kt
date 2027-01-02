@@ -427,9 +427,9 @@ class MazewallSelfDogfoodKernelTest : BaseIntegrationTest() {
                     ch.use {
                         ProxyWriteHelper.writePayload(it, "dogfood-proxy-echo".toByteArray(StandardCharsets.UTF_8))
                         it.shutdownOutput()
+                        out = it.inputStream.readAllBytes().toString(StandardCharsets.UTF_8)
                         assertTrue(proc.waitFor(5L, TimeUnit.SECONDS), "proxy-echo helper timed out")
                         assertEquals(0, proc.exitValue())
-                        out = it.inputStream.readAllBytes().toString(StandardCharsets.UTF_8)
                     }
                 }
                 out
