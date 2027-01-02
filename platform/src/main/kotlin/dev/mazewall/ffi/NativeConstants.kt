@@ -175,6 +175,7 @@ public object NativeConstants { // Poll events
     // mmap(2) constants (linux/mman.h, arch-independent on amd64/aarch64)
     public const val PROT_READ: Int = 0x1
     public const val PROT_WRITE: Int = 0x2
+    public const val MAP_SHARED: Int = 0x1
     public const val MAP_PRIVATE: Int = 0x2
 
     /** pidfd_open(2): acquire a pidfd for the exact thread rather than its thread-group leader. */

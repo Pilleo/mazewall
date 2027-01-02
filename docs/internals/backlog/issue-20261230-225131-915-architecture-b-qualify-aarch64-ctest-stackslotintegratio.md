@@ -12,9 +12,9 @@ open_questions: false
 
 # [MEDIUM] Architecture B: qualify aarch64 CTest/stackSlotIntegrationTest in CI and evaluate memfd_create ABI v4 for ptrace_denied environments
 
-**Context:** Architecture B currently relies on process_vm_readv (subject to Yama ptrace_scope / ptrace_denied) and has only been qualified on x86_64. Qualify CTest and :profiler:stackSlotIntegrationTest on aarch64 in CI, and evaluate a memfd_create-backed ABI v4 shared-memory transport for environments where ptrace_denied blocks process_vm_readv.
+**Context:** ABI v4 (`memfd_create` sparse-sealed shared memory + 65,536-entry / 16 MiB interned dictionary) has shipped for `JvmtiStackSlotReader`, eliminating `process_vm_readv` for stack-slot and dictionary reads. However, `aarch64` CI qualification and path-reading `process_vm_readv` (syscall argument strings / sockaddr buffers) under `yama.ptrace_scope=3` remain open.
 
-**Needed:** Add or wire an aarch64 CI job covering profiler/native CTest and :profiler:stackSlotIntegrationTest, and write a design evaluation comparing memfd_create ABI v4 against process_vm_readv under ptrace_denied.
+**Needed:** Add or wire an `aarch64` CI job covering `profiler/native` CTest and `:profiler:stackSlotIntegrationTest`, and evaluate removing/mitigating remaining path-reading `process_vm_readv` calls under `yama=3`.
 
 ---
 <!-- id: issue-20261230-225131-915-architecture-b-qualify-aarch64-ctest-stackslotintegratio  file: issue-20261230-225131-915-architecture-b-qualify-aarch64-ctest-stackslotintegratio.md -->

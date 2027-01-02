@@ -271,6 +271,13 @@ public interface NativeFileSystem {    /** Optional capability; unsupported engi
     ): SyscallResult<Long, SyscallHandledState.Unhandled> =
         SyscallResult.Error(dev.mazewall.ffi.NativeConstants.ENOSYS, -1L)
 
+    /** Resizes the open file referenced by [fd] to [length] bytes via `ftruncate(2)`. */
+    public fun ftruncate(
+        fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+        length: Long,
+    ): SyscallResult<Long, SyscallHandledState.Unhandled> =
+        SyscallResult.Error(dev.mazewall.ffi.NativeConstants.ENOSYS, -1L)
+
     public fun mmap(
         addr: Long,
         length: Long,

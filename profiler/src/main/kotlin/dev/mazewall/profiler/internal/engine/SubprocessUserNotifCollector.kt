@@ -37,6 +37,8 @@ import dev.mazewall.profiler.api.ProfileObservation
 import dev.mazewall.profiler.api.StackFrameDetail
 import dev.mazewall.profiler.api.SubprocessIoUringMode
 import dev.mazewall.profiler.api.TraceEvent
+import dev.mazewall.profiler.api.UnattributedEventOrigin
+import dev.mazewall.profiler.api.UnattributedSyscallEvent
 import dev.mazewall.profiler.internal.ProfilerSyscallCatalog
 import dev.mazewall.profiler.internal.stackslot.JvmtiStackSlotReader
 import dev.mazewall.profiler.internal.stackslot.SlotBindingKind
@@ -88,6 +90,7 @@ internal data class SubprocessCollectionResult(
     val stackProfile: Map<TraceEvent, List<Array<StackTraceElement>>> = emptyMap(),
     val stackOriginCounts: StackSlotOriginCounts = StackSlotOriginCounts(),
     val saturationStats: StackSlotSaturationStats? = null,
+    val unattributedEvents: List<UnattributedSyscallEvent> = emptyList(),
 )
 
 // SUPPRESSION-RATIONALE: [single-threaded-owner] Collection state is mutated exclusively on the collector thread with snapshotLock guarding timeout snapshots.
@@ -129,6 +132,7 @@ internal class SubprocessUserNotifCollector(
     private val observations = ArrayList<ProfileObservation>()
     private val warnings = LinkedHashSet<String>()
     private val stackProfile = LinkedHashMap<TraceEvent, MutableList<Array<StackTraceElement>>>()
+    private val unattributedEvents = ArrayList<UnattributedSyscallEvent>()
     private val extractorWarnings: MutableSet<String> =
         object : MutableSet<String> by warnings {
             override fun add(element: String): Boolean = synchronized(snapshotLock) { warnings.add(element) }
@@ -267,6 +271,7 @@ internal class SubprocessUserNotifCollector(
                 stackProfile = immutableStacks,
                 stackOriginCounts = counters.stackOriginCounts,
                 saturationStats = counters.latchedSaturationStats,
+                unattributedEvents = unattributedEvents.toList(),
             )
         }
 
@@ -302,7 +307,9 @@ internal class SubprocessUserNotifCollector(
         if (!reader.wasBootstrapLoaded() && reader.bootstrapPendingCount() > 0) {
             addWarning("JVMTI stack-slot bootstrap file was never published; Java stack attribution unavailable")
         }
-        val refreshed = snapshot.statsTid?.let { reader.readSaturationStats(it) }
+        val refreshed =
+            reader.readFinalSaturationStats()
+                ?: snapshot.statsTid?.let { reader.readSaturationStats(it) }
         val effectiveStats =
             when {
                 refreshed != null -> {
@@ -524,10 +531,12 @@ internal class SubprocessUserNotifCollector(
         slotResult: StackSlotReadResult,
     ) {
         if (slotResult !is StackSlotReadResult.Captured) {
+            val path = observation.paths.firstOrNull()
+            val event = toUnattributedEvent(syscall.name, path, slotResult)
             synchronized(snapshotLock) {
+                unattributedEvents.add(event)
                 val tornReason =
                     if (counters.firstTornReason == null && slotResult is StackSlotReadResult.TornOrUnavailable) {
-                        val path = observation.paths.firstOrNull()
                         val target = if (path != null) "${syscall.name} $path" else syscall.name
                         "${slotResult.reason} ($target)"
                     } else {
@@ -545,7 +554,15 @@ internal class SubprocessUserNotifCollector(
             !isPrimaryOperandCompatible(slotResult.bindingKind, slotResult.primaryOperand, syscall, notif)
         ) {
             val mismatch = StackSlotReadResult.AuxiliaryMismatch(slotResult.bindingKind, syscall.name)
+            val event =
+                UnattributedSyscallEvent(
+                    syscall.name,
+                    UnattributedEventOrigin.AUXILIARY_MISMATCH,
+                    observation.paths.firstOrNull(),
+                    "binding=${slotResult.bindingKind}",
+                )
             synchronized(snapshotLock) {
+                unattributedEvents.add(event)
                 counters = counters.copy(stackOriginCounts = counters.stackOriginCounts.increment(mismatch))
             }
             return
@@ -566,6 +583,22 @@ internal class SubprocessUserNotifCollector(
             stackProfile.getOrPut(event) { ArrayList() }.add(elements)
         }
     }
+
+    private fun toUnattributedEvent(
+        syscallName: String,
+        path: String?,
+        slotResult: StackSlotReadResult,
+    ): UnattributedSyscallEvent =
+        when (slotResult) {
+            StackSlotReadResult.Unknown -> UnattributedSyscallEvent(syscallName, UnattributedEventOrigin.UNKNOWN, path)
+            StackSlotReadResult.VirtualThreadUnsupported ->
+                UnattributedSyscallEvent(syscallName, UnattributedEventOrigin.VIRTUAL_THREAD_UNSUPPORTED, path)
+            is StackSlotReadResult.TornOrUnavailable ->
+                UnattributedSyscallEvent(syscallName, UnattributedEventOrigin.TORN_OR_UNAVAILABLE, path, slotResult.reason)
+            is StackSlotReadResult.AuxiliaryMismatch ->
+                UnattributedSyscallEvent(syscallName, UnattributedEventOrigin.AUXILIARY_MISMATCH, path, "binding=${slotResult.bindingKind}")
+            is StackSlotReadResult.Captured -> error("unreachable: captured result passed to toUnattributedEvent")
+        }
 
     private fun buildStackTraceElement(frame: StackSlotFrame): StackTraceElement {
         val location = lineResolver?.resolve(frame.owner, frame.name, frame.descriptor, frame.bci)

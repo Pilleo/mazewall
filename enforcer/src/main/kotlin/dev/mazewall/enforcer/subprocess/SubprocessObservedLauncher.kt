@@ -13,6 +13,7 @@ import dev.mazewall.enforcer.state.ContainmentStateRegistry
 import dev.mazewall.platform.engine.LinuxNative
 import dev.mazewall.platform.engine.NativeEngine
 import dev.mazewall.platform.engine.NativeSyscallException
+import dev.mazewall.platform.engine.getFdOrThrow
 import dev.mazewall.platform.fd.FdEpoch
 import dev.mazewall.platform.fd.FdLifecycle
 import dev.mazewall.platform.fd.FdOwnership
@@ -25,7 +26,9 @@ import dev.mazewall.platform.fd.close
 import dev.mazewall.platform.lifecycle.Tid
 import dev.mazewall.platform.seccomp.UserNotifValidation
 import dev.mazewall.platform.subprocess.ChildCloseStrategy
+import dev.mazewall.platform.subprocess.Dup2Binding
 import dev.mazewall.platform.subprocess.ExtraChildCloseSink
+import dev.mazewall.platform.subprocess.FdFlags
 import dev.mazewall.platform.subprocess.SubprocessEpollPoller
 import dev.mazewall.platform.subprocess.SubprocessFileActionsPlan
 import dev.mazewall.platform.subprocess.SubprocessReaper
@@ -227,6 +230,12 @@ public object SubprocessObservedLauncher {
         }
     }
 
+    /**
+     * Returns the contiguous child FD number reserved for an optional `extraChildFd`
+     * (`3` without proxy, `4` with [ProcessNetworkPolicy.PreConnectedProxy]).
+     */
+    public fun reservedExtraChildFdFor(networkPolicy: ProcessNetworkPolicy): Int = minUnreservedFdFor(networkPolicy)
+
     @Throws(IOException::class)
     public fun startWithUserNotif(
         spec: ProcessSandboxSpec,
@@ -237,6 +246,7 @@ public object SubprocessObservedLauncher {
         isLinux: Boolean = Platform.isLinux,
         arch: Arch = Arch.current(),
         procFdDir: Path = Path.of("/proc/self/fd"),
+        extraChildFd: FileDescriptor<*, FdState.Open, FdOwnership>? = null,
     ): ObservedSubprocessLaunch {
         var launched = false
         try {
@@ -247,14 +257,36 @@ public object SubprocessObservedLauncher {
                 "MazewallProfiler.profileProcess does not support ProcessNetworkPolicy.PreConnectedProxy.SocketPair " +
                     "(no host caller is active to service the socketpair during profiling); use PreConnectedProxy.UnixSocket instead."
             }
+            if (extraChildFd != null) {
+                require(extraChildFd.isLiveForIo()) { "extraChildFd must be an open file descriptor" }
+            }
             ContainmentChildLaunch.requireUnfiltered("MazewallProfiler.profileProcess")
 
             val useExplicitCloseFallback = SubprocessLauncher.verifySpawnCapabilities(engine, spec.degradedPolicy)
             val resolvedWorkingDir = SubprocessLauncher.resolveWorkingDirectory(spec.workingDir)
             val resolvedExecutable = Path.of(spec.command.first()).toRealPath()
-            val minUnreservedFd = minUnreservedFdFor(spec.networkPolicy)
-            val stdio = SubprocessLauncher.prepareStdio(spec, engine, minUnreservedFd)
-            val closeStrategy = SubprocessLauncher.buildCloseStrategy(engine, useExplicitCloseFallback, stdio, procFdDir, minUnreservedFd)
+            val targetChildFd = minUnreservedFdFor(spec.networkPolicy)
+            val effectiveMinUnreservedFd = if (extraChildFd != null) targetChildFd + 1 else targetChildFd
+            val baseStdio = SubprocessLauncher.prepareStdio(spec, engine, effectiveMinUnreservedFd)
+            val stdio =
+                if (extraChildFd != null) {
+                    val dupedExtra =
+                        ResourceRetirement.runWithRollback(
+                            action = {
+                                FdFlags
+                                    .dupFdCloexec(engine.raw, extraChildFd, effectiveMinUnreservedFd)
+                                    .getFdOrThrow("fcntl(F_DUPFD_CLOEXEC, extraChildFd)", FileDescriptorRole.Generic)
+                            },
+                            rollback = { SubprocessLauncher.closeDescriptorsQuietly(engine, baseStdio.allOwnedFds()) },
+                        )
+                    baseStdio.copy(
+                        bindings = baseStdio.bindings + Dup2Binding(dupedExtra.value, targetChildFd),
+                        childOwnedFds = baseStdio.childOwnedFds + dupedExtra,
+                    )
+                } else {
+                    baseStdio
+                }
+            val closeStrategy = SubprocessLauncher.buildCloseStrategy(engine, useExplicitCloseFallback, stdio, procFdDir, effectiveMinUnreservedFd)
             val inputs =
                 ObservedSpawnInputs(
                     engine = engine,
@@ -263,7 +295,7 @@ public object SubprocessObservedLauncher {
                     resolvedExecutable = resolvedExecutable,
                     argv = listOf(resolvedExecutable.toString()) + spec.command.drop(1),
                     envp = spec.environment.entries.map { (key, value) -> "$key=$value" },
-                    fileActionsPlan = SubprocessFileActionsPlan(resolvedWorkingDir.toString(), stdio.bindings, closeStrategy, minUnreservedFd),
+                    fileActionsPlan = SubprocessFileActionsPlan(resolvedWorkingDir.toString(), stdio.bindings, closeStrategy, effectiveMinUnreservedFd),
                     bpfProgram = filterProgram,
                     stdio = stdio,
                     listenerSlot = listenerSlot,

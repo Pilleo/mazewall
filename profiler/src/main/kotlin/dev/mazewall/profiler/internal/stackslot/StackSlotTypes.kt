@@ -48,6 +48,46 @@ internal sealed interface SlotBindingKind {
 
     data object UnixDomainBind0 : SlotBindingKind
 
+    data object Link0 : SlotBindingKind
+
+    data object Symlink0 : SlotBindingKind
+
+    data object Chown0 : SlotBindingKind
+
+    data object Lchown0 : SlotBindingKind
+
+    data object Fchown0 : SlotBindingKind
+
+    data object Fchmod0 : SlotBindingKind
+
+    data object Fchmodat0 : SlotBindingKind
+
+    data object Futimens0 : SlotBindingKind
+
+    data object Utimensat0 : SlotBindingKind
+
+    data object Truncate0 : SlotBindingKind
+
+    data object NetSocket0 : SlotBindingKind
+
+    data object UnixDomainSocket0 : SlotBindingKind
+
+    data object RafSetLength0 : SlotBindingKind
+
+    data object UfsCreateFileExclusively0 : SlotBindingKind
+
+    data object UfsDelete0 : SlotBindingKind
+
+    data object UfsCreateDirectory0 : SlotBindingKind
+
+    data object UfsRename0 : SlotBindingKind
+
+    data object UfsSetPermission0 : SlotBindingKind
+
+    data object UfsSetLastModifiedTime0 : SlotBindingKind
+
+    data object UfsSetReadOnly0 : SlotBindingKind
+
     data class Unknown(
         val raw: Int,
     ) : SlotBindingKind
@@ -70,6 +110,26 @@ internal sealed interface SlotBindingKind {
         internal const val RAW_RAF_OPEN0: Int = 15
         internal const val RAW_UNIX_DOMAIN_CONNECT0: Int = 16
         internal const val RAW_UNIX_DOMAIN_BIND0: Int = 17
+        internal const val RAW_LINK0: Int = 18
+        internal const val RAW_SYMLINK0: Int = 19
+        internal const val RAW_CHOWN0: Int = 20
+        internal const val RAW_LCHOWN0: Int = 21
+        internal const val RAW_FCHOWN0: Int = 22
+        internal const val RAW_FCHMOD0: Int = 23
+        internal const val RAW_FCHMODAT0: Int = 24
+        internal const val RAW_FUTIMENS0: Int = 25
+        internal const val RAW_UTIMENSAT0: Int = 26
+        internal const val RAW_TRUNCATE0: Int = 27
+        internal const val RAW_NET_SOCKET0: Int = 28
+        internal const val RAW_UNIX_DOMAIN_SOCKET0: Int = 29
+        internal const val RAW_RAF_SET_LENGTH0: Int = 30
+        internal const val RAW_UFS_CREATE_FILE_EXCLUSIVELY0: Int = 31
+        internal const val RAW_UFS_DELETE0: Int = 32
+        internal const val RAW_UFS_CREATE_DIRECTORY0: Int = 33
+        internal const val RAW_UFS_RENAME0: Int = 34
+        internal const val RAW_UFS_SET_PERMISSION0: Int = 35
+        internal const val RAW_UFS_SET_LAST_MODIFIED_TIME0: Int = 36
+        internal const val RAW_UFS_SET_READ_ONLY0: Int = 37
 
         private val RAW_TO_KIND: Map<Int, SlotBindingKind> =
             mapOf(
@@ -90,6 +150,26 @@ internal sealed interface SlotBindingKind {
                 RAW_RAF_OPEN0 to RafOpen0,
                 RAW_UNIX_DOMAIN_CONNECT0 to UnixDomainConnect0,
                 RAW_UNIX_DOMAIN_BIND0 to UnixDomainBind0,
+                RAW_LINK0 to Link0,
+                RAW_SYMLINK0 to Symlink0,
+                RAW_CHOWN0 to Chown0,
+                RAW_LCHOWN0 to Lchown0,
+                RAW_FCHOWN0 to Fchown0,
+                RAW_FCHMOD0 to Fchmod0,
+                RAW_FCHMODAT0 to Fchmodat0,
+                RAW_FUTIMENS0 to Futimens0,
+                RAW_UTIMENSAT0 to Utimensat0,
+                RAW_TRUNCATE0 to Truncate0,
+                RAW_NET_SOCKET0 to NetSocket0,
+                RAW_UNIX_DOMAIN_SOCKET0 to UnixDomainSocket0,
+                RAW_RAF_SET_LENGTH0 to RafSetLength0,
+                RAW_UFS_CREATE_FILE_EXCLUSIVELY0 to UfsCreateFileExclusively0,
+                RAW_UFS_DELETE0 to UfsDelete0,
+                RAW_UFS_CREATE_DIRECTORY0 to UfsCreateDirectory0,
+                RAW_UFS_RENAME0 to UfsRename0,
+                RAW_UFS_SET_PERMISSION0 to UfsSetPermission0,
+                RAW_UFS_SET_LAST_MODIFIED_TIME0 to UfsSetLastModifiedTime0,
+                RAW_UFS_SET_READ_ONLY0 to UfsSetReadOnly0,
             )
 
         fun fromRaw(raw: Int): SlotBindingKind = RAW_TO_KIND[raw] ?: Unknown(raw)

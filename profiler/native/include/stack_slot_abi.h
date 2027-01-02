@@ -9,11 +9,18 @@ namespace mazewall::stack_slot {
 
 inline constexpr uint32_t kBootstrapMagic = 0x4D575353u;  // "MWSS"
 inline constexpr uint32_t kBootstrapVersion = 3u;
+inline constexpr uint32_t kShmVersion = 4u;
 
 inline constexpr uint32_t kMaxSlots = 4096u;
 inline constexpr uint32_t kMaxFrames = 128u;
 inline constexpr uint32_t kMaxDictEntries = 4096u;
 inline constexpr uint32_t kMaxDictStringBytes = 1048576u;  // 1 MiB
+
+// ABI v4 memfd sparse shared-memory capacities (16x dictionary entries & string pool).
+inline constexpr uint32_t kShmPageSize = 4096u;
+inline constexpr uint32_t kMaxSlotsV4 = 4096u;
+inline constexpr uint32_t kMaxDictEntriesV4 = 65536u;
+inline constexpr uint32_t kMaxDictStringBytesV4 = 16u * 1024u * 1024u;  // 16 MiB
 
 // Slot flags (mw_stack_slot_v1::flags).
 inline constexpr uint32_t MW_SLOT_FLAG_ACTIVE = 1u << 0;
@@ -43,6 +50,28 @@ enum BindingKind : uint32_t {
     MW_BINDING_RAF_OPEN0 = 15u,
     MW_BINDING_UNIX_DOMAIN_CONNECT0 = 16u,
     MW_BINDING_UNIX_DOMAIN_BIND0 = 17u,
+    // Expanded JDK 25 control-plane bindings (ABI v4) — libnio.so:
+    MW_BINDING_LINK0 = 18u,
+    MW_BINDING_SYMLINK0 = 19u,
+    MW_BINDING_CHOWN0 = 20u,
+    MW_BINDING_LCHOWN0 = 21u,
+    MW_BINDING_FCHOWN0 = 22u,
+    MW_BINDING_FCHMOD0 = 23u,
+    MW_BINDING_FCHMODAT0 = 24u,
+    MW_BINDING_FUTIMENS0 = 25u,
+    MW_BINDING_UTIMENSAT0 = 26u,
+    MW_BINDING_TRUNCATE0 = 27u,
+    MW_BINDING_NET_SOCKET0 = 28u,
+    MW_BINDING_UNIX_DOMAIN_SOCKET0 = 29u,
+    // Expanded JDK 25 control-plane bindings (ABI v4) — libjava.so:
+    MW_BINDING_RAF_SET_LENGTH0 = 30u,
+    MW_BINDING_UFS_CREATE_FILE_EXCLUSIVELY0 = 31u,
+    MW_BINDING_UFS_DELETE0 = 32u,
+    MW_BINDING_UFS_CREATE_DIRECTORY0 = 33u,
+    MW_BINDING_UFS_RENAME0 = 34u,
+    MW_BINDING_UFS_SET_PERMISSION0 = 35u,
+    MW_BINDING_UFS_SET_LAST_MODIFIED_TIME0 = 36u,
+    MW_BINDING_UFS_SET_READ_ONLY0 = 37u,
 };
 
 struct mw_stack_slot_frame_v1 {
@@ -169,6 +198,94 @@ static_assert(offsetof(mw_stack_slot_bootstrap_v1, dict_bytes) == 36);
 static_assert(offsetof(mw_stack_slot_bootstrap_v1, generation) == 40);
 static_assert(offsetof(mw_stack_slot_bootstrap_v1, tids_dir_addr) == 48);
 static_assert(offsetof(mw_stack_slot_bootstrap_v1, reserved) == 56);
+
+// ABI v4 dictionary header (identical field offsets to mw_stack_dict_v1 header).
+struct mw_stack_dict_header_v4 {
+    std::atomic<uint32_t> entry_count;                 // 0..max_dict_entries
+    std::atomic<uint32_t> string_bytes_used;           // 0..max_dict_string_bytes
+    std::atomic<uint32_t> slot_overflow_count;         // acquire_slot returned nullptr
+    std::atomic<uint32_t> dict_entry_overflow_count;   // entry_count >= max_dict_entries
+    std::atomic<uint32_t> dict_string_overflow_count;  // string pool exhausted
+    std::atomic<uint32_t> truncated_frame_count;       // stack depth > kMaxFrames
+};
+
+// ABI v4 sealed memfd header (Page 0).
+// Bytes 0..63: immutable layout written by agent before publishing ready=1.
+// Bytes 64..127: separate cacheline for tracee-written runtime fields.
+struct alignas(64) mw_stack_shm_header_v4 {
+    // Cacheline 0 (bytes 0..63): immutable layout
+    uint32_t magic;                  // kBootstrapMagic ("MWSS")
+    uint32_t version;                // kShmVersion (4)
+    uint64_t total_bytes;            // exact page-aligned memfd size
+    uint32_t max_slots;              // kMaxSlotsV4 (4096)
+    uint32_t max_dict_entries;       // kMaxDictEntriesV4 (65536)
+    uint32_t max_dict_string_bytes;  // kMaxDictStringBytesV4 (16 MiB)
+    uint32_t tids_dir_off;           // page-aligned offset of mw_stack_tid_dir_v3
+    uint32_t slots_off;              // page-aligned offset of mw_stack_slot_v1[max_slots]
+    uint32_t dict_hdr_off;           // page-aligned offset of mw_stack_dict_header_v4
+    uint32_t dict_entries_off;       // page-aligned offset of mw_stack_dict_entry_v1[max_dict_entries]
+    uint32_t dict_strings_off;       // page-aligned offset of char[max_dict_string_bytes]
+    uint32_t slot_stride;            // sizeof(mw_stack_slot_v1) (1088)
+    uint32_t dict_entry_stride;      // sizeof(mw_stack_dict_entry_v1) (24)
+    uint64_t reserved0;              // 0
+
+    // Cacheline 1 (bytes 64..127): tracee-written runtime metadata
+    uint32_t pid;                    // target JVM PID
+    std::atomic<uint32_t> ready;     // 0 until VMInit completes header setup, then release-store 1
+    uint64_t generation;             // symbol generation at VMInit
+    uint8_t reserved1[48];           // 0
+};
+
+constexpr std::size_t align_up_shm_page(std::size_t n) noexcept {
+    return (n + static_cast<std::size_t>(kShmPageSize - 1u)) & ~static_cast<std::size_t>(kShmPageSize - 1u);
+}
+
+inline constexpr std::size_t kShmTidsDirOffV4 = kShmPageSize;
+inline constexpr std::size_t kShmSlotsOffV4 = kShmTidsDirOffV4 + align_up_shm_page(sizeof(mw_stack_tid_dir_v3));
+inline constexpr std::size_t kShmDictHdrOffV4 = kShmSlotsOffV4 + align_up_shm_page(sizeof(mw_stack_slot_v1) * kMaxSlotsV4);
+inline constexpr std::size_t kShmDictEntriesOffV4 = kShmDictHdrOffV4 + align_up_shm_page(sizeof(mw_stack_dict_header_v4));
+inline constexpr std::size_t kShmDictStringsOffV4 =
+    kShmDictEntriesOffV4 + align_up_shm_page(sizeof(mw_stack_dict_entry_v1) * kMaxDictEntriesV4);
+inline constexpr std::size_t kShmTotalBytesV4 = kShmDictStringsOffV4 + align_up_shm_page(kMaxDictStringBytesV4);
+
+// Exact layout checks: mw_stack_dict_header_v4
+static_assert(sizeof(mw_stack_dict_header_v4) == 24, "mw_stack_dict_header_v4 size");
+static_assert(offsetof(mw_stack_dict_header_v4, entry_count) == 0);
+static_assert(offsetof(mw_stack_dict_header_v4, string_bytes_used) == 4);
+static_assert(offsetof(mw_stack_dict_header_v4, slot_overflow_count) == 8);
+static_assert(offsetof(mw_stack_dict_header_v4, dict_entry_overflow_count) == 12);
+static_assert(offsetof(mw_stack_dict_header_v4, dict_string_overflow_count) == 16);
+static_assert(offsetof(mw_stack_dict_header_v4, truncated_frame_count) == 20);
+
+// Exact layout checks: mw_stack_shm_header_v4
+static_assert(alignof(mw_stack_shm_header_v4) == 64, "mw_stack_shm_header_v4 alignment");
+static_assert(sizeof(mw_stack_shm_header_v4) == 128, "mw_stack_shm_header_v4 size");
+static_assert(offsetof(mw_stack_shm_header_v4, magic) == 0);
+static_assert(offsetof(mw_stack_shm_header_v4, version) == 4);
+static_assert(offsetof(mw_stack_shm_header_v4, total_bytes) == 8);
+static_assert(offsetof(mw_stack_shm_header_v4, max_slots) == 16);
+static_assert(offsetof(mw_stack_shm_header_v4, max_dict_entries) == 20);
+static_assert(offsetof(mw_stack_shm_header_v4, max_dict_string_bytes) == 24);
+static_assert(offsetof(mw_stack_shm_header_v4, tids_dir_off) == 28);
+static_assert(offsetof(mw_stack_shm_header_v4, slots_off) == 32);
+static_assert(offsetof(mw_stack_shm_header_v4, dict_hdr_off) == 36);
+static_assert(offsetof(mw_stack_shm_header_v4, dict_entries_off) == 40);
+static_assert(offsetof(mw_stack_shm_header_v4, dict_strings_off) == 44);
+static_assert(offsetof(mw_stack_shm_header_v4, slot_stride) == 48);
+static_assert(offsetof(mw_stack_shm_header_v4, dict_entry_stride) == 52);
+static_assert(offsetof(mw_stack_shm_header_v4, reserved0) == 56);
+static_assert(offsetof(mw_stack_shm_header_v4, pid) == 64);
+static_assert(offsetof(mw_stack_shm_header_v4, ready) == 68);
+static_assert(offsetof(mw_stack_shm_header_v4, generation) == 72);
+static_assert(offsetof(mw_stack_shm_header_v4, reserved1) == 80);
+
+// Exact ABI v4 region offsets (must match Kotlin ShmRegionLayout.V4).
+static_assert(kShmTidsDirOffV4 == 4096u);
+static_assert(kShmSlotsOffV4 == 24576u);
+static_assert(kShmDictHdrOffV4 == 4481024u);
+static_assert(kShmDictEntriesOffV4 == 4485120u);
+static_assert(kShmDictStringsOffV4 == 6057984u);
+static_assert(kShmTotalBytesV4 == 22835200u);
 
 // Standard-layout sanity check for atomic structs (note: std::atomic is trivially destructible
 // on GCC/libstdc++ for lock-free integer types, and we check size/offset explicitly above).
