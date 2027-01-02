@@ -17,12 +17,45 @@ import urllib.request
 import uuid
 import zipfile
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 
 try:
     from upload_staged_maven import ARTIFACT_COORDS, CHECKSUM_ALGORITHMS
 except ImportError:  # pragma: no cover - fallback when imported as scripts.publish_central_portal
     from scripts.upload_staged_maven import ARTIFACT_COORDS, CHECKSUM_ALGORITHMS
+
+KERNELHOUND_CHAIN_COORDS: tuple[tuple[str, str], ...] = (
+    ("dev/mazewall", "platform"),
+    ("dev/mazewall", "enforcer"),
+    ("dev/mazewall", "kernelhound"),
+)
+
+
+class ReleaseProfile(str, Enum):
+    """Closed set of Central Portal release profiles."""
+
+    KERNELHOUND_CHAIN = "kernelhound-chain"
+    ALL = "all"
+
+
+RELEASE_PROFILE_COORDS: dict[ReleaseProfile, tuple[tuple[str, str], ...]] = {
+    ReleaseProfile.KERNELHOUND_CHAIN: KERNELHOUND_CHAIN_COORDS,
+    ReleaseProfile.ALL: ARTIFACT_COORDS,
+}
+RELEASE_PROFILE_NAMES: tuple[str, ...] = tuple(profile.value for profile in ReleaseProfile)
+
+
+def resolve_artifact_coords(profile: str | ReleaseProfile) -> tuple[tuple[str, str], ...]:
+    """Return the exact staged Maven coordinates for a closed release profile."""
+    if isinstance(profile, ReleaseProfile):
+        return RELEASE_PROFILE_COORDS[profile]
+    try:
+        parsed = ReleaseProfile(profile)
+    except ValueError as error:
+        allowed = ", ".join(RELEASE_PROFILE_NAMES)
+        raise ValueError(f"Unknown release profile {profile!r}; expected one of: {allowed}") from error
+    return RELEASE_PROFILE_COORDS[parsed]
 
 DEFAULT_API_BASE_URL = "https://central.sonatype.com"
 PUBLISHING_TYPES = ("USER_MANAGED", "AUTOMATIC")
@@ -55,6 +88,12 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--allow-unsigned", action="store_true")
     parser.add_argument("--api-base-url", default=DEFAULT_API_BASE_URL)
     parser.add_argument("--publishing-type", default="USER_MANAGED", choices=PUBLISHING_TYPES)
+    parser.add_argument(
+        "--profile",
+        default=ReleaseProfile.ALL.value,
+        choices=RELEASE_PROFILE_NAMES,
+        help="Closed release profile selecting which artifacts to validate and bundle.",
+    )
     parser.add_argument("--deployment-name")
     parser.add_argument("--no-wait", action="store_true")
     parser.add_argument("--poll-interval", type=float, default=10.0)
@@ -420,16 +459,18 @@ def main(argv: list[str]) -> int:
     require_signatures = not args.allow_unsigned
 
     try:
+        artifact_coords = resolve_artifact_coords(args.profile)
         if args.bundle_out is not None:
             summary = build_bundle_zip(
                 args.staging_dir,
                 args.version,
                 args.bundle_out,
                 require_signatures=require_signatures,
+                artifact_coords=artifact_coords,
             )
             print(
                 f"Built Central Portal bundle {summary.output_zip} "
-                f"({summary.artifact_count} artifacts, {summary.primary_file_count} primary files, "
+                f"(profile={args.profile}, {summary.artifact_count} artifacts, {summary.primary_file_count} primary files, "
                 f"{summary.file_count} total entries, {summary.total_bytes} uncompressed bytes)"
             )
             if args.dry_run_bundle:
@@ -450,10 +491,11 @@ def main(argv: list[str]) -> int:
                     args.version,
                     tmp_zip,
                     require_signatures=require_signatures,
+                    artifact_coords=artifact_coords,
                 )
                 print(
                     f"Validated Central Portal bundle (dry run) "
-                    f"({summary.artifact_count} artifacts, {summary.primary_file_count} primary files, "
+                    f"(profile={args.profile}, {summary.artifact_count} artifacts, {summary.primary_file_count} primary files, "
                     f"{summary.file_count} total entries, {summary.total_bytes} uncompressed bytes)"
                 )
             return 0
@@ -465,10 +507,11 @@ def main(argv: list[str]) -> int:
                     args.version,
                     tmp_zip,
                     require_signatures=require_signatures,
+                    artifact_coords=artifact_coords,
                 )
                 print(
                     f"Built Central Portal bundle {summary.output_zip.name} "
-                    f"({summary.artifact_count} artifacts, {summary.primary_file_count} primary files, "
+                    f"(profile={args.profile}, {summary.artifact_count} artifacts, {summary.primary_file_count} primary files, "
                     f"{summary.file_count} total entries, {summary.total_bytes} uncompressed bytes)"
                 )
                 deployment_id = upload_bundle(

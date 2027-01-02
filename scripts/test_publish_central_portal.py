@@ -94,9 +94,10 @@ def _write_staged_tree(
     *,
     signed: bool = True,
     include_html: bool = True,
+    artifact_coords: tuple[tuple[str, str], ...] = mod.ARTIFACT_COORDS,
 ) -> set[str]:
     expected_entries: set[str] = set()
-    for group_path, artifact in mod.ARTIFACT_COORDS:
+    for group_path, artifact in artifact_coords:
         ver_dir = root / group_path / artifact / version
         ver_dir.mkdir(parents=True)
         (ver_dir / "maven-metadata.xml").write_text("<metadata/>", encoding="utf-8")
@@ -507,6 +508,109 @@ class PublishCentralPortalTest(unittest.TestCase):
                     self.assertEqual(1, rc)
                 finally:
                     server.shutdown()
+
+    def test_release_profile_kernelhound_chain_bundles_only_core_three(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            staging = Path(td) / "staging"
+            bundle_out = Path(td) / "kh-bundle.zip"
+            expected_entries = _write_staged_tree(
+                staging,
+                signed=False,
+                artifact_coords=mod.KERNELHOUND_CHAIN_COORDS,
+            )
+            self.assertEqual(
+                [
+                    ("dev/mazewall", "platform"),
+                    ("dev/mazewall", "enforcer"),
+                    ("dev/mazewall", "kernelhound"),
+                ],
+                list(mod.resolve_artifact_coords(mod.ReleaseProfile.KERNELHOUND_CHAIN)),
+            )
+            self.assertEqual(
+                list(mod.ARTIFACT_COORDS),
+                list(mod.resolve_artifact_coords("all")),
+            )
+            rc = mod.main(
+                [
+                    "--staging-dir",
+                    str(staging),
+                    "--version",
+                    "0.1.0-alpha.1",
+                    "--profile",
+                    "kernelhound-chain",
+                    "--bundle-out",
+                    str(bundle_out),
+                    "--dry-run-bundle",
+                    "--allow-unsigned",
+                ]
+            )
+            self.assertEqual(0, rc)
+            with zipfile.ZipFile(bundle_out, "r") as zf:
+                names = set(zf.namelist())
+                self.assertEqual(expected_entries, names)
+                self.assertFalse(any("sbob-" in name for name in names))
+                self.assertFalse(any("/profiler/" in name for name in names))
+                self.assertFalse(any("/schema/" in name for name in names))
+
+    def test_release_profile_all_fails_closed_when_only_kernelhound_chain_staged(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            staging = Path(td) / "staging"
+            bundle_out = Path(td) / "all-bundle.zip"
+            _write_staged_tree(
+                staging,
+                signed=False,
+                artifact_coords=mod.KERNELHOUND_CHAIN_COORDS,
+            )
+            rc = mod.main(
+                [
+                    "--staging-dir",
+                    str(staging),
+                    "--version",
+                    "0.1.0-alpha.1",
+                    "--profile",
+                    "all",
+                    "--bundle-out",
+                    str(bundle_out),
+                    "--dry-run-bundle",
+                    "--allow-unsigned",
+                ]
+            )
+            self.assertEqual(1, rc)
+            self.assertFalse(bundle_out.exists())
+
+    def test_release_profile_kernelhound_chain_missing_artifact_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            staging = Path(td) / "staging"
+            bundle_out = Path(td) / "kh-bundle.zip"
+            _write_staged_tree(
+                staging,
+                signed=False,
+                artifact_coords=(("dev/mazewall", "platform"), ("dev/mazewall", "enforcer")),
+            )
+            with self.assertRaisesRegex(FileNotFoundError, "Missing staged artifact directory"):
+                mod.build_bundle_zip(
+                    staging,
+                    "0.1.0-alpha.1",
+                    bundle_out,
+                    require_signatures=False,
+                    artifact_coords=mod.resolve_artifact_coords("kernelhound-chain"),
+                )
+
+    def test_release_profile_unknown_fails_closed(self) -> None:
+        with self.assertRaisesRegex(ValueError, "Unknown release profile"):
+            mod.resolve_artifact_coords("bogus-profile")
+        with self.assertRaises(SystemExit) as ctx:
+            mod.parse_args(
+                [
+                    "--staging-dir",
+                    "/tmp/staging",
+                    "--version",
+                    "0.1.0-alpha.1",
+                    "--profile",
+                    "bogus-profile",
+                ]
+            )
+        self.assertEqual(2, ctx.exception.code)
 
 
 if __name__ == "__main__":
