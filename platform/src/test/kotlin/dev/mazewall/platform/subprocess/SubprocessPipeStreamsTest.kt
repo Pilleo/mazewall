@@ -322,4 +322,110 @@ class SubprocessPipeStreamsTest {
             assertTrue(killsSent.isEmpty(), "detach() and post-detach destroyForcibly must not kill child: $killsSent")
         }
     }
+
+    @Test
+    fun `SubprocessReaper destroyForcibly collects and kills descendants outside reaperLock`() {
+        val harness = PollerHarness()
+        val pidfdNumber = 72
+        val childPid = 9003
+        val killsSent = mutableListOf<Pair<Int, Int>>()
+        val collectorEntered = CountDownLatch(1)
+        val allowCollectorExit = CountDownLatch(1)
+        val reaped = CountDownLatch(1)
+
+        harness.engine.process.onPidfdOpen = { _, _ -> LinuxNative.SyscallResult.Success(pidfdNumber.toLong()) }
+        harness.engine.subprocess.onPidfdSendSignal = { _, _, _, _ -> LinuxNative.SyscallResult.Success(0L) }
+        harness.engine.process.onKill = { pidOrGroup, sig ->
+            synchronized(killsSent) {
+                killsSent += pidOrGroup to sig
+            }
+            if (pidOrGroup == 9901) {
+                LinuxNative.SyscallResult.Error(NativeConstants.ESRCH, -1L)
+            } else {
+                LinuxNative.SyscallResult.Success(0L)
+            }
+        }
+        harness.engine.subprocess.onWaitidPidfd = { _, siginfo, _ ->
+            siginfo.writeInt(Layouts.SIGINFO_T_SI_PID_OFFSET, childPid)
+            siginfo.writeInt(Layouts.SIGINFO_T_SI_CODE_OFFSET, NativeConstants.CLD_KILLED)
+            siginfo.writeInt(Layouts.SIGINFO_T_SI_STATUS_OFFSET, NativeConstants.SIGKILL)
+            reaped.countDown()
+            LinuxNative.SyscallResult.Success(0L)
+        }
+
+        harness.createPoller().retireAfter { poller ->
+            val reaper =
+                SubprocessReaper.attach(
+                    engine = harness.engine,
+                    poller = poller,
+                    childPid = childPid,
+                    handleLookup = { Optional.empty() },
+                    descendantCollector = { pid ->
+                        assertEquals(childPid, pid)
+                        collectorEntered.countDown()
+                        assertTrue(allowCollectorExit.await(5, TimeUnit.SECONDS))
+                        listOf(9902, 9901)
+                    },
+                )
+            val killerThread = Thread.ofPlatform().name("reaper-killer").start { reaper.destroyForcibly() }
+            assertTrue(collectorEntered.await(5, TimeUnit.SECONDS))
+
+            // onPidfdReadable must NOT be starved while descendantCollector is running.
+            val pidfdToken = harness.awaitToken(pidfdNumber)
+            harness.epollEvents.offer(pidfdToken to NativeConstants.EPOLLIN)
+            assertTrue(reaped.await(2, TimeUnit.SECONDS), "onPidfdReadable was blocked by descendantCollector")
+            assertEquals(137, reaper.waitFor(2, TimeUnit.SECONDS).let { reaper.exitValue() })
+
+            allowCollectorExit.countDown()
+            killerThread.join(5_000L)
+            assertFalse(killerThread.isAlive)
+            // Child was reaped before killer acquired reaperLock, so no post-reap kill was sent.
+            assertTrue(killsSent.isEmpty(), "Expected no kills after reap, got $killsSent")
+        }
+    }
+
+    @Test
+    fun `SubprocessReaper destroyForcibly kills collected descendants and ignores ESRCH`() {
+        val harness = PollerHarness()
+        val pidfdNumber = 73
+        val childPid = 9004
+        val killsSent = mutableListOf<Pair<Int, Int>>()
+        val signalsSent = mutableListOf<Pair<Int, Int>>()
+
+        harness.engine.process.onPidfdOpen = { _, _ -> LinuxNative.SyscallResult.Success(pidfdNumber.toLong()) }
+        harness.engine.subprocess.onPidfdSendSignal = { pidfd, sig, _, _ ->
+            signalsSent += pidfd.value to sig
+            LinuxNative.SyscallResult.Success(0L)
+        }
+        harness.engine.process.onKill = { pidOrGroup, sig ->
+            killsSent += pidOrGroup to sig
+            if (pidOrGroup == 9911) {
+                LinuxNative.SyscallResult.Error(NativeConstants.ESRCH, -1L)
+            } else {
+                LinuxNative.SyscallResult.Success(0L)
+            }
+        }
+
+        harness.createPoller().retireAfter { poller ->
+            val reaper =
+                SubprocessReaper.attach(
+                    engine = harness.engine,
+                    poller = poller,
+                    childPid = childPid,
+                    handleLookup = { Optional.empty() },
+                    descendantCollector = { listOf(9912, 9911) },
+                )
+            reaper.destroyForcibly()
+            assertEquals(listOf(pidfdNumber to NativeConstants.SIGKILL), signalsSent)
+            assertEquals(
+                listOf(
+                    -childPid to NativeConstants.SIGKILL,
+                    9912 to NativeConstants.SIGKILL,
+                    9911 to NativeConstants.SIGKILL,
+                ),
+                killsSent,
+            )
+            reaper.detach()
+        }
+    }
 }

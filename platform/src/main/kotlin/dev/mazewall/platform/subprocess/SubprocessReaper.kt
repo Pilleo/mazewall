@@ -14,6 +14,7 @@ import dev.mazewall.platform.fd.ResourceRetirement
 import dev.mazewall.platform.fd.close
 import dev.mazewall.platform.lifecycle.MazewallInternal
 import dev.mazewall.platform.lifecycle.Pid
+import dev.mazewall.platform.process.collectDescendantPidsFast
 import dev.mazewall.platform.process.snapshotDescendants
 import java.util.Optional
 import java.util.concurrent.CompletableFuture
@@ -69,6 +70,7 @@ public class SubprocessReaper private constructor(
     private val pidfd: FileDescriptor<FileDescriptorRole.Pid, FdState.Open, FdOwnership.Owned>,
     public val processHandle: ProcessHandle?,
     private val useKillForDirectSignal: Boolean = false,
+    private val descendantCollector: (Int) -> List<Int>? = ::collectDescendantPidsFast,
 ) {
     private val reaperLock = ReentrantLock()
     private val pidfdToken: Long = poller.allocateToken()
@@ -244,6 +246,15 @@ public class SubprocessReaper private constructor(
         signal: Int,
         killGroupAndDescendants: Boolean,
     ) {
+        if (state !is ReapState.Alive) return
+        // Collect descendants before taking reaperLock so /proc traversal never starves onPidfdReadable().
+        val descendantPids =
+            if (killGroupAndDescendants) {
+                descendantCollector(childPid)
+            } else {
+                null
+            }
+        var signaled = false
         withReaperLock {
             if (state !is ReapState.Alive) return@withReaperLock
             deliverDirectSignal(signal)
@@ -252,9 +263,28 @@ public class SubprocessReaper private constructor(
                 if (pgrpRes is LinuxNative.SyscallResult.Error && pgrpRes.errno != NativeConstants.ESRCH) {
                     pgrpRes.throwErrno("kill(-$childPid, $signal)")
                 }
-                processHandle?.snapshotDescendants()?.forEach { descendant ->
-                    descendant.destroyForcibly()
+            }
+            signaled = true
+        }
+        if (signaled && killGroupAndDescendants) {
+            killDescendantsOutsideLock(descendantPids, signal)
+        }
+    }
+
+    private fun killDescendantsOutsideLock(
+        descendantPids: List<Int>?,
+        signal: Int,
+    ) {
+        if (descendantPids != null) {
+            for (descPid in descendantPids) {
+                val res = engine.process.kill(descPid, signal)
+                if (res is LinuxNative.SyscallResult.Error && res.errno != NativeConstants.ESRCH) {
+                    res.throwErrno("kill($descPid, $signal)")
                 }
+            }
+        } else {
+            processHandle?.snapshotDescendants()?.forEach { descendant ->
+                descendant.destroyForcibly()
             }
         }
     }
@@ -328,6 +358,7 @@ public class SubprocessReaper private constructor(
             poller: SubprocessEpollPoller,
             childPid: Int,
             useKillForDirectSignal: Boolean = false,
+            descendantCollector: (Int) -> List<Int>? = ::collectDescendantPidsFast,
             handleLookup: (Long) -> Optional<ProcessHandle> = ProcessHandle::of,
         ): SubprocessReaper {
             val pidfd = openPidfd(engine, childPid)
@@ -340,7 +371,7 @@ public class SubprocessReaper private constructor(
                         }
                     },
                 )
-            val reaper = SubprocessReaper(engine, poller, childPid, pidfd, handle, useKillForDirectSignal)
+            val reaper = SubprocessReaper(engine, poller, childPid, pidfd, handle, useKillForDirectSignal, descendantCollector)
             return ResourceRetirement.runWithRollback(
                 action = {
                     reaper.registerPidfd()
