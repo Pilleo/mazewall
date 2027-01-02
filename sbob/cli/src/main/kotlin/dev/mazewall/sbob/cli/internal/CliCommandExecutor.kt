@@ -8,6 +8,8 @@ import dev.mazewall.sbob.core.JarSealer
 import dev.mazewall.sbob.core.MethodSignature
 import dev.mazewall.sbob.core.NativeBinarySealer
 import dev.mazewall.sbob.core.NativeSealMode
+import dev.mazewall.sbob.core.ResilienceCoverageReconciler
+import dev.mazewall.sbob.core.ResilienceInventory
 import dev.mazewall.sbob.core.SbobDiffFormat
 import dev.mazewall.sbob.core.SbobGenerator
 import dev.mazewall.sbob.core.SbobProfileDiffer
@@ -83,6 +85,7 @@ internal object CliCommandExecutor {
             "verify-digest" to { p, out, _ -> executeVerifyDigest(p, out) },
             "benchmark-graalvm" to ::executeBenchmarkGraalvm,
             "resilience-inventory" to { p, out, _ -> executeResilienceInventory(p, out) },
+            "resilience-coverage" to { p, out, _ -> executeResilienceCoverage(p, out) },
             "print-jlink" to { p, out, _ -> executePrintJlink(p, out) },
         )
 
@@ -605,5 +608,28 @@ internal object CliCommandExecutor {
         if (!rendered.endsWith("\n")) {
             out.println()
         }
+    }
+}
+
+private fun executeResilienceCoverage(
+    parsed: ParsedCliArgs,
+    out: PrintWriter,
+) {
+    val formatRaw = (parsed.optionalSingle("format") ?: "json").lowercase(Locale.ROOT)
+    if (formatRaw != "json" && formatRaw != "markdown" && formatRaw != "md") {
+        CliFileIoSupport.failConfig("Unsupported --format '$formatRaw'; expected json | markdown")
+    }
+    val inventoryPath = Path.of(parsed.requiredSingle("inventory"))
+    val inventoryJson = CliFileIoSupport.readRegularTextFile(inventoryPath, "resilience inventory")
+    val inventory = ResilienceInventory.fromJson(inventoryJson)
+    val eventFiles = parsed.multi("events").map(Path::of)
+    val report = ResilienceCoverageReconciler.reconcile(inventory, eventFiles)
+    val rendered = if (formatRaw == "json") report.toJson() else report.toMarkdown()
+    parsed.optionalSingle("output")?.let {
+        CliFileIoSupport.writeTextAtomicallyNoSymlink(Path.of(it), rendered, "resilience coverage report")
+    }
+    out.print(rendered)
+    if (!rendered.endsWith("\n")) {
+        out.println()
     }
 }

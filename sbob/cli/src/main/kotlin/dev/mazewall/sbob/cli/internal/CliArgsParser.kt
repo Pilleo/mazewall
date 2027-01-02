@@ -38,6 +38,7 @@ internal object CliArgsParser {
             "app-package",
             "classes-dir",
             "dependency-jar",
+            "events",
             "extra-sinks",
             "maven-repo",
             "metadata-repo",
@@ -232,6 +233,7 @@ internal object CliArgsParser {
             "verify-digest" to setOf("classpath-dir", "detached-seal", "extracted-root", "jar", "native-binary", "require-readonly-mount"),
             "benchmark-graalvm" to (universeFlags + generatorFlags + "output-json"),
             "resilience-inventory" to (universeFlags + generatorFlags + setOf("target", "output", "format")),
+            "resilience-coverage" to setOf("inventory", "events", "format", "output"),
             "print-jlink" to (generatorFlags + setOf("jar", "jlink-output", "sbob-jvm")),
         )
 

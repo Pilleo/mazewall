@@ -1,6 +1,8 @@
 package dev.mazewall.sbob.cli
 
+import dev.mazewall.sbob.core.ResilienceCoverageReport
 import dev.mazewall.sbob.core.ResilienceInventory
+import dev.mazewall.sbob.schema.ExitCode
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -62,6 +64,109 @@ class SbobCliResilienceTest {
         val err = StringWriter()
         val code = SbobCli.execute(listOf("resilience-inventory"), PrintWriter(out), PrintWriter(err))
         assertTrue(code != 0)
+    }
+
+    @Test
+    fun `help documents resilience-coverage subcommand`() {
+        val out = StringWriter()
+        val err = StringWriter()
+        val code = SbobCli.execute(listOf("resilience-coverage", "--help"), PrintWriter(out), PrintWriter(err))
+        assertEquals(0, code)
+        assertTrue(out.toString().contains("sbob resilience-coverage"))
+        assertTrue(out.toString().contains("policyEligibility=false"))
+    }
+
+    @Test
+    fun `resilience-coverage writes deterministic json and markdown outputs`() {
+        val jarPath = tempDir.resolve("cov-sample.jar")
+        val invPath = tempDir.resolve("inv.json")
+        val eventPath = tempDir.resolve("kernelhound-resilience-events-42.jsonl")
+        val outJson = tempDir.resolve("cov.json")
+        val outMd = tempDir.resolve("cov.md")
+        writeSampleJar(jarPath)
+
+        val invCode =
+            SbobCli.execute(
+                listOf("resilience-inventory", "--target", jarPath.toString(), "--output", invPath.toString()),
+                PrintWriter(StringWriter()),
+                PrintWriter(StringWriter()),
+            )
+        assertEquals(0, invCode)
+
+        Files.writeString(
+            eventPath,
+            listOf(
+                """{"schemaVersion":1,"type":"scope_open","policyEligibility":false,"scopeId":1,"scopeName":"s1","forbidFdLeaks":true,"forbidThreadLeaks":true,"forbidNativeThreadLeaks":false}""",
+                """{"schemaVersion":1,"type":"session_end","policyEligibility":false,"pid":42,"truncated":false,"droppedObservationCount":0}""",
+            ).joinToString("\n"),
+        )
+
+        val jsonErr = StringWriter()
+        val jsonCode =
+            SbobCli.execute(
+                listOf(
+                    "resilience-coverage",
+                    "--inventory",
+                    invPath.toString(),
+                    "--events",
+                    eventPath.toString(),
+                    "--format",
+                    "json",
+                    "--output",
+                    outJson.toString(),
+                ),
+                PrintWriter(StringWriter()),
+                PrintWriter(jsonErr),
+            )
+        assertEquals(0, jsonCode, "stderr: $jsonErr")
+        val decoded = ResilienceCoverageReport.fromJson(Files.readString(outJson))
+        assertFalse(decoded.policyEligibility)
+        assertEquals(1, decoded.eventFileCount)
+
+        val mdOut = StringWriter()
+        val mdCode =
+            SbobCli.execute(
+                listOf(
+                    "resilience-coverage",
+                    "--inventory",
+                    invPath.toString(),
+                    "--format",
+                    "markdown",
+                    "--output",
+                    outMd.toString(),
+                ),
+                PrintWriter(mdOut),
+                PrintWriter(StringWriter()),
+            )
+        assertEquals(0, mdCode)
+        assertTrue(Files.readString(outMd).contains("UNRECORDED"))
+    }
+
+    @Test
+    fun `resilience-coverage fails closed with exit 10 on invalid event log schema`() {
+        val jarPath = tempDir.resolve("bad-cov.jar")
+        val invPath = tempDir.resolve("bad-inv.json")
+        val eventPath = tempDir.resolve("bad-events.jsonl")
+        writeSampleJar(jarPath)
+        assertEquals(
+            0,
+            SbobCli.execute(
+                listOf("resilience-inventory", "--target", jarPath.toString(), "--output", invPath.toString()),
+                PrintWriter(StringWriter()),
+                PrintWriter(StringWriter()),
+            ),
+        )
+        Files.writeString(
+            eventPath,
+            """{"schemaVersion":99,"type":"session_end","policyEligibility":false,"pid":1,"truncated":false,"droppedObservationCount":0}""",
+        )
+        val code =
+            SbobCli.execute(
+                listOf("resilience-coverage", "--inventory", invPath.toString(), "--events", eventPath.toString()),
+                PrintWriter(StringWriter()),
+                PrintWriter(StringWriter()),
+            )
+        assertEquals(ExitCode.ERR_INVALID_INPUT.code, code)
     }
 
     private fun writeSampleJar(path: Path) {
