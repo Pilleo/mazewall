@@ -32,6 +32,8 @@ public fun canonicalAuthorizationJson(plan: LiveCorridorPlan): String {
     val normalizedCorridors =
         plan.corridors.sortedWith(
             compareBy<LiveCorridorEntry> { it.route.name }
+                .thenBy { it.access.name }
+                .thenBy { entry -> entry.pathPrefixes.joinToString("\u0000") }
                 .thenBy { entry ->
                     entry.frames.joinToString("->") { "${it.owner}#${it.name}${it.descriptor}" }
                 },

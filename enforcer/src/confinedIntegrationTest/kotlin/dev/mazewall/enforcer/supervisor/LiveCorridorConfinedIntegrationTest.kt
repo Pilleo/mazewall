@@ -436,6 +436,174 @@ class LiveCorridorConfinedIntegrationTest {
         }
     }
 
+    @Test
+    fun `prefixed READ and APPEND_ONLY corridors isolate prefixes block RuntimeSupport and deny truncate`() {
+        cleanLiveDir()
+        try {
+            val work = tempDir.toRealPath()
+            val stagedAgent = copyRequired(System.getProperty("mazewall.confined.live.agent"), work.resolve("libmazewall_live_stack.so"))
+            val stagedProbe = copyRequired(System.getProperty("mazewall.confined.live.probe"), work.resolve("libmazewall_manifest_probe.so"))
+            val readRoot = Files.createDirectories(work.resolve("scope-read")).toRealPath()
+            val writeRoot = Files.createDirectories(work.resolve("scope-write")).toRealPath()
+            Files.createDirectories(readRoot.resolve("templates"))
+            Files.createDirectories(readRoot.resolve("secrets"))
+            Files.createDirectories(readRoot.resolve("templates-evil"))
+            Files.writeString(readRoot.resolve("templates/ok.txt"), "tpl-ok")
+            Files.writeString(readRoot.resolve("secrets/secret.txt"), "top-secret")
+            Files.writeString(readRoot.resolve("templates-evil/x.txt"), "evil")
+            Files.createDirectories(writeRoot.resolve("logs"))
+            Files.createDirectories(writeRoot.resolve("other"))
+
+            val staged = stageModularJars(work)
+            val planFile = work.resolve("live-corridors-scope.json")
+            val plan = buildCapabilityScopeCorridorPlan(staged.appJar)
+            Files.writeString(planFile, plan.toJson())
+
+            val mpString = staged.modulePathJars.joinToString(File.pathSeparator)
+            val cpString = listOf(staged.appJar, staged.workloadJar).joinToString(File.pathSeparator)
+            val javaBin = Path.of(System.getProperty("java.home"), "bin/java").toString()
+            val baseVmArgs =
+                listOf(
+                    "-XX:+DisableAttachMechanism",
+                    "-XX:-EnableDynamicAgentLoading",
+                    "-Xshare:off",
+                    "-XX:+UnlockExperimentalVMOptions",
+                    "-XX:-EnableJVMCI",
+                    "--enable-native-access=dev.mazewall.platform",
+                    "--illegal-native-access=deny",
+                    "--sun-misc-unsafe-memory-access=deny",
+                    "--add-modules=dev.mazewall.enforcer",
+                    "--module-path=$mpString",
+                )
+
+            val specConf = work.resolve("spec-scope.conf")
+            val specLines =
+                buildList {
+                    add("out_dir=$liveDir")
+                    add("target_agent=$stagedAgent")
+                    add("corridor_plan=$planFile")
+                    add("source=confined:mode-b-capability-scope")
+                    add("dump_class=dev/mazewall/enforcer/api/execution/LiveCorridorProbeMain")
+                    add("target_main=com.example.mazewall.confined.LiveCorridorCapabilityScopeChild")
+                    add("target_arg=$stagedAgent")
+                    add("target_arg=$readRoot")
+                    add("target_arg=$writeRoot")
+                    add("target_arg=${staged.workloadJar}")
+                    mpRoles.forEachIndexed { idx, role -> add("mp_role=$idx:$role") }
+                    add("cp_role=0:app_fixture")
+                    add("cp_role=1:workload_fixture")
+                    coreWitnesses.forEach { (cls, role) -> add("witness=$cls:$role") }
+                }
+            Files.write(specConf, specLines)
+
+            val probeCmd =
+                buildList {
+                    add(javaBin)
+                    addAll(baseVmArgs)
+                    add("-agentpath:$stagedProbe=$specConf")
+                    add("-cp")
+                    add(cpString)
+                    add("dev.mazewall.enforcer.api.execution.LiveCorridorProbeMain")
+                    coreWitnesses.forEach { (cls, _) -> add(cls) }
+                }
+            val probeResult = runChild(probeCmd, work)
+            assertEquals(0, probeResult.exitCode, "capability scope probe JVM failed: ${probeResult.output}")
+
+            val targetCmd =
+                buildList {
+                    add(javaBin)
+                    addAll(baseVmArgs)
+                    add("-agentpath:$stagedAgent=live-stack=only")
+                    add("-cp")
+                    add(cpString)
+                    add("com.example.mazewall.confined.LiveCorridorCapabilityScopeChild")
+                    add(stagedAgent.toString())
+                    add(readRoot.toString())
+                    add(writeRoot.toString())
+                    add(staged.workloadJar.toString())
+                }
+            val result = runChild(targetCmd, work)
+            assertEquals(0, result.exitCode, "Live Corridor capability scope child failed: ${result.output}")
+            assertTrue(result.output.contains("CAPABILITY_SCOPE_POSITIVE_OK"), result.output)
+            assertTrue(result.output.contains("CAPABILITY_SCOPE_NEGATIVE_OK"), result.output)
+            assertTrue(result.output.contains("CAPABILITY_SCOPE_OK"), result.output)
+            assertEquals("a:b", Files.readString(writeRoot.resolve("logs/app.log")))
+            assertFalse(Files.exists(writeRoot.resolve("logs/trunc.log")))
+            assertFalse(Files.exists(writeRoot.resolve("other/bad.log")))
+        } finally {
+            cleanLiveDir()
+        }
+    }
+
+    private fun buildCapabilityScopeCorridorPlan(appJar: Path): LiveCorridorPlan {
+        val opOwner = "com.example.mazewall.confined.LiveCorridorCapabilityScopeChild\$ScopeOperation"
+        val entry = LiveCorridorFrame(opOwner, "call", "()Ljava/lang/Object;")
+        val callString = LiveCorridorFrame(opOwner, "call", "()Ljava/lang/String;")
+        val fisTemplate =
+            LiveCorridorEntry(
+                LiveCorridorRoute.FIS_OPEN0,
+                listOf(
+                    LiveCorridorRoute.FIS_OPEN0.boundaryFrame(),
+                    LiveCorridorFrame("java.io.FileInputStream", "open", "(Ljava/lang/String;)V"),
+                    LiveCorridorFrame("java.io.FileInputStream", "<init>", "(Ljava/io/File;)V"),
+                    LiveCorridorFrame(opOwner, "readTemplate", "(Ljava/nio/file/Path;)Ljava/lang/String;"),
+                    callString,
+                    entry,
+                ),
+                LiveCorridorAccess.READ,
+                listOf("templates/"),
+            )
+        val fosAppend =
+            LiveCorridorEntry(
+                LiveCorridorRoute.FOS_OPEN0,
+                listOf(
+                    LiveCorridorRoute.FOS_OPEN0.boundaryFrame(),
+                    LiveCorridorFrame("java.io.FileOutputStream", "open", "(Ljava/lang/String;Z)V"),
+                    LiveCorridorFrame("java.io.FileOutputStream", "<init>", "(Ljava/io/File;Z)V"),
+                    LiveCorridorFrame(opOwner, "appendLog", "(Ljava/nio/file/Path;Ljava/lang/String;)Ljava/lang/String;"),
+                    callString,
+                    entry,
+                ),
+                LiveCorridorAccess.APPEND_ONLY,
+                listOf("logs/"),
+            )
+        val fosTrunc =
+            LiveCorridorEntry(
+                LiveCorridorRoute.FOS_OPEN0,
+                listOf(
+                    LiveCorridorRoute.FOS_OPEN0.boundaryFrame(),
+                    LiveCorridorFrame("java.io.FileOutputStream", "open", "(Ljava/lang/String;Z)V"),
+                    LiveCorridorFrame("java.io.FileOutputStream", "<init>", "(Ljava/io/File;Z)V"),
+                    LiveCorridorFrame(opOwner, "truncLog", "(Ljava/nio/file/Path;Ljava/lang/String;)Ljava/lang/String;"),
+                    callString,
+                    entry,
+                ),
+                LiveCorridorAccess.APPEND_ONLY,
+                listOf("logs/"),
+            )
+        val fosAppendTrunc =
+            LiveCorridorEntry(
+                LiveCorridorRoute.FOS_OPEN0,
+                listOf(
+                    LiveCorridorRoute.FOS_OPEN0.boundaryFrame(),
+                    LiveCorridorFrame("java.io.FileOutputStream", "open", "(Ljava/lang/String;Z)V"),
+                    LiveCorridorFrame("java.io.FileOutputStream", "<init>", "(Ljava/io/File;Z)V"),
+                    LiveCorridorFrame(opOwner, "appendAndTruncate", "(Ljava/nio/file/Path;)Ljava/lang/String;"),
+                    callString,
+                    entry,
+                ),
+                LiveCorridorAccess.APPEND_ONLY,
+                listOf("logs/"),
+            )
+        val appSha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(appJar)))
+        return LiveCorridorPlan(
+            provenance = LiveCorridorProvenance("confined-capability-scope", "operator-reviewed; raw observational telemetry is never authorizing"),
+            entry = entry,
+            pinnedArtifacts = listOf(PinnedPlanArtifact("app_fixture", appSha, appJar.toRealPath().toString())),
+            corridors = listOf(fisTemplate, fosAppend, fosTrunc, fosAppendTrunc),
+        )
+    }
+
     private fun buildWriteParityCorridorPlan(appJar: Path): LiveCorridorPlan {
         val opOwner = "com.example.mazewall.confined.LiveCorridorWriteParityChild\$ParityOperation"
         val entry = LiveCorridorFrame(opOwner, "call", "()Ljava/lang/Object;")

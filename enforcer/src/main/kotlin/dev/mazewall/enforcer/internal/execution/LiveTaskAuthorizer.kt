@@ -9,6 +9,7 @@ import dev.mazewall.enforcer.internal.supervisor.LiveObservationProtocol
 import dev.mazewall.enforcer.internal.supervisor.LiveObservationRequest
 import dev.mazewall.enforcer.internal.supervisor.ParsedLiveOpen
 import dev.mazewall.ffi.NativeConstants
+import dev.mazewall.ffi.enforcer.internal.CorridorCapability
 import dev.mazewall.ffi.enforcer.internal.LiveWriteOpenPolicy
 import dev.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap
 import dev.mazewall.ffi.memory.NativeArena
@@ -68,7 +69,7 @@ internal object LiveTaskAuthorizer {
     ): LiveAuthorizationVerdict {
         val expectedArgs = matchArgumentsFor(first.binding, route, rawPath)
         val argsMatch = expectedArgs != null && matchLiveArguments(ctx.lease, first, expectedArgs) == LiveArgumentMatch.Match
-        val target = if (argsMatch) resolveAuthorizedTarget(route, rawPath, ctx.bootstrap.corridorAccessesFor(first), ctx.plan) else null
+        val target = if (argsMatch) resolveAuthorizedTarget(route, rawPath, ctx.bootstrap.matchingCorridorCapabilities(first), ctx.plan) else null
         return if (expectedArgs != null && target != null) {
             finalizeAuthorization(route, first, rawPath, expectedArgs, target, ctx)
         } else {
@@ -104,21 +105,63 @@ internal object LiveTaskAuthorizer {
         }
     }
 
-    private fun resolveAuthorizedTarget(
+    internal fun resolveAuthorizedTarget(
         route: ParsedLiveOpen,
         rawPath: String,
-        accesses: Set<LiveCorridorAccess>,
+        capabilities: List<CorridorCapability>,
         plan: PreparedHelperReadPlan,
-    ): LiveReadTarget? =
-        when {
-            LiveWriteOpenPolicy.isAllowedReadOpenFlags(route.openFlags) && LiveCorridorAccess.READ in accesses ->
-                plan.resolveLiveRead(rawPath)
-            LiveWriteOpenPolicy.isAllowedWriteOpenFlags(route.openFlags) &&
-                LiveCorridorAccess.WRITE in accesses &&
-                plan.writeRootPath != null ->
+    ): LiveReadTarget? {
+        val readTarget = if (LiveWriteOpenPolicy.isAllowedReadOpenFlags(route.openFlags)) plan.resolveLiveRead(rawPath) else null
+        val writeTarget =
+            if (plan.writeRootPath != null && LiveWriteOpenPolicy.isAllowedWriteOpenFlags(route.openFlags)) {
                 plan.resolveLiveWrite(rawPath)
-            else -> null
+            } else {
+                null
+            }
+        val appendOnlyFlagsOk = LiveWriteOpenPolicy.isAllowedAppendOnlyWriteOpenFlags(route.openFlags)
+        return capabilities.firstNotNullOfOrNull { capability ->
+            capabilityTarget(capability, readTarget, writeTarget, appendOnlyFlagsOk)
         }
+    }
+
+    private fun capabilityTarget(
+        capability: CorridorCapability,
+        readTarget: LiveReadTarget?,
+        writeTarget: LiveReadTarget?,
+        appendOnlyFlagsOk: Boolean,
+    ): LiveReadTarget? =
+        when (capability.access) {
+            LiveCorridorAccess.READ ->
+                readTarget?.takeIf { capabilityAuthorizesRead(capability, it) }
+            LiveCorridorAccess.WRITE ->
+                writeTarget?.takeIf { suffixMatchesAnyPrefix(it.suffix, capability.pathPrefixes) }
+            LiveCorridorAccess.APPEND_ONLY ->
+                writeTarget?.takeIf { appendOnlyFlagsOk && suffixMatchesAnyPrefix(it.suffix, capability.pathPrefixes) }
+        }
+
+    private fun capabilityAuthorizesRead(
+        capability: CorridorCapability,
+        target: LiveReadTarget,
+    ): Boolean =
+        when (target.purpose) {
+            HelperPurpose.RuntimeSupport -> capability.pathPrefixes.isEmpty()
+            HelperPurpose.Application -> suffixMatchesAnyPrefix(target.suffix, capability.pathPrefixes)
+            HelperPurpose.ApplicationWrite -> false
+        }
+
+    internal fun suffixMatchesAnyPrefix(
+        suffix: String,
+        pathPrefixes: List<String>,
+    ): Boolean {
+        if (pathPrefixes.isEmpty()) return true
+        return pathPrefixes.any { prefix ->
+            if (prefix.endsWith('/')) {
+                suffix.startsWith(prefix)
+            } else {
+                suffix == prefix
+            }
+        }
+    }
 
     private fun isPathDigestBinding(binding: LiveBinding): Boolean =
         when (binding) {

@@ -140,12 +140,14 @@ internal class ConfinedHelperConfinement(
             val access = when (capability.purpose) {
                 HelperPurpose.Application -> Landlock.LANDLOCK_ACCESS_FS_READ_FILE or Landlock.LANDLOCK_ACCESS_FS_READ_DIR
                 HelperPurpose.RuntimeSupport -> Landlock.LANDLOCK_ACCESS_FS_READ_FILE
-                HelperPurpose.ApplicationWrite ->
-                    Landlock.LANDLOCK_ACCESS_FS_READ_FILE or
-                        Landlock.LANDLOCK_ACCESS_FS_READ_DIR or
-                        Landlock.LANDLOCK_ACCESS_FS_WRITE_FILE or
-                        Landlock.LANDLOCK_ACCESS_FS_MAKE_REG or
-                        Landlock.LANDLOCK_ACCESS_FS_TRUNCATE
+                HelperPurpose.ApplicationWrite -> {
+                    val base =
+                        Landlock.LANDLOCK_ACCESS_FS_READ_FILE or
+                            Landlock.LANDLOCK_ACCESS_FS_READ_DIR or
+                            Landlock.LANDLOCK_ACCESS_FS_WRITE_FILE or
+                            Landlock.LANDLOCK_ACCESS_FS_MAKE_REG
+                    if (capability.allowWriteTruncate) base or Landlock.LANDLOCK_ACCESS_FS_TRUNCATE else base
+                }
             }
             when (val added = Landlock.addRuleToRuleset(rules, FileDescriptor.withRole(owner.handle, FileDescriptorRole.OPath), access)) {
                 Landlock.AddRuleResult.Success -> Unit

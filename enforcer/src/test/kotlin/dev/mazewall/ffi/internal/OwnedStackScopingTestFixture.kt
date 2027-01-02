@@ -566,7 +566,10 @@ internal fun captureSyntheticWithPreparation(
         resources,
         listOf(entry.declaringClass, boundary.declaringClass),
         listOf(entry, boundary),
-        listOf(listOf(boundary, entry)),
+        listOf(
+            dev.mazewall.ffi.enforcer.internal
+                .LiveCorridorRule(listOf(boundary, entry)),
+        ),
         emptyMap(),
     )
     if (!omitHelperAuthority) {
@@ -671,7 +674,10 @@ internal fun assertActualCaptureFreezesInputs(
         resources,
         owners,
         methods,
-        corridors,
+        corridors.map {
+            dev.mazewall.ffi.enforcer.internal
+                .LiveCorridorRule(it)
+        },
         policy,
     )
     owners.clear()
@@ -685,7 +691,7 @@ internal fun assertActualCaptureFreezesInputs(
     )
     kotlin.test.assertEquals(listOf(entry.declaringClass, boundary.declaringClass), captured.owners)
     kotlin.test.assertEquals(listOf(boundary, entry), captured.methods)
-    kotlin.test.assertEquals(listOf(listOf(boundary, entry)), captured.corridors)
+    kotlin.test.assertEquals(listOf(listOf(boundary, entry)), captured.corridorRules.map { it.frames })
     kotlin.test.assertEquals(setOf(dev.mazewall.platform.syscall.Syscall.OPEN), captured.handlers.keys)
     kotlin.test.assertEquals(setOf(dev.mazewall.platform.syscall.Syscall.OPEN), captured.routes)
     kotlin.test.assertEquals(1, calls.get())
@@ -730,7 +736,10 @@ internal fun captureSyntheticStage2(
         resources,
         listOf(entry.declaringClass, boundary.declaringClass),
         listOf(entry, boundary),
-        listOf(listOf(boundary, entry)),
+        listOf(
+            dev.mazewall.ffi.enforcer.internal
+                .LiveCorridorRule(listOf(boundary, entry)),
+        ),
         handlers,
     )
     val authority = TrustedHelperSupport.reviewed(

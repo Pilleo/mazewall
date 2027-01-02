@@ -333,10 +333,18 @@ void JNICALL on_native_method_bind(
     void** new_address) noexcept {
     if (new_address == nullptr || address == nullptr) return;
     if (env == nullptr) {
+        jvmtiPhase phase = JVMTI_PHASE_LIVE;
+        if (jvmti == nullptr || jvmti->GetPhase(&phase) != JVMTI_ERROR_NONE ||
+            (phase != JVMTI_PHASE_PRIMORDIAL && phase != JVMTI_PHASE_START)) {
+            return;
+        }
         Dl_info dl_info{};
-        if (dladdr(address, &dl_info) == 0 || dl_info.dli_sname == nullptr || dl_info.dli_saddr != address) return;
+        if (dladdr(address, &dl_info) == 0 || dl_info.dli_sname == nullptr || dl_info.dli_fname == nullptr ||
+            dl_info.dli_saddr != address) {
+            return;
+        }
         const uint32_t selected = mazewall::live::binding_for_jdk_symbol(dl_info.dli_sname);
-        if (selected != 0u) {
+        if (selected != 0u && mazewall::live::is_primordial_bind_allowed(selected, dl_info.dli_fname)) {
             mazewall::live::jni::BindingUpdate update(nullptr, jvmti, method, nullptr, selected);
             if (update.admitted()) {
                 install_live_proxy(nullptr, selected, address, new_address);

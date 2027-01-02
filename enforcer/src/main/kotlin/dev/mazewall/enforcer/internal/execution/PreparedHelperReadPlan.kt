@@ -236,7 +236,8 @@ internal class PreparedHelperReadPlan private constructor(
             lifetime: HelperSupportLifetime,
             native: NativeEngine,
             ancestry: HelperAncestry,
-        ): PreparedHelperReadPlan = captureInternal(policy, resources, binding, support, lifetime, native, ancestry, null)
+            allowWriteTruncate: Boolean = true,
+        ): PreparedHelperReadPlan = captureInternal(policy, resources, binding, support, lifetime, native, ancestry, null, allowWriteTruncate)
 
         internal fun captureOwned(
             policy: CanonicalPolicyArtifact.Worker,
@@ -247,7 +248,8 @@ internal class PreparedHelperReadPlan private constructor(
             native: NativeEngine,
             ancestry: HelperAncestry,
             owner: HelperSupportCapture,
-        ): PreparedHelperReadPlan = captureInternal(policy, resources, binding, support, lifetime, native, ancestry, owner)
+            allowWriteTruncate: Boolean = true,
+        ): PreparedHelperReadPlan = captureInternal(policy, resources, binding, support, lifetime, native, ancestry, owner, allowWriteTruncate)
 
         private fun captureInternal(
             policy: CanonicalPolicyArtifact.Worker,
@@ -258,6 +260,7 @@ internal class PreparedHelperReadPlan private constructor(
             native: NativeEngine,
             ancestry: HelperAncestry,
             owner: HelperSupportCapture?,
+            allowWriteTruncate: Boolean = true,
         ): PreparedHelperReadPlan {
             require(lifetime == HelperSupportLifetime.NoWriters) { "Helper runtime support needs a controlled no-writer lifetime" }
             require(binding.ownerPid.value > 0 && binding.ownerStartTicks > 0 && binding.domainGeneration > 0)
@@ -278,7 +281,15 @@ internal class PreparedHelperReadPlan private constructor(
                 val writeCapability =
                     writeGrant
                         ?.let { grant ->
-                            listOf(HelperCapability(1 + pins.size, HelperPurpose.ApplicationWrite, observation.observeRoot(grant.path.descriptor), "0".repeat(64)))
+                            listOf(
+                                HelperCapability(
+                                    index = 1 + pins.size,
+                                    purpose = HelperPurpose.ApplicationWrite,
+                                    identity = observation.observeRoot(grant.path.descriptor),
+                                    contentDigest = "0".repeat(64),
+                                    allowWriteTruncate = allowWriteTruncate,
+                                ),
+                            )
                         }.orEmpty()
                 val capabilities =
                     listOf(HelperCapability(0, HelperPurpose.Application, observation.observeRoot(appGrant.path.descriptor), "0".repeat(64))) +

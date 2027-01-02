@@ -10,6 +10,7 @@ import dev.mazewall.enforcer.internal.execution.HelperSupportLifetime
 import dev.mazewall.enforcer.internal.execution.LiveCorridorRuntimeWarmup
 import dev.mazewall.enforcer.internal.execution.ReviewedHelperSupport
 import dev.mazewall.ffi.enforcer.internal.LiveCorridorPlanResolver
+import dev.mazewall.ffi.enforcer.internal.LiveCorridorRule
 import dev.mazewall.ffi.enforcer.internal.LiveEnrollmentSpec
 import dev.mazewall.ffi.enforcer.internal.TrustedHelperSupport
 import dev.mazewall.ffi.enforcer.internal.newCheckedRuntimeOwner
@@ -53,7 +54,7 @@ public class ProtectedLiveOwner internal constructor(
         plan: ReviewedLiveCorridorPlan,
     ): InProcessDomain {
         val resolved = LiveCorridorPlanResolver.resolve(plan, resources.implementationClass)
-        return prepareDomain(runtime, policy, reviewed, limits, resources, resolved.owners, resolved.methods, resolved.corridors, resolved.corridorAccesses)
+        return prepareDomain(runtime, policy, reviewed, limits, resources, resolved.owners, resolved.methods, resolved.corridorRules)
     }
 
     private fun prepareDomain(
@@ -64,8 +65,7 @@ public class ProtectedLiveOwner internal constructor(
         resources: PreparedOperationResources,
         owners: List<Class<*>>,
         methods: List<java.lang.reflect.Executable>,
-        corridors: List<List<java.lang.reflect.Executable>>,
-        corridorAccesses: List<LiveCorridorAccess>,
+        corridorRules: List<LiveCorridorRule>,
     ): InProcessDomain {
         val prepared =
             when (
@@ -77,7 +77,7 @@ public class ProtectedLiveOwner internal constructor(
                         resources,
                         agentArtifact,
                         handle,
-                        LiveEnrollmentSpec(owners, methods, corridors, corridorAccesses),
+                        LiveEnrollmentSpec(owners, methods, corridorRules),
                     )
             ) {
                 is LiveSetup.Ready -> res.value

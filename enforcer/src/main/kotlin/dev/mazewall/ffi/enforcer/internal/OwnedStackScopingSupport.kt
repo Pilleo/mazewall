@@ -6,12 +6,38 @@ import dev.mazewall.enforcer.api.execution.LiveCorridorAccess
 import dev.mazewall.platform.syscall.Arch
 import dev.mazewall.platform.syscall.Syscall
 
+internal data class LiveCorridorRule(
+    val frames: List<java.lang.reflect.Executable>,
+    val access: LiveCorridorAccess = LiveCorridorAccess.READ,
+    val pathPrefixes: List<String> = emptyList(),
+)
+
+internal data class CorridorCapability(
+    val access: LiveCorridorAccess,
+    val pathPrefixes: List<String>,
+)
+
 internal class LiveEnrollmentSpec(
     val owners: List<Class<*>>,
     val methods: List<java.lang.reflect.Executable>,
-    val corridors: List<List<java.lang.reflect.Executable>>,
-    val corridorAccesses: List<LiveCorridorAccess> = corridors.map { LiveCorridorAccess.READ },
-)
+    val corridorRules: List<LiveCorridorRule>,
+) {
+    constructor(
+        owners: List<Class<*>>,
+        methods: List<java.lang.reflect.Executable>,
+        corridors: List<List<java.lang.reflect.Executable>>,
+        corridorAccesses: List<LiveCorridorAccess> = corridors.map { LiveCorridorAccess.READ },
+    ) : this(
+        owners = owners,
+        methods = methods,
+        corridorRules =
+            corridors.zip(corridorAccesses).map { (frames, access) ->
+                LiveCorridorRule(frames = frames, access = access, pathPrefixes = emptyList())
+            },
+    ) {
+        require(corridorAccesses.size == corridors.size) { "corridorAccesses length must match corridors length" }
+    }
+}
 
 internal fun requireSupportedLiveArchitecture(arch: Arch = Arch.current()) {
     if (arch != Arch.AMD64) {

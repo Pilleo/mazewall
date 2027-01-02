@@ -573,3 +573,170 @@ object LiveCorridorWriteParityChild {
         check(!Files.exists(writeRoot.resolve("unenrolled.txt"))) { "unenrolled.txt should not exist" }
     }
 }
+
+object LiveCorridorCapabilityScopeChild {
+    enum class Mode {
+        READ_TEMPLATE_OK,
+        READ_SECRET_DENIED,
+        READ_TEMPLATE_EVIL_DENIED,
+        READ_TRAVERSAL_DENIED,
+        READ_SUPPORT_JAR_DENIED,
+        APPEND_LOG_OK,
+        TRUNC_LOG_DENIED,
+        APPEND_OUTSIDE_PREFIX_DENIED,
+        CHANNEL_TRUNCATE_DENIED,
+    }
+
+    class ScopeOperation(
+        private val mode: Mode,
+        private val readRoot: Path,
+        private val writeRoot: Path,
+        private val supportJar: Path,
+    ) : Callable<String> {
+        override fun call(): String =
+            when (mode) {
+                Mode.READ_TEMPLATE_OK -> readTemplate(readRoot.resolve("templates/ok.txt"))
+                Mode.READ_SECRET_DENIED -> expectDenied { readTemplate(readRoot.resolve("secrets/secret.txt")) }
+                Mode.READ_TEMPLATE_EVIL_DENIED -> expectDenied { readTemplate(readRoot.resolve("templates-evil/x.txt")) }
+                Mode.READ_TRAVERSAL_DENIED -> expectDenied { readTemplate(readRoot.resolve("templates/../secrets/secret.txt")) }
+                Mode.READ_SUPPORT_JAR_DENIED -> expectDenied { readTemplate(supportJar) }
+                Mode.APPEND_LOG_OK -> {
+                    val target = writeRoot.resolve("logs/app.log")
+                    appendLog(target, "a:")
+                    appendLog(target, "b")
+                }
+                Mode.TRUNC_LOG_DENIED -> expectDenied { truncLog(writeRoot.resolve("logs/trunc.log"), "bad") }
+                Mode.APPEND_OUTSIDE_PREFIX_DENIED -> expectDenied { appendLog(writeRoot.resolve("other/bad.log"), "bad") }
+                Mode.CHANNEL_TRUNCATE_DENIED -> expectDenied { appendAndTruncate(writeRoot.resolve("logs/app.log")) }
+            }
+
+        private fun readTemplate(path: Path): String =
+            FileInputStream(path.toFile()).use { input ->
+                String(input.readAllBytes(), StandardCharsets.UTF_8)
+            }
+
+        private fun appendLog(
+            path: Path,
+            content: String,
+        ): String {
+            FileOutputStream(path.toFile(), true).use { output ->
+                output.write(content.toByteArray(StandardCharsets.UTF_8))
+            }
+            return "APPEND_OK"
+        }
+
+        private fun truncLog(
+            path: Path,
+            content: String,
+        ): String {
+            FileOutputStream(path.toFile(), false).use { output ->
+                output.write(content.toByteArray(StandardCharsets.UTF_8))
+            }
+            return "UNEXPECTED_ALLOW"
+        }
+
+        private fun appendAndTruncate(path: Path): String {
+            FileOutputStream(path.toFile(), true).use { output ->
+                output.channel.truncate(0)
+            }
+            return "UNEXPECTED_ALLOW"
+        }
+
+        private fun expectDenied(block: () -> String): String =
+            try {
+                block()
+            } catch (_: IOException) {
+                "DENIED_IO"
+            } catch (_: SecurityException) {
+                "DENIED_IO"
+            }
+    }
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        check(args.size == 4) { "expected <agentPath> <readRoot> <writeRoot> <supportJar>" }
+        val agent = Path.of(args[0]).toRealPath()
+        val readRoot = Path.of(args[1]).toRealPath()
+        val writeRoot = Path.of(args[2]).toRealPath()
+        val supportJar = Path.of(args[3]).toRealPath()
+
+        val supportPaths = LiveCorridorBootstrap.collectRuntimeSupportPaths(agent)
+        val timeout = Duration.ofSeconds(15)
+        val owner = LiveCorridorBootstrap.createProtectedOwner(supportPaths)
+        val runtime = owner.start(timeout, timeout)
+        var retiredCleanly = false
+        try {
+            val opClass = ScopeOperation::class.java
+            val opJar =
+                Path
+                    .of(
+                        opClass.protectionDomain.codeSource.location
+                            .toURI(),
+                    ).toRealPath()
+            val policyBuilder =
+                WorkerPolicyBuilder
+                    .denyList()
+                    .allowFsRead(readRoot)
+                    .allowFsWrite(writeRoot)
+                    .allowFsRead(opJar)
+            supportPaths.forEach { policyBuilder.allowFsRead(it) }
+            val policy = policyBuilder.build()
+            val resources = PreparedOperationResources.resolve(policy, opClass, emptySet())
+            val binding =
+                OperationBinding(
+                    "mode-b-capability-scope",
+                    OperationAdapter.CALLABLE,
+                    resources.implementationSha256,
+                    resources.resourceGeneration,
+                    mapOf("entryPoint" to "call()Ljava/lang/Object;"),
+                )
+            val doc = OperationPolicyDocument(binding, CanonicalPolicyArtifact.worker(policy), emptySet(), emptyMap())
+            val reviewed = ReviewedOperationArtifact.load(doc.toJson(), TrustedPolicyReview("confined-e2e", doc.sha256(), emptySet()), binding)
+            val reviewedPlan = LiveCorridorBootstrap.loadPinnedReviewedPlan(owner)
+            val domain = owner.prepareDomain(runtime, policy, reviewed, DomainLimits(2, 8), resources, reviewedPlan)
+
+            fun runMode(mode: Mode): String {
+                val future = runtime.submit(domain, ScopeOperation(mode, readRoot, writeRoot, supportJar))
+                val value = future.result().toCompletableFuture().get(10, TimeUnit.SECONDS) as String
+                future.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS)
+                return value
+            }
+
+            check(runMode(Mode.READ_TEMPLATE_OK) == "tpl-ok") { "prefixed template read failed" }
+            check(runMode(Mode.APPEND_LOG_OK) == "APPEND_OK") { "prefixed append log failed" }
+            println("CAPABILITY_SCOPE_POSITIVE_OK")
+
+            for (denied in listOf(
+                Mode.READ_SECRET_DENIED,
+                Mode.READ_TEMPLATE_EVIL_DENIED,
+                Mode.READ_TRAVERSAL_DENIED,
+                Mode.READ_SUPPORT_JAR_DENIED,
+                Mode.TRUNC_LOG_DENIED,
+                Mode.APPEND_OUTSIDE_PREFIX_DENIED,
+                Mode.CHANNEL_TRUNCATE_DENIED,
+            )) {
+                val outcome = runMode(denied)
+                check(outcome == "DENIED_IO") { "Expected denial for $denied but got $outcome" }
+            }
+            println("CAPABILITY_SCOPE_NEGATIVE_OK")
+
+            val drain = runtime.drain(timeout)
+            check(drain is DrainReport.Complete) { "drain incomplete: $drain" }
+            val retired = owner.retire(timeout)
+            check(retired is ManagedRuntimeAcquisitionStatus.Complete) { "retire incomplete: $retired" }
+            retiredCleanly = true
+        } finally {
+            if (!retiredCleanly) {
+                try {
+                    runtime.drain(Duration.ofSeconds(5))
+                } finally {
+                    owner.retire(Duration.ofSeconds(5))
+                }
+            }
+        }
+        check(Files.readString(writeRoot.resolve("logs/app.log")) == "a:b") { "logs/app.log content mismatch" }
+        check(!Files.exists(writeRoot.resolve("logs/trunc.log"))) { "logs/trunc.log should not exist" }
+        check(!Files.exists(writeRoot.resolve("other/bad.log"))) { "other/bad.log should not exist" }
+        println("CAPABILITY_SCOPE_OK")
+    }
+}
