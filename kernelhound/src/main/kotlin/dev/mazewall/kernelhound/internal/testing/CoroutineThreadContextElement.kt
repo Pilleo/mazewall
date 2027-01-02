@@ -31,7 +31,7 @@ internal class CoroutineThreadContextElement(
         }
 
     override fun updateThreadContext(context: CoroutineContext): AutoCloseable? {
-        val sid = pinnedScopeId.takeIf { it > 0L } ?: ActiveTaskRegistry.currentScopeId()
+        val sid = pinnedScopeId.takeIf { it > 0L } ?: ActiveTaskRegistry.currentScopeId(useGlobalFallback = false)
         return if (sid > 0L) ActiveTaskRegistry.enterTask(sid) else null
     }
 

@@ -7,6 +7,7 @@ import dev.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import dev.mazewall.enforcer.api.UnsupportedPlatformException
 import dev.mazewall.ffi.NativeConstants
 import dev.mazewall.kernelhound.api.OnUnsupportedPlatform
+import dev.mazewall.kernelhound.internal.scoped.JfrSocketWriteRecorder
 import dev.mazewall.platform.engine.LinuxNative
 import dev.mazewall.platform.engine.NativeEngine
 import dev.mazewall.platform.fd.FdOwnership
@@ -149,7 +150,7 @@ internal object TestProfilerRuntime {
     @Volatile
     private var cachedListenerFailure: String? = null
 
-    fun isSupported(): Boolean = cachedListenerFailure == null && probeCurrentSupport() is SupportProbeResult.Supported
+    fun isSupported(): Boolean = !lifecycleGate.isShutdown() && cachedListenerFailure == null && probeCurrentSupport() is SupportProbeResult.Supported
 
     fun checkPlatformGate(policy: OnUnsupportedPlatform): Boolean {
         val listenerFailure = cachedListenerFailure
@@ -353,10 +354,11 @@ internal object TestProfilerRuntime {
     internal fun daemonPidOrNull(): Int? = sessionRef.get()?.daemonPidOrNull()
 
     internal fun shutdownIfStarted(): Boolean =
-        when (val attempt = sessionStarter.beginShutdownIfStarted()) {
+        when (val attempt = sessionStarter.beginShutdownIfStarted(onlyIfStarted = true)) {
             SingleFlightSessionStarter.ShutdownAttempt.NotStarted -> false
+            SingleFlightSessionStarter.ShutdownAttempt.AlreadyHandled -> true
             is SingleFlightSessionStarter.ShutdownAttempt.Started -> {
-                finishShutdown(attempt.session)
+                finishShutdown(attempt)
                 true
             }
         }
@@ -396,19 +398,26 @@ internal object TestProfilerRuntime {
     }
 
     fun shutdown() {
-        when (val attempt = sessionStarter.beginShutdownIfStarted()) {
+        when (val attempt = sessionStarter.beginShutdownIfStarted(onlyIfStarted = false)) {
             SingleFlightSessionStarter.ShutdownAttempt.NotStarted -> lifecycleGate.markShutdown(hadSession = false)
-            is SingleFlightSessionStarter.ShutdownAttempt.Started -> finishShutdown(attempt.session)
+            SingleFlightSessionStarter.ShutdownAttempt.AlreadyHandled -> Unit
+            is SingleFlightSessionStarter.ShutdownAttempt.Started -> finishShutdown(attempt)
         }
     }
 
-    private fun finishShutdown(session: RuntimeSession?) {
+    private fun finishShutdown(attempt: SingleFlightSessionStarter.ShutdownAttempt.Started<RuntimeSession>) {
         val retirement = ResourceRetirement()
-        retirement.attempt { shutdownHookHandle.markClosedAndUninstall() }
-        if (session != null) {
-            retirement.attempt { session.enterPassThroughAndStop() }
+        try {
+            retirement.attempt { sessionStarter.awaitInFlightStartupQuietly(attempt.inFlightStartup) }
+            retirement.attempt { shutdownHookHandle.markClosedAndUninstall() }
+            if (attempt.session != null) {
+                retirement.attempt { attempt.session.enterPassThroughAndStop() }
+            }
+            retirement.attempt { LiveStackCorrelator.stopSamplerForShutdown() }
+            retirement.attempt { JfrSocketWriteRecorder.retire() }
+        } finally {
+            sessionStarter.completeShutdown(attempt)
         }
-        retirement.attempt { LiveStackCorrelator.stopSamplerForShutdown() }
         retirement.finish()
     }
 

@@ -10,6 +10,7 @@ import dev.mazewall.ffi.memory.writeInt
 import dev.mazewall.ffi.memory.writeIntRelease
 import dev.mazewall.ffi.memory.writeLongRelease
 import dev.mazewall.kernelhound.internal.testing.TestProfilerBpfFilter
+import dev.mazewall.kernelhound.internal.testing.TsyncPreStep1Phase
 import dev.mazewall.kernelhound.internal.testing.TwoStepTsyncInstaller
 import dev.mazewall.platform.engine.LinuxNative
 import dev.mazewall.platform.engine.NativeEngine
@@ -380,17 +381,17 @@ class TwoStepTsyncInstallerTest {
     @Test
     fun `PreStep1Phase FSM rejects snapshot before prewarm and duplicate markPrewarmDone`() {
         val state = TwoStepTsyncInstaller.TsyncHandshakeState()
-        assertEquals(TwoStepTsyncInstaller.PreStep1Phase.Prewarming, state.phase)
+        assertEquals(TsyncPreStep1Phase.Prewarming, state.phase)
 
         val snapEx = assertThrows<IllegalStateException> { state.markSnapshotTaken() }
         assertTrue(snapEx.message!!.contains("before prewarm"), snapEx.message)
 
         state.markPrewarmDone()
-        assertEquals(TwoStepTsyncInstaller.PreStep1Phase.PrewarmDone, state.phase)
+        assertEquals(TsyncPreStep1Phase.PrewarmDone, state.phase)
         assertThrows<IllegalStateException> { state.markPrewarmDone() }
 
         state.markSnapshotTaken()
-        assertEquals(TwoStepTsyncInstaller.PreStep1Phase.SnapshotTaken, state.phase)
+        assertEquals(TsyncPreStep1Phase.SnapshotTaken, state.phase)
         assertThrows<IllegalStateException> { state.markSnapshotTaken() }
     }
 
@@ -399,10 +400,10 @@ class TwoStepTsyncInstallerTest {
         val aborted = TwoStepTsyncInstaller.TsyncHandshakeState()
         assertTrue(aborted.transitionCommand(TwoStepTsyncInstaller.HandshakeCommand.ABORT))
         assertEquals(TwoStepTsyncInstaller.HandshakeCommand.ABORT, aborted.command)
-        assertEquals(TwoStepTsyncInstaller.PreStep1Phase.Aborted, aborted.phase)
+        assertEquals(TsyncPreStep1Phase.Aborted, aborted.phase)
         aborted.markPrewarmDone()
         aborted.markSnapshotTaken()
-        assertEquals(TwoStepTsyncInstaller.PreStep1Phase.Aborted, aborted.phase)
+        assertEquals(TsyncPreStep1Phase.Aborted, aborted.phase)
         assertThrows<IllegalStateException> {
             aborted.transitionCommand(TwoStepTsyncInstaller.HandshakeCommand.PROCEED)
         }
@@ -414,7 +415,7 @@ class TwoStepTsyncInstallerTest {
         assertEquals(TwoStepTsyncInstaller.HandshakeCommand.PROCEED, proceeded.command)
         assertTrue(!proceeded.transitionCommand(TwoStepTsyncInstaller.HandshakeCommand.ABORT))
         assertEquals(TwoStepTsyncInstaller.HandshakeCommand.PROCEED, proceeded.command)
-        assertEquals(TwoStepTsyncInstaller.PreStep1Phase.SnapshotTaken, proceeded.phase)
+        assertEquals(TsyncPreStep1Phase.SnapshotTaken, proceeded.phase)
         assertThrows<IllegalArgumentException> {
             proceeded.transitionCommand(TwoStepTsyncInstaller.HandshakeCommand.WAIT)
         }
@@ -476,8 +477,8 @@ class TwoStepTsyncInstallerTest {
 
     private fun awaitSnapshotOrAbort(handshake: TwoStepTsyncInstaller.TsyncHandshakeState) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2L)
-        while (handshake.phase != TwoStepTsyncInstaller.PreStep1Phase.SnapshotTaken &&
-            handshake.phase != TwoStepTsyncInstaller.PreStep1Phase.Aborted &&
+        while (handshake.phase != TsyncPreStep1Phase.SnapshotTaken &&
+            handshake.phase != TsyncPreStep1Phase.Aborted &&
             handshake.command == TwoStepTsyncInstaller.HandshakeCommand.WAIT &&
             System.nanoTime() < deadline
         ) {

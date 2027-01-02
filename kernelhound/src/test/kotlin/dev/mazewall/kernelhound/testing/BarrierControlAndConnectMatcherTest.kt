@@ -307,16 +307,20 @@ class BarrierControlAndConnectMatcherTest {
         assertTrue(partialCoord.control().isReleased)
         assertTrue(partialReleased.any { 351L in it })
 
-        // Watchdog timeout while in ArrivedHeld releases held notifications and transitions to Released.
+        // Watchdog timeout while in ArrivedHeld releases held notifications and transitions to WatchdogReleased.
         val heldTimeoutCoord = SyscallBarrierCoordinator(barrier, sink, manualRelease = true)
         assertTrue(heldTimeoutCoord.onCandidateMatched(401L, observedTls = false))
         heldTimeoutCoord.onCommit(401L, valid = true)
         heldTimeoutCoord.onTimeout()
         assertTrue(heldTimeoutCoord.control().isReleased)
-        assertNull(heldTimeoutCoord.timeoutExceptionOrNull())
+        assertTrue(heldTimeoutCoord.timeoutExceptionOrNull()?.timedOut == true)
         assertTrue(released.any { 401L in it })
-        // awaitParties() after release() returns immediately with committed arrivals snapshot.
-        assertTrue(heldTimeoutCoord.control().awaitParties().isEmpty())
+        // awaitParties() after watchdog release surfaces BarrierTimeoutException(timedOut = true).
+        val heldTimeoutEx =
+            assertThrows<BarrierTimeoutException> {
+                heldTimeoutCoord.control().awaitParties()
+            }
+        assertTrue(heldTimeoutEx.timedOut)
 
         // Watchdog timeout while Waiting wakes awaitParties with BarrierTimeoutException(timedOut = true).
         val waitTimeoutCoord = SyscallBarrierCoordinator(barrier, sink, manualRelease = true)

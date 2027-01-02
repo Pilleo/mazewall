@@ -200,19 +200,14 @@ internal class TestSupervisorDaemonMode(
         }
     }
 
+    context(arena: NativeArena)
     private fun forwardForInspection(
         ctx: LoopContext,
         id: Long,
         pid: Int,
         nr: Int,
     ) {
-        val preRead =
-            NativeArena.ofConfined().use { callArena ->
-                with(callArena) {
-                    UserNotifValidation.validatePreRead(native.raw, ctx.listenerFd, id)
-                }
-            }
-                ?: return
+        val preRead = UserNotifValidation.validatePreRead(native.raw, ctx.listenerFd, id) ?: return
         val args =
             LongArray(TestSupervisorProtocol.SYSCALL_ARGS_COUNT) { idx ->
                 ctx.buffers.notifBuf.readLong(Layouts.SECCOMP_NOTIF_ARGS_OFFSET + idx * Long.SIZE_BYTES)
@@ -220,8 +215,7 @@ internal class TestSupervisorDaemonMode(
         val isFutex = nr == futexNr || nr == futexWaitvNr
         val timeoutNanos = if (isFutex) FUTEX_IN_FLIGHT_MAX_NANOS else IN_FLIGHT_MAX_NANOS
         ctx.ledger.markInFlight(id, pid, nr, preRead, clockNanos() + timeoutNanos, failClosedOnExpiry = !isFutex)
-        ctx.io.enqueue(TestSupervisorProtocol.encodeEvent(SupervisorEvent.Notification(id, pid, nr, args)))
-        flushWrites(ctx)
+        enqueueAndFlush(ctx, TestSupervisorProtocol.encodeEvent(SupervisorEvent.Notification(id, pid, nr, args)))
     }
 
     context(arena: NativeArena)
@@ -279,6 +273,7 @@ internal class TestSupervisorDaemonMode(
         }
     }
 
+    context(arena: NativeArena)
     private fun commitDecision(
         ctx: LoopContext,
         command: SupervisorCommand.ValidateAndCommit,
@@ -289,43 +284,39 @@ internal class TestSupervisorDaemonMode(
             return
         }
         val entry = ctx.ledger.getInFlight(command.notifId)
-        val postRead =
-            entry?.let { inFlight ->
-                NativeArena.ofConfined().use { callArena ->
-                    with(callArena) {
-                        UserNotifValidation.validatePostRead(native.raw, ctx.listenerFd, inFlight.preRead)
-                    }
-                }
+        val postRead = entry?.let { inFlight -> UserNotifValidation.validatePostRead(native.raw, ctx.listenerFd, inFlight.preRead) }
+        val ok =
+            if (postRead == null) {
+                val _ = ctx.ledger.remove(command.notifId)
+                false
+            } else {
+                applyValidatedCommit(ctx, command)
             }
-        if (postRead == null) {
-            val _ = ctx.ledger.remove(command.notifId)
-            ctx.io.enqueue(TestSupervisorProtocol.encodeEvent(SupervisorEvent.CommitStale(command.notifId)))
-            flushWrites(ctx)
-            return
-        }
+        val event = if (ok) SupervisorEvent.CommitOk(command.notifId) else SupervisorEvent.CommitStale(command.notifId)
+        enqueueAndFlush(ctx, TestSupervisorProtocol.encodeEvent(event))
+    }
+
+    private fun applyValidatedCommit(
+        ctx: LoopContext,
+        command: SupervisorCommand.ValidateAndCommit,
+    ): Boolean =
         when (command.decision) {
             CommitDecision.HOLD_BARRIER -> {
                 val timeoutMs = command.timeoutMs.coerceIn(MIN_BARRIER_MS, MAX_BARRIER_MS)
                 val deadline = clockNanos() + TimeUnit.MILLISECONDS.toNanos(timeoutMs.toLong())
-                ctx.ledger.holdBarrier(command.notifId, deadline)
+                ctx.ledger.holdBarrier(command.notifId, deadline) == SupervisorHoldBarrierOutcome.Held
             }
             CommitDecision.CONTINUE -> {
                 val _ = ctx.ledger.remove(command.notifId)
                 sendContinue(ctx, command.notifId)
+                true
             }
             CommitDecision.FAIL_ERRNO -> {
                 val _ = ctx.ledger.remove(command.notifId)
-                if (!sendFailErrno(ctx, command.notifId, command.timeoutMs)) {
-                    ctx.io.enqueue(TestSupervisorProtocol.encodeEvent(SupervisorEvent.CommitStale(command.notifId)))
-                    flushWrites(ctx)
-                    return
-                }
+                sendFailErrno(ctx, command.notifId, command.timeoutMs)
             }
             CommitDecision.CONTINUE_NO_ACK -> error("unreachable")
         }
-        ctx.io.enqueue(TestSupervisorProtocol.encodeEvent(SupervisorEvent.CommitOk(command.notifId)))
-        flushWrites(ctx)
-    }
 
     private fun sendFailErrno(
         ctx: LoopContext,
@@ -368,8 +359,17 @@ internal class TestSupervisorDaemonMode(
         command: SupervisorCommand.QueryFutex,
     ) {
         val counts = ctx.ledger.snapshotFutex(command.tids)
-        ctx.io.enqueue(TestSupervisorProtocol.encodeEvent(SupervisorEvent.FutexCounts(command.requestId, counts)))
-        flushWrites(ctx)
+        enqueueAndFlush(ctx, TestSupervisorProtocol.encodeEvent(SupervisorEvent.FutexCounts(command.requestId, counts)))
+    }
+
+    private fun enqueueAndFlush(
+        ctx: LoopContext,
+        frame: ByteArray,
+    ) {
+        when (ctx.io.enqueue(frame)) {
+            SupervisorEnqueueOutcome.Enqueued -> flushWrites(ctx)
+            SupervisorEnqueueOutcome.RejectedSocketClosed -> Unit
+        }
     }
 
     private fun flushWrites(ctx: LoopContext) {
@@ -418,10 +418,14 @@ internal class TestSupervisorDaemonMode(
         releaseAll(ctx, expired.silentInFlight)
         releaseAll(ctx, expired.heldBarriers)
         if (expired.failClosedInFlight.isNotEmpty() && ctx.io.socketOpen) {
+            var anyEnqueued = false
             for (item in expired.failClosedInFlight) {
-                ctx.io.enqueue(TestSupervisorProtocol.encodeEvent(SupervisorEvent.InspectionExpired(item.notifId, item.pid, item.nr)))
+                when (ctx.io.enqueue(TestSupervisorProtocol.encodeEvent(SupervisorEvent.InspectionExpired(item.notifId, item.pid, item.nr)))) {
+                    SupervisorEnqueueOutcome.Enqueued -> anyEnqueued = true
+                    SupervisorEnqueueOutcome.RejectedSocketClosed -> Unit
+                }
             }
-            flushWrites(ctx)
+            if (anyEnqueued) flushWrites(ctx)
         }
     }
 
@@ -486,23 +490,21 @@ internal class TestSupervisorDaemonMode(
     ): Boolean = pfds.readShort(slot * Layouts.POLLFD_SIZE + Layouts.POLLFD_REVENTS_OFFSET).toInt() != 0
 
     private class ModeConfig {
-        var ruleMask: Int = 0
-        var forwardFutex: Boolean = false
-        var passThrough: Boolean = false
+        private var phase: SupervisorReactorPhase = SupervisorReactorMachine.initialPhase()
+
+        val ruleMask: Int get() = SupervisorReactorMachine.ruleMaskOf(phase)
+        val forwardFutex: Boolean get() = SupervisorReactorMachine.forwardFutexOf(phase)
+        val passThrough: Boolean get() = SupervisorReactorMachine.isPassThrough(phase)
 
         fun update(
             mask: Int,
             forward: Boolean,
         ) {
-            if (passThrough) return
-            ruleMask = mask
-            forwardFutex = forward
+            phase = SupervisorReactorMachine.onSetMode(phase, mask, forward)
         }
 
         fun enterPassThrough() {
-            ruleMask = 0
-            forwardFutex = false
-            passThrough = true
+            phase = SupervisorReactorMachine.onEnterPassThrough(phase)
         }
     }
 
@@ -574,9 +576,12 @@ internal class TestSupervisorDaemonMode(
         fun holdBarrier(
             id: Long,
             deadlineNanos: Long,
-        ) {
-            inFlight.remove(id)
-            heldBarriers[id] = deadlineNanos
+        ): SupervisorHoldBarrierOutcome {
+            val outcome = SupervisorReactorMachine.evaluateHoldBarrier(inFlight.remove(id) != null)
+            if (outcome == SupervisorHoldBarrierOutcome.Held) {
+                heldBarriers[id] = deadlineNanos
+            }
+            return outcome
         }
 
         fun remove(id: Long): Boolean {
@@ -646,10 +651,22 @@ internal class TestSupervisorDaemonMode(
         private val writeQueue = ArrayDeque<ByteArray>()
         var headOffset: Int = 0
         var socketOpen: Boolean = true
+        var droppedOutboundFrames: Long = 0L
 
-        fun enqueue(frame: ByteArray) {
-            if (socketOpen) writeQueue.addLast(frame)
-        }
+        fun enqueue(frame: ByteArray): SupervisorEnqueueOutcome =
+            when (val outcome = SupervisorReactorMachine.evaluateEnqueue(socketOpen)) {
+                SupervisorEnqueueOutcome.Enqueued -> {
+                    writeQueue.addLast(frame)
+                    outcome
+                }
+                SupervisorEnqueueOutcome.RejectedSocketClosed -> {
+                    droppedOutboundFrames++
+                    if (droppedOutboundFrames == 1L) {
+                        System.err.println("[TEST-SUPERVISOR] outbound frame dropped because client socket is closed")
+                    }
+                    outcome
+                }
+            }
 
         fun hasPendingWrites(): Boolean = writeQueue.isNotEmpty()
 

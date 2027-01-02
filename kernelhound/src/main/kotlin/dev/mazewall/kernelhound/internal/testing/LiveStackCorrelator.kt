@@ -32,6 +32,7 @@ internal object LiveStackCorrelator {
     private const val DEFAULT_CAPTURE_TIMEOUT_MS = 50L
     private const val SAMPLE_QUEUE_CAPACITY = 256
     private const val SAMPLER_THREAD_NAME = "mazewall-test-stack-sampler"
+    private const val INSPECTOR_THREAD_NAME = "mazewall-test-inspector"
     private const val CARRIER_MARKER = "/runnable@"
     private const val MAX_CARRIER_STOP_CHARS = " ,"
     private val queue = ArrayBlockingQueue<SampleRequest>(SAMPLE_QUEUE_CAPACITY)
@@ -125,24 +126,19 @@ internal object LiveStackCorrelator {
     ): List<StackTraceElement> {
         if (target == null) return emptyList()
         val req = SampleRequest(target, CompletableFuture())
+        val isInspector = Thread.currentThread().name == INSPECTOR_THREAD_NAME
         val outcome =
             synchronized(lifecycleLock) {
-                when (val current = state) {
-                    is SamplerState.ShuttingDown -> EnqueueOutcome.DROP
-                    SamplerState.Idle -> EnqueueOutcome.FALLBACK_DIRECT
-                    is SamplerState.Starting -> EnqueueOutcome.FALLBACK_DIRECT
-                    is SamplerState.Running ->
-                        when {
-                            !current.thread.isAlive || current.tid <= 0 -> EnqueueOutcome.FALLBACK_DIRECT
-                            queue.offer(req) -> EnqueueOutcome.QUEUED
-                            else -> EnqueueOutcome.DROP
-                        }
-                }
+                SamplerLifecycleMachine.decideEnqueue(
+                    current = state,
+                    isInspectorThread = isInspector,
+                    offer = { queue.offer(req) },
+                )
             }
         return when (outcome) {
-            EnqueueOutcome.FALLBACK_DIRECT -> target.stackTrace.toList()
-            EnqueueOutcome.DROP -> emptyList()
-            EnqueueOutcome.QUEUED -> awaitSampleResult(queue, req, timeoutMs)
+            SamplerEnqueueOutcome.FALLBACK_DIRECT -> target.stackTrace.toList()
+            SamplerEnqueueOutcome.DROP -> emptyList()
+            SamplerEnqueueOutcome.QUEUED -> awaitSampleResult(queue, req, timeoutMs)
         }
     }
 
@@ -321,54 +317,27 @@ internal object LiveStackCorrelator {
     }
 
     fun stopSamplerForShutdown() {
-        val toJoin: Thread?
-        val inFlightFuture: CompletableFuture<Int>?
-        val drained: List<SampleRequest>
-        val shutdownToken: SamplerState.ShuttingDown
-        var existingShutdown: CompletableFuture<Unit>? = null
-        synchronized(lifecycleLock) {
-            val current = state
-            if (current is SamplerState.ShuttingDown) {
-                existingShutdown = current.done
-                toJoin = null
-                inFlightFuture = null
-                shutdownToken = current
-                drained = emptyList()
-            } else {
-                toJoin = (current as? SamplerState.Starting)?.thread ?: (current as? SamplerState.Running)?.thread
-                inFlightFuture = (current as? SamplerState.Starting)?.ready
-                shutdownToken = SamplerState.ShuttingDown()
-                state = shutdownToken
-                drained = drainQueueLocked(queue)
-            }
-        }
-        if (existingShutdown != null) {
-            awaitShutdownQuietly(existingShutdown)
+        val plan =
+            synchronized(lifecycleLock) {
+                SamplerLifecycleMachine.beginShutdownLocked(state, queue, bypassedHousekeepingTids, ::drainQueueLocked) { state = it }
+            } ?: return
+        plan.existingShutdown?.let {
+            awaitShutdownQuietly(it)
             return
         }
-        inFlightFuture?.cancel(false)
-        cancelRequests(drained)
-        try {
-            if (toJoin != null) {
-                toJoin.interrupt()
-                try {
-                    toJoin.join(SAMPLER_JOIN_TIMEOUT_MS)
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                }
+        plan.inFlightFuture?.cancel(false)
+        cancelRequests(plan.drained)
+        val joinTimedOut = interruptAndJoinSampler(plan.toJoin)
+        val trailing: List<SampleRequest>
+        synchronized(lifecycleLock) {
+            trailing = drainQueueLocked(queue)
+            bypassedHousekeepingTids.clear()
+            if (state === plan.shutdownToken) {
+                state = if (joinTimedOut && plan.toJoin != null) SamplerState.ShuttingDownStuck(plan.toJoin) else SamplerState.Idle
             }
-        } finally {
-            val trailing: List<SampleRequest>
-            synchronized(lifecycleLock) {
-                trailing = drainQueueLocked(queue)
-                bypassedHousekeepingTids.clear()
-                if (state === shutdownToken) {
-                    state = SamplerState.Idle
-                }
-            }
-            cancelRequests(trailing)
-            shutdownToken.done.complete(Unit)
         }
+        cancelRequests(trailing)
+        plan.shutdownToken?.done?.complete(Unit)
     }
 
     private fun startSamplerInternal(
@@ -379,6 +348,13 @@ internal object LiveStackCorrelator {
             synchronized(lifecycleLock) {
                 when (val current = state) {
                     is SamplerState.ShuttingDown -> error("LiveStackCorrelator sampler is shutting down")
+                    is SamplerState.ShuttingDownStuck -> {
+                        if (current.thread.isAlive) {
+                            error("LiveStackCorrelator sampler thread '${current.thread.name}' is still exiting")
+                        } else {
+                            spawnSamplerLocked(tidProvider, onBeforeTake)
+                        }
+                    }
                     is SamplerState.Running ->
                         if (current.thread.isAlive && current.tid > 0) {
                             return current.tid
@@ -429,6 +405,7 @@ internal object LiveStackCorrelator {
             clearFailedAttempt(readyToAwait, interruptThread = true)
             throw t
         } catch (t: InterruptedException) {
+            clearFailedAttempt(readyToAwait, interruptThread = true)
             Thread.currentThread().interrupt()
             throw t
         } catch (t: ExecutionException) {
@@ -520,6 +497,7 @@ internal object LiveStackCorrelator {
                 when (val cur = state) {
                     is SamplerState.Starting -> cur.thread
                     is SamplerState.Running -> cur.thread
+                    is SamplerState.ShuttingDownStuck -> cur.thread
                     SamplerState.Idle, is SamplerState.ShuttingDown -> null
                 }
             if (owner === current) {
@@ -529,6 +507,17 @@ internal object LiveStackCorrelator {
                 emptyList()
             }
         }
+}
+
+private fun interruptAndJoinSampler(toJoin: Thread?): Boolean {
+    if (toJoin == null) return false
+    toJoin.interrupt()
+    try {
+        toJoin.join(SAMPLER_JOIN_TIMEOUT_MS)
+    } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+    }
+    return toJoin.isAlive
 }
 
 private fun awaitShutdownQuietly(done: CompletableFuture<Unit>) {
@@ -593,31 +582,6 @@ private fun drainSamplerQueue(
         if (!req.result.isDone) req.result.complete(req.target.stackTrace.toList())
     }
 }
-
-private sealed interface SamplerState {
-    data object Idle : SamplerState
-
-    class ShuttingDown(
-        val done: CompletableFuture<Unit> = CompletableFuture(),
-    ) : SamplerState
-
-    class Starting(
-        val thread: Thread,
-        val ready: CompletableFuture<Int>,
-    ) : SamplerState
-
-    class Running(
-        val thread: Thread,
-        val tid: Int,
-    ) : SamplerState
-}
-
-private enum class EnqueueOutcome { FALLBACK_DIRECT, QUEUED, DROP }
-
-private class SampleRequest(
-    val target: Thread,
-    val result: CompletableFuture<List<StackTraceElement>>,
-)
 
 private fun readRawTaskComm(tid: Int): String? {
     if (tid <= 0 || !TestSupervisorLauncher.isLinuxOs()) return null

@@ -98,7 +98,7 @@ internal class RuntimeSession(
     }
 
     fun enterPassThroughAndStop() {
-        stopped.set(true)
+        if (!stopped.compareAndSet(false, true)) return
         var inspectorStopped = false
         val retirement = ResourceRetirement()
         retirement.attempt { shutdownHookHandle.uninstall(shutdownHook) }

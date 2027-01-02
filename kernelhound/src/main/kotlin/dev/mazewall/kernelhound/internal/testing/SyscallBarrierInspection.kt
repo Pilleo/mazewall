@@ -151,6 +151,8 @@ internal object SyscallBarrierInspection {
         }
     }
 
+    // SUPPRESSION-RATIONALE: [cleanup-safety] Preserve primary block failure while folding inspection timeout diagnostics.
+    @Suppress("TooGenericExceptionCaught")
     internal fun <T> executeWithRunner(
         coordinator: SyscallBarrierCoordinator,
         watchdogTimeoutMs: Long,
@@ -162,18 +164,25 @@ internal object SyscallBarrierInspection {
         try {
             onBeforeHandler()
             val value =
-                withHandler {
-                    val watchdogDone = CountDownLatch(1)
-                    val watchdog = startWatchdog(watchdogTimeoutMs, watchdogDone, coordinator)
-                    try {
-                        block()
-                    } finally {
-                        watchdogDone.countDown()
-                        joinQuietly(watchdog, WATCHDOG_JOIN_MS)
+                try {
+                    withHandler {
+                        val watchdogDone = CountDownLatch(1)
+                        val watchdog = startWatchdog(watchdogTimeoutMs, watchdogDone, coordinator)
+                        try {
+                            block()
+                        } finally {
+                            watchdogDone.countDown()
+                            joinQuietly(watchdog, WATCHDOG_JOIN_MS)
+                        }
                     }
+                } catch (t: Throwable) {
+                    coordinator.inspectionTimeoutExceptionOrNull()?.let { timeoutErr ->
+                        if (timeoutErr !== t) t.addSuppressed(timeoutErr)
+                    }
+                    throw t
                 }
-            coordinator.inspectionTimeoutExceptionOrNull()?.let { throw it }
-            coordinator.timeoutExceptionOrNull()?.let { throw it }
+            val failure = coordinator.inspectionTimeoutExceptionOrNull() ?: coordinator.timeoutExceptionOrNull()
+            if (failure != null) throw failure
             return value
         } finally {
             coordinator.drainAllRemaining()

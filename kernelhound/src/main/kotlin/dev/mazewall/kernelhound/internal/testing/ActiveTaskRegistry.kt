@@ -8,6 +8,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 // @ref: docs/architecture/proposal-testing-profiler.md
 
@@ -100,7 +101,7 @@ internal object ActiveTaskRegistry {
         val closed = AtomicBoolean(false)
         return ScopeRegistration(scopeId) {
             if (closed.compareAndSet(false, true)) {
-                state.active = false
+                state.markClosing()
                 ownerToken.close()
                 synchronized(scopeStackLock) {
                     activeScopeStack.removeLastOccurrence(scopeId)
@@ -141,9 +142,9 @@ internal object ActiveTaskRegistry {
                 )
         }
 
-    fun currentScopeId(): Long = currentThreadEnclosingScopeId() ?: latestActiveScopeId()
+    fun currentScopeId(useGlobalFallback: Boolean = true): Long = currentThreadEnclosingScopeId() ?: if (useGlobalFallback) latestActiveScopeId() else NO_SCOPE_ID
 
-    internal fun isScopeActive(scopeId: Long): Boolean = scopes[scopeId]?.active == true
+    internal fun isScopeActive(scopeId: Long): Boolean = scopes[scopeId]?.isActive == true
 
     fun isWithinScope(
         candidateScopeId: Long,
@@ -176,7 +177,7 @@ internal object ActiveTaskRegistry {
     ): Boolean =
         logicalThreadId > 0L &&
             (
-                scopes[scopeId]?.let { it.active && it.openerLogicalThreadId == logicalThreadId } == true ||
+                scopes[scopeId]?.let { it.isActive && it.openerLogicalThreadId == logicalThreadId } == true ||
                     virtualBindings[logicalThreadId]?.anyUnclosedInScope(scopeId, ::isWithinScope) == true ||
                     platformBindings.values.any { entry ->
                         entry.binding.logicalThreadId == logicalThreadId && entry.anyUnclosedInScope(scopeId, ::isWithinScope)
@@ -187,9 +188,8 @@ internal object ActiveTaskRegistry {
         synchronized(scopeStackLock) {
             activeScopeStack.removeLastOccurrence(scopeId)
             val state = scopes[scopeId] ?: return
-            state.active = false
-            state.closed = true
-            if (!hasLiveAncestor(scopes, state.parentScopeId, { it.closed }, { it.parentScopeId })) {
+            state.markClosed()
+            if (!hasLiveAncestor(scopes, state.parentScopeId, { it.isClosed }, { it.parentScopeId })) {
                 var top = scopeId
                 while (true) {
                     val parentId = scopes[top]?.parentScopeId ?: NO_SCOPE_ID
@@ -394,7 +394,7 @@ internal object ActiveTaskRegistry {
                 iter.remove()
             }
         }
-        val removed = state.closed && state.childScopeIds.isEmpty()
+        val removed = state.isClosed && state.childScopeIds.isEmpty()
         if (removed) {
             scopes.remove(rootId)
         }
@@ -776,12 +776,17 @@ internal object ActiveTaskRegistry {
         val affiliatedThreads: MutableSet<Long> = ConcurrentHashMap.newKeySet()
         val affiliatedPlatformTids: MutableSet<Int> = ConcurrentHashMap.newKeySet()
         val childScopeIds: MutableSet<Long> = ConcurrentHashMap.newKeySet()
+        private val lifecycle = AtomicReference<ScopeLifecycle>(ScopeLifecycle.Active)
+        val isActive: Boolean get() = lifecycle.get() is ScopeLifecycle.Active
+        val isClosed: Boolean get() = lifecycle.get() is ScopeLifecycle.Closed
 
-        @Volatile
-        var active: Boolean = true
+        fun markClosing() {
+            lifecycle.compareAndSet(ScopeLifecycle.Active, ScopeLifecycle.Closing)
+        }
 
-        @Volatile
-        var closed: Boolean = false
+        fun markClosed() {
+            lifecycle.set(ScopeLifecycle.Closed)
+        }
     }
 }
 

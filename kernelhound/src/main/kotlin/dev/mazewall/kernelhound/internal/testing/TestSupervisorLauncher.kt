@@ -278,8 +278,8 @@ internal object TestSupervisorLauncher {
             action = {
                 val spec = buildChildSpec(listOf(TestSupervisorDaemonMain.FD3_FLAG))
                 val request = buildLaunchRequest(JvmChildProcess.commandLine(spec), childSock)
-                childTransferred = true
                 val result = PreExecLandlockLauncher.start(request)
+                childTransferred = true
                 launchResult = result
                 val pump = startStdoutPump(result.process, diagLock, diagLines)
                 registerShutdownHook(shutdownHook)

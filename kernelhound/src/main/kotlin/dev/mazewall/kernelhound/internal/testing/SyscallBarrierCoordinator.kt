@@ -68,27 +68,28 @@ internal class SyscallBarrierCoordinator(
     private val startNanos: Long = System.nanoTime()
     private val pendingCandidates = HashMap<Long, PendingBarrierArrival?>()
     private val heldIds = ArrayList<Long>()
-    private var phase: BarrierPhase = BarrierPhase.Waiting
+    private var phase: BarrierPhaseState = BarrierPhaseState.Waiting
     private var telemetry: BarrierTelemetry = BarrierTelemetry()
     private val controlHandle: BarrierControl = ControlHandle()
 
     fun control(): BarrierControl = controlHandle
 
     fun prewarmPhaseTypes() {
-        val _ = BarrierPhase.ArrivedHeld(emptyList())
-        val _ = BarrierPhase.TimedOut(0, 0L, BarrierTelemetry())
+        val _ = BarrierPhaseState.ArrivedHeld(emptyList())
+        val _ = BarrierPhaseState.TimedOut(0, 0L, BarrierTelemetry())
+        val _ = BarrierPhaseState.WatchdogReleased(0, 0L, BarrierTelemetry())
     }
 
     fun recordCandidateSyscall() {
         lock.withLock {
-            if (phase !is BarrierPhase.Waiting) return
+            if (!SyscallBarrierMachine.isWaiting(phase)) return
             telemetry = telemetry.copy(observedCandidateSyscalls = telemetry.observedCandidateSyscalls + 1)
         }
     }
 
     fun recordIoUringSubmission() {
         lock.withLock {
-            if (phase !is BarrierPhase.Waiting) return
+            if (!SyscallBarrierMachine.isWaiting(phase)) return
             telemetry = telemetry.copy(ioUringSubmissionsObserved = telemetry.ioUringSubmissionsObserved + 1)
         }
     }
@@ -105,7 +106,7 @@ internal class SyscallBarrierCoordinator(
         origin: String?,
     ) {
         lock.withLock {
-            if (phase !is BarrierPhase.Waiting) return
+            if (!SyscallBarrierMachine.isWaiting(phase)) return
             telemetry =
                 telemetry.copy(
                     nonMatchingTargetWrites = telemetry.nonMatchingTargetWrites + 1,
@@ -124,7 +125,7 @@ internal class SyscallBarrierCoordinator(
             if (observedTls) {
                 telemetry = telemetry.copy(tlsObserved = true)
             }
-            if (phase is BarrierPhase.Waiting) {
+            if (SyscallBarrierMachine.isWaiting(phase)) {
                 pendingCandidates[notifId] = arrival
                 true
             } else {
@@ -146,7 +147,7 @@ internal class SyscallBarrierCoordinator(
                 return
             }
             when (phase) {
-                BarrierPhase.Waiting -> {
+                BarrierPhaseState.Waiting -> {
                     val batch = commitWaitingArrivalLocked(notifId, pending)
                     if (batch != null) {
                         when (barrier.releaseOrder) {
@@ -155,7 +156,11 @@ internal class SyscallBarrierCoordinator(
                         }
                     }
                 }
-                is BarrierPhase.ArrivedHeld, BarrierPhase.Released, is BarrierPhase.TimedOut -> {
+                is BarrierPhaseState.ArrivedHeld,
+                BarrierPhaseState.Released,
+                is BarrierPhaseState.WatchdogReleased,
+                is BarrierPhaseState.TimedOut,
+                -> {
                     releaseNow = longArrayOf(notifId)
                 }
             }
@@ -205,41 +210,38 @@ internal class SyscallBarrierCoordinator(
         }
         if (heldIds.size < barrier.parties) return null
         return if (manualRelease) {
-            phase = BarrierPhase.ArrivedHeld(java.util.List.copyOf(telemetry.arrivals))
+            phase = BarrierPhaseState.ArrivedHeld(java.util.List.copyOf(telemetry.arrivals))
             phaseChanged.signalAll()
             null
         } else {
-            phase = BarrierPhase.Released
+            phase = BarrierPhaseState.Released
             phaseChanged.signalAll()
             extractHeldBatchLocked()
         }
     }
 
     private fun releaseHeld(): List<BarrierArrival> {
-        var releaseNow: LongArray? = null
-        var releaseStaggered: LongArray? = null
+        var releaseBatch = BarrierReleaseBatch()
         val arrivals =
             lock.withLock {
                 when (val current = phase) {
-                    is BarrierPhase.ArrivedHeld -> {
+                    is BarrierPhaseState.ArrivedHeld -> {
                         val batch = extractHeldBatchLocked()
                         val pendingBatch = drainPendingIdsLocked()
-                        phase = BarrierPhase.Released
+                        phase = BarrierPhaseState.Released
                         phaseChanged.signalAll()
-                        when (barrier.releaseOrder) {
-                            BarrierReleaseOrder.SIMULTANEOUS -> releaseNow = SyscallBarrierInspection.concatIds(batch, pendingBatch)
-                            BarrierReleaseOrder.FIFO_STAGGERED -> {
-                                releaseStaggered = batch.takeIf { it.isNotEmpty() }
-                                releaseNow = pendingBatch.takeIf { it.isNotEmpty() }
-                            }
-                        }
+                        releaseBatch = SyscallBarrierMachine.partitionReleaseBatch(barrier.releaseOrder, batch, pendingBatch)
                         current.arrivals
                     }
-                    BarrierPhase.Waiting, BarrierPhase.Released, is BarrierPhase.TimedOut -> java.util.List.copyOf(telemetry.arrivals)
+                    BarrierPhaseState.Waiting,
+                    BarrierPhaseState.Released,
+                    is BarrierPhaseState.WatchdogReleased,
+                    is BarrierPhaseState.TimedOut,
+                    -> java.util.List.copyOf(telemetry.arrivals)
                 }
             }
-        releaseNow?.takeIf { it.isNotEmpty() }?.let(releaseSink::release)
-        releaseStaggered?.takeIf { it.isNotEmpty() }?.let {
+        releaseBatch.immediate.takeIf { it.isNotEmpty() }?.let(releaseSink::release)
+        releaseBatch.staggered.takeIf { it.isNotEmpty() }?.let {
             releaseSink.scheduleStaggered(barrier.staggerDelay.toMillis(), it)
         }
         return arrivals
@@ -248,7 +250,7 @@ internal class SyscallBarrierCoordinator(
     private fun awaitArrived(maxWaitNanos: Long): List<BarrierArrival> {
         val waitStartNanos = System.nanoTime()
         lock.withLock {
-            while (phase is BarrierPhase.Waiting) {
+            while (SyscallBarrierMachine.isWaiting(phase)) {
                 if (maxWaitNanos == Long.MAX_VALUE) {
                     phaseChanged.await()
                 } else {
@@ -260,35 +262,41 @@ internal class SyscallBarrierCoordinator(
                 }
             }
             return when (val current = phase) {
-                is BarrierPhase.ArrivedHeld -> current.arrivals
-                BarrierPhase.Released -> java.util.List.copyOf(telemetry.arrivals)
-                is BarrierPhase.TimedOut ->
-                    throw SyscallBarrierInspection.buildTimeoutException(barrier, current.arrived, current.elapsedMillis, true, current.telemetry)
-                BarrierPhase.Waiting -> error("unreachable")
+                is BarrierPhaseState.ArrivedHeld -> current.arrivals
+                BarrierPhaseState.Released -> java.util.List.copyOf(telemetry.arrivals)
+                is BarrierPhaseState.WatchdogReleased ->
+                    throwTimeout(current.arrived, current.elapsedMillis, current.telemetry)
+                is BarrierPhaseState.TimedOut ->
+                    throwTimeout(current.arrived, current.elapsedMillis, current.telemetry)
+                BarrierPhaseState.Waiting -> error("unreachable")
             }
         }
     }
+
+    private fun throwTimeout(
+        arrived: Int,
+        elapsedMillis: Long,
+        snapshot: BarrierTelemetry,
+    ): Nothing = throw SyscallBarrierInspection.buildTimeoutException(barrier, arrived, elapsedMillis, true, snapshot)
 
     fun onTimeout() {
         val toRelease =
             lock.withLock {
                 when (phase) {
-                    BarrierPhase.Waiting -> {
+                    BarrierPhaseState.Waiting,
+                    is BarrierPhaseState.ArrivedHeld,
+                    -> {
                         val arrived = heldIds.size
                         val elapsedMs = elapsedMillisSinceStart()
                         val combined = drainAllIdsLocked()
-                        phase = BarrierPhase.TimedOut(arrived, elapsedMs, telemetry)
+                        phase = SyscallBarrierMachine.onTimeout(phase, arrived, elapsedMs, telemetry)
                         phaseChanged.signalAll()
                         combined
                     }
-                    is BarrierPhase.ArrivedHeld -> {
-                        // Release held tracees on watchdog expiry so a caller that hit awaitParties() never deadlocks.
-                        val combined = drainAllIdsLocked()
-                        phase = BarrierPhase.Released
-                        phaseChanged.signalAll()
-                        combined
-                    }
-                    BarrierPhase.Released, is BarrierPhase.TimedOut -> return
+                    BarrierPhaseState.Released,
+                    is BarrierPhaseState.WatchdogReleased,
+                    is BarrierPhaseState.TimedOut,
+                    -> return
                 }
             }
         if (toRelease.isNotEmpty()) releaseSink.release(toRelease)
@@ -298,12 +306,10 @@ internal class SyscallBarrierCoordinator(
         val toRelease =
             lock.withLock {
                 val combined = drainAllIdsLocked()
-                when (phase) {
-                    BarrierPhase.Waiting, is BarrierPhase.ArrivedHeld -> {
-                        phase = BarrierPhase.Released
-                        phaseChanged.signalAll()
-                    }
-                    BarrierPhase.Released, is BarrierPhase.TimedOut -> Unit
+                val next = SyscallBarrierMachine.onDrainRemaining(phase)
+                if (next !== phase) {
+                    phase = next
+                    phaseChanged.signalAll()
                 }
                 combined
             }
@@ -324,10 +330,12 @@ internal class SyscallBarrierCoordinator(
     fun timeoutExceptionOrNull(): BarrierTimeoutException? =
         lock.withLock {
             when (val current = phase) {
-                BarrierPhase.Released, is BarrierPhase.ArrivedHeld -> null
-                is BarrierPhase.TimedOut ->
+                BarrierPhaseState.Released, is BarrierPhaseState.ArrivedHeld -> null
+                is BarrierPhaseState.WatchdogReleased ->
                     SyscallBarrierInspection.buildTimeoutException(barrier, current.arrived, current.elapsedMillis, true, current.telemetry)
-                BarrierPhase.Waiting ->
+                is BarrierPhaseState.TimedOut ->
+                    SyscallBarrierInspection.buildTimeoutException(barrier, current.arrived, current.elapsedMillis, true, current.telemetry)
+                BarrierPhaseState.Waiting ->
                     SyscallBarrierInspection.buildTimeoutException(barrier, heldIds.size, elapsedMillisSinceStart(), false, telemetry)
             }
         }
@@ -354,7 +362,7 @@ internal class SyscallBarrierCoordinator(
     private inner class ControlHandle : BarrierControl {
         override val arrivedCount: Int get() = lock.withLock { telemetry.committedCount }
 
-        override val isReleased: Boolean get() = lock.withLock { phase is BarrierPhase.Released || phase is BarrierPhase.TimedOut }
+        override val isReleased: Boolean get() = lock.withLock { SyscallBarrierMachine.isReleased(phase) }
 
         override fun awaitParties(): List<BarrierArrival> = awaitArrived(Long.MAX_VALUE)
 
@@ -364,22 +372,6 @@ internal class SyscallBarrierCoordinator(
         }
 
         override fun release(): List<BarrierArrival> = releaseHeld()
-    }
-
-    private sealed interface BarrierPhase {
-        data object Waiting : BarrierPhase
-
-        class ArrivedHeld(
-            val arrivals: List<BarrierArrival>,
-        ) : BarrierPhase
-
-        data object Released : BarrierPhase
-
-        class TimedOut(
-            val arrived: Int,
-            val elapsedMillis: Long,
-            val telemetry: BarrierTelemetry,
-        ) : BarrierPhase
     }
 
     internal companion object {
