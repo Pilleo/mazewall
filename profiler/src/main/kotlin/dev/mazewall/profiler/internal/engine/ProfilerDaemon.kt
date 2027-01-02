@@ -15,10 +15,15 @@ package dev.mazewall.profiler.internal.engine
  * directly in the kernel space at the inode level, making it completely immune to pointer-dereferencing TOCTOU attacks.
  */
 internal object ProfilerDaemon {
-    internal var runner: DaemonRunner = RealDaemonRunner()
-
     @JvmStatic
     fun main(args: Array<String>) {
+        run(args, RealDaemonRunner())
+    }
+
+    internal fun run(
+        args: Array<String>,
+        runner: DaemonRunner,
+    ) {
         runner.runDaemon(args)
     }
 }

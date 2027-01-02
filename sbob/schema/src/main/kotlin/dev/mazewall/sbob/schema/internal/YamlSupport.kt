@@ -170,7 +170,7 @@ internal object YamlSupport {
             is String -> JsonPrimitive(value)
             is List<*> -> JsonArray(value.map { toJsonElement(it) })
             is Map<*, *> -> mapToJsonObject(value)
-            else -> JsonPrimitive(value.toString())
+            else -> throw invalidConfig("Unsupported YAML scalar type '${value::class.qualifiedName ?: value::class.simpleName}'")
         }
 
     fun fromJsonElement(element: JsonElement): Any? =
@@ -208,7 +208,10 @@ internal object YamlSupport {
     private fun mapToJsonObject(raw: Map<*, *>): JsonObject {
         val entries = linkedMapOf<String, JsonElement>()
         for ((k, v) in raw) {
-            entries[k?.toString().orEmpty()] = toJsonElement(v)
+            val key =
+                k as? String
+                    ?: throw invalidConfig("YAML map keys must be strings, got '${k?.let { it::class.simpleName } ?: "null"}'")
+            entries[key] = toJsonElement(v)
         }
         return JsonObject(entries)
     }
@@ -301,7 +304,10 @@ internal fun toStringKeyMap(raw: Any?): Map<String, Any?>? {
     val map = raw as? Map<*, *> ?: return null
     val result = LinkedHashMap<String, Any?>(map.size)
     for ((k, v) in map) {
-        result[k?.toString() ?: "null"] = v
+        val key =
+            k as? String
+                ?: throw invalidConfig("YAML map keys must be strings, got '${k?.let { it::class.simpleName } ?: "null"}'")
+        result[key] = v
     }
     return result
 }
@@ -336,11 +342,29 @@ internal fun Map<String, Any?>.optionalBoolean(key: String): Boolean? =
         else -> throw invalidConfig("Key '$key' must be a boolean")
     }
 
-internal fun Map<String, Any?>.optionalInt(key: String): Int? =
-    when (val value = this[key]) {
-        null -> null
-        is Number -> value.toInt()
-        else -> throw invalidConfig("Key '$key' must be an integer")
+internal fun Map<String, Any?>.optionalInt(key: String): Int? = this[key]?.let { value -> requireExactInt(value, "Key '$key' must be an exact integer in Int range") }
+
+internal fun requireExactInt(
+    value: Any?,
+    errorMessage: String,
+): Int =
+    when (value) {
+        is Byte -> value.toInt()
+        is Short -> value.toInt()
+        is Int -> value
+        is Long ->
+            if (value in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong()) {
+                value.toInt()
+            } else {
+                throw invalidConfig(errorMessage)
+            }
+        is java.math.BigInteger ->
+            try {
+                value.intValueExact()
+            } catch (_: ArithmeticException) {
+                throw invalidConfig(errorMessage)
+            }
+        else -> throw invalidConfig(errorMessage)
     }
 
 internal fun Map<String, Any?>.requireStringList(

@@ -17,12 +17,14 @@ internal enum class OpenAccessMode { PATH_ONLY, WRITE, READ }
 
 /** Arch-aware Linux `open`/`openat`/`openat2` flag bitmasks and access-mode classification. */
 internal object LinuxOpenFlags {
-    private const val ACCMODE_MASK = 3L
+    private const val ACCMODE_MASK = NativeConstants.O_ACCMODE.toLong()
     private const val ACCMODE_RDONLY = NativeConstants.O_RDONLY.toLong()
     private const val ACCMODE_WRONLY = NativeConstants.O_WRONLY.toLong()
-    private const val ACCMODE_RDWR = 2L
+    private const val ACCMODE_RDWR = NativeConstants.O_RDWR.toLong()
 
     private const val O_CREAT = NativeConstants.O_CREAT.toLong()
+
+    // Matches private constants in dev.mazewall.ffi.DecodedOpenFlags (:platform).
     private const val O_EXCL = 0x80L
     private const val O_NOCTTY = 0x100L
     private const val O_TRUNC = NativeConstants.O_TRUNC.toLong()

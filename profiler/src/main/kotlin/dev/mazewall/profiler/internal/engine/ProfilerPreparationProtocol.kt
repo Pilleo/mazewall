@@ -13,6 +13,19 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
 
+/** Typed protocol decode failure for private parent/child preparation frames. */
+internal sealed class PreparationDecodeError(
+    val message: String,
+) {
+    data class MalformedResponse(
+        val reason: String,
+    ) : PreparationDecodeError("Malformed preparation response: $reason")
+}
+
+internal class PreparationProtocolDecodeException(
+    val error: PreparationDecodeError,
+) : IOException(error.message)
+
 /** Private parent/child pipes, unrelated to authorization or the public profiler wire protocol. */
 internal object ProfilerPreparationProtocol {
     const val MAX_REQUEST_PACKET_BYTES: Int = 4096
@@ -20,6 +33,17 @@ internal object ProfilerPreparationProtocol {
     const val MAX_RESPONSE_PACKET_BYTES: Int = MAX_FRAME_BYTES + 64
     private const val MAX_NAME_LENGTH = 256
     private const val SYSCALL_ARGUMENT_COUNT = 6
+
+    /**
+     * Maximum modified UTF-8 byte length accepted by [java.io.DataOutput.writeUTF].
+     * [MAX_NAME_LENGTH] chars encode to at most `256 * 3 = 768` bytes, well below this limit;
+     * [writeRequest] still validates explicitly to fail closed if bounds ever change.
+     */
+    internal const val MAX_MODIFIED_UTF8_BYTES: Int = 65_535
+    private const val UTF8_ONE_BYTE_MAX = 0x007F
+    private const val UTF8_TWO_BYTE_MIN = 0x0080
+    private const val UTF8_TWO_BYTE_MAX = 0x07FF
+    private const val UTF8_THREE_BYTE_SIZE = 3
 
     data class Request(
         val notification: SeccompNotification,
@@ -80,6 +104,9 @@ internal object ProfilerPreparationProtocol {
     ) {
         val notification = request.notification
         require(notification.args.size == SYSCALL_ARGUMENT_COUNT && request.syscallName.length <= MAX_NAME_LENGTH)
+        require(modifiedUtf8Length(request.syscallName) <= MAX_MODIFIED_UTF8_BYTES) {
+            "Preparation syscall name exceeds DataOutput.writeUTF 65535-byte limit"
+        }
         output.writeLong(notification.id)
         output.writeInt(notification.pid)
         output.writeInt(notification.arch)
@@ -87,6 +114,20 @@ internal object ProfilerPreparationProtocol {
         notification.args.forEach(output::writeLong)
         output.writeUTF(request.syscallName)
         output.flush()
+    }
+
+    internal fun modifiedUtf8Length(value: String): Int {
+        var bytes = 0
+        for (ch in value) {
+            val code = ch.code
+            bytes +=
+                when {
+                    code in 1..UTF8_ONE_BYTE_MAX -> 1
+                    code == 0 || code in UTF8_TWO_BYTE_MIN..UTF8_TWO_BYTE_MAX -> 2
+                    else -> UTF8_THREE_BYTE_SIZE
+                }
+        }
+        return bytes
     }
 
     fun readRequest(input: DataInputStream): Request {
@@ -145,7 +186,8 @@ internal object ProfilerPreparationProtocol {
                         openHowFlags = openHowFlags,
                     )
                 }
-                is TraceEventDecodeResult.ProtocolViolation -> throw IOException("Malformed preparation response")
+                is TraceEventDecodeResult.ProtocolViolation ->
+                    throw PreparationProtocolDecodeException(PreparationDecodeError.MalformedResponse(decoded.reason))
             }
         }
     }

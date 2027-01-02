@@ -16,6 +16,8 @@ import dev.mazewall.platform.fd.FileDescriptor
 import dev.mazewall.platform.fd.FileDescriptorRole
 import dev.mazewall.platform.fd.close
 import dev.mazewall.platform.lifecycle.OpenFlags
+import dev.mazewall.platform.process.ProcStatParser
+import dev.mazewall.platform.process.ProcStatResult
 import dev.mazewall.platform.syscall.Arch
 import dev.mazewall.platform.syscall.Syscall
 import java.io.IOException
@@ -53,7 +55,6 @@ internal object StackSlotBootstrapCodec {
     private const val OCTAL_RADIX = 8
     private const val ASCII_PRINTABLE_MIN = 0x20
     private const val ASCII_DEL = 0x7F
-    private const val PROC_STAT_STARTTIME_INDEX = 19
 
     private const val BS_MAGIC_OFFSET = 0
     private const val BS_VERSION_OFFSET = 4
@@ -289,15 +290,10 @@ internal object StackSlotBootstrapCodec {
     fun readProcStarttimeTicks(pid: Int): Long? {
         if (pid <= 0) return null
         return try {
-            val raw = Files.readString(Path.of("/proc/$pid/stat"))
-            val closeParen = raw.lastIndexOf(')')
-            if (closeParen < 0 || closeParen + 2 >= raw.length) return null
-            raw
-                .substring(closeParen + 2)
-                .trim()
-                .split(' ')
-                .getOrNull(PROC_STAT_STARTTIME_INDEX)
-                ?.toLongOrNull()
+            when (val parsed = ProcStatParser.parse(Files.readString(Path.of("/proc/$pid/stat")))) {
+                is ProcStatResult.Parsed -> parsed.startTimeTicks
+                ProcStatResult.Unavailable, ProcStatResult.Malformed -> null
+            }
         } catch (_: IOException) {
             null
         }

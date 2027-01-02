@@ -1,5 +1,8 @@
 package dev.mazewall.sbob.schema
 
+import dev.mazewall.sbob.schema.internal.RuntimeProfileEncoder
+import dev.mazewall.sbob.schema.internal.YamlSupport
+import dev.mazewall.sbob.schema.internal.requireExactInt
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -139,5 +142,132 @@ class SchemaEdgeCasesTest {
         val eventEx = assertThrows(SbobFailureException::class.java) { RuntimeProfileCodec.fromYaml(manyEvents) }
         assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, eventEx.exitCode)
         assertTrue(eventEx.message.orEmpty().contains("event count"))
+    }
+
+    @Test
+    fun `YamlSupport and RuntimeProfileDecoder reject float truncation Long overflow non-String keys and arbitrary scalars`() {
+        val floatPortYaml =
+            """
+            apiVersion: profiles.sbob/v1beta1
+            kind: RuntimeProfile
+            metadata:
+              name: app
+            spec:
+              egress:
+                - dns: example.com
+                  ports:
+                    - port: 80.5
+                      protocol: TCP
+            """.trimIndent()
+        assertThrows(SbobFailureException::class.java) { RuntimeProfileCodec.fromYaml(floatPortYaml) }
+
+        val overflowPortYaml =
+            """
+            apiVersion: profiles.sbob/v1beta1
+            kind: RuntimeProfile
+            metadata:
+              name: app
+            spec:
+              egress:
+                - dns: example.com
+                  ports:
+                    - port: 99999999999
+                      protocol: TCP
+            """.trimIndent()
+        assertThrows(SbobFailureException::class.java) { RuntimeProfileCodec.fromYaml(overflowPortYaml) }
+
+        assertThrows(SbobFailureException::class.java) {
+            YamlSupport.toJsonElement(mapOf(123 to "value"))
+        }
+        assertThrows(SbobFailureException::class.java) {
+            YamlSupport.toJsonElement(Any())
+        }
+        assertThrows(SbobFailureException::class.java) {
+            RuntimeProfileCodec.fromYaml("123: bad\n")
+        }
+
+        val floatSchemaMap: Map<String, Any?> = mapOf("schemaVersion" to 1.5)
+        assertThrows(SbobFailureException::class.java) {
+            requireExactInt(floatSchemaMap["schemaVersion"], "must be int")
+        }
+        assertThrows(SbobFailureException::class.java) {
+            requireExactInt(Long.MAX_VALUE, "must be int")
+        }
+        assertEquals(42, requireExactInt(42L, "must be int"))
+    }
+
+    @Test
+    fun `SbobLibraryManifest rejects unknown keys and steadyStateEffects outside ceilingEffects`() {
+        val validSha = Sha256.hexUtf8("lib")
+        val unknownRootYaml =
+            """
+            schemaVersion: "0.4.0"
+            module: "com.acme:lib"
+            jarName: "lib.jar"
+            canonicalContentSha256: "$validSha"
+            unexpectedKey: true
+            """.trimIndent()
+        assertThrows(SbobFailureException::class.java) { SbobLibraryManifest.fromYaml(unknownRootYaml) }
+
+        val unknownEntryYaml =
+            """
+            schemaVersion: "0.4.0"
+            module: "com.acme:lib"
+            jarName: "lib.jar"
+            canonicalContentSha256: "$validSha"
+            entrypointEffects:
+              - method: "com.acme.Lib#run"
+                effects: []
+                bogus: 1
+            """.trimIndent()
+        assertThrows(SbobFailureException::class.java) { SbobLibraryManifest.fromYaml(unknownEntryYaml) }
+
+        val nonSubsetYaml =
+            """
+            schemaVersion: "0.4.0"
+            module: "com.acme:lib"
+            jarName: "lib.jar"
+            canonicalContentSha256: "$validSha"
+            ceilingEffects: [JVM_EFFECT_FS_READ]
+            steadyStateEffects: [JVM_EFFECT_FS_WRITE_MUTATE]
+            """.trimIndent()
+        val subsetEx = assertThrows(SbobFailureException::class.java) { SbobLibraryManifest.fromYaml(nonSubsetYaml) }
+        assertTrue(subsetEx.message.orEmpty().contains("steadyStateEffects must be a subset of ceilingEffects"))
+    }
+
+    @Test
+    fun `RuntimeProfileCodec toJson matches canonical map encoding byte-for-byte`() {
+        val yaml =
+            """
+            apiVersion: profiles.sbob/v1beta1
+            kind: RuntimeProfile
+            subject: container
+            metadata:
+              name: demo
+              namespace: prod
+              labels:
+                app: demo
+            spec:
+              architectures: [amd64]
+              syscalls: [read, write]
+              opens:
+                - path: /etc/hosts
+                  flags: [O_RDONLY]
+              egress:
+                - dns: api.example.com
+                  ports:
+                    - port: 443
+                      protocol: TCP
+              seccompProfile:
+                defaultAction: SCMP_ACT_ERRNO
+            status:
+              phase: ready
+            """.trimIndent()
+        val doc = RuntimeProfileCodec.fromYaml(yaml)
+        val expected =
+            YamlSupport.encodeCanonicalJson(
+                YamlSupport.toJsonElement(RuntimeProfileEncoder.encodeDocumentMap(doc)),
+            )
+        assertEquals(expected, RuntimeProfileCodec.toJson(doc))
     }
 }

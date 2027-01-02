@@ -56,6 +56,19 @@ import java.nio.channels.ClosedByInterruptException
 @dev.mazewall.platform.lifecycle.GuardProcessDescriptors
 class ProfilerDaemonTest {
     @Test
+    fun `ProfilerDaemon run delegates args to injected runner without global state`() {
+        var receivedArgs: List<String>? = null
+        val runner =
+            object : DaemonRunner {
+                override fun runDaemon(args: Array<String>) {
+                    receivedArgs = args.toList()
+                }
+            }
+        ProfilerDaemon.run(arrayOf("--sock", "/tmp/test.sock"), runner)
+        assertEquals(listOf("--sock", "/tmp/test.sock"), receivedArgs)
+    }
+
+    @Test
     fun `pass-through requested before ACK drains the published event first`() = checkPendingPassThrough(expectAck = true)
 
     @Test
