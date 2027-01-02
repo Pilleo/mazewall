@@ -516,12 +516,27 @@ public object SbobAgent {
     }
 
     private fun ensureSafeReportParent(parent: Path) {
-        if (Files.isSymbolicLink(parent)) {
-            throw IOException("Refusing to write observe report under symlinked directory: $parent")
-        }
-        Files.createDirectories(parent)
-        if (Files.isSymbolicLink(parent) || !Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS)) {
-            throw IOException("Observe report parent is not a non-symlink directory: $parent")
+        val absoluteParent = parent.toAbsolutePath()
+        verifyAncestorsNoFollow(absoluteParent, requireExisting = false)
+        Files.createDirectories(absoluteParent)
+        verifyAncestorsNoFollow(absoluteParent, requireExisting = true)
+    }
+
+    private fun verifyAncestorsNoFollow(
+        absoluteParent: Path,
+        requireExisting: Boolean,
+    ) {
+        var current: Path? = absoluteParent.root
+        for (index in 0 until absoluteParent.nameCount) {
+            val segment = absoluteParent.getName(index)
+            current = if (current == null) segment else current.resolve(segment)
+            if (Files.isSymbolicLink(current)) {
+                throw IOException("Refusing to write observe report under symlinked directory: $current")
+            }
+            val mustBeDir = requireExisting || Files.exists(current, LinkOption.NOFOLLOW_LINKS)
+            if (mustBeDir && !Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)) {
+                throw IOException("Observe report parent is not a non-symlink directory: $current")
+            }
         }
     }
 

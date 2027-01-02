@@ -47,7 +47,11 @@ internal object OwnedProcessRunner {
             output = outputReader.submit<String> { drainBounded(process.inputStream) }
         } catch (failure: Throwable) {
             outputReader?.shutdownNow()
-            terminateTree(process, emptyMap())?.let(failure::addSuppressed)
+            var cleanupFailure = terminateTree(process, emptyMap())
+            cleanupFailure = attempt(cleanupFailure) { process.outputStream.close() }
+            cleanupFailure = attempt(cleanupFailure) { process.inputStream.close() }
+            cleanupFailure = attempt(cleanupFailure) { process.errorStream.close() }
+            cleanupFailure?.let(failure::addSuppressed)
             rethrowFatal(failure)
             return ProcessOutcome.InfrastructureFailure(failure, "")
         }
@@ -180,8 +184,8 @@ internal object OwnedProcessRunner {
             rethrowFatal(caught)
             failure = merge(failure, caught)
         } finally {
-            runCatching { process.inputStream.close() }.exceptionOrNull()?.let { failure = merge(failure, it) }
-            runCatching { process.errorStream.close() }.exceptionOrNull()?.let { failure = merge(failure, it) }
+            failure = attempt(failure) { process.inputStream.close() }
+            failure = attempt(failure) { process.errorStream.close() }
             readerExecutor.shutdownNow()
         }
         return result to failure
@@ -204,7 +208,12 @@ internal object OwnedProcessRunner {
 
     private fun deadlineAfter(duration: Duration): Long {
         val now = System.nanoTime()
-        val nanos = runCatching { duration.toNanos() }.getOrDefault(Long.MAX_VALUE)
+        val nanos =
+            try {
+                duration.toNanos()
+            } catch (_: ArithmeticException) {
+                Long.MAX_VALUE
+            }
         return if (now > Long.MAX_VALUE - nanos) Long.MAX_VALUE else now + nanos
     }
 

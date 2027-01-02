@@ -17,6 +17,7 @@ import org.springframework.aop.support.DefaultPointcutAdvisor;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.support.JdbcTransactionManager;
+import org.springframework.transaction.NoTransactionException;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionManager;
 import org.springframework.transaction.TransactionStatus;
@@ -174,11 +175,15 @@ public final class SpringTransactionGuard implements MethodInterceptor {
         }
     }
 
-    private static boolean isCurrentTransactionRollbackOnly() {
+    static boolean isCurrentTransactionRollbackOnly() {
+        return isCurrentTransactionRollbackOnly(TransactionAspectSupport::currentTransactionStatus);
+    }
+
+    static boolean isCurrentTransactionRollbackOnly(java.util.function.Supplier<TransactionStatus> statusSupplier) {
         try {
-            TransactionStatus status = TransactionAspectSupport.currentTransactionStatus();
+            TransactionStatus status = statusSupplier.get();
             return status.isRollbackOnly();
-        } catch (Throwable ignored) {
+        } catch (NoTransactionException | IllegalStateException ignored) {
             return false;
         }
     }

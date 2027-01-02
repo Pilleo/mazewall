@@ -234,7 +234,7 @@ public final class DocumentParserServer implements AutoCloseable {
         if (header != null) {
             try {
                 long declared = Long.parseLong(header.trim());
-                if (declared > limit) {
+                if (declared < 0 || declared > limit) {
                     return null;
                 }
             } catch (NumberFormatException ignored) {
