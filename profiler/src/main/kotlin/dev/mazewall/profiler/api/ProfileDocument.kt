@@ -72,6 +72,7 @@ public class ProfileDocument private constructor(
         pinnedJars: Map<String, java.nio.file.Path>,
         readRoot: java.nio.file.Path? = null,
         includeCanonicalPaths: Boolean = true,
+        writeRoot: java.nio.file.Path? = null,
     ): String {
         val specs =
             pinnedJars.entries
@@ -92,6 +93,7 @@ public class ProfileDocument private constructor(
                             entry = entry,
                             pinnedJars = specs,
                             readRoot = readRoot,
+                            writeRoot = writeRoot,
                         ),
                 )
         ) {

@@ -71,6 +71,18 @@ public final class dev/mazewall/profiler/api/BillOfBehavior$Companion {
 	public final fun empty ()Ldev/mazewall/profiler/api/BillOfBehavior;
 }
 
+public final class dev/mazewall/profiler/api/CorridorCheckUpgradeCommand {
+	public static final field INSTANCE Ldev/mazewall/profiler/api/CorridorCheckUpgradeCommand;
+	public final fun execute (Ljava/util/List;Ljava/io/PrintStream;Ljava/io/PrintStream;)I
+	public static synthetic fun execute$default (Ldev/mazewall/profiler/api/CorridorCheckUpgradeCommand;Ljava/util/List;Ljava/io/PrintStream;Ljava/io/PrintStream;ILjava/lang/Object;)I
+}
+
+public final class dev/mazewall/profiler/api/CorridorDiffCommand {
+	public static final field INSTANCE Ldev/mazewall/profiler/api/CorridorDiffCommand;
+	public final fun execute (Ljava/util/List;Ljava/io/PrintStream;Ljava/io/PrintStream;)I
+	public static synthetic fun execute$default (Ldev/mazewall/profiler/api/CorridorDiffCommand;Ljava/util/List;Ljava/io/PrintStream;Ljava/io/PrintStream;ILjava/lang/Object;)I
+}
+
 public final class dev/mazewall/profiler/api/CorridorPlanCommand {
 	public static final field INSTANCE Ldev/mazewall/profiler/api/CorridorPlanCommand;
 	public final fun execute (Ljava/util/List;Ljava/io/PrintStream;Ljava/io/PrintStream;)I
@@ -87,6 +99,12 @@ public final class dev/mazewall/profiler/api/CorridorSeedCommand {
 	public static final field INSTANCE Ldev/mazewall/profiler/api/CorridorSeedCommand;
 	public final fun execute (Ljava/util/List;Ljava/io/PrintStream;Ljava/io/PrintStream;)I
 	public static synthetic fun execute$default (Ldev/mazewall/profiler/api/CorridorSeedCommand;Ljava/util/List;Ljava/io/PrintStream;Ljava/io/PrintStream;ILjava/lang/Object;)I
+}
+
+public final class dev/mazewall/profiler/api/CorridorXrayCommand {
+	public static final field INSTANCE Ldev/mazewall/profiler/api/CorridorXrayCommand;
+	public final fun execute (Ljava/util/List;Ljava/io/PrintStream;Ljava/io/PrintStream;)I
+	public static synthetic fun execute$default (Ldev/mazewall/profiler/api/CorridorXrayCommand;Ljava/util/List;Ljava/io/PrintStream;Ljava/io/PrintStream;ILjava/lang/Object;)I
 }
 
 public abstract interface class dev/mazewall/profiler/api/EbpfLoad {
@@ -277,7 +295,8 @@ public final class dev/mazewall/profiler/api/ProfileDocument {
 	public final fun toLiveCorridorPlanJson (Ldev/mazewall/enforcer/api/execution/LiveCorridorFrame;Ljava/util/Map;)Ljava/lang/String;
 	public final fun toLiveCorridorPlanJson (Ldev/mazewall/enforcer/api/execution/LiveCorridorFrame;Ljava/util/Map;Ljava/nio/file/Path;)Ljava/lang/String;
 	public final fun toLiveCorridorPlanJson (Ldev/mazewall/enforcer/api/execution/LiveCorridorFrame;Ljava/util/Map;Ljava/nio/file/Path;Z)Ljava/lang/String;
-	public static synthetic fun toLiveCorridorPlanJson$default (Ldev/mazewall/profiler/api/ProfileDocument;Ldev/mazewall/enforcer/api/execution/LiveCorridorFrame;Ljava/util/Map;Ljava/nio/file/Path;ZILjava/lang/Object;)Ljava/lang/String;
+	public final fun toLiveCorridorPlanJson (Ldev/mazewall/enforcer/api/execution/LiveCorridorFrame;Ljava/util/Map;Ljava/nio/file/Path;ZLjava/nio/file/Path;)Ljava/lang/String;
+	public static synthetic fun toLiveCorridorPlanJson$default (Ldev/mazewall/profiler/api/ProfileDocument;Ldev/mazewall/enforcer/api/execution/LiveCorridorFrame;Ljava/util/Map;Ljava/nio/file/Path;ZLjava/nio/file/Path;ILjava/lang/Object;)Ljava/lang/String;
 	public final fun toProcessSandboxSpec (Ldev/mazewall/enforcer/api/ProcessSandboxSpec;)Ldev/mazewall/profiler/api/ProcessSandboxCompilation;
 	public final fun toProcessSandboxSpec (Ldev/mazewall/enforcer/api/ProcessSandboxSpec;Z)Ldev/mazewall/profiler/api/ProcessSandboxCompilation;
 	public static synthetic fun toProcessSandboxSpec$default (Ldev/mazewall/profiler/api/ProfileDocument;Ldev/mazewall/enforcer/api/ProcessSandboxSpec;ZILjava/lang/Object;)Ldev/mazewall/profiler/api/ProcessSandboxCompilation;
