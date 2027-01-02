@@ -270,8 +270,18 @@ internal object OwnedProcessRunner {
             rethrowFatal(caught)
             failure = caught
         } finally {
-            runCatching { process.inputStream.close() }.exceptionOrNull()?.let { failure = mergeNullable(failure, it) }
-            runCatching { process.errorStream.close() }.exceptionOrNull()?.let { failure = mergeNullable(failure, it) }
+            try {
+                process.inputStream.close()
+            } catch (closeFailure: Throwable) {
+                rethrowFatal(closeFailure)
+                failure = mergeNullable(failure, closeFailure)
+            }
+            try {
+                process.errorStream.close()
+            } catch (closeFailure: Throwable) {
+                rethrowFatal(closeFailure)
+                failure = mergeNullable(failure, closeFailure)
+            }
             pumpExecutor.shutdownNow()
         }
         return CapturedOutput(captured, failure, interrupted)
@@ -296,7 +306,12 @@ internal object OwnedProcessRunner {
 
     private fun deadlineAfter(duration: Duration): Long {
         val now = System.nanoTime()
-        val nanos = runCatching(duration::toNanos).getOrDefault(Long.MAX_VALUE)
+        val nanos =
+            try {
+                duration.toNanos()
+            } catch (_: ArithmeticException) {
+                Long.MAX_VALUE
+            }
         return if (nanos >= Long.MAX_VALUE - now) Long.MAX_VALUE else now + nanos
     }
 

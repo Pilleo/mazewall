@@ -37,12 +37,14 @@ import org.springframework.boot.SpringApplication
 import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.core.Ordered
+import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.Callable
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import java.util.function.Supplier
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
@@ -403,10 +405,71 @@ object SbobFiveActRunner {
                 addAll(appArgs)
             }
         val proc = ProcessBuilder(cmd).start()
-        val stdout = proc.inputStream.readAllBytes().toString(StandardCharsets.UTF_8)
-        val stderr = proc.errorStream.readAllBytes().toString(StandardCharsets.UTF_8)
-        check(proc.waitFor(30, TimeUnit.SECONDS)) { "Timed out waiting for child JVM: $cmd" }
-        return Triple(proc.exitValue(), stdout, stderr)
+        val stdoutRef = AtomicReference("")
+        val stderrRef = AtomicReference("")
+        val stdoutThread =
+            Thread.ofPlatform().daemon(true).name("sbob-demo-stdout").start {
+                stdoutRef.set(proc.inputStream.readAllBytes().toString(StandardCharsets.UTF_8))
+            }
+        val stderrThread =
+            Thread.ofPlatform().daemon(true).name("sbob-demo-stderr").start {
+                stderrRef.set(proc.errorStream.readAllBytes().toString(StandardCharsets.UTF_8))
+            }
+        var interrupted = false
+        try {
+            try {
+                proc.outputStream.close()
+            } catch (_: IOException) {
+                // Child may exit before stdin closes.
+            }
+            if (!proc.waitFor(30, TimeUnit.SECONDS)) {
+                proc.destroyForcibly()
+                proc.waitFor(5, TimeUnit.SECONDS)
+                throw IllegalStateException("Timed out waiting for child JVM: $cmd")
+            }
+            stdoutThread.join(5_000)
+            stderrThread.join(5_000)
+            return Triple(proc.exitValue(), stdoutRef.get(), stderrRef.get())
+        } catch (ex: InterruptedException) {
+            interrupted = true
+            proc.destroyForcibly()
+            throw IllegalStateException("Interrupted waiting for child JVM: $cmd", ex)
+        } finally {
+            if (proc.isAlive) {
+                proc.destroyForcibly()
+            }
+            try {
+                proc.outputStream.close()
+            } catch (_: IOException) {
+            }
+            try {
+                proc.inputStream.close()
+            } catch (_: IOException) {
+            }
+            try {
+                proc.errorStream.close()
+            } catch (_: IOException) {
+            }
+            if (stdoutThread.isAlive) {
+                stdoutThread.interrupt()
+                try {
+                    stdoutThread.join(5_000)
+                } catch (_: InterruptedException) {
+                    interrupted = true
+                }
+            }
+            if (stderrThread.isAlive) {
+                stderrThread.interrupt()
+                try {
+                    stderrThread.join(5_000)
+                } catch (_: InterruptedException) {
+                    interrupted = true
+                }
+            }
+            if (interrupted) {
+                Thread.currentThread().interrupt()
+            }
+        }
     }
 
     private class RecordingDemoBackend : KernelEnforcementBackend {

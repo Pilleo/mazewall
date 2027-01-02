@@ -76,6 +76,24 @@ class AgentHttpCompatibilityTest {
     }
 
     @Test
+    fun `fetch rejects response bodies exceeding bounded limit`() {
+        LocalHttpFixture(allowPeerClose = true).use { server ->
+            server.serve { socket ->
+                val oversized = ByteArray(AgentHttp.MAX_RESPONSE_BYTES + 1) { 'x'.code.toByte() }
+                val output = socket.getOutputStream()
+                output.write(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: ${oversized.size}\r\nConnection: close\r\n\r\n"
+                        .toByteArray(StandardCharsets.US_ASCII),
+                )
+                output.write(oversized)
+                output.flush()
+            }
+            val failure = assertFailsWith<IOException> { AgentHttp.fetch(server.url) }
+            assertTrue(failure.message.orEmpty().contains("exceeded"), failure.toString())
+        }
+    }
+
+    @Test
     @EnabledIfLinuxAndSupported
     fun `protected synchronous HTTP preserves local response compatibility with actual custom CONNECT`() {
         IsolatedProcessTester.runIsolatedMethod(javaClass.name, "protectedHttpBody")

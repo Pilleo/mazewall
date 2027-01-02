@@ -885,6 +885,11 @@ class SbobAgentHardeningTest {
         }
         assertTrue(!Files.exists(outsideDir.resolve("out.json")))
 
+        assertThrows<java.io.IOException> {
+            SbobAgent.writeObserveReportNoFollow(linkedParent.resolve("nested/deeper/out.json"), """{"pwn":true}""")
+        }
+        assertTrue(!Files.exists(outsideDir.resolve("nested")))
+
         val okReport = reportDir.resolve("nested/report.json")
         SbobAgent.writeObserveReportNoFollow(okReport, """{"ok":true}""")
         assertEquals("""{"ok":true}""", Files.readString(okReport, StandardCharsets.UTF_8))

@@ -1,5 +1,8 @@
 package dev.mazewall.demo.agent
 
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.http.HttpTimeoutException
@@ -11,14 +14,16 @@ import java.util.concurrent.atomic.AtomicReference
 
 /** Synchronous HTTP I/O stays on the invoking worker; the observer only expires header acquisition. */
 internal object AgentHttp {
+    private const val READ_TIMEOUT_MILLIS = 10_000
+    internal const val MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+
     private enum class ResponsePhase { WAITING, RECEIVED, EXPIRED }
 
     fun fetch(url: String): String {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
         val connection = URI.create(url).toURL().openConnection() as HttpURLConnection
         connection.connectTimeout = 2000
-        // The former HttpRequest timer ends at response headers, not during subsequent body reads.
-        connection.readTimeout = 0
+        connection.readTimeout = READ_TIMEOUT_MILLIS
         connection.instanceFollowRedirects = false
         val phase = AtomicReference(ResponsePhase.WAITING)
         val response = CountDownLatch(1)
@@ -33,7 +38,7 @@ internal object AgentHttp {
             if (!phase.compareAndSet(ResponsePhase.WAITING, ResponsePhase.RECEIVED)) throw HttpTimeoutException("HTTP response headers exceeded two seconds")
             response.countDown()
             val stream = if (status >= 400) connection.errorStream else connection.inputStream
-            stream?.use { String(it.readBytes(), responseCharset(connection.contentType)) } ?: ""
+            stream?.use { String(readBounded(it, MAX_RESPONSE_BYTES), responseCharset(connection.contentType)) } ?: ""
         } catch (failure: Exception) {
             if (phase.get() == ResponsePhase.EXPIRED && failure !is HttpTimeoutException) {
                 throw HttpTimeoutException("HTTP response headers exceeded two seconds").apply { initCause(failure) }
@@ -55,6 +60,22 @@ internal object AgentHttp {
                 if (interrupted) Thread.currentThread().interrupt()
             }
         }
+    }
+
+    private fun readBounded(stream: InputStream, limit: Int): ByteArray {
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(8 * 1024)
+        var total = 0
+        while (true) {
+            val read = stream.read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > limit) {
+                throw IOException("HTTP response body exceeded $limit bytes")
+            }
+            output.write(buffer, 0, read)
+        }
+        return output.toByteArray()
     }
 
     private fun responseCharset(contentType: String?): Charset {
