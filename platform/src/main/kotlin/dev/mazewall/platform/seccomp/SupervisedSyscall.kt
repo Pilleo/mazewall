@@ -123,9 +123,9 @@ public sealed interface SupervisedSyscall {
         ): SupervisedSyscall {
             if (nr.nr < 0) return Unknown(arch, nr)
             return when (nr.nr) {
-                arch[Syscall.OPEN] -> Open.Plain(arch, nr)
-                arch[Syscall.OPENAT] -> Open.At(arch, nr)
-                arch[Syscall.OPENAT2] -> Open.At2(arch, nr)
+                arch[Syscall.OPEN], arch[Syscall.ACCESS] -> Open.Plain(arch, nr)
+                arch[Syscall.OPENAT], arch[Syscall.FACCESSAT] -> Open.At(arch, nr)
+                arch[Syscall.OPENAT2], arch[Syscall.FACCESSAT2] -> Open.At2(arch, nr)
                 arch[Syscall.CONNECT] -> Connect(arch, nr)
                 arch[Syscall.ACCEPT] -> Accept.Plain(arch, nr)
                 arch[Syscall.ACCEPT4] -> Accept.Accept4(arch, nr)

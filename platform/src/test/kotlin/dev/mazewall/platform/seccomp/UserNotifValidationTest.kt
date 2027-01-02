@@ -50,6 +50,37 @@ class UserNotifValidationTest {
     }
 
     @Test
+    fun `checkNotificationValidity classifies Valid Gone Interrupted and Failed reusing scratch buffer`() {
+        val engine = MockNativeEngine()
+        val fd = FileDescriptor.seccompNotif(11)
+        val queue = ArrayDeque<LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>>()
+        engine.onIoctl = { _, req, _ ->
+            assertEquals(NativeConstants.SECCOMP_IOCTL_NOTIF_ID_VALID, req)
+            queue.removeFirst()
+        }
+        NativeArena.ofConfined().use { arena ->
+            val scratch = arena.allocate(Long.SIZE_BYTES.toLong(), Long.SIZE_BYTES.toLong())
+
+            queue.addLast(LinuxNative.SyscallResult.Success(0L))
+            assertEquals(NotifValidity.Valid, UserNotifValidation.checkNotificationValidity(engine.raw, fd, 1L, scratch))
+
+            queue.addLast(LinuxNative.SyscallResult.Error(NativeConstants.ENOENT, -1L))
+            assertEquals(NotifValidity.Gone, UserNotifValidation.checkNotificationValidity(engine.raw, fd, 2L, scratch))
+
+            queue.addLast(LinuxNative.SyscallResult.Error(NativeConstants.EINVAL, -1L))
+            assertEquals(NotifValidity.Failed(NativeConstants.EINVAL), UserNotifValidation.checkNotificationValidity(engine.raw, fd, 3L, scratch))
+
+            repeat(3) { queue.addLast(LinuxNative.SyscallResult.Error(NativeConstants.EINTR, -1L)) }
+            assertEquals(NotifValidity.Interrupted, UserNotifValidation.checkNotificationValidity(engine.raw, fd, 4L, scratch, maxAttempts = 3))
+
+            val tooSmall = arena.allocate(4L, 4L)
+            assertThrows(IllegalArgumentException::class.java) {
+                UserNotifValidation.checkNotificationValidity(engine.raw, fd, 5L, tooSmall)
+            }
+        }
+    }
+
+    @Test
     fun `installUserNotifFilter normalizes low fd above stdio sets cloexec and nonblock and closes on rollback`() {
         var fcntlHandler: (
             FileDescriptor<*, FdState.Open, FdOwnership>,

@@ -286,7 +286,68 @@ class ResourceRetirementTest {
         val errFs = FakeCloseFileSystem(closedFds, errno = 9)
         val scope = RollbackScope()
         scope.bindFd(failingFd, errFs)
-        assertFailsWith<NativeSyscallException> { scope.closeAll() }
+        assertFailsWith<NativeCloseFailure> { scope.closeAll() }
+    }
+
+    @Test
+    fun `RollbackScope bindFd still closes kernel fd when attached arena closed first`() {
+        val closedFds = mutableListOf<Int>()
+        val fakeFs = FakeCloseFileSystem(closedFds)
+        val arena =
+            dev.mazewall.ffi.memory.NativeArena
+                .ofConfined()
+        val fd = FileDescriptor.acquiredSynthetic(999_204, FileDescriptorRole.Generic, arena = arena)
+        val scope = RollbackScope()
+        scope.bindFd(fd, fakeFs)
+        arena.close()
+        assertEquals(false, fd.isLiveForIo())
+        scope.closeAll()
+        assertEquals(listOf(999_204), closedFds)
+        assertTrue(FdEpoch.isRetired(999_204))
+    }
+
+    @Test
+    fun `RollbackScope bindFd retires FdEpoch atomically even when close throws`() {
+        val fd = FileDescriptor.acquiredSynthetic(999_205, FileDescriptorRole.Generic)
+        val throwingFs =
+            object : dev.mazewall.platform.engine.NativeFileSystem {
+                override fun open(
+                    path: dev.mazewall.ffi.memory.ManagedSegment,
+                    flags: dev.mazewall.platform.lifecycle.OpenFlags,
+                    mode: Int,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = throw UnsupportedOperationException()
+
+                override fun openat(
+                    dirfd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                    path: dev.mazewall.ffi.memory.ManagedSegment,
+                    flags: dev.mazewall.platform.lifecycle.OpenFlags,
+                    mode: Int,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = throw UnsupportedOperationException()
+
+                override fun readlink(
+                    path: dev.mazewall.ffi.memory.ManagedSegment,
+                    buf: dev.mazewall.ffi.memory.ManagedSegment,
+                    bufsiz: Long,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = throw UnsupportedOperationException()
+
+                override fun mmap(
+                    addr: Long,
+                    length: Long,
+                    prot: dev.mazewall.platform.lifecycle.MmapProt,
+                    flags: dev.mazewall.platform.lifecycle.MmapFlags,
+                    fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                    offset: Long,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = throw UnsupportedOperationException()
+
+                override fun close(fd: FileDescriptor<*, FdState.Open, FdOwnership.Owned>): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                    return LinuxNative.SyscallResult.Error(5, -1L)
+                }
+            }
+        val scope = RollbackScope()
+        scope.bindFd(fd, throwingFs)
+        assertFailsWith<NativeCloseFailure> { scope.closeAll() }
+        assertTrue(FdEpoch.isRetired(999_205))
+        assertEquals(false, fd.isLiveForIo())
     }
 
     @Test

@@ -79,4 +79,38 @@ class PathNormalizerSymlinkTest {
             .toString()
         assertEquals(setOf(expectedPhysical), result)
     }
+
+    @Test
+    fun `symlink with dot dot detects symlink before syntactic collapse`(
+        @TempDir tempDir: Path,
+    ) {
+        val realDir = tempDir.resolve("real").resolve("nested")
+        Files.createDirectories(realDir)
+        val symlink = tempDir.resolve("link")
+        Files.createSymbolicLink(symlink, realDir)
+        val realSibling = tempDir.resolve("real")
+        val target = realSibling.resolve("secret.txt")
+        Files.writeString(target, "secret")
+
+        val traversed = symlink.resolve("../secret.txt").toString()
+        val result = PathNormalizer.normalizeAndPrune(setOf(realSibling.toString(), traversed), null)
+
+        // Because `traversed` traverses a symlink component before collapsing `..`,
+        // it must NOT be pruned under `realSibling`.
+        assertEquals(setOf(realSibling.toRealPath().toString(), target.toRealPath().toString()), result)
+    }
+
+    @Test
+    fun `symlink loop fails closed instead of falling back to syntactic path`(
+        @TempDir tempDir: Path,
+    ) {
+        val a = tempDir.resolve("a")
+        val b = tempDir.resolve("b")
+        Files.createSymbolicLink(a, b)
+        Files.createSymbolicLink(b, a)
+
+        org.junit.jupiter.api.Assertions.assertThrows(java.io.IOException::class.java) {
+            PathNormalizer.normalizeAndPrune(setOf(a.toString()), null)
+        }
+    }
 }

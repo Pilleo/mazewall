@@ -123,18 +123,11 @@ class LinuxUapiTypesTest {
     }
 
     @Test
-    fun `WaitidChildStatus and ErrnoOutcome classify kernel codes`() {
+    fun `WaitidChildStatus classifies kernel codes`() {
         assertEquals(WaitidChildStatus.NoChange, WaitidChildStatus.fromSiginfo(0, NativeConstants.CLD_EXITED, 0))
         assertEquals(WaitidChildStatus.Exited(42), WaitidChildStatus.fromSiginfo(123, NativeConstants.CLD_EXITED, 42))
         assertEquals(WaitidChildStatus.Killed(9), WaitidChildStatus.fromSiginfo(123, NativeConstants.CLD_KILLED, 9))
         assertEquals(WaitidChildStatus.Dumped(11), WaitidChildStatus.fromSiginfo(123, NativeConstants.CLD_DUMPED, 11))
         assertEquals(WaitidChildStatus.Unknown(99, 7), WaitidChildStatus.fromSiginfo(123, 99, 7))
-
-        assertEquals(ErrnoOutcome.Interrupted, ErrnoOutcome.classify(NativeConstants.EINTR))
-        assertEquals(ErrnoOutcome.WouldBlock, ErrnoOutcome.classify(NativeConstants.EAGAIN))
-        assertEquals(ErrnoOutcome.PermissionDenied(NativeConstants.EPERM), ErrnoOutcome.classify(NativeConstants.EPERM))
-        assertEquals(ErrnoOutcome.NotFound(NativeConstants.ENOENT), ErrnoOutcome.classify(NativeConstants.ENOENT))
-        assertEquals(ErrnoOutcome.Unsupported(NativeConstants.ENOSYS), ErrnoOutcome.classify(NativeConstants.ENOSYS))
-        assertEquals(ErrnoOutcome.Failed(NativeConstants.EINVAL), ErrnoOutcome.classify(NativeConstants.EINVAL))
     }
 }

@@ -75,6 +75,169 @@ int main(void) {
 #ifdef __NR_openat2
     CONST(__NR_openat2);
 #endif
+#ifdef __NR_access
+    CONST(__NR_access);
+#endif
+#ifdef __NR_faccessat
+    CONST(__NR_faccessat);
+#endif
+#ifdef __NR_faccessat2
+    CONST(__NR_faccessat2);
+#endif
+#ifdef __NR_newfstatat
+    CONST(__NR_newfstatat);
+#endif
+#ifdef __NR_statx
+    CONST(__NR_statx);
+#endif
+#ifdef __NR_recvmsg
+    CONST(__NR_recvmsg);
+#endif
+#ifdef __NR_readv
+    CONST(__NR_readv);
+#endif
+#ifdef __NR_writev
+    CONST(__NR_writev);
+#endif
+#ifdef __NR_preadv
+    CONST(__NR_preadv);
+#endif
+#ifdef __NR_pwritev
+    CONST(__NR_pwritev);
+#endif
+#ifdef __NR_preadv2
+    CONST(__NR_preadv2);
+#endif
+#ifdef __NR_pwritev2
+    CONST(__NR_pwritev2);
+#endif
+#ifdef __NR_futex_waitv
+    CONST(__NR_futex_waitv);
+#endif
+#ifdef __NR_clock_nanosleep
+    CONST(__NR_clock_nanosleep);
+#endif
+#ifdef __NR_poll
+    CONST(__NR_poll);
+#endif
+#ifdef __NR_ppoll
+    CONST(__NR_ppoll);
+#endif
+#ifdef __NR_select
+    CONST(__NR_select);
+#endif
+#ifdef __NR_pselect6
+    CONST(__NR_pselect6);
+#endif
+#ifdef __NR_epoll_wait
+    CONST(__NR_epoll_wait);
+#endif
+#ifdef __NR_epoll_pwait
+    CONST(__NR_epoll_pwait);
+#endif
+#ifdef __NR_epoll_pwait2
+    CONST(__NR_epoll_pwait2);
+#endif
+#ifdef __NR_getdents64
+    CONST(__NR_getdents64);
+#endif
+#ifdef __NR_fallocate
+    CONST(__NR_fallocate);
+#endif
+#ifdef __NR_copy_file_range
+    CONST(__NR_copy_file_range);
+#endif
+#ifdef __NR_sendfile
+    CONST(__NR_sendfile);
+#endif
+#ifdef __NR_fsync
+    CONST(__NR_fsync);
+#endif
+#ifdef __NR_fdatasync
+    CONST(__NR_fdatasync);
+#endif
+#ifdef __NR_lseek
+    CONST(__NR_lseek);
+#endif
+#ifdef __NR_rename
+    CONST(__NR_rename);
+#endif
+#ifdef __NR_renameat
+    CONST(__NR_renameat);
+#endif
+#ifdef __NR_renameat2
+    CONST(__NR_renameat2);
+#endif
+#ifdef __NR_unlink
+    CONST(__NR_unlink);
+#endif
+#ifdef __NR_unlinkat
+    CONST(__NR_unlinkat);
+#endif
+#ifdef __NR_mkdir
+    CONST(__NR_mkdir);
+#endif
+#ifdef __NR_mkdirat
+    CONST(__NR_mkdirat);
+#endif
+#ifdef __NR_symlink
+    CONST(__NR_symlink);
+#endif
+#ifdef __NR_symlinkat
+    CONST(__NR_symlinkat);
+#endif
+#ifdef __NR_readlink
+    CONST(__NR_readlink);
+#endif
+#ifdef __NR_readlinkat
+    CONST(__NR_readlinkat);
+#endif
+#ifdef __NR_chmod
+    CONST(__NR_chmod);
+#endif
+#ifdef __NR_fchmod
+    CONST(__NR_fchmod);
+#endif
+#ifdef __NR_fchmodat
+    CONST(__NR_fchmodat);
+#endif
+#ifdef __NR_chown
+    CONST(__NR_chown);
+#endif
+#ifdef __NR_lchown
+    CONST(__NR_lchown);
+#endif
+#ifdef __NR_fchown
+    CONST(__NR_fchown);
+#endif
+#ifdef __NR_fchownat
+    CONST(__NR_fchownat);
+#endif
+#ifdef __NR_utime
+    CONST(__NR_utime);
+#endif
+#ifdef __NR_utimes
+    CONST(__NR_utimes);
+#endif
+#ifdef __NR_utimensat
+    CONST(__NR_utimensat);
+#endif
+    CONST(S_IFIFO);
+    CONST(S_IFCHR);
+    CONST(S_IFBLK);
+    CONST(AF_INET);
+    CONST(AF_INET6);
+    CONST(SOCK_DGRAM);
+    CONST(SOCK_RAW);
+    CONST(POLLIN);
+    CONST(POLLERR);
+    CONST(POLLHUP);
+    CONST(POLLNVAL);
+    CONST(O_EXCL);
+    CONST(O_NOCTTY);
+    CONST(O_DSYNC);
+    CONST(O_NOATIME);
+    CONST(O_SYNC);
 #ifdef __NR_fork
     CONST(__NR_fork);
 #endif

@@ -41,7 +41,9 @@ public object SyscallTaxonomy {
             -> SyscallFamily.NETWORK_CONTROL
             Syscall.SENDTO, Syscall.SENDMSG, Syscall.RECVFROM, Syscall.RECVMSG, Syscall.SENDMMSG, Syscall.RECVMMSG -> SyscallFamily.NETWORK_DATA
             Syscall.OPEN, Syscall.OPENAT, Syscall.OPENAT2 -> SyscallFamily.FS_OPEN
-            Syscall.FSTAT, Syscall.FSTATAT, Syscall.STATX, Syscall.READLINK, Syscall.READLINKAT, Syscall.GETCWD, Syscall.GETDENTS64 -> SyscallFamily.FS_READ_METADATA
+            Syscall.FSTAT, Syscall.FSTATAT, Syscall.STATX, Syscall.ACCESS, Syscall.FACCESSAT, Syscall.FACCESSAT2,
+            Syscall.READLINK, Syscall.READLINKAT, Syscall.GETCWD, Syscall.GETDENTS64,
+            -> SyscallFamily.FS_READ_METADATA
             Syscall.CREAT, Syscall.TRUNCATE, Syscall.MKDIR, Syscall.MKDIRAT, Syscall.RMDIR,
             Syscall.RENAME, Syscall.RENAMEAT, Syscall.RENAMEAT2, Syscall.LINK, Syscall.LINKAT,
             Syscall.UNLINK, Syscall.UNLINKAT, Syscall.SYMLINK, Syscall.SYMLINKAT, Syscall.CHOWN,

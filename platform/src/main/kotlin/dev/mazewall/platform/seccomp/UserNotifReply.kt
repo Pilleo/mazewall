@@ -52,6 +52,9 @@ public object UserNotifReply {
         resp: ManagedSegment,
         id: Long,
     ) {
+        require(resp.byteSize() >= Layouts.SECCOMP_NOTIF_RESP_SIZE) {
+            "resp segment too small: ${resp.byteSize()} < ${Layouts.SECCOMP_NOTIF_RESP_SIZE}"
+        }
         resp.fill(0)
         resp.writeLong(Layouts.SECCOMP_NOTIF_RESP_ID_OFFSET, id)
         resp.writeLong(Layouts.SECCOMP_NOTIF_RESP_VAL_OFFSET, 0L)
@@ -67,6 +70,10 @@ public object UserNotifReply {
         id: Long,
         errorNr: Int,
     ) {
+        require(resp.byteSize() >= Layouts.SECCOMP_NOTIF_RESP_SIZE) {
+            "resp segment too small: ${resp.byteSize()} < ${Layouts.SECCOMP_NOTIF_RESP_SIZE}"
+        }
+        require(errorNr > 0) { "errorNr must be positive, got $errorNr" }
         resp.fill(0)
         resp.writeLong(Layouts.SECCOMP_NOTIF_RESP_ID_OFFSET, id)
         resp.writeLong(Layouts.SECCOMP_NOTIF_RESP_VAL_OFFSET, -1L)
@@ -79,6 +86,9 @@ public object UserNotifReply {
         id: Long,
         `val`: Long,
     ) {
+        require(resp.byteSize() >= Layouts.SECCOMP_NOTIF_RESP_SIZE) {
+            "resp segment too small: ${resp.byteSize()} < ${Layouts.SECCOMP_NOTIF_RESP_SIZE}"
+        }
         resp.fill(0)
         resp.writeLong(Layouts.SECCOMP_NOTIF_RESP_ID_OFFSET, id)
         resp.writeLong(Layouts.SECCOMP_NOTIF_RESP_VAL_OFFSET, `val`)

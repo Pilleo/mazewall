@@ -23,6 +23,9 @@ class SupervisedSyscallTest {
         assertIs<SupervisedSyscall.Exec.Execveat>(SupervisedSyscall.parse(Arch.AMD64, SyscallNumber(Arch.AMD64[Syscall.EXECVEAT])))
         assertIs<SupervisedSyscall.Spawn.Fork>(SupervisedSyscall.parse(Arch.AMD64, SyscallNumber(Arch.AMD64[Syscall.FORK])))
         assertIs<SupervisedSyscall.Spawn.Vfork>(SupervisedSyscall.parse(Arch.AMD64, SyscallNumber(Arch.AMD64[Syscall.VFORK])))
+        assertIs<SupervisedSyscall.Open.Plain>(SupervisedSyscall.parse(Arch.AMD64, SyscallNumber(Arch.AMD64[Syscall.ACCESS])))
+        assertIs<SupervisedSyscall.Open.At>(SupervisedSyscall.parse(Arch.AMD64, SyscallNumber(Arch.AMD64[Syscall.FACCESSAT])))
+        assertIs<SupervisedSyscall.Open.At2>(SupervisedSyscall.parse(Arch.AMD64, SyscallNumber(Arch.AMD64[Syscall.FACCESSAT2])))
         assertIs<SupervisedSyscall.Spawn.Clone>(SupervisedSyscall.parse(Arch.AMD64, SyscallNumber(Arch.AMD64[Syscall.CLONE])))
     }
 

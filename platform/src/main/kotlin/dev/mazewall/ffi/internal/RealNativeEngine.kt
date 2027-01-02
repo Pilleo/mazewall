@@ -154,6 +154,7 @@ public object RealNativeEngine : NativeEngine, RawSyscallOperations, NativeStack
     private const val RESULT_SLOT_OFFSET = 0L
     private const val ERRNO_SLOT_OFFSET = 8L
     private const val GATE_WORD_OFFSET = 12L
+    private const val MAX_CONSECUTIVE_FUTEX_ERRORS = 64
 
     init {
         LayoutValidator.validate()
@@ -321,8 +322,9 @@ public object RealNativeEngine : NativeEngine, RawSyscallOperations, NativeStack
                 callRes
             }
         if (res < 0L) return
+        var consecutiveErrors = 0
         do {
-            val _ =
+            val callRes =
                 RawHandshakeSyscallInvoker.rawSyscall6(
                     RAW_SYSCALL6,
                     futexNr,
@@ -333,6 +335,16 @@ public object RealNativeEngine : NativeEngine, RawSyscallOperations, NativeStack
                     0L,
                     futexBitset,
                 )
+            if (callRes == -1L) {
+                consecutiveErrors++
+                if (consecutiveErrors >= MAX_CONSECUTIVE_FUTEX_ERRORS) {
+                    // Break instead of throwing to preserve the zero-alloc/zero-safepoint CFG invariant
+                    // verified by SeccompNewListenerGateTest; caller observes unchanged gate state.
+                    break
+                }
+            } else {
+                consecutiveErrors = 0
+            }
         } while (handshakeSegment.readIntAcquire(GATE_WORD_OFFSET) == expectedInt)
     }
 

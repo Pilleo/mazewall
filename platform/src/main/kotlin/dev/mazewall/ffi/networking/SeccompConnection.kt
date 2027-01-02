@@ -6,6 +6,7 @@ import dev.mazewall.platform.fd.FdState
 import dev.mazewall.platform.fd.FileDescriptor
 import dev.mazewall.platform.fd.FileDescriptorRole
 import dev.mazewall.platform.fd.NativeCloseFailure
+import dev.mazewall.platform.fd.ResourceRetirement
 import dev.mazewall.platform.fd.Retireable
 import dev.mazewall.platform.lifecycle.MazewallInternal
 import dev.mazewall.platform.socket.RealSocketManager
@@ -20,6 +21,7 @@ import java.util.concurrent.CancellationException
 public sealed class SeccompConnection(
     protected val socketClosedFlag: java.util.concurrent.atomic.AtomicBoolean,
     protected val listenerClosedFlag: java.util.concurrent.atomic.AtomicBoolean,
+    initialSocketManager: SocketManager = RealSocketManager,
 ) : Retireable {
     /** Failed pre-dispatch closes remain owned; native close results are terminal even on error. */
     public sealed interface CloseResult {
@@ -34,16 +36,20 @@ public sealed class SeccompConnection(
     public open val listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>? get() = null
 
     /**
-     * Optional close implementation. It is injected once during connection setup and then frozen,
+     * Close implementation supplied via constructor (preferred) or frozen once during setup,
      * so a live session cannot switch descriptor ownership semantics mid-flight.
+     *
+     * Note: the deprecated setter remains temporarily only for `:enforcer`'s
+     * `SupervisorDaemonEngineTest` until the follow-up cross-module PR removes it.
      */
-    public var socketManager: SocketManager = RealSocketManager
+    public var socketManager: SocketManager = initialSocketManager
+        @Deprecated("Pass socketManager to the SeccompConnection constructor instead")
         set(value) {
             check(!socketManagerInjected || field === value) { "socket manager is immutable after connection setup" }
             field = value
             socketManagerInjected = true
         }
-    private var socketManagerInjected: Boolean = false
+    private var socketManagerInjected: Boolean = initialSocketManager !== RealSocketManager
 
     @IgnorableReturnValue
     public fun closeWithResult(): CloseResult = closeWithResult { }
@@ -53,10 +59,20 @@ public sealed class SeccompConnection(
     @Synchronized
     public fun closeWithResult(recordResult: (CloseResult) -> Unit): CloseResult {
         val failures = mutableListOf<Exception>()
-        closeDescriptor(socketFd, socketClosedFlag, failures)
-        listenerFd?.let { closeDescriptor(it, listenerClosedFlag, failures) }
+        val retirement = ResourceRetirement()
+        retirement.attempt { closeDescriptor(socketFd, socketClosedFlag, failures) }
+        listenerFd?.let { listener ->
+            retirement.attempt { closeDescriptor(listener, listenerClosedFlag, failures) }
+        }
+        val fatal = retirement.finishFailure()
+        if (fatal is Error) {
+            failures += IllegalStateException("fatal descriptor close failure", fatal)
+        }
         val result = if (failures.isEmpty()) CloseResult.Closed else CloseResult.Failed(failures.toList())
         recordResult(result)
+        if (fatal is Error) {
+            throw fatal
+        }
         propagateInterruptOrCancellation(failures)
         return result
     }
@@ -116,11 +132,10 @@ public sealed class SeccompConnection(
             .AtomicBoolean(false),
         private val sharedListenerClosedFlag: java.util.concurrent.atomic.AtomicBoolean = java.util.concurrent.atomic
             .AtomicBoolean(false),
-    ) : SeccompConnection(sharedSocketClosedFlag, sharedListenerClosedFlag) {
+        private val initialSocketManager: SocketManager = RealSocketManager,
+    ) : SeccompConnection(sharedSocketClosedFlag, sharedListenerClosedFlag, initialSocketManager) {
         public fun attachFd(listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>): FdAttached =
-            FdAttached(socketFd, listenerFd, sharedSocketClosedFlag, sharedListenerClosedFlag).also {
-                it.socketManager = this.socketManager
-            }
+            FdAttached(socketFd, listenerFd, sharedSocketClosedFlag, sharedListenerClosedFlag, this.socketManager)
     }
 
     /** Intermediate state: Listener FD received, waiting to send the 0xAC ACK byte. */
@@ -131,11 +146,9 @@ public sealed class SeccompConnection(
             .AtomicBoolean(false),
         private val sharedListenerClosedFlag: java.util.concurrent.atomic.AtomicBoolean = java.util.concurrent.atomic
             .AtomicBoolean(false),
-    ) : SeccompConnection(sharedSocketClosedFlag, sharedListenerClosedFlag) {
-        public fun handshakeComplete(): Active =
-            Active(socketFd, listenerFd, sharedSocketClosedFlag, sharedListenerClosedFlag).also {
-                it.socketManager = this.socketManager
-            }
+        private val initialSocketManager: SocketManager = RealSocketManager,
+    ) : SeccompConnection(sharedSocketClosedFlag, sharedListenerClosedFlag, initialSocketManager) {
+        public fun handshakeComplete(): Active = Active(socketFd, listenerFd, sharedSocketClosedFlag, sharedListenerClosedFlag, this.socketManager)
     }
 
     /** Established state: Handshake complete, session is now active and polling. */
@@ -146,5 +159,6 @@ public sealed class SeccompConnection(
             .AtomicBoolean(false),
         private val sharedListenerClosedFlag: java.util.concurrent.atomic.AtomicBoolean = java.util.concurrent.atomic
             .AtomicBoolean(false),
-    ) : SeccompConnection(sharedSocketClosedFlag, sharedListenerClosedFlag)
+        private val initialSocketManager: SocketManager = RealSocketManager,
+    ) : SeccompConnection(sharedSocketClosedFlag, sharedListenerClosedFlag, initialSocketManager)
 }

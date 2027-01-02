@@ -62,7 +62,7 @@ class SeccompConnectionStateMatrixTest {
             "Active" to "SessionFinished" -> {
                 assertNull(transition.connection)
                 assertIs<SeccompConnectionOutcome.Terminated>(transition.outcome)
-                assertEquals(listOf(SeccompConnectionEffect.RunSession), transition.effects)
+                assertEquals(listOf(SeccompConnectionEffect.FinalizeSession), transition.effects)
             }
             else -> {
                 assertNull(transition.connection)

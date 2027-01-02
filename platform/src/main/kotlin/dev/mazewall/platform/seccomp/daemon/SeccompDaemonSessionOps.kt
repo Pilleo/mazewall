@@ -84,9 +84,7 @@ internal class SeccompDaemonSessionOps(
         record: SeccompAdmissionRecord,
         socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
     ) {
-        val connection: SeccompConnection = SeccompConnection.Accepted(socketFd).apply {
-            this.socketManager = this@SeccompDaemonSessionOps.socketManager
-        }
+        val connection: SeccompConnection = SeccompConnection.Accepted(socketFd, initialSocketManager = socketManager)
         synchronized(admissionGate) {
             val starting = record.state as? SeccompAdmissionState.Starting
             check(getAdmissions().any { it === record } && starting?.socket === socketFd)
@@ -202,7 +200,7 @@ internal class SeccompDaemonSessionOps(
                 }
                 is SeccompConnectionEffect.LogAck ->
                     diagnostics.emit(DiagnosticLevel.INFO, DIAGNOSTIC_TAG, "Sending handshake ACK to socket ${connection.socketFd.value}")
-                is SeccompConnectionEffect.RunSession -> {
+                is SeccompConnectionEffect.FinalizeSession -> {
                     val active = connection as SeccompConnection.Active
                     diagnostics.emit(DiagnosticLevel.INFO, DIAGNOSTIC_TAG, "Starting session reactor for listener ${active.listenerFd.value}")
                     checkNotNull(record) { "Session requires an admitted original connection" }
@@ -216,7 +214,7 @@ internal class SeccompDaemonSessionOps(
                     )
             }
         }
-        return transition.connection?.also { it.socketManager = socketManager }
+        return transition.connection
     }
 
     private fun handleSession(

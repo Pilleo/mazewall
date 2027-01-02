@@ -352,7 +352,7 @@ public class SeccompDaemonEngine(
     private fun cleanupFailedConnection(clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>?) {
         clientFd ?: return
         val connection = cleanupRef.get().incompleteConnections.firstOrNull { it.socketFd === clientFd }
-            ?: SeccompConnection.Accepted(clientFd).apply { socketManager = this@SeccompDaemonEngine.socketManager }
+            ?: SeccompConnection.Accepted(clientFd, initialSocketManager = socketManager)
         synchronized(admissionGate) {
             admissions.firstOrNull { it.socketOrNull === clientFd }?.let { rec ->
                 when (val s = rec.state) {

@@ -27,7 +27,9 @@ public sealed interface SupervisedKind {
         ): SupervisedKind {
             if (nr.nr < 0) return Unknown
             return when (nr.nr) {
-                arch[Syscall.OPEN], arch[Syscall.OPENAT], arch[Syscall.OPENAT2] -> Open
+                arch[Syscall.OPEN], arch[Syscall.OPENAT], arch[Syscall.OPENAT2],
+                arch[Syscall.ACCESS], arch[Syscall.FACCESSAT], arch[Syscall.FACCESSAT2],
+                -> Open
                 arch[Syscall.CONNECT] -> Connect
                 arch[Syscall.ACCEPT], arch[Syscall.ACCEPT4] -> Accept
                 arch[Syscall.EXECVE], arch[Syscall.EXECVEAT] -> Exec
